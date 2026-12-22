@@ -36,7 +36,7 @@ function buildApp(source: string, bundle: string): void {
     'clang',
     [
       '-arch',
-      'arm64',
+      process.arch === 'x64' ? 'x86_64' : 'arm64',
       '-mmacosx-version-min=14',
       '-Wall',
       '-Werror',

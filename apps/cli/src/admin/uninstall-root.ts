@@ -12,7 +12,7 @@ import {
 import { basename, dirname, join } from 'node:path';
 import type { AdminContext } from './context.ts';
 import type { HomeSources } from './home.ts';
-import { parseRelease, parseBuild } from './package.ts';
+import { parseRelease, parseBuild, PLATFORM } from './package.ts';
 import { identity, info, ownedFile, printable } from './uninstall-shared.ts';
 import { stamp } from './upgrade.ts';
 
@@ -121,7 +121,7 @@ function checkHost(ctx: AdminContext) {
     release.version !== version ||
     release.build !== build.build ||
     release.contentId !== build.contentId ||
-    build.platform !== 'darwin-arm64' ||
+    build.platform !== PLATFORM ||
     !build.files['bin/vibench'] ||
     !build.files['bin/vibench-dispatcher']
   )

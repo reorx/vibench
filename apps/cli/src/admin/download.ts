@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statfsSync, w
 import { join } from 'node:path';
 import { readConfig, settings } from './config.ts';
 import type { AdminContext } from './context.ts';
-import { parseBuild, parseRelease, type BuildManifest, type PackageSource } from './package.ts';
+import { parseBuild, parseRelease, PLATFORM, type BuildManifest, type PackageSource } from './package.ts';
 
 export function affectsPhone(
   current: BuildManifest,
@@ -60,9 +60,9 @@ export async function download(
   if (
     release.channel !== 'stable' ||
     !/^\d+\.\d+\.\d+$/.test(latest) ||
-    archive !== `vibench-${latest}-darwin-arm64.tar.gz`
+    archive !== `vibench-${latest}-${PLATFORM}.tar.gz`
   )
-    throw new Error('release.json 不是 Apple Silicon 稳定版清单');
+    throw new Error(`release.json 不是 ${PLATFORM} 稳定版清单`);
   const build = parseBuild(readFileSync(join(paths.current, 'build.json'), 'utf8'));
   const available = current !== latest;
   if (options.json)

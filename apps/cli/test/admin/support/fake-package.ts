@@ -56,7 +56,9 @@ export interface FakePackage {
 
 const script = (lines: string[]) => lines.join('\n') + '\n';
 
-/** Builds `vibench-<version>-darwin-arm64.tar.gz` and its release.json in `out`. */
+import { PLATFORM } from '../../../src/admin/package.ts';
+
+/** Builds `vibench-<version>-<platform>.tar.gz` and its release.json in `out`. */
 export function buildPackage(out: string, options: FakePackageOptions): FakePackage {
   const { version } = options;
   const dir = join(out, `package-${version}`);
@@ -133,7 +135,7 @@ export function buildPackage(out: string, options: FakePackageOptions): FakePack
     build,
     builtAt: '2026-11-13T00:00:00.000Z',
     contentId: contentIdOf(files),
-    platform: 'darwin-arm64',
+    platform: PLATFORM,
     ...(withNode && { node: { version: '24.0.0', sha256: '0'.repeat(64) } }),
     apiVersion: 44,
     tunnelVersion: 1,
@@ -144,7 +146,7 @@ export function buildPackage(out: string, options: FakePackageOptions): FakePack
     ...(options.testOnly && { testOnly: true }),
   };
   writeFileSync(join(dir, 'build.json'), JSON.stringify(manifest, null, 2));
-  const name = `vibench-${version}-darwin-arm64`;
+  const name = `vibench-${version}-${PLATFORM}`;
   const archive = join(out, `${name}.tar.gz`);
   const tar = Bun.spawnSync(
     ['/usr/bin/tar', '--no-xattrs', '-czf', archive, '-C', dir, 'build.json', ...Object.keys(files)],

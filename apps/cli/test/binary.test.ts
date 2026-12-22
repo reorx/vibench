@@ -412,7 +412,8 @@ describe('arguments only a newer version knows', () => {
       expect(r.stdout).toStartWith('Issue #1 [');
       expect(sha(binary)).toBe(newSha);
       // The old one asked only for the version; the new one ran the command.
-      expect(asked(server)).toEqual(['GET /agent/v1/issues', 'GET /cli/download/darwin-arm64', 'GET /agent/v1/issues']);
+      const cliDownload = `GET /cli/download/${process.arch === 'x64' ? 'darwin-x64' : 'darwin-arm64'}`;
+      expect(asked(server)).toEqual(['GET /agent/v1/issues', cliDownload, 'GET /agent/v1/issues']);
       expect(proxy.connections).toEqual([]);
       expect(r.stdout).toBe((await run(['issues'], inSession(server.url, binary), binary)).stdout);
     } finally {
@@ -429,9 +430,10 @@ describe('arguments only a newer version knows', () => {
       expect(r).toMatchObject({ code: 0, stderr: '' });
       expect(r.stdout.match(/已收下/g)).toHaveLength(1);
       // Nothing was staged before the upgrade: the only POST comes after the download.
+      const cliDownload = `GET /cli/download/${process.arch === 'x64' ? 'darwin-x64' : 'darwin-arm64'}`;
       expect(asked(server)).toEqual([
         'GET /agent/v1/issues',
-        'GET /cli/download/darwin-arm64',
+        cliDownload,
         'POST /agent/v1/reports',
       ]);
       expect(server.reports).toHaveLength(1);
@@ -453,7 +455,8 @@ describe('arguments only a newer version knows', () => {
       });
       expect(sha(binary)).toBe(newSha);
       // One check by each version, one download: the new one has the server's version and does not download again.
-      expect(asked(server)).toEqual(['GET /agent/v1/issues', 'GET /cli/download/darwin-arm64', 'GET /agent/v1/issues']);
+      const cliDownload = `GET /cli/download/${process.arch === 'x64' ? 'darwin-x64' : 'darwin-arm64'}`;
+      expect(asked(server)).toEqual(['GET /agent/v1/issues', cliDownload, 'GET /agent/v1/issues']);
     } finally {
       server.stop();
     }

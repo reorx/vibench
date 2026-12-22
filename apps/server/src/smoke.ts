@@ -78,8 +78,9 @@ export async function smoke(packageRoot: string, options: SmokeOptions = {}): Pr
       };
       await check('migrations', () => Number(runtime.db.$client.prepare('SELECT count(*) AS n FROM __drizzle_migrations').get()?.n) === migrations);
       await check('healthz', async () => (await json(`${main}/healthz`)).ok === true);
-      await check('cli_download', () => download(`${main}/cli/download/darwin-arm64`, paths.cli, 'x-vibench-cli-version', version));
-      await check('dispatcher_download', () => download(`${main}/dispatcher/download/darwin-arm64`, paths.dispatcher, 'x-vibench-version', version));
+      const platform = process.arch === 'x64' ? 'darwin-x64' : 'darwin-arm64';
+      await check('cli_download', () => download(`${main}/cli/download/${platform}`, paths.cli, 'x-vibench-cli-version', version));
+      await check('dispatcher_download', () => download(`${main}/dispatcher/download/${platform}`, paths.dispatcher, 'x-vibench-version', version));
       await check('web_index', async () => (await fetchOk(`${web}/`)).text().then((text) => text === readFileSync(join(paths.web, 'index.html'), 'utf8')));
       await check('web_asset', async () =>
         Buffer.from(await (await fetchOk(`${web}/assets/${encodeURIComponent(asset)}`)).arrayBuffer()).equals(readFileSync(join(assets, asset))),

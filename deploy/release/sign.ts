@@ -73,7 +73,9 @@ export function signBinaries(
     const file = join(root, path);
     const app = path === 'app/Vibench.app';
     if (app && !existsSync(join(root, 'app'))) continue;
-    if (!identity && !app) continue;
+    // On arm64, Bun binaries arrive with a complete ad-hoc signature; on x86_64, `bun build --compile`
+    // invalidates Bun's original signature without re-signing, so re-sign them ad-hoc here.
+    if (!identity && !app && process.arch === 'arm64') continue;
     codesign(command, [
       '--sign',
       identity ?? '-',

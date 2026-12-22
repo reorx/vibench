@@ -1,4 +1,4 @@
-// Replacing this binary with the one the server hands out (GET /cli/download/darwin-arm64), so that the
+// Replacing this binary with the one the server hands out (GET /cli/download/<platform>), so that the
 // command line on every device is the host's version (spec T2): up, and down after a rollback or a change
 // of channel. The version of a binary is the line in <binary>.version (T3, version.ts); the download
 // carries the server's in X-Vibench-Cli-Version, written next to the new binary. Only the command line of
@@ -73,9 +73,11 @@ function reportedVersion(binary: string): string | null {
   return result.exitCode === 0 ? result.stdout.toString().trim() : null;
 }
 
+const PLATFORM = process.arch === 'x64' ? 'darwin-x64' : 'darwin-arm64';
+
 /** The binary, and the version the server says it is (absent from servers before 0.16.0 or not a version: null). */
 async function download(serverUrl: string): Promise<{ bytes: Uint8Array; version: string | null }> {
-  const response = await fetch(endpoint(serverUrl, '/cli/download/darwin-arm64'), {
+  const response = await fetch(endpoint(serverUrl, `/cli/download/${PLATFORM}`), {
     signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
   });
   if (!response.ok) throw new Error(`下载失败：HTTP ${response.status}`);

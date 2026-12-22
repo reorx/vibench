@@ -129,10 +129,11 @@ describe('慢速读取的下载', () => {
     const { server, dispatcher, cli } = await withBinaries();
     const device = (server.runtime.deviceServer!.address() as AddressInfo).port;
     const main = Number(new URL(server.url).port);
+    const platform = process.arch === 'x64' ? 'darwin-x64' : 'darwin-arm64';
     const received = await Promise.all([
-      slowGet(device, '/dispatcher/download/darwin-arm64'),
-      slowGet(device, '/cli/download/darwin-arm64'),
-      slowGet(main, '/dispatcher/download/darwin-arm64'),
+      slowGet(device, `/dispatcher/download/${platform}`),
+      slowGet(device, `/cli/download/${platform}`),
+      slowGet(main, `/dispatcher/download/${platform}`),
     ]);
     for (const [got, bytes] of received.map((got, at) => [got, at === 1 ? cli : dispatcher] as const)) {
       expect(got.status).toBe(200);

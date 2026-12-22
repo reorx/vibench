@@ -47,7 +47,7 @@ export interface FakeOptions {
   cliVersion: string | null;
   /** false: a server from before /agent/v1, every agent path is a missing route. */
   agentRoutes: boolean;
-  /** What /cli/download/darwin-arm64 serves; null answers 404. */
+  /** What /cli/download/<platform> serves; null answers 404. */
   download: { bytes: Uint8Array; sha256?: string; version?: string } | null;
   /** Never answer the agent routes (the command's timeout). */
   hang: boolean;
@@ -380,7 +380,8 @@ export function fakeServer(initial: Partial<FakeOptions> = {}) {
         authorization: req.headers.get('Authorization'),
       });
       if (url.pathname.startsWith('/api/')) return api(url.pathname, req);
-      if (url.pathname === '/cli/download/darwin-arm64') {
+      const platform = process.arch === 'x64' ? 'darwin-x64' : 'darwin-arm64';
+      if (url.pathname === `/cli/download/${platform}`) {
         downloads++;
         const download = options.download;
         if (!download) return failure(404, 'cli_binary_missing', 'CLI 二进制不存在');

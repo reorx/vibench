@@ -55,7 +55,8 @@ it('failed authorization retains a revocation intent for an uncertain remote wri
 });
 it('download is public and explains a missing artifact',async()=>{
  const server=await startTestServer({dispatcherBinary:'/nonexistent/vibench-dispatcher'});
- const r=await server.anonymous().get('/dispatcher/download/darwin-arm64');expect(r.status).toBe(404);expect(r.body.error.message).toContain('二进制');
+ const platform=process.arch==='x64'?'darwin-x64':'darwin-arm64';
+ const r=await server.anonymous().get(`/dispatcher/download/${platform}`);expect(r.status).toBe(404);expect(r.body.error.message).toContain('二进制');
 });
 
 it('download bytes and checksum/protocol/version headers agree without login',async()=>{
@@ -63,7 +64,8 @@ it('download bytes and checksum/protocol/version headers agree without login',as
  const {tmpdir}=await import('node:os');const {join}=await import('node:path');const {createHash}=await import('node:crypto');
  const dir=mkdtempSync(join(tmpdir(),'vibench-download-')),file=join(dir,'dispatcher');const bytes=Buffer.from('fixture binary');writeFileSync(file,bytes);
  try{
-  const server=await startTestServer({dispatcherBinary:file});const response=await fetch(server.url+'/dispatcher/download/darwin-arm64');expect(response.status).toBe(200);
+  const platform=process.arch==='x64'?'darwin-x64':'darwin-arm64';
+  const server=await startTestServer({dispatcherBinary:file});const response=await fetch(`${server.url}/dispatcher/download/${platform}`);expect(response.status).toBe(200);
   expect(Buffer.from(await response.arrayBuffer())).toEqual(bytes);expect(response.headers.get('x-vibench-sha256')).toBe(createHash('sha256').update(bytes).digest('hex'));expect(response.headers.get('x-vibench-protocol')).toBe(String(PROTOCOL_VERSION));expect(response.headers.get('x-vibench-version')).toBe('0.1.0');
  }finally{rmSync(dir,{recursive:true,force:true});}
 });

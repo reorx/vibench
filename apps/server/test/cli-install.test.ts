@@ -24,7 +24,8 @@ const CLI_BYTES = '#!/bin/sh\necho 0.1.0\n';
 /** Notes each call: the VIBENCH_HOME it runs with, then its arguments. */
 const DISPATCHER_BYTES =
   '#!/bin/sh\nprintf \'VIBENCH_HOME=%s %s\\n\' "${VIBENCH_HOME-unset}" "$*" >> "$HOME/dispatcher-calls"\n';
-const DARWIN_ARM64 = process.platform === 'darwin' && process.arch === 'arm64';
+const PLATFORM = process.arch === 'x64' ? 'darwin-x64' : 'darwin-arm64';
+const DARWIN_MAC = process.platform === 'darwin' && (process.arch === 'arm64' || process.arch === 'x64');
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -48,11 +49,11 @@ function binary(dir: string, name: string, content: string): string {
   return path;
 }
 
-describe('GET /cli/download/darwin-arm64', () => {
+describe(`GET /cli/download/${PLATFORM}`, () => {
   it('不用登录；返回 VIBENCH_CLI_BINARY 那个文件，带它的 sha256 和 apps/cli/package.json 的版本', async () => {
     const dir = temp();
     const server = await startTestServer({ cliBinary: binary(dir, 'vibench', CLI_BYTES) });
-    const response = await fetch(`${server.url}/cli/download/darwin-arm64`);
+    const response = await fetch(`${server.url}/cli/download/${PLATFORM}`);
     expect(response.status).toBe(200);
     const bytes = Buffer.from(await response.arrayBuffer());
     expect(bytes.toString()).toBe(CLI_BYTES);
@@ -64,7 +65,7 @@ describe('GET /cli/download/darwin-arm64', () => {
 
   it('文件不存在：404 cli_binary_missing', async () => {
     const server = await startTestServer({ cliBinary: join(temp(), 'missing') });
-    const response = await fetch(`${server.url}/cli/download/darwin-arm64`);
+    const response = await fetch(`${server.url}/cli/download/${PLATFORM}`);
     expect(response.status).toBe(404);
     expect(((await response.json()) as any).error.code).toBe('cli_binary_missing');
   });
@@ -75,7 +76,7 @@ describe('GET /cli/download/darwin-arm64', () => {
       cliBinary: binary(dir, 'vibench', CLI_BYTES),
       cliPackage: join(dir, 'no-package.json'),
     });
-    const response = await fetch(`${server.url}/cli/download/darwin-arm64`);
+    const response = await fetch(`${server.url}/cli/download/${PLATFORM}`);
     expect(response.status).toBe(404);
     expect(((await response.json()) as any).error.code).toBe('cli_unavailable');
 
@@ -159,7 +160,7 @@ async function installScript(server: TestServer): Promise<string> {
   return response.text();
 }
 
-describe.skipIf(!DARWIN_ARM64)('安装脚本', () => {
+describe.skipIf(!DARWIN_MAC)('安装脚本', () => {
   async function serving(cli: string | null) {
     const dir = temp();
     return startTestServer({
@@ -175,8 +176,8 @@ describe.skipIf(!DARWIN_ARM64)('安装脚本', () => {
     expect(result.status, result.stderr).toBe(0);
 
     expect(mac.downloads()).toEqual([
-      `${server.url}/dispatcher/download/darwin-arm64`,
-      `${server.url}/cli/download/darwin-arm64`,
+      `${server.url}/dispatcher/download/${PLATFORM}`,
+      `${server.url}/cli/download/${PLATFORM}`,
     ]);
     const cli = join(mac.home, '.vibench/bin/vibench');
     expect(readFileSync(cli, 'utf8')).toBe(CLI_BYTES);
@@ -310,7 +311,7 @@ describe.skipIf(!DARWIN_ARM64)('安装脚本', () => {
     const mac = machine(server, await installScript(server));
     const result = await mac.run('--cli-only');
     expect(result.status, result.stderr).toBe(0);
-    expect(mac.downloads()).toEqual([`${server.url}/cli/download/darwin-arm64`]);
+    expect(mac.downloads()).toEqual([`${server.url}/cli/download/${PLATFORM}`]);
     expect(readFileSync(join(mac.home, '.vibench/bin/vibench'), 'utf8')).toBe(CLI_BYTES);
     expect(statSync(join(mac.home, '.vibench/bin/vibench')).mode & 0o777).toBe(0o755);
     expect(existsSync(join(mac.home, '.vibench/bin/vibench-dispatcher'))).toBe(false);

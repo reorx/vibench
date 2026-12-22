@@ -22,7 +22,7 @@ label_binary() {
 }
 # The agents' command line, next to the dispatcher. Non-zero, the installed one left as it is, when it cannot.
 install_cli() {
-  if ! curl -fsSL --connect-timeout 15 --max-time 120 -D "$work/cli-headers" -o "$work/vibench" "$server/cli/download/darwin-arm64"; then
+  if ! curl -fsSL --connect-timeout 15 --max-time 120 -D "$work/cli-headers" -o "$work/vibench" "$server/cli/download/$platform"; then
     echo 'vibench command line download failed' >&2; return 1
   fi
   expected=$(awk 'tolower($1) == "x-vibench-sha256:" {gsub("\r", "", $2); hash=$2} END {print hash}' "$work/cli-headers") || return 1
@@ -35,9 +35,14 @@ install_cli() {
 }
 install_dispatcher() {
   if [ "$#" -ne 1 ]; then echo 'Usage: install.sh <pairing-code> | install.sh --cli-only' >&2; exit 1; fi
-  if [ "$(uname -s)" != Darwin ] || [ "$(uname -m)" != arm64 ]; then
-    echo 'Dispatcher requires macOS arm64' >&2; exit 1
+  if [ "$(uname -s)" != Darwin ]; then
+    echo 'Dispatcher requires macOS' >&2; exit 1
   fi
+  case "$(uname -m)" in
+    arm64) platform=darwin-arm64 ;;
+    x86_64) platform=darwin-x64 ;;
+    *) echo "Dispatcher requires macOS arm64 or x86_64" >&2; exit 1 ;;
+  esac
   server=__PUBLIC_URL__
   # The Vibench home: VIBENCH_HOME when set (an absolute path, or ~/... under HOME), ~/.vibench otherwise.
   vh=$(printenv VIBENCH_HOME || true)
@@ -57,7 +62,7 @@ install_dispatcher() {
     echo "vibench command line installed at $vh/bin/vibench."
     return
   fi
-  curl -fsSL --connect-timeout 15 --max-time 120 -D "$work/headers" -o "$work/dispatcher" "$server/dispatcher/download/darwin-arm64"
+  curl -fsSL --connect-timeout 15 --max-time 120 -D "$work/headers" -o "$work/dispatcher" "$server/dispatcher/download/$platform"
   expected=$(awk 'tolower($1) == "x-vibench-sha256:" {gsub("\r", "", $2); hash=$2} END {print hash}' "$work/headers")
   actual=$(shasum -a 256 "$work/dispatcher" | awk '{print $1}')
   if [ -z "$expected" ] || [ "$actual" != "$expected" ]; then

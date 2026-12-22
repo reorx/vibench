@@ -8,7 +8,7 @@ import type { AddressInfo } from 'node:net';
 import { basename, join } from 'node:path';
 import { test } from 'node:test';
 import { buildRelease } from '../release/build.ts';
-import type { ReleaseManifest } from '../release/manifest.ts';
+import { PLATFORM, type ReleaseManifest } from '../release/manifest.ts';
 import { FAKE_CODESIGN, fakeSteps, fixtureRepo, scratch, write } from './release-fixture.ts';
 
 const script = join(import.meta.dirname, '../release/install.sh');
@@ -426,7 +426,7 @@ test('promoting the same bytes under a different version cannot bypass the data 
   const { root, run } = await stable(t);
   assert.equal((await run([])).status, 0);
   write(root, 'data/vibench.sqlite', '1');
-  const r = await run([], { version: '1.2.4', archive: 'vibench-1.2.4-darwin-arm64.tar.gz' });
+  const r = await run([], { version: '1.2.4', archive: `vibench-1.2.4-${PLATFORM}.tar.gz` });
   assert.equal(r.status, 1);
   assert.equal(readlinkSync(join(root, 'current')), 'versions/1.2.3');
 });
@@ -446,7 +446,7 @@ test('stable downloads fail closed on invalid manifests and corrupt packages', a
   for (const [change, error] of [
     [{ version: '1.2.4' }, /指定版本/],
     [{ channel: 'nightly' }, /稳定版/],
-    [{ archive: '../other.tar.gz' }, /darwin-arm64/],
+    [{ archive: '../other.tar.gz' }, new RegExp(PLATFORM)],
     [{ sha256: '0'.repeat(64) }, /SHA-256/],
     [{ sha256: '' }, /SHA-256 格式/],
     [{ size: 1 }, /大小/],
@@ -486,17 +486,17 @@ test('rejects malformed versions and insecure URLs before curl', async (t) => {
   assert.ok(!existsSync(root));
 });
 
-test('anything but macOS on Apple Silicon is refused before fetching the pointer', async (t) => {
+test('anything but macOS on Apple Silicon or Intel is refused before fetching the pointer', async (t) => {
   const { home, root } = account(t);
   const tools = scratch(t);
-  write(tools, 'intel/uname', '#!/bin/sh\n[ "$1" = -m ] && echo x86_64 || echo Darwin\n', 0o755);
+  write(tools, 'unsupported-arch/uname', '#!/bin/sh\n[ "$1" = -m ] && echo ppc64 || echo Darwin\n', 0o755);
   write(tools, 'linux/uname', '#!/bin/sh\n[ "$1" = -m ] && echo aarch64 || echo Linux\n', 0o755);
-  for (const kind of ['intel', 'linux']) {
+  for (const kind of ['unsupported-arch', 'linux']) {
     const r = await install(home, [], {
       PATH: `${join(tools, kind)}:${SYSTEM_PATH}`,
     });
     assert.notEqual(r.status, 0, kind);
-    assert.match(r.stderr, /Apple Silicon/, kind);
+    assert.match(r.stderr, /macOS/, kind);
   }
   assert.ok(!existsSync(root));
 });

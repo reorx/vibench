@@ -357,7 +357,7 @@ function buildDispatcher(): string {
   const binary = join(sandbox, 'bin', 'vibench-dispatcher');
   const build = spawnSync(
     'bun',
-    ['build', '--compile', '--target=bun-darwin-arm64', 'src/main.ts', '--outfile', binary],
+    ['build', '--compile', 'src/main.ts', '--outfile', binary],
     { cwd: join(REPO, 'apps/dispatcher'), encoding: 'utf8' },
   );
   write('dispatcher-build.log', `${build.stdout}${build.stderr}`);
