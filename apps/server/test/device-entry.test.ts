@@ -95,10 +95,11 @@ describe('子设备入口', () => {
   it('白名单内的都通：/healthz、两个下载、安装脚本、配对、/agent/v1（要凭据）', async () => {
     const { entry } = await withEntry();
     expect((await fetch(`${entry}/healthz`)).status).toBe(200);
-    const dispatcher = await fetch(`${entry}/dispatcher/download/darwin-arm64`);
+    const platform = process.arch === 'x64' ? 'darwin-x64' : 'darwin-arm64';
+    const dispatcher = await fetch(`${entry}/dispatcher/download/${platform}`);
     expect(dispatcher.status).toBe(200);
     expect(await dispatcher.text()).toBe('dispatcher bytes');
-    const cli = await fetch(`${entry}/cli/download/darwin-arm64`);
+    const cli = await fetch(`${entry}/cli/download/${platform}`);
     expect(cli.status).toBe(200);
     expect(await cli.text()).toBe('cli bytes');
     const script = await fetch(`${entry}/dispatcher/install.sh`);

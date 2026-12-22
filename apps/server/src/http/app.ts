@@ -328,9 +328,10 @@ export function createHttpApp(deps: HttpDeps): Hono<Env> {
   });
 
   // Hono answers a HEAD with the GET route's headers; the method lets a download skip its body.
-  app.get('/dispatcher/download/darwin-arm64', (c) => downloadDispatcher(deps.config, c.req.method));
+  const platform = process.arch === 'x64' ? 'darwin-x64' : 'darwin-arm64';
+  app.get(`/dispatcher/download/${platform}`, (c) => downloadDispatcher(deps.config, c.req.method));
   app.get('/dispatcher/install.sh', () => installDispatcher(deps.config));
-  app.get('/cli/download/darwin-arm64', (c) => downloadCli(deps.config, c.req.method));
+  app.get(`/cli/download/${platform}`, (c) => downloadCli(deps.config, c.req.method));
   // Session credentials and approved clients share the project-scoped read API.
   app.route('/agent/v1', agentRoutes(deps.config, deps.db, sessions, deps));
 

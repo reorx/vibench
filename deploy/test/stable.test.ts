@@ -7,6 +7,7 @@ import { join, resolve } from 'node:path';
 import { candidateProblems, changes, publish, withdraw, notesFor, checkPolicy, type State } from '../release/stable.ts';
 import {
   archiveName,
+  PLATFORM,
   releaseFileFor,
   sha256File,
   type BuildManifest,
@@ -20,7 +21,7 @@ test('require the sandbox response to match this exact build before going public
 });
 const fixtureBuild: BuildManifest = {
   schema: 1,
-  platform: 'darwin-arm64',
+  platform: PLATFORM,
   builtAt: '2026-12-18',
   build: 'a'.repeat(40),
   contentId: 'b'.repeat(64),

@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
-export const PLATFORM = 'darwin-arm64';
+export const PLATFORM: 'darwin-arm64' | 'darwin-x64' = process.arch === 'x64' ? 'darwin-x64' : 'darwin-arm64';
 export const CHANNELS = ['local', 'nightly', 'stable'] as const;
 export type Channel = (typeof CHANNELS)[number];
 
@@ -106,7 +106,7 @@ export function defaultLocalVersion(base: string, now: Date): string {
   return `${base}-local.${stamp}`;
 }
 
-/** vibench-<version>-darwin-arm64.tar.gz */
+/** vibench-<version>-<platform>.tar.gz */
 export function archiveName(version: string): string {
   return `vibench-${version}-${PLATFORM}.tar.gz`;
 }

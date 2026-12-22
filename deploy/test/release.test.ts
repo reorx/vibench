@@ -17,6 +17,7 @@ import {
   defaultLocalVersion,
   hashFiles,
   listFiles,
+  PLATFORM,
   type BuildManifest,
   type ReleaseManifest,
 } from '../release/manifest.ts';
@@ -103,7 +104,7 @@ test('build.json lists every file of the package with its SHA-256, the commit an
       build: sha,
       builtAt: '2026-11-13T05:07:09.000Z',
       contentId: contentIdOf(manifest.files),
-      platform: 'darwin-arm64',
+      platform: PLATFORM,
       apiVersion: 44,
       tunnelVersion: 1,
       protocolVersion: 17,
@@ -121,7 +122,7 @@ test('build.json lists every file of the package with its SHA-256, the commit an
     channel: 'local',
     build: sha,
     contentId: manifest.contentId,
-    archive: 'vibench-0.16.0-local.202611130507-darwin-arm64.tar.gz',
+    archive: `vibench-0.16.0-local.202611130507-${PLATFORM}.tar.gz`,
     sha256: sha256(result.archive),
     size: readFileSync(result.archive).length,
     apiVersion: 44,
@@ -164,7 +165,7 @@ test('another --version or --channel changes only release.json: the tar is the s
     'the same build, contentId, sha256 and size',
   );
   assert.equal(b.channel, 'nightly');
-  assert.equal(b.archive, 'vibench-1.0.0-nightly.20261113.1-darwin-arm64.tar.gz');
+  assert.equal(b.archive, `vibench-1.0.0-nightly.20261113.1-${PLATFORM}.tar.gz`);
 });
 
 test('umask 077 still gives the public installation package, release.json and output directory their distribution modes', async (t) => {
@@ -449,8 +450,8 @@ test('build refuses before any work: a bad --version, an unsigned or unnumbered 
   await assert.rejects(build(t, repo, { out, version: '0.16.0-local.1' }, again), /already/);
   assert.deepEqual(again.calls, []);
   assert.deepEqual(readdirSync(out).sort(), [
-    'vibench-0.16.0-local.1-darwin-arm64.release.json',
-    'vibench-0.16.0-local.1-darwin-arm64.tar.gz',
+    `vibench-0.16.0-local.1-${PLATFORM}.release.json`,
+    `vibench-0.16.0-local.1-${PLATFORM}.tar.gz`,
   ]);
 
   const usage = spawnSync(process.execPath, [cli, 'build', '--version', 'nope'], { encoding: 'utf8' });

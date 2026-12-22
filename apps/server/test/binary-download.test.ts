@@ -126,8 +126,9 @@ describe('下载入口收到 HEAD', () => {
       cliBinary: file(cli),
     });
     const device = `http://127.0.0.1:${(server.runtime.deviceServer!.address() as { port: number }).port}`;
+    const platform = process.arch === 'x64' ? 'darwin-x64' : 'darwin-arm64';
     const urls = [server.url, device].flatMap((base) =>
-      ['/dispatcher/download/darwin-arm64', '/cli/download/darwin-arm64'].map((path) => new URL(path, base).href),
+      [`/dispatcher/download/${platform}`, `/cli/download/${platform}`].map((path) => new URL(path, base).href),
     );
     const heads: Response[] = [];
     const raised = await raisedAround(async () => {

@@ -59,8 +59,13 @@ if { [ -z "$package" ] && [ -n "$release" ]; } || { [ -n "$package" ] && [ -n "$
   usage
   exit 2
 fi
-[ "$(uname -s)" = Darwin ] && [ "$(uname -m)" = arm64 ] ||
-  die "Vibench 只支持 Apple Silicon 的 macOS，这台是 $(uname -s) $(uname -m)"
+[ "$(uname -s)" = Darwin ] ||
+  die "Vibench 只支持 macOS，这台是 $(uname -s) $(uname -m)"
+case "$(uname -m)" in
+  arm64) platform=darwin-arm64 ;;
+  x86_64) platform=darwin-x64 ;;
+  *) die "Vibench 只支持 Apple Silicon 或 Intel 的 macOS，这台是 $(uname -s) $(uname -m)" ;;
+esac
 
 macos=$(sw_vers -productVersion) || macos=
 [ "${macos%%.*}" -ge 15 ] 2>/dev/null || die "Vibench 需要 macOS 15 或更新版本，这台是 macOS ${macos:-（读不出版本）}"
@@ -164,7 +169,7 @@ if [ -z "$package" ]; then
     die "release.json 不是稳定版清单"
   [ -z "$requested" ] || [ "$version" = "$requested" ] || die "清单与指定版本 ${requested} 不符"
   filename=$(field "$release_file" archive) || exit 1
-  [ "$filename" = "vibench-$version-darwin-arm64.tar.gz" ] || die "稳定版包名与版本或架构 darwin-arm64 不符"
+  [ "$filename" = "vibench-$version-$platform.tar.gz" ] || die "稳定版包名与版本或架构 ${platform} 不符"
   package=$downloads/v$version/$filename
 fi
 size=$(field "$release_file" size) || exit 1
@@ -183,7 +188,7 @@ tar -xzf "$tarball" -C "$incoming" || die "解不开包：$package"
 xattr -dr com.apple.quarantine "$incoming" 2>/dev/null || true
 [ "$(field "$incoming/build.json" contentId)" = "$content" ] || die "包里的 build.json 和 release.json 不是同一个构建"
 [ "$(field "$incoming/build.json" build)" = "$build" ] || die "包里的 build.json 和 release.json 不是同一个提交"
-[ "$(field "$incoming/build.json" platform)" = darwin-arm64 ] || die "这个包不是给 Apple Silicon 的 macOS 的"
+[ "$(field "$incoming/build.json" platform)" = "$platform" ] || die "这个包不是给 ${platform} 的 macOS 的"
 
 verify_programs() {
   [ -d "$1/app/Vibench.app" ] || die "缺少 app/Vibench.app"

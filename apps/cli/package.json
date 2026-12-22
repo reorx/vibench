@@ -6,8 +6,8 @@
   "scripts": {
     "test": "mise exec -- node ../../scripts/test-lock.ts bun test --",
     "typecheck": "tsc -p tsconfig.json",
-    "build": "mise exec -- bun build --compile --bytecode --format=esm --target=bun-darwin-arm64 --no-compile-autoload-dotenv --no-compile-autoload-bunfig --define VIBENCH_TEST_BREAK=null src/main.ts --outfile dist/vibench",
-    "build:test-break": "mise exec -- bun build --compile --bytecode --format=esm --target=bun-darwin-arm64 --no-compile-autoload-dotenv --no-compile-autoload-bunfig --define 'VIBENCH_TEST_BREAK=\"server-start\"' src/main.ts --outfile dist/vibench",
+    "build": "mise exec -- bun build --compile --bytecode --format=esm --no-compile-autoload-dotenv --no-compile-autoload-bunfig --define VIBENCH_TEST_BREAK=null src/main.ts --outfile dist/vibench",
+    "build:test-break": "mise exec -- bun build --compile --bytecode --format=esm --no-compile-autoload-dotenv --no-compile-autoload-bunfig --define 'VIBENCH_TEST_BREAK=\"server-start\"' src/main.ts --outfile dist/vibench",
     "install-local": "pnpm run build && mise exec -- bun scripts/install-local.ts"
   },
   "devDependencies": {

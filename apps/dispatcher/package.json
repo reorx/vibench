@@ -7,7 +7,7 @@
     "start": "mise exec -- bun run src/main.ts",
     "test": "mise exec -- node ../../scripts/test-lock.ts bun test --",
     "typecheck": "tsc -p tsconfig.json",
-    "build": "mise exec -- bun build --compile --target=bun-darwin-arm64 --no-compile-autoload-dotenv --no-compile-autoload-bunfig --asset=LICENSE.ws src/main.ts --outfile dist/vibench-dispatcher"
+    "build": "mise exec -- bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --asset=LICENSE.ws src/main.ts --outfile dist/vibench-dispatcher"
   },
   "devDependencies": {
     "@types/bun": "^1.4.2",

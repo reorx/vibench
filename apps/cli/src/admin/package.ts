@@ -20,7 +20,7 @@ import {
 import { basename, join, resolve } from 'node:path';
 import { isVersion } from '../version.ts';
 
-const PLATFORM = 'darwin-arm64';
+export const PLATFORM = process.arch === 'x64' ? 'darwin-x64' : 'darwin-arm64';
 const BINARIES = ['vibench', 'vibench-dispatcher'] as const;
 /** Lets `upgrade` take a package built with --test-break (testOnly), for the verification of the automatic revert. */
 export const TEST_PACKAGE_VARIABLE = 'VIBENCH_ALLOW_TEST_PACKAGE';
@@ -121,7 +121,7 @@ export function openPackage(source: PackageSource, dir: string, options: { allow
   const build = parseBuild(readFileSync(buildPath, 'utf8'), 'build.json');
   if (build.build !== release.build) throw new Error('包里的 build.json 和 release.json 不是同一个提交');
   if (build.contentId !== release.contentId) throw new Error('包里的 build.json 和 release.json 不是同一个构建');
-  if (build.platform !== PLATFORM) throw new Error(`这个包是给 ${build.platform} 的，不是给 Apple Silicon 的 macOS 的`);
+  if (build.platform !== PLATFORM) throw new Error(`这个包是给 ${build.platform} 的，不是给 ${PLATFORM} 的 macOS 的`);
   checkTree(dir, build);
   if (build.testOnly && !options.allowTestOnly)
     throw new Error(

@@ -11,6 +11,7 @@ import {
   openPackage,
   parseBuild,
   parseRelease,
+  PLATFORM,
   sha256File,
 } from '../../src/admin/package.ts';
 import { buildPackage } from './support/fake-package.ts';
@@ -103,24 +104,25 @@ describe('openPackage', () => {
     expect(() => openPackage(locatePackage(pkg.archive), join(out, 'a'), { allowTestOnly: false })).toThrow(
       '不是同一个提交',
     );
-    const intel = fresh();
-    const other = buildPackage(intel, { version: V, migrations: 1 });
+    const otherPlatform = PLATFORM === 'darwin-x64' ? 'darwin-arm64' : 'darwin-x64';
+    const wrong = fresh();
+    const other = buildPackage(wrong, { version: V, migrations: 1 });
     const build = JSON.parse(readFileSync(join(other.dir, 'build.json'), 'utf8'));
-    writeFileSync(join(other.dir, 'build.json'), JSON.stringify({ ...build, platform: 'darwin-x64' }));
-    const archive = join(intel, 'intel.tar.gz');
+    writeFileSync(join(other.dir, 'build.json'), JSON.stringify({ ...build, platform: otherPlatform }));
+    const archive = join(wrong, 'wrong.tar.gz');
     Bun.spawnSync(['/usr/bin/tar', '--no-xattrs', '-czf', archive, '-C', other.dir, '.'], {
       env: { COPYFILE_DISABLE: '1' },
     });
     writeFileSync(
-      join(intel, 'intel.release.json'),
+      join(wrong, 'wrong.release.json'),
       JSON.stringify({
         ...JSON.parse(readFileSync(other.release, 'utf8')),
         sha256: sha256File(archive),
         size: Bun.file(archive).size,
       }),
     );
-    expect(() => openPackage(locatePackage(archive), join(intel, 'b'), { allowTestOnly: false })).toThrow(
-      '不是给 Apple Silicon 的 macOS 的',
+    expect(() => openPackage(locatePackage(archive), join(wrong, 'b'), { allowTestOnly: false })).toThrow(
+      `不是给 ${PLATFORM} 的 macOS 的`,
     );
   });
 

@@ -22,7 +22,7 @@ export function buildCli(run: Run): string {
   // apps/cli's `build` script, with the run directory as the output.
   const build = spawnSync(
     'mise',
-    ['exec', '--', 'bun', 'build', '--compile', '--target=bun-darwin-arm64', 'src/main.ts', '--outfile', binary],
+    ['exec', '--', 'bun', 'build', '--compile', 'src/main.ts', '--outfile', binary],
     { cwd: CLI_DIR, env: childEnv({}), encoding: 'utf8' },
   );
   writeFileSync(join(run.logDir, 'cli-build.log'), `${build.stdout}${build.stderr}`);

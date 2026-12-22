@@ -70,12 +70,14 @@ describe('发给设备的两个二进制报的版本', () => {
     });
   }
 
+  const platform = process.arch === 'x64' ? 'darwin-x64' : 'darwin-arm64';
+
   it('设了 VIBENCH_VERSION：Dispatcher、CLI 的下载和 /agent/v1 的响应都报它，不看 package.json', async () => {
     const server = await serving({ version: '0.16.0-local.202611131200' });
-    const dispatcher = await fetch(`${server.url}/dispatcher/download/darwin-arm64`);
+    const dispatcher = await fetch(`${server.url}/dispatcher/download/${platform}`);
     expect(dispatcher.status).toBe(200);
     expect(dispatcher.headers.get('x-vibench-version')).toBe('0.16.0-local.202611131200');
-    const cli = await fetch(`${server.url}/cli/download/darwin-arm64`);
+    const cli = await fetch(`${server.url}/cli/download/${platform}`);
     expect(cli.status).toBe(200);
     expect(cli.headers.get('x-vibench-cli-version')).toBe('0.16.0-local.202611131200');
 
@@ -89,9 +91,9 @@ describe('发给设备的两个二进制报的版本', () => {
 
   it('没设：仍是 apps/dispatcher、apps/cli 的 package.json 里的版本（dev、e2e、live worktree 行为不变）', async () => {
     const server = await serving();
-    const dispatcher = await fetch(`${server.url}/dispatcher/download/darwin-arm64`);
+    const dispatcher = await fetch(`${server.url}/dispatcher/download/${platform}`);
     expect(dispatcher.headers.get('x-vibench-version')).toBe(DISPATCHER_VERSION);
-    const cli = await fetch(`${server.url}/cli/download/darwin-arm64`);
+    const cli = await fetch(`${server.url}/cli/download/${platform}`);
     expect(cli.headers.get('x-vibench-cli-version')).toBe(CLI_VERSION);
   });
 
@@ -99,16 +101,16 @@ describe('发给设备的两个二进制报的版本', () => {
     const dir = temp();
     const pkg = file(dir, 'package.json', JSON.stringify({ version: '9.9.9' }));
     const server = await serving({ dispatcherPackage: pkg });
-    expect((await fetch(`${server.url}/dispatcher/download/darwin-arm64`)).headers.get('x-vibench-version')).toBe(
+    expect((await fetch(`${server.url}/dispatcher/download/${platform}`)).headers.get('x-vibench-version')).toBe(
       '9.9.9',
     );
     writeFileSync(pkg, JSON.stringify({ version: '9.9.10' }));
-    expect((await fetch(`${server.url}/dispatcher/download/darwin-arm64`)).headers.get('x-vibench-version')).toBe(
+    expect((await fetch(`${server.url}/dispatcher/download/${platform}`)).headers.get('x-vibench-version')).toBe(
       '9.9.10',
     );
 
     rmSync(pkg);
-    const missing = await fetch(`${server.url}/dispatcher/download/darwin-arm64`);
+    const missing = await fetch(`${server.url}/dispatcher/download/${platform}`);
     expect(missing.status).toBe(404);
     expect(((await missing.json()) as any).error.code).toBe('dispatcher_unavailable');
   });
@@ -120,8 +122,8 @@ describe('发给设备的两个二进制报的版本', () => {
       dispatcherPackage: join(dir, 'missing.json'),
       cliPackage: join(dir, 'missing.json'),
     });
-    expect((await fetch(`${server.url}/dispatcher/download/darwin-arm64`)).status).toBe(200);
-    expect((await fetch(`${server.url}/cli/download/darwin-arm64`)).status).toBe(200);
+    expect((await fetch(`${server.url}/dispatcher/download/${platform}`)).status).toBe(200);
+    expect((await fetch(`${server.url}/cli/download/${platform}`)).status).toBe(200);
   });
 });
 
