@@ -11,8 +11,12 @@ import { VersionGate } from '@/lib/connection/version-gate.ts';
 import type { WebAuthn } from '@/lib/passkey.ts';
 import { followNotice, type NoticeMessage } from '@/lib/notice-intent.ts';
 import { createPushClient, type NoticeMarks } from '@/lib/push-client.ts';
+import { createPictureStore } from '@/lib/comment-pictures.ts';
+import { createCommentSender } from '@/lib/comment-sending.ts';
+import { createFlagReports } from '@/lib/coordinator-flag-reports.ts';
 import { createAnnotationDrafts } from '@/lib/coordinator-annotations.ts';
 import { createAnswerStore } from '@/lib/coordinator-answer-draft.ts';
+import { localId } from '@/lib/local-id.ts';
 import { createPermissionAsksStore } from '@/lib/permissions.ts';
 import { clearQuestionDrafts } from '@/lib/question-draft.ts';
 import type { ShellUpdates } from '@/lib/shell-update.ts';
@@ -25,6 +29,9 @@ import { createPagePresence, followPage } from '@/lib/page-presence.ts';
 import type { PresenceClock } from '@/lib/user-presence.ts';
 import { type EventSourceLike, PushStream } from '@/lib/stream.ts';
 import { ServerSync } from '@/lib/sync.ts';
+import { createUnsavedEdits } from '@/lib/unsaved-edits.ts';
+import { createUpdateMarks } from '@/lib/update-marks.ts';
+import { UpdateWatch } from '@/lib/update-watch.ts';
 import { recordSwitch, TrafficRecorder } from '@/lib/traffic-recorder.ts';
 import type { ConnectionControl } from '@/lib/tunnel/connection.ts';
 import { type DownloadStarter, Downloads } from '@/lib/tunnel/download.ts';
@@ -129,8 +136,25 @@ export const coordinatorDrafts = createKeptDraftStore(drafts);
 /** The answer panel's drafts, in this tab's storage, and the submissions on their way. */
 export const answerDrafts = createAnswerStore(tabStorage);
 
+/** The bytes of the pictures of those, in this browser's IndexedDB. */
+export const draftPictures = createPictureStore({ idb: () => globalThis.indexedDB });
+
 /** Annotations on Artifacts not sent yet, in this browser's storage by host. */
-export const annotationDrafts = createAnnotationDrafts(localStorageOf);
+export const annotationDrafts = createAnnotationDrafts(localStorageOf, draftPictures);
+
+/** Sends what was done with files, their pictures first, in one message of the user's to the Router. */
+export const sendReview = createCommentSender({
+  read: (id, { id: picture, from }) => (from ? api.readCoordinatorFile(id, from.file) : draftPictures.read(picture)),
+  upload: (picture, meta) => api.uploadAttachment(picture, meta),
+  say: (id, attachments, target) => sync.coordinators.send(id, '', attachments, target),
+  newId: localId,
+});
+
+/** The notes on Flags reported as handled, until they are sent: with the page. */
+export const flagReports = createFlagReports({
+  say: (id, n, note, sendId) => sync.coordinators.reportFlag(id, n, note, sendId),
+  newId: localId,
+});
 
 /** Per-device macOS permission waiting state; outlives remounts across breakpoints/steps (R9). */
 export const permissionAsks = createPermissionAsksStore();
@@ -144,12 +168,20 @@ export function afterCancelled(run: () => void): () => void {
   return () => clearTimeout(timer);
 }
 
+/** What a reload of the page would lose: whatever holds one says so (app/use-unsaved-edit.ts). */
+export const unsavedEdits = createUnsavedEdits();
+
+/** What this browser answered and saw of updates. */
+export const updateMarks = createUpdateMarks(localStorageOf);
+
 /** What the page does about the versions: this page is the Mac's own, so it asks the user to reload. */
 export const versionControl = new VersionControl(version, {
   mode: { kind: 'local' },
   reloader: {
     marks: typeof window === 'undefined' ? undefined : tabStorage(),
+    build: WEB_BUILD.build,
     flushDrafts: drafts.flush,
+    unsaved: unsavedEdits,
     reload: () => window.location.reload(),
   },
 });
@@ -242,6 +274,30 @@ export function tunnelReplaced(): void {
 /** What the browser says of the page, for the connection notices; followed from `startRuntime`. */
 export const presence = createPagePresence();
 
+/** The page through a restart of Vibench for an update; started with the host, in `startRuntime`. */
+export const updateWatch = new UpdateWatch({
+  local: () => hosted.connection === undefined,
+  build: WEB_BUILD.build,
+  gate: version,
+  stream,
+  presence,
+  change: versionControl,
+  unsaved: unsavedEdits,
+  read: () => queryClient.fetchQuery({ queryKey: queryKeys.update, queryFn: api.getUpdate, staleTime: 0, retry: false }),
+  lostLogin: (error) => error instanceof ApiError && error.status === 401,
+  flushDrafts: drafts.flush,
+  reload: () => window.location.reload(),
+  marks: tabStorage,
+  kept: localStorageOf,
+  clock: {
+    now: () => Date.now(),
+    every: (run, ms) => {
+      const timer = setInterval(run, ms);
+      return () => clearInterval(timer);
+    },
+  },
+});
+
 /** The clock and the window's focus that say whether the user is at a desktop page (lib/user-presence.ts). */
 export const userClock: PresenceClock = { now: () => Date.now(), focused: () => document.hasFocus() };
 let started = false;
@@ -280,6 +336,7 @@ export function startRuntime(mode: RuntimeMode = { kind: 'local' }): void {
   dock.start(mode.kind === 'hosted' ? `host:${mode.hostId}` : 'local');
   annotationDrafts.start(mode.kind === 'hosted' ? `host:${mode.hostId}` : 'local');
   coordinatorOutbox.start(mode.kind === 'hosted' ? `host:${mode.hostId}` : 'local');
+  window.addEventListener('storage', updateMarks.follow);
   const connection = mode.kind === 'hosted' ? mode.connection : undefined;
   if (mode.kind === 'hosted') {
     transport = mode.connection;
@@ -322,6 +379,7 @@ export function startRuntime(mode: RuntimeMode = { kind: 'local' }): void {
     push.onNotice((message) => void openNotice(message));
   }
 
+  updateWatch.start(mode.kind === 'hosted' ? `host:${mode.hostId}` : 'local');
   // While the versions differ, reads pause with what they hold (connection/online.ts).
   onlineManager.setEventListener((setOnline) => onlineWhileVersionsAllow(version, setOnline));
   void version.check();
@@ -380,10 +438,12 @@ export function forgetHost(): void {
   coordinatorDrafts.clear();
   coordinatorOutbox.clear();
   annotationDrafts.clear();
+  flagReports.clear();
   dock.clear();
   clearQuestionDrafts(tabStorage());
   answerDrafts.clearAll();
   permissionAsks.clear();
+  updateWatch.forget();
   window.history.replaceState(null, '', '/');
 }
 

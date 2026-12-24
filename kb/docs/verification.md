@@ -1,6 +1,6 @@
 ---
 created: 2026-09-29
-updated: 2026-11-18
+updated: 2026-12-24
 tags:
   - verification
   - testing
@@ -49,11 +49,55 @@ tags:
 plan 要求时才做。各步的操作见 `kb/docs/verification-steps.md`，其中「准备」和「结束时的清理」两节每次都用。
 
 - 用 `pnpm stack`，不用 dev、live 或 Orbit。状态文件（`VIBENCH_STACK_STATE`）放在本轮的归档目录里，所有命令用同一个。
+- **会动到 Vibench 服务的升级演练，只在用户在场时跑**，装在隔离目录里的也算。2026-12-24，一次升级走查用了隔离的 `HOME` 和假的 `launchctl`（`VIBENCH_LAUNCHCTL`），但 `service-run` 启动自动恢复时没把这个变量传下去，`vibench upgrade --recover` 调了真的 `launchctl`，把 live 的 `com.vibench.server` 和 `com.vibench.dispatcher` 卸掉，换成了演练的那份。没有人在场，过了几个小时才发现，进行中的会话全部结束。
 - agent-browser 用唯一的 session 名。
 - 验证可能跨过凌晨时，先在后台 `caffeinate -is -t <秒>`。
 - 先用一个最小的真实回合确认账号和额度，再进长流程。
 - `stack down` 会删掉临时仓库，要留的证据先复制出来。
 - 只清理自己启动的东西：已在运行的 dev、Storybook，别人的 stack 和浏览器不动。
+
+## 升级的走查：临时安装的主机
+
+改了 `apps/cli/src/admin/` 里的升级、后台更新程序、launchd，Server 的更新接口，或者网页上的更新时用。脚本在 `apps/e2e/upgrade-walk/`，每份开头写着用法，产物都在 checkout 的 `tmp/upgrade-walk/`。
+
+**先问用户两件事**：用证书签名打包，和走查本身（上面「只在用户在场时跑」对它也有效）。自检、不签名的编译不用问。
+
+- **主机**：根目录在 `/private/tmp/vb-w3`，有自己的 `HOME`，端口 51979–51981。装的是编译、签名过的包，数据和会话都是真的，Agent 是 `fake-claude.mjs`（记得住说过的话，不花额度）。`walk.mjs` 用网页的接口登录、发消息、下载、重启更新，`site.mjs` 充当下载站，能限速、断网。
+- **隔离**：每个场景都经 `run.sh` 在 macOS 沙箱里跑：里面运行不了真实的 `launchctl`，写不了 `~/.vibench`，连不上本机以外的地址和已经有人监听的端口。它在前后各记一次 live 两个服务的进程号，**变了就以 90 退出：停下来，马上告诉用户**。
+- **步骤**（在要验的 checkout 里，先提交，没提交的改动编不进去）：
+  1. `apps/e2e/upgrade-walk/self-check.sh`，约一分钟，要 `0 wrong`。
+  2. `build.sh compile [提交]`，约一分钟：这个提交编一份，`broken-version.py` 改出来的「起不来的版本」编一份。
+  3. `build.sh pack`：签名，打成 9.9.0–9.9.4，其中 9.9.2 起不来。要写成稳定版并用 Developer ID 签名，否则网页的更新按「自己构建的」拒绝。
+  4. 跑下面的 A、B，或者开着给浏览器用。
+  5. `build.sh clean`，再删掉 `/private/tmp/vb-w3`。**这些包带着我们的签名，写着是稳定版，走查完就删，不放到别处。**
+- **A，替身 `launchctl`**：`walk-all.sh` 从空主机连走七个场景，约 3 分半，每个打印一行：装 9.9.0；同时发 10 个下载，停、启两个服务（等于注销再登录），在回合中间同时发 10 个重启；起不来的包；下载时杀更新程序，再断网 20 秒；换版本时杀更新程序；确认后关掉终端；会话里的 Agent 发起升级。
+- **B，真实的 `launchd`**：只在测试机上跑，约 20 秒。`broker.py` 认测试机的标志（`scripts/remote-test-host.sh` 建的 `~/vibench-remote/repo.git`），别处直接拒绝，没有开关。只有它能在沙箱外调 `launchctl`，标签写死为 `dev.vibench.p3a-probe.{server,dispatcher,updater}`，任务本身也在沙箱里，结束或被杀都会全部 `bootout` 并删掉 plist。远程测试也在那台上跑，不动它们的东西。在 checkout 的根目录：
+
+  ```bash
+  H=$(git config vibench.remoteTestHost)
+  ssh "$H" 'umask 077; mkdir ~/vb-upgrade-walk'
+  rsync -aR apps/e2e/upgrade-walk deploy/release/install.sh mise.toml tmp/upgrade-walk/packages/vibench-9.9.[01]-* "$H:vb-upgrade-walk/"
+  ssh "$H" 'cd ~/vb-upgrade-walk/apps/e2e/upgrade-walk && ./self-check.sh &&
+    ./run.sh /bin/bash $PWD/walk.sh install && ./run.sh --launchd /bin/bash $PWD/walk.sh probe 9.9.0 9.9.1'
+  # 跑完，不管成没成：
+  ssh "$H" 'find ~/vb-upgrade-walk /private/tmp/vb-w3 -delete
+    for n in updater dispatcher server; do launchctl print gui/$(id -u)/dev.vibench.p3a-probe.$n > /dev/null 2>&1 && echo "还在：$n"; done'
+  ```
+- **开着给浏览器用**：`run.sh /bin/bash $PWD/walk.sh install`，再 `run.sh /bin/bash $PWD/walk.sh open 9.9.1`（在 `apps/e2e/upgrade-walk/` 里，后一条放后台，一直开到叫它停）。浏览器打开 `http://127.0.0.1:51980`，账号 `probe`，密码 `walk-password-1`。出各种情况靠往 `/private/tmp/vb-w3/tell` 写一行，例如 `echo 'rate 2000000' > /private/tmp/vb-w3/tell`：
+
+  | 写什么 | 出什么 |
+  |---|---|
+  | `offer 9.9.3`、`offer none` | 有新版本可下，或者没有 |
+  | `rate <每秒字节数>`，`rate 0` 是不限速 | 下载慢得看得清进度 |
+  | `down <秒>` | 下载站断网这么久。不能提前恢复，只能等到点。要试「网络回来后再试一次」用 `down 45`，约 36 秒后报失败 |
+  | `kill` | 更新程序被杀：下载时是失败，换版本时是自动退回 |
+  | `relogin` | 两个服务停了再起，等于重新登录 |
+  | `vibench upgrade --yes` | 更新是从终端开始的，网页取消不了 |
+  | `stop` | 收尾，核对什么都没留下 |
+
+  起不来的版本用 `offer 9.9.2`。下载的包坏了，在 `offer` 之后改 `tmp/upgrade-walk/packages/` 里那个文件；准备好的那份坏了，改 `/private/tmp/vb-w3/home/.vibench/versions/.ready/package/` 里的文件。**磁盘满、新版本读不了现在的数据、新旧两个版本都起不来，它出不来**，用替身数据看界面。
+- **改了 `run.sh`、`vibench.sb` 或 `broker.py`**：跑 `self-check.sh`，再请另一个 Agent 核对。它跑三份：`check.sh` 从里面试每一条出去的路，`probe-check.py` 用假的 `launchctl` 试 `broker.py`，`run-check.py` 试各种中断之后有没有留下东西。
+- **容易看错的**：走查的几个包出自同一个提交，构建号相同，所以更新完网页不会自己刷新，要看刷新就从两个提交各打一个包；五分钟内自动恢复过的会话不会再自动恢复，所以要看「接着做」的场景都用新会话；同一项目的第二个 Issue 要排队等主目录，新会话开在 worktree 里；界面上「几条会话在工作」来自 30 秒一次的采样，刚开始的回合数不到。`run.sh --launchd` 退出 92 是 `broker.py` 没有好好结束，原因在它上面那一行。
 
 ## 报告
 

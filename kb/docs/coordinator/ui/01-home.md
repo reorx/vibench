@@ -12,6 +12,8 @@ tags:
 >
 > 窄屏的 `/` 是收件箱、列表和新建。桌面用 `/?new=1` 仍能打开原页，点「新建 Coordinator」选项目，再进空工作页。这个入口的「高级」能改读项目、Coordinator 的模型、Worker 中途通知和 Worker 互发消息，没改的按配置文件。
 
+> 有新版 Vibench 时，手机列表最上面有更新的卡片，菜单按钮左边有「1.4.0 等重启」这样的提示，见 [更新 Vibench 的几处提示](../../web/home-and-projects.md#更新-vibench-的几处提示)。
+
 画框：① 首页（`Main.dc.html`）、新建：选项目和「高级」（`New.dc.html`），⑤ 新建后空的 Coordinator（`Empty.dc.html`）点 Home 回来也是首页。要有什么见 PRD 5.4「入口：Coordinator 首页」。
 
 **桌面上已被 Deck 取代**（D357，`04-deck.md`）：这一页的列表和「等你处理」都在 Deck 上。
@@ -37,7 +39,7 @@ Coordinator 自己的首页，管两件事：所有 Coordinator 的列表和新�
 - 下面是 `open` 的 Coordinator，一行一个，最近有活动的在上：
   - 左边一个图标，取最要你注意的那一样：有事等你是琥珀色的 `waiting_user`，Router 停下了是红色的 `error`，有 Worker 在工作是 `working`，都没有是 `idle`。
   - 第一行 `title`。
-  - 第二行「项目 · N 个在工作」，后面接着「等你 N」（琥珀色，有 `open` 的 Question 的组数加 `blocking` 的 Flag 数）或「Router 停下了」（红色）。
+  - 第二行「项目 · N 个在工作」，后面接着「等你 N」（琥珀色，有 `open` 的 Question 的组数加 `blocking` 的 Flag 数，已报告处理的 Flag 不算）或「Router 停下了」（红色）。
   - 右边是最近一次活动在多久以前，超过一天写「昨天」或日期。
 - `ended` 的折成一行「已 end · N」，点了展开。展开后的 `title` 是灰的，第二行写哪天 end 的。刚 end 的挪进这里，也从「等你处理」里拿掉（画框 ⑧ 回首页能看到）。
 - 点一行进到那个 Coordinator 的工作页（`02-work.md`）。

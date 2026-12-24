@@ -7,6 +7,8 @@ import type {
   WebAuthnJSON,
 } from '@vibench/http';
 import { ApiError, createApiClient, OutcomeUnknownError, VersionMismatchError } from '../api/client.ts';
+import { changePage, type PageSource, startChange } from '../connection/page-change.ts';
+import { forgetReloads, type Reloader, type ReloadOutcome } from '../connection/reload.ts';
 import {
   CLIENT_VERSIONS,
   type HostVersions,
@@ -77,7 +79,8 @@ export type PairingState =
   | { step: 'waiting'; connection: ConnectionState }
   /** Whoever answered could not prove the link's key: nothing is trusted, nothing kept. */
   | { step: 'identity_failed' }
-  | { step: 'version'; direction: VersionDirection; host: HostVersions }
+  /** The host has other versions than this page: the page that goes with it is fetched, or why not (`outcome`). */
+  | { step: 'version'; direction: VersionDirection; host: HostVersions; outcome: ReloadOutcome | undefined }
   | {
       step: 'ready';
       link: PairingLink;
@@ -106,7 +109,7 @@ export interface PairingControl {
   register(name: string): Promise<void>;
   /** 已有通行密钥，直接登录. */
   login(): Promise<void>;
-  /** 重试: of the connection while waiting, of reading the link after a failure, of saving. */
+  /** 重试: of the connection while waiting, of reading the link after a failure, of saving, of changing the page. */
   retry(): Promise<void>;
   /** Given up: the candidate's tunnel closes. */
   close(): void;
@@ -123,6 +126,11 @@ export interface PairingFlowOptions {
   tabs?: TabSync;
   /** The page's versions, as its version gate compares them. */
   client?: VersionPair;
+  /**
+   * Changes the page for the host's (connection/page-change.ts); `reloader.reload` opens it with this link
+   * again. Without it a host with other versions is only said.
+   */
+  pages?: { shell: PageSource; reloader: Reloader };
   now?: () => number;
   random?: () => number;
 }
@@ -227,6 +235,8 @@ export class PairingFlow implements PairingControl {
         return this.discover();
       case 'save_failed':
         return this.keep(this.keptName);
+      case 'version':
+        return this.changeAgain(this.state.outcome);
       case 'storage_failed':
         return this.start();
     }
@@ -247,14 +257,38 @@ export class PairingFlow implements PairingControl {
     if (this.closed) return;
     switch (versions.status) {
       case 'equal':
+        forgetReloads(this.options.pages?.reloader.marks);
         return this.readLink();
       case 'mismatch':
-        return this.set({ step: 'version', direction: versions.direction, host: versions.host });
+        return this.toHostPage(versions.direction, versions.host);
       case 'unreadable':
         return this.set({ step: 'failed', error: new VersionMismatchError(versions) });
       default:
         return this.stalled();
     }
+  }
+
+  /** The host proved its key and has other versions: the page that has them goes on with this link. */
+  private async toHostPage(direction: VersionDirection, host: HostVersions): Promise<void> {
+    const { pages } = this.options;
+    const { hostId, relayUrl } = this.offer;
+    const { apiVersion, tunnelVersion } = host;
+    const target = { relayOrigin: new URL(relayUrl).origin, hostId, apiVersion, tunnelVersion };
+    const outcome = pages && startChange(target, direction, pages.shell, pages.reloader);
+    const state: PairingState = { step: 'version', direction, host, outcome };
+    this.set(state);
+    if (!pages || outcome !== 'switching') return;
+    const changed = await changePage(target, pages.shell, pages.reloader, () => this.state === state && !this.closed);
+    if (changed) this.set({ ...state, outcome: changed });
+  }
+
+  /** 再试一次: asked anew. The mark of the reload could not be written: the user's reload needs none. */
+  private async changeAgain(outcome: ReloadOutcome | undefined): Promise<void> {
+    const reloader = this.options.pages?.reloader;
+    if (outcome === 'switching' || outcome === 'reloading') return;
+    if (outcome === 'mark_unsaved') return reloader?.reload();
+    forgetReloads(reloader?.marks);
+    await this.discover();
   }
 
   /** The versions could not be asked: why, as the connection has it. */

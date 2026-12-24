@@ -6,7 +6,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Wordmark } from '@/components/wordmark.tsx';
 import { ApiError } from '@/lib/api/client.ts';
-import { upgradeNotice } from '@/lib/connection/version-notice.ts';
+import { CHANGE_FAILED, CHANGED_IN_VAIN, CHANGING_PAGE, upgradeNotice } from '@/lib/connection/version-notice.ts';
 import { CopyUpgrade } from './CopyUpgrade.tsx';
 import { CLIENT_VERSIONS } from '@/lib/connection/versions.ts';
 import { formatClock } from '@/lib/format.ts';
@@ -88,7 +88,7 @@ function Step({
         </Said>
       );
     case 'version':
-      return <Version state={state} back={back} onReload={onReload} />;
+      return <Version state={state} flow={flow} back={back} />;
     case 'ready':
       return <Ready state={state} flow={flow} device={device} back={back} />;
     case 'host_unavailable':
@@ -217,35 +217,75 @@ function Waiting({
   );
 }
 
+/** The Mac has other versions: the page that goes with it is on its way and goes on with this link, or why not. */
 function Version({
   state,
+  flow,
   back,
-  onReload,
 }: {
   state: Extract<PairingState, { step: 'version' }>;
+  flow: PairingControl;
   back: ReactNode;
-  onReload: () => void;
 }) {
-  const notice = upgradeNotice(state.direction, true);
+  const notice = versionText(state);
   return (
-    <Said title={notice.title} body={notice.body} tone="danger">
-      <details>
-        <summary>详细信息</summary>
-        <p className="mt-3 font-mono text-[0.8125rem] text-muted-foreground">
-          网页 API {CLIENT_VERSIONS.apiVersion} · 隧道 {CLIENT_VERSIONS.tunnelVersion}；Mac API {state.host.apiVersion}{' '}
-          · 隧道 {state.host.tunnelVersion}
-        </p>
-      </details>
+    <Said title={notice.title} body={notice.body} tone={notice.changing ? undefined : 'danger'}>
+      {!notice.changing && (
+        <details>
+          <summary>详细信息</summary>
+          <p className="mt-3 font-mono text-[0.8125rem] text-muted-foreground">
+            网页 API {CLIENT_VERSIONS.apiVersion} · 隧道 {CLIENT_VERSIONS.tunnelVersion}；Mac API{' '}
+            {state.host.apiVersion} · 隧道 {state.host.tunnelVersion}
+          </p>
+        </details>
+      )}
       {notice.copy && <CopyUpgrade />}
-      {state.direction !== 'host_older' && (
-        <Button type="button" size="lg" className="mt-6 w-full" onClick={onReload}>
-          <RefreshCw />
-          刷新页面
+      {notice.again && (
+        <Button type="button" size="lg" className="mt-6 w-full" onClick={() => void flow.retry()}>
+          <RotateCw />
+          {notice.again}
         </Button>
       )}
       {back}
     </Said>
   );
+}
+
+function versionText({ direction, outcome }: Extract<PairingState, { step: 'version' }>): {
+  title: string;
+  body: string;
+  changing?: boolean;
+  copy?: object;
+  again?: string;
+} {
+  switch (outcome) {
+    case 'switching':
+    case 'reloading':
+      return {
+        title: CHANGING_PAGE,
+        body: '这台 Mac 上的 Vibench 和这个网页版本不同。换好后自动刷新并接着配对，不用重新扫码。',
+        changing: true,
+      };
+    case 'switch_failed':
+      return {
+        title: CHANGE_FAILED,
+        body: '网络断了，或者这台设备的存储空间不够。配对链接没有用掉，联网后再试。一直不行，就完全退出浏览器，再打开一次配对链接。',
+        again: '再试一次',
+      };
+    case 'reloaded_before':
+      return {
+        title: CHANGED_IN_VAIN,
+        body: '已经为 Mac 的这个版本刷新过一次。配对链接没有用掉，可以再试。',
+        again: '再试一次',
+      };
+    case 'drafts_unsaved':
+    case 'mark_unsaved':
+      return { title: '网页需要刷新一次', body: '刷新后接着配对，不用重新扫码。', again: '刷新' };
+    default: {
+      const notice = upgradeNotice(direction, { pairing: true, noPage: outcome === 'no_page' });
+      return { ...notice, again: outcome === undefined || notice.copy ? undefined : '再试一次' };
+    }
+  }
 }
 
 /** The Mac checked: its name, this device's, and the two ways to log in. */

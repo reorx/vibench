@@ -36,6 +36,7 @@ import type {
   Submission,
   WorkbenchCard,
   WorkbenchList,
+  UpdateStatus,
 } from './api/types.ts';
 import { tabOf } from './workbench.ts';
 import type { Review } from './plan-review.ts';
@@ -211,6 +212,9 @@ export class ServerSync {
       case 'appearance.updated':
         if (isAppearance(event.appearance)) this.storeAppearance(event.appearance);
         return;
+      case 'update.changed':
+        void this.queryClient.invalidateQueries({ queryKey: queryKeys.update });
+        return;
     }
   }
 
@@ -218,6 +222,16 @@ export class ServerSync {
     // A read started before registration must not bring the input back.
     void this.queryClient.cancelQueries({ queryKey: queryKeys.relayStatus });
     this.queryClient.setQueryData(queryKeys.relayStatus, status);
+  }
+
+  /** The update as an action on it answered. A read on its way does not know of that yet. */
+  async storeUpdate(status: UpdateStatus): Promise<void> {
+    const queryKey = queryKeys.update;
+    const reading = this.queryClient.isFetching({ queryKey }) > 0;
+    await this.queryClient.cancelQueries({ queryKey });
+    this.queryClient.setQueryData<UpdateStatus>(queryKey, status);
+    // It may have begun for a later step than the answer's.
+    if (reading) void this.queryClient.invalidateQueries({ queryKey });
   }
 
   storeSetupGuide(guide: SetupGuide): void {

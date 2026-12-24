@@ -7,7 +7,7 @@
 #   by hand, check      publishes nothing: compares what is served with the commits it is from
 #   by hand, rollback   the version before, or the one given
 #
-#   plan -> build -> publish -> announce (a stable version only)
+#   plan -> build -> publish -> announce -> discord (the last two for a stable version only)
 #
 # A migration of the database that is not applied stops the run, and so does a variable that is not as declared: both
 # are changed by a person. What the jobs run is in landing-design/publish/ci/. deploy/test/site-workflow.test.ts holds
@@ -99,6 +99,7 @@ jobs:
           persist-credentials: false
           ref: ${{ needs.plan.outputs.worker }}
           path: code
+          fetch-depth: 0 # a test runs the pages of an earlier release, and is skipped without them
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: env.PAGES_IN == 'pages'
         with:
@@ -235,3 +236,17 @@ jobs:
         env:
           VERSION: ${{ inputs.version }}
           GH_TOKEN: ${{ github.token }}
+
+  discord:
+    # The website stays published whatever becomes of this. After it was published already the jobs before are skipped,
+    # and without !cancelled() that would skip this one too.
+    name: Discord 公告
+    needs: announce
+    if: >-
+      !cancelled() && github.repository == 'reorx/vibench-full' &&
+      needs.announce.result == 'success' && needs.announce.outputs.version != ''
+    uses: ./.github/workflows/release-announce.yml
+    with:
+      version: ${{ needs.announce.outputs.version }}
+    secrets:
+      DISCORD_RELEASE_BOT_TOKEN: ${{ secrets.DISCORD_RELEASE_BOT_TOKEN }}

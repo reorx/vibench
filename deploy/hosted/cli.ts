@@ -270,6 +270,7 @@ async function main() {
       sha256: { type: 'string' },
       'check-only': { type: 'boolean' },
       ref: { type: 'string' },
+      'keep-days': { type: 'string' },
     },
   });
   const [kind, command, buildId] = positionals;
@@ -280,16 +281,20 @@ async function main() {
   if (profile !== undefined && profile !== 'app' && profile !== 'nightly')
     throw new Error('invalid --profile app|nightly');
   if (
-    !['build', 'deploy', 'status', 'rollback'].includes(command ?? '') ||
+    !['build', 'deploy', 'status', 'rollback', 'prune'].includes(command ?? '') ||
     positionals.length > (command === 'rollback' ? 3 : 2)
   )
     throw new Error(
-      'usage: build [--ref COMMIT] | deploy --host HOST --yes [--archive TAR [--sha256 DIGEST]] [--check-only] | status --host HOST | rollback SHA --host HOST --yes',
+      'usage: build [--ref COMMIT] | deploy --host HOST --yes [--archive TAR [--sha256 DIGEST]] [--check-only] | status --host HOST | rollback SHA --host HOST --yes | prune --host HOST [--keep-days 90] [--yes: without it only prints]',
     );
   if (values.sha256 !== undefined && (command !== 'deploy' || !values.archive || !/^[a-f0-9]{64}$/.test(values.sha256)))
     throw new Error('--sha256 requires deploy with --archive and a SHA-256 digest');
   if (values['check-only'] && (command !== 'deploy' || values['local-target']))
     throw new Error('--check-only requires a production deploy');
+  const keepDays = values['keep-days'];
+  if (command === 'prune' && kind !== 'hosted') throw new Error('prune is only of a hosted site');
+  if (keepDays !== undefined && (command !== 'prune' || !/^[1-9][0-9]{0,3}$/.test(keepDays)))
+    throw new Error('--keep-days takes a number of days, on prune');
   const script = values['install-script'];
   if (
     (values.release !== undefined || script !== undefined) &&
@@ -311,7 +316,8 @@ async function main() {
     throw new Error('--probe-url only belongs to a --local-target rehearsal');
   if (values['sandbox-probe-url'] && !values['probe-url'])
     throw new Error('--sandbox-probe-url only belongs to a --probe-url rehearsal');
-  if (command !== 'status' && !values.yes) throw new Error('--yes required');
+  // prune without it says what it would remove.
+  if (command !== 'status' && command !== 'prune' && !values.yes) throw new Error('--yes required');
   const target = { host: 'vibench-hosted', root: profile ? profiles[profile].root : '/opt/vibench-relay' };
   if (values.host !== target.host) throw new Error('wrong host for component');
   if (command === 'rollback' && !/^[a-f0-9]{40}$/.test(buildId ?? ''))
@@ -342,6 +348,8 @@ async function main() {
     '--root',
     root,
     ...(command === 'rollback' ? ['--build', buildId!] : []),
+    ...(keepDays ? ['--keep-days', keepDays] : []),
+    ...(command === 'prune' && values.yes ? ['--apply'] : []),
   ];
   if (values['local-target']) {
     console.log(

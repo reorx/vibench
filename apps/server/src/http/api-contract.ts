@@ -27,6 +27,95 @@ export const API_FLAG_CHECK = {
   meta: 'meta.checks { workHours, taskAfterMs, flagEveryMs, muteTaskMaxMs, muteFlagMaxMs }: in force now, the file’s or the defaults; hours in the zone of the host',
 } as const;
 
+/**
+ * API 196 (kb/plans/2026-12-23-in-app-update/transaction.md T6). Between the start of a new version and its
+ * confirmation the Server takes nothing: whatever was asked did not happen, and the page may ask again.
+ */
+export const API_UPDATING = {
+  answer: '503 updating, no-store, without the version headers: also of /api/version, /agent/v1, /mcp, /dispatcher, /cli',
+  except: {
+    '/healthz': 'as always',
+    'GET /api/auth/me': '401 as always without a login cookie and an Authorization header; 503 with one, whether it is good or not',
+  },
+} as const;
+
+/**
+ * API 197 (kb/plans/2026-12-23-in-app-update/index.md). The web downloads a new version and restarts into it. Only a web
+ * login: neither a command line client nor a session.
+ */
+export const API_UPDATE = {
+  read: 'UpdateStatus; daily, blocked, ready, impact and run are new. GET looks nothing up',
+  check:
+    'looks for a new version now, at most 15 s and 10 s more for the programs of other platforms, and answers with what it found or error; 409 update_blocked for own_build and not_installed only',
+  download: {
+    request: '{ version: x.y.z }, the version the user saw; an address or a path cannot be given',
+    again: '202, and nothing starts, while that version is being downloaded or once it is ready',
+    refused:
+      '409 update_changed: latest is another one or none, looked up again before the answer; 409 update_blocked as blocked says, also while another version is downloaded',
+  },
+  restart: {
+    request: '{ version: x.y.z }, that of ready',
+    again: '202, and nothing starts, while it is restarting into that version',
+    replaces: 'a download of another version under way is cancelled first',
+    refused: '409 update_not_ready: ready is another one or none; 409 update_blocked as blocked says',
+  },
+  cancel:
+    'the download, or the checks before the restart (ready stays): answered once it is over, with run cancelled; 200 with nothing under way; 409 update_not_cancellable once it restarts or when a terminal began it',
+  notStarted: '502 update_start_failed: the program that does it did not start, nothing changed; message names the command',
+  succeeded: 'run.state alone tells: written before the doors open. failed with outcome stuck runs the new version too',
+  push: 'update.changed after each step and outcome, a new or gone latest or ready; at most once a second while it downloads',
+} as const;
+
+/**
+ * API 198 (kb/plans/2026-12-24-continuous-release/release.md「跳过的版本的说明」, device-programs.md「主机晚一点提示」).
+ */
+export const API_UPDATE_NOTES = {
+  skipped:
+    'latest, ready and run each have skipped: { version, notes }[], the versions between the installed one and theirs, newest first; [] when none was skipped or the release or the file does not tell. notes stays their own',
+  waiting:
+    '{ version, platforms, devices: names } or null: a newer version is public before the device programs of these platforms, which devices online or seen in the last 7 days need. latest is null until they are there or 24 h have passed since the version was first seen, kept over a restart; after that both are set',
+  again: 'while latest is held back it is looked up every hour, when daily; else once a day as before',
+} as const;
+
+/** API 199 (kb/plans/2026-12-24-flag-handled/index.md). The user reports a Flag as handled: a message that says which. */
+export const API_FLAG_HANDLED = {
+  request:
+    'POST /coordinators/:id/messages handled?: F<n>, with text and sendId alone, else 400 invalid_message; no such Flag: 404 not_found; closed or reported already: taken. Blank text: the default note is written in its place',
+  flag: 'flags[].reported: { entry, at, checking } | null. Null again once the Router, having read it, closed the Flag or updated it without checking, passed it over in two turns, or the message was cancelled',
+  attention: 'none for a Flag while it is reported, checking or not; status and blocking stay as they are',
+  entry: 'user.message handled?: { flag, title }, also on search hits and truncated previews; links the Flag',
+  tool: 'router.call update_flag { checking? }',
+  reminder: 'system.event flag_reminder, expects act, links the Flags; once a report',
+} as const;
+
+/** API 193 (kb/plans/2026-12-23-viewer-annotation/index.md). A comment on an Artifact takes pictures. */
+export const API_COMMENT_PICTURES = {
+  request:
+    'images?: 1-20 distinct indexes of attachments, on a ref with text; text may be blank with them. Each an image, in one ref only, else 400 invalid_request and the uploads stay',
+  read: 'images: the files of the comment as in attachments of the entry, [] without; on GET artifacts/:key/annotations and on said[] of GET artifacts/:key/page',
+  files: 'attachments of the entry lists them with the others, in the order given',
+} as const;
+
+/** API 195 (the same plan, 功能 2–4). A comment on a place the user marked on a web page or a picture. */
+export const API_FILE_MARKS = {
+  request:
+    'refs {to:A<n>-<version>,spot,text,images?}. spot: {file?: path among files, picture?: {item,side: before|now|after} an image on that page, element?: {words: 0..120, selector: 0..300}, rect: {x,y,w,h} finite, w and h not negative, in shares of a picture or CSS px from the element, pageWidth?: over 0, shot: index of an image among attachments, in no other place, or null}. text may be blank only with images. Else 400 invalid_request',
+  read: 'spot: null or as sent with shot: the file as in images, or null; on GET artifacts/:key/annotations and on said[] of GET artifacts/:key/page, where item is that of spot.picture',
+  page: 'GET …/files/:fileId?view=mark, see API_MARK_VIEW',
+} as const;
+
+/** API 192 (kb/plans/2026-12-23-router-interrupt/index.md). The user stops the block the Router is on. */
+export const API_ROUTER_INTERRUPT = {
+  request:
+    'POST /api/coordinators/:id/router/interrupt { batch: the block the user saw }, answered as router/retry; that block over, or stopped already: 200, nothing changes; 409 coordinator_router_not_processing while the Router waits or has stopped',
+  router:
+    'interrupting: asked, the block not ended yet. holdUntil: stopped with nothing of the user waiting, the Router takes nothing else before then; null otherwise',
+  block: 'state interrupted, over and not retried; the attempt’s outcome interrupted; a reply that came first: done as ever',
+  record:
+    'system.event router_interrupted { batch, words, calls, left }, entry numbers, to router; expects act when left has any, else info',
+  switched: 'session_switched reason interrupted: the turn did not end within 15 s, or nobody saw it end',
+} as const;
+
 /** API 190 (#177). What of a group the user cannot answer any more is left out of the line that says it waits. */
 export const API_GROUP_WAITING = {
   attention:
@@ -590,11 +679,12 @@ export const API_SUBMISSIONS = {
  * start with neither <!doctype nor <html) is the shared skeleton (@vibench/connection/artifact-page)
  * and then the file, whole, less a byte order mark: 200 with no ranges, never immutable, its ETag the
  * skeleton's and the file's SHA-256 hashed together. A complete document and any other type are the
- * file as without it. Any view but page and embed (API 49, API_EMBED_VIEW) is 400.
+ * file as without it. Any view but page, embed (API 49, API_EMBED_VIEW) and mark (API 195,
+ * API_MARK_VIEW) is 400.
  */
 export const API_PAGE_VIEW = {
   file: 'GET /api/issues/:issueId/files/:fileId',
-  query: { view: ['page', 'embed'] },
+  query: { view: ['page', 'embed', 'mark'] },
   sniffBytes: 1024,
   fragment: { status: 200, acceptRanges: 'none', cacheControl: 'private, no-cache', range: 'ignored' },
   invalidView: { status: 400, code: 'invalid_request' },
@@ -1089,7 +1179,7 @@ export const API_COORDINATOR_FILES = {
   message: {
     attachments: 'upload ids (upl_), at most 20, same login, unexpired, distinct names',
     blankTextWithAttachments: true,
-    refs: 'Router only, no @name, to or via. Up to 50 visible {to:E:n} or {to:A<n>-<version>,quote?:1..2000,text:1..8192,file?} or {to:A<n>-<version>,item:C<n>,text:1..8192}. file (API 187), only with quote: the path among files of the Markdown file quoted, without it the main file. Annotations allow blank body. Invalid references return 400.',
+    refs: 'Router only, no @name, to or via. Up to 50 visible {to:E:n} or {to:A<n>-<version>,quote?:1..2000,text:1..8192,file?} or {to:A<n>-<version>,item:C<n>,text:1..8192} or {to:A<n>-<version>,spot,text} (API 195: API_FILE_MARKS). file (API 187), only with quote: the path among files of the Markdown file quoted, without it the main file. images (API 193): API_COMMENT_PICTURES. Annotations allow blank body. Invalid references return 400.',
   },
   entry: {
     placement: {
@@ -1111,14 +1201,14 @@ export const API_COORDINATOR_FILES = {
     taskEvidence: 'evidence: string[]',
   },
   file: 'GET /api/coordinators/:id/files/:fileId',
-  annotations: 'exact version or 404, visible annotations: {entry,at,quote: string | null (whole file or item),item: string | null,file: string | null (main file),text}[] in Thread and message order',
+  annotations: 'exact version or 404, visible annotations: {entry,at,quote: string | null (whole file or item),item: string | null,file: string | null (main file),spot (API 195),text,images (API 193)}[] in Thread and message order',
   tree: 'GET /api/coordinators/:id/artifacts/:key/tree/:path{.+} exact version, main name or member relative path',
   replyFile: 'GET /api/coordinators/:id/reply-files/:n',
   replyFileState: {
     route: 'GET /api/coordinators/:id/reply-files/:n/state',
     states: ['live', 'gone', 'offline', 'unreadable'],
   },
-  query: { view: ['page', 'embed'] },
+  query: { view: ['page', 'embed', 'mark'] },
   replyFileChangedHeader: false,
   errors: {
     attachments_invalid: 409,
@@ -1458,6 +1548,12 @@ export const API_ROUTES = [
   { method: 'POST', path: '/api/coordinators/:id/router/retry', requests: ["c.req.param('id')"], statuses: ['200'] },
   {
     method: 'POST',
+    path: '/api/coordinators/:id/router/interrupt',
+    requests: ['readBody(c, coordinatorRouterInterruptBody)', "c.req.param('id')"],
+    statuses: ['200'],
+  },
+  {
+    method: 'POST',
     path: '/api/coordinators/:id/router/switch-model',
     requests: ['readBody(c, coordinatorRouterModelBody)', "c.req.param('id')"],
     statuses: ['200'],
@@ -1631,6 +1727,10 @@ export const API_ROUTES = [
   { method: 'GET', path: '/api/storage', requests: [], statuses: ['200'] },
   { method: 'POST', path: '/api/storage/:deviceId/measure', requests: ["c.req.param('deviceId')"], statuses: ['202'] },
   { method: 'GET', path: '/api/update', requests: [], statuses: ['200'] },
+  { method: 'POST', path: '/api/update/check', requests: [], statuses: ['200'] },
+  { method: 'POST', path: '/api/update/download', requests: ['readBody(c, updateVersionBody)'], statuses: ['202'] },
+  { method: 'POST', path: '/api/update/restart', requests: ['readBody(c, updateVersionBody)'], statuses: ['202'] },
+  { method: 'POST', path: '/api/update/cancel', requests: [], statuses: ['200'] },
   { method: 'GET', path: '/api/devices', requests: [], statuses: ['200'] },
   { method: 'DELETE', path: '/api/devices/:id', requests: ["c.req.param('id')"], statuses: ['204'] },
   { method: 'GET', path: '/api/devices/:id', requests: ["c.req.param('id')"], statuses: ['200'] },
@@ -2322,6 +2422,21 @@ export const API_EMBED_VIEW = {
   document: { status: 200, acceptRanges: 'none', cacheControl: 'private, no-cache', range: 'ignored' },
   tooLarge: { status: 413, code: 'file_too_large' },
   message: { key: 'vibenchPageSize', fields: ['w', 'h', 'vw', 'vh'] },
+} as const;
+
+/**
+ * API 195: an HTML file as a Coordinator's viewer shows it (`?view=mark`,
+ * kb/plans/2026-12-23-viewer-annotation/index.md): as API_EMBED_VIEW's, with the marking script (markDocument of
+ * @vibench/connection/mark-document) in place of the measuring one; it and the viewer talk in the messages of
+ * @vibench/connection/page-marks. One over 10 MiB (MARK_LIMIT) is as `?view=page`, without the script.
+ */
+export const API_MARK_VIEW = {
+  file: 'GET /api/coordinators/:id/files/:fileId and wherever ?view=page is read',
+  query: { view: 'mark' },
+  limit: 10485760,
+  document: { status: 200, acceptRanges: 'none', cacheControl: 'private, no-cache', range: 'ignored' },
+  tooLarge: 'as view=page',
+  messages: { viewer: 'vibenchMarks', page: 'vibenchMark' },
 } as const;
 
 /**

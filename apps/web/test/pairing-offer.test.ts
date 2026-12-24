@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { OFFER_LIMIT, offerInAddress, offerProblemText, parseOffer } from '../src/lib/pairing/offer.ts';
+import { fc } from '../../../packages/connection/test/support/property.ts';
+import { OFFER_LIMIT, offerFragment, offerInAddress, offerProblemText, parseOffer } from '../src/lib/pairing/offer.ts';
 
 // The pairing link (kb/plans/2026-10-29-hosted-pwa-relay/pairing-login.md「配对信封与本地解析」):
 // `<web origin>/#offer=<canonical base64url of the UTF-8 JSON>`, the JSON exactly
@@ -165,6 +166,25 @@ describe('解析配对链接', () => {
 });
 
 describe('地址栏里的配对链接', () => {
+  it('换网页时把配对信息写回地址：刷新后的网页读出一样的五项', () => {
+    const bytes = (length: number) =>
+      fc.uint8Array({ minLength: length, maxLength: length }).map((value) => Buffer.from(value).toString('base64url'));
+    const offers = fc.record({
+      format: fc.constant(1 as const),
+      relayUrl: fc.constant(BUILD.relayUrl),
+      hostId: bytes(32).map((id) => `rh_${id}`),
+      hostPublicKey: bytes(32),
+      token: bytes(32),
+    });
+    fc.assert(
+      fc.property(offers, (offer) => {
+        const opened = offerInAddress(`${BUILD.origin}/${offerFragment(offer)}`)!;
+        expect(opened.cleaned).toBe('/');
+        expect(parseOffer(opened.link, BUILD)).toEqual({ ok: true, offer });
+      }),
+    );
+  });
+
   it('带 #offer= 的地址：记下原链接，清掉 fragment 后的地址只剩路径和 query', () => {
     expect(offerInAddress(link())).toEqual({ link: link(), cleaned: '/' });
     expect(offerInAddress(`${BUILD.origin}/issues/x?y=1#offer=abc`)).toEqual({

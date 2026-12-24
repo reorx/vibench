@@ -16,7 +16,7 @@ import {
   useSyncExternalStore,
 } from 'react';
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover';
-import { ArrowDown, ArrowUp, ChevronLeft, PanelsTopLeft, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, PanelsTopLeft, X } from 'lucide-react';
 import type { MobileWork } from './use-mobile-work.ts';
 import { MobileActions, Progress } from './MobileWork.tsx';
 import { useLastReadMark, useMobileReading } from './use-mobile-reading.ts';
@@ -27,10 +27,12 @@ import { ReviewAsks } from './ReviewAsks.tsx';
 import { Requested, ReviewCard, ShelvedLine } from './ReviewCard.tsx';
 import { SentMessage } from './SentMessage.tsx';
 import { CancelButton, CancelledLine } from './CancelMessage.tsx';
+import { RouterAtWork, SendNowButton } from './InterruptRouter.tsx';
 import { canSend, type DraftStore, sendButton } from '../../lib/coordinator-draft.ts';
 import { unsettled } from '../../lib/coordinator-outbox.ts';
-import { pointedComments } from '../../lib/coordinator-annotations.ts';
+import { looseFiles, pointedComments } from '../../lib/coordinator-annotations.ts';
 import { storedArtifact } from '../../lib/coordinator-artifacts.ts';
+import { handledWords } from '../../lib/coordinator-flags.ts';
 import { filesSaidText, pastReviews } from '../../lib/coordinator-reviews.ts';
 import { quotedMessages, replyHold, type ReplyTarget, replyTarget, replyTo } from '../../lib/coordinator-refs.ts';
 import {
@@ -51,6 +53,7 @@ import {
   type HeldSwitch,
   heldSwitch,
   heldSwitchWords,
+  holdMinutes,
   queuedCaption,
   type RouterNotice,
   routerNotice,
@@ -83,6 +86,7 @@ import {
   pendingSwitchRequest,
   retriedStops,
   systemDetail,
+  interruptedWords,
   systemWords,
   systemWraps,
   toolLabel,
@@ -115,6 +119,7 @@ import { OpenIssueDialog } from './open-issue.ts';
 import { IssueCallCard } from './IssueCard.tsx';
 import { FileLinks, type MessageFileLinks, Pictures } from './MessageFiles.tsx';
 import { HoverTip, ThreadTips } from './HoverTip.tsx';
+import { PhoneHome } from './PhoneHome.tsx';
 import { CopyReply, ThreadToday, TimeMarkLine, useToday, When, WhenRoom } from './thread-time.tsx';
 import {
   AnnotationBoxes,
@@ -128,7 +133,6 @@ import {
 } from './Reply.tsx';
 import { MessageRail } from './MessageRail.tsx';
 import { PendingNote, PendingSaid, Sending, showPending, useOutgoing, useOwnPictures } from './PendingSaid.tsx';
-import { RetryLine } from './RetryLine.tsx';
 import { entryPlace, FoundAt, useFound } from './FoundAt.tsx';
 import { SearchBack, SearchButton, type Searching, SearchSheet } from './SearchMessages.tsx';
 import {
@@ -777,6 +781,7 @@ export function ThreadColumn({
         }
         recap={item.kind === 'block' ? recapCards.get(item.n) : undefined}
         overview={item.kind === 'block' ? overviewCards.get(item.n) : undefined}
+        holds={item.kind === 'queued' ? holdMinutes(router, item.entries, now.getTime()) : undefined}
         workers={workers}
         onWorker={worker}
         onGap={gap}
@@ -802,11 +807,7 @@ export function ThreadColumn({
               if (mobile && event.changedTouches[0]!.clientY - start.current > 54) mobile.open('global');
             }}
           >
-            {mobile && (
-              <button type="button" className="mob-icon" aria-label="回待办首页" onClick={mobile.home}>
-                <ChevronLeft size={22} />
-              </button>
-            )}
+            {mobile && <PhoneHome onHome={mobile.home} />}
             <button
               type="button"
               className={`title-btn${title ? '' : ' untitled'}${menu ? ' on' : ''}`}
@@ -814,7 +815,15 @@ export function ThreadColumn({
               aria-expanded={menu}
               onClick={() => (mobile ? mobile.open('menu') : setMenu(!menu))}
             >
-              <span>{title ?? '新的 Coordinator'}</span>
+              <span className="title-line">
+                <span className="title-name">{title ?? '新的 Coordinator'}</span>
+                {work.where.project && (
+                  <>
+                    {' '}
+                    <span className="title-project">{work.where.project}</span>
+                  </>
+                )}
+              </span>
               <Ic name="down" />
             </button>
             {headline && !mobile ? (
@@ -912,7 +921,8 @@ export function ThreadColumn({
                     <p className="h">对 Coordinator 说要做的事</p>
                     <p className="p">它把事情拆成 Task，开 Worker 去做；要你定的会问你。你不在时它接着推进。</p>
                     <p className="meta">
-                      {work.where.project} · {work.where.device} · {work.where.cwd}
+                      {work.where.project && `${work.where.project} · `}
+                      {work.where.device} · {work.where.cwd}
                     </p>
                   </div>
                 ) : (
@@ -1046,7 +1056,7 @@ export function ThreadColumn({
               {/* The panel hangs above this line: right on top of the bar, over the Thread. */}
               {panel ? <div className="apn-anchor">{panel}</div> : null}
               {mobile ? (
-                <MobileActions mobile={mobile} work={work} now={now} onShelve={onShelve} />
+                <MobileActions mobile={mobile} work={work} now={now} onShelve={onShelve} onEntry={onEntry} />
               ) : ended ? null : (
                 <>
                   <ReviewAsks now={now} onShelve={onShelve} />
@@ -1350,6 +1360,7 @@ const ThreadPiece = memo(function ThreadPiece({
   switchPending,
   recap,
   overview,
+  holds = null,
   workers,
   onWorker,
   onGap,
@@ -1371,6 +1382,8 @@ const ThreadPiece = memo(function ThreadPiece({
   /** The state of a block's Recap card and of its Overview card. */
   recap?: RecapState;
   overview?: RecapState;
+  /** Given to what waits: for how many minutes more it does for the user to speak (holdMinutes). */
+  holds?: number | null;
   workers: readonly WorkerView[];
   onWorker: (name: string, session?: number) => void;
   onGap?: (after: number) => void;
@@ -1447,13 +1460,18 @@ const ThreadPiece = memo(function ThreadPiece({
   if (item.kind === 'queued')
     return (
       <section className="th-batch th-queued" aria-label="排着">
-        <span className="th-cap">{queuedCaption(life!, router!, countWords(item.entries))}</span>
+        <span className="th-cap">{queuedCaption(life!, router!, countWords(item.entries), holds)}</span>
         {item.rows.map(row)}
       </section>
     );
   const halt = item.processing && !item.reply ? blockHalt(life!, router!) : null;
   // The card says it is being worked on.
   const live = item.processing && !item.reply && !halt && recap !== 'writing' && overview !== 'writing';
+  // A card says itself that it was stopped: the line only when it has more to say.
+  const stopped =
+    item.interrupted && ((!recap && !overview) || item.interrupted.workers.length > 0 || item.interrupted.left > 0)
+      ? item.interrupted
+      : null;
   const action = (row: ActionRow) => (
     <div
       key={actionKey(row)}
@@ -1476,7 +1494,7 @@ const ThreadPiece = memo(function ThreadPiece({
       ))}
       {item.recap ? <RecapCard n={item.n} recap={item.recap} /> : null}
       {item.overview ? <OverviewCard n={item.n} card={item.overview} /> : null}
-      {item.actions.length > 0 || halt || live ? (
+      {item.actions.length > 0 || halt || live || stopped ? (
         <div className="th-acts">
           {(folded ? foldActions(item.actions) : item.actions).map((row) =>
             isFold(row) ? (
@@ -1497,13 +1515,15 @@ const ThreadPiece = memo(function ThreadPiece({
               </span>
             </div>
           ) : live ? (
-            <div className="th-row th-live" role="status">
-              <span className="dots" aria-hidden="true">
-                <i />
-                <i />
-                <i />
+            <RouterAtWork router={router!} />
+          ) : stopped ? (
+            <div className="th-row">
+              <Ic name="stop" />
+              <span className="bd">
+                <span className="t">
+                  <NamedWords text={interruptedWords(stopped)} workers={workers} onWorker={onWorker} />
+                </span>
               </span>
-              {router!.retrying ? <RetryLine retry={router!.retrying} /> : <span>处理中</span>}
             </div>
           ) : null}
         </div>
@@ -2010,7 +2030,8 @@ function Action({
 }
 
 /**
- * The user's words, or what they did with files and said of them whole (「LGTM A3-2 搜索接口的 plan」): the bubble, each
+ * The user's words, under 「已处理 F13 …」 when they report a Flag, or what they did with files and said of them whole
+ * (「LGTM A3-2 搜索接口的 plan」): the bubble, each
  * placeholder of a file as its name; the files under it; and under
  * them, while the files are still being put on the device or once they never were, what became of the
  * words (API 92). Files alone with blank words have no bubble.
@@ -2028,9 +2049,12 @@ function Said({
   const start = firstMessage(entry);
   const showIssue = useContext(OpenIssueDialog);
   const { list } = useContext(Artifacts);
+  const files = useMemo(() => looseFiles(entry), [entry]);
   if (onlyShelved(entry)) return <ShelvedLine entry={entry} />;
   const said = filesSaidText(entry, (id) => storedArtifact(id, list)?.title);
-  const text = start?.text ?? [entry.content.text, said].filter(Boolean).join('\n');
+  const { handled } = entry.content;
+  const text =
+    start?.text ?? [handled && handledWords(handled), entry.content.text, said].filter(Boolean).join('\n');
   // Cancelled, they went to nobody.
   const direct = isCancelled(entry) ? null : sentDirectTo(entry);
   const replied = replyTo(entry);
@@ -2076,14 +2100,16 @@ function Said({
           </div>
         </div>
       )}
-      {((!start && !pointedComments(entry).length) || text || entry.truncated || !!entry.attachments?.length) && (
+      {((!start && !pointedComments(entry).length) || text || entry.truncated || files.length > 0) && (
         <SentMessage
           text={text}
           at={entry.at}
-          files={entry.attachments}
+          files={files}
           preview={entry.truncated ? entry.seq : undefined}
           side={<When at={entry.at} />}
-          renderText={(part) => <Inline text={part} issuesOnly={!!start} workers={workers} onWorker={onWorker} />}
+          renderText={(part) => (
+            <Inline text={part} issuesOnly={!!start} literal={!!handled} workers={workers} onWorker={onWorker} />
+          )}
         />
       )}
       {replied === null ? null : <ReplyBox seq={replied} />}
@@ -2101,7 +2127,10 @@ function Said({
           {held.text}
         </span>
       ) : null}
-      <CancelButton entry={entry} place="thread" />
+      <span className="ub-acts">
+        <SendNowButton entry={entry} />
+        <CancelButton entry={entry} place="thread" />
+      </span>
     </div>
     </Pictures.Provider>
   );

@@ -148,6 +148,7 @@ test('the copy agrees with deploy/release/manifest.ts', () => {
   const pkg = buildPackage(out, {
     version: V,
     migrations: 3,
+    deviceMigrations: 2,
     signing: { identity: 'Developer ID Application: Someone (ABCDE12345)', teamId: 'ABCDE12345' },
   });
   const buildText = readFileSync(join(pkg.dir, 'build.json'), 'utf8');
@@ -158,12 +159,24 @@ test('the copy agrees with deploy/release/manifest.ts', () => {
     build: theirs.build,
     contentId: theirs.contentId,
     migrations: theirs.migrations,
+    deviceMigrations: 2,
     signing: theirs.signing,
     files: theirs.files,
   });
+  expect(theirs.deviceMigrations).toBe(2);
+  // Packages from before it have none; anything but a count is refused.
+  const { deviceMigrations: _, ...older } = JSON.parse(buildText);
+  for (const parse of [parseBuild, release.parseBuild]) {
+    expect(parse(JSON.stringify(older)).deviceMigrations).toBeUndefined();
+    for (const wrong of [-1, 1.5, '2', null])
+      expect(() => parse(JSON.stringify({ ...older, deviceMigrations: wrong }))).toThrow('deviceMigrations');
+  }
   expect(contentIdOf(ours.files)).toBe(release.contentIdOf(theirs.files));
   expect(parseRelease(releaseText)).toEqual(release.parseRelease(releaseText) as never);
-  const extras = { notes: '说明', apiVersion: 44, tunnelVersion: 1, promotedFrom: V, minUpgradeFrom: '0.1.0' };
+  const extras = {
+    ...{ notes: '说明', apiVersion: 44, tunnelVersion: 1, promotedFrom: V, minUpgradeFrom: '0.1.0' },
+    ...{ recent: [{ version: '0.1.0', notes: '- 一' }], devices: ['linux-x64'] },
+  };
   const text = JSON.stringify({ ...JSON.parse(releaseText), ...extras });
   expect(parseRelease(text)).toEqual(release.parseRelease(text) as never);
   for (const key of Object.keys(extras)) {

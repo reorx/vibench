@@ -5,6 +5,7 @@
 // sandbox/ (the shell HTML artifacts run in) is served on a second port of localhost the way
 // artifact.vibench.dev serves it: another origin of the same site, as in production.
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
 import { createServer, type Server, type ServerResponse } from 'node:http';
 import { join, extname, resolve, sep } from 'node:path';
@@ -22,6 +23,7 @@ export interface HostedBuild {
   origin: string;
   relayUrl: string;
   apiVersion: number;
+  tunnelVersion: number;
   /** The header the static site sends, from build.json. */
   csp: string;
   /** The page sandbox's origin and the header its site sends (build.json), when built with one. */
@@ -66,6 +68,7 @@ export function buildHostedWeb(
   const record = JSON.parse(readFileSync(join(dir, 'build.json'), 'utf8')) as {
     csp: string;
     apiVersion: number;
+    tunnelVersion: number;
     sandboxOrigin?: string;
     sandboxCsp?: string;
   };
@@ -78,6 +81,7 @@ export function buildHostedWeb(
     origin,
     relayUrl,
     apiVersion: record.apiVersion,
+    tunnelVersion: record.tunnelVersion,
     csp: record.csp,
     ...(sandboxOrigin ? { sandboxOrigin, sandboxCsp: record.sandboxCsp } : {}),
   };
@@ -179,24 +183,75 @@ export interface HostedSite {
   close(): Promise<void>;
 }
 
+/** The hosted Web's site, where releases come one after another. */
+export interface ReleaseSite extends HostedSite {
+  /** A release: serves this build, and keeps its page as the one of its versions (deploy/hosted/remote.py). */
+  publish(build: HostedBuild): void;
+  /** Takes the page of this build's versions off the site, as `pnpm hosted prune` or a person does. */
+  withdraw(build: HostedBuild): void;
+  /** As if `build` had been the only release. */
+  reset(build: HostedBuild): void;
+}
+
+/** What of a build is not its page (apps/web/src/lib/shell-protocol.ts NOT_IN_SHELL). */
+const NOT_THE_PAGE = new Set(['sw.js', 'build.json', 'release.json', 'install.sh', 'third-party-licenses.md']);
+
+/** pages/<api>-<tunnel>.json, as deploy/hosted/remote.py writes it. */
+function pageRecord({ dir, build, csp }: HostedBuild): string {
+  const { files } = JSON.parse(readFileSync(join(dir, 'build.json'), 'utf8')) as { files: Record<string, string> };
+  const page = Object.fromEntries(
+    Object.entries(files).filter(([name]) => !NOT_THE_PAGE.has(name) && !name.startsWith('sandbox/')),
+  );
+  const digest = createHash('sha256').update(JSON.stringify(page)).digest('hex').slice(0, 12);
+  return JSON.stringify({ schema: 1, build, cache: `vibench-shell-${build}-${digest}`, files: page, csp });
+}
+
+const recordPath = ({ apiVersion, tunnelVersion }: HostedBuild) => `/pages/${apiVersion}-${tunnelVersion}.json`;
+
 /**
- * Serves a hosted build on localhost:<port> (a passkey's RP cannot be an IP address). With `seed`, also
+ * Serves a hosted build on localhost:<port> (a passkey's RP cannot be an IP address), and the pages of the
+ * releases before it under /pages/ (deploy/hosted/pages.caddy). With `seed`, also
  * /__stack/pair: a page that writes that pairing into the browser and opens the app, for walking
  * through the stack by hand. Phase 4's pairing link replaces it; it exists only in this harness.
  */
-export async function serveHostedWeb(build: HostedBuild, port: number, seed?: () => Pairing): Promise<HostedSite> {
+export async function serveHostedWeb(build: HostedBuild, port: number, seed?: () => Pairing): Promise<ReleaseSite> {
   const asked: string[] = [];
-  const root = resolve(build.dir);
+  let current = build;
+  /** Every build released, by its id, and the record of each pair of versions, by its path. */
+  const releases = new Map<string, HostedBuild>();
+  const records = new Map<string, string>();
+  const publish = (next: HostedBuild) => {
+    current = next;
+    releases.set(next.build, next);
+    records.set(recordPath(next), pageRecord(next));
+  };
+  publish(build);
   const server: Server = createServer((request, response) => {
     const pathname = decodeURIComponent(new URL(request.url ?? '/', 'http://site').pathname);
     asked.push(pathname);
-    response.setHeader('Content-Security-Policy', build.csp);
+    response.setHeader('Content-Security-Policy', current.csp);
     if (seed && pathname === '/__stack/pair') return page(response);
     if (seed && pathname === '/__stack/pair.js') return script(response, seed());
+    const root = resolve(current.dir);
     const file = join(root, pathname);
     if (NOT_THE_SITE.test(pathname) || !file.startsWith(root + sep)) return notFound(response);
-    if (isFile(file)) return send(response, file, pathname.startsWith('/assets/'));
-    if (pathname.startsWith('/assets/')) return notFound(response);
+    if (pathname.startsWith('/pages/')) {
+      const record = records.get(pathname);
+      if (record !== undefined) {
+        response.setHeader('Content-Type', 'application/json');
+        response.setHeader('Cache-Control', 'no-cache');
+        return response.end(record);
+      }
+      const [, , id = '', ...name] = pathname.split('/');
+      const kept = releases.get(id);
+      const page = kept && join(resolve(kept.dir), ...name);
+      return page && isFile(page) ? send(response, page, true) : notFound(response);
+    }
+    if (pathname.startsWith('/assets/')) {
+      const shared = [...releases.values()].map(({ dir }) => join(resolve(dir), pathname)).find(isFile);
+      return shared ? send(response, shared, true) : notFound(response);
+    }
+    if (isFile(file)) return send(response, file, false);
     return send(response, join(root, 'index.html'), false);
   });
   await new Promise<void>((done) => server.listen(port, '127.0.0.1', done));
@@ -204,6 +259,13 @@ export async function serveHostedWeb(build: HostedBuild, port: number, seed?: ()
     url: `http://localhost:${port}`,
     port,
     asked,
+    publish,
+    withdraw: (withdrawn) => void records.delete(recordPath(withdrawn)),
+    reset: (only) => {
+      releases.clear();
+      records.clear();
+      publish(only);
+    },
     close: () =>
       new Promise((done) => {
         server.closeAllConnections();

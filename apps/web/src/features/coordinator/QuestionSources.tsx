@@ -1,6 +1,7 @@
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import { type PointerEvent, useContext, useEffect, useRef, useState } from 'react';
 import { questionFiles } from '../../lib/coordinator-artifacts.ts';
+import { questionTitle } from '../../lib/coordinator-reviews.ts';
 import type { ThreadEntry } from '../../lib/coordinator-thread.ts';
 import { HoverTip } from './HoverTip.tsx';
 import type { AnswerPanelProps } from './AnswerPanel.tsx';
@@ -89,7 +90,7 @@ export function QuestionSources(props: AnswerPanelProps) {
   const { main, rest, label } = questionFiles(group.questions, list);
   const [all, setAll] = useState(false);
   const chips = (ids: string[], label: string) => (
-    <ArtifactChips items={ids.map((id) => ({ id }))} label={label} />
+    <ArtifactChips items={ids.map((id) => ({ id }))} label={label} question={questionTitle(group.questions)} />
   );
   const files = main.length ? (
     <div className="qp-filebox">

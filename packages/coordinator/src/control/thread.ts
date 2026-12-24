@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNotNull, isNull, lt, ne, or } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, lt, ne, or, type SQL } from 'drizzle-orm';
 import { replyLookupKey } from '../files/reply-files.ts';
 import { waitingEntry } from '../entries.ts';
 import type { Ctx } from '../context.ts';
@@ -35,6 +35,8 @@ export interface Pending {
   entries: EntryRow[];
   /** Among those that can go, one to reply to or act on: the Router is to be woken. */
   wakes: boolean;
+  /** Among all that can go, the user's own words to the Router or their answer: a wait for them is over. */
+  fromUser: boolean;
   /** The first entry still waiting for delivery or a reply file check: it and all after it wait (9b); null: none. */
   blockedBy: number | null;
 }
@@ -69,14 +71,18 @@ export function pendingForRouter(ctx: Ctx, tx: Tx, coordinatorId: string): Pendi
     .find(({ seq }) => !ctx.pending.lookupAfter.has(replyLookupKey(coordinatorId, seq)));
   const blockedBy = checking?.seq ?? held;
   const unsent = and(pendingPredicate(coordinatorId), blockedBy === null ? undefined : lt(crdEntries.seq, blockedBy));
-  const wakes =
+  const some = (which: SQL | undefined) =>
     tx
       .select({ seq: crdEntries.seq })
       .from(crdEntries)
-      .where(and(unsent, inArray(crdEntries.expects, ['reply', 'act'])))
+      .where(and(unsent, inArray(crdEntries.expects, ['reply', 'act']), which))
       .limit(1)
       .get() !== undefined;
-  if (!wakes) return { entries: [], wakes, blockedBy };
+  const wakes = some(undefined);
+  if (!wakes) return { entries: [], wakes, fromUser: false, blockedBy };
   const entries = tx.select().from(crdEntries).where(unsent).orderBy(asc(crdEntries.seq)).limit(ctx.limits.batch).all();
-  return { entries, wakes, blockedBy };
+  const fromUser = some(
+    or(eq(crdEntries.kind, 'user.answer'), and(eq(crdEntries.kind, 'user.message'), eq(crdEntries.to, 'router'))),
+  );
+  return { entries, wakes, fromUser, blockedBy };
 }

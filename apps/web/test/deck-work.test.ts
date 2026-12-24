@@ -105,6 +105,8 @@ it('整组都不等了、Flag 不再阻塞、停下的又能走了才算处理�
   const blocking = flag(2, '路径', { blocking: true });
   expect(at(f2, { flags: [blocking] })).toEqual(waits);
   expect(at(f2, { flags: [flag(2, '路径')] })).toEqual(handled('F2 已经不挡着工作了'));
+  const reported = { entry: 9, at: '2026-12-24T08:02:00.000Z', checking: false };
+  expect(at(f2, { flags: [{ ...blocking, reported }] })).toEqual(handled('F2 已经报告处理了'));
   expect(at(f2, { flags: [flag(2, '路径', { status: 'closed', blocking: true })] })).toEqual(
     handled('F2 已经关闭了'),
   );

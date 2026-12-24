@@ -6,6 +6,7 @@ import {
   CLIENT_VERSIONS,
   directionOf,
   headerVersions,
+  samePair,
   type VersionPair,
   type VersionState,
   versionHeaders,
@@ -42,7 +43,7 @@ export interface VersionGateOptions {
 export class VersionGate {
   state: VersionState = { status: 'checking' };
   client: VersionPair;
-  /** Only installed for an authenticated pairing. Repeated discoveries renew the 14-day window. */
+  /** Only installed for an authenticated pairing. Written again with every discovery: the service worker looks for it (sw/sw.ts). */
   remember?: (page: VersionPair, host: VersionPair) => Promise<'written' | 'stale'>;
   saved?: Promise<'written' | 'stale' | 'failed'>;
   /**
@@ -237,7 +238,8 @@ export class VersionGate {
       if (await addressRefused(response)) return { status: 'unreadable', reason: 'web_host_forbidden' };
       // A proxy answering for a server that is down; otherwise a server that does not say (from before versions).
       const proxied = response.status >= 500 && headerVersions(response.headers) === 'missing';
-      return proxied ? { status: 'offline' } : { status: 'unreadable' };
+      if (!proxied) return { status: 'unreadable' };
+      return (await updating(response)) ? { status: 'offline', updating: true } : { status: 'offline' };
     }
     const host = parsed(await response.json().catch(() => undefined));
     if (!host) return { status: 'unreadable' };
@@ -275,10 +277,6 @@ function parsed(value: unknown): VersionInfo | undefined {
   }
 }
 
-function samePair(a: VersionPair, b: VersionPair): boolean {
-  return a.apiVersion === b.apiVersion && a.tunnelVersion === b.tunnelVersion;
-}
-
 /**
  * The server's version error, read from a copy before anyone reads the body as the API's JSON. A 428
  * is one even without a body (HEAD): only a missing version is answered with it.
@@ -292,6 +290,16 @@ async function versionEnvelope(response: Response): Promise<{ versions: unknown 
   if (isRecord(body) && isRecord(body.error) && VERSION_ERRORS.has(body.error.code as string))
     return { versions: body.versions };
   return response.status === 428 ? { versions: undefined } : undefined;
+}
+
+/** The host's own 503 while a new version is being tried (kb/docs/server-api.md「正在更新」). */
+async function updating(response: Response): Promise<boolean> {
+  if (response.status !== 503) return false;
+  const body: unknown = await response
+    .clone()
+    .json()
+    .catch(() => undefined);
+  return isRecord(body) && isRecord(body.error) && body.error.code === 'updating';
 }
 
 async function addressRefused(response: Response): Promise<boolean> {

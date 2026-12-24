@@ -32,6 +32,10 @@ test('定点脱敏只改指定位置，保留其他行、同名词及换行符',
 const cli = resolve(import.meta.dirname, '../public-snapshot/cli.ts');
 const scratch = resolve('tmp/2026-12-18-public-snapshot');
 const rules = 'scripts/public-snapshot/exclude.txt';
+const lists = { places: 'scripts/public-snapshot/include.txt', reviewed: 'scripts/public-snapshot/reviewed.txt' };
+const hideLists = Object.values(lists)
+  .map((path) => '\n# list\n' + path)
+  .join('');
 
 test('注释归属、目录、隐藏文件和失效规则', () => {
   const list = parseRules('# a\n# b\nx/\n# c\n**/*.txt');
@@ -139,6 +143,13 @@ test('只发布确认过的树，重扫并核对父提交，裸库仅增加一�
   mkdirSync(join(cwd, 'scripts/public-snapshot'), { recursive: true });
   write(rules, '# self\n' + rules + '\n# private\nhidden');
   write('hidden', 'canary');
+  write('README.md', 'before the lists');
+  git('add', 'scripts', 'hidden', 'README.md');
+  git('commit', '-qm', 'rules, before the lists');
+  assert.match(run(2, 'prepare'), /没有登记名单.*从 master 取/s, '旧来源不能用来追加快照');
+  write(lists.places, 'README.md x\na x\nimage.png x\npackages/ x\n');
+  write(lists.reviewed, '');
+  write(rules, readFileSync(join(cwd, rules), 'utf8') + hideLists);
   write('README.md', 'hidden\ncanary\nhello@example.org');
   write('image.png', 'image');
   git('rm', '-q', 'apps/server/drizzle/old/snapshot.json');
@@ -147,10 +158,10 @@ test('只发布确认过的树，重扫并核对父提交，裸库仅增加一�
   write('packages/sessions/drizzle/new/migration.sql', 'SELECT 1;\n');
   git('add', 'scripts', 'README.md', 'image.png', 'hidden', 'packages');
   git('commit', '-qm', 'changes canary');
-  write(rules, '# self\n' + rules + '\n# private\nhiddden');
+  write(rules, '# self\n' + rules + '\n# private\nhiddden' + hideLists);
   git('commit', '-qam', 'typo');
   assert.match(run(2, 'prepare'), /第 4 行/);
-  write(rules, '# self\n' + rules + '\n# private\nhidden');
+  write(rules, '# self\n' + rules + '\n# private\nhidden' + hideLists);
   git('commit', '-qam', 'restore');
   assert.match(run(2, 'prepare'), /清单/);
   write('scan', '测试\tcanary');
@@ -168,6 +179,14 @@ test('只发布确认过的树，重扫并核对父提交，裸库仅增加一�
   assert.match(report(), /README.md:3/);
   assert.match(report(), /image.png/);
   assert.match(report(), /原始统计.*5 个文件，新增 7 行，删除 1 行/);
+  assert.match(report(), /其中说明文字.*1 个文件，新增 3 行，删除 0 行/);
+  const words = readFileSync(join(dir, 'prose.diff'), 'utf8');
+  assert.match(words, /^新增或修改的图片 1 张，逐张打开看：\nimage\.png\n/);
+  assert.match(words, /\+hello@example\.org/);
+  assert.doesNotMatch(words, /migration\.sql/);
+  const code = readFileSync(join(dir, 'code.diff'), 'utf8');
+  assert.match(code, /migration\.sql/);
+  assert.doesNotMatch(code, /README\.md/);
   assert.match(report(), /其中 Drizzle 结构快照.*2 个文件，新增 2 行，删除 1 行/);
   assert.match(report(), /扣除结构快照.*3 个文件，新增 5 行，删除 0 行/);
   const message = join(dir, 'message.txt');
@@ -176,9 +195,12 @@ test('只发布确认过的树，重扫并核对父提交，裸库仅增加一�
   run(0, ...publish);
   run(2, ...publish, '--confirm', '000000000000');
   run(2, ...confirmed);
-  writeFileSync(message, readFileSync(message, 'utf8').replace('待写', 'one\ntwo\nthree'));
+  const body = readFileSync(message, 'utf8');
+  writeFileSync(message, body.replace('待写', 'line\n'.repeat(9)));
+  assert.match(run(2, ...confirmed), /1–8 行/);
+  writeFileSync(message, body.replace('待写', 'one'));
   write('scan', '测试\tcanary');
-  run(1, ...confirmed);
+  assert.match(run(2, ...confirmed), /不能发/);
   assert.equal(remote('rev-parse', 'master'), root);
   write('scan', '测试\tabsent');
   const moved = git('commit-tree', root + '^{tree}', '-p', root, '-m', trailer);
@@ -221,7 +243,6 @@ test('只发布确认过的树，重扫并核对父提交，裸库仅增加一�
   assert.match(result.stdout, /没有变化/);
 });
 
-/** 一个公开快照，加一个改了 files 的私有提交。返回对这个提交运行 prepare 的函数。 */
 test('标签只按网址推一个，已有的标签要写明原来在哪个提交才会移动', (t) => {
   const { cwd, env, git } = fixture(t);
   const [first, second] = ['一', '二'].map((message) =>
@@ -233,7 +254,12 @@ test('标签只按网址推一个，已有的标签要写明原来在哪个提�
   const push = (...args: string[]) =>
     spawnSync(
       process.execPath,
-      ['--input-type=module', '-e', `(await import(${JSON.stringify(tree)})).pushTag(...process.argv.slice(1))`, ...args],
+      [
+        '--input-type=module',
+        '-e',
+        `(await import(${JSON.stringify(tree)})).pushTag(...process.argv.slice(1))`,
+        ...args,
+      ],
       { cwd, env, encoding: 'utf8' },
     );
   const tags = () => git('ls-remote', '--tags', env.VIBENCH_PUBLIC_REPO_URL);
@@ -247,6 +273,7 @@ test('标签只按网址推一个，已有的标签要写明原来在哪个提�
   assert.equal(tags(), second + '\trefs/tags/v1.0.0');
 });
 
+/** 一个公开快照，加一个改了 files 的私有提交。返回对这个提交运行 prepare 的函数。 */
 function changedSince(f: ReturnType<typeof fixture>, before: string, files: Record<string, string>) {
   const { cwd, env, write, git } = f;
   const put = (path: string, body: string) => {
@@ -260,7 +287,9 @@ function changedSince(f: ReturnType<typeof fixture>, before: string, files: Reco
   const root = git('commit-tree', 'HEAD^{tree}', '-m', 'Snapshot-Of: ' + git('rev-parse', 'HEAD'));
   git('init', '--bare', '-q', '-b', 'master', 'public.git');
   git('push', '-q', env.VIBENCH_PUBLIC_REPO_URL, root + ':refs/heads/master');
-  put(rules, '# self\n' + rules + '\n');
+  put(rules, '# self\n' + rules + hideLists + '\n');
+  put(lists.places, ['README.md', ...Object.keys(files)].map((path) => path + ' x\n').join(''));
+  put(lists.reviewed, '');
   put('README.md', 'updated\n');
   for (const [path, body] of Object.entries(files)) put(path, body);
   write('scan', '测试\tabsent\n');
@@ -275,6 +304,58 @@ function changedSince(f: ReturnType<typeof fixture>, before: string, files: Reco
     return result.stdout + result.stderr;
   };
 }
+
+test('没登记的目录停下并逐个列出，登记或排除之后才能准备', (t) => {
+  const f = fixture(t);
+  const prepare = changedSince(f, '', { 'apps/a.ts': 'a\n' });
+  const commit = (path: string, body: string) => {
+    mkdirSync(dirname(join(f.cwd, path)), { recursive: true });
+    f.write(path, body);
+    f.git('add', path);
+    f.git('commit', '-qm', path);
+  };
+  prepare(0);
+  commit('apps-new/deep/a.ts', 'new\n');
+  commit('drafts/b.md', 'draft\n');
+  const stopped = prepare(1);
+  assert.match(stopped, /^- apps-new\/deep\/a\.ts\n- drafts\/b\.md$/m);
+  assert.match(stopped, /include\.txt.*exclude\.txt/);
+  const dir = join(f.cwd, stopped.match(/tmp\/[^\s]+\/report.md/)![0], '..');
+  assert.doesNotMatch(readFileSync(join(dir, 'code.diff'), 'utf8'), /apps-new/, '没登记的内容不进公开树');
+  f.write(
+    join(dir, 'message.txt').slice(f.cwd.length + 1),
+    readFileSync(join(dir, 'message.txt'), 'utf8').replace('待写', 'one'),
+  );
+  const args = ['publish', '--rev', 'master', '--message', join(dir, 'message.txt'), '--confirm', dir.slice(-12)];
+  const refused = spawnSync(process.execPath, [cli, ...args], { cwd: f.cwd, env: f.env, encoding: 'utf8' });
+  assert.equal(refused.status, 2);
+  assert.match(refused.stderr, /apps-new\/deep\/a\.ts/);
+  assert.equal(f.git('--git-dir=public.git', 'rev-list', '--count', 'master'), '1');
+  commit(lists.places, f.git('show', 'HEAD:' + lists.places) + '\napps-new/ x\n');
+  commit(rules, f.git('show', 'HEAD:' + rules) + '\n# drafts\ndrafts/\n');
+  prepare(0);
+});
+
+test('方案公开的是批准的那一版，之后的改动和没批准的留在私有仓库，README 的链接要打得开', (t) => {
+  const f = fixture(t);
+  const [plan, draft] = ['kb/plans/a.md', 'kb/plans/b.md'];
+  const prepare = changedSince(f, '', { [plan]: 'approved\n', [draft]: 'draft\n' });
+  const blob = f.git('rev-parse', 'HEAD:' + plan);
+  f.write(lists.places, 'README.md x\n');
+  f.write(lists.reviewed, `${blob} ${plan}\n`);
+  f.write(plan, 'later\n');
+  f.git('commit', '-qam', 'edited since');
+  const output = prepare(0);
+  const tree = output.match(/[a-f0-9]{40}/)![0];
+  assert.equal(f.git('ls-tree', '-r', '--name-only', tree), 'README.md\n' + plan);
+  assert.equal(f.git('show', tree + ':' + plan), 'approved');
+  f.write('README.md', `[a](${plan}) [b](${draft})\n`);
+  f.git('commit', '-qam', 'links');
+  assert.match(prepare(1), /README\.md 的链接.*kb\/plans\/b\.md$/m);
+  f.write(lists.reviewed, `${'0'.repeat(40)} ${plan}\n`);
+  f.git('commit', '-qam', 'an object nobody has');
+  assert.match(prepare(2), /找不到了.*kb\/plans\/a\.md/);
+});
 
 test('gitleaks 使用当前工作区的 .gitleaks.toml，而不是源提交树里的', (t) => {
   const f = fixture(t);
@@ -378,21 +459,25 @@ test('真实 gitleaks：加行后登记照样有效，换值、换文件、命�
   assert.deepEqual(found.sort(), expected.sort());
 });
 
-test('真实 gitleaks：被忽略的测试文件在命中行之前加一行，prepare 仍通过；源提交里的 .gitleaksignore 不算', real, (t) => {
-  const { path, value } = allowed[0];
-  const body = readFileSync(join(root, path), 'utf8');
-  const line = body.slice(0, body.indexOf(value)).split('\n').length;
-  const changed = 'const added = 1;\n' + body.replace(value, value.replace('q3', 'q4'));
-  const f = fixture(t);
-  const prepare = changedSince(f, body, {
-    [path]: 'const added = 1;\n' + body,
-    '.gitleaksignore': `${path}:generic-api-key:${line + 1}\n`,
-  });
-  f.write('.gitleaks.toml', readFileSync(join(root, '.gitleaks.toml'), 'utf8'));
-  prepare(0, process.env.PATH);
-  f.write(path, changed);
-  f.git('commit', '-qam', 'another value');
-  const output = prepare(1, process.env.PATH);
-  const report = readFileSync(join(f.cwd, output.match(/tmp\/[^\s]+\/report.md/)![0]), 'utf8');
-  assert.ok(report.includes(`generic-api-key ${path}:${line + 1}`), report);
-});
+test(
+  '真实 gitleaks：被忽略的测试文件在命中行之前加一行，prepare 仍通过；源提交里的 .gitleaksignore 不算',
+  real,
+  (t) => {
+    const { path, value } = allowed[0];
+    const body = readFileSync(join(root, path), 'utf8');
+    const line = body.slice(0, body.indexOf(value)).split('\n').length;
+    const changed = 'const added = 1;\n' + body.replace(value, value.replace('q3', 'q4'));
+    const f = fixture(t);
+    const prepare = changedSince(f, body, {
+      [path]: 'const added = 1;\n' + body,
+      '.gitleaksignore': `${path}:generic-api-key:${line + 1}\n`,
+    });
+    f.write('.gitleaks.toml', readFileSync(join(root, '.gitleaks.toml'), 'utf8'));
+    prepare(0, process.env.PATH);
+    f.write(path, changed);
+    f.git('commit', '-qam', 'another value');
+    const output = prepare(1, process.env.PATH);
+    const report = readFileSync(join(f.cwd, output.match(/tmp\/[^\s]+\/report.md/)![0]), 'utf8');
+    assert.ok(report.includes(`generic-api-key ${path}:${line + 1}`), report);
+  },
+);

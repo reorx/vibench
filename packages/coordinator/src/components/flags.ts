@@ -1,11 +1,99 @@
 import { questionRow } from './questions.ts';
 import { resolveArtifact } from './artifacts.ts';
 import { refuse } from '../refusal.ts';
-import { and, eq, max } from 'drizzle-orm';
+import { and, eq, gt, isNotNull, max, sql } from 'drizzle-orm';
 import type { Tx } from '../host.ts';
-import { crdFlags, type FlagRow } from '../schema.ts';
+import { crdEntries, crdFlags, type FlagRow } from '../schema.ts';
 import { insertFlag, NOT_MUTED, noticeText, patchFlag, recordNotice } from '../store.ts';
-import { taskRow } from './tasks.ts';
+import { taskRow, withCheckMute } from './tasks.ts';
+
+// The user reports a Flag as handled (kb/plans/2026-12-24-flag-handled/index.md): a message for the Router, and a mark
+// on the Flag. While the mark is there the Flag waits for the Router, not the user. It goes when the Router, having read
+// the report, closes the Flag or updates it without saying it is being verified; when it passes the report over in two
+// turns; and when the user cancels the message.
+
+const NOT_REPORTED = { reportedEntry: null, reportedAt: null, reportChecking: null };
+
+/** An open Flag that holds work up until somebody else is done: not one being verified, which is the Router's to follow. */
+export const holdsUp = () =>
+  and(eq(crdFlags.status, 'open'), eq(crdFlags.blocking, true), sql`${crdFlags.reportChecking} is not 1`);
+
+/** A Flag for its readers: the mute of its check and the user's report as one thing each. */
+export function flagView(row: FlagRow, now: string) {
+  const { reportedEntry, reportedAt, reportChecking, ...rest } = withCheckMute(row, now);
+  return {
+    ...rest,
+    reported:
+      reportedEntry === null ? null : { entry: reportedEntry, at: reportedAt!, checking: reportChecking === true },
+  };
+}
+
+/** Whether the Router was given the user's message that reported it: only then is what it does an answer to it. */
+function reportRead(tx: Tx, id: string, seq: number): boolean {
+  return !!tx
+    .select({ seq: crdEntries.seq })
+    .from(crdEntries)
+    .where(and(eq(crdEntries.coordinatorId, id), eq(crdEntries.seq, seq), isNotNull(crdEntries.inBatch)))
+    .get();
+}
+
+/** As an Agent reads it: a report still waiting for the Router's next batch is not there. */
+export function flagForAgent(tx: Tx, row: FlagRow, now: string) {
+  const view = flagView(row, now);
+  return view.reported && !reportRead(tx, row.coordinatorId, view.reported.entry) ? { ...view, reported: null } : view;
+}
+
+/** The user's message reports it: the last one counts, from the start. A closed Flag is not marked. */
+export function reportFlag(tx: Tx, id: string, n: number, { entry, at }: { entry: number; at: string }): void {
+  if (flagRow(tx, id, n)?.status !== 'open') return;
+  patchFlag(tx, id, n, { reportedEntry: entry, reportedAt: at, reportChecking: false });
+}
+
+/** That message came to nothing: as if it was never reported. */
+export function forgetReport(tx: Tx, id: string, n: number, entry: number): void {
+  if (flagRow(tx, id, n)?.reportedEntry === entry) patchFlag(tx, id, n, NOT_REPORTED);
+}
+
+/**
+ * The Router's turn is over: the reports it has read and did nothing with. The Flags to remind it of, those it was not
+ * reminded of since; after the reminder it had its turn too, and the user is asked again (told, when the Flag blocks).
+ * entry: of the turn's end.
+ */
+export function settleReports(tx: Tx, id: string, entry: number, at: string): number[] {
+  const f = crdFlags;
+  const reported = tx
+    .select()
+    .from(f)
+    .where(and(eq(f.coordinatorId, id), eq(f.status, 'open'), isNotNull(f.reportedEntry), eq(f.reportChecking, false)))
+    .orderBy(f.n)
+    .all();
+  return reported.flatMap((flag) => {
+    if (!reportRead(tx, id, flag.reportedEntry!)) return [];
+    const reminder = reminderSince(tx, id, 'F' + flag.n, flag.reportedEntry!);
+    if (!reminder) return [flag.n];
+    if (reminder.inBatch === null) return [];
+    patchFlag(tx, id, flag.n, NOT_REPORTED);
+    if (flag.blocking) recordFlagNotice(tx, flag, entry, at);
+    return [];
+  });
+}
+
+function reminderSince(tx: Tx, id: string, ref: string, report: number) {
+  const e = crdEntries;
+  return tx
+    .select({ inBatch: e.inBatch })
+    .from(e)
+    .where(
+      and(
+        eq(e.coordinatorId, id),
+        gt(e.seq, report),
+        eq(e.kind, 'system.event'),
+        sql`json_extract(${e.content}, '$.event') = 'flag_reminder'`,
+        sql`exists (select 1 from json_each(${e.links}) where value = ${ref})`,
+      ),
+    )
+    .get();
+}
 
 /** A blocking Flag says which Task it holds up: that is how the check of the Task knows (clocks/task-check.ts). */
 function requireTask(tx: Tx, id: string, links: readonly string[]) {
@@ -64,13 +152,17 @@ export function openFlag(
     createdAt: at,
     updatedAt: at,
     ...NOT_MUTED,
+    ...NOT_REPORTED,
   };
   insertFlag(tx, row);
   if (blocking) recordFlagNotice(tx, row, entry, at);
   return row;
 }
 
-/** 11b「通知」: an open Flag starts to block (made blocking, or changed to). Its occurrence: the entry that did it. */
+/**
+ * 11b「通知」: an open Flag starts to block (made blocking, or changed to), or waits for the user again after they
+ * reported it. Its occurrence: the entry that did it.
+ */
 function recordFlagNotice(tx: Tx, flag: Pick<FlagRow, 'coordinatorId' | 'n' | 'title'>, entry: number, at: string) {
   recordNotice(tx, {
     coordinatorId: flag.coordinatorId,
@@ -85,23 +177,38 @@ export function updateFlag(
   tx: Tx,
   id: string,
   n: number,
-  patch: { impact?: string; blocking?: boolean; state?: string; status?: 'closed' },
+  { checking, ...patch }: {
+    impact?: string;
+    blocking?: boolean;
+    state?: string;
+    status?: 'closed';
+    /** What the user reported is being verified. */
+    checking?: boolean;
+  },
   at: string,
   /** The entry of the call that changes it. */
   entry: number,
 ) {
   const old = flagRow(tx, id, n);
   if (!old || old.status === 'closed') refuse({ kind: 'closed_flag' });
-  if (Object.values(patch).every((v) => v === undefined)) refuse({ kind: 'empty_flag_update' });
-  const blocking = patch.status === 'closed' ? false : (patch.blocking ?? old.blocking);
+  const closed = patch.status === 'closed';
+  if (checking && !closed && old.reportedEntry === null) refuse({ kind: 'flag_not_reported' });
+  const read = old.reportedEntry !== null && reportRead(tx, id, old.reportedEntry);
+  if (!checking && !(checking === false && read) && Object.values(patch).every((v) => v === undefined))
+    refuse({ kind: 'empty_flag_update' });
+  const blocking = closed ? false : (patch.blocking ?? old.blocking);
+  // Before it has read the report, what it says of the Flag is no answer to it.
+  const answered = closed || (read && !checking);
+  const report = answered ? NOT_REPORTED : read ? { reportChecking: true } : {};
   if (blocking && !old.blocking) requireTask(tx, id, old.links);
   patchFlag(tx, id, n, {
     ...NOT_MUTED,
     ...patch,
+    ...report,
     blocking,
     blockingSince: blocking ? (old.blockingSince ?? at) : null,
     statusSince: patch.status ? at : old.statusSince,
     updatedAt: at,
   });
-  if (blocking && !old.blocking) recordFlagNotice(tx, old, entry, at);
+  if (blocking && (!old.blocking || (read && answered))) recordFlagNotice(tx, old, entry, at);
 }

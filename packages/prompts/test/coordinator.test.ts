@@ -12,6 +12,7 @@ import {
   composeToolRejection,
   omittedNote,
   ROUTER_TOOL_TEXT,
+  routerInterruptedText,
   routerSystemPrompt,
   deviceRestarted,
   deviceSections,
@@ -101,6 +102,29 @@ describe('composeDoneCalls', () => {
   });
 });
 
+describe('routerInterruptedText', () => {
+  const nothing = { words: [], calls: [], left: [] };
+
+  it('names what the user had said, what took effect and what is left, each only when there is some', () => {
+    const text = routerInterruptedText({
+      words: ['E:1', 'E:4'],
+      calls: [{ id: 'E:2', tool: 'send_to_worker', returned: ['T1'] }, { id: 'E:3' }],
+      left: ['E:5'],
+    });
+    expect(text).toContain('E:1, E:4');
+    expect(text).toContain('E:2 send_to_worker → T1; E:3.');
+    expect(text).toMatch(/E:5\.$/);
+    expect(text).not.toContain('\n');
+    expect(routerInterruptedText(nothing)).not.toContain('E:');
+    expect(routerInterruptedText({ ...nothing, left: ['E:5'] })).not.toMatch(/took effect|have said nothing/);
+  });
+
+  it('warns of commands only after an in-project turn', () => {
+    expect(routerInterruptedText({ ...nothing, ranCommands: true })).toMatch(/commands may/i);
+    expect(routerInterruptedText(nothing)).not.toMatch(/commands may/i);
+  });
+});
+
 describe('deviceRestarted', () => {
   it('says when, in one paragraph, and does not tell the Router what to do', () => {
     const text = deviceRestarted('2026-12-01T10:04:03.186Z');
@@ -122,7 +146,7 @@ describe('composeRouterStatus', () => {
     expect(sections[0]!.text).toContain('review: claude/v');
     expect(sections[1]!.text).toBe('- claude: unavailable\n- codex: unknown\n- agy: unknown');
   });
-  const empty = { title: null, goal: null, summary: null, next: null, decisions: [], entries: [] };
+  const empty = { title: null, goal: null, summary: null, next: null, decisions: [], earlierDecisions: 0, entries: [] };
 
   it('has the three parts, the recent Decisions and the recent entries, and says when one is not there', () => {
     const text = composeRouterStatus({
@@ -131,6 +155,7 @@ describe('composeRouterStatus', () => {
       summary: null,
       next: 'pay',
       decisions: [{ id: 'D1', text: 'Stripe' }],
+      earlierDecisions: 0,
       entries: [{ seq: 1, kind: 'user.message', from: 'user', text: 'hello' }],
     });
     expect(text.split('\n\n')).toHaveLength(3);
@@ -141,6 +166,20 @@ describe('composeRouterStatus', () => {
     ]);
     for (const part of ['Title: Shop', 'a shop', 'pay', 'None.', 'D1 Stripe', '1 USER: hello'])
       expect(text).toContain(part);
+  });
+
+  it('a Decision of several lines: only its id begins a line; how many are before them, only when some are', () => {
+    const section = (earlierDecisions: number) => {
+      const decisions = [
+        { id: 'D3', text: 'both:\n1. D9\nD9 too' },
+        { id: 'D4', text: 'Stripe' },
+      ];
+      const text = composeRouterStatus({ ...empty, decisions, earlierDecisions, entries: null });
+      return text.split('## Recent Decisions\n')[1]!.split('\n');
+    };
+    expect(section(0)).toEqual(['D3 both:', '  1. D9', '  D9 too', 'D4 Stripe']);
+    expect(section(2)[0]).toContain('2 earlier Decisions');
+    expect(section(2).slice(1)).toEqual(section(0));
   });
 
   it('without the entries (a brief has its own): no part for them, not even None.', () => {

@@ -12,6 +12,8 @@ const workflow = 'site-deploy.yml';
 export const needs = { secrets: ['CLOUDFLARE_API_TOKEN'], variables: ['SITE_BINDINGS', 'CLOUDFLARE_ACCOUNT_ID'] };
 /** Builds, tests, publishes and reads back in a quarter of an hour; another run may be in front of it. */
 const patience = 60 * 60_000;
+/** The last job, by what it is called there. The website is out before it starts. */
+const announcement = 'Discord 公告';
 
 /** The private commit a public one is the snapshot of. */
 function websiteSource(build: string): string {
@@ -81,12 +83,15 @@ interface Run {
   jobs: { name: string; status: string; conclusion: string }[];
 }
 
-/** Starts the run for the version and waits for its end. Returns its address; one that is not green is an error. */
-export function publishWebsite(version: string, build: string): string {
+/**
+ * Starts the run for the version and waits for its end. Returns its address; one that is not green is an error. The run
+ * holds everything public against the version and announces it on Discord only when it is told which one it is.
+ */
+export function publishWebsite(version: string, build: string, announce = true): string {
   const source = websiteSource(build);
   const problems = problemsOf(version, source);
   if (problems.length) throw Error(notReady(problems));
-  const inputs = ['action=all', 'commit=' + source, 'version=' + version].flatMap((input) => ['-f', input]);
+  const inputs = ['action=all', 'commit=' + source, ...(announce ? ['version=' + version] : [])].flatMap((input) => ['-f', input]);
   const said = run('gh', 'workflow', 'run', workflow, '--repo', sources, '--ref', 'master', ...inputs);
   const [url, id] = /https:\/\/github\.com\/\S+\/actions\/runs\/(\d+)/.exec(said) ?? [];
   if (!url || !id) throw Error('官网的发布触发了，但 gh 没有给出运行链接，到私有仓库的 Actions 页面看');
@@ -99,8 +104,10 @@ export function publishWebsite(version: string, build: string): string {
     );
     if (status === 'completed') {
       const failed = jobs.filter((job) => !['success', 'skipped'].includes(job.conclusion)).map(({ name }) => name);
+      if (failed.length && failed.every((name) => name.startsWith(announcement)))
+        throw Error(`官网 ${version} 已发布，公布前核对通过，但 Discord 公告没有发成：${url}`);
       if (conclusion !== 'success') throw Error(`官网的发布没有通过（${failed.join('、') || conclusion}）：${url}`);
-      console.error(`官网 ${version} 已发布，公布前核对通过：${url}`);
+      console.error(`官网 ${version} 已发布${announce ? '，公布前核对通过' : ''}：${url}`);
       return url;
     }
     const now = jobs.find((job) => job.status === 'in_progress')?.name ?? '排队';

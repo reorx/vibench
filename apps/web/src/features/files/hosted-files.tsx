@@ -1,10 +1,12 @@
 import { cn } from 'cn';
 import { CircleStop, Download, X } from 'lucide-react';
 import { embedDocument, type PageSize } from '@vibench/connection/artifact-page';
+import { withMarks } from '@vibench/connection/mark-document';
 import {
   type CSSProperties,
   type ReactNode,
   type RefObject,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -20,6 +22,7 @@ import type { FileRef } from '@/lib/api/types.ts';
 import { inlinePage } from '@/lib/artifact-bundle.ts';
 import { type PageSandbox, type SandboxStatus, SandboxView } from '@/lib/page-sandbox.ts';
 import type { DownloadHandle, DownloadState } from '@/lib/tunnel/download.ts';
+import { fileShown, isMarkablePage, Markable, useMarksOver } from './markable.ts';
 import type { SourceBundle } from './source.ts';
 import {
   type HostedPlan,
@@ -130,7 +133,7 @@ export function HostedView({
   const access = artifacts.access;
   const sandbox = access.kind === 'tunnel' ? access.sandbox : undefined;
   if (plan === 'page' && sandbox) return <SandboxedPage file={file} url={url} sandbox={sandbox} bundle={bundle} />;
-  return <PreviewView file={file} url={url} plan={plan} />;
+  return <PreviewView file={file} url={url} plan={plan} bundle={bundle} />;
 }
 
 const LOADING = <div aria-label="读取中" className="m-4 h-40 animate-pulse rounded-md bg-muted" />;
@@ -178,7 +181,11 @@ function SandboxedPage({
   bundle?: SourceBundle;
 }) {
   const page = usePageDocument(url, bundle);
-  const { frame, status, opening, reopen } = useSandboxView(sandbox, page.status === 'ready' ? page.value : undefined);
+  const marks = useContext(Markable);
+  const text = page.status === 'ready' ? page.value : undefined;
+  const marked = marks !== undefined && isMarkablePage(file);
+  const html = useMemo(() => (marked && text !== undefined ? withMarks(text) : text), [marked, text]);
+  const { frame, status, opening, reopen } = useSandboxView(sandbox, html, { marks });
   if (page.status === 'error') return <NotRead file={file} url={url} reason={page.reason} retry={page.retry} />;
   if (status === 'failed')
     return (
@@ -221,12 +228,13 @@ function SandboxedPage({
  * One opening of the sandbox's shell in the frame given `frame`, for the page `html` once it is read
  * (lib/page-sandbox.ts's SandboxView, kept in step with the frame): how far it got, and `reopen` for
  * a new opening after it failed (the frame takes `opening` as its key). With `onSize`, every size
- * the page reports once it is rendered (a page sent with the measuring script, embedDocument).
+ * the page reports once it is rendered (a page sent with the measuring script, embedDocument); with
+ * `marks`, what is said to and by the marking script in it (withMarks).
  */
 function useSandboxView(
   sandbox: PageSandbox,
   html: string | undefined,
-  onSize?: (size: PageSize) => void,
+  { onSize, marks }: { onSize?: (size: PageSize) => void; marks?: Markable },
 ): { frame: RefObject<HTMLIFrameElement | null>; status: SandboxStatus; opening: number; reopen: () => void } {
   const [opening, setOpening] = useState(0);
   const [status, setStatus] = useState<SandboxStatus>('opening');
@@ -243,6 +251,7 @@ function useSandboxView(
       post: (message) => frame.current?.contentWindow?.postMessage(message, sandbox.origin),
       changed: setStatus,
       ...(measured && { onSize: (size: PageSize) => sized.current?.(size) }),
+      ...(marks && { onPageSaid: marks.heard }),
     });
     view.current = shown;
     const listen = (event: MessageEvent) => shown.message(event);
@@ -252,10 +261,16 @@ function useSandboxView(
       window.removeEventListener('message', listen);
       shown.close();
     };
-  }, [sandbox, opening, measured]);
+  }, [sandbox, opening, measured, marks]);
   useEffect(() => {
     if (html !== undefined) view.current?.document(html);
   }, [html, opening]);
+  useEffect(() => {
+    if (!marks || status !== 'rendered') return;
+    // The page fills the shell, and so its frame.
+    marks.page({ frame: frame.current!, tell: (said) => view.current?.tell(said) });
+    return () => marks.page(null);
+  }, [marks, status, opening]);
   const reopen = () => {
     setStatus('opening');
     setOpening((count) => count + 1);
@@ -292,7 +307,7 @@ export function SandboxedEmbed({
   const page = usePageDocument(url);
   const text = page.status === 'ready' ? page.value : undefined;
   const html = useMemo(() => (text === undefined ? undefined : embedDocument(text)), [text]);
-  const { frame, status } = useSandboxView(sandbox, html, onSize);
+  const { frame, status } = useSandboxView(sandbox, html, { onSize });
   const failed = page.status === 'error' ? page.reason : status === 'failed' ? 'sandbox' : undefined;
   const said = useRef({ onShown, onFailed });
   said.current = { onShown, onFailed };
@@ -316,19 +331,31 @@ export function SandboxedEmbed({
 }
 
 /** An image, an SVG, or an HTML page without a sandbox site: read into a blob within its limits. */
-function PreviewView({ file, url, plan }: { file: ShownFile; url: string; plan: HostedPlan }) {
+function PreviewView({
+  file,
+  url,
+  plan,
+  bundle,
+}: {
+  file: ShownFile;
+  url: string;
+  plan: HostedPlan;
+  bundle: SourceBundle | undefined;
+}) {
+  const marks = useMarksOver(file.mime, fileShown(bundle));
   const kind: PreviewKind = plan === 'image' ? 'image' : plan === 'svg' ? 'svg_page' : 'page';
   const preview = usePreview(url, kind, file.mime);
   if (preview.status === 'loading') return LOADING;
   if (preview.status === 'error') return <NotRead file={file} url={url} reason={preview.reason} retry={preview.retry} />;
   if (plan === 'image')
     return (
-      <div className="flex min-h-0 flex-1 items-center justify-center bg-secondary p-4">
+      <div className="relative flex min-h-0 flex-1 items-center justify-center bg-secondary p-4">
         <img
           src={preview.value}
           alt={file.name}
           className="max-h-full max-w-full rounded-sm border border-input bg-card object-contain"
         />
+        {marks}
       </div>
     );
   return (

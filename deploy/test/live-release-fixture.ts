@@ -48,10 +48,14 @@ export function liveRelease(t: { after(fn: () => void): void }) {
   const root = git('commit-tree', tree, '-m', 'first');
   const hidden = 'kb/plans/2026-12-17-coordinator-memory-claude-code-prompts.md';
   const rules = 'scripts/public-snapshot/exclude.txt';
+  const lists = ['scripts/public-snapshot/include.txt', 'scripts/public-snapshot/reviewed.txt'];
   for (const file of ['local-operations.md', 'operations-guide.md', 'public-snapshot-scan.txt'])
     writeFileSync(join(cwd, 'kb/confidential', file), 'private');
   writeFileSync(join(cwd, hidden), 'private');
-  writeFileSync(join(cwd, rules), '# rules\n' + rules + '\n# internal\nkb/confidential/\n# note\n' + hidden);
+  const left = [rules, 'kb/confidential/', ...lists, hidden];
+  writeFileSync(join(cwd, rules), left.map((path) => '# why\n' + path).join('\n'));
+  writeFileSync(join(cwd, lists[0]), 'deploy/ x\npackages/ x\napps/ x\n');
+  writeFileSync(join(cwd, lists[1]), '');
   git('add', 'kb', 'scripts');
   git('commit', '-qm', 'private');
   const files = { ...fixtureBuild.files, ...addDevices(join(home, 'current'), join(cwd, 'tmp/releases/vibench'), version) };
@@ -156,5 +160,5 @@ export function liveRelease(t: { after(fn: () => void): void }) {
  esac`,
   );
   const env = { HOME: cwd, PATH: cwd + ':' + process.env.PATH };
-  return { cwd, dir, home, version, git, point, script, hidden, rules, root, tree, trailer, snapshot, build, target, tar, env };
+  return { cwd, dir, home, version, git, point, script, hidden, rules, lists, root, tree, trailer, snapshot, build, target, tar, env };
 }

@@ -112,7 +112,6 @@
 .rv-tipped { display: inline-flex; }
 .rv-head .do .review { min-width: 74px; }
 .rv-head .do .send { min-width: 98px; }
-.rv-step { display: inline-flex; flex: none; align-items: center; margin-right: 4px; font-size: 13px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
 .rv-viewer .num, .rv-pop .num, .an-sheet .num { font-variant-numeric: tabular-nums; }
 
 /* ── Second row: a tab a file, each a block of its own, as wide as each other and the one shown no bolder, so that nothing
@@ -125,16 +124,22 @@
 }
 .rv-tab[aria-current] { --on: var(--card); background: var(--card); box-shadow: inset 0 0 0 1.5px var(--rv-tab-edge); color: var(--foreground); }
 .rv-tab .tt { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.rv-tab .rv-did { font-size: 12px; }
-/* Narrow, the icon says LGTM already: only read out, the room goes to the title. */
+/* Where it stands, at the end of the tab, so that the tabs line up. Only what is still to be done has a colour. */
+.rv-tab .rv-did { margin-left: auto; font-size: 12px; }
+.rv-tab .rv-did.stands { font-weight: 400; }
+.rv-tab .rv-did.waiting { font-weight: 500; color: var(--rv-said); }
+.rv-tab .rv-ic.lgtm:not(.on) { color: var(--muted-foreground); }
+/* Narrow, the icon says it already: only read out, the room goes to the title. */
 @container (max-width: 210px) {
   .rv-tab .also { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+@container (max-width: 190px) {
+  .rv-tab .stands { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
 
 /* ── What became of the last sending ── */
 .rv-tell { display: flex; flex: none; align-items: center; gap: 8px; min-height: 40px; padding: 6px var(--rv-x); border-top: 1px solid var(--rule); font-size: 13px; }
 .rv-tell.bad { border-color: transparent; background: var(--danger-ground); color: var(--danger-ink); }
-.rv-tell .rv-b { height: 28px; margin-left: 6px; font-size: 13px; }
 
 /* ── Third row: what to check, and what can be done. Two lines fit without it growing, and the control stands at the same
       place for every file: LGTM goes on to the next, and is pressed there again ── */
@@ -230,6 +235,9 @@
 .rows .said-list { display: grid; gap: 8px; margin: 6px 0 2px 24px; font-size: 13.5px; }
 .rows .along { display: block; margin-bottom: 2px; font: 12px/1.6 var(--font-mono, ui-monospace, Menlo, monospace); color: var(--muted-foreground); }
 .rows .one { min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.rows .one .an-pics { margin: 4px 0; white-space: normal; }
+.rows .one .an-pic { max-width: 200px; height: 52px; }
+.rows .one .an-pic img { max-width: 198px; height: 50px; }
 .rows .an-quote { margin-bottom: 2px; font-size: 13px; }
 .rows .apart { margin: 6px 10px 2px; padding-top: 11px; border-top: 1px solid var(--rule); font-size: 12.5px; color: var(--muted-foreground); }
 .rows > .apart:first-child { padding-top: 0; border-top: 0; }
@@ -287,8 +295,6 @@
   .rv-bar .rv-dec > :last-child { border-radius: 0 11px 11px 0; }
   .rv-bar .rv-dec > :only-child { border-radius: 11px; }
   .rv-bar .end { width: 98px; height: 46px; padding: 0; border-radius: 12px; font-size: 15px; }
-  .rv-bar .rv-step { margin: 0 0 0 -6px; font-size: 14px; }
-  .rv-bar .rv-step .rv-x { height: 46px; }
   .rv-bar .count { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 99px; background: var(--foreground); color: var(--card); font-size: 12.5px; font-weight: 600; line-height: 1; }
   .rv-bar .solid .count { background: var(--card); color: var(--foreground); }
 

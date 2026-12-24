@@ -5,7 +5,8 @@ import { LABELS, plistContent, plistPath, SERVICES, writePlist } from '../../src
 import { launchdServices, plistPathValue, plistValue } from '../../src/admin/services.ts';
 import { unattended } from '../../src/admin/unattended.ts';
 import { uninstall } from '../../src/admin/uninstall.ts';
-import { rollback, upgrade } from '../../src/admin/upgrade.ts';
+import { rollback } from '../../src/admin/upgrade.ts';
+import { upgrade } from '../../src/admin/upgrade-command.ts';
 import { tempDir } from '../support/run.ts';
 import { installedHost } from './support/host.ts';
 
@@ -31,7 +32,7 @@ for (const legacy of [false, true]) {
       await host.services.stopAll();
     }
     expect(existsSync(join(home, program))).toBe(true);
-    ctx.services = launchdServices({ home, osHome, launchctl: ctx.launchctl, path });
+    ctx.services = launchdServices({ home, osHome, launchctl: ctx.launchctl, path, binary: ctx.runtime.binary });
     await ctx.services.start('server');
     await ctx.services.start('dispatcher');
     await ctx.services.start('dispatcher', { freshPath: true });
@@ -59,7 +60,7 @@ test('a plist of a version before ProcessType is reported, and a restart rewrite
   });
   const { ctx, home, osHome } = host;
   const path = '/opt/tools:/usr/bin:/bin';
-  ctx.services = launchdServices({ home, osHome, launchctl: ctx.launchctl, path: '/usr/bin:/bin' });
+  ctx.services = launchdServices({ home, osHome, launchctl: ctx.launchctl, path: '/usr/bin:/bin', binary: ctx.runtime.binary });
   // An upgrade is run by the version it replaces, so the first one to this version leaves that version's plists.
   for (const service of SERVICES)
     writePlist(

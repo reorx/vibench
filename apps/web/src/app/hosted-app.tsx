@@ -62,6 +62,8 @@ export function mountHostedApp(root: Root, store: PairingStore, pairing: Pairing
   version.remember = store.versionWriter(pairing);
   void connection.start();
   startRuntime({ kind: 'hosted', connection, store, relayOrigin: pairing.relayOrigin, hostId: pairing.hostId, shell });
+  // The effect that starts a pairing keys on this function: one for the whole page.
+  const startPairing = async (offer: PairingOffer): Promise<PairingControl> => browserPairing(offer, shell);
   root.render(
     <StrictMode>
       <QueryClientProvider client={queryClient}>
@@ -84,11 +86,6 @@ export function mountHostedApp(root: Root, store: PairingStore, pairing: Pairing
       </QueryClientProvider>
     </StrictMode>,
   );
-}
-
-/** The pairing for a link, once this page has been disconnected (the effect that starts it keys on this function). */
-async function startPairing(offer: PairingOffer): Promise<PairingControl> {
-  return browserPairing(offer);
 }
 
 /** Paired again: the page loads afresh from the new pairing. */

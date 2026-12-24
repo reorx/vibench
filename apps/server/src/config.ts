@@ -58,6 +58,8 @@ const coordinatorLimits = z
     muteTaskMaxMs: z.number(),
     muteFlagMaxMs: z.number(),
     idleRemindMs: z.number(),
+    interruptHoldMs: z.number(),
+    interruptGraceMs: z.number(),
     conversationIdleMs: z.number(),
     questionRemindMs: z.number(),
     noticeGraceMs: z.number(),
@@ -82,6 +84,13 @@ const envSchema = z
     VIBENCH_VERSION: z.string().regex(SEMVER, 'VIBENCH_VERSION must be a semver version').optional(),
     /** off: no copy of the database before migrating; only the launcher sets it, during an upgrade that has its own snapshot. */
     VIBENCH_MIGRATION_BACKUP: z.enum(['on', 'off']).default('on'),
+    /** Only the launcher sets these two, during an upgrade: its marker, and the one Dispatcher let in meanwhile (held.ts). */
+    VIBENCH_HELD_BY: z.string().refine(isAbsolute, 'VIBENCH_HELD_BY must be an absolute path').optional(),
+    VIBENCH_LOCAL_DISPATCHER_ID: z.string().min(1).optional(),
+    /** Only the launcher sets it: the installation this Server is part of and can have updated from the web. */
+    VIBENCH_INSTALL_ROOT: z.string().refine(isAbsolute, 'VIBENCH_INSTALL_ROOT must be an absolute path').optional(),
+    /** Of a host in a temporary HOME, passed on to its updater. */
+    VIBENCH_LAUNCHCTL: z.string().refine(isAbsolute).optional(),
     /** Shared with dev's, stack's and the e2e checks' dispatchers; the installed host has none, only device tokens. */
     VIBENCH_DISPATCHER_SECRET: z.string().min(1).optional(),
     /** The key the agents' credentials are derived from; VIBENCH_DISPATCHER_SECRET stands in when it is unset. */
@@ -211,6 +220,12 @@ export interface Config {
   version?: string;
   /** Whether the database is copied next to itself before pending migrations run (OpenOptions.backup). */
   migrationBackup: boolean;
+  /** While this file is there the Server keeps its doors shut (held.ts). */
+  heldBy?: string;
+  /** The installation, and all that the updater the Server starts gets of its environment; unset in a checkout. */
+  install?: { root: string; env: Record<string, string> };
+  /** This host's own Dispatcher, the only one a held Server takes. */
+  localDispatcherId?: string;
   /**
    * The installed package's server/ (VIBENCH_RESOURCE_DIR): the migrations are in its drizzle/, and the binaries
    * handed out default to the package's bin/. Unset in a checkout.
@@ -313,6 +328,9 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     },
     version: parsed.VIBENCH_VERSION,
     migrationBackup: parsed.VIBENCH_MIGRATION_BACKUP === 'on',
+    heldBy: parsed.VIBENCH_HELD_BY,
+    localDispatcherId: parsed.VIBENCH_LOCAL_DISPATCHER_ID,
+    install: installation(parsed.VIBENCH_INSTALL_ROOT, parsed.VIBENCH_LAUNCHCTL, env),
     resourceDir: parsed.VIBENCH_RESOURCE_DIR,
     webOrigin: parsed.VIBENCH_WEB_ORIGIN,
     portlessName: parsed.VIBENCH_PORTLESS_NAME,
@@ -364,6 +382,16 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
 }
 
 /** `KEY=` in an env file means "not set", so that the default applies. */
+/** None of the Server's keys and VIBENCH_* go to the updater, which starts programs of its own. */
+function installation(
+  root: string | undefined,
+  launchctl: string | undefined,
+  { HOME = '', PATH = '/usr/bin:/bin:/usr/sbin:/sbin' }: Record<string, string | undefined>,
+): Config['install'] {
+  if (!root) return undefined;
+  return { root, env: { HOME, PATH, VIBENCH_HOME: root, ...(launchctl && { VIBENCH_LAUNCHCTL: launchctl }) } };
+}
+
 function withoutEmptyValues(env: Record<string, string | undefined>): Record<string, string> {
   const entries = Object.entries(env).filter((entry): entry is [string, string] => Boolean(entry[1]));
   return Object.fromEntries(entries);

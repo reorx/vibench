@@ -1,0 +1,22 @@
+先看 [Image #1: /att/crd_1/cfl_6/body.png]
+
+Attachments not referenced above:
+[Image #2: /att/crd_1/cfl_8/loose.png]
+
+[System: comment on A1-1 as a whole]
+  照这张图。
+
+[Image #3: /att/crd_1/cfl_3/whole.png]
+
+[System: annotation on A1-1, selected text below]
+> Plan
+[Image #4: /att/crd_1/cfl_4/passage.png]
+[Image: /att/crd_1/cfl_7/huge.png]
+
+[System: comment on C1 of A2-1, “The button”]
+像这样 ![[body.png]]
+[Image #5: /att/crd_1/cfl_5/item.png]
+
+[System: annotation on A1-1, selected text below]
+> Plan
+不带图

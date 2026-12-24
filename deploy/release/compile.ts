@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describeDevices, DEVICE_PLATFORMS, devicePrograms, type DevicePlatform } from './devices.ts';
 import { PLATFORM } from './manifest.ts';
-import { sourceNote, writeNotices } from './notices.ts';
+import { sourceNote, writeNotices, writeProgramNotices } from './notices.ts';
 import { unsignedDevices, unsignedPackage, writeUnsigned, type Unsigned } from './unsigned.ts';
 
 export interface CompileSteps {
@@ -19,10 +19,12 @@ export interface CompileSteps {
   /**
    * Leaves <source>/apps/cli/dist/vibench (the command line and the Server) and
    * <source>/apps/dispatcher/dist/vibench-dispatcher. With `testBreak`, bin/vibench is compiled so that its Server
-   * exits at once (apps/cli/src/entries.ts); without, that code is not in it at all. Then the same two for each of
-   * devicePlatforms(source), in <platform>/ of the same folders.
+   * exits at once (apps/cli/src/entries.ts); without, that code is not in it at all. `notices` is called in between,
+   * when it is known what gets into them, to write the licenses they carry.
    */
   binaries(source: string, testBreak?: 'server-start', notices?: () => void): void;
+  /** The same two for a device of `platform`, in <platform>/ of the same folders. */
+  devices(source: string, platform: DevicePlatform, notices?: () => void): void;
   /** Assemble the native launcher and its resources before signing. */
   app(source: string, bundle: string): void;
 }
@@ -33,8 +35,13 @@ export interface CompileOptions {
   ref: string;
   /** Builds a package whose Server (bin/vibench __server) exits at once, marked testOnly in build.json. */
   testBreak?: 'server-start';
+  /** Whether the device programs are compiled as well, for every platform. Default: `local`, here and now. */
+  devices?: DevicesFrom;
   log?: (line: string) => void;
 }
+
+/** `none`: this package goes without device programs. GitHub makes a public version's afterwards (device-release.ts). */
+export type DevicesFrom = 'none' | 'local';
 
 export function git(repo: string, args: string[]): string {
   const result = spawnSync('git', args, { cwd: repo, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
@@ -53,9 +60,14 @@ export function commitAt(repo: string, ref: string): string {
   return sha;
 }
 
-/** The version tags (v*) on a commit. */
+/** The version tags on a commit: v* on a public one, source/v* on the private one behind it (snapshot.ts). */
 export function versionTags(repo: string, sha: string): string[] {
-  return git(repo, ['tag', '--points-at', sha, '--list', 'v*']).split('\n').filter(Boolean);
+  return git(repo, ['tag', '--points-at', sha, '--list', 'v*', 'source/v*']).split('\n').filter(Boolean);
+}
+
+export function checkDevicesFrom(devices: string | undefined): void {
+  if (devices !== undefined && devices !== 'none' && devices !== 'local')
+    throw new Error(`--devices must be none or local: ${devices}`);
 }
 
 export function checkTestBreak(testBreak: string | undefined): void {
@@ -70,7 +82,7 @@ function constant(source: string, file: string, name: string): number {
   return Number(match[1]);
 }
 
-/** Migrations are the folders of apps/server/drizzle named <14 digits>_… (as apps/server/src/smoke.ts counts). */
+/** Migrations are the folders of a drizzle/ named <14 digits>_… (as apps/server/src/smoke.ts counts). */
 function countMigrations(drizzle: string): number {
   return readdirSync(drizzle).filter((name) => /^\d{14}_/.test(name)).length;
 }
@@ -84,42 +96,79 @@ export function devicePlatforms(source: string): DevicePlatform[] {
   return DEVICE_PLATFORMS.filter((platform) => scripts.every((each) => each[`build:${platform}`]));
 }
 
+/** The commit's files, with their dependencies installed, in <scratch>/source. */
+function sourceIn(
+  scratch: string,
+  { repo, sha, log }: { repo: string; sha: string; log: (line: string) => void },
+  steps: Pick<CompileSteps, 'install'>,
+): string {
+  const source = join(scratch, 'source');
+  mkdirSync(source);
+  log(`archiving ${sha}`);
+  run('git', ['-C', repo, 'archive', '--format=tar', '--output', join(scratch, 'source.tar'), sha]);
+  run('tar', ['-xf', join(scratch, 'source.tar'), '-C', source]);
+  rmSync(join(scratch, 'source.tar'));
+  log('installing dependencies');
+  steps.install(source);
+  return source;
+}
+
+/** Whether the programs of that commit carry the licenses of what is in them. */
+const carriesNotices = (source: string) => existsSync(join(source, 'apps/cli/src/licenses.ts'));
+
+function takeDevices(source: string, platforms: readonly DevicePlatform[], to: string): void {
+  for (const { built, path } of devicePrograms(platforms)) cpSync(join(source, built), join(to, path));
+}
+
+/**
+ * Compiles the two programs for a device of `platform`, and nothing else, into <scratch>/devices/<platform>/. Returns
+ * the commit.
+ */
+export function compileDevice(
+  scratch: string,
+  { repo, ref, platform, log = () => {} }: Pick<CompileOptions, 'repo' | 'ref' | 'log'> & { platform: DevicePlatform },
+  steps: Pick<CompileSteps, 'install' | 'devices'>,
+): string {
+  const sha = commitAt(repo, ref);
+  const source = sourceIn(scratch, { repo, sha, log }, steps);
+  if (!devicePlatforms(source).includes(platform)) throw new Error(`${sha} does not build programs for ${platform}`);
+  log(`compiling the programs for ${platform}`);
+  const link = sourceNote(repo, sha);
+  steps.devices(source, platform, carriesNotices(source) ? () => writeProgramNotices(source, link) : undefined);
+  takeDevices(source, [platform], join(scratch, 'devices'));
+  return sha;
+}
+
 /** Compiles into <scratch>/unsigned and leaves the commit's source, as the steps left it, in <scratch>/source. */
 export function compileIn(scratch: string, options: CompileOptions, steps: CompileSteps): Unsigned {
   const log = options.log ?? (() => {});
   const sha = commitAt(options.repo, options.ref);
-  const source = join(scratch, 'source');
   const unsigned = join(scratch, 'unsigned');
   const stage = unsignedPackage(unsigned);
-  mkdirSync(source);
   mkdirSync(stage, { recursive: true });
-  log(`archiving ${sha}`);
-  run('git', ['-C', options.repo, 'archive', '--format=tar', '--output', join(scratch, 'source.tar'), sha]);
-  run('tar', ['-xf', join(scratch, 'source.tar'), '-C', source]);
-  rmSync(join(scratch, 'source.tar'));
-
-  log('installing dependencies');
-  steps.install(source);
+  const source = sourceIn(scratch, { repo: options.repo, sha, log }, steps);
   log('building the Web');
   steps.web(source, sha);
   cpSync(join(source, 'apps/web/dist'), join(stage, 'web'), { recursive: true });
-  const platforms = devicePlatforms(source);
+  const platforms = options.devices === 'none' ? [] : devicePlatforms(source);
   const others = platforms.length ? ` and the device programs for ${platforms.join(', ')}` : '';
   log(`compiling the two binaries${options.testBreak ? ` (test-break ${options.testBreak})` : ''}${others}`);
-  const notices = existsSync(join(source, 'apps/cli/src/licenses.ts'))
+  const notices = carriesNotices(source)
     ? () => writeNotices(source, stage, sourceNote(options.repo, sha))
     : undefined;
   steps.binaries(source, options.testBreak, notices);
+  for (const platform of platforms) steps.devices(source, platform);
   mkdirSync(join(stage, 'bin'));
   cpSync(join(source, 'apps/cli/dist/vibench'), join(stage, 'bin/vibench'));
   cpSync(join(source, 'apps/dispatcher/dist/vibench-dispatcher'), join(stage, 'bin/vibench-dispatcher'));
-  for (const { built, path } of devicePrograms(platforms))
-    cpSync(join(source, built), join(unsignedDevices(unsigned), path));
+  takeDevices(source, platforms, unsignedDevices(unsigned));
   // --ref can select a commit from before the App was introduced.
   if (existsSync(join(source, 'deploy/release/app'))) steps.app(source, join(stage, 'app/Vibench.app'));
   // Where the launcher points VIBENCH_RESOURCE_DIR (current/server), as in the packages with Node.
   cpSync(join(source, 'apps/server/drizzle'), join(stage, 'server/drizzle'), { recursive: true });
 
+  // --ref can select a commit from before the device store.
+  const deviceDrizzle = join(source, 'packages/sessions/drizzle');
   return writeUnsigned(unsigned, {
     build: sha,
     committedAt: Number(git(options.repo, ['show', '-s', '--format=%ct', sha])),
@@ -129,6 +178,7 @@ export function compileIn(scratch: string, options: CompileOptions, steps: Compi
     tunnelVersion: constant(source, 'packages/connection/src/version.ts', 'TUNNEL_VERSION'),
     protocolVersion: constant(source, 'packages/protocol/src/common.ts', 'PROTOCOL_VERSION'),
     migrations: countMigrations(join(stage, 'server/drizzle')),
+    ...(existsSync(deviceDrizzle) ? { deviceMigrations: countMigrations(deviceDrizzle) } : {}),
     ...(platforms.length ? { devices: describeDevices(unsignedDevices(unsigned), platforms) } : {}),
     ...(options.testBreak ? { testOnly: true as const } : {}),
   });

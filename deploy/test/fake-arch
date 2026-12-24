@@ -1,6 +1,6 @@
 #!/bin/sh
-# Stands in for /usr/bin/arch in deploy/test, which runs the programs for Intel Macs (deploy/release/intel.ts,
-# ci/intel.ts). A program there is only a header, so this does what the real one would: it says the version in its
+# Stands in for /usr/bin/arch in deploy/test, which runs the programs for Intel Macs (deploy/release/try-programs.ts,
+# ci/intel.ts), and here those of the other platforms too. A program there is only a header, so this does what the real one would: it says the version in its
 # .version file, answers the permission probe, or runs as the Dispatcher until it is told to stop. One with a line
 # "broken --version", "broken permission-probe" or "broken start" fails at that. (For a Mac that runs no Intel program
 # at all, /usr/bin/false will do.)

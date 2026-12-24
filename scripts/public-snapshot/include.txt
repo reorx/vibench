@@ -1,0 +1,42 @@
+# 公开仓库里有什么：每行一个路径和原因，结尾带斜线的是整个目录。没写在这里、也没写在排除规则里的文件，准备公开时会停下。
+# kb/plans、kb/notes、kb/reviews、kb/refs 不在这里登记：逐份批准，见 reviewed.txt。规则见 kb/docs/public-snapshot.md。
+.gitattributes            Git 的文件属性
+.github/                  参与开发的说明、工作流和 README 的图片
+.gitignore                Git 的忽略规则
+.gitleaks.toml            密钥扫描的误报登记
+AGENTS.md                 给 Agent 的项目说明
+CHANGELOG.md              更新记录
+LICENSE                   许可协议
+README.md                 项目介绍
+apps/                     Web、Server、Dispatcher、命令行、中转和联调检查的代码
+biome.json                代码格式的配置
+bunfig.toml               Bun 的配置
+deploy/                   构建、发布和部署脚本
+deploy_all.sh             一次发布全部的脚本
+experiments/              一次性实验的代码和结果
+kb/docs/                  说明文档
+landing-design/           官网和文档站的源文件
+mise.toml                 运行时版本
+package.json              工作区的脚本和依赖
+packages/                 各个包的代码
+pain-point-and-vision.md  要解决的问题和设想
+patches/                  第三方包的补丁
+pnpm-lock.yaml            依赖的锁文件
+pnpm-workspace.yaml       工作区的配置
+process-compose.yaml      本地开发的进程
+scripts/api-contract.ts          接口版本的核对
+scripts/deploy-checks.ts         发布前的托管检查
+scripts/public-snapshot/         公开快照的脚本和名单
+scripts/question_stats.py        统计提问的脚本
+scripts/reliability-checklist.ts 可靠性清单的提示
+scripts/remote-test-host.sh      测试机上的排队脚本
+scripts/remote-test.ts           在测试机上跑测试
+scripts/residual-exemptions.ts   术语检查的例外
+scripts/residual.ts              术语检查
+scripts/test-guard.ts            测试的保护
+scripts/test-lock.ts             测试的排队
+scripts/test-run.ts              测试的入口
+scripts/test/                    根目录脚本的测试
+scripts/verified.ts              提交说明里的验证记录
+tsconfig.base.json        TypeScript 的共用配置
+vitest.config.ts          Vitest 的配置

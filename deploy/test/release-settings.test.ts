@@ -10,7 +10,7 @@ import { scratch } from './release-fixture.ts';
 
 const OWNER = 7;
 
-/** A new public repository. `writes` are the calls that changed something. */
+/** A public repository nobody set up, with its Releases locked. `writes` are the calls that changed something. */
 function fakeGitHub() {
   const environments: Record<string, any> = {};
   const policies: Record<string, { id: number; name: string; type: string }[]> = {};
@@ -19,7 +19,7 @@ function fakeGitHub() {
     environments,
     policies,
     rulesets,
-    immutable: false,
+    immutable: true,
   };
   let id = 100;
   const writes: string[] = [];
@@ -55,7 +55,7 @@ function fakeGitHub() {
       return own ?? rulesets.map((entry) => ({ id: entry.id, name: entry.name }));
     }
     if (path === 'immutable-releases') {
-      if (method === 'PUT') state.immutable = true;
+      if (method !== 'GET') state.immutable = method === 'PUT';
       return state.immutable ? { enabled: true, enforced_by_owner: false } : undefined;
     }
     throw Error('unexpected ' + method + ' ' + path);
@@ -83,6 +83,8 @@ test('settings: looking changes nothing, applying twice changes nothing the seco
   assert.equal(f.environments.production.protection_rules[0].reviewers[0].reviewer.id, OWNER);
   assert.ok(!f.environments.signing.protection_rules.some((rule: any) => rule.type === 'required_reviewers'));
 
+  assert.equal(f.state.immutable, false, 'GitHub attaches the device programs after the Release is public');
+
   assert.equal(f.run(true), true);
   assert.deepEqual(f.writes, []);
   assert.equal(JSON.stringify(f.state), once);
@@ -99,7 +101,7 @@ test('settings: finds and repairs what somebody loosened', () => {
     ['是否生效不对', (f) => (f.rulesets[0].enforcement = 'disabled')],
     ['限制的操作不对', (f) => f.rulesets[0].rules.pop()],
     ['能绕过的人不对', (f) => f.rulesets[0].bypass_actors.push({ actor_id: 5, actor_type: 'RepositoryRole' })],
-    ['没有打开', (f) => (f.state.immutable = false)],
+    ['不能再附加其他平台的程序', (f) => (f.state.immutable = true)],
   ];
   for (const [text, loosen] of loosened) {
     const f = fakeGitHub();

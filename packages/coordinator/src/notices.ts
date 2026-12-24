@@ -123,11 +123,11 @@ function holds(tx: Tx, notice: NoticeRow): boolean {
         n === undefined
           ? undefined
           : tx
-              .select({ status: crdFlags.status, blocking: crdFlags.blocking })
+              .select({ status: crdFlags.status, blocking: crdFlags.blocking, reported: crdFlags.reportedEntry })
               .from(crdFlags)
               .where(and(eq(crdFlags.coordinatorId, coordinatorId), eq(crdFlags.n, n)))
               .get();
-      return flag?.status === 'open' && flag.blocking && isLatest(tx, notice);
+      return flag?.status === 'open' && flag.blocking && flag.reported === null && isLatest(tx, notice);
     }
     case 'router_stopped': {
       const coordinator = coordinatorRow(tx, coordinatorId);

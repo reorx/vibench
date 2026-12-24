@@ -8,6 +8,7 @@ import type {
   CoordinatorRouterMode,
   CoordinatorSummary,
 } from '../../lib/api/types.ts';
+import { flagWaits } from '../../lib/coordinator-flags.ts';
 import type { CoordinatorRow, HomeAttention, HomeTarget, InboxTarget } from '../../lib/coordinator-home.ts';
 import { flag, idle, itemsOf, routerCall, routerReply, task, userSays, worker, workerReply, working } from './build.ts';
 import {
@@ -135,7 +136,7 @@ export function appRows(app: AppDemo): CoordinatorRow[] {
       : [
           ...(work.router.state === 'stopped' ? [{ kind: 'router' as const, since: work.router.since }] : []),
           ...work.flags
-            .filter((each) => each.status === 'open' && each.blocking)
+            .filter(flagWaits)
             .map((each) => ({
               kind: 'flag' as const,
               n: each.n,
@@ -147,7 +148,7 @@ export function appRows(app: AppDemo): CoordinatorRow[] {
     return {
       id,
       title: work.title,
-      project: work.where.project,
+      project: work.where.project ?? '',
       state: work.life.state,
       createdAt,
       lastActivityAt: last,

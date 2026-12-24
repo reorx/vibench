@@ -22,6 +22,7 @@ import {
   changes,
   makeCandidate,
   notesFor,
+  recentNotes,
   previousFacts,
   readCandidate,
   unpack,
@@ -103,10 +104,12 @@ export function verifyTagged({ version, archive, dir, hotfix }: VerifyOptions): 
   if (previous && compareSemver(version, previous) <= 0) throw Error('版本必须高于 ' + previous);
   const old = previous ? priorBuild(previous) : undefined;
   if (old?.build === build.build) throw Error('网页按提交保存，不能复用同一个提交');
+  const changelog = run('git', 'show', build.build + ':CHANGELOG.md');
   const candidate = makeCandidate(dir, {
     version,
     archive,
-    notes: notesFor(run('git', 'show', build.build + ':CHANGELOG.md'), version),
+    notes: notesFor(changelog, version),
+    recent: recentNotes(changelog, version),
     target: build.build,
     ...(hotfix ? { hotfix: true as const } : {}),
     ...(old ? { previous: previousFacts(previous!, old, build) } : {}),
@@ -121,8 +124,7 @@ export function verifyTagged({ version, archive, dir, hotfix }: VerifyOptions): 
     sha256: release.sha256,
     previous: previous ?? null,
     compatibility: candidate.compatibility,
-    // Migrated data does not fit the version before: a rollback then has to bring back the snapshot.
-    rollbackNeedsSnapshot: !!old && old.migrations !== build.migrations,
+    rollbackNeedsSnapshot: !!candidate.previous?.restores?.length,
   };
 }
 
@@ -338,6 +340,7 @@ function accept({ dir, candidate, files, accepted }: Context): Result {
 /** The Release is still of its commit: a tag is on it, or, before the emergency path makes the tag, its name is free. */
 function checkCommit({ candidate, tag }: Context, isPublic: boolean) {
   const { build, target, tree } = candidate;
+  if (!target) throw Error('公开快照还没有推送');
   if (tree) {
     const now = releaseSnapshot(build);
     if (now.target !== target || now.tree !== tree) throw Error('公开快照已变化');

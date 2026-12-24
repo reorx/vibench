@@ -8,7 +8,7 @@ import { API_VERSION, TUNNEL_VERSION } from '@vibench/connection/version';
 import { type Browser, type BrowserContext, type BrowserType, chromium, type Frame, type Page, webkit } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { HOSTED_ORIGIN, HOSTED_RELAY_URL, hostedCsp, pageCsp, sandboxCsp } from '../../build/web-build.ts';
-import { NOT_IN_SHELL, SHELL_TURN, type ShellManifest } from '../../src/lib/shell-protocol.ts';
+import { NOT_IN_SHELL, SHELL_KEPT, SHELL_TURN, type ShellManifest } from '../../src/lib/shell-protocol.ts';
 import { SIGNALS_KEY, SIGNALS_STYLE_ID } from '../../src/lib/signal-cache.ts';
 import { DEFAULT_APPEARANCE, resolveScheme, schemeCss } from '../../src/lib/signal-scheme.ts';
 import { NOT_THE_SITE, serveStatic, type StaticSite } from './static-site.ts';
@@ -115,7 +115,7 @@ const record = (dir = hostedDir): BuildRecord => JSON.parse(read(dir, 'build.jso
 
 /** What vite.config.ts handed sw.js to keep (the minifier writes its strings in backticks). */
 function shellIn(dir: string): ShellManifest {
-  const found = read(dir, 'sw.js').match(/\{cache:(`[^`]*`),files:(\{[^}]*\})\}/);
+  const found = read(dir, 'sw.js').match(/\{cache:(`[^`]*`),files:(\{[^}]*\}),build:/);
   if (!found) throw new Error(`no shell manifest in ${dir}/sw.js`);
   const json = (text: string) => JSON.parse(text.replaceAll('`', '"'));
   return { cache: json(found[1]!), files: json(found[2]!) };
@@ -826,8 +826,8 @@ describe('托管壳在浏览器里', () => {
         async (name) => (await (await caches.open(name)).keys()).map((request) => new URL(request.url).pathname),
         shell.cache,
       );
-      // And when its worker took over.
-      expect(kept.toSorted()).toEqual([`/${SHELL_TURN}`, ...Object.keys(shell.files).map((name) => `/${name}`)].toSorted());
+      // And which build it is, and when its worker took over.
+      expect(kept.toSorted()).toEqual([`/${SHELL_KEPT}`, `/${SHELL_TURN}`, ...Object.keys(shell.files).map((name) => `/${name}`)].toSorted());
       // The worker serves this page's own build: there is nothing new to offer.
       expect(await page.getByRole('status', { name: '新版本提示' }).count()).toBe(0);
 

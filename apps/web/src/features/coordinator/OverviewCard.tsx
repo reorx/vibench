@@ -8,6 +8,7 @@ import {
   type OverviewStatus,
   type OverviewTaskRow,
   overviewFailed,
+  overviewInterrupted,
   overviewHeadline,
   overviewView,
   writtenOverview,
@@ -16,7 +17,17 @@ import { type RecapState, recapRefs } from '../../lib/coordinator-recap.ts';
 import { clockOn } from '../../lib/format.ts';
 import type { BlockRecap, ThreadEntry } from '../../lib/coordinator-thread.ts';
 import { Ic, Inline, WorkerName } from './parts.tsx';
-import { CardBar, CardFailed, CardWriting, FoldedCard, Recaps, Source, useCardOpen, useEntries } from './RecapCard.tsx';
+import {
+  CardBar,
+  CardUnwritten,
+  CardWriting,
+  FoldedCard,
+  Recaps,
+  Source,
+  UNWRITTEN_ICONS,
+  useCardOpen,
+  useEntries,
+} from './RecapCard.tsx';
 import './overview-card.css';
 
 // The card of an Overview in the Thread (kb/plans/2026-12-17-overview-command/index.md「界面」): the work in
@@ -55,14 +66,14 @@ export function OverviewCard({ n, card }: { n: number; card: BlockRecap }) {
   const { open, toggle } = useCardOpen(state, newest);
   if (!state) return null;
   const anchor = card.written ? { 'data-anchor': card.written.seq } : {};
-  const failed = state === 'failed';
+  const unwritten = state === 'failed' ? overviewFailed : state === 'interrupted' ? overviewInterrupted : null;
   const written = writtenOverview(card.written);
   if (!open)
     return (
       <FoldedCard
         name="Overview"
-        icon={failed ? 'alert' : 'overview'}
-        title={failed ? overviewFailed.title : 'Overview'}
+        icon={unwritten ? UNWRITTEN_ICONS[state]! : 'overview'}
+        title={unwritten?.title ?? 'Overview'}
         headline={overviewHeadline(written)}
         at={(card.written ?? card.request)?.at}
         anchor={anchor}
@@ -73,8 +84,14 @@ export function OverviewCard({ n, card }: { n: number; card: BlockRecap }) {
     <section className="recap ov" aria-label="Overview" aria-busy={state === 'writing'} {...anchor}>
       {state === 'written' && written && card.written ? (
         <Written card={written} at={card.written.at} newest={newest} onClose={newest ? undefined : toggle} />
-      ) : failed ? (
-        <CardFailed card={card} words={overviewFailed} onClose={newest ? undefined : toggle} onAgain={onAgain} />
+      ) : unwritten ? (
+        <CardUnwritten
+          card={card}
+          icon={UNWRITTEN_ICONS[state]!}
+          words={unwritten}
+          onClose={newest ? undefined : toggle}
+          onAgain={onAgain}
+        />
       ) : (
         <CardWriting icon="overview" title="Overview" words="正在整理所有工作的进展" />
       )}

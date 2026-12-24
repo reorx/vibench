@@ -450,6 +450,7 @@ export function workTools(ctx: Ctx): ToolDef[] {
         impact: opt,
         blocking: z.boolean().optional(),
         state: opt,
+        checking: z.boolean().optional(),
         status: z.literal('closed').optional(),
       },
       (tx, { caller, seq }, a) => {

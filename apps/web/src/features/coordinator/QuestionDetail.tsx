@@ -13,6 +13,7 @@ import {
   type QuestionStep,
   STATE_WORDS,
 } from '@/lib/coordinator-question.ts';
+import { questionTitle } from '@/lib/coordinator-reviews.ts';
 import { clockOn, fullTime } from '@/lib/format.ts';
 import { ArtifactChips } from './Artifacts.tsx';
 import type { CoordinatorWork } from './CoordinatorWorkPage.tsx';
@@ -112,7 +113,11 @@ export function QuestionDialog({
               ) : null}
               {files.length > 0 ? (
                 <Field label="参考文件">
-                  <ArtifactChips label="参考文件" items={files.map((id) => ({ id }))} />
+                  <ArtifactChips
+                    label="参考文件"
+                    items={files.map((id) => ({ id }))}
+                    question={questionTitle(shown)}
+                  />
                 </Field>
               ) : null}
               <Field label="过程">

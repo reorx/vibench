@@ -417,9 +417,14 @@ export function setAutoRetries(tx: Tx, coordinatorId: string, n: number, retries
 }
 
 /** processing → done; a done batch never changes. */
-export function finishBatch(tx: Tx, coordinatorId: string, n: number): void {
+export function finishBatch(
+  tx: Tx,
+  coordinatorId: string,
+  n: number,
+  state: 'done' | 'interrupted' = 'done',
+): void {
   tx.update(crdBatches)
-    .set({ state: 'done' })
+    .set({ state })
     .where(and(eq(crdBatches.coordinatorId, coordinatorId), eq(crdBatches.n, n), eq(crdBatches.state, 'processing')))
     .run();
 }
@@ -749,6 +754,9 @@ export function patchFlag(
       | 'state'
       | 'checkMutedUntil'
       | 'checkMuteReason'
+      | 'reportedEntry'
+      | 'reportedAt'
+      | 'reportChecking'
     >
   >,
 ): void {

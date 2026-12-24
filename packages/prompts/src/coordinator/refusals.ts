@@ -31,6 +31,7 @@ const messages = {
   missing_withdraw_reason: 'Supply a non-blank reason for taking the request back.',
   repeated_artifact: 'Name each file once, by one version.',
   closed_flag: 'Choose an open flag.',
+  flag_not_reported: 'The user has not reported this Flag as handled.',
   flag_task:
     'A blocking Flag names the Tasks it holds up, such as T3, in links. If it holds up no Task, set blocking to false. The links of an open Flag cannot change: to make one without a Task blocking, close it and open another.',
   worker_taken_over:

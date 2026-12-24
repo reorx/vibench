@@ -6,6 +6,7 @@ import { createRoot } from 'react-dom/client';
 import { ThemeProvider } from '@/app/theme.tsx';
 import { isProbePath } from '@/lib/hosted-shell.ts';
 import { NOTICE_PATH } from '@/lib/notice-intent.ts';
+import { reloadedForHost } from '@/lib/connection/reload.ts';
 import { offerInAddress } from '@/lib/pairing/offer.ts';
 import { ShellUpdates } from '@/lib/shell-update.ts';
 import { applyKeptSignalCss } from '@/lib/signal-cache.ts';
@@ -21,6 +22,7 @@ import { browserShellWorker } from './shell-worker.ts';
 import { ShellUpdateNotice } from './ShellUpdateNotice.tsx';
 import { StorageFault } from './StorageFault.tsx';
 import { releaseStylesheets } from './stylesheet.ts';
+import { tabMarks } from './tab-marks.ts';
 import { Unpaired } from './Unpaired.tsx';
 import '@/index.css';
 
@@ -104,6 +106,7 @@ async function start(): Promise<void> {
     <Unpaired
       device={readShellDevice()}
       opened={opened?.link}
+      goesOn={({ hostId }) => reloadedForHost(hostId, tabMarks())}
       fromNotice={fromNotice}
       startPairing={startPairing}
       onPaired={() => window.location.replace('/')}
@@ -125,7 +128,7 @@ function whenLoaded(run: () => void): void {
 /** The pairing's own chunk, loaded once a link is used. */
 async function startPairing(offer: PairingOffer) {
   const { browserPairing } = await import('./pairing-browser.ts');
-  return browserPairing(offer);
+  return browserPairing(offer, updates);
 }
 
 /** Where a disconnect under way is marked (lib/tunnel/disconnect.ts); reaching for it can itself be refused. */

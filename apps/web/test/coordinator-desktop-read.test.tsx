@@ -134,7 +134,7 @@ test('窗口没有焦点时来的回复不记，焦点回来、不做别的就�
 test('标题菜单开着、盖住 Thread 时来的回复不记，关掉菜单就记', async () => {
   const record = await open();
   const main = canvas().getByRole('main', { name: 'Thread' });
-  await userEvent.click(within(main).getByRole('button', { name: '很长的一条' }));
+  await userEvent.click(within(main).getByRole('button', { name: /^很长的一条/ }));
   await canvas().findByRole('dialog', { name: 'Coordinator 的菜单' });
   await replies();
   await advance(1000);

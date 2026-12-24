@@ -2,6 +2,7 @@ import { useMutation } from '@tanstack/react-query';
 import { CornerDownLeft, Pencil } from 'lucide-react';
 import { type ReactNode, useId, useState } from 'react';
 import { api, sync } from '@/app/runtime.ts';
+import { useUnsavedEdit } from '@/app/use-unsaved-edit.ts';
 import { ApiFault, Plate } from '@/components/panel.tsx';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -120,6 +121,7 @@ function SessionTitle({ session }: { session: Session }) {
   const described = useId();
   // What is being written; undefined while the title is only shown.
   const [draft, setDraft] = useState<string>();
+  useUnsavedEdit('edit', draft !== undefined && draft !== (session.title ?? ''));
   const save = useMutation({
     mutationFn: (text: string) => api.updateSessionTitle(session.id, text),
     onSuccess: (updated) => {

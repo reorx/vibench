@@ -7,6 +7,7 @@ import {
   excerpt,
   heldWords,
   inlineTokens,
+  interruptedWords,
   pendingSwitchRequest,
   retriedStops,
   routerHeadline,
@@ -1664,6 +1665,12 @@ describe('直接谈和 @名字（直通这一批）', () => {
     expect(systemWords(systemEvent(6, at(0), { event: 'review_reminder', files }))).toBe(
       'A33-1、A34-1 还没请你审阅，已提醒 Coordinator 处理',
     );
+    expect(systemWords(systemEvent(8, at(0), { event: 'flag_reminder' }, null, ['F13']))).toBe(
+      'F13 你报告了已处理，已提醒 Coordinator 确认',
+    );
+    expect(systemWords(systemEvent(9, at(0), { event: 'flag_reminder' }, null, ['F13', 'F15']))).toBe(
+      'F13、F15 你报告了已处理，已提醒 Coordinator 确认',
+    );
     // What stood in its place until API 178: nothing writes it now, the old Threads have it.
     expect(systemWords(systemEvent(7, at(0), { event: 'approval_reminder' }, null, ['A7-2', 'A8-1']))).toBe(
       'A7-2、A8-1 还没请你审阅，已提醒 Coordinator 处理',
@@ -1785,6 +1792,75 @@ describe('「你要求给 Coordinator 换一条会话」（走查修复 A2，API
     // One the Router's switch already answered (a retry in a new session since) is not the end any more.
     const answered = [...asked, switchOf(4, ms(40))];
     expect(drawn(threadView(answered, [summaryOf(answered, 1, 'processing', ms(10))]))).toEqual([4, 'b1', 3, 2]);
+  });
+});
+
+describe('用户打断的那一轮', () => {
+  const T = '2026-12-03T07:00:00.000Z';
+  const stopped = (seq: number, batch: number, fields: { left?: number[]; words?: number[] } = {}, inBatch: number | null = null) =>
+    systemEvent(seq, T, { event: 'router_interrupted', batch, words: [1], calls: [], left: [], ...fields }, inBatch);
+  const blockAt = (items: ThreadItem[], n: number) => {
+    const block = items.find((item) => item.kind === 'block' && item.n === n);
+    if (block?.kind !== 'block') throw new Error(`no block ${n}`);
+    return block;
+  };
+
+  it('那一块末尾说发给了谁、还有几条会接着处理；记录自己不成行，也不算进排着的', () => {
+    const items = threadView(
+      [
+        userSays(1, T, '每次发布都重建索引', 1),
+        workerReply(2, T, 'search-index', '好了', { inBatch: 1 }),
+        routerCall(3, T, 1, 'open_worker', { name: 'search-api', message: '重建' }),
+        routerCall(4, T, 1, 'message_worker', { name: 'search-web', message: '等等' }),
+        routerCall(5, T, 1, 'message_worker', { name: 'search-api', message: '先量' }),
+        stopped(6, 1, { left: [2] }),
+        workerReply(7, T, 'search-cli', '交了'),
+      ],
+      [blockSummary(1, 'interrupted')],
+    );
+    expect(items.map((item) => item.kind)).toEqual(['block', 'queued']);
+    expect(blockAt(items, 1)).toMatchObject({
+      processing: false,
+      interrupted: { workers: ['search-api', 'search-web'], left: 1 },
+    });
+    expect(items[1]).toMatchObject({ entries: [{ seq: 7 }] });
+  });
+
+  it('下一轮收到的条数不算这条记录；只有上一轮剩下的，就说接着处理它们', () => {
+    const summary = (n: number, count: number) =>
+      blockSummary(n, 'done', { inputs: { count, firstSeq: null, lastSeq: null } });
+    const next = (more: ThreadEntry[], left: number[]) =>
+      blockAt(
+        threadView([stopped(6, 1, { left }, 2), ...more], [blockSummary(1, 'interrupted'), summary(2, more.length + 1)]),
+        2,
+      );
+    expect(next([userSays(7, T, '说错了', 2)], [])).toMatchObject({ caption: null, inputs: [{ seq: 7 }] });
+    expect(next([userSays(7, T, '说错了', 2), workerReply(8, T, 'a', 'b', { inBatch: 2 })], [2]).caption).toBe(
+      '收到 1 条 Worker 消息，1 条用户消息',
+    );
+    expect(next([], [2, 3])).toMatchObject({ caption: '接着处理你打断的那一轮里的 2 条消息', inputs: [] });
+  });
+
+  it('记录还没读到时也说打断了；没有打断的块没有这一行', () => {
+    const items = threadView([userSays(1, T, '甲', 1), userSays(2, T, '乙', 2)], [blockSummary(1, 'interrupted')]);
+    expect(blockAt(items, 1).interrupted).toEqual({ workers: [], left: 0 });
+    expect(blockAt(items, 2).interrupted).toBeUndefined();
+  });
+
+  it('那一行怎么写', () => {
+    expect(interruptedWords({ workers: [], left: 0 })).toBe('你打断了这一轮');
+    expect(interruptedWords({ workers: ['search-api'], left: 0 })).toBe(
+      '你打断了这一轮。已经发给 search-api 的话不会收回',
+    );
+    expect(interruptedWords({ workers: ['search-api', 'b', 'c'], left: 2 })).toBe(
+      '你打断了这一轮。已经发给 search-api 等 3 个 Worker 的话不会收回。这一轮里另外 2 条消息会接着处理',
+    );
+    expect(interruptedWords({ workers: [], left: 1 })).toBe('你打断了这一轮。这一轮里另外 1 条消息会接着处理');
+  });
+
+  it('换会话的原因', () => {
+    const switched = systemEvent(9, T, { event: 'session_switched', who: 'router', reason: 'interrupted', from: 1, to: 2 });
+    expect(systemWords(switched)).toBe('Coordinator 换了一条会话（第 2 条）· 你打断的那一轮没能停下');
   });
 });
 

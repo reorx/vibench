@@ -66,7 +66,7 @@ Agent 仍会与对应的模型服务商通信。
 
 ### 当前状态
 
-**当前稳定版为 1.3.1。** 升级时请先在 Mac 上运行 `vibench upgrade`，再打开手机网页。 请按[安装指南](https://vibench.dev/docs/install)在 Mac 上安装并完成第一次设置；本地数据位置与卸载方式见[卸载与数据位置](https://vibench.dev/docs/uninstall)。
+请按[安装指南](https://vibench.dev/docs/install)在 Mac 上安装并完成第一次设置；本地数据位置与卸载方式见[卸载与数据位置](https://vibench.dev/docs/uninstall)。有新版本时，在网页上点一下就能更新（1.3.1 和更早的版本先在 Mac 上运行一次 `vibench upgrade`），手机网页会自己跟着换；每一版的说明见 [GitHub Releases](https://github.com/reorx/vibench/releases)。
 
 官方中转已开放申请：想从手机连回 Mac，可先[填写调查申请准入码](https://vibench.dev/survey)，提交后系统会向你的邮箱安排发信（不保证每封都能送达，也请留意垃圾邮件）。准入码 7 天内有效、与你的邮箱绑定，仅限本人为一台 Mac 使用，用过一次即失效，未使用的码请勿转发；官方中转最多容纳 300 台 Mac，加入时才占名额，满了会自动排队，轮到时发邮件；在调查页的「查看申请」里用申请邮箱验证后可看名次、换过期的码，不用重填调查。此前提交的旧申请仍由维护者人工核对，不会自动补发。只在 Mac 上使用可以不用码，安装时选 `3` 跳过即可正常使用。
 

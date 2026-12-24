@@ -3,7 +3,7 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
-import { resolveVibenchHome, vibenchPaths } from '@vibench/home';
+import { dispatcherIdOf, dispatcherStateDir, resolveVibenchHome, vibenchPaths } from '@vibench/home';
 import { DISPATCHER_WS_PATH } from '@vibench/protocol';
 import { validateClaudeProxy } from './agents/claude/proxy.ts';
 
@@ -95,7 +95,7 @@ export function loadConfig({ argv, env, home, vibenchHome }: ConfigSources): Con
   const herdrSession = env.VIBENCH_HERDR_SESSION ?? file.herdr_session;
   if (herdrSession !== undefined && !/^[A-Za-z0-9_-]{1,64}$/.test(herdrSession)) throw new Error('invalid herdr_session');
   const serverUrl = toDispatcherUrl(required('server_url'));
-  const dispatcherId = value('dispatcher_id') ?? `dsp_${defaultName}`;
+  const dispatcherId = dispatcherIdOf({ dispatcher_id: value('dispatcher_id') });
   return {
     home,
     vibenchHome,
@@ -117,7 +117,11 @@ export function loadConfig({ argv, env, home, vibenchHome }: ConfigSources): Con
     claudePath: claudePath ? expandHome(claudePath, home) : undefined,
     worktreeRoot: configuredPath(value('worktree_root'), home) ?? paths.worktrees,
     attachmentRoot: configuredPath(value('attachment_root'), home) ?? paths.attachments,
-    stateDir: configuredPath(value('state_dir'), home) ?? join(paths.dispatcher, stateDirName(dispatcherId, serverUrl)),
+    stateDir: dispatcherStateDir(
+      paths,
+      { dispatcher_id: dispatcherId, server_url: serverUrl, state_dir: value('state_dir') },
+      { osHome: home, cwd: process.cwd() },
+    ),
   };
 }
 
@@ -129,16 +133,6 @@ export function legacyConfigPath(home: string): string {
 /** True for `<HOME>/.vibench`, the Vibench home an unset VIBENCH_HOME gives. */
 export function isDefaultVibenchHome(vibenchHome: string, home: string): boolean {
   return vibenchHome === resolveVibenchHome({}, home);
-}
-
-/**
- * One directory per dispatcher and per server it talks to. The id alone is not enough: two
- * dispatchers on one machine (say a development and a production one) both default to
- * dsp_<hostname>, and sharing a directory they would report and delete each other's sessions.
- */
-function stateDirName(dispatcherId: string, serverUrl: string): string {
-  const safe = (text: string) => text.replace(/[^A-Za-z0-9._-]/g, '_');
-  return `${safe(dispatcherId)}@${safe(new URL(serverUrl).host)}`;
 }
 
 function configuredPath(value: string | undefined, home: string): string | undefined {

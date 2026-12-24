@@ -14,7 +14,7 @@ export interface Unsigned extends Omit<BuildManifest, 'builtAt' | 'signing'> {
   signing: null;
   /** When the commit was made, in seconds: the time of every file in the tar. */
   committedAt: number;
-  /** The version tags (v*) on the commit. */
+  /** The version tags on the commit: v*, and source/v* on a private one. */
   tags: string[];
   /** The programs among the files. */
   executables: string[];

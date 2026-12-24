@@ -26,6 +26,7 @@ import { confirm } from './io.ts';
 import { LABELS, plistPath } from './launchd.ts';
 import { relayStatus } from './node-admin.ts';
 import { APPLY_CODE, askPassword, askRelayCode, currentUser, relayJoin, REVOKED, setUser } from './ops.ts';
+import { openInBrowser } from './open.ts';
 import { pairCode } from './owner.ts';
 import { nameState, portlessRoutes, runWithSystem } from './portless.ts';
 import { dispatcherOnline, logOf, pathSnapshot, serverHealthy, waitFor } from './services.ts';
@@ -323,17 +324,15 @@ async function dispatcherStep(ctx: AdminContext, options: SetupOptions, config: 
 
 /**
  * The rest is the setup guide's, in the browser: opened on this Mac's own entrance (its Portless name when it has
- * one). Over SSH the window would open on a screen nobody is at, so the address is only printed.
+ * one); only printed when no browser opens (over SSH).
  */
 function openGuide(ctx: AdminContext, config: HostConfig): void {
   heading(ctx, '接着在浏览器里设置');
   const s = settings(config);
   const origin = s.portless.name ? `https://${s.portless.name}.localhost` : `http://127.0.0.1:${s.server.webPort}`;
   const url = `${origin}/welcome`;
-  const remote = Boolean(ctx.env.SSH_CONNECTION || ctx.env.SSH_TTY || ctx.env.SSH_CLIENT);
-  const opened = !remote && ctx.system.run(['/usr/bin/open', url], 10_000).code === 0;
   ctx.io.out(
-    `${opened ? '已经打开设置向导' : '在这台 Mac 的浏览器里打开设置向导'}：${url}\n` +
+    `${openInBrowser(ctx, url) ? '已经打开设置向导' : '在这台 Mac 的浏览器里打开设置向导'}：${url}\n` +
       '用刚才的账号登录，系统授权、Agent、手机和第一个 Project 都在那里设。\n',
   );
 }

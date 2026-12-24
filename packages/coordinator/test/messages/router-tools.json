@@ -987,6 +987,10 @@
           "description": "Current situation, or the exact steps for a user action.",
           "type": "string"
         },
+        "checking": {
+          "description": "true while you or a Worker verify what the user reported as handled. Repeat it on every update until you know. Not for what only the user can see: their report settles it.",
+          "type": "boolean"
+        },
         "status": {
           "description": "New status.",
           "type": "string",

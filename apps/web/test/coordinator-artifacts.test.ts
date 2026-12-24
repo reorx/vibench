@@ -15,7 +15,7 @@ import {
   storedArtifact,
   storedId,
   versionsOf,
-  viewGroup,
+
 } from '../src/lib/coordinator-artifacts.ts';
 import { artifact, question } from '../src/storybook/coordinator/build.ts';
 
@@ -219,24 +219,6 @@ describe('等你审阅的和已搁置的排在前面', () => {
   });
 });
 
-describe('查看器切换的一组', () => {
-  const a1 = artifact(1, 'A', { path: '/d/a.html', entry: 1 });
-  const b = artifact(2, 'B', { path: '/d/b.html', entry: 2 });
-  const a2 = artifact(1, 'A 改', { path: '/d/a.html', version: 2, entry: 3 });
-  const c = artifact(3, 'C', { path: '/d/c.html', entry: 4 });
-  const list = [a1, b, a2, c];
-
-  it('从左栏和文字打开：每个文件一个，最新的版；点的是旧版就换成那一版，位置不变', () => {
-    expect(ids(viewGroup(list, a2))).toEqual(['A3-1', 'A1-2', 'A2-1']);
-    expect(ids(viewGroup(list, a1))).toEqual(['A3-1', 'A1-1', 'A2-1']);
-  });
-
-  it('从标签打开：就是那几个，顺序照给的；同一文件给了两版也只占一个位置', () => {
-    expect(ids(viewGroup(list, b, [b, a1]))).toEqual(['A2-1', 'A1-1']);
-    expect(ids(viewGroup(list, a1, [a1, a2, b]))).toEqual(['A1-1', 'A2-1']);
-    expect(ids(viewGroup(list, b, [a1, a2, b]))).toEqual(['A1-2', 'A2-1']);
-  });
-});
 
 describe('任意一组 Artifact', () => {
   const some = fc
@@ -271,9 +253,9 @@ describe('任意一组 Artifact', () => {
         ),
     );
 
-  it('每一版恰好在一个文件里；一个文件里路径相同、从新到旧；查看的一组每个文件恰好一个', () => {
+  it('每一版恰好在一个文件里；一个文件里路径相同、从新到旧', () => {
     fc.assert(
-      fc.property(some, fc.nat(), (list, pick) => {
+      fc.property(some, (list) => {
         const files = artifactFiles(list);
         expect(
           files
@@ -287,11 +269,6 @@ describe('任意一组 Artifact', () => {
         }
         const firsts = files.map(({ versions }) => versions[0]!.entry);
         expect(firsts).toEqual([...firsts].sort((a, b) => b - a));
-        if (list.length === 0) return;
-        const opened = list[pick % list.length]!;
-        const group = viewGroup(list, opened);
-        expect(group).toContain(opened);
-        expect(group.map(({ path }) => path)).toEqual(files.map(({ versions }) => versions[0]!.path));
       }),
     );
   });

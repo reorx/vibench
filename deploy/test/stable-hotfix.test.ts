@@ -54,20 +54,20 @@ function hotfix(t: { after(fn: () => void): void }, releasedBy: 'this Mac' | 'Ac
       Array.from({ length: migrations }, (_, i) => [`apps/server/drizzle/2026010100000${i}_x/migration.sql`, '--\n']),
     ),
     'deploy/release/compile.ts': 'as it was\n',
-    'deploy/release/cut.ts': 'as it was\n',
+    'deploy/release/prepare.ts': 'as it was\n',
     'deploy/release/entitlements.plist': 'as it was\n',
   });
   const index = { ...process.env, GIT_INDEX_FILE: join(cwd, '.git/filtered') };
   const filtered = (...args: string[]) =>
     execFileSync('/usr/bin/git', args, { cwd, env: index, encoding: 'utf8' }).trim();
   filtered('read-tree', source);
-  filtered('rm', '-rq', '--cached', 'kb', f.rules);
+  filtered('rm', '-rq', '--cached', 'kb', f.rules, ...f.lists);
   point(snapshot('Snapshot-Of: ' + source, filtered('write-tree'), f.target));
 
   git('switch', '-q', 'master');
   commit('newer scripts', {
     'deploy/release/compile.ts': 'another way\n',
-    'deploy/release/cut.ts': 'another way\n',
+    'deploy/release/prepare.ts': 'another way\n',
     'deploy/release/entitlements.plist': 'as it was\n',
   });
   writeFileSync(join(cwd, 'identities'), IDENTITIES);
@@ -104,7 +104,7 @@ describe('a hotfix before its package is built', { concurrency: 4 }, () => {
     const { stdout } = await dry('stable/1.0');
     assert.match(stdout, /构建脚本.*1 个/);
     assert.match(stdout, /deploy\/release\/compile\.ts \| /);
-    assert.doesNotMatch(stdout, /cut\.ts|entitlements\.plist \|/, 'not part of the build, or the same');
+    assert.doesNotMatch(stdout, /prepare\.ts|entitlements\.plist \|/, 'not part of the build, or the same');
     assert.ok(stdout.includes('git diff ' + source));
 
     git('checkout', '-q', 'stable/1.0', '--', 'deploy/release/compile.ts');

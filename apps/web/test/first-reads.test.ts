@@ -176,8 +176,8 @@ describe('打开页面：什么都没回答之前就都发出去了', () => {
         '/api/deck/issues?projectId=prj_a&group=open',
       ],
     ],
-    ['手机工作页', `/coordinators/${HERE}?reply=3`, true, 'coordinators', [WORK, `${WORK}/thread`]],
-    ['桌面工作页', `/coordinators/${HERE}/`, false, 'coordinators', [WORK, `${WORK}/thread`]],
+    ['手机工作页', `/coordinators/${HERE}?reply=3`, true, 'coordinators', [WORK, `${WORK}/thread`, '/api/projects']],
+    ['桌面工作页', `/coordinators/${HERE}/`, false, 'coordinators', [WORK, `${WORK}/thread`, '/api/projects']],
   ])('%s：版本、登录、推送通道、页面代码和第一份读取', async (_name, address, phone, code, reads) => {
     const t = await open(address, { phone });
 

@@ -5,6 +5,7 @@
 import { existsSync, mkdirSync } from 'node:fs';
 import { request } from 'node:http';
 import { join } from 'node:path';
+import { realPath } from '@vibench/home';
 import type { AdminContext } from './context.ts';
 import { readDispatcherToml, type Settings } from './config.ts';
 import { resetRestart } from './launcher.ts';
@@ -12,6 +13,7 @@ import { adminPaths } from './home.ts';
 import {
   APP_BUNDLE_ID,
   LABELS,
+  SERVICES,
   plistContent,
   plistPath,
   removePlist,
@@ -19,8 +21,10 @@ import {
   type Launchctl,
   type PlistOptions,
   type ServiceName,
+  type ServiceState,
 } from './launchd.ts';
-import { serverStatus } from './owner.ts';
+import type { Runtime } from './node-admin.ts';
+import { serverStatus, type ServerStatus } from './owner.ts';
 
 /** What the management commands do to a service; launchdServices in real life, processes in tests. */
 export interface ServiceControl {
@@ -40,6 +44,51 @@ export interface ServiceControl {
 
 /** How long stop waits for a service to exit (spec upgrade step 3). */
 const STOP_TIMEOUT_MS = 20_000;
+/** For a version's program to print a plist; its first run ever waits for the system to scan it. */
+const PLIST_TIMEOUT_MS = 20_000;
+
+type Installation = Pick<AdminContext, 'home' | 'osHome'>;
+
+/**
+ * Where the job launchd has under the service's label comes from, when it is another installation's: the label is one
+ * per account, a second home meets the first one's. Ours was loaded from our plist and runs a program of our home. What
+ * launchd leaves out says nothing against it: an upgrade must not end for good on a Mac that words it differently.
+ */
+export function foreignJob(
+  job: ServiceState | undefined,
+  service: ServiceName,
+  { home, osHome }: Installation,
+): string | undefined {
+  return foreignTo(job, plistPath(osHome, LABELS[service]), home);
+}
+
+/** The same of the job that is to be loaded from the plist `file` and run a program of `home`. */
+export function foreignTo(job: ServiceState | undefined, file: string, home: string): string | undefined {
+  if (!job) return undefined;
+  if (job.path !== undefined && realPath(job.path) !== realPath(file)) return job.path;
+  const program = job.program;
+  const inside = program === undefined || program.startsWith(`${home}/`) || realPath(program).startsWith(`${realPath(home)}/`);
+  return inside ? undefined : (job.path ?? program);
+}
+
+export function foreignNotice(service: ServiceName, from: string): string {
+  return foreignLabel(LABELS[service], from, '再启动这一份');
+}
+
+export function foreignLabel(label: string, from: string, then: string): string {
+  return (
+    `launchd 里的 ${label} 属于另一份安装（${from}），没有动它。` +
+    `确认那一份不用了，先运行 launchctl bootout gui/${process.getuid!()}/${label}，${then}`
+  );
+}
+
+/** For a command that stops the services, before it changes anything: launchd has no other installation's under our labels. */
+export function requireOwnJobs(ctx: Pick<AdminContext, 'home' | 'osHome' | 'launchctl'>): void {
+  for (const service of SERVICES) {
+    const from = foreignJob(ctx.launchctl.print(LABELS[service]), service, ctx);
+    if (from) throw new Error(foreignNotice(service, from));
+  }
+}
 
 /**
  * The real thing: plists in ~/Library/LaunchAgents, launchctl in the gui/<uid> domain. The PATH in a plist is
@@ -50,18 +99,28 @@ export function launchdServices(options: {
   osHome: string;
   launchctl: Launchctl;
   path: string;
+  binary: Runtime['binary'];
 }): ServiceControl {
   const { home, osHome, launchctl } = options;
   const plist = (service: ServiceName) => plistPath(osHome, LABELS[service]);
+  /** Whether launchd has the job; throws when it is not ours to touch. */
+  const ours = (service: ServiceName): boolean => {
+    const job = launchctl.print(LABELS[service]);
+    const from = foreignJob(job, service, options);
+    if (from) throw new Error(foreignNotice(service, from));
+    return job !== undefined;
+  };
   return {
     start: async (service, { freshPath = false, keepPlist = false } = {}) => {
       const file = plist(service);
+      const loaded = ours(service);
       if (!keepPlist) {
         const path = (!freshPath && plistPathValue(file)) || options.path;
-        writePlist(file, servicePlist({ service, home, osHome, path }));
+        const wanted = { service, home, osHome, path };
+        writePlist(file, versionsOwnPlist(options.binary, wanted) ?? servicePlist(wanted));
       }
       launchctl.enable(LABELS[service]);
-      if (launchctl.print(LABELS[service])) return;
+      if (loaded) return;
       // Started by someone: not an automatic restart, no back-off.
       resetRestart(home, service);
       // The plist's StandardOutPath is logs/launchd-<service>.log; install.sh makes no logs/.
@@ -69,14 +128,19 @@ export function launchdServices(options: {
       launchctl.bootstrap(file);
     },
     stop: async (service) => {
+      ours(service);
       const { gone } = await launchctl.stop(LABELS[service], { timeoutMs: STOP_TIMEOUT_MS });
       if (!gone)
         throw new Error(
           `${service} ${STOP_TIMEOUT_MS / 1000} 秒内没有退出（launchctl print gui/${process.getuid!()}/${LABELS[service]}）`,
         );
     },
-    loaded: (service) => launchctl.print(LABELS[service]) !== undefined,
+    loaded: (service) => {
+      const job = launchctl.print(LABELS[service]);
+      return job !== undefined && !foreignJob(job, service, options);
+    },
     disable: async (service) => {
+      ours(service);
       const { gone } = await launchctl.stop(LABELS[service], { timeoutMs: STOP_TIMEOUT_MS });
       if (!gone) throw new Error(`${service} ${STOP_TIMEOUT_MS / 1000} 秒内没有退出`);
       launchctl.disable(LABELS[service]);
@@ -85,13 +149,34 @@ export function launchdServices(options: {
   };
 }
 
+type Wanted = Pick<PlistOptions, 'service' | 'home' | 'osHome' | 'path'>;
+
+/**
+ * The plist as the version to be started writes it, bin/vibench: in an upgrade or on the way back it is not the one
+ * running here (transaction.md T10). Undefined when it cannot say, as versions before the entry cannot.
+ */
+function versionsOwnPlist(binary: Runtime['binary'], { service, home, osHome, path }: Wanted): string | undefined {
+  const program = join(adminPaths(home).bin, 'vibench');
+  if (!existsSync(program)) return undefined;
+  const { exitCode, stdout } = Bun.spawnSync([...binary(program), '__service-plist', service], {
+    cwd: home,
+    env: { HOME: osHome, PATH: path, VIBENCH_HOME: home },
+    stdin: 'ignore',
+    stdout: 'pipe',
+    stderr: 'ignore',
+    timeout: PLIST_TIMEOUT_MS,
+  });
+  const said = stdout.toString();
+  return exitCode === 0 && said.includes(`<key>Label</key><string>${LABELS[service]}</string>`) ? said : undefined;
+}
+
 /** PATH in an existing plist (what setup snapshotted), read by plutil; undefined without one. */
 export function plistPathValue(file: string): string | undefined {
   return plistValue(file, 'EnvironmentVariables.PATH');
 }
 
 /** The existing registration owns the grants. Never migrate a CLI registration on upgrade. */
-export function servicePlist(options: Pick<PlistOptions, 'service' | 'home' | 'osHome' | 'path'>): string {
+export function servicePlist(options: Wanted): string {
   if (options.service === 'server') return plistContent(options);
   const file = plistPath(options.osHome, LABELS.dispatcher);
   const app = join(adminPaths(options.home).app, 'Contents/MacOS/Vibench');
@@ -179,13 +264,15 @@ export async function waitFor(check: () => Promise<boolean>, seconds: number, po
   }
 }
 
-/** The host's own Dispatcher, by dispatcher.toml's dispatcher_id: online in server_status. */
-export async function dispatcherOnline(ctx: AdminContext): Promise<boolean> {
+/** The host's own Dispatcher in server_status, by dispatcher.toml's dispatcher_id. */
+export function hostDevice(ctx: AdminContext, status: ServerStatus): ServerStatus['devices'][number] | undefined {
   const id = readDispatcherToml(ctx.paths.dispatcherToml)?.dispatcher_id;
-  const status = await serverStatus(ctx.paths.relay, 1500);
-  return status.devices.some(
-    (device) => device.online && (typeof id === 'string' ? device.id === id : device.loopback),
-  );
+  const own = status.devices.filter((device) => (typeof id === 'string' ? device.id === id : device.loopback));
+  return own.find((device) => device.online) ?? own[0];
+}
+
+export async function dispatcherOnline(ctx: AdminContext): Promise<boolean> {
+  return hostDevice(ctx, await serverStatus(ctx.paths.relay, 1500))?.online === true;
 }
 
 /** Whether the Dispatcher has been set up (paired): setup's step 3 wrote dispatcher.toml. */

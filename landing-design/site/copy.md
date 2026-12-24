@@ -198,7 +198,7 @@
 | `install.copied` | 安装遇到问题、想第一时间知道新版本，来 {discord} 找我们。 | 点了「复制」以后命令下面出现的一行，给刚要动手装的人：卡住了去哪问，以后去哪看更新 | 用户定的（Q185，2026-12-21）。{discord} 是链接，文字在 install.copied.link |
 | `install.copied.link` | Discord 社区 | install.copied 里的链接文字 | 用户定的（Q185，2026-12-21） |
 | `install.license` | 源码公开，按 AGPL-3.0 授权。 | 可以自己看、自己改 |  |
-| `install.upgrade` | 当前版本 {version}，以后运行 {command} 就能升到最新稳定版。 | 以后怎么升级 | {version} 链接到 GitHub Releases，{command} 是 vibench upgrade |
+| `install.upgrade` | 以后有新版本，在网页上点一下就能更新，也可以运行 {command}。每一版的说明在 {releases}。 | 以后怎么升级 | {releases} 链接到 GitHub Releases，{command} 是 vibench upgrade。不写当前版本号 |
 | `copy.button` | 复制 | 复制命令的按钮 |  |
 | `copy.done` | 已复制 | 复制成功 |  |
 | `copy.fail` | 选中再复制 | 浏览器不让自动复制时 |  |

@@ -33,6 +33,12 @@
 
 plan 里的内嵌预览也用它（`kb/plans/2026-11-14-plan-artifact-links/inline-preview.md`）：`embedDocument(text)` 是 Server 的 `?view=embed` 和托管 Web 共用的拼接——去掉开头的 BOM，片段（判断和 `isPageFragment` 看原始字节的结论相同，所以文本要带着 BOM 传进来）补外壳，`stripPageMetas` 去掉页面自带的 CSP 和 refresh meta，末尾追加 `PAGE_MEASURE_SCRIPT`；对已经补过外壳的文本再拼结果不变。脚本在 `load` 时、`html` 或 `body` 变尺寸时、框改尺寸（窗口 `resize`）时给父窗口发 `{vibenchPageSize: {w, h, vw, vh}}`，同一组尺寸和视口只发一次：框每改一次都会带着新视口报一次，页面高度没变也报，收的一方靠它分清页面跟着框变还是自己长高。`h` 可以小于视口（规则写在常量的注释里，`test/artifact-page.test.ts` 用假的 window 运行它；改了要在 Chromium 和 WebKit 里各量一个比视口矮的页面，改了报告时机还要量一次改框之后的报告序列）。收的一方用 `readPageSize(data)`：只认四个有限的非负数，其他一律 undefined。`EMBED_LIMIT`（10 MiB）是两边读整篇的上限。
 
+`@vibench/connection/page-marks` 是在 HTML 文件上标注时，查看器和页面里的脚本互相发的消息（类型、限额、`readViewerSaid`、`readPageSaid`），本机页面、托管页面和沙箱的壳都用它校验。页面是 Agent 写的，它发来的都不可信，只取认得出的字段。`@vibench/connection/mark-document` 把脚本放进页面（`markDocument`、`withMarks`），Server 的 `?view=mark` 和 Web 共用。`src/strokes.ts` 是画的线，页面里和图片上画的是同一套。
+
+- 脚本的源码在 `page/`（在页面里运行，不进别的包）：`marks.ts` 管选取和消息，`place.ts` 管选中什么、怎么再找到，`overlay.ts` 画描边和编号，`capture.ts` 截图。改了就运行 `pnpm gen:page-marks`，打包成 `src/page-marks-script.gen.ts` 一起提交。忘了运行，`test/page-marks.test.ts` 会失败。
+- 在真的 Chromium 和 WebKit 里测它的是 `apps/web/test/build/page-marks-*.test.ts`，在 `apps/web` 里用 `pnpm test:build test/build/<文件>` 跑。
+- 外壳总是最新的，页面可能是旧的：只加新消息，不改已有的。
+
 **property test**（`test/*.property.test.ts`，fast-check）：附件名与占位符、隧道帧编解码「对任何输入都成立」的规则用生成的输入来试，例子仍写在普通测试里。平时用固定种子（`test/support/property.ts`），每次输入相同，失败就是代码的问题。改 `src/attachments.ts` 或 `src/tunnel.ts` 时另跑一次 `VIBENCH_PROPERTY_RUNS=5000 pnpm test test/<文件>.property.test.ts`（新种子，几秒）；它打印出的反例写成普通测试里的一个例子，再把生成器放宽到固定种子也找得到。新增「再做一次不变」「编码再解码相同」「结果总在上限以内」这类规则时，加一条 property，并故意改坏一次代码确认它会失败。
 
-中转与稳定版共用同一个外层协议。只加可选字段，不直接改 `RELAY_PROTOCOL`。稳定版会严格校验回复，不能给旧客户端发它不认识的字段。`fixtures/stable-relay.ts` 冻结现行稳定版的消息和回复解析规则，`stableVersion` 写它覆盖到哪一版。只在发布稳定版后更新：对照那一版的 `src/relay.ts` 补上新的消息和错误码，旧的保留，再改 `stableVersion`，没登记时 `pnpm release cut` 会拒绝切下一版。改协议时不动它，跑 `apps/relay/test/network.test.ts`。
+中转与稳定版共用同一个外层协议。只加可选字段，不直接改 `RELAY_PROTOCOL`。稳定版会严格校验回复，不能给旧客户端发它不认识的字段。`fixtures/stable-relay.ts` 冻结现行稳定版的消息和回复解析规则，`stableVersion` 写它覆盖到哪一版。只在发布稳定版后更新：对照那一版的 `src/relay.ts` 补上新的消息和错误码，旧的保留，再改 `stableVersion`，`src/relay.ts` 从登记的版本以来变过又没登记时，`pnpm release prepare` 会拒绝发下一版。改协议时不动它，跑 `apps/relay/test/network.test.ts`。

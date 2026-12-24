@@ -56,6 +56,11 @@ edit() { before; jq "$1" $WORLD/releases > next; mv next $WORLD/releases; }
 case "$*" in
  'auth status '*) ;;
  'repo view '*) echo PUBLIC;;
+ 'api repos/reorx/vibench --jq .permissions.push') cat $WORLD/may-push;;
+ 'run list --workflow daily.yml '*) cat $WORLD/daily;;
+ 'run view 55 --json jobs --repo reorx/vibench') cat $WORLD/daily-jobs;;
+ 'run list --workflow devices.yml '*) cat $WORLD/devices-runs;;
+ 'run view 56 --json jobs --repo reorx/vibench') cat $WORLD/devices-jobs;;
  'api repos/reorx/vibench/commits/'*' --jq .commit.message') cat $WORLD/snapshot;;
  'api repos/reorx/vibench-full/commits/'*' --jq .sha')
    test -e $WORLD/pushed || { echo 'gh: No commit found for SHA (HTTP 422)' >&2; exit 1; };;
@@ -65,7 +70,6 @@ case "$*" in
    echo https://github.com/reorx/vibench-full/actions/runs/90;;
  'run view 90 --repo reorx/vibench-full --json '*)
    cat $WORLD/website; test ! -e $WORLD/website-next || mv $WORLD/website-next $WORLD/website;;
- *repos/reorx/vibench/readme) cat $WORLD/readme;;
  *git/ref/tags/v1.1.0*) cat $WORLD/tag;;
  *git/matching-refs/tags/v1.1.0) jq -Rnc '[inputs | {ref:"refs/tags/v1.1.0",object:{sha:.}}]' $WORLD/tag;;
  *git/matching-refs/tags/v*)
@@ -78,12 +82,19 @@ case "$*" in
  'api repos/'*'/actions/artifacts/7/zip') cat $WORLD/zip;;
  'release create v1.1.0 --draft --verify-tag '*)
    edit '. + [{tag_name:"v1.1.0",draft:true,prerelease:false,immutable:false,target_commitish:"master",assets:[]}]';;
+ 'release create v1.1.0 --draft --target '*)
+   edit '. + [{tag_name:"v1.1.0",draft:true,prerelease:false,immutable:false,target_commitish:"'$6'",assets:[]}]';;
  'release upload v1.1.0 '*)
-   before; mkdir -p $WORLD/assets; cp "$4" $WORLD/assets/
-   jq --arg name "$(basename "$4")" --arg digest "sha256:$(shasum -a 256 "$4" | cut -d' ' -f1)" '.[-1].assets += [{$name,$digest}]' $WORLD/releases > next; mv next $WORLD/releases;;
- 'release edit v1.1.0 --draft=false --verify-tag '*) edit '.[-1].draft=false | .[-1].immutable=true';;
+   before; mkdir -p $WORLD/assets; cp "$4" $WORLD/assets/; name=$(basename "$4")
+   digest="sha256:$(shasum -a 256 "$4" | cut -d' ' -f1)"
+   if test "$name" = "$(cat $WORLD/garble 2> /dev/null)"; then digest=sha256:0; fi
+   jq --arg name "$name" --arg digest "$digest" '.[-1].assets |= map(select(.name != $name)) + [{$name,$digest}]' $WORLD/releases > next; mv next $WORLD/releases;;
+ 'release download v1.1.0 --pattern SHA256SUMS --output - '*) cat $WORLD/assets/SHA256SUMS;;
+ 'release edit v1.1.0 --draft=false --verify-tag '*) edit '.[-1].draft=false';;
+ 'release edit v1.1.0 --draft=false --target '*)
+   edit '.[-1].draft=false'; echo "$6" > $WORLD/tag;;
  'release edit v1.1.0 --prerelease '*) edit '.[-1].prerelease=true';;
- 'release delete v1.1.0 --yes '*) edit 'map(select(.tag_name != "v1.1.0"))';;
+ 'release delete v'*' --yes '*) edit 'map(select(.tag_name != "'$3'"))';;
  'release verify-asset v1.1.0 '*) cmp -s "$4" $WORLD/assets/$(basename "$4");;
  *) exit 9;;
 esac`,
@@ -103,6 +114,7 @@ esac`,
   // keeps every build it took, also one it switched back from because its probe failed.
   pnpm: `current() { ln -sfn "host/$2" $WORLD/site; echo "$1 $2" >> $WORLD/switched; }
 case "$*" in
+ '-s relay:release status --host vibench-hosted') jq -Rnc '{current:input}' $WORLD/relay;;
  '-s release verify '*) cat $WORLD/verified 2> /dev/null || echo '{"intel":null}';;
  'install --frozen-lockfile'|test:hosted) ;;
  '-s hosted build --profile app --ref '*' --release '*' --install-script '*)
@@ -129,7 +141,7 @@ esac`,
 
 /** The stand-ins, written once: macOS checks each new program it runs. */
 let tools: string | undefined;
-function toolsDir(): string {
+export function toolsDir(): string {
   if (tools) return tools;
   tools = scratch({ after: (fn) => void process.on('exit', fn) }, 'public-release-tools-');
   for (const [name, body] of Object.entries(TOOLS)) {
@@ -231,6 +243,7 @@ export function publicRelease(t: T, { devices: platforms }: { devices?: DevicePl
       tunnelVersion: 1,
       protocolVersion: 10,
       migrations: 9,
+      deviceMigrations: 4,
       ...patch.build,
     };
     writeFileSync(at('package/build.json'), JSON.stringify(manifest));
@@ -289,7 +302,6 @@ async function publishOnce() {
   f.set('private-secrets', JSON.stringify({ secrets: named('CLOUDFLARE_API_TOKEN') }));
   f.set('private-variables', JSON.stringify({ variables: named('CLOUDFLARE_ACCOUNT_ID', 'SITE_BINDINGS') }));
   f.set('website', JSON.stringify({ status: 'completed', conclusion: 'success', jobs: [] }));
-  f.set('readme', '当前稳定版为 1.1.0。\n');
   writeFileSync(f.at('world/calls'), '');
   return { cwd: f.cwd, commit: f.commit };
 }

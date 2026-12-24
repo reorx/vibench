@@ -406,6 +406,7 @@ describe('temporary LaunchAgent probe (com.vibench.permission-probe) and two-ide
       kickstart: () => {},
       enable: () => {},
       disable: () => {},
+      printDisabled: () => null,
     };
     host.ctx.launchctl = fakeCtl;
 
@@ -482,6 +483,7 @@ describe('temporary LaunchAgent probe (com.vibench.permission-probe) and two-ide
       kickstart: () => {},
       enable: () => {},
       disable: () => {},
+      printDisabled: () => null,
     };
     host.ctx.launchctl = fakeCtl;
 
@@ -1057,6 +1059,7 @@ describe('vibench service use-app (switching from CLI to Vibench.app)', () => {
       osHome: ctx.osHome,
       launchctl: ctx.launchctl,
       path: '/opt/fallback/bin:/usr/bin:/bin',
+      binary: ctx.runtime.binary,
     });
     // Start both services under fake launchctl so Dispatcher is loaded before switching
     await ctx.services.start('server');

@@ -1,7 +1,7 @@
 import type { CoordinatorRouter, CoordinatorRouterSwitchResponse } from './api/types.ts';
 import type { WorkerView } from './coordinator-view.ts';
 import { dueClock, lines as linesOf, type Reminder } from './coordinator-reminders.ts';
-import { routerHeadline, stopWords } from './coordinator-thread.ts';
+import { routerHeadline, stopWords, type ThreadEntry } from './coordinator-thread.ts';
 import { formatClock } from './format.ts';
 
 // A Coordinator's lifecycle on the work page and the home page (kb/docs/coordinator/ui/02-work.md「Router
@@ -17,10 +17,10 @@ export interface CoordinatorLife {
 }
 
 /**
- * The Router as these rules need it. The overview's has `autoRetries`; a home page summary's has only
- * the state and the reason, so a missing count is taken as none.
+ * The Router as these rules need it. The overview's has `autoRetries` and `interrupting`; a home page summary's
+ * has only the state and the reason, so what is missing is taken as none.
  */
-type RouterState = Pick<CoordinatorRouter, 'state' | 'reason'> & { autoRetries?: number };
+type RouterState = Pick<CoordinatorRouter, 'state' | 'reason'> & { autoRetries?: number; interrupting?: boolean };
 
 export interface RouterNotice {
   /** error: the user has to act (the Router gave up, or waits for usage the program does not wait for). */
@@ -98,10 +98,12 @@ export function routerNotice(router: RouterState): RouterNotice | null {
     const detail = at ? `${formatClock(at)} 恢复后接着做` : '额度恢复后接着做';
     return { ...plain, title: 'Coordinator 在等额度', detail, retry: '重试' };
   }
+  // Stopped by the user meanwhile, it does not go on once it can.
+  const then = router.interrupting ? '停下' : '接着做';
   if (reason?.code === 'device_offline')
-    return { ...plain, title: 'Coordinator 在等设备', detail: '设备上线后接着做', retry: null };
+    return { ...plain, title: 'Coordinator 在等设备', detail: `设备上线后${then}`, retry: null };
   if (reason?.code === 'claude_halted')
-    return { ...plain, title: 'Claude 暂停中', detail: '解除暂停后接着做', retry: null };
+    return { ...plain, title: 'Claude 暂停中', detail: `解除暂停后${then}`, retry: null };
   return { ...plain, title: 'Coordinator 在等', detail: '好了之后接着做', retry: null };
 }
 
@@ -113,6 +115,7 @@ export function workHeadline(
 ): { text: string; tone: 'plain' | 'error' } | null {
   if (life.state === 'ended')
     return { text: life.endedAt ? `已 end · ${formatClock(life.endedAt)}` : '已 end', tone: 'plain' };
+  if (router.interrupting) return { text: '正在停下', tone: 'plain' };
   const retries = router.autoRetries ?? 0;
   if (router.state === 'processing' && retries > 0)
     return { text: `处理中 · 自动重试第 ${retries} 次${queued > 0 ? ` · 还排着 ${queued} 条` : ''}`, tone: 'plain' };
@@ -138,12 +141,40 @@ export function headlineIcon(
   return router.state === 'processing' ? 'working' : 'waiting_system';
 }
 
-/** What the queued words wait for: the Router's turn, the Router coming back, a Reopen. */
-export function queuedCaption(life: CoordinatorLife, router: RouterState, counted: string): string {
+/**
+ * What the queued words wait for: the Router's turn, the Router coming back, a Reopen, the user to speak after
+ * they stopped it (`minutes`: holdMinutes).
+ */
+export function queuedCaption(
+  life: CoordinatorLife,
+  router: RouterState,
+  counted: string,
+  minutes: number | null = null,
+): string {
   if (life.state === 'ended') return '排着：end 时还没送给 Coordinator，Reopen 之后接着送';
+  if (router.interrupting) return '排着，停下后一起送给 Coordinator';
   if (router.state === 'stopped' || router.state === 'waiting') return '排着，Coordinator 恢复后一起送给它';
   if (router.state === 'processing') return '排着，这一轮做完一起送给 Coordinator';
+  if (minutes !== null) return `排着，等你说话后一起送给 Coordinator，最多等 ${minutes} 分钟`;
   return `排着 ${counted}`;
+}
+
+/** How long a stopped Router waits for the user (packages/coordinator interruptHoldMs). */
+const HOLD_MINUTES = 5;
+
+/**
+ * How many minutes at most what is queued still waits for the user to speak, after they stopped the Router; null
+ * when it does not: not stopped, the wait over, or words of theirs among it, whose files are still on their way.
+ */
+export function holdMinutes(
+  router: { holdUntil: string | null },
+  queued: readonly ThreadEntry[],
+  now: number,
+): number | null {
+  if (router.holdUntil === null) return null;
+  if (queued.some((entry) => entry.kind === 'user.message' || entry.kind === 'user.answer')) return null;
+  const left = Math.ceil((Date.parse(router.holdUntil) - now) / 60_000);
+  return left > 0 ? Math.min(left, HOLD_MINUTES) : null;
 }
 
 /**
@@ -155,6 +186,7 @@ export function blockHalt(
   router: RouterState,
 ): { text: string; tone: 'plain' | 'error' } | null {
   if (life.state === 'ended') return { text: 'end 时停下了，这一轮没有回复', tone: 'plain' };
+  if (router.interrupting) return null;
   const notice = routerNotice(router);
   if (!notice) return null;
   // 最后: the block's outcome, drawn above the records of what led to it (the retries, then the stop).

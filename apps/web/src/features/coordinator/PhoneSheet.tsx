@@ -10,6 +10,7 @@ export function PhoneSheet({
   onClose,
   typing = false,
   guarded,
+  clear = false,
   foot,
   children,
 }: {
@@ -21,6 +22,8 @@ export function PhoneSheet({
   typing?: boolean;
   /** Whether a tap outside would lose words. */
   guarded?: () => boolean;
+  /** What is under it stays as bright as it was: it is about something there. */
+  clear?: boolean;
   /** Stays under what scrolls. */
   foot?: ReactNode;
   children: ReactNode;
@@ -36,6 +39,7 @@ export function PhoneSheet({
         data-annotation-ui
         aria-describedby={undefined}
         className="an an-sheet"
+        overlayClassName={clear ? 'bg-transparent' : undefined}
         onOpenAutoFocus={(event) => {
           if (!typing) return;
           event.preventDefault();

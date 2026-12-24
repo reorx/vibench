@@ -61,7 +61,7 @@ tags:
 | Issue 评论走查 | 会话用 `vibench comment` 给别的 Issue 留评论（你让它写、它自己写）、动态里的评论卡片和来源链接、新会话的说明提示条数并先读评论、取消时写评论、清空会话后评论还在 |
 | Coordinator 的会话（设备上，第 5 期） | C0 基本一圈（Router 开 Worker、Worker 做完、Router 收尾，副本和设备库逐条相同）；C1 重启 Server 三条会话不中断；C2 重启 Dispatcher 各自接着做（SIGTERM、SIGKILL、Router 正在处理一批）；C3 Server 停着时重启 Dispatcher 不启动、不记失败、Server 回来自动恢复；C4 送输入时断线只收一次（三个时机、给 Worker、给 Router）；C5 打断记成 `interrupted` 和三个恢复场景；C6 空闲释放（含 Server 停着时到点）、Claude 暂停与解除；C7 凭证不外发；升级和回滚演练（旧会话只读、开着的 Coordinator 被结束可重开、设备库留在原地） |
 | [Coordinator 的时钟](#coordinator-的时钟10b) | X1 提醒的重启、触发和取消；X2 Worker 停滞；X3 Question 的再通知；X4a、X4b Worker 空闲；X5 全局静默；X6 只在思考的回合；X7 Task 的检查；X8 Flag 的检查 |
-| [Coordinator 的直通、直接谈和打断](#coordinator-的直通直接谈和打断) | Y1 `@名字`；Y2 直接谈和交回；Y3 取消 Question 和混着的回合；Y4 打断；Y5 重新启用和连败清零；Y6 给 Worker 发附件及私聊隔离 |
+| [Coordinator 的直通、直接谈和打断](#coordinator-的直通直接谈和打断) | Y1 `@名字`；Y2 直接谈和交回；Y3 取消 Question 和混着的回合；Y4 打断；Y5 重新启用和连败清零；Y6 给 Worker 发附件及私聊隔离；Y11 打断 Router |
 
 ## 准备
 
@@ -1161,6 +1161,17 @@ Router 用 Sonnet。先让它做一件要十几秒的事（比如在 `in-project
 #### Y10 手动回顾
 
 用 `pnpm stack` 和 Sonnet 按 `kb/plans/2026-12-16-recap.html` 回放 agy 样本。先确认升级后 Router 能换会话。默认起点跑五次，五种说法各跑三次。逐次记录范围、答案、还等用户处理的事、遗漏编号和耗时。确认没有开 Worker、建 Task 或给 Worker 发消息。
+
+#### Y11 打断 Router
+
+另起隔离 stack，加 `--coordinator-limits '{"interruptHoldMs":20000}'`（要 Codex 时加 `--codex`）。每条路各用一个 Coordinator 和一个仓库，按钮都在页面上真点。记下从点到那一批结束、到下一批开始的时间，超过 3 秒查原因。上一轮刚结束的 0.2 秒里页面还是旧按钮，点了什么都不会发生：等页面换到新的一轮再点。
+
+| 做 | 看到和核对 |
+|---|---|
+| ① 新建后说第一句，「打断」一出现就点。 | 先写「正在停下」，会话启动好就停，那句没有做。再说一句，照新的做。 |
+| ② 让 Router 给 `notes` 发话，再列一长串数。Thread 上一出现发话就点「打断」，然后纠正。 | 那一块末尾写「你打断了这一轮。已经发给 notes 的话不会收回」。Router 先打断或改派 `notes`，没有把原来的活再派一遍。 |
+| ③ 它列长串时说两句，点其中一句的「立刻发送」。桌面、390 宽各一次，Codex 做 Router 一次。 | 两句一起进下一批、各一次，回复只按新的话。手机上两个按钮能点的高度不小于 36。 |
+| ④ 说一句明确的活，马上打断，不再说话。三种各试几次：打断前还没动；已经派出去；同一批里还有 Worker 的回复。 | 20 秒内不开始新的一批，之后只处理 Worker 的回复，没有再派被打断的那件。改过 `router_interrupted` 的文字、换了模型都要重试这一条。 |
 
 ## 一步怎样算通过
 

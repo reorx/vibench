@@ -3,7 +3,7 @@
 // its devices.json lists, the Mac ones with that signature too, and, labelled with the release's version the way an
 // install labels them, the package runs: the Server's smoke by the package's own bin/vibench, and both binaries'
 // --version. The Intel ones' too, where Intel programs run, but that is only reported: they were tried before they
-// were packed (intel.ts), and by now nothing but a new package could leave them out. Node built-ins only.
+// were packed (try-programs.ts), and by now nothing but a new package could leave them out. Node built-ins only.
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -16,7 +16,7 @@ import {
   type DevicePlatform,
   type DeviceProgram,
 } from './devices.ts';
-import { INTEL, plainEnv, runPacked, type Tried } from './intel.ts';
+import { INTEL, plainEnv, runPacked, type Tried } from './try-programs.ts';
 import {
   checkTree,
   isSemver,

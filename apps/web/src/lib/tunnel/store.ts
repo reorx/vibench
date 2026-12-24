@@ -1,4 +1,4 @@
-import { versionRecord, type VersionRecord } from '../connection/version-hold.ts';
+import { versionRecord, type VersionRecord } from '../connection/version-record.ts';
 import type { VersionPair } from '../connection/versions.ts';
 import type { NoticeOwner } from '../push-notice.ts';
 import { WEB_BUILD } from '../web-build.ts';
@@ -148,7 +148,7 @@ export class PairingStore implements PairingSlot {
       return 'written';
     });
 
-  /** The installing worker reads only this public record, never the login. */
+  /** The service worker reads only this public record, never the login. */
   readVersions = async (): Promise<VersionRecord | undefined> =>
     versionRecord(await this.run('readonly', (store) => get(store, VERSIONS)));
 

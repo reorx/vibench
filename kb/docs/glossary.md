@@ -688,6 +688,42 @@ Coordinator 的会话（Router 和 Worker，ID 以 `as_` 开头）从第 5 期�
 - 常规版（如 1.1.0）可以改变接口，手机网页和 Mac 需要配套更新。
 - 修复版（如 1.0.1）只修正问题，接口、协议和表结构保持不变。
 
+## 更新这份安装
+
+界面上叫「更新」「重启更新」「等重启」，不写「升级」「安装」。命令叫 `vibench upgrade`，文档和代码里两个词指同一件事。值见 `packages/http/src/version.ts`，方案见 `kb/plans/2026-12-23-in-app-update/index.md`。
+
+- **下载更新**：下载并检查一个新版本，不停服务。做完后叫「已下载」，放着等用户，不会自己换上。
+- **等重启**：已下载、还没重启的那段时间，页面上一直有这个提示，关不掉。
+- **重启更新**：再查一遍下载好的，停两个服务，换上新版本，确认正常。会中断进行中的会话。
+- **换回**：新版本没能正常启动，自动回到原来的版本。和用户自己运行的回滚（`vibench rollback`）不是一回事。
+- **更新程序**：做这些事的后台任务（`com.vibench.updater`），做完就退出。
+- **跳过的版本** `skipped`：一次更新好几版时，装着的那一版和新版之间的各版。界面上不叫「跳过」，写「1.4.0 和中间的 2 版更新了什么」。
+- **等设备的程序** `waiting`：新版已经公开，接着的 Linux 或 Intel Mac 设备用的程序还没好，先不提示更新，满 24 小时照常提示。
+
+| 阶段 `step` | 意思 |
+|---|---|
+| `downloading` | 正在下载 |
+| `checking` | 正在检查下载好的，能取消 |
+| `restarting` | 正在停服务、换版本，不能取消了 |
+| `confirming` | 新版本已经启动，等它确认正常 |
+| `reverting` | 正在换回 |
+
+| 结果 `failure.outcome` | 意思 |
+|---|---|
+| `unchanged` | 没有停过服务，什么都没变 |
+| `reverted` | 已经换回原来的版本 |
+| `down` | 换回了，但原来的版本也没有起来 |
+| `stuck` | 换不回去，新版本在运行，要人在终端里选 |
+
+| 不能从网页开始 `blocked.code` | 意思 |
+|---|---|
+| `not_installed` | 不是安装版（开发环境） |
+| `own_build` | 自己编译的版本 |
+| `busy` | 正在更新，或另一个管理命令在运行 |
+| `needs_earlier_version` | 要先更新到中间的版本 |
+| `macos_too_old` | 这台 Mac 的系统太旧 |
+| `unfinished` | 上次的更新没有收拾好 |
+
 ## 反馈问题
 
 - **公开模板**用于 GitHub Issues。只带网页类型、接口版本和复现问题的填写项，托管网页另列隧道版本。
@@ -705,6 +741,7 @@ Vibench 的 Discord 服务器，用来通知新版本、交流用法、反馈问
 | 中转（relay） | `relay.vibench.dev`：负责主机名单、连接准入和配对，原样转发加密帧，不解密。和设备上的「MCP 中继」不是一回事。 |
 | 准入码 | 主机加入中转的凭证。官方中转通过调查申请，发到本人邮箱，一个邮箱限一台主机。7 天有效期只限首次使用。中转认出同一台 Mac 时，原码可以重新加入，取代旧登记，不另占名额。换机须联系维护者撤旧再发。已登记的主机重连无需填码，手机仍须通过配对链接登记通行密钥。 |
 | 托管 Web | `app.vibench.dev`：同一套 Web 代码，经中转或直连连到主机。 |
+| 配套的网页 | 和 Mac 的接口版本、隧道版本都相同的那个网页构建。静态站给每一对版本留最后一个，手机总是用和自己的 Mac 配套的，不一定是最新的。界面上只说「和 Mac 配套的网页」。 |
 | 主机（host） | 加入了中转的 Server，有 `hostId`。`membership` 有三种：`unjoined` 没加入、`joined` 已加入、`revoked` 被撤销；控制连接 `connection` 有四种：`stopped`、`connecting`、`connected`、`error`。 |
 | 设备通道 / 隧道 | 托管 Web 经中转或直连到主机的一条连接，里面跑 Noise NK 加密的隧道帧。 |
 | 连接方式 | 托管页面到主机走哪条路：经中转，或直连。每台设备、每次配对记一次，第一次自动试，之后在连接页切换。代码里是 `path`（`'relay' \| 'direct'`）。 |
@@ -737,17 +774,17 @@ Vibench 的 Discord 服务器，用来通知新版本、交流用法、反馈问
 | 标题是谁起的 | `title_set_by`：`router` / `user` | 用户起过名，Router 第一次写 Status 给的标题就不用。 |
 | Router 的状态 | `router_state`：`idle` / `processing` / `waiting` / `stopped` | 空闲 / 一个 batch 送进去了、回合还没结束 / 在等额度或设备，够得着了、到了点自己接着送 / 没处理完停下了：程序自己重试（10a，每个 batch 两次），标了「程序已经放弃」之后要人来决定（重试）。 |
 | Router 在等什么 | `router_reason.code`（`waiting` 时）：`usage_limit` / `device_offline` / `claude_halted` | 额度用完 / 设备不在线 / 设备上 Claude 被暂停。等设备时重试被拒绝。额度要手动继续的原因同上面「额度」的 `manualReason`（`reset_unknown`、`beyond_horizon`、`rearm_cap`）。 |
-| Router 为什么停了 | `router_reason.code`（`stopped` 时） | `turn_error` 回合出错、`interrupted` 回合被打断、`session_lost` 进程没了、`session_halted` 回合中被 Claude 暂停停掉、`session_failed` 会话出错结束、`session_stopped` 有人停了会话、`recovery_failed` 会话没能回来、`start_failed` 没启动起来（含 MCP 没连上、给不出目录）、`input_failed` 输入没送到、`turn_timeout` 输入交给 Agent 之后回合太久没有结束（10a，界面说「这一轮太久没有结束」）、`uncertain` 不知道输入到没到、`end` 结束 Coordinator（用户点 End，或程序结束它）时截断了正在处理的尝试。 |
+| Router 为什么停了 | `router_reason.code`（`stopped` 时） | `turn_error` 回合出错、`interrupted` 回合被打断（不是用户在页面上打断的，那种不算停下，见「打断 Router」）、`session_lost` 进程没了、`session_halted` 回合中被 Claude 暂停停掉、`session_failed` 会话出错结束、`session_stopped` 有人停了会话、`recovery_failed` 会话没能回来、`start_failed` 没启动起来（含 MCP 没连上、给不出目录）、`input_failed` 输入没送到、`turn_timeout` 输入交给 Agent 之后回合太久没有结束（10a，界面说「这一轮太久没有结束」）、`uncertain` 不知道输入到没到、`end` 结束 Coordinator（用户点 End，或程序结束它）时截断了正在处理的尝试。 |
 | 程序已经放弃 | `router_reason.final`（`stopped` 时，10a） | 程序对这个 batch 自己重试了两次还不行，不再自动试，要人重试或换会话；人动过一次就清掉。次数记在 `crd_batches.auto_retries`。除了 `end`，停下的原因都自动重试（第一次照重试的表，第二次换一条会话）；`uncertain` 先等一段宽限。等额度到点接着送不算重试。 |
-| 要告诉用户的事 | `crd_notices.event`：`question` / `review`（API 178）/ `question_reminder` / `router_stopped`（10a）/ `reply` / `flag`（11b） | 在让它成立的那个事务里记下意图，Server 提交之后经 Web Push 发出（11b）。`question`：提了一组 Question，`ref` 是组里第一个的短 ID（`Q` 加数字）。`review`：请用户审阅几个文件，`ref` 是那条 `request_review`（`E:` 加 `seq`）。`question_reminder`：一个 Coordinator 全部待答题和等用户审阅的文件的再通知，`ref` 是等得最久的那一个，一组题的首题短 ID 或审阅请求的 `E:` 加 `seq`，`occurrence` 在这个 Coordinator 内跨组递增。`router_stopped`：Router 变成要人来管（程序已经放弃，或者等额度而要人来继续），`ref` 是记下那次停下或等待的系统记录（`E:` 加 `seq`）。`reply`：一次回复值得告诉用户（`why`：`answer` 回的是用户的话或回答 / `settled` 回完了事情都停下来了 / `worker` 直接谈的 Worker 回完了一轮），`ref` 是那条回复的 entry；这条回复所在的那次尝试里 Router 提了 Question 的不记（用户 2026-12-14 定的「同一回合」，那一条 `question` 就够了；同一个 batch 前一次出错的尝试提的不算）。`flag`：一个 Flag 开着、挡住了进展（新开就挡，或者改成挡），`ref` 是它的短 ID。同一件事（`event`、`ref`、`occurrence`）只有一行。 |
-| 通知了结 | `crd_notices.settled_as`：`delivered` / `seen` / `obsolete` / `expired` / `no_targets`（11b） | 一条通知不再发了的原因：至少有一个订阅发成了 / 提问或回复后用户在这个 Coordinator 工作页操作、发言或答题，按看到了处理（与已读位置无关）/ 发出之前那件事已经不成立（答了、取消了、Flag 不挡了、Router 又动了、Coordinator end 了）/ 过了时效（回复一小时，别的一天）/ 一个能发的订阅都没有，或者每个都被推送服务拒了。了结的一周后连同投递行删掉（每个 Coordinator 编号最大的那条留着，编号不重用）。 |
+| 要告诉用户的事 | `crd_notices.event`：`question` / `review`（API 178）/ `question_reminder` / `router_stopped`（10a）/ `reply` / `flag`（11b） | 在让它成立的那个事务里记下意图，Server 提交之后经 Web Push 发出（11b）。`question`：提了一组 Question，`ref` 是组里第一个的短 ID（`Q` 加数字）。`review`：请用户审阅几个文件，`ref` 是那条 `request_review`（`E:` 加 `seq`）。`question_reminder`：一个 Coordinator 全部待答题和等用户审阅的文件的再通知，`ref` 是等得最久的那一个，一组题的首题短 ID 或审阅请求的 `E:` 加 `seq`，`occurrence` 在这个 Coordinator 内跨组递增。`router_stopped`：Router 变成要人来管（程序已经放弃，或者等额度而要人来继续），`ref` 是记下那次停下或等待的系统记录（`E:` 加 `seq`）。`reply`：一次回复值得告诉用户（`why`：`answer` 回的是用户的话或回答 / `settled` 回完了事情都停下来了 / `worker` 直接谈的 Worker 回完了一轮），`ref` 是那条回复的 entry；这条回复所在的那次尝试里 Router 提了 Question 的不记（用户 2026-12-14 定的「同一回合」，那一条 `question` 就够了；同一个 batch 前一次出错的尝试提的不算）。`flag`：一个 Flag 开着、挡住了进展（新开就挡，或者改成挡；用户报告已处理之后又要他做的，再记一次），`ref` 是它的短 ID。同一件事（`event`、`ref`、`occurrence`）只有一行。 |
+| 通知了结 | `crd_notices.settled_as`：`delivered` / `seen` / `obsolete` / `expired` / `no_targets`（11b） | 一条通知不再发了的原因：至少有一个订阅发成了 / 提问或回复后用户在这个 Coordinator 工作页操作、发言或答题，按看到了处理（与已读位置无关）/ 发出之前那件事已经不成立（答了、取消了、Flag 不挡了或已报告处理、Router 又动了、Coordinator end 了）/ 过了时效（回复一小时，别的一天）/ 一个能发的订阅都没有，或者每个都被推送服务拒了。了结的一周后连同投递行删掉（每个 Coordinator 编号最大的那条留着，编号不重用）。 |
 | entry 的种类 | `kind`：`user.message` / `user.answer` / `system.event` / `router.call` / `router.turn_end`，Worker 的见下面「Worker 的 entry」 | 用户的话 / 用户对一组 Question 的回答 / 系统记录（含 Router 等待或停下，以及 `coordinator_ended` 和 `coordinator_reopened`）/ Router 的一次工具调用（含被拒绝的）/ Router 一个回合的回复。 |
-| 换会话 | 系统记录 `session_switched`（10a）；`reason`：`dead` / `requested` / `tokens` / `cache_expired` / `recap` | 一个 Worker 或 Router 换了一条新会话，名字不变：原来那条死了（回不来、没启动起来）/ 用户要求换 / Router 或收到派活、`@名字` 的 `advisor` 用量过线（会话内直接谈和交回总结除外） / `advisor` 的缓存过期而且用掉的 token 过了低线 / 旧 Router 会话没有回顾工具。`who` 是 `router` 或 Worker 的名字，`from`、`to` 是旧的和新的第几条。Worker 的旧会话在 `crd_worker_sessions.ended_reason` 记同一个取值，归档结束的为空。因为死了而换的给 Router 参考（`info`），别的只给用户看。用户要求换 Router 会话、要等下一批才生效时，先记一条只给用户看的系统记录 `switch_requested`（`who: 'router'`，走查修复 A2），Thread 上写「你要求给 Coordinator 换一条会话」，还没生效时接「· 下一批话生效」；advisor 的要求不记。 |
+| 换会话 | 系统记录 `session_switched`（10a）；`reason`：`dead` / `requested` / `tokens` / `cache_expired` / `recap` / `interrupted` | 一个 Worker 或 Router 换了一条新会话，名字不变：原来那条死了（回不来、没启动起来）/ 用户要求换 / Router 或收到派活、`@名字` 的 `advisor` 用量过线（会话内直接谈和交回总结除外） / `advisor` 的缓存过期而且用掉的 token 过了低线 / 旧 Router 会话没有回顾工具 / 用户打断的那一轮没能停下。`who` 是 `router` 或 Worker 的名字，`from`、`to` 是旧的和新的第几条。Worker 的旧会话在 `crd_worker_sessions.ended_reason` 记同一个取值，归档结束的为空。因为死了而换的给 Router 参考（`info`），别的只给用户看。用户要求换 Router 会话、要等下一批才生效时，先记一条只给用户看的系统记录 `switch_requested`（`who: 'router'`，走查修复 A2），Thread 上写「你要求给 Coordinator 换一条会话」，还没生效时接「· 下一批话生效」；advisor 的要求不记。 |
 | 时钟的系统记录 | 系统记录 `reminder_due` / `worker_stalled` / `worker_wait_check` / `worker_idle` / `conversation_idle` / `quiet` / `task_check` / `flag_check`；`worker_stalled` 的 `line`：`silent` / `turn` | 程序按时间记下八种系统记录。多数要 Router 处理（`act`）。例外有两种：`worker_wait_check` 供 Router 参考（`info`，不叫醒它）；手上有未完成 Task 的 Worker 的 `worker_idle` 只在 Thread 上显示（`expects: null`，不发给 Router）。依次是：Router 留的提醒到点了 / Worker 停滞或单轮过长 / 已让 Worker 检查后台任务（见「等待检查」）/ 一个 Worker 空闲太久 / 直接谈的 Worker 等用户太久 / 还有 Task 没做完而没人在工作 / 某几个 Task 没人在做（见「Task 的检查」）/ 某几个开着的 Flag 该看一眼了（见「Flag 的检查」）。额度的两种（`quota_alert`、`quota_recovered`）见「额度提醒」「额度恢复」。多久了不存，读的时候拿记录的时间减内容里的 `since`。Thread 上写成：「提醒到点：〈那句话〉」（放不下就折行；几个或有几行的是「N 个提醒到点」或「提醒到点」，每个的全文写在下面）/「〈名字〉 停滞：N 分钟没有输出」或「〈名字〉 这一轮已经跑了 N 分钟，M 分钟前还有输出」，有在做的那一步就接「，在做 〈那一步〉」；以前记下的、回合结束了只剩后台任务的，写「〈名字〉 在等后台任务，回合已结束 N 分钟」/「已让 〈名字〉 检查后台任务（第 N 次，最老的已运行 M 分钟）」/「〈名字〉 空闲 N 分钟」/「〈名字〉 等你继续直接谈，已空闲 N 分钟」/「没人在工作，还有 N 个 Task 没做完」/「Task 检查：T201、T238 超过 20 分钟没人在做，已让 Coordinator 看一下」（时间取几个里最短的）/「Flag 检查：F1 在工作时段里有 3 小时没更新，F2 关联的 Task 都结束了，已让 Coordinator 看一下」（两种都占的只写后一种，只有一种时只写那一半）（B8）。记录太长、预览截过（`truncated`）时个数只是读到的，写「至少 N 个提醒到点」「至少还有 N 个 Task」。 |
 | 停滞 | Worker 读取里的 `stalled`：`{ line, since }` 或空（10b） | 工作中的 Worker 超过 12 分钟没有动静才标 `silent`（输出、查看命令、收下话、回合开始或结束都算动静）。单轮超过 60 分钟另给 `longTurnSince`，独立提醒 Router。回合结束、只剩后台任务时不算停滞，也不提醒 Router，由「等待检查」代替。这时 `stalled` 只有一种值：最老的后台任务过了第一次检查的时间（20 分钟）就是 `turn`，`since` 是那个任务的开始时间，只用来给「等后台任务」的时间变色。现算、不存，全貌、Router 的 `list workers` / `read <名字>` 和时钟用同一个判断（`workers/stall.ts`）。设备够不着、还在补发旧事件时不判断（空）；等额度的是 `waiting_system`，不算停滞。界面：Workers 栏那一行第二行开头写「停滞」、右边的时间琥珀色；Worker 的会话头部在 state 后面写「停滞 · N 分钟没有输出」；仅单轮过长用普通颜色写「这一轮已经跑了 N 分钟」，N 从 `since` 算到现在；停滞的是当前会话，看换掉的会话时写成「会话 2（当前）停滞 · …」。只剩后台任务的 Worker 即使 `stalled` 有值，界面也不写「停滞」，见「等后台任务」。 |
 | 等后台任务 | Web 现算（`lib/coordinator-work.ts` 的 `backgroundWait`），不是 state | Worker 在工作（`working`）、没有进行中的回合、后台任务数大于 0。有没有回合看读取里的 `interruptible`，不比时间：上一轮结束和这一轮开始可能记在同一毫秒。回合一结束就显示，时间从 `lastTurnEndedAt` 算到现在。界面：Workers 栏第二行和会话头部写「等后台任务 · 12 分钟」，手机的标签只写「等后台任务」。最老的后台任务跑满 20 分钟（`stalled.line` 为 `turn`）后，时间改写它跑了多久（从 `stalled.since` 算）并变成琥珀色，不写「停滞」；每答复一次检查回合就结束一次，从回合结束算会一直归零。满 1 小时写成「1 小时 12 分」。 |
 | 等待检查 | 系统记录 `worker_wait_check`，代发消息的 `origin` 是 `coordinator_wait_check` | Claude 的 Worker 回合已结束、还有后台任务时，系统按最老的那个任务跑了多久，直接发消息让它逐个去看，并拿出还在推进的证据。跑满 20 分钟第一次，之后每 30 分钟一次；缓存寿命不超过 30 分钟的会话间隔加倍。Worker 自己开的回合不影响时间和次数。上一次检查时已经在跑的任务接着算次数，之后才开始的从第 1 次算。回合中、被接管、设备离线、等额度时不发，之后仍该发就补一次。用词是「检查后台任务」，不叫提醒，也不叫停滞。 |
-| Task 的检查 | 系统记录 `task_check`；`coordinator.yaml` 的 `checks.task_after` | 每个没做完的 Task 单独计时：没人在做，也没有挡住工作的 Flag、待答的 Question、等审阅的文件、没到点的提醒说明它在等什么，满 20 分钟就记一条叫 Router 看，之后间隔加倍。Router 在忙别的也照记。界面写「Task 检查」。规则见 `coordinator/foundation/12-sessions-clock-faults.md`「时钟」。 |
+| Task 的检查 | 系统记录 `task_check`；`coordinator.yaml` 的 `checks.task_after` | 每个没做完的 Task 单独计时：没人在做，也没有挡住工作的 Flag（正在验证的不算）、待答的 Question、等审阅的文件、没到点的提醒说明它在等什么，满 20 分钟就记一条叫 Router 看，之后间隔加倍。Router 在忙别的也照记。界面写「Task 检查」。规则见 `coordinator/foundation/12-sessions-clock-faults.md`「时钟」。 |
 | Flag 的检查 | 系统记录 `flag_check`；`coordinator.yaml` 的 `checks.flag_every` | 工作时段里每满 3 小时看一遍开着的 Flag，把这么久没更新的、关联的 Task 都结束了的列成一条叫 Router 看，一个都没有就不记。3 小时从上一次看算起，不论那次记没记。界面写「Flag 检查」。规则见 `coordinator/foundation/12-sessions-clock-faults.md`「时钟」。 |
 | 工作时段 | `coordinator.yaml` 的 `work_hours`；读取里的 `workHours` | 用户平常工作的几段时间，默认 9:00-13:00、15:00-23:00，按运行 Server 的那台电脑的时区。现在只管 Flag 的检查什么时候进行，和 Task 的检查、通知、提醒无关。写成空列表就不查 Flag。一段可以跨午夜（`22:00-02:00`）。 |
 | 静音（检查） | 工具 `mute_check`；读取里的 `checkMute`：`{ until, reason }` 或空 | Router 认为一个 Task 或 Flag 等着是正常的，让系统在一段时间内不查它，写明原因。Task 最长 24 小时，Flag 最长 7 天，配置文件可改。Task 换状态或它的 Worker 开了新回合、Flag 被更新或关闭就提前失效。界面在详情里写「检查已静音到 〈时间〉：〈原因〉」，过了就不写。和通知的静音无关。 |
@@ -762,15 +799,16 @@ Vibench 的 Discord 服务器，用来通知新版本、交流用法、反馈问
 | Worker 的实际 Effort | `observedEffort` | 当前会话最近一次启动时 Agent 回报的推理强度。没有回报时信息栏省略，卡片写「Effort 未知」。登记的 `effort` 仍表示启动时指定的档位。 |
 | Worker 的颜色 | `color` | 名字的字色。默认（`null`）、蓝（`blue`）、青（`teal`）、绿（`green`）、紫（`violet`）、品红（`magenta`）。所有账号共用，状态图标保持原色。 |
 | 打断 Worker | 系统记录 `interrupt_requested`；Worker 读取里的 `interruptible`；拒绝 `worker_not_working`（HTTP 为 `coordinator_worker_not_working`） | 打断一个 Worker 现在的回合，进程还在、后台任务照跑。用户打断：会话包说有回合可打断才发命令，记一条给 Router 参考（`info`）的 `interrupt_requested`（带 Worker），不叫醒 Router；只剩后台任务、没在工作（还在启动、已经结束）、归档的拒绝（`worker_not_working`，说明是哪一种），什么都不记。Router 的 `interrupt_worker` 同一个判断，没打断成的记成被拒绝的调用。记的是「要求打断」：回合怎么结束看它自己的记录，被打断的是 `interrupted`（参考用），抢在打断之前结束的照常 `completed`。所以 Thread 上那一行写「你请求打断〈名字〉」，不写「你打断了」；结果在 Worker 会话里那个回合结束的地方。`interruptible`：现在打断会不会发命令，和打断是同一个判断，归档的、没有会话的是假。 |
+| 打断 Router | 系统记录 `router_interrupted`；Router 读取里的 `interrupting`、`holdUntil`；拒绝 `router_not_processing`（HTTP 为 `coordinator_router_not_processing`） | 用户停下 Router 正在处理的那一批（API 192）。那一批以 `interrupted` 结束，不重试；排着用户的话就马上送下一批，没有就先等用户说话，最多 5 分钟（`holdUntil`）。界面上的「打断」和「立刻发送」是同一个命令，都不提 Router：等它停下时写「正在停下」，停下后那一块末尾写「你打断了这一轮」。规则见 `coordinator/foundation/08-thread.md`「打断 Router」。 |
 | 提醒的短 ID | `R<n>`（例 `R3`） | 每个 Coordinator 从 1 开始编号。已触发或取消的提醒保留原编号，Router 仍可按 ID 读取。 |
 | 提醒的状态 | `crd_reminders.status`：`pending` / `fired` / `cancelled`（10b） | 待触发 / 已写入到点记录 / Router 已取消。时钟和取消只结算 `pending` 的提醒，以先结算的一方为准。 |
 | Router 的内置工具调用 | `router.call` 的内容带 `builtin: true`（10a） | `in-project` 的 Router 自己用 Read、Grep、Bash 等的一次调用，从它的会话记下来，不经 Coordinator 的工具，没有返回值，重试时不算「已经做了的调用」。 |
 | 待发的消息（outbox） | Web 的 `lib/coordinator-outbox.ts`；`sendId` 存在 `crd_entries.send_id` | 用户按下发送、主机还没存下的话，画在会话末尾，自动再发或等用户重试。`sendId` 是页面给每一条起的编号，Server 靠它只存一次（API 185）。和排着的话不同：排着的已经存下，在等 Router 或 Worker 收。 |
 | entry 要 Router 做什么 | `expects`：`reply` / `act` / `info`，空 | 回答 / 去做 / 只供参考；空的不送给 Router。只有 `info` 的不单独建 batch。 |
-| batch 的状态 | `state`：`processing` / `done` | 一次只有一个 `processing`。 |
+| batch 的状态 | `state`：`processing` / `done` / `interrupted` | 在处理 / 回复了 / 用户打断了，不重试（API 192）。一次只有一个 `processing`。 |
 | Thread 的块摘要 | HTTP 的 `block` / `blocks` | 按 batch 的 `n` 标识，汇总 Thread 内属于该 batch 的输入、输出和尝试。 |
 | 一次尝试怎么送 | `via`：`deliver` / `replace` | 送进现在的会话 / 换一个新会话（前面先放一份 Status）。 |
-| 一次尝试的结果 | `outcome`：`replied` / `failed` / `uncertain`，空 | 回复了 / 没完成（`reason` 同「Router 为什么停了」，另有 `usage_limit`；还没结果就被重试取代的是 `failed`、`reason` 为 `retried`）/ 不知道输入到没到；空是还开着。 |
+| 一次尝试的结果 | `outcome`：`replied` / `failed` / `uncertain` / `interrupted`，空 | 回复了 / 没完成（`reason` 同「Router 为什么停了」，另有 `usage_limit`；还没结果就被重试取代的是 `failed`、`reason` 为 `retried`）/ 不知道输入到没到 / 用户打断了这一批（API 192）；空是还开着。 |
 | Decision 的 ID | `D1`、`D2`… | 每个 Coordinator 从 1 起。记的是用户在聊天、直接谈或答题的整组补充里做出、后续要遵守的决定。Question 的答案只在改变或结束已有 Decision 时才另记一条。 |
 | entry 的 ID | `E:n`（例 `E:129`），`n` 是 `seq` | 每个 Coordinator 从 1 起。Router 简报、`list entries` 和 `read_status` 的最近记录在行首只写数字，工具参数仍用 `E:n`。只给 Agent 读写，界面上不显示。`#n` 只指 Vibench 的 Issue。旧记录里的 `#n` 在列表和回读时转成 `E:n`。 |
 | Worker 的 role | `role`，可省略 | 用户在 coordinator.yaml 里定义的分工。说明、工作方法与四项行为在创建 Worker 时保存。`readOnly` 只读，`canWriteTasks` 能建和撤销 Task，`independentCheck` 独立检查，`fullContext` 完整上下文。 |
@@ -784,6 +822,8 @@ Vibench 的 Discord 服务器，用来通知新版本、交流用法、反馈问
 | Task | `T1`、`T2`…；`todo`、`doing`、`submitted`、`done`、`dropped` | assignment 是一次交付，同一个 Task 可交给实施者和验证者。ready 表示 todo 且依赖均已 submitted 或 done。done 后的改动另建 Task，依赖原 Task。 |
 | Task 的认可来源 | `approval.kind` | `independent`「独立验证」，`user`「你认可的」，`self`「实现者自己验的」，其余无法归类的认可用 `coordinator`「Coordinator 标的」。Worker 的名字跟在来源后面。 |
 | Flag | `F1`、`F2`…；`open` / `closed` | blocking 表示当前挡着工作。等用户决定用 Question，等用户动手用 blocking Flag，在 `state` 写明步骤。blocking 的必须在 `links` 里写明挡着哪个 Task。 |
+| 已报告处理、正在验证 | 读取里 Flag 的 `reported`：`{ entry, at, checking }` 或空；`user.message` 的 `handled` | 用户在 Flag 上点了「已处理」，发了一条说明是哪个 Flag 的消息，Coordinator 还没给结果。不是 `status`：Flag 仍是 `open`，仍挡着它的 Task，只是不再等用户，不计入「等你」。`checking` 为真是 Router 标明正在验证（`update_flag` 的 `checking`）。Router 关掉、写明用户还要做什么、两个回合都没处理，或用户取消了那条消息，就没有了。见 `coordinator/foundation/10-components.md`「Flag」。 |
+| 提醒确认 Flag | 系统记录 `flag_reminder` | Router 读了用户的报告，那个回合结束时既没关、没改、也没标明正在验证，提醒它一次（`act`）。下一个回合还没处理就当作没报过。界面写「F13 你报告了已处理，已提醒 Coordinator 确认」。 |
 | Worker 的 entry | `worker.call`、`worker.message`、`worker.turn_end` | `worker.call` 记录 Worker 的写调用：建 Task 和标 `dropped`、`submit_artifact`、建 Issue、评论 Issue、改 Issue 状态。用户在 Thread 上看得到；不送给 Router，它用 `search` 搜得到、按编号读得到。`worker.message` 包括两种消息，见下两行。`worker.turn_end` 带最终回复与本回合的 Task 变动、交的 Artifact。 |
 | Worker 互发消息 | `message_worker` | 同一 Coordinator 内 Worker 直接协调，Thread 标明收发双方，`info` 不叫醒 Router。 |
 | Worker 中途通知 | `notify_router` | Worker 继续工作时请 Router 立即处理，`act` 叫醒 Router。历史 `info` 保留。 |
@@ -796,7 +836,8 @@ Vibench 的 Discord 服务器，用来通知新版本、交流用法、反馈问
 | 你上次说 | 读一页的 `said` | 用户对之前各版写过的意见，原样带到新版上，直到用户在更新的一版上又写了意见，或给了没有附意见的 LGTM。对附带文件里一段说的，带着文件的路径和那一段当时的原文。 |
 | 等你审阅 | `crd_reviews.state = waiting`；`request_review`；关注 `kind: review`；`waitingFor: review` | Router 请用户看一个文件，用户还没处理。跟着文件走，之后交的新版接着等。和 Question 一样计入所有「等你」。 |
 | LGTM | `lgtm` | 用户认可文件的这一版，可作 Task 完成的依据。不代表同意发布、删除这类收不回来的事。Issue 的 plan 审阅没有它，那边是「执行」。 |
-| 提过意见 | `comments`；`refs` | 用户在文件上写过意见，没人请用户看的也算。一条意见对着选中的一段（批注，主文件或跟着收进来的 Markdown 上的）、验收页或 plan 页上的一项，或整个文件（整体意见，没有引文）。 |
+| 提过意见 | `comments`；`refs` | 用户在文件上写过意见，没人请用户看的也算。一条意见对着选中的一段（批注，主文件或跟着收进来的 Markdown 上的）、文件上的一处（标注）、验收页或 plan 页上的一项，或整个文件（整体意见，没有引文）。可以带图片（`images`），只有图没有字也算一条。 |
+| 标注 | `spot`（一处）；代码里叫 mark | 在网页或图上点一处、拖一个框，对那一处写的意见，自动带截图。和批注分开说：**批注**是选中一段文字写的，**标注**是在页面或图上标出来的。 |
 | 已搁置（文件） | `shelved` | 用户现在不看这个文件：不算认可，不再计入「等你」，Router 不再问，用户重新提起才再请。和 Issue 的搁置不同，那边 Agent 再次停下来等用户时会重新提醒。 |
 | 撤回审阅 | `withdrawn`；`withdraw_review` | 用户不用看了，Router 收回请求并写明原因。 |
 | 回复里提到的文件 | `replyFiles`，编号 `n`（`crd_reply_files`） | Worker 的回复里写到、回合结束后查到是文件的路径；读的是设备上现在的样子，不是快照。`artifact` 和 `artifactVersion` 指回合结束前同一路径最近交过的那一版。内部字段 `unsubmitted` 标记本回合写过且可能漏交的文档，只提醒 Router 判断是否需要补交。 |

@@ -89,8 +89,11 @@ async function release(files: Files): Promise<{ base: string; asked: string[] }>
   return { base: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, asked };
 }
 
-/** A host: `local` has the programs itself, otherwise it is a stable release whose devices.json vouches for `released`. */
-async function host(options: { local?: Files; released?: Files; base?: string } = {}) {
+/**
+ * A host: `local` has the programs itself, otherwise it is a stable release whose devices.json vouches for `released`.
+ * `stable` without them: its package has no such list, as when GitHub builds the programs later.
+ */
+async function host(options: { local?: Files; released?: Files; base?: string; stable?: boolean } = {}) {
   const dir = temp();
   for (const platform of PLATFORMS) {
     mkdirSync(join(dir, platform));
@@ -106,7 +109,7 @@ async function host(options: { local?: Files; released?: Files; base?: string } 
   }
   const server = await startTestServer({
     version: VERSION,
-    update: { channel: options.released ? 'stable' : 'local', check: false, url: 'https://app.vibench.dev/release.json' },
+    update: { channel: options.released || options.stable ? 'stable' : 'local', check: false, url: 'https://app.vibench.dev/release.json' },
     deviceBinariesDir: dir,
     devicesManifest: join(dir, 'devices.json'),
     deviceDownloadBase: options.base ?? 'https://downloads.invalid',
@@ -215,6 +218,28 @@ describe('安装脚本，Linux', () => {
     expect(result.stderr).toContain('GitHub');
     expect(result.stderr).toContain('HTTPS_PROXY');
     expect(readdirSync(join(linux.root, 'bin'))).toEqual([]);
+  });
+
+  it('这一版的程序 GitHub 还没打好：说过一会儿再来，什么都不装', async () => {
+    const { base } = await release({});
+    const { script } = await host({ stable: true, base });
+    const linux = machine(script);
+    const result = await linux.run('ABCD-EFGH');
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(`Vibench ${VERSION} 的 linux-x64 程序还没有准备好`);
+    expect(result.stderr).toContain('请过一会儿重试');
+    expect(result.stderr).toContain('Nothing was installed.');
+    expect(existsSync(linux.root)).toBe(false);
+  });
+
+  it('主机连不上 GitHub：说是主机连不上，什么都不装', async () => {
+    const { script } = await host({ stable: true, base: 'http://127.0.0.1:9' });
+    const linux = machine(script);
+    const result = await linux.run('ABCD-EFGH');
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('HTTP 503');
+    expect(result.stderr).toContain('请确认主机能访问 github.com');
+    expect(existsSync(linux.root)).toBe(false);
   });
 
   it('主机不在这台机器上：跳转到不是 HTTPS 的地址就拒绝，不去下载', async () => {

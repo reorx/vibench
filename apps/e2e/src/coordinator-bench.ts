@@ -67,6 +67,7 @@ const RECENT_SYSTEM_EVENTS = new Set([
   'handed_back',
   'worker_reactivated',
   'interrupt_requested',
+  'router_interrupted',
 ]);
 type Print = (text: string) => void;
 

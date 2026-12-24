@@ -98,3 +98,6 @@ apps/dispatcher/bin/
 
 # Private session archive
 /kb/sessions/
+
+# Temporary source material, kept on this machine only
+/kb/refs/telegram-posts-2026/

@@ -2,7 +2,8 @@ import { PUSH_FIXTURE_HOST_ID, pushEnvelopes } from '@vibench/connection/fixture
 import { API_VERSION } from '@vibench/connection/version';
 import { describe, expect, it } from 'vitest';
 import { noticeEntryUrl } from '../src/lib/notice-intent.ts';
-import type { NoticeOwner } from '../src/lib/push-notice.ts';
+import { GENERIC_TEXT, type NoticeOwner } from '../src/lib/push-notice.ts';
+import oldPushes from './fixtures/old-pushes.json' with { type: 'json' };
 import { onNotificationClick, onPush, type NotificationTarget, type WindowClients } from '../sw/handlers.ts';
 
 // The service worker's two handlers (kb/plans/2026-10-29-hosted-pwa-relay/hosted-push.md「SW、点击与多标签」):
@@ -253,6 +254,48 @@ describe('点开通知', () => {
   });
 });
 
+describe('worker 是站上最新的，网页和 Mac 是旧一点的那一版', () => {
+  const { pushes } = oldPushes;
+  const OLDER = 162;
+  const from = (apiVersion: number, kind: string) =>
+    pushes.find((push) => push.apiVersion === apiVersion && push.notice.kind === kind)!;
+
+  it('样例里两个版本的每一种通知都写得出内容，点开进到对应的那一页', async () => {
+    expect(new Set(pushes.map(({ apiVersion }) => apiVersion))).toEqual(new Set([162, 191]));
+    for (const push of pushes) {
+      const name = `API ${push.apiVersion} ${JSON.stringify(push.notice)}`;
+      const servedApi = async () => push.apiVersion;
+      const target = registration();
+      await onPush(text(push), target, owner(HOSTED), NOW, servedApi);
+      const shown = target.shown[0]!;
+      expect(shown.options.body, name).not.toBe(GENERIC_TEXT.body);
+      expect(`${shown.title}${shown.options.body}`, name).not.toMatch(/undefined|null|NaN/);
+
+      const { clients, calls } = windows();
+      await onNotificationClick(notification(shown.options.data), clients, owner(HOSTED), ORIGIN, servedApi);
+      expect(calls.at(-1), name).toContain(`/notification?host=${PUSH_FIXTURE_HOST_ID}&version=${push.apiVersion}&`);
+    }
+  });
+
+  it('Mac 刚更新、网页还是之前那一版：只说有新的待处理事项，点开到首页', async () => {
+    const target = registration();
+    await onPush(text(from(191, 'attention')), target, owner(HOSTED), NOW, async () => OLDER);
+    expect(target.shown[0]!.options.body).toBe(GENERIC_TEXT.body);
+    const { clients, calls } = windows();
+    await onNotificationClick(notification(target.shown[0]!.options.data), clients, owner(HOSTED), ORIGIN, async () => OLDER);
+    expect(calls.at(-1)).toBe('open /');
+  });
+
+  it('旧 Mac 的内容少了写字要用的部分：照样弹出一条，说有新的待处理事项', async () => {
+    const push = structuredClone(from(OLDER, 'attention')) as { notice: { issue: Record<string, unknown> } };
+    push.notice.issue.attention = { reason: 'error', since: '2026-11-02T08:00:00.000Z', note: null };
+    // Not text, as this worker has it.
+    push.notice.issue.errorText = { message: 'API Error: 500' };
+    const target = registration();
+    await onPush(text(push), target, owner(HOSTED), NOW, async () => OLDER);
+    expect(target.shown.map(({ options }) => options.body)).toEqual([GENERIC_TEXT.body]);
+  });
+});
 
 describe('herdr 通知端到端处理', () => {
   it('收到托管通知显示 pane 专属 tag，点击后打开经校验的 herdr 入口', async () => {

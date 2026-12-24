@@ -122,7 +122,7 @@ test('the programs for an Intel Mac are tried on one before anything is packed, 
     );
   }
   // What the script waits for in the Dispatcher's log.
-  const [, line] = /const OPENED = '(.*)';/.exec(read('deploy/release/intel.ts'))!;
+  const [, line] = /const OPENED = '(.*)';/.exec(read('deploy/release/try-programs.ts'))!;
   assert.ok(read('apps/dispatcher/src/session-store.ts').includes(`info('${line}'`));
 });
 

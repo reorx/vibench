@@ -18,7 +18,7 @@ import { IssueGroups } from './IssueGroups.tsx';
 import { ProjectGrid } from './ProjectGrid.tsx';
 import type { DeckTag, ScopeProps, StartComposerHandle } from './sections.ts';
 import { StartComposer } from './StartComposer.tsx';
-import { UpdateCard } from './UpdateCard.tsx';
+import { UpdateCard } from '@/features/update/UpdateCard.tsx';
 import { SetupCard } from '../setup-guide/SetupCard.tsx';
 import { Workload } from './Workload.tsx';
 

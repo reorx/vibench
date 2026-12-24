@@ -1,37 +1,36 @@
+import type { VersionPair } from './connection/versions.ts';
 import { DRAFTS_UNSAVED } from './connection/version-notice.ts';
+import { SHELL_NOT_THERE, type ShellAnswer, type ShellServes } from './shell-protocol.ts';
 
 // The hosted page and its offline shell's new versions (kb/plans/2026-11-05-hosted-offline-shell.md PRD
-// 功能 2 and 3). The service worker says which build it serves (lib/shell-protocol.ts's SHELL_READY)
-// when it takes over, and again when the page asks; one other than this page's build, every file of
-// it kept, is 新版本已就绪. The browser finds a new sw.js by itself when the page is opened, and when
-// it comes back to the foreground (`check`); the version gate also asks the static site itself
-// (`search`) and hears how the download ends. The worker behind an interface: the browser's in
-// hosted/shell-worker.ts, a stand-in in the tests and the stories.
+// 功能 2). The service worker says which build it serves (lib/shell-protocol.ts's SHELL_READY) when it
+// takes over, and again when the page asks; one other than this page's build, every file of it kept, is
+// 新版本已就绪. The browser finds a new sw.js by itself when the page is opened, and when it comes back to
+// the foreground (`check`); which page the new worker keeps is the paired Mac's to say (sw/shell.ts). A
+// page whose Mac has other versions asks for the one that goes with them (`use`, for
+// connection/page-change.ts). The worker behind an interface: the browser's in hosted/shell-worker.ts,
+// a stand-in in the tests and the stories.
 
 export interface ShellWorker {
   /** Registers /sw.js for the whole site. */
   register(): Promise<void>;
   /** Every build a worker says it serves. */
-  listen(heard: (build: string) => void): void;
+  listen(heard: (serves: ShellServes) => void): void;
   /** Asks the worker controlling this page which build it serves (answered through `listen`). */
   ask(): void;
   /** A worker controls this page: what the page loads comes from the shell, not the network. */
   controlled(): boolean;
-  /** Asks the static site for a newer sw.js: null when there is none, or how its install ends (true: kept whole and in charge). */
-  update(): Promise<{ installed: Promise<boolean> } | null>;
+  /** Asks the static site for a newer sw.js; what it brings is told through `listen`. */
+  update(): Promise<void>;
+  /** Asks the worker to serve the page with these versions, once there is a worker; ends in any case. */
+  use(versions: VersionPair): Promise<ShellAnswer>;
 }
-
-/**
- * What asking the static site came to. idle: not asked, or a new build is ready. looking: asking.
- * downloading: there is a newer one, its files on their way. none: there is none, or it is this
- * page's build after all. failed: the site could not be asked, or the download did not complete.
- */
-export type ShellSearch = 'idle' | 'looking' | 'downloading' | 'none' | 'failed';
 
 export interface ShellView {
   /** The build the worker serves now, when it is not this page's: kept whole, a reload opens it. */
-  ready: string | undefined;
-  search: ShellSearch;
+  ready: ShellServes | undefined;
+  /** The page of the Mac's versions was asked for: the page reloads into it by itself, nothing to offer. */
+  changing: boolean;
   /** Closed by the user: not shown again on this page. */
   dismissed: boolean;
   /** What the last 刷新 came to. */
@@ -45,13 +44,11 @@ export interface ShellReloader {
 }
 
 export class ShellUpdates {
-  view: ShellView = { ready: undefined, search: 'idle', dismissed: false, outcome: undefined };
+  view: ShellView = { ready: undefined, changing: false, dismissed: false, outcome: undefined };
   private readonly worker: ShellWorker | undefined;
   private readonly build: string;
   private reloader: ShellReloader = { flushDrafts: () => true, reload: () => window.location.reload() };
   private readonly listeners = new Set<() => void>();
-  /** Asked the worker that took over after a download: its answer says whether there was a newer build. */
-  private askedAfterDownload = false;
 
   /** `build`: this page's own (src/lib/web-build.ts). No worker: a browser without service workers. */
   constructor(worker: ShellWorker | undefined, build: string) {
@@ -61,7 +58,7 @@ export class ShellUpdates {
 
   /** Hears the workers, and asks the one controlling this page now: first of all, so that no message is missed. */
   listen(): void {
-    this.worker?.listen((build) => this.heard(build));
+    this.worker?.listen((serves) => this.heard(serves));
     if (this.worker?.controlled()) this.worker.ask();
   }
 
@@ -74,34 +71,24 @@ export class ShellUpdates {
     this.reloader = reloader;
   }
 
-  controlled(): boolean {
-    return this.worker?.controlled() ?? false;
+  /** The browser has service workers: which page is served can be changed. */
+  get supported(): boolean {
+    return this.worker !== undefined;
+  }
+
+  /** The page with these versions, kept whole and served from now on, or why not. */
+  async use(versions: VersionPair): Promise<ShellAnswer> {
+    if (!this.worker) return { type: SHELL_NOT_THERE, reason: 'none' };
+    this.update({ changing: true });
+    const answer = await this.worker.use(versions);
+    if (answer.type === SHELL_NOT_THERE) this.update({ changing: false });
+    return answer;
   }
 
   /** Back in the foreground: the browser looks for a new sw.js; whatever it finds is told through `listen`. */
   check(): void {
     void this.worker?.update().catch(() => undefined);
   }
-
-  /** Asks the static site for a newer web and follows its download (the version gate waits for it). */
-  search = async (): Promise<void> => {
-    if (this.view.ready || this.view.search === 'looking' || this.view.search === 'downloading') return;
-    if (!this.worker) return this.update({ search: 'failed' });
-    this.update({ search: 'looking' });
-    let installing: { installed: Promise<boolean> } | null;
-    try {
-      installing = await this.worker.update();
-    } catch {
-      return this.settle('failed');
-    }
-    if (!installing) return this.settle('none');
-    this.update({ search: 'downloading' });
-    if (!(await installing.installed)) return this.settle('failed');
-    if (this.view.ready) return;
-    // In charge now, its message not heard yet.
-    this.askedAfterDownload = true;
-    this.worker.ask();
-  };
 
   refresh = (): void => {
     if (!this.reloader.flushDrafts()) {
@@ -128,15 +115,8 @@ export class ShellUpdates {
     return () => this.listeners.delete(listener);
   };
 
-  private heard(build: string): void {
-    const asked = this.askedAfterDownload;
-    this.askedAfterDownload = false;
-    if (build !== this.build) this.update({ ready: build, search: 'idle' });
-    else this.update({ ready: undefined, ...(asked ? { search: 'none' as const } : {}) });
-  }
-
-  private settle(search: ShellSearch): void {
-    if (!this.view.ready) this.update({ search });
+  private heard(serves: ShellServes): void {
+    this.update({ ready: serves.build === this.build ? undefined : serves });
   }
 
   private update(changes: Partial<ShellView>): void {
@@ -153,8 +133,8 @@ export interface ShellNotice {
 }
 
 /** What the page says about a new version of itself, or nothing (none ready, or closed). */
-export function shellNotice({ ready, dismissed, outcome }: ShellView): ShellNotice | undefined {
-  if (!ready || dismissed) return undefined;
+export function shellNotice({ ready, changing, dismissed, outcome }: ShellView): ShellNotice | undefined {
+  if (!ready || changing || dismissed) return undefined;
   if (outcome === 'reloading') return { title: '正在刷新到新版本', body: '没发出的内容已存在这个标签页里。' };
   if (outcome === 'drafts_unsaved') {
     return { title: '新版本已就绪', body: DRAFTS_UNSAVED, action: { kind: 'force_refresh', label: '仍然刷新' } };

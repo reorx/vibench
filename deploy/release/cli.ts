@@ -3,10 +3,12 @@
 //   package needs neither pnpm nor any dependency: node deploy/release/cli.ts package …
 // Progress goes to standard error. The commands that make or check a package and the steps print one JSON line of
 // result to standard output, which in GitHub Actions is also what the job's step outputs are from.
+import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import type { DevicesFrom } from './compile.ts';
 import type { Channel } from './manifest.ts';
 import { report } from './outputs.ts';
 import type { Compression } from './package.ts';
@@ -25,6 +27,7 @@ const parse = (args: string[]) =>
       out: { type: 'string' },
       without: { type: 'string' },
       'test-break': { type: 'string' },
+      devices: { type: 'string' },
       release: { type: 'string' },
       'dry-run': { type: 'boolean' },
       yes: { type: 'boolean' },
@@ -32,8 +35,13 @@ const parse = (args: string[]) =>
       package: { type: 'string' },
       hotfix: { type: 'boolean' },
       accepted: { type: 'string' },
-      'skip-relay-check': { type: 'boolean' },
+      notes: { type: 'string' },
+      minor: { type: 'boolean' },
       replace: { type: 'boolean' },
+      since: { type: 'string' },
+      confirm: { type: 'string' },
+      'before-live': { type: 'boolean' },
+      approve: { type: 'boolean' },
     },
   });
 type Values = ReturnType<typeof parse>['values'];
@@ -41,7 +49,8 @@ type Values = ReturnType<typeof parse>['values'];
 interface Command {
   /** After `pnpm release <command>`. An option it does not name is refused. */
   usage: string;
-  positionals: number;
+  /** How many, or any number for `accepts` to look at. */
+  positionals: number | 'any';
   /** Beyond the options' names: whether the command can run with these. */
   accepts?(values: Values, positionals: string[]): boolean;
   run(values: Values, positionals: string[]): unknown;
@@ -50,7 +59,7 @@ interface Command {
 const commands: Record<string, Command> = {
   build: {
     usage:
-      '[--ref COMMIT] [--version X.Y.Z] [--channel local|nightly|stable] [--compression gzip|xz] [--out DIR] [--test-break server-start]',
+      '[--ref COMMIT] [--version X.Y.Z] [--channel local|nightly|stable] [--compression gzip|xz] [--devices none|local] [--out DIR] [--test-break server-start]',
     positionals: 0,
     async run(values) {
       const { buildRelease } = await import('./build.ts');
@@ -66,6 +75,7 @@ const commands: Record<string, Command> = {
           // What is in a folder the user chose is theirs.
           tidy: values.out ? undefined : { keep: 2, home: join(homedir(), '.vibench') },
           testBreak: values['test-break'] as 'server-start' | undefined,
+          devices: values.devices as DevicesFrom | undefined,
           ...signing(),
           ...intel(),
           log: progress(),
@@ -105,6 +115,19 @@ const commands: Record<string, Command> = {
       });
     },
   },
+  device: {
+    usage: 'PLATFORM --version X.Y.Z --out DIR [--ref COMMIT]',
+    positionals: 1,
+    accepts: (values) => !!values.out && !!values.version,
+    async run(values, [platform]) {
+      const { buildDevice } = await import('./device-release.ts');
+      const { realSteps } = await import('./steps.ts');
+      const { ref, version } = values;
+      const out = fromUser(values.out!);
+      const { codesign } = signing();
+      return buildDevice({ repo, ref, version: version!, platform, out, codesign, ...intel(), log: progress() }, realSteps());
+    },
+  },
   verify: {
     usage: '<tar> [--release <release.json>]',
     positionals: 1,
@@ -114,15 +137,23 @@ const commands: Record<string, Command> = {
       return verifyRelease(fromUser(archive), { release, codesign: signing().codesign, ...intel() });
     },
   },
-  cut: {
-    usage: 'X.Y.Z [--ref COMMIT] [--dry-run] [--skip-relay-check]',
-    positionals: 1,
+  prepare: {
+    usage: '[--ref COMMIT] [--notes FILE] [--minor]',
+    positionals: 0,
     accepts: (values) => values.ref !== '',
-    async run(values, [version]) {
-      const { cut } = await import('./cut.ts');
-      const dry = !!values['dry-run'];
-      const skipRelayCheck = !!values['skip-relay-check'];
-      await cut({ repo, version, ref: values.ref, dry, skipRelayCheck, log: console.log });
+    async run(values) {
+      const { prepare } = await import('./prepare.ts');
+      const notes = values.notes && readFileSync(fromUser(values.notes), 'utf8');
+      await prepare({ ref: values.ref, notes, minor: !!values.minor, log: console.log });
+    },
+  },
+  'review-plans': {
+    usage: '[--since YYYY-MM-DD] | --approve PATH…',
+    positionals: 'any',
+    accepts: (values, paths) => !!values.approve === paths.length > 0 && !(values.approve && values.since !== undefined),
+    async run(values, approve) {
+      const { reviewPlans } = await import('./review-plans.ts');
+      reviewPlans({ since: values.since, approve, log: console.log });
     },
   },
   tag: {
@@ -154,6 +185,16 @@ const commands: Record<string, Command> = {
       return runStep(step as Parameters<typeof runStep>[0], dir, version, { accepted, dry: !!values['dry-run'] });
     },
   },
+  public: {
+    usage: 'X.Y.Z --confirm TREE [--before-live] [--package TAR]',
+    positionals: 1,
+    accepts: (values) => !!values.confirm,
+    async run(values, [version]) {
+      const { releasePublic } = await import('./public.ts');
+      const archive = values.package && fromUser(values.package);
+      await releasePublic({ version, confirm: values.confirm!, beforeLive: !!values['before-live'], archive });
+    },
+  },
   stable: {
     usage: 'X.Y.Z [--ref BRANCH] [--dry-run] [--yes] [--accepted FILE]',
     positionals: 1,
@@ -161,7 +202,9 @@ const commands: Record<string, Command> = {
     async run(values, [version]) {
       const { stable } = await import('./stable.ts');
       const accepted = values.accepted && fromUser(values.accepted);
-      await stable('stable', version, { ref: values.ref, dry: !!values['dry-run'], yes: !!values.yes, accepted });
+      const options = { ref: values.ref, dry: !!values['dry-run'], yes: !!values.yes, accepted };
+      if (options.dry) await stable('stable', version, options);
+      else await locked('stable', version, () => stable('stable', version, options));
     },
   },
   'switch-app': {
@@ -178,10 +221,17 @@ const commands: Record<string, Command> = {
     accepts: (values) => !!values.yes,
     async run(_values, [version]) {
       const { stable } = await import('./stable.ts');
-      await stable('withdraw', version, { dry: false, yes: true });
+      await locked('withdraw', version, () => stable('withdraw', version, { dry: false, yes: true }));
     },
   },
 };
+
+/** Runs `action` while nobody else releases on this Mac. */
+async function locked(command: string, version: string, action: () => Promise<void>): Promise<void> {
+  const { releaseLock } = await import('./lock.ts');
+  const { run } = await import('./shell.ts');
+  await releaseLock().hold(`pnpm release ${command} ${version}`, run('git', 'rev-parse', 'HEAD'), action);
+}
 
 /** The steps of a stable release (stable-steps.ts) in their order, and what each takes besides --dir. */
 const stepUsage: Record<string, string> = {
@@ -244,7 +294,7 @@ async function main(): Promise<void> {
   const command = commands[name];
   const known = name === 'step' ? Object.keys(values) : optionsIn(command.usage);
   if (
-    rest.length !== command.positionals ||
+    (command.positionals !== 'any' && rest.length !== command.positionals) ||
     Object.keys(values).some((key) => !known.includes(key)) ||
     command.accepts?.(values, rest) === false
   )

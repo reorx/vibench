@@ -2,6 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite';
 import { expect, userEvent, waitFor, within } from 'storybook/test';
 import { paths } from '@/app/paths.ts';
 import { PreviewLoader } from '@/lib/tunnel/preview.ts';
+import { storyRouter } from '@/storybook/route.ts';
 import { artifacts, server } from '@/storybook/runtime.ts';
 import { CLEARED, MODELS, PAGES_ID, pagesWorld, REVISED, SPEED, WRAP } from '@/storybook/scenes/coordinator-acceptance-page.ts';
 import { CoordinatorsPage } from './CoordinatorsPage.tsx';
@@ -195,6 +196,8 @@ export const Phone: Story = {
     await say(page, 'C2', '全名放在第一下');
     await userEvent.click(await within(page).findByRole('button', { name: 'Send' }, LONG));
     await waitFor(() => expect(sent()[0]).toMatchObject({ refs: [{ to: WRAP, item: 'C2', text: '全名放在第一下' }] }));
+    await noViewer();
+    await storyRouter.current!.navigate(paths.coordinatorArtifact(PAGES_ID, WRAP));
     page = await viewer(WRAP);
     await waitFor(() => expect(item(page, 'C2')).toHaveTextContent(/发给 Coordinator/), LONG);
   },

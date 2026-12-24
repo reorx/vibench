@@ -50,10 +50,10 @@
 | `src/version.ts`、`src/update.ts` | 版本（「版本号」）和自我升级（「自我升级」）。 |
 | `src/host-refusal.ts`、`src/flock.ts` | 只能当设备的机器（Linux）上拒绝管理主机的命令；Linux 的文件锁。 |
 | `src/admin/commands.ts` | 管理命令、隐藏入口的名单和会话内拒绝。小而静态，`main.ts` 静态引用的只有它。 |
-| `src/entries.ts` | 隐藏入口 `__server`、`__db-tools`、`__server-cli`：跑 `apps/server` 的模块（「Server 的入口」）。 |
+| `src/entries.ts` | 隐藏入口 `__server`、`__db-tools`、`__server-cli`：跑 `apps/server` 的模块（「Server 的入口」）；`__service-plist` 打印这个版本的 plist。 |
 | `src/admin/cli.ts` | 管理命令的入口（`runAdmin`）：参数、根目录、建 `AdminContext`、锁、升级中断时拒绝改动；`ADMIN_USAGE`、`OPS_USAGE`。 |
 | `src/admin/direct.ts` | 安装版的 Tailscale 直连和离开中转后的转发清理。 |
-| `src/admin/` 其余 | 一件事一个文件，多数看名字就知道。猜不到的：`context.ts`（`AdminContext`：路径、终端、包的运行方式、服务、Mac 的事实，测试换成假的）、`launcher.ts`（`service-run`）、`package.ts`（解包、核对）、`state.ts`（`run/state.json`、`run/upgrade.json`、`current`/`previous`、锁）、`node-admin.ts`（跑版本目录自己的 `db-tools` 和当前版本的 Server 脚本：它的 `bin/vibench`，带 `node/` 的旧版本是它的 Node）、`owner.ts`（owner socket）、`ops.ts`（user、relay、logs、service、运维命令）、`unattended.ts`（`status` 的无人值守检查）、`io.ts`（问答、确认）。 |
+| `src/admin/` 其余 | 一件事一个文件，多数看名字就知道。猜不到的：`context.ts`（`AdminContext`：路径、终端、包的运行方式、服务、Mac 的事实，测试换成假的）、`launcher.ts`（`service-run`）、`underway.ts`、`recovery.ts`（升级中断后等待和自动恢复）、`package.ts`（解包、核对）、`state.ts`（`run/state.json`、`run/upgrade.json`、`current`/`previous`、锁）、`node-admin.ts`（跑版本目录自己的 `db-tools` 和当前版本的 Server 脚本：它的 `bin/vibench`，带 `node/` 的旧版本是它的 Node）、`owner.ts`（owner socket）、`ops.ts`（user、relay、logs、service、运维命令）、`unattended.ts`（`status` 的无人值守检查）、`io.ts`（问答、确认）。 |
 | `scripts/install.ts`、`install-local.ts` | 原子安装 `installLocal` 和手动安装入口。正式目录始终拒绝，由安装版的升级命令管理。 |
 | `test/support/` | 假 Server（`/agent/v1` 和 `/cli/download`）、用 `@vibench/http` 类型写的示例数据、在独立进程里运行 CLI 的辅助函数。 |
 | `test/admin/support/` | 假发布包（`fake-package.ts`）、`testContext()`（临时根目录、预先写好的回答、假 `launchctl`、固定的 Mac 事实，服务是真的 `service-run` 进程）、`installedHost()`（setup 之后的样子）。 |
@@ -111,20 +111,23 @@ Server 和命令行是同一个 `bin/vibench`（[server-on-bun](../../kb/plans/2
 
 ## 管理命令（安装版）
 
-名单在 `src/admin/commands.ts`：`setup`、`status`、`diagnostics`、`upgrade`、`rollback`、`pair-link`、`user`、`relay`、`direct`、`logs`、`service`、`config`、`uninstall`、`dir`、launchd 用的 `service-run`，和作者的几个运维命令。`vibench help --all` 列出全部，管理命令排在最前。普通 `--help` 在会话外先列管理这台 Mac 的 `setup`、`status`、`user` 和一行指向 `help --all`，再列客户端命令和会话里的命令；会停掉主机的命令在那一行里只写名字，用法只在完整帮助里。这几行写在 `main.ts` 的 `HOST_USAGE`，不为它静态引用 `admin/cli.ts`。会话内的普通帮助只列出 `status [--json]` 这一条管理命令。
+名单在 `src/admin/commands.ts`：`setup`、`status`、`open`、`diagnostics`、`upgrade`、`rollback`、`pair-link`、`user`、`relay`、`direct`、`logs`、`service`、`config`、`uninstall`、`dir`、launchd 用的 `service-run`，和作者的几个运维命令。`vibench help --all` 列出全部，管理命令排在最前。普通 `--help` 在会话外先列管理这台 Mac 的 `setup`、`status`、`open`、`user` 和一行指向 `help --all`，再列客户端命令和会话里的命令；会停掉主机的命令在那一行里只写名字，用法只在完整帮助里。这几行写在 `main.ts` 的 `HOST_USAGE`，不为它静态引用 `admin/cli.ts`。会话内的普通帮助只列出 `status [--json]` 这一条管理命令。
 
 - **会话内的管理命令**：`VIBENCH_URL`、`VIBENCH_SESSION`、`VIBENCH_SESSION_AUTH`、`VIBENCH_DEVICE_HOME` 任一存在就算会话（空值也算）。`main.ts` 先检查 `commands.ts` 的 `allowedInSession`，只接受帮助、`status [--json]` 和专门确认结束会话的发布包升级（用法见 `deployment.md`「升级与回滚」）。其余退出 1，不读文件、不发请求、不加载管理命令实现。不要用 `readsOnly` 放行，它包括配对链接和明文密钥。新增会话标记要同步改 `deploy_all.sh`。
-- **会话内升级**：放行参数不写入帮助、拒绝提示或 Agent 的用法示例。`sessionUpgrade` 独立启动普通升级，保留原有预检、签名和锁。会话结束后从它打印的日志路径确认结果。该检查用于防误操作，用户仍须事先同意。
+- **会话内升级**：放行参数不写入帮助、拒绝提示或 Agent 的用法示例。`sessionUpgrade` 把升级交给后台更新程序，保留原有预检、签名和锁。会话结束后从它打印的日志路径确认结果。该检查用于防误操作，用户仍须事先同意。
 - **只经动态 `import('./admin/cli.ts')` 加载**：不要在 `main.ts` 或读命令的模块里静态引用 `src/admin/`（`commands.ts` 除外），Agent 的读命令启动不能变慢。
 - **错误**：底层函数不 catch，throw 带中文原因的 `Error`；只有 `cli.ts` 的 `runAdmin` 打印 `vibench：<原因>` 并返回 1。说清楚原因和下一步（哪个命令、哪个键、哪个日志）。
 - **管理命令的进程不打开 SQLite**：碰库的事（快照、迁移条数、迁移演练、`user`、`relay`、运维命令）交给版本自己的程序另起一个进程（`node-admin.ts`）：快照、迁移条数、迁移演练对任何版本目录都经 `dbTools`（它的 `bin/vibench __db-tools`），`user`、`relay`、运维命令是当前版本的 `bin/vibench __server-cli <脚本>`，环境由 `config.toml` 经 `serverEnv()` 给。版本目录带 `node/` 的（0.33.0 之前的包）照旧用它的 Node 跑 `server/cli/*.mjs`。密码、邀请码只经标准输入交给它们，不进 argv。
 - **会停 Dispatcher 的命令先确认**（`upgrade`、`rollback`、`uninstall`，不只针对 server 的 `service stop|restart|disable`）：说明会结束所有进行中的会话，交互确认或 `--yes`。卸载单独确认，不承诺恢复会话。`uninstall --full` 只接受真实终端输入 `uninstall`，禁止 `--yes`。所有卸载模式在检查归属和确认完毕后才取管理锁，预览和取消不写文件。详见实现说明「卸载」。
 - **私下诊断**（`diagnostics`）：会话外单独分派。升级中断也只输出限定字段，标准错误不回显异常或参数。只有显式 `--events` 读取当前两份日志。改动前看实现说明「私下诊断」和 `test/admin/diagnostics.test.ts`。
 - **互斥和中断**：改东西的命令在 `run/vibench.lock` 下运行（`state.ts` 的 `withLock`）。`run/upgrade.json` 在时（升级或回滚被中断），除 `upgrade --recover`、`rollback` 外会改东西的命令一律拒绝并说怎么恢复，只读的照常但先警告（哪些算只读在 `cli.ts` 的 `readsOnly`）。
+- **launchd 的标签每个账号只有一份**：另一个根目录或 `HOME` 里的安装，看到的是 live 的同一对任务。所以停、启和写 plist 之前先认主（`services.ts` 的 `foreignJob`、`requireOwnJobs`），`HOME` 不是账号主目录时不用真的 `launchctl`（`launchctlProgram` 直接抛错）。新加的命令要动服务，走 `ctx.services` 或 `ctx.launchctl`，不自己起 `launchctl`。
+- **升级和回滚任何一步都可能被杀**：改 `upgrade.ts`、`obtain.ts`、`staged.ts`、`updater.ts` 时先写标记再动文件，`revert` 从头再做一遍结果要相同；新的步骤用 `at(ctx, …)` 标出来，加进中断测试（`test/admin/interrupt.test.ts`、`updater.test.ts`）。
+- **更新程序不能跟着被停**（`updater.ts`）：停、换、恢复都由 launchd 的 `com.vibench.updater` 做，不要在两个服务或会话的进程里做。它失败也以 0 退出，被杀才会重新启动。改它之前看实现说明「管理命令」的「后台更新程序」。规则见实现说明「管理命令」。
 - **升级核对真实签名**（`signature.ts`）：在运行新包的任何程序之前，比 `codesign` 读出的签名，不信 `build.json.signing` 的声明。`VIBENCH_ALLOW_SIGNER_CHANGE=1` 只放行「签名者变了」，`--force` 不放行；新包校验不过或和自己的声明不一致，什么都不放行。规则表在 `deployment.md`「升级与回滚」；报错文字是 spec 定稿的，改之前读实现说明「升级核对签名」。
 - **Portless 不覆盖别人的路由**（`portless.ts`）：`portless alias` 遇到同名的会悄悄覆盖，所以 `setup`、启动器、`config set portless.name` 都先读 `portless list`；输出认不出就当查不了（不猜），不登记，Server 照常启动。升级 Portless 后核对 `test/admin/portless.test.ts` 的样本。
 - **`config.toml`**：逐键规格在 `config.ts` 的 `KEYS`。值严格检查，错误一次报全且不带值；不认识的键原样保留、只警告（回滚后旧版本照常启动）；写入先检查再原子替换，0600；`list` 遮住密钥。
 - **健康检查用 `node:http`，不用 `fetch`**：Bun 的 `fetch` 对 127.0.0.1 也走代理变量。owner socket 用 `fetch` 的 `unix` 选项，`runAdmin` 先 `bypassProxy()`。
 - **三处副本要同步改**（`src/` 引不到 `deploy/`，`binary.test.ts` 只复制 `src/` 去编译）：`package.ts` 的包核对和 `deploy/release/manifest.ts`；`signature.ts` 的 `parseSignature` 和 `deploy/release/sign.ts` 的 `readSignature`；`src/version.ts` 的版本格式和 `scripts/install.ts`。包和签名有测试核对两边一致（`test/admin/package.test.ts`、`test/admin/signature.test.ts`）；版本和安装分别由 `test/version.test.ts`、`test/install.test.ts` 验证。
 - **不写进 `--help` 的放行变量**：`VIBENCH_ALLOW_TEST_PACKAGE=1`（接受 `build.json` 带 `testOnly` 的坏包，验证测「起不来的包自动退回」用）、`VIBENCH_ALLOW_SIGNER_CHANGE=1`。
-- **测试**：不碰真实 launchd、`~/.vibench`、`~/.vibench.dev`。`launchctl` 用 `VIBENCH_LAUNCHCTL` 指向的假工具，Portless 一律用假的（它的路由跟着 `HOME`）。假包的程序经解释器运行，不给每条用例造新的可执行文件（首次运行要等 XProtect 扫描）。owner socket 的路径不能超过 104 字节，`installedHost()` 的根目录要短。在真实 launchd 上做探针只能用 `dev.vibench.p3a-probe.*` 标签，用完 bootout 并删 plist。写法见实现说明「管理命令的测试」。
+- **测试**：不碰真实 launchd、`~/.vibench`、`~/.vibench.dev`。`launchctl` 用 `VIBENCH_LAUNCHCTL` 指向的假工具，另起的进程也要给它；替身只挡得住自己记得传的地方，在编译版的临时主机上演练升级、恢复要先问用户并放进沙箱（#191）。Portless 一律用假的（它的路由跟着 `HOME`）。假包的程序经解释器运行，不给每条用例造新的可执行文件（首次运行要等 XProtect 扫描）。owner socket 的路径不能超过 104 字节，`installedHost()` 的根目录要短。在真实 launchd 上做探针只能用 `dev.vibench.p3a-probe.*` 标签，用完 bootout 并删 plist。写法见实现说明「管理命令的测试」。

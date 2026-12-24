@@ -1,8 +1,10 @@
 import type { PageSize } from '@vibench/connection/artifact-page';
+import { type PageSays, pageSays, readViewerSaid, type ViewerSays } from '@vibench/connection/page-marks';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   pageSandbox,
   readShellMessage,
+  relayedMarks,
   relayedSize,
   renderedHtml,
   renderMessage,
@@ -12,6 +14,7 @@ import {
   SandboxView,
   shellMessage,
   sizeMessage,
+  toldPage,
 } from '../src/lib/page-sandbox.ts';
 
 // HTML artifacts on the hosted page, run on the sandbox site (kb/plans/2026-11-10-design-session-
@@ -405,5 +408,128 @@ describe('查看器收尺寸', () => {
     closed.view.close();
     closed.fromShell(sizeMessage(SIZE));
     expect(closed.sizes).toEqual([]);
+  });
+});
+
+describe('标注脚本和查看器经过壳说话', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  const inner = { name: 'inner frame' };
+  const PLACE = {
+    anchor: { path: [1, 0], words: '保存', near: '提醒设置' },
+    words: '保存',
+    selector: 'button.save',
+    rect: { x: -3, y: -3, w: 70, h: 38 },
+    strokes: [{ tool: 'arrow' as const, points: [[0, 0], [20, 30]] as [number, number][] }],
+    pageWidth: 1004,
+  };
+  const BOX = { x: 10, y: 20, w: 70, h: 38 };
+  const PAGE_SAYS: PageSays[] = [
+    { type: 'ready' },
+    { type: 'escaped' },
+    { type: 'picked', fresh: true, place: PLACE, box: BOX },
+    { type: 'opened', id: 'm1', box: BOX },
+    { type: 'moved', box: null, away: ['m1'] },
+    { type: 'shot', request: 'r1', png: new Uint8Array([1, 2, 3]).buffer, width: 3, height: 1, partial: true },
+  ];
+  const VIEWER_SAYS: ViewerSays[] = [
+    { type: 'aim', on: true, touch: false },
+    { type: 'marks', marks: [{ id: 'm1', n: 1, sent: false, place: PLACE }], open: { id: null, place: PLACE, tool: 'pen' } },
+    { type: 'show', id: 'm1' },
+    { type: 'shoot', request: 'r1', place: PLACE },
+  ];
+
+  function setup({ marks = true } = {}) {
+    const frame = { name: 'outer frame' };
+    const posted: unknown[] = [];
+    const heard: PageSays[] = [];
+    const view = new SandboxView({
+      sandbox: { origin: SANDBOX, frame: `${SANDBOX}/frame.html`, timeout: SANDBOX_TIMEOUT },
+      frame: () => frame,
+      post: (message) => posted.push(message),
+      changed: () => {},
+      ...(marks && { onPageSaid: (said: PageSays) => heard.push(said) }),
+    });
+    view.open();
+    const fromShell = (data: unknown) => view.message({ origin: SANDBOX, source: frame, data });
+    const render = () => {
+      fromShell({ v: 1, type: 'ready' });
+      view.document('<p>x</p>');
+      fromShell({ v: 1, type: 'rendered' });
+      posted.length = 0;
+    };
+    return { view, frame, posted, heard, fromShell, render };
+  }
+  const relayed = (data: unknown) => relayedMarks({ origin: 'null', source: inner, data }, inner);
+
+  it('脚本说的每一种都到查看器，内容不变', () => {
+    const t = setup();
+    t.render();
+    for (const said of PAGE_SAYS) t.fromShell(relayed(pageSays(said)));
+    expect(t.heard).toEqual(PAGE_SAYS);
+  });
+
+  it('查看器说的每一种都到脚本，内容不变', () => {
+    const t = setup();
+    t.render();
+    for (const said of VIEWER_SAYS) t.view.tell(said);
+    expect(t.posted.map((data) => readViewerSaid(toldPage(data)))).toEqual(VIEWER_SAYS);
+  });
+
+  it('壳只转内层框说的、读得懂的话，多带的字段不转', () => {
+    const data = pageSays(PAGE_SAYS[0]!);
+    expect(relayedMarks({ origin: 'null', source: inner, data }, undefined)).toBeUndefined();
+    expect(relayedMarks({ origin: 'null', source: { name: 'another' }, data }, inner)).toBeUndefined();
+    expect(relayedMarks({ origin: SANDBOX, source: inner, data }, inner)).toBeUndefined();
+    for (const data of [{ vibenchMark: { type: 'picked' } }, { v: 1, type: 'mark' }, { v: 1, type: 'rendered' }, 'ready', null])
+      expect(relayed(data), JSON.stringify(data)).toBeUndefined();
+    expect(relayed({ vibenchMark: { type: 'ready', html: '<p>' }, v: 9, type: 'rendered' })).toEqual({
+      v: 1,
+      type: 'mark',
+      vibenchMark: { type: 'ready' },
+    });
+  });
+
+  it('壳只转查看器这一版的 marks', () => {
+    const said = { vibenchMarks: VIEWER_SAYS[0] };
+    expect(toldPage({ v: 1, type: 'marks', ...said })).toEqual(said);
+    for (const data of [said, { v: 2, type: 'marks', ...said }, { v: 1, type: 'render', ...said }, { v: 1, type: 'marks' }, null])
+      expect(toldPage(data), JSON.stringify(data)).toBeUndefined();
+  });
+
+  it('页面显示出来以前、关掉以后，不听也不说；没有人要听时不理', () => {
+    const early = setup();
+    early.fromShell(relayed(pageSays({ type: 'ready' })));
+    early.view.tell(VIEWER_SAYS[0]!);
+    expect([early.heard, early.posted]).toEqual([[], []]);
+
+    const closed = setup();
+    closed.render();
+    closed.view.close();
+    closed.fromShell(relayed(pageSays({ type: 'ready' })));
+    closed.view.tell(VIEWER_SAYS[0]!);
+    expect([closed.heard, closed.posted]).toEqual([[], []]);
+
+    const unasked = setup({ marks: false });
+    unasked.render();
+    unasked.fromShell(relayed(pageSays({ type: 'ready' })));
+    expect(unasked.view.status).toBe('rendered');
+  });
+
+  it('只认沙箱源、自己那个框转来的', () => {
+    const t = setup();
+    t.render();
+    const data = relayed(pageSays({ type: 'ready' }));
+    t.view.message({ origin: 'null', source: t.frame, data });
+    t.view.message({ origin: SANDBOX, source: { name: 'another window' }, data });
+    t.fromShell({ ...data, v: 2 });
+    t.fromShell(pageSays({ type: 'ready' }));
+    expect(t.heard).toEqual([]);
+  });
+
+  it('旧的壳、旧的查看器不认这两种消息：当没听见，不当成别的版本', () => {
+    expect(readShellMessage(relayed(pageSays({ type: 'ready' })))).toBeUndefined();
+    expect(renderedHtml({ v: 1, type: 'marks', vibenchMarks: VIEWER_SAYS[0] })).toBeUndefined();
   });
 });

@@ -1,7 +1,6 @@
 import { captureFeedback } from '@/app/FeedbackButton.tsx';
 import { useFeedback } from '@/components/Feedback.tsx';
 import {
-  ArrowUpCircle,
   Cable,
   ChevronDown,
   Cpu,
@@ -19,7 +18,10 @@ import '@/features/coordinator/coordinator.css';
 import './deck.css';
 import { DropdownMenu as Drop } from 'radix-ui';
 import { useContext, useRef, useState, type ReactNode } from 'react';
-import { UpdateDialog, useUpdate } from './UpdateCard.tsx';
+import { Badge } from '@/features/update/parts.tsx';
+import { UpdateChip } from '@/features/update/UpdateChip.tsx';
+import { UpdateMenuItem } from '@/features/update/UpdateMenuItem.tsx';
+import { useUpdateScope } from '@/features/update/update-scope.ts';
 import { SetupMenuItem } from '../setup-guide/SetupCard.tsx';
 import { Link } from 'react-router';
 import { useConnectionLevel, useConnectionMenuLine } from '@/app/connection-signal-context.ts';
@@ -48,9 +50,9 @@ export function DeckHeader({ name, detail }: { name: string; detail?: string }) 
   );
 }
 
+/** The menu of every page but the old ones, and beside it what an update of Vibench has to say in words. */
 export function CoordinatorMenu() {
-  const release = useUpdate();
-  const [show, setShow] = useState(false);
+  const { view, seen } = useUpdateScope();
   const shortcuts = useShortcutsOn();
   const [showKeys, setShowKeys] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
@@ -58,20 +60,26 @@ export function CoordinatorMenu() {
   const scope = useContext(AccountMenuContext);
   return (
     <div className="crd dk" style={{ display: 'contents' }}>
-      <Drop.Root open={scope?.open} onOpenChange={scope?.setOpen}>
+      <UpdateChip />
+      <Drop.Root
+        open={scope?.open}
+        onOpenChange={(open) => {
+          if (open) seen();
+          scope?.setOpen(open);
+        }}
+      >
         <Drop.Trigger ref={button} aria-label="导航与账号" title="菜单" className="dk-menu-button">
           <Menu size={16} />
           <ChevronDown size={12} />
-          {level !== 'none' && <span className="dk-dot" data-slot="connection-dot" data-level={level} />}
+          {level !== 'none' ? (
+            <span className="dk-dot" data-slot="connection-dot" data-level={level} />
+          ) : (
+            view.dot && <Badge />
+          )}
         </Drop.Trigger>
         <Drop.Content align="end" sideOffset={5} collisionPadding={8} className="dk-menu">
           <MenuItems>
-            {release && (
-              <Drop.Item onSelect={() => setShow(true)}>
-                <ArrowUpCircle />
-                可以更新到 {release.version}
-              </Drop.Item>
-            )}
+            <UpdateMenuItem />
             {shortcuts && (
               <Drop.Item onSelect={() => setShowKeys(true)}>
                 <Keyboard />
@@ -81,7 +89,6 @@ export function CoordinatorMenu() {
           </MenuItems>
         </Drop.Content>
       </Drop.Root>
-      {show && release && <UpdateDialog release={release} close={() => setShow(false)} />}
       {showKeys && shortcuts && <KeyList opener={button} close={() => setShowKeys(false)} />}
     </div>
   );

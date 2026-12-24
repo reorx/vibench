@@ -30,6 +30,11 @@ export interface BuildManifest {
   /** How many migrations server/drizzle has. A package with fewer than a database has had is older than it. */
   migrations: number;
   /**
+   * How many migrations the Dispatcher's device store has had once this version has opened it (packages/sessions/
+   * drizzle). Without: the package is from before it said so.
+   */
+  deviceMigrations?: number;
+  /**
    * Who signed bin/vibench and bin/vibench-dispatcher (sign.ts); null: Bun's ad-hoc signature (privacy
    * grants: kb/plans/2026-11-16-privacy-consent-prompts.md).
    */
@@ -61,13 +66,24 @@ export interface ReleaseManifest {
   apiVersion?: number;
   tunnelVersion?: number;
   notes?: string;
+  /** What the public versions before this one changed, the newest first: for whoever skipped some of them. */
+  recent?: VersionNotes[];
+  /** The other platforms whose device programs were public together with it; the others may still follow. */
+  devices?: string[];
   minUpgradeFrom?: string;
   promotedFrom?: string;
+}
+
+export interface VersionNotes {
+  version: string;
+  notes: string;
 }
 
 /** semver.org 2.0.0. apps/cli/src/version.ts has the same expression. */
 const SEMVER =
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+[0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*)?$/;
+/** A public version. */
+export const STABLE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const SHA256 = /^[a-f0-9]{64}$/;
 const COMMIT = /^[a-f0-9]{40}$/;
 
@@ -162,6 +178,11 @@ function fail(what: string, problem: string): never {
   throw new Error(`${what}: ${problem}`);
 }
 
+function isVersionNotes(value: unknown): value is VersionNotes {
+  const { version, notes } = (value ?? {}) as Partial<VersionNotes>;
+  return typeof version === 'string' && STABLE.test(version) && typeof notes === 'string';
+}
+
 export function parseRelease(text: string, what = 'release.json'): ReleaseManifest {
   const value = JSON.parse(text) as Record<string, unknown>;
   if (value.schema !== 1) fail(what, `schema ${JSON.stringify(value.schema)} is not 1`);
@@ -177,6 +198,9 @@ export function parseRelease(text: string, what = 'release.json'): ReleaseManife
   for (const key of ['apiVersion', 'tunnelVersion'])
     if (key in value && (!Number.isSafeInteger(value[key]) || Number(value[key]) <= 0)) fail(what, key);
   if ('notes' in value && typeof value.notes !== 'string') fail(what, 'notes');
+  if ('recent' in value && !(Array.isArray(value.recent) && value.recent.every(isVersionNotes))) fail(what, 'recent');
+  if ('devices' in value && !(Array.isArray(value.devices) && value.devices.every((each) => typeof each === 'string')))
+    fail(what, 'devices');
   if (
     'minUpgradeFrom' in value &&
     (typeof value.minUpgradeFrom !== 'string' ||
@@ -196,6 +220,11 @@ export function parseBuild(text: string, what = 'build.json'): BuildManifest {
   if (typeof value.contentId !== 'string' || !SHA256.test(value.contentId)) fail(what, 'contentId');
   for (const key of ['apiVersion', 'tunnelVersion', 'protocolVersion', 'migrations'] as const)
     if (!Number.isSafeInteger(value[key]) || (value[key] as number) < 0) fail(what, key);
+  if (
+    'deviceMigrations' in value &&
+    (!Number.isSafeInteger(value.deviceMigrations) || (value.deviceMigrations as number) < 0)
+  )
+    fail(what, 'deviceMigrations');
   const files = value.files as Record<string, unknown> | undefined;
   if (!files || typeof files !== 'object' || Array.isArray(files)) fail(what, 'files');
   for (const [path, sha] of Object.entries(files))

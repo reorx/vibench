@@ -16,11 +16,13 @@ import {
   restartDelay,
   resetRestart,
   RotatingLog,
-  serviceRun,
+  serviceRun as runService,
   serviceRunCommand,
   type Clock,
   type Probes,
+  type ServiceRunOptions,
 } from '../../src/admin/launcher.ts';
+import type { Recovery } from '../../src/admin/underway.ts';
 import { tempDir } from '../support/run.ts';
 
 const work = tempDir('vibench-admin-launcher-');
@@ -33,6 +35,14 @@ const CHILD = join(import.meta.dirname, 'support/child.ts');
 const ENTRY = join(import.meta.dirname, 'support/service-run-entry.ts');
 const T0 = Date.parse('2026-11-13T12:00:00Z');
 const osHome = join(work.path, 'user');
+
+/** No test here has a change cut short: service-run-upgrade.test.ts. */
+const recovery: Recovery = {
+  begin: () => expect.unreachable('no recovery here'),
+  giveUp: async () => expect.unreachable('no recovery here'),
+  problem: () => undefined,
+};
+const serviceRun = (options: Omit<ServiceRunOptions, 'recovery'>) => runService({ ...options, recovery });
 
 let homes = 0;
 /** An installed home: current/ with its manifests, config.toml, and dispatcher.toml when given. */
@@ -238,6 +248,7 @@ describe('the environment, rebuilt from a whitelist', () => {
         'VIBENCH_DEVICE_BINARIES_DIR',
         'VIBENCH_DIRECT_PORT',
         'VIBENCH_HOST',
+        'VIBENCH_INSTALL_ROOT',
         'VIBENCH_PORT',
         'VIBENCH_RELAY_STATE_DIR',
         'VIBENCH_RESOURCE_DIR',
@@ -260,6 +271,7 @@ describe('the environment, rebuilt from a whitelist', () => {
       VIBENCH_KEEP_SNAPSHOTS: '5',
       VIBENCH_BUILD_ID: BUILD,
       VIBENCH_DB_PATH: join(home, 'data/vibench.sqlite'),
+      VIBENCH_INSTALL_ROOT: home,
       VIBENCH_DEVICE_BINARIES_DIR: join(home, 'device-binaries', VERSION),
       VIBENCH_DIRECT_PORT: '4632',
     });
@@ -336,38 +348,6 @@ describe('the environment, rebuilt from a whitelist', () => {
     }
   });
 
-  test('during an upgrade’s start the Server skips its own pre-migration copy; otherwise not', async () => {
-    const envOf = async (upgrade?: object) => {
-      const home = makeHome();
-      if (upgrade) {
-        mkdirSync(join(home, 'run'), { recursive: true });
-        writeFileSync(join(home, 'run/upgrade.json'), JSON.stringify(upgrade));
-      }
-      await serviceRun({
-        service: 'server',
-        home,
-        osHome,
-        hostEnv: HOST_ENV,
-        clock: fakeClock(),
-        probes: probes(),
-        command: [process.execPath, CHILD, 'env'],
-      });
-      const line = log(home)
-        .split('\n')
-        .find((text) => text.includes(' {"'))!;
-      return JSON.parse(line.slice(line.indexOf('{')));
-    };
-    const marker = { from: '0.16.0-local.1', to: VERSION, startedAt: '2026-11-13T12:00:00Z' };
-    expect(
-      (await envOf({ ...marker, phase: 'starting', snapshot: '/h/backups/20261113T120000Z-0.16.0-local.1' }))
-        .VIBENCH_MIGRATION_BACKUP,
-    ).toBe('off');
-    expect(
-      (await envOf({ ...marker, phase: 'switching', snapshot: '/h/backups/x' })).VIBENCH_MIGRATION_BACKUP,
-    ).toBeUndefined();
-    expect((await envOf({ ...marker, phase: 'starting' })).VIBENCH_MIGRATION_BACKUP).toBeUndefined();
-    expect((await envOf()).VIBENCH_MIGRATION_BACKUP).toBeUndefined();
-  });
 });
 
 describe('waiting for what a service needs', () => {
@@ -856,8 +836,8 @@ describe('serviceRunCommand (what main.ts will call)', () => {
       compiled: false,
       production,
     };
-    await expect(serviceRunCommand(['web'], sources)).rejects.toThrow(/service-run server\|dispatcher/);
-    await expect(serviceRunCommand([], sources)).rejects.toThrow(/用法/);
-    await expect(serviceRunCommand(['server'], sources)).rejects.toThrow(/不是安装版的目录/);
+    await expect(serviceRunCommand(['web'], sources, () => recovery)).rejects.toThrow(/service-run server\|dispatcher/);
+    await expect(serviceRunCommand([], sources, () => recovery)).rejects.toThrow(/用法/);
+    await expect(serviceRunCommand(['server'], sources, () => recovery)).rejects.toThrow(/不是安装版的目录/);
   });
 });

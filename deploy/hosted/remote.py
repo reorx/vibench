@@ -55,6 +55,16 @@ PRIVATE_PATHS = [
 # only of such a release: before the role has the sandbox site, the app site falls back to index.html here.
 SANDBOX_PRIVATE_PATHS = ['sandbox', 'sandbox/', 'sandbox/frame.html', 'sandbox/frame.js']
 PAGES = ['', 'probe', '__release/deep/link']
+# The pages kept for Macs that are not at the newest versions (kb/plans/2026-12-24-continuous-release/phone-page.md), beside
+# assets/ and like it shared by every release: pages/<api>-<tunnel>.json names the last build with that pair, and
+# pages/<build>/ has its files that are not in assets/. A phone's service worker takes the page of its Mac from here.
+KEEP_DAYS = 90
+# Kept whatever its age: a rollback to one of them needs no build.
+KEEP_LATEST = 5
+# Asked of every release: a missing one must not be answered with index.html, which a worker would take for a fault.
+NO_SUCH_PAGE = ['pages/0-0.json', 'pages/' + '0' * 40 + '/index.html']
+# What the offline shell leaves out of a build: apps/web/src/lib/shell-protocol.ts NOT_IN_SHELL.
+NOT_IN_SHELL = {'sw.js', 'build.json', 'release.json', 'install.sh', 'third-party-licenses.md'}
 # Never answered by the sandbox site: it has the shell and nothing else, not the app.
 NOT_THE_SANDBOX = ['', 'index.html', 'build.json', 'sw.js', 'probe', 'sandbox/frame.html', 'assets/not-present.js']
 
@@ -200,6 +210,185 @@ def shared_assets(root, directory, manifest):
             target.chmod(0o644)
 
 
+def page_record(manifest):
+    """pages/<api>-<tunnel>.json: PageRecord in apps/web/src/lib/shell-protocol.ts. The cache's name is the one the build's
+    own worker has (shellManifest in apps/web/build/web-build.ts): a phone that kept the build does not fetch it again."""
+    files = {
+        name: manifest['files'][name]
+        for name in sorted(manifest['files'])
+        if name not in NOT_IN_SHELL and not name.startswith('sandbox/')
+    }
+    listed = json.dumps(files, separators=(',', ':'), ensure_ascii=False).encode()
+    cache = 'vibench-shell-' + manifest['build'] + '-' + hashlib.sha256(listed).hexdigest()[:12]
+    return {'schema': 1, 'build': manifest['build'], 'cache': cache, 'files': files, 'csp': manifest['csp']}
+
+
+def record_name(manifest):
+    return '{}-{}.json'.format(manifest['apiVersion'], manifest['tunnelVersion'])
+
+
+def own_files(record):
+    """The files kept under pages/<build>/: the page's that are not among the shared assets."""
+    return {name: expected for name, expected in record['files'].items() if not name.startswith('assets/')}
+
+
+def write_page(pages, release, manifest):
+    """Its files, whole or not at all; nobody is sent to them before a record names the build."""
+    target = pages / manifest['build']
+    files = own_files(page_record(manifest))
+    if target.exists():
+        if target.is_symlink() or any(digest(target / name) != expected for name, expected in files.items()):
+            raise ValueError('kept page differs from its build: ' + manifest['build'])
+        return
+    staging = Path(tempfile.mkdtemp(prefix='.staging-', dir=pages))
+    try:
+        for name in files:
+            file = staging / name
+            file.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(release / name, file)
+            file.chmod(0o644)
+        staging.chmod(0o755)
+        staging.rename(target)
+    except BaseException:
+        shutil.rmtree(staging)
+        raise
+
+
+def write_record(pages, manifest):
+    put_record(pages / record_name(manifest), json.dumps(page_record(manifest)).encode())
+
+
+def put_record(target, body, modified=None):
+    """In one step: a phone reads the one before or this one, never half of it."""
+    following = target.with_name('.' + target.name + '.next')
+    following.write_bytes(body)
+    following.chmod(0o644)
+    if modified is not None:
+        os.utime(following, (modified, modified))
+    following.replace(target)
+
+
+def restore_record(target, before):
+    if before is None:
+        target.unlink(missing_ok=True)
+    else:
+        put_record(target, *before)
+
+
+def releases_by_time(root):
+    """The kept releases with the time each was unpacked, the first first."""
+    found = [(p.stat().st_mtime, p) for p in (root / 'releases').glob('*') if re.fullmatch('[a-f0-9]{40}', p.name)]
+    if any(p.is_symlink() for _, p in found):
+        raise ValueError('release symlink')
+    return sorted(found)
+
+
+def first_pages(root, args, now):
+    """The first release with pages/: the last build of every pair that was the site's in the last KEEP_DAYS, from the
+    releases still here. Whole or not at all, so that a failure is tried again by the next release. A record's time is
+    when its pair was last the site's (prune goes by it): here, when the next pair came."""
+    staging = Path(tempfile.mkdtemp(prefix='.pages-', dir=root))
+    try:
+        last = {}
+        written = []
+        skipped = []
+        for released, release in releases_by_time(root):
+            try:
+                manifest = validate(release, args)
+                if manifest.get('testOnly') and not args.local_test:
+                    raise ValueError('test fixture')
+            except (ValueError, KeyError) as error:
+                skipped.append(release.name + ': ' + str(error))
+                continue
+            for entry in last.values():
+                entry['until'] = min(entry['until'], released)
+            last[record_name(manifest)] = {'release': release, 'manifest': manifest, 'until': now}
+        for entry in last.values():
+            if entry['until'] < now - KEEP_DAYS * 86400:
+                continue
+            manifest = entry['manifest']
+            shared_assets(root, entry['release'], manifest)
+            write_page(staging, entry['release'], manifest)
+            write_record(staging, manifest)
+            os.utime(staging / record_name(manifest), (entry['until'], entry['until']))
+            written.append(manifest)
+        staging.chmod(0o755)
+        staging.rename(root / 'pages')
+    except BaseException:
+        shutil.rmtree(staging)
+        raise
+    return written, skipped
+
+
+def left_behind(root, manifest, now):
+    """The site's build before is not its newest any more from now on: the KEEP_DAYS of its pair begin."""
+    record = root / 'pages' / record_name(manifest)
+    # Taken away by hand: a page that must not be used any more stays away.
+    if record.exists():
+        os.utime(record, (now, now))
+
+
+def prune(root, keep_days, apply, now):
+    """What nothing kept refers to, among releases/, pages/ and assets/. Kept: the current build and the one before it,
+    the KEEP_LATEST last ones, every build of the last `keep_days`, and the page of every pair of versions that was the
+    site's within them. A Mac behind that is told to update."""
+    current = current_build(root)
+    if current is None:
+        raise ValueError('no current release')
+    horizon = now - keep_days * 86400
+    releases = releases_by_time(root)
+    previous = root / '.previous'
+    always = {current, *([previous.read_text().strip()] if previous.exists() else [])}
+    records = {path: json.loads(path.read_text()) for path in sorted((root / 'pages').glob('*.json'))}
+    stale = [p for p, record in records.items() if p.stat().st_mtime < horizon and record['build'] not in always]
+    kept_records = [record for path, record in records.items() if path not in stale]
+    keep = (
+        always
+        | {release.name for _, release in releases[-KEEP_LATEST:]}
+        | {release.name for released, release in releases if released >= horizon}
+        | {record['build'] for record in kept_records}
+    )
+    # Read before anything is removed: a build whose files cannot be told stops it.
+    used = {name for record in kept_records for name in record['files']}
+    for _, release in releases:
+        if release.name in keep:
+            used |= set(json.loads((release / 'build.json').read_text())['files'])
+    unused = {
+        'pages': stale + [p for p in sorted((root / 'pages').glob('*')) if is_build(p) and p.name not in keep],
+        'releases': [release for _, release in releases if release.name not in keep],
+        'assets': [
+            p
+            for p in sorted((root / 'assets').rglob('*'))
+            if (p.is_file() or p.is_symlink()) and str(p.relative_to(root)) not in used
+        ],
+    }
+    size = sum(bytes_of(p) for paths in unused.values() for p in paths)
+    if apply:
+        for path in [*unused['pages'], *unused['releases'], *unused['assets']]:
+            if path.is_dir() and not path.is_symlink():
+                shutil.rmtree(path)
+            else:
+                path.unlink()
+    return {
+        'removed' if apply else 'wouldRemove': {
+            'pages': [p.name for p in unused['pages']],
+            'releases': [p.name for p in unused['releases']],
+            'assets': len(unused['assets']),
+            'bytes': size,
+        },
+        'kept': {'releases': len(releases) - len(unused['releases']), 'pages': len(kept_records)},
+    }
+
+
+def is_build(path):
+    return bool(re.fullmatch('[a-f0-9]{40}', path.name)) and path.is_dir() and not path.is_symlink()
+
+
+def bytes_of(path):
+    files = path.rglob('*') if path.is_dir() and not path.is_symlink() else [path]
+    return sum(p.lstat().st_size for p in files if p.is_symlink() or p.is_file())
+
+
 def command(args):
     subprocess.run(args, check=True, stdout=subprocess.DEVNULL, timeout=60)
 
@@ -292,9 +481,10 @@ def expect_sandbox_headers(path, headers, manifest):
         raise ValueError('Referrer-Policy must be no-referrer, once: /' + path)
 
 
-def probe_hosted(site, root, manifest):
-    """Every public file of the current release and every kept asset, as the site serves them."""
-    for path in PRIVATE_PATHS + (SANDBOX_PRIVATE_PATHS if 'sandboxCsp' in manifest else []):
+def probe_hosted(site, root, manifest, written):
+    """Every public file of the current release, and of the pages written with it (`written`, manifests), as the site
+    serves them. What was there before was asked for when it was written, and has not been touched since."""
+    for path in PRIVATE_PATHS + NO_SUCH_PAGE + (SANDBOX_PRIVATE_PATHS if 'sandboxCsp' in manifest else []):
         status, headers, _ = fetch(site + '/' + path)
         if status != 404:
             raise ValueError('private/missing route must return 404: /' + path)
@@ -315,10 +505,18 @@ def probe_hosted(site, root, manifest):
         )
         if media != expected:
             raise ValueError('Content-Type must be ' + expected + ': /' + path)
-    for asset in sorted(p for p in (root / 'assets').rglob('*') if p.is_file()):
-        path = str(asset.relative_to(root))
+    shared = {name: expected for name, expected in manifest['files'].items() if name.startswith('assets/')}
+    for page in written:
+        path = 'pages/' + record_name(page)
         status, headers, body = fetch(site + '/' + path)
-        if status != 200 or hashlib.sha256(body).hexdigest() != digest(asset):
+        if status != 200 or body != (root / path).read_bytes():
+            raise ValueError('public content mismatch: /' + path)
+        expect_headers(path, headers, manifest, 'no-cache')
+        for name, expected in page_record(page)['files'].items():
+            shared[name if name.startswith('assets/') else 'pages/' + page['build'] + '/' + name] = expected
+    for path, expected in sorted(shared.items()):
+        status, headers, body = fetch(site + '/' + path)
+        if status != 200 or hashlib.sha256(body).hexdigest() != expected:
             raise ValueError('public content mismatch: /' + path)
         expect_headers(path, headers, manifest, IMMUTABLE)
 
@@ -339,7 +537,7 @@ def probe_sandbox(site, root, manifest):
             raise ValueError('Content-Type must be ' + media + ': /' + file)
 
 
-def probe(root, manifest, args):
+def probe(root, manifest, args, written=()):
     if args.fault == 'health':
         raise ValueError('injected health failure')
     if args.kind == 'relay':
@@ -351,7 +549,7 @@ def probe(root, manifest, args):
     # A rehearsal never reaches the public sandbox site: it names the local one, or the build has none.
     if args.local_test and 'sandboxCsp' in manifest and not args.sandbox_probe_url:
         raise ValueError('a build with the page sandbox is rehearsed with --sandbox-probe-url')
-    probe_hosted(args.probe_url or args.site, root, manifest)
+    probe_hosted(args.probe_url or args.site, root, manifest, written)
     # A build before the page sandbox: its site is not asked, so such a build rolls back before the role has it.
     if 'sandboxCsp' in manifest:
         probe_sandbox(args.sandbox_probe_url or args.sandbox_site, root, manifest)
@@ -375,6 +573,22 @@ def probe_relay():
         ]
     )
     command(['curl', '--fail', '--silent', '--max-time', '15', 'https://relay.vibench.dev/healthz'])
+
+
+def tidy(root, manifest, old, now):
+    """After a release that stands: when its predecessor was left, and what is not needed any more. It does not undo the
+    release: what failed is said, and `prune` does it again."""
+    try:
+        if old is not None and old != manifest['build']:
+            left = json.loads((root / 'releases' / old / 'build.json').read_text())
+            if record_name(left) != record_name(manifest):
+                left_behind(root, left, now)
+            following = root / '.previous.next'
+            following.write_text(old + '\n')
+            following.replace(root / '.previous')
+        return prune(root, KEEP_DAYS, True, now)
+    except Exception as error:
+        return {'error': type(error).__name__ + ': ' + str(error)}
 
 
 def transaction(args):
@@ -401,16 +615,33 @@ def transaction(args):
                     'releases': sorted(
                         p.name for p in (root / 'releases').glob('*') if re.fullmatch('[a-f0-9]{40}', p.name)
                     ),
+                    **(
+                        {
+                            'pages': {
+                                p.stem: json.loads(p.read_text())['build'] for p in sorted((root / 'pages').glob('*.json'))
+                            }
+                        }
+                        if args.kind == 'hosted'
+                        else {}
+                    ),
                 }
             )
         )
         return
+    now = time.time()
+    if args.command == 'prune' and not root.is_dir():
+        raise ValueError('no such target')
     root.mkdir(parents=True, exist_ok=True)
     lock = (root / '.publish.lock').open('a')
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    if args.command == 'prune':
+        print(json.dumps(prune(root, args.keep_days, args.apply, now)))
+        lock.close()
+        return
     old = current_build(root)
     staging = None
     switched = False
+    record = None
     try:
         releases = root / 'releases'
         releases.mkdir(exist_ok=True)
@@ -445,12 +676,34 @@ def transaction(args):
                 raise ValueError('test fixture cannot be deployed to production')
             if args.kind == 'relay':
                 relay_prepare(release, manifest['build'], args)
+        written, skipped = [], []
+        pages = root / 'pages'
         if args.kind == 'hosted':
             shared_assets(root, release, manifest)
+            if not pages.exists():
+                written, skipped = first_pages(root, args, now)
+            write_page(pages, release, manifest)
         switch(root, manifest['build'])
         switched = True
-        probe(root, manifest, args)
-        print(json.dumps({'ok': True, 'current': manifest['build'], 'previous': old}))
+        if args.kind == 'hosted':
+            # Last of all, once its files are there. A rollback points its pair at the build taken back into use too.
+            path = pages / record_name(manifest)
+            record = (path, (path.read_bytes(), path.stat().st_mtime) if path.exists() else None)
+            write_record(pages, manifest)
+            written = [page for page in written if record_name(page) != record_name(manifest)] + [manifest]
+        probe(root, manifest, args, written)
+        print(
+            json.dumps(
+                {
+                    'ok': True,
+                    'current': manifest['build'],
+                    'previous': old,
+                    **({'pages': [record_name(page) for page in written]} if written else {}),
+                    **({'skipped': skipped} if skipped else {}),
+                    **({'tidied': tidy(root, manifest, old, now)} if args.kind == 'hosted' else {}),
+                }
+            )
+        )
     except Exception as error:
         if switched:
             if args.kind == 'relay' and not args.local_test:
@@ -461,6 +714,8 @@ def transaction(args):
                     )
                     raise
             else:
+                if record is not None:
+                    restore_record(*record)
                 switch(root, old)
         print(json.dumps({'ok': False, 'error': str(error), 'restored': old}), file=sys.stderr)
         raise
@@ -472,7 +727,7 @@ def transaction(args):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('command', choices=['deploy', 'rollback', 'status'])
+    parser.add_argument('command', choices=['deploy', 'rollback', 'status', 'prune'])
     parser.add_argument('--kind', choices=['hosted', 'relay'], required=True)
     parser.add_argument('--profile', choices=['app', 'nightly'])
     parser.add_argument('--site')
@@ -485,7 +740,11 @@ def main():
     # Rehearsal only: probe a local Caddy serving --root instead of the public site (and its sandbox site).
     parser.add_argument('--probe-url')
     parser.add_argument('--sandbox-probe-url')
+    parser.add_argument('--keep-days', type=int, default=KEEP_DAYS)
+    parser.add_argument('--apply', action='store_true')
     args = parser.parse_args()
+    if args.command == 'prune' and (args.kind != 'hosted' or args.keep_days < 1):
+        raise ValueError('prune is of a hosted site, and keeps at least a day')
     if (args.fault or args.probe_url or args.sandbox_probe_url) and not args.local_test:
         raise ValueError('faults and probe URLs only in local test mode')
     if args.sandbox_probe_url and not args.probe_url:

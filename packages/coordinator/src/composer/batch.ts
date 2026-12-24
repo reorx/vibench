@@ -13,6 +13,8 @@ import { entryId, isEntryId } from '../entry-id.ts';
 import { displayArgs } from './call-args.ts';
 import {
   approvalReminder,
+  flagReminder,
+  type HandledFlag,
   listedNotDone,
   notMentioned,
   proposalReminder,
@@ -41,13 +43,14 @@ import {
   type RouterBatchEntryHeader,
 } from '@vibench/prompts';
 import type { Tx } from '../host.ts';
-import { attachmentRows } from '../components/attachments.ts';
+import { attachmentRows, pictureNumbers, picturesOf, shotOf } from '../components/attachments.ts';
 import { assignedWorkerTasks, staleTaskApprovals } from '../components/tasks.ts';
 import { crdEntries, crdReplyFiles, crdWorkers, type EntryRow } from '../schema.ts';
 import type { Expects, MessageReview, QuestionAnswer, RouterCallContent } from '../types.ts';
 import { clip, cut, firstSentence, LINE_LIMIT } from './truncate.ts';
 import { backgroundInput, clockRecordText } from './clocks.ts';
 import { directRecordText } from './direct.ts';
+import { interruptedRecordText } from './interrupted.ts';
 
 // The batch (kb/plans/coordinator/coordinator-loop.md「Composer」). The words are @vibench/prompts'; here
 // the values are read out, the long ones cut, and the time and the tag suffix given.
@@ -108,19 +111,21 @@ function answerLine(entry: EntryRow, questions?: ReadonlyMap<string, string>): s
   return clip([questionAnswersSummary(items), note].filter(Boolean).join(' · '));
 }
 
-/** What the user did with files and wrote on them in this message. */
+/** What the user did with files and wrote on them in this message; handled: the Flag they report in it. */
 function onFiles({ content }: Pick<EntryRow, 'content'>) {
   const refs = (content.refs ?? []) as MessageRef[];
   return {
     review: (content.review ?? []) as MessageReview[],
     comments: refs.filter((ref) => 'text' in ref).map((ref) => ref.to),
+    handled: content.handled as HandledFlag | undefined,
   };
 }
 
-/** The user's words, after what they did with files; with neither, that they wrote on some (userWords has it all). */
+/** The user's words, after what they did with files or the Flag they report; with neither, that they wrote on some (userWords has it all). */
 function saidText(entry: EntryRow): string {
   const text = String(entry.content.text);
-  const { review, comments } = onFiles(entry);
+  const { review, comments, handled } = onFiles(entry);
+  if (handled) return `[reports ${handled.flag} as handled] ${text}`;
   if (!review.length && (!comments.length || text.trim())) return text;
   const counts = new Map<string, number>();
   for (const id of comments) counts.set(id, (counts.get(id) ?? 0) + 1);
@@ -142,6 +147,7 @@ export function entryText(entry: EntryRow): string {
   if (entry.kind === 'system.event' && content.workerSession) return workerEventText(content, entry.links);
   if (entry.kind === 'system.event' && content.event === 'proposal_reminder') return proposalReminder(entry.links);
   if (entry.kind === 'system.event' && content.event === 'approval_reminder') return approvalReminder(entry.links);
+  if (entry.kind === 'system.event' && content.event === 'flag_reminder') return flagReminder(entry.links);
   if (entry.kind === 'system.event' && content.event === 'review_reminder')
     return reviewReminder(content.files as { id: string; why: ReviewReminderReason }[]);
   if (entry.kind === 'system.event' && content.event === 'session_switched')
@@ -152,6 +158,7 @@ export function entryText(entry: EntryRow): string {
   if (clock !== null) return clock;
   const direct = directRecordText(entry);
   if (direct !== null) return direct;
+  if (entry.kind === 'system.event' && content.event === 'router_interrupted') return interruptedRecordText(entry);
   if (entry.kind === 'router.call' && !content.builtin)
     return JSON.stringify({ ...content, args: displayArgs(String(content.tool), content.args) });
   return JSON.stringify(content);
@@ -229,6 +236,8 @@ export function entryBody(
   if (entry.kind === 'worker.message' && entry.to === 'router')
     return workerNotificationText(cut(text, limit), entry.expects === 'act', brief);
   if (entry.kind === 'user.answer') return text;
+  if (entry.kind === 'system.event' && entry.content.event === 'router_interrupted')
+    return interruptedRecordText(entry, tx);
   // Each reminder is bounded at creation and has already been settled by the time this entry is read. A quota alert
   // ends in the user's words, bounded by the file.
   if (entry.kind === 'system.event' && WHOLE_EVENTS.includes(String(entry.content.event))) return text;
@@ -271,37 +280,50 @@ export function userWords(tx: Tx, entry: EntryRow): string {
   return message(tx, entry).text;
 }
 
-/** Only the current batch sends images. Briefs, reads and Worker inputs keep paths. */
-function message(tx: Tx, entry: EntryRow, imageOffset?: number) {
-  const result = withAttachments(tx, entry, imageOffset);
-  if (!Array.isArray(entry.content.refs) && !Array.isArray(entry.content.review)) return result;
+/**
+ * Only the current batch sends images. Briefs, reads and Worker inputs keep paths. A picture in a comment stands under
+ * it, and one not on the device is written as its placeholder.
+ */
+function message(tx: Tx, entry: EntryRow, imageOffset?: number): { text: string; images: SessionImage[] } {
   const refs = (entry.content.refs ?? []) as MessageRef[];
-  const targets = replyTargets(tx, entry.coordinatorId, refs);
-  const resolved = refs
-    .map((ref) => {
-      if ('item' in ref) return { ...ref, title: itemTitle(tx, entry.coordinatorId, ref) };
-      if ('text' in ref) return ref;
-      const row = targets.get(ref.to);
-      return row && { to: ref.to, from: row.from, excerpt: firstSentence(entryText(row)) };
-    })
-    .filter((ref) => ref !== undefined);
-  return { ...result, text: composePointedMessage(result.text, resolved, onFiles(entry).review) };
-}
-
-function withAttachments(tx: Tx, entry: EntryRow, imageOffset?: number) {
-  const description = String(entry.content.text);
-  if (!Array.isArray(entry.content.attachments)) return { text: description, images: [] };
-  const attachments = attachmentRows(tx, entry.coordinatorId, [entry.seq]).flatMap((a) => {
+  const files = Array.isArray(entry.content.attachments)
+    ? attachmentRows(tx, entry.coordinatorId, [entry.seq])
+    : [];
+  const pictures = refs.flatMap((ref) => ('text' in ref ? pictureNumbers(ref) : [])).flatMap((n) => files[n] ?? []);
+  const attachments = files.flatMap((a) => {
     if (a.path === null) return [];
     const native = imageOffset !== undefined && entry.to === 'router' && isNativeImage(a);
     return [{ itemId: a.fileId, name: a.name, mime: a.mime, size: a.size, path: a.path, native }];
   });
-  return composePrompt({ description, attachments, imageOffset });
+  const { text, images, shown } = composePrompt({
+    description: String(entry.content.text),
+    attachments,
+    imageOffset,
+    ...(pictures.length > 0 && { shown: pictures.map(({ fileId, name }) => ({ itemId: fileId, name })) }),
+  });
+  const { review, handled } = onFiles(entry);
+  if (!refs.length && !review.length && !handled) return { text, images };
+  const targets = replyTargets(tx, entry.coordinatorId, refs);
+  const resolved = refs
+    .map((ref) => {
+      if (!('text' in ref)) {
+        const row = targets.get(ref.to);
+        return row && { to: ref.to, from: row.from, excerpt: firstSentence(entryText(row)) };
+      }
+      const said = { ...ref, pictures: picturesOf(ref, files).map(({ fileId }) => shown!.get(fileId)!) };
+      if ('spot' in said) {
+        const shot = shotOf(said, files);
+        return { ...said, spot: { ...said.spot, shot: shot && shown!.get(shot.fileId)! } };
+      }
+      return 'item' in said ? { ...said, title: itemTitle(tx, entry.coordinatorId, said) } : said;
+    })
+    .filter((ref) => ref !== undefined);
+  return { images, text: composePointedMessage(text, resolved, review, handled) };
 }
 
 /**
  * An entry in a list line: its id, kind, who it is from and its first sentence (a call: the call,
- * clipped). Words that are blank but have attachments: the attachments' names.
+ * clipped). Words that are blank but have attachments, and are not on a file: the attachments' names.
  */
 export function entryLine(tx: Tx, entry: EntryRow, questions?: ReadonlyMap<string, string>): ThreadEntry {
   const { seq, kind, from, to } = entry;
@@ -327,7 +349,7 @@ export function entryLine(tx: Tx, entry: EntryRow, questions?: ReadonlyMap<strin
 
 function lineText(tx: Tx, entry: EntryRow): string {
   if (entry.kind === 'user.message' && Array.isArray(entry.content.attachments)) {
-    const sentence = firstSentence(String(entry.content.text));
+    const sentence = firstSentence(entryText(entry));
     if (sentence.trim()) return sentence;
     return clip(
       attachmentRows(tx, entry.coordinatorId, [entry.seq])

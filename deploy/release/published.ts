@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
+import { attachedLater } from './devices.ts';
 import {
   compareSemver,
   isSemver,
@@ -12,14 +13,15 @@ import {
   type BuildManifest,
   type ReleaseManifest,
 } from './manifest.ts';
-import { ask, curl, look, run } from './shell.ts';
+import { repository } from '../../scripts/public-snapshot/tree.ts';
+import { ask, curl, look, makeAgain, run } from './shell.ts';
 
 /**
  * Another repository only to try the steps out, up to a public Release there (VIBENCH_RELEASE_REPO=owner/name). The
  * app site is the real one either way, so it is never switched for such a release.
  */
 export const trialRepository = process.env.VIBENCH_RELEASE_REPO || undefined;
-export const repository = trialRepository ?? 'reorx/vibench';
+export { repository };
 export const site = 'https://app.vibench.dev';
 export const landing = 'https://vibench.dev/install.sh';
 
@@ -30,8 +32,12 @@ export interface Release {
   target_commitish: string;
   /** GitHub refuses to change its files and its tag. */
   immutable?: boolean;
-  assets: { name: string; digest: string }[];
+  /** `state` is `starter` for a file whose upload was cut off. */
+  assets: { name: string; digest: string; state?: string }[];
 }
+
+/** The file of a Release that lists the others it was published with. */
+export const SUMS = 'SHA256SUMS';
 
 /** For a change to a Release. What only reads goes through `look`. */
 export const gh = (...args: string[]) => run('gh', 'release', ...args, '--repo', repository);
@@ -77,15 +83,25 @@ export function requireFreeTag(tag: string): void {
   if (findTag(tag)) throw Error('远端已存在 ' + tag);
 }
 
+/**
+ * The names in the Release that are not in `known`. Once it is public, GitHub adds the device programs and their
+ * checksums to it (attach-device.ts): those are not counted.
+ */
+export function unknownAssets(release: Release, known: string[]): string[] {
+  const later = release.draft ? [] : attachedLater(release.tag_name.slice(1));
+  return release.assets.map(({ name }) => name).filter((name) => !known.includes(name) && !later.includes(name));
+}
+
 /** The files of a Release are exactly `files`. With `upload`, a draft gets the ones it does not have; returns them. */
 export function assets(release: Release, files: string[], upload: boolean): string[] {
-  if (release.assets.some((a) => !files.some((f) => basename(f) === a.name))) throw Error('Release 含有额外文件');
+  const names = files.map((file) => basename(file));
+  if (unknownAssets(release, names).length) throw Error('Release 含有额外文件');
   const uploaded: string[] = [];
   for (const file of files) {
     const asset = release.assets.find((a) => a.name === basename(file));
     if (asset?.digest === 'sha256:' + sha256File(file)) continue;
     if (!upload || !release.draft) throw Error('GitHub 摘要不符 ' + file);
-    gh('upload', release.tag_name, file, '--clobber');
+    makeAgain('gh', 'release', 'upload', release.tag_name, file, '--clobber', '--repo', repository);
     uploaded.push(basename(file));
   }
   return uploaded;
@@ -113,6 +129,12 @@ export interface PriorBuild extends BuildManifest {
 /** build.json of a public stable version, out of its package. */
 export function priorBuild(version: string): PriorBuild {
   const r = priorRelease(version);
+  // What `release public` keeps of a version whose package is gone from here.
+  const kept = join('tmp/release', version, 'build.json');
+  if (existsSync(kept)) {
+    const b = parseBuild(readFileSync(kept, 'utf8'));
+    if (b.build === r.build && b.contentId === r.contentId) return { ...b, packageSize: r.size };
+  }
   const file = join('tmp/release', version, r.archive);
   const bytes = existsSync(file)
     ? readFileSync(file)

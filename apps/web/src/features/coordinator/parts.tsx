@@ -21,6 +21,7 @@ import { HoverAction, HoverTip } from './HoverTip.tsx';
 import type { CoordinatorArtifact, CoordinatorReview, CoordinatorTaskVNext } from '../../lib/api/types.ts';
 import type { AnnotationDraft, TakenBack } from '../../lib/coordinator-annotations.ts';
 import { namedArtifact, parseArtifactId } from '../../lib/coordinator-artifacts.ts';
+import type { FileGroup } from '../../lib/coordinator-reviews.ts';
 import { rehypeRefs } from '../../lib/coordinator-markdown.ts';
 import { inlineTokens, type ThreadEntry } from '../../lib/coordinator-thread.ts';
 import { redrawn } from '../../lib/redraws.ts';
@@ -91,13 +92,13 @@ export interface UnsentAnnotations {
 export interface ArtifactAccess {
   list: readonly CoordinatorArtifact[];
   /**
-   * Opens this version; `among` is the group it is stepped through, every file without. `focus`: with its
-   * comments beside it, at those of a message when it names one. One that waits to be reviewed opens with those the
-   * user was asked to look at together with it. Absent without a viewer.
+   * Opens this version; `among`: the files listed where it is pressed, which it opens with. `focus`: with its comments
+   * beside it, at those of a message when it names one: by itself then. What else it opens with is `viewerRow`'s.
+   * Absent without a viewer.
    */
   open?: (
     artifact: CoordinatorArtifact,
-    among?: readonly CoordinatorArtifact[],
+    among?: FileGroup,
     focus?: { entry?: number },
   ) => void;
   unsent?: UnsentAnnotations;
@@ -441,13 +442,23 @@ function PreviewRef({
   );
 }
 
-/** A line with bold, code, Worker names (blue, with their state) and short IDs. */
-export function Inline({ text, workers, onWorker, issuesOnly }: RichProps & { issuesOnly?: boolean }) {
+/**
+ * A line with bold, code, Worker names (blue, with their state) and short IDs. `literal`: its marks of bold and code
+ * stand as written.
+ */
+export function Inline({
+  text,
+  workers,
+  onWorker,
+  issuesOnly,
+  literal,
+}: RichProps & { issuesOnly?: boolean; literal?: boolean }) {
   return (
     <>
       {inlineTokens(text, issuesOnly ? [] : workers.map((worker) => worker.name)).map((token, index) => {
         // The Deck start message otherwise displays the user's original characters verbatim.
         if (issuesOnly && !(token.kind === 'ref' && token.text.startsWith('#'))) return token.raw;
+        if (literal && (token.kind === 'bold' || token.kind === 'code')) return token.raw;
         if (token.kind === 'bold') return <strong key={index}>{token.text}</strong>;
         if (token.kind === 'code')
           return workers.some(({ name }) => name === token.text) ? (

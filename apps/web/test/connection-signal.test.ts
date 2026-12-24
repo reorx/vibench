@@ -39,6 +39,7 @@ const input = (changes: Partial<SignalInput> = {}): SignalInput => ({
   tunnel: tunnel(),
   push: { downSince: undefined },
   versions: 'equal',
+  updating: false,
   offlineSince: undefined,
   quietFrom: 0,
   now: T0,
@@ -268,6 +269,18 @@ describe('推送通道', () => {
     }
   });
 
+  it('正在更新时不提示，顶栏和菜单也没有颜色，没更新好的写照常说', () => {
+    for (const tunnelOf of [undefined, down('host_offline', T0, { unknown: 1 })]) {
+      const p = page({ tunnel: tunnelOf, push: { downSince: T0 } });
+      expect(p.at(10_000).level).not.toBe('none');
+      const during = p.at(20_000, { updating: true });
+      expect([during.level, during.toast, during.unknown !== undefined]).toEqual(['none', undefined, !!tunnelOf]);
+      // Over, and the connection is not back yet: said at once, unless the page is given its grace anew.
+      expect(p.at(30_000, { updating: false, quietFrom: T0 + 30_000 }).toast).toBeUndefined();
+      expect(p.at(32_000).toast).toBeDefined();
+    }
+  });
+
   it('隧道好了推送还没好：2 秒交接里照旧说正在重新连接，不说推送通道', () => {
     const p = page();
     p.at(0, { tunnel: down('host_offline'), push: { downSince: T0 } });
@@ -375,7 +388,7 @@ type Sources = Omit<SignalInput, 'now'>;
 interface Step {
   /** Time since the previous step, in tenths of a second. */
   after: number;
-  kind: 'down' | 'up' | 'push_down' | 'push_up' | 'unknown' | 'ack' | 'offline' | 'online' | 'away' | 'versions';
+  kind: 'down' | 'up' | 'push_down' | 'push_up' | 'unknown' | 'ack' | 'offline' | 'online' | 'away' | 'versions' | 'update';
   status: ConnectionStatus;
   retryIn: number | undefined;
   stopped: boolean;
@@ -400,6 +413,7 @@ const steps = fc.array(
       'online',
       'away',
       'versions',
+      'update',
     ),
     status: fc.constantFrom(
       'reconnecting',
@@ -448,6 +462,7 @@ function apply(sources: Sources, step: Step, now: number, hosted: boolean): Sour
   else if (step.kind === 'online') next.offlineSince = undefined;
   else if (step.kind === 'away') next.quietFrom = now;
   else if (step.kind === 'versions') next.versions = sources.versions === 'equal' ? 'mismatch' : 'equal';
+  else if (step.kind === 'update') next.updating = !sources.updating;
   return hosted ? next : { ...next, tunnel: undefined };
 }
 
@@ -456,6 +471,7 @@ function timeline(list: Step[], hosted: boolean): { at: number; sources: Sources
     tunnel: hosted ? tunnel() : undefined,
     push: { downSince: undefined },
     versions: 'equal',
+    updating: false,
     offlineSince: undefined,
     quietFrom: 0,
   };
@@ -539,6 +555,7 @@ describe('property', () => {
         const signal = seen.get(at)!;
         expect(signal.unknown !== undefined).toBe((sources.tunnel?.unknown ?? 0) > 0);
         if (sources.versions !== 'equal') expect(signal.toast?.key).not.toBe('push');
+        if (sources.updating) expect([signal.level, signal.toast]).toEqual(['none', undefined]);
         if (!hosted) expect(JSON.stringify(signal)).not.toContain('中转');
       }
     });

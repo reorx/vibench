@@ -12,6 +12,7 @@ import {
   answerDrafts,
   api,
   coordinatorDrafts,
+  flagReports,
   coordinatorOutbox,
   drafts,
   dock,
@@ -73,6 +74,7 @@ export function useLogout() {
       coordinatorDrafts.clear();
       coordinatorOutbox.clear();
       annotationDrafts.clear();
+      flagReports.clear();
       dock.clear();
     },
   });

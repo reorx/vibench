@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>提醒设置</title>
+<style>
+* { box-sizing: border-box; }
+body { margin: 0; padding: 26px 28px 60px; background: #eef1f5; color: #20242a; font: 15px/22px -apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif; }
+main { max-width: 640px; margin: 0 auto; }
+h1 { margin: 0 0 14px; font-size: 22px; line-height: 30px; }
+button { border: 0; font: inherit; color: inherit; cursor: pointer; }
+.tabs { display: inline-flex; gap: 2px; margin-bottom: 16px; padding: 3px; border-radius: 10px; background: #dde2e8; }
+.tabs button { padding: 5px 18px; border-radius: 8px; background: none; font-size: 14px; }
+.tabs [aria-selected='true'] { background: #fff; font-weight: 600; }
+.card { border-radius: 12px; background: #fff; box-shadow: 0 1px 4px rgb(0 0 0 / 8%); }
+.row { display: flex; align-items: center; gap: 14px; padding: 14px 20px; border-top: 1px solid #eceef1; }
+.row:first-child { border-top: 0; }
+.row > div { flex: 1; min-width: 0; }
+.row b { font-weight: 500; }
+.row small { display: block; font-size: 13px; line-height: 19px; color: #68707b; }
+.sw { position: relative; flex: none; width: 42px; height: 25px; border-radius: 99px; background: #cfd4da; }
+.sw::after { content: ''; position: absolute; top: 2.5px; left: 2.5px; width: 20px; height: 20px; border-radius: 50%; background: #fff; }
+.sw[aria-checked='true'] { background: #1f6f54; }
+.sw[aria-checked='true']::after { left: 19.5px; }
+.sw:disabled { opacity: 0.45; }
+.chip { padding: 5px 12px; border: 1px solid #ccd2d9; border-radius: 8px; background: #fff; font-size: 14px; }
+.foot { display: flex; align-items: center; gap: 14px; margin-top: 18px; }
+.foot p { flex: 1; margin: 0; font-size: 13px; color: #68707b; }
+.save { padding: 8px 20px; border-radius: 9px; background: #1f6f54; color: #fff; font-weight: 600; }
+@media (max-width: 500px) { body { padding: 18px 14px 40px; } .row { padding: 13px 14px; } }
+</style>
+</head>
+<body>
+<main>
+<h1>提醒设置</h1>
+<div class="tabs" role="tablist">
+<button role="tab" aria-selected="true" aria-controls="reader">读者</button>
+<button role="tab" aria-selected="false" aria-controls="staff">馆员</button>
+</div>
+<section id="reader">
+<div class="card">
+<div class="row"><div><b>到期提醒</b><small>到期前 3 天，早上 9 点</small></div><button class="sw" role="switch" aria-label="到期提醒" aria-checked="true"></button></div>
+<div class="row"><div><b>逾期提醒</b><small>不能关</small></div><button class="sw" role="switch" aria-label="逾期提醒" aria-checked="true" disabled></button></div>
+<div class="row"><div><b>预约的书到了</b><small>留 5 天，在一楼取书架</small></div><button class="sw" role="switch" aria-label="预约的书到了" aria-checked="true"></button></div>
+<div class="row"><div><b>续借没有成功</b></div><button class="sw" role="switch" aria-label="续借没有成功" aria-checked="false"></button></div>
+<div class="row"><div><b>借书证快到期</b><small>到期前 30 天，只提醒一次</small></div><button class="sw" role="switch" aria-label="借书证快到期" aria-checked="true"></button></div>
+</div>
+<div class="foot"><p>改完马上生效，只管你自己收到的提醒。</p><button class="save">保存</button></div>
+</section>
+<section id="staff" hidden>
+<div class="card">
+<div class="row"><div><b>到期提醒</b><small>改了从下一次开始算</small></div><button class="chip">提前 3 天</button><button class="chip">早上 9 点</button></div>
+<div class="row"><div><b>逾期提醒</b><small>第 1 天和第 7 天</small></div><button class="chip">早上 9 点</button></div>
+</div>
+<div class="foot"><p>管所有读者，已经发出去的不追回。</p><button class="save">保存</button></div>
+</section>
+</main>
+<script>
+document.addEventListener('click', ({ target }) => {
+  const tab = target.closest('[role=tab]');
+  if (tab)
+    for (const each of document.querySelectorAll('[role=tab]')) {
+      each.setAttribute('aria-selected', each === tab);
+      document.getElementById(each.getAttribute('aria-controls')).hidden = each !== tab;
+    }
+  const toggle = target.closest('[role=switch]');
+  if (toggle) toggle.setAttribute('aria-checked', toggle.getAttribute('aria-checked') !== 'true');
+});
+</script>
+</body>
+</html>

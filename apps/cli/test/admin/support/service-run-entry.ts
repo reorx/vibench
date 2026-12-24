@@ -3,4 +3,6 @@
 import { serviceRun } from '../../../src/admin/launcher.ts';
 
 const options = JSON.parse(process.argv[2]!);
-process.exit(await serviceRun({ ...options, hostEnv: process.env }));
+// No upgrade is cut short in these tests.
+const recovery = { begin: () => {}, giveUp: async () => {}, problem: () => undefined };
+process.exit(await serviceRun({ ...options, hostEnv: process.env, recovery }));

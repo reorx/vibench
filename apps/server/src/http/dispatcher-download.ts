@@ -5,6 +5,7 @@ import type { Config } from '../config.ts';
 import { AppError } from '../errors.ts';
 import { binaryResponse } from './binary-download.ts';
 import { deviceProgramResponse } from './device-programs.ts';
+import type { ReleasedPrograms } from './device-release.ts';
 
 // The dispatcher a device downloads. Its version is the installed one (config.version) or, in a checkout,
 // apps/dispatcher/package.json's, read when asked like the command line's (cli-download.ts): an import would be
@@ -23,7 +24,12 @@ function dispatcherVersion(config: Config): string | undefined {
 }
 
 /** Public artifact boundary; hash and body are of the same file (binary-download.ts). Another platform than the host's: device-programs.ts. */
-export async function downloadDispatcher(config: Config, platform: DevicePlatform, method: string): Promise<Response> {
+export async function downloadDispatcher(
+  config: Config,
+  released: ReleasedPrograms,
+  platform: DevicePlatform,
+  method: string,
+): Promise<Response> {
   const version = dispatcherVersion(config);
   if (version === undefined)
     throw new AppError(404, 'dispatcher_unavailable', 'Dispatcher 不可用：读不到 apps/dispatcher/package.json 里的版本号');
@@ -34,7 +40,7 @@ export async function downloadDispatcher(config: Config, platform: DevicePlatfor
     'X-Vibench-Protocol': String(PROTOCOL_VERSION),
     'Cache-Control': 'no-store',
   };
-  if (platform !== 'darwin-arm64') return deviceProgramResponse(config, 'dispatcher', platform, version, headers, method);
+  if (platform !== 'darwin-arm64') return deviceProgramResponse(config, released, 'dispatcher', platform, version, headers, method);
   try {
     return await binaryResponse(config.dispatcherBinary ?? DEFAULT_BINARY, headers, method);
   } catch (error) {

@@ -1,13 +1,14 @@
-import { entryId } from '../entry-id.ts';
+import { entryId, entrySeq } from '../entry-id.ts';
 import { latestOverview } from '../components/overview-card.ts';
 import { recapCalls } from '../components/recap.ts';
 import type { SessionImage } from '@vibench/protocol';
-import { and, asc, desc, eq, isNull, max, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, max, type SQL, sql } from 'drizzle-orm';
 import { ballSomewhere, hasUnfinishedTasks } from '../clocks/quiet.ts';
 import { askedInAttempt, questionRow } from '../components/questions.ts';
 import { type ReminderInput, requestedInAttempt, unaskedFiles } from '../components/reviews.ts';
+import { settleReports } from '../components/flags.ts';
 import { firstSentence } from '../composer/truncate.ts';
-import { attemptText, withRestart } from '../composer/attempt.ts';
+import { attemptText, doneCalls, withRestart } from '../composer/attempt.ts';
 import { batchSuffix, composeBatch, retryImages } from '../composer/batch.ts';
 import { routerBrief } from '../composer/brief.ts';
 import { type Ctx, coordinatorRow, routerContextLimit } from '../context.ts';
@@ -40,6 +41,8 @@ import {
 } from '../store.ts';
 import type {
   AttemptVia,
+  RouterInterrupt,
+  RouterInterruptedContent,
   RouterMode,
   RouterReason,
   RouterState,
@@ -68,12 +71,15 @@ export function pump(ctx: Ctx, coordinatorId: string): void {
     if (coordinator.routerState !== 'idle') return;
     const pending = pendingForRouter(ctx, tx, coordinatorId);
     if (!pending.wakes) return;
+    const now = ctx.now();
+    // The user stopped the Router and has said nothing since: it waits for their words a while (closeInterrupted).
+    const { routerHoldUntil: hold } = coordinator;
+    if (hold !== null && !pending.fromUser && Date.parse(now) < Date.parse(hold)) return;
     // in-project: a turn of the session's own holds the batch, so that no Coordinator tool it calls meets an
     // open attempt; its end looks again. Not while only background tasks run, nor when the user asked for a
     // new session (the way out of a turn that does not end: plannedSwitch replaces it).
     const session = ctx.router.describe(tx, coordinatorId);
     if (session?.mode === 'in-project' && session.inTurn && !coordinator.routerSwitch) return;
-    const now = ctx.now();
     const n =
       (tx
         .select({ n: max(crdBatches.n) })
@@ -92,6 +98,7 @@ export function pump(ctx: Ctx, coordinatorId: string): void {
     };
     insertBatch(tx, batch);
     assignBatch(tx, coordinatorId, input.seqs, n);
+    if (hold !== null) updateCoordinator(tx, coordinatorId, { routerHoldUntil: null });
     const usable = ctx.router.usable(tx, coordinatorId);
     const planned = usable ? plannedSwitch(ctx, tx, coordinator) : null;
     // A running Claude process retains its original MCP catalog across a Server upgrade.
@@ -119,15 +126,9 @@ export function pump(ctx: Ctx, coordinatorId: string): void {
         )
         .limit(1)
         .get();
-    startAttempt(
-      ctx,
-      tx,
-      coordinator,
-      batch,
-      usable && !planned && !overview && !refresh ? 'deliver' : 'replace',
-      planned ?? (overview ? 'overview' : refresh ? 'recap' : null),
-      input.images,
-    );
+    const why =
+      planned ?? (overview ? 'overview' : refresh ? 'recap' : cutShort(tx, coordinatorId) ? 'interrupted' : null);
+    startAttempt(ctx, tx, coordinator, batch, usable && !why ? 'deliver' : 'replace', why, input.images);
   });
 }
 
@@ -146,10 +147,27 @@ function plannedSwitch(ctx: Ctx, tx: Tx, coordinator: CoordinatorRow): SwitchRea
   return null;
 }
 
+/**
+ * The user stopped the last batch and the end of its turn was not seen (its session gone, or not over in time):
+ * that session may still have the turn on hand, and the next batch goes to a new one, as a retry would.
+ */
+function cutShort(tx: Tx, coordinatorId: string): boolean {
+  const last = tx
+    .select({ outcome: crdBatchAttempts.outcome, sawTurnEnd: crdBatchAttempts.sawTurnEnd })
+    .from(crdBatchAttempts)
+    .where(eq(crdBatchAttempts.coordinatorId, coordinatorId))
+    .orderBy(desc(crdBatchAttempts.batch), desc(crdBatchAttempts.n))
+    .limit(1)
+    .get();
+  return last?.outcome === 'interrupted' && !last.sawTurnEnd;
+}
+
+type Switched = SessionSwitchedContent['reason'];
+
 function newSessionMode(
   tx: Tx,
   coordinator: CoordinatorRow,
-  switched: SwitchReason | 'recap' | 'overview' | null,
+  switched: Switched | null,
 ): RouterMode {
   // A preference change takes effect on the next session. Legacy rows retain their switch rules.
   if (coordinator.preference || switched === 'requested') return coordinator.routerMode;
@@ -169,7 +187,7 @@ function startAttempt(
   coordinator: CoordinatorRow,
   batch: BatchRow,
   via: AttemptVia,
-  asked: SwitchReason | 'recap' | 'overview' | null = null,
+  asked: Switched | null = null,
   images: SessionImage[] = retryImages(tx, coordinator.id, batch.n),
 ): void {
   const switched = via === 'replace' && coordinator.routerSwitch ? 'requested' : asked;
@@ -230,7 +248,7 @@ function recordSwitch(
   ctx: Ctx,
   tx: Tx,
   coordinatorId: string,
-  reason: SessionSwitchedContent['reason'],
+  reason: Switched,
   from: number,
   to: number,
   usedTokens: number | null | undefined,
@@ -372,8 +390,8 @@ function setRouterState(
   ctx.changed(coordinatorId);
 }
 
-/** The entries of a batch, as a turn's links. */
-function batchInputs(tx: Tx, coordinatorId: string, batch: number) {
+/** The entries of a batch, as a turn's links; or other entries, read the same way. */
+function batchInputs(tx: Tx, coordinatorId: string, which: number | SQL) {
   return tx
     .select({
       seq: crdEntries.seq,
@@ -386,12 +404,27 @@ function batchInputs(tx: Tx, coordinatorId: string, batch: number) {
       links: crdEntries.links,
     })
     .from(crdEntries)
-    .where(and(eq(crdEntries.coordinatorId, coordinatorId), eq(crdEntries.inBatch, batch)))
+    .where(
+      and(
+        eq(crdEntries.coordinatorId, coordinatorId),
+        typeof which === 'number' ? eq(crdEntries.inBatch, which) : which,
+      ),
+    )
     .orderBy(asc(crdEntries.seq))
     .all();
 }
 
-function remindProposals(ctx: Ctx, tx: Tx, key: AttemptKey, inputs: ReturnType<typeof batchInputs>, at: string) {
+type Inputs = ReturnType<typeof batchInputs>;
+
+/** What stopped batches among the inputs left (router_interrupted), with the inputs themselves: all the turn had to handle. */
+function withLeft(tx: Tx, coordinatorId: string, inputs: Inputs): Inputs {
+  const left = inputs
+    .filter((input) => input.event === 'router_interrupted')
+    .flatMap((input) => input.links.flatMap((id) => entrySeq(id) ?? []));
+  return left.length ? [...batchInputs(tx, coordinatorId, inArray(crdEntries.seq, left)), ...inputs] : inputs;
+}
+
+function remindProposals(ctx: Ctx, tx: Tx, key: AttemptKey, inputs: Inputs, at: string) {
   const links = inputs
     .filter((e) => e.kind === 'worker.turn_end')
     .flatMap((e) => e.links)
@@ -428,6 +461,26 @@ function remindReview(ctx: Ctx, tx: Tx, key: AttemptKey, inputs: ReminderInput[]
     expects: 'act',
     links: files.map((file) => file.id),
     content: { event: 'review_reminder', files },
+    byBatch: null,
+    byAttempt: null,
+    sessionId: null,
+    turn: null,
+    source: null,
+  });
+}
+
+/** The user reported Flags as handled and the Router, having read it, did nothing with them (components/flags.ts). */
+function remindFlags(ctx: Ctx, tx: Tx, coordinatorId: string, turnEnd: number, at: string) {
+  const flags = settleReports(tx, coordinatorId, turnEnd, at);
+  if (!flags.length) return;
+  appendEntry(ctx, tx, coordinatorId, {
+    at,
+    kind: 'system.event',
+    from: 'system',
+    to: null,
+    expects: 'act',
+    links: flags.map((n) => 'F' + n),
+    content: { event: 'flag_reminder' },
     byBatch: null,
     byAttempt: null,
     sessionId: null,
@@ -479,12 +532,89 @@ function enter(
   return { ...reason, entry };
 }
 
+/** Whether the user asked to stop the batch of this attempt, and what became of it so far. */
+function interruptOf(tx: Tx, key: AttemptKey): RouterInterrupt | null {
+  const stop = coordinatorRow(tx, key.coordinatorId)?.routerInterrupt;
+  return stop?.batch === key.batch ? stop : null;
+}
+
+/** The user's interrupt goes out to the Router's session, unless it has or there is no turn to interrupt yet. */
+export function sendInterrupt(ctx: Ctx, tx: Tx, coordinator: CoordinatorRow): void {
+  const stop = coordinator.routerInterrupt;
+  if (!stop || stop.sentAt !== null || !ctx.router.interrupt(tx, coordinator.id)) return;
+  updateCoordinator(tx, coordinator.id, { routerInterrupt: { ...stop, sentAt: ctx.now() } });
+}
+
+/** What a stopped batch was about, for the next one (router_interrupted). */
+function interruptedContent(tx: Tx, { coordinatorId, batch }: AttemptKey): RouterInterruptedContent {
+  const words: number[] = [];
+  const left: number[] = [];
+  const entries = tx
+    .select()
+    .from(crdEntries)
+    .where(and(eq(crdEntries.coordinatorId, coordinatorId), eq(crdEntries.inBatch, batch)))
+    .orderBy(asc(crdEntries.seq))
+    .all();
+  for (const { seq, kind, to, expects, content } of entries) {
+    if (kind === 'system.event' && content.event === 'router_interrupted') {
+      const before = content as unknown as RouterInterruptedContent;
+      words.push(...before.words);
+      left.push(...before.left);
+    } else if (expects !== 'reply' && expects !== 'act') continue;
+    else if (kind === 'user.message' && to === 'router') words.push(seq);
+    else left.push(seq);
+  }
+  const calls = doneCalls(tx, coordinatorId, batch).map((call) => call.seq);
+  return { event: 'router_interrupted', batch, words, calls, left };
+}
+
 /**
- * An attempt did not finish (the failed report, and the turn timeout of router-clock.ts). The usage limit
- * is waited for; a plan only a person can continue is told. Anything else stops the Router: tick retries
+ * The batch the user asked to stop is over without a reply, whatever became of it (kb/plans/2026-12-23-router-
+ * interrupt/index.md): not sent again, nobody told, the Router idle. What it leaves goes with the next batch in a
+ * record. With nothing of the user's to send, that one waits for their words for interruptHoldMs, whoever else has
+ * something for the Router: they stopped it to say something.
+ */
+export function closeInterrupted(ctx: Ctx, tx: Tx, key: AttemptKey, end: Failure): void {
+  const id = key.coordinatorId;
+  const now = ctx.now();
+  endAttempt(tx, key, {
+    outcome: 'interrupted',
+    sawTurnEnd: end.sawTurnEnd,
+    reason: end.reason,
+    error: end.error ?? null,
+    at: now,
+  });
+  finishBatch(tx, id, key.batch, 'interrupted');
+  const content = interruptedContent(tx, key);
+  appendEntry(ctx, tx, id, {
+    at: now,
+    kind: 'system.event',
+    from: 'system',
+    to: 'router',
+    expects: content.left.length ? 'act' : 'info',
+    links: content.left.map(entryId),
+    content: { ...content },
+    byBatch: null,
+    byAttempt: null,
+    sessionId: null,
+    turn: null,
+    source: end.source ?? null,
+  });
+  const holdUntil = new Date(Date.parse(now) + ctx.limits.interruptHoldMs).toISOString();
+  updateCoordinator(tx, id, {
+    routerInterrupt: null,
+    routerHoldUntil: pendingForRouter(ctx, tx, id).fromUser ? null : holdUntil,
+  });
+  setRouterState(ctx, tx, id, 'idle', null);
+}
+
+/**
+ * An attempt did not finish (the failed report, and the turn timeout of router-clock.ts). One the user asked to
+ * stop is over (closeInterrupted): sent again it would do what they stopped. The usage limit is waited for; a plan only a person can continue is told. Anything else stops the Router: tick retries
  * it, and when the batch's automatic retries are used up it is given up here, in the same transaction.
  */
 export function failAttempt(ctx: Ctx, tx: Tx, key: AttemptKey, failure: Failure): void {
+  if (interruptOf(tx, key)) return closeInterrupted(ctx, tx, key, failure);
   endAttempt(tx, key, {
     outcome: 'failed',
     sawTurnEnd: failure.sawTurnEnd,
@@ -543,15 +673,23 @@ export function createReports(ctx: Ctx): RouterReports {
   return {
     replied(tx, key, reply: Reply) {
       if (!isOpen(ctx, tx, key, 'replied')) return;
+      const stop = interruptOf(tx, key);
+      // Its writes were turned away: what it had to do is not done, and the reply only says so.
+      if (stop?.refused) {
+        closeInterrupted(ctx, tx, key, { reason: 'interrupted', sawTurnEnd: true, source: reply.source });
+        return;
+      }
+      if (stop) updateCoordinator(tx, key.coordinatorId, { routerInterrupt: null });
       const now = ctx.now();
-      const inputs = batchInputs(tx, key.coordinatorId, key.batch);
+      const entries = batchInputs(tx, key.coordinatorId, key.batch);
+      const inputs = withLeft(tx, key.coordinatorId, entries);
       const seq = appendEntry(ctx, tx, key.coordinatorId, {
         at: now,
         kind: 'router.turn_end',
         from: 'router',
         to: null,
         expects: null,
-        links: inputs.map((input) => entryId(input.seq)),
+        links: entries.map((input) => entryId(input.seq)),
         content: { ...turnEnd(reply) },
         byBatch: key.batch,
         byAttempt: key.n,
@@ -563,6 +701,7 @@ export function createReports(ctx: Ctx): RouterReports {
       finishBatch(tx, key.coordinatorId, key.batch);
       remindReview(ctx, tx, key, inputs, now);
       remindProposals(ctx, tx, key, inputs, now);
+      remindFlags(ctx, tx, key.coordinatorId, seq, now);
       setRouterState(ctx, tx, key.coordinatorId, 'idle', null);
       // D245: reference-only entries alongside idle housekeeping do not make it a new decision.
       const substantive = inputs.some(
@@ -615,6 +754,10 @@ export function createReports(ctx: Ctx): RouterReports {
     uncertain(tx, key, source) {
       if (!isOpen(ctx, tx, key, 'uncertain')) return;
       if (openAttempt(tx, key.coordinatorId)?.outcome === 'uncertain') return;
+      if (interruptOf(tx, key)) {
+        closeInterrupted(ctx, tx, key, { reason: 'interrupted', sawTurnEnd: false, source });
+        return;
+      }
       markUncertain(tx, key);
       // Given up, if it comes to that, by tick after the grace: its reply may still come.
       enter(ctx, tx, key.coordinatorId, 'stopped', { code: 'uncertain' }, source, key);
@@ -638,6 +781,14 @@ export function createReports(ctx: Ctx): RouterReports {
       if (coordinator?.routerState !== 'waiting' || coordinator.routerReason?.waitSeq !== waitSeq) return;
       if (!openAttempt(tx, coordinatorId)) return;
       setRouterState(ctx, tx, coordinatorId, 'processing', null);
+      const stop = coordinator.routerInterrupt;
+      // Sent before the device went: it goes now, after the input. Its time counts from here.
+      if (stop?.sentAt) updateCoordinator(tx, coordinatorId, { routerInterrupt: { ...stop, sentAt: ctx.now() } });
+      else sendInterrupt(ctx, tx, coordinator);
+    },
+    running(tx, coordinatorId) {
+      const coordinator = coordinatorRow(tx, coordinatorId);
+      if (coordinator?.routerState === 'processing') sendInterrupt(ctx, tx, coordinator);
     },
     stray(tx, coordinatorId, reply) {
       appendEntry(ctx, tx, coordinatorId, {

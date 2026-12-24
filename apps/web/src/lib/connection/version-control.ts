@@ -1,7 +1,8 @@
-import type { ShellSearch, ShellUpdates } from '../shell-update.ts';
-import { reloadBarred, type ReloadOutcome, type Reloader, reloadOnce, type ReloadTarget } from './reload.ts';
+import type { ShellUpdates } from '../shell-update.ts';
+import { changePage, startChange } from './page-change.ts';
+import { forgetReloads, type ReloadOutcome, type Reloader, reloadOnce, type ReloadTarget } from './reload.ts';
 import type { VersionGate } from './version-gate.ts';
-import type { VersionState } from './versions.ts';
+import { samePair, type VersionState } from './versions.ts';
 
 /**
  * Where the page is used from. local: served by the Mac itself (same origin as the server); it
@@ -22,17 +23,18 @@ export interface VersionView {
 }
 
 /** What of the hosted page's offline shell the version gate uses (shell-update.ts). */
-export type ShellControl = Pick<ShellUpdates, 'view' | 'watch' | 'search' | 'controlled'>;
+export type ShellControl = Pick<ShellUpdates, 'view' | 'watch' | 'supported' | 'use'>;
+
+/** After these the page is asked for again, by itself now and then and when the user says so. */
+const NOT_CHANGED: readonly (ReloadOutcome | undefined)[] = ['no_page', 'switch_failed'];
 
 /**
- * What the page does about the versions the gate found: a hosted page whose web is older reloads
- * once by itself for that host and version (reload.ts); a page the user reloads writes its drafts
- * down first, and does not reload when they could not be, unless the user says to anyway.
- *
- * A hosted page opened from its offline shell would reload into the same build: unless the shell has
- * a newer one ready, it asks the static site for it and reloads once it is (fetching_web), or says
- * there is none yet (no_newer_web) or it could not be had (web_download_failed), and reloads when it
- * turns up later all the same (kb/plans/2026-11-05-hosted-offline-shell.md PRD 功能 3).
+ * What the page does about the versions the gate found. A hosted page, whichever side is newer, changes
+ * into the page that goes with its Mac (page-change.ts) and reloads once by itself for that host and
+ * version (reload.ts); when the site has none, or it cannot be had, the page stays and says so
+ * (version-notice.ts). In a browser without service workers there is only the network's page, the
+ * newest: an older one reloads into it. A page the user reloads writes its drafts down first, and does
+ * not reload when they could not be, unless the user says to anyway.
  */
 export class VersionControl {
   view: VersionView;
@@ -41,8 +43,8 @@ export class VersionControl {
   private readonly listeners = new Set<() => void>();
   private shell: ShellControl | undefined;
   private stopWatchingShell: (() => void) | undefined;
-  /** The reload that waits for the shell's new build. */
-  private awaiting: ReloadTarget | undefined;
+  /** The Mac's page is wanted: being fetched, or not to be had so far. */
+  private wanted: ReloadTarget | undefined;
 
   constructor(
     gate: Pick<VersionGate, 'state' | 'watch' | 'check' | 'saved'>,
@@ -61,6 +63,8 @@ export class VersionControl {
       this.update({ outcome: 'drafts_unsaved' });
       return;
     }
+    // Said to be lost with the page: the browser need not ask as well.
+    if (this.view.outcome === 'unsaved') this.reloader.unsaved?.release();
     this.update({ outcome: 'reloading' });
     this.reloader.reload();
   };
@@ -72,19 +76,24 @@ export class VersionControl {
     this.reloader.reload();
   };
 
-  /** The banner only subscribes while the Mac is behind. Recheck through the authenticated tunnel. */
+  /** While the versions differ, the banner asks again now and then: the Mac updated, or the network back. */
   watchUpgrade(visible: () => boolean): () => void {
     const timer = setInterval(() => {
-      if (visible()) this.recheck();
+      if (!visible()) return;
+      void this.gate.check().then(() => {
+        if (this.wanted && NOT_CHANGED.includes(this.view.outcome)) void this.change(this.wanted);
+      });
     }, 30000);
     return () => clearInterval(timer);
   }
 
-  /** 重新检查; while waiting for the shell's new build, the static site is asked again too. */
+  /** 重新检查, 再试一次: the versions, and the Mac's page when it could not be had or did not help. */
   recheck = (): void => {
-    const target = this.awaiting;
     void this.gate.check().then(() => {
-      if (target && target === this.awaiting) void this.search(target);
+      const { outcome } = this.view;
+      if (outcome !== 'reloaded_before' && !NOT_CHANGED.includes(outcome)) return;
+      forgetReloads(this.reloader.marks);
+      this.update({ outcome: this.toHostPage() });
     });
   };
 
@@ -109,53 +118,57 @@ export class VersionControl {
       this.update({ state });
       return;
     }
-    this.awaiting = undefined;
-    let outcome: ReloadOutcome | undefined;
-    if (mode.kind === 'hosted' && mode.trusted && state.status === 'mismatch' && state.direction === 'web_older') {
-      outcome = this.toNewerWeb({ relayOrigin: mode.relayOrigin, hostId: mode.hostId, ...pair(state.host) });
-    }
-    this.update({ state, outcome });
+    this.wanted = undefined;
+    if (state.status === 'equal') forgetReloads(this.reloader.marks);
+    this.view = { ...this.view, state };
+    this.update({ outcome: this.toHostPage() });
   }
 
-  /** Reloads now (from the network, or into the shell's newer build), or waits for the shell to have it. */
-  private toNewerWeb(target: ReloadTarget): ReloadOutcome {
-    const { shell } = this;
-    if (!shell?.controlled() || shell.view.ready) return reloadOnce(target, this.reloader);
-    const barred = reloadBarred(target, this.reloader.marks);
-    if (barred) return barred;
-    this.awaiting = target;
-    void this.search(target);
-    return waitingOutcome(shell.view.search);
+  /** The Mac's versions, over its authenticated tunnel, are not this page's: changes into the page that has them. */
+  private toHostPage(): ReloadOutcome | undefined {
+    const { mode, state } = this.view;
+    if (mode.kind !== 'hosted' || !mode.trusted || state.status !== 'mismatch') return undefined;
+    const { apiVersion, tunnelVersion } = state.host;
+    const target = { relayOrigin: mode.relayOrigin, hostId: mode.hostId, apiVersion, tunnelVersion };
+    const outcome = startChange(target, state.direction, this.shell, this.reloader);
+    if (outcome === 'switching') {
+      this.wanted = target;
+      void this.change(target);
+    }
+    return outcome;
   }
 
-  /** A worker started before the transaction commits would still see a matching old host. */
-  private async search(target: ReloadTarget): Promise<void> {
-    const result = this.gate.saved && (await this.gate.saved);
-    if (this.awaiting !== target) return;
-    if (result === 'failed' || result === 'stale') {
-      this.update({ outcome: 'web_download_failed' });
-      return;
-    }
-    await this.shell?.search();
+  /**
+   * The Mac's versions are written down first (version-record.ts): a worker installed meanwhile goes by
+   * them, and would serve the page before again.
+   */
+  private async change(target: ReloadTarget): Promise<void> {
+    const saved = await this.gate.saved;
+    const stillWanted = () => this.wanted === target;
+    if (!stillWanted() || !this.shell) return;
+    const outcome =
+      saved === 'failed' || saved === 'stale'
+        ? 'switch_failed'
+        : await changePage(target, this.shell, this.reloader, stillWanted);
+    if (outcome && stillWanted()) this.settle(outcome);
+  }
+
+  private settle(outcome: ReloadOutcome): void {
+    if (!NOT_CHANGED.includes(outcome)) this.wanted = undefined;
+    this.update({ outcome });
   }
 
   private useShell(shell: ShellControl | undefined): void {
     this.stopWatchingShell?.();
-    this.awaiting = undefined;
+    this.wanted = undefined;
     this.shell = shell;
     this.stopWatchingShell = shell?.watch(() => this.shellChanged());
   }
 
+  /** The Mac's page is served after all, its answer lost or late: by another worker, or for another tab. */
   private shellChanged(): void {
-    const target = this.awaiting;
-    if (!target || !this.shell) return;
-    if (this.shell.view.ready) {
-      this.awaiting = undefined;
-      this.update({ outcome: reloadOnce(target, this.reloader) });
-      return;
-    }
-    const outcome = waitingOutcome(this.shell.view.search);
-    if (outcome !== this.view.outcome) this.update({ outcome });
+    const versions = this.shell?.view.ready?.versions;
+    if (this.wanted && versions && samePair(versions, this.wanted)) this.settle(reloadOnce(this.wanted, this.reloader));
   }
 
   private update(changes: Partial<VersionView>): void {
@@ -168,21 +181,7 @@ export class VersionControl {
   }
 }
 
-function waitingOutcome(search: ShellSearch): ReloadOutcome {
-  if (search === 'none') return 'no_newer_web';
-  if (search === 'failed') return 'web_download_failed';
-  return 'fetching_web';
-}
-
-function pair({ apiVersion, tunnelVersion }: { apiVersion: number; tunnelVersion: number }) {
-  return { apiVersion, tunnelVersion };
-}
-
 function sameDifference(a: VersionState, b: VersionState): boolean {
   if (a.status !== 'mismatch' || b.status !== 'mismatch') return false;
-  return (
-    a.direction === b.direction &&
-    a.host.apiVersion === b.host.apiVersion &&
-    a.host.tunnelVersion === b.host.tunnelVersion
-  );
+  return a.direction === b.direction && samePair(a.host, b.host);
 }

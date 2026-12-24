@@ -58,6 +58,49 @@ function calls(w: Scripted, sent: { coordinatorId: string; sessionId: string }, 
 }
 
 describe('what the Router is sent', () => {
+  it('after the user stopped its turn: with words since, with none, with a reply and a call of that turn', async () => {
+    const w = await scripted();
+    const id = w.create();
+    const stop = async () => {
+      w.coordinators.interruptRouter(id, w.batches(id).at(-1)!.n);
+      const sent = w.router.unplayed()[0]!;
+      const refused = w.call(sent, 'write_status', { summary: 'too late' });
+      w.router.play({ end: { failed: 'interrupted', sawTurnEnd: true } }, sent);
+      await w.settle();
+      return refused.ok ? '' : refused.reason;
+    };
+    w.say(id, 'Rebuild the search index at every release.');
+    await w.settle();
+    const [first] = w.router.unplayed();
+    w.call(first!, 'write_status', { goal: 'a shop', summary: 'nothing yet', next: 'the index', title: 'Shop' });
+    w.call(first!, 'record_decision', { chose: 'every release', why: 'they said so', links: ['E:1'] });
+    const refused = await stop();
+    w.say(id, 'No: only when the schema changes.');
+    await w.settle();
+    const texts = [refused, w.batches(id).at(-1)!.text];
+    insertEntry(w.db, id, {
+      at: w.clock.now().toISOString(),
+      kind: 'system.event',
+      from: 'system',
+      to: null,
+      expects: 'act',
+      links: [],
+      content: { text: 'something to act on' },
+      byBatch: null,
+      byAttempt: null,
+      sessionId: null,
+      turn: null,
+      source: null,
+    });
+    await stop();
+    await w.tick(5 * 60_000);
+    texts.push(w.batches(id).at(-1)!.text);
+    await stop();
+    await w.tick(5 * 60_000);
+    texts.push(w.batches(id).at(-1)!.text);
+    await expect(texts.join('\n\n=====\n\n') + '\n').toMatchFileSnapshot(snapshot('router-interrupted.txt'));
+  });
+
   it('sends just the ordered Issue numbers and the exact first words to the Router', async () => {
     const cases = [
       composeDeckStart([12], ''),

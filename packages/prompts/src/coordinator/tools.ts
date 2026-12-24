@@ -31,7 +31,7 @@ export const ROUTER_TOOL_TEXT = {
   },
   read_status: {
     description:
-      'Read the Status: its three parts, the recent Decisions and the recent entries of the Thread, one line each.',
+      'Read the Status: its three parts, the recent Decisions with all of what was chosen, and the recent entries of the Thread, one line each.',
     params: {},
   },
   list: {
@@ -150,6 +150,7 @@ export type RouterToolRejection =
   | { kind: 'decision_answer'; ids: string[] }
   | { kind: 'reminder_missing' | 'reminder_fired' | 'reminder_cancelled'; id: string }
   | { kind: 'check_over'; id: string }
+  | { kind: 'interrupted' }
   | { kind: 'failed'; message: string };
 
 export function composeToolRejection(rejection: RouterToolRejection): string {
@@ -182,6 +183,8 @@ export function composeToolRejection(rejection: RouterToolRejection): string {
       return `Reminder ${rejection.id} was already cancelled.`;
     case 'check_over':
       return `${rejection.id} is finished and not checked any more. Nothing was muted.`;
+    case 'interrupted':
+      return 'The user stopped this turn. Do nothing more and end it now.';
     case 'failed':
       return `The tool failed: ${rejection.message}. Report the failure before relying on this action.`;
   }

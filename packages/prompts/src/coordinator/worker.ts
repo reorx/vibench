@@ -334,7 +334,7 @@ const NEXT_MESSAGE_SWITCHES = 'Your next message to this Worker starts a new ses
 export interface SessionSwitched {
   /** router, or the Worker's name. */
   who: string;
-  reason: 'dead' | 'requested' | 'tokens' | 'cache_expired';
+  reason: 'dead' | 'requested' | 'tokens' | 'cache_expired' | 'interrupted';
   from: number;
   to: number;
   error?: unknown;
@@ -347,6 +347,7 @@ const switchedWhy = {
   requested: 'the user asked for a new session',
   tokens: 'its context grew large',
   cache_expired: 'its prompt cache expired',
+  interrupted: 'the turn the user stopped did not end properly',
 } as const;
 
 /** The switch as the Thread tells it; only one for a dead session goes to the Router. */

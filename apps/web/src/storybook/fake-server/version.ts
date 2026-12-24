@@ -8,7 +8,6 @@ import {
 import type { VersionInfo } from '@vibench/http';
 import { type ApiClient, ApiError, VersionMismatchError } from '@/lib/api/client.ts';
 import { HANDOVER_KEY, type HandoverStorage } from '@/lib/connection/reload-drafts.ts';
-import { reloadMarkKey } from '@/lib/connection/reload.ts';
 import type { VersionGate } from '@/lib/connection/version-gate.ts';
 
 import type { Stage } from './stage.ts';
@@ -59,6 +58,11 @@ export function versionFetch(stage: Stage): (input: string, init?: RequestInit) 
   return async () => {
     await new Promise((resolve) => setTimeout(resolve, QUERY_MS));
     if (stage.world.versionQuery === 'offline') throw new TypeError('Failed to fetch');
+    if (stage.world.versionQuery === 'updating')
+      return new Response(
+        JSON.stringify({ error: { code: 'updating', message: 'Vibench 正在更新，稍后再试' } }),
+        { status: 503, headers: { 'content-type': 'application/json' } },
+      );
     return new Response(JSON.stringify(versionsOf(stage)), {
       status: 200,
       headers: { 'content-type': 'application/json', 'cache-control': 'no-store', ...headersOf(stage) },
@@ -67,7 +71,10 @@ export function versionFetch(stage: Stage): (input: string, init?: RequestInit) 
 }
 
 /** The calls that only say where a file is: an issue's and a Coordinator's. */
-const ADDRESSES = new Set(['fileUrl', 'pageUrl', 'embedUrl', 'coordinatorFileUrl', 'coordinatorPageUrl']);
+const ADDRESSES = new Set([
+  ...['fileUrl', 'pageUrl', 'embedUrl'],
+  ...['coordinatorFileUrl', 'coordinatorPageUrl', 'coordinatorMarkUrl'],
+]);
 
 /**
  * The pretend server's calls through the version gate, the way the real client's fetch goes through
@@ -121,7 +128,6 @@ export function tabStorage(stage: Stage): HandoverStorage {
 
 /** What a reload before the story left in this tab: its marks and the drafts it handed over. */
 export function seedTab(stage: Stage): void {
-  for (const target of stage.world.reloadMarks ?? []) window.sessionStorage.setItem(reloadMarkKey(target), 'before');
   const { handedOver } = stage.world;
   if (handedOver) window.sessionStorage.setItem(HANDOVER_KEY, JSON.stringify(handedOver));
 }

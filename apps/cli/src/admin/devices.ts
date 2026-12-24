@@ -100,12 +100,13 @@ export function takeDevices(
   return taken;
 }
 
-/** Makes what takeDevices left in `dir` the programs at `target`. Nothing in `dir`: what is at `target` stays. */
-export function placeDevices(dir: string, target: string): void {
-  if (!existsSync(dir)) return;
+/** Makes what takeDevices left in `dir` the programs at `target`; their platforms. Nothing in `dir`: what is at `target` stays. */
+export function placeDevices(dir: string, target: string): string[] {
+  if (!existsSync(dir)) return [];
   rmSync(target, { recursive: true, force: true });
   mkdirSync(dirname(target), { recursive: true });
   renameSync(dir, target);
+  return readdirSync(target).sort();
 }
 
 /** Removes the programs of the versions that are not in `versions` any more. Returns `device-binaries/<version>` for each. */

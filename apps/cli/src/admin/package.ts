@@ -18,6 +18,8 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
+import { skippedBetween } from '@vibench/home';
+import type { VersionNotes } from '@vibench/http';
 import { isVersion } from '../version.ts';
 
 const PLATFORM = 'darwin-arm64';
@@ -38,6 +40,10 @@ export interface ReleaseManifest {
   apiVersion?: number;
   tunnelVersion?: number;
   notes?: string;
+  /** Of the versions before it, the newest first. */
+  recent?: VersionNotes[];
+  /** The other platforms whose device programs were public together with it. */
+  devices?: string[];
   minUpgradeFrom?: string;
   promotedFrom?: string;
 }
@@ -50,6 +56,8 @@ export interface BuildManifest {
   apiVersion?: number;
   tunnelVersion?: number;
   migrations: number;
+  /** Of the Dispatcher's device store. Without: a package from before it said so. */
+  deviceMigrations?: number;
   signing: { identity: string; teamId: string } | null;
   files: Record<string, string>;
   testOnly?: true;
@@ -165,6 +173,17 @@ function parseJson(text: string, what: string): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
+function isVersionNotes(value: unknown): value is VersionNotes {
+  const { version, notes } = (value ?? {}) as Partial<VersionNotes>;
+  return typeof version === 'string' && isVersion(version) && typeof notes === 'string';
+}
+
+/** The notes of `release` and of the versions skipped on the way to it from `from`. */
+export function notesSince(release: ReleaseManifest, from: string): { notes: string; skipped: VersionNotes[] } {
+  const newer = (a: string, b: string) => Bun.semver.order(a, b) > 0;
+  return { notes: release.notes ?? '', skipped: skippedBetween(release.recent, from, release.version, newer) };
+}
+
 export function parseRelease(text: string, what = 'release.json'): ReleaseManifest {
   const value = parseJson(text, what);
   if (value.schema !== 1) fail(what, `格式版本是 ${JSON.stringify(value.schema)}，这个 vibench 只认 1`);
@@ -179,6 +198,9 @@ export function parseRelease(text: string, what = 'release.json'): ReleaseManife
   for (const key of ['apiVersion', 'tunnelVersion'])
     if (key in value && (!Number.isSafeInteger(value[key]) || Number(value[key]) <= 0)) fail(what, key);
   if ('notes' in value && typeof value.notes !== 'string') fail(what, 'notes');
+  if ('recent' in value && !(Array.isArray(value.recent) && value.recent.every(isVersionNotes))) fail(what, 'recent');
+  if ('devices' in value && !(Array.isArray(value.devices) && value.devices.every((each) => typeof each === 'string')))
+    fail(what, 'devices');
   if (
     'minUpgradeFrom' in value &&
     (typeof value.minUpgradeFrom !== 'string' ||
@@ -197,6 +219,11 @@ export function parseBuild(text: string, what = 'build.json'): BuildManifest {
   if (typeof value.platform !== 'string') fail(what, 'platform');
   if (typeof value.contentId !== 'string' || !SHA256.test(value.contentId)) fail(what, 'contentId');
   if (!Number.isSafeInteger(value.migrations) || (value.migrations as number) < 0) fail(what, 'migrations');
+  if (
+    'deviceMigrations' in value &&
+    (!Number.isSafeInteger(value.deviceMigrations) || (value.deviceMigrations as number) < 0)
+  )
+    fail(what, 'deviceMigrations');
   const files = value.files as Record<string, unknown> | undefined;
   if (!files || typeof files !== 'object' || Array.isArray(files)) fail(what, 'files');
   for (const [path, sha] of Object.entries(files))
@@ -242,7 +269,7 @@ export function contentIdOf(files: Record<string, string>): string {
 }
 
 /** Throws unless the files under `root` are exactly build.json, `extra` and the ones it lists, with their SHA-256. */
-function checkTree(root: string, manifest: BuildManifest, extra: string[] = []): void {
+export function checkTree(root: string, manifest: BuildManifest, extra: string[] = []): void {
   const expected = new Set(Object.keys(manifest.files));
   const problems: string[] = [];
   for (const path of listFiles(root)) {

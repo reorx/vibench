@@ -42,7 +42,9 @@ const said = (item: string | null, text: string, missing = false): Said => ({
   missing,
   quote: null,
   file: null,
+  spot: null,
   text,
+  images: [],
 });
 const ids = (items: readonly { id: string }[]) => items.map(({ id }) => id);
 /** The page from top to bottom: the line over each group, then its items. */
@@ -67,17 +69,33 @@ describe('what stands where on an acceptance page', () => {
 
   it('puts what the user commented on before everything, in the order of the page, with their words', () => {
     const page = pageSections('acceptance', items, [said('C6', 'no'), said('C3', 'one'), said('C3', 'two')]);
-    expect(page.returned.map(({ item, said }) => [item.id, said])).toEqual([
+    expect(page.returned.map(({ item, said }) => [item.id, said.map(({ text }) => text)])).toEqual([
       ['C3', ['one', 'two']],
       ['C6', ['no']],
     ]);
     expect(told(page)).toEqual(['C5', 'C4', 'C1', '也做到了 1 项', 'C2']);
   });
 
+  it('shows the picture of a place that was marked before the others that go with it', () => {
+    const picture = (name: string) => ({
+      ...{ fileId: `cfl_${name}`, name, mime: 'image/png', size: 1, width: 8, height: 6, delivered: true },
+    });
+    const spot = (shot: string | null) => ({
+      ...{ picture: { item: 'C3', side: 'now' as const }, rect: { x: 0, y: 0, w: 1, h: 1 } },
+      shot: shot === null ? null : picture(shot),
+    });
+    const marked: Said[] = [
+      { ...said('C3', 'shorter'), spot: spot('shot'), images: [picture('mine')] },
+      { ...said('C3', 'no shot'), spot: spot(null) },
+    ];
+    const [its] = pageSections('acceptance', items, marked).returned;
+    expect(its!.said.map(({ images }) => images.map(({ name }) => name))).toEqual([['shot', 'mine'], []]);
+  });
+
   it('keeps the words on the whole page, and those on an item that is gone', () => {
     const page = pageSections('acceptance', items, [said(null, 'phones first'), said('C9', 'drop it', true)]);
     expect(page.whole).toEqual([said(null, 'phones first')]);
-    expect(page.gone).toEqual([{ title: 'title of C9', text: 'drop it' }]);
+    expect(page.gone).toEqual([{ title: 'title of C9', text: 'drop it', images: [] }]);
     expect(page.returned).toEqual([]);
   });
 
@@ -167,7 +185,7 @@ describe('what stands where on any page', () => {
         const { returned, groups, whole, gone } = pageSections(kind, items, comments);
         const shown = [...returned.map(({ item }) => item), ...groups.flatMap(({ items }) => items)];
         expect(ids(shown).sort()).toEqual(ids(items).sort());
-        const texts = [...returned.flatMap(({ said }) => said), ...[...whole, ...gone].map(({ text }) => text)];
+        const texts = [...returned.flatMap(({ said }) => said), ...whole, ...gone].map(({ text }) => text);
         expect(texts.sort()).toEqual(comments.map(({ text }) => text).sort());
       })
     );

@@ -11,6 +11,7 @@ import {
   idle,
   itemsOf,
   question,
+  routerCall,
   routerReply,
   systemEvent,
   userMentions,
@@ -1507,8 +1508,10 @@ export const CodexRetrying: Story = {
   play: async ({ canvasElement }) => {
     const page = await workPage(canvasElement);
     const workers = within(page.workers);
-    const live = () => page.thread.querySelector('.th-live');
+    // The words of the last line, without its button.
+    const live = () => page.thread.querySelector('.th-live > span:not(.dots)');
     await waitFor(() => expect(live()).toHaveTextContent(/^连不上 ChatGPT，正在重连 · \d+ 分钟$/), LONG);
+    await expect(within(page.thread).getByRole('button', { name: '打断' })).toBeVisible();
     await expect(live()!.querySelector('.amber')).toHaveTextContent(/^连不上 ChatGPT，正在重连$/);
     const busy = await workers.findByRole('region', { name: '工作中' }, LONG);
     const row = within(busy).getByRole('button', { name: /search-api/ });
@@ -2595,6 +2598,84 @@ export const CancelQueued: Story = {
     await userEvent.click(await within(queue).findByRole('button', { name: '已取消 2 条消息' }, LONG));
     await expect(await within(page.thread).findByText('处理中 · 还排着 1 条', undefined, LONG)).toBeVisible();
     await expect(page.input()).toHaveValue('草稿不动');
+  },
+};
+
+/** c-search with its Router at work on words sent by mistake, which it already passed on; then what `since` adds. */
+function mistakenWorld(since: (seq: number) => ReturnType<typeof userSays>[] = () => []) {
+  return searchWorld((work) => {
+    const next = Math.max(...work.entries.map((entry) => entry.seq)) + 1;
+    return {
+      router: { ...work.router, state: 'processing', since: TALK_AT(39) },
+      blocks: [...work.blocks, { n: 90, state: 'processing', createdAt: TALK_AT(39) }],
+      entries: [
+        ...work.entries,
+        userSays(next, TALK_AT(38), '每次发布都把搜索索引重建一遍', 90),
+        routerCall(next + 1, TALK_AT(40), 90, 'message_worker', {
+          name: 'search-api',
+          message: '发布脚本里加一步：每次发布都重建搜索索引。先看要多久。',
+        }),
+        ...since(next + 2),
+      ],
+    };
+  });
+}
+
+const STOPPED = '你打断了这一轮。已经发给 search-api 的话不会收回';
+
+export const SendNow: Story = {
+  name: '立刻发送：手上的一轮停下，排着的话马上开始处理，已经发给 Worker 的写明不会收回',
+  parameters: {
+    url: paths.coordinator('c-search'),
+    world: mistakenWorld((seq) => [userSays(seq, TALK_AT(41), '说错了，只在表结构变了才重建，平时发布不动它')]),
+  },
+  play: async ({ canvasElement }) => {
+    const page = await workPage(canvasElement);
+    const thread = within(page.thread);
+    const queue = await thread.findByRole('region', { name: '排着' }, LONG);
+    await userEvent.type(page.input(), '草稿不动');
+    await userEvent.click(within(queue).getByRole('button', { name: '立刻发送' }));
+    await expect(await thread.findByText('正在停下', { selector: '.th-live span' })).toBeVisible();
+    await expect(thread.queryByRole('button', { name: '打断' })).toBeNull();
+    await expect(thread.queryByRole('button', { name: '立刻发送' })).toBeNull();
+    await expect(await thread.findByText(line(STOPPED), undefined, LONG)).toBeVisible();
+    await waitFor(() => expect(thread.queryByRole('region', { name: '排着' })).toBeNull());
+    // The next turn is on, and can be stopped as well.
+    const now = within(await thread.findByRole('article', { name: '第 91 块' }));
+    await expect(now.getByText('说错了，只在表结构变了才重建，平时发布不动它')).toBeVisible();
+    await expect(now.getByRole('button', { name: '打断' })).toBeVisible();
+    await expect(server.coordinatorWrites).toEqual([{ call: 'interrupt-router', id: 'c-search', batch: 90 }]);
+    await expect(page.input()).toHaveValue('草稿不动');
+    await userEvent.click(within(thread.getByText(line(STOPPED))).getByRole('button', { name: 'search-api' }));
+    await expect(await within(page.workers).findByRole('button', { name: 'Workers' })).toBeVisible();
+  },
+};
+
+export const InterruptAndWait: Story = {
+  name: '打断：没成功说明原因、按钮还在；停下后 Worker 的回复先排着，说了话一起送',
+  parameters: { url: paths.coordinator('c-search'), world: mistakenWorld() },
+  play: async ({ canvasElement }) => {
+    const page = await workPage(canvasElement);
+    const thread = within(page.thread);
+    const stop = await thread.findByRole('button', { name: '打断' }, LONG);
+    server.world.answers.interruptCoordinatorRouter = {
+      fail: { status: 500, code: 'internal_error', message: '服务器出错' },
+    };
+    await userEvent.click(stop);
+    await expect(await thread.findByRole('alert', undefined, LONG)).toHaveTextContent('打断没成功：服务器出错');
+    delete server.world.answers.interruptCoordinatorRouter;
+    await userEvent.click(await thread.findByRole('button', { name: '打断' }));
+    await expect(await thread.findByText(line(STOPPED), undefined, LONG)).toBeVisible();
+    await expect(thread.queryByRole('alert')).toBeNull();
+    await expect(thread.queryByRole('button', { name: '打断' })).toBeNull();
+    playCoordinator(server, 'c-search', (demo) => {
+      const seq = Math.max(...demo.work.entries.map((entry) => entry.seq)) + 1;
+      const reply = workerReply(seq, demo.now.toISOString(), 'search-index', '迁移在空库和旧库上都跑过了，单测全过。');
+      return { ...demo, work: { ...demo.work, entries: [...demo.work.entries, reply] } };
+    });
+    await expect(
+      await thread.findByText('排着，等你说话后一起送给 Coordinator，最多等 5 分钟', undefined, LONG),
+    ).toBeVisible();
   },
 };
 

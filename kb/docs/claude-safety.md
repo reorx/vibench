@@ -27,6 +27,8 @@ Claude Code 支持 HTTP 和 HTTPS 代理，不原生支持 SOCKS5。混合端口
 
 **带 MCP 服务的会话**（协议 v23 的 `mcpServers`）是唯一的例外：NO_PROXY（大小写两个）不清空，而是正好放这条会话的 MCP 服务的主机（去掉端口，逗号连起来），否则 claude 会把到本机 MCP 服务的请求也发给代理，连不上（[Claude 行为](claude-code-behavior.md) N5）。三处都放：SDK 的 `options.env`、CLI settings 的 env 层（漏了它，claude 会用空值把进程环境的盖掉）、自己 `spawn` 时的进程环境；能力探测和版本查询不放。主机只能是回环（`127.0.0.1`、`::1`、`localhost`）或 Dispatcher 连 Server 用的主机（`server_url` 的），别的 Dispatcher 拒绝启动会话：在代理上开口子开给谁，不由 Server 说了算。别的会话的 NO_PROXY 照旧清空。实测（2026-12-01，代理前面套了只记录去向的中继）：MCP 请求直连，模型的请求照旧只经代理。协议 v28 起，Dispatcher 交给 Agent 的是 MCP 中继在 `127.0.0.1` 上的地址（`dispatcher-internals.md`「MCP 中继」），所以这类会话的 NO_PROXY 只有 `127.0.0.1`；主机检查仍然对 Server 给的原地址做。中继只转 Server 的 MCP 请求，不碰模型的流量，代理和暂停都不经过它。中继到 Server 的请求用 Dispatcher 进程自己的环境：那里带着 `HTTP_PROXY` 时会经过那个代理（Dispatcher 别的 HTTP 请求也是这样；live 的 launchd 环境里没有这些变量），判断 Server 在不在用不经代理的 TCP 探测。
 
+**别的流量借用它**：检查和下载 Vibench 自己的更新时，直连、`server.push_proxy` 和系统设置里的代理都不通，才借用 `dispatcher.toml` 的 `claude_proxy`（[方案](../plans/2026-12-24-update-proxy/index.md)）。Claude 自己的流量不变。设成 `none` 就不借。
+
 这不是系统防火墙：不遵守环境变量的工具、第三方子进程或其他应用不由此强制约束；代理自身的分流和出口仍由代理软件管理。
 
 安装版 live 停服务时，launchd 把信号交给 `vibench service-run dispatcher`，值守进程只转发给 Dispatcher；各个 Claude 进程组由 Dispatcher 登记并结束。dev 的 process-compose 则使用 `shutdown.parent_only: true`。

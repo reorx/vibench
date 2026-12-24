@@ -234,7 +234,7 @@ export const Create: Story = {
     await body.findByText('对 Coordinator 说要做的事');
     await button('查看全局');
     fits();
-    await userEvent.click(await button('新的 Coordinator'));
+    await userEvent.click(await button(/^新的 Coordinator/));
     await body.findByRole('dialog',{name:'Coordinator 的菜单'});
     fits();
     await back();
@@ -465,10 +465,11 @@ export const FlagWorker: Story = {
     const body = within(document.body);
     const card = () => within(document.querySelector<HTMLElement>('.mob-flag')!);
     await button('查看 prototype（已归档）');
-    const steps = await card().findByText(/^1\. 打开原型/);
-    expect(steps.textContent).toBe('1. 打开原型。\n2. 输入验证码 ' + '1234567890'.repeat(8));
-    expect(getComputedStyle(steps).whiteSpace).toBe('pre-wrap');
-    expect(steps.scrollWidth).toBeLessThanOrEqual(steps.clientWidth);
+    // As in its details: the steps are a list, the bold is bold, and a long number breaks.
+    const steps = card().getAllByRole('listitem');
+    expect(steps.map((step) => step.textContent)).toEqual(['打开原型。', '输入验证码 ' + '1234567890'.repeat(8)]);
+    expect(card().getByText('prototype', { selector: 'strong' })).toBeVisible();
+    for (const step of steps) expect(step.scrollWidth).toBeLessThanOrEqual(step.clientWidth);
     fits();
     await userEvent.click(await button('查看 prototype（已归档）'));
     const direct = (await body.findByText('原型的结论：trigram 够用')).closest('.session-scroll')!.textContent;
@@ -489,7 +490,7 @@ export const FlagWorker: Story = {
 };
 
 export const FlagWords: Story = {
-  name: 'A7 · Router 改了 Flag 的文字，按钮跟着变；没有 Worker 时只能收起',
+  name: 'A7 · Router 改了 Flag 的文字，按钮跟着变；没有 Worker 时只剩收起和已处理',
   parameters: FlagWorker.parameters,
   play: async () => {
     const body = within(document.body);
@@ -513,7 +514,13 @@ export const FlagWords: Story = {
     }));
     await card().findByRole('button', { name: '查看 search-api' });
     playCoordinator(server, 'search', (demo) => ({ ...demo, work: { ...demo.work, workers: [] } }));
-    await waitFor(() => expect(card().getAllByRole('button')).toHaveLength(1));
+    // No Worker to go to: putting it away and reporting it are what is left.
+    await waitFor(() =>
+      expect(card().getAllByRole('button').map((b) => b.getAttribute('aria-label') ?? b.textContent)).toEqual([
+        '收起 F2 详情',
+        '已处理',
+      ]),
+    );
     await userEvent.click(card().getByRole('button', { name: '收起 F2 详情' }));
     await waitFor(() => expect(document.querySelector('.mob-flag')).toBeNull());
   },

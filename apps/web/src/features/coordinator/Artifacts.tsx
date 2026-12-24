@@ -14,7 +14,7 @@ import {
 } from '../../lib/coordinator-artifacts.ts';
 import { pageNotes } from '../../lib/acceptance-page.ts';
 import { backWords, commentCount, unsentOf } from '../../lib/coordinator-annotations.ts';
-import { reviewMark, reviewOf, reviewRank } from '../../lib/coordinator-reviews.ts';
+import { type GroupTitle, reviewMark, reviewOf, reviewRank } from '../../lib/coordinator-reviews.ts';
 import { isCancelled, type ThreadEntry } from '../../lib/coordinator-thread.ts';
 import { shortSpan } from '../../lib/coordinator-work.ts';
 import { HoverTip } from './HoverTip.tsx';
@@ -276,19 +276,22 @@ function NotDone({ page }: { page: NonNullable<CoordinatorArtifact['page']> }) {
  * turn that submitted them, and as what a Question is asked with. A tag is that very version and opens the viewer
  * on these Artifacts; one the file has a newer version of says so. One not in the list yet (the reply read before
  * the overview) or without a viewer only shows. Past `max`, 「还有 N 个」 opens the next one. `reminds`: one with
- * annotations written on it and not sent says so (the Thread's; the answer panel's never do).
+ * annotations written on it and not sent says so (the Thread's; the answer panel's never do). `question`: the
+ * Questions they came with, which the viewer names over them.
  */
 export function ArtifactChips({
   items,
   max = Number.POSITIVE_INFINITY,
   label,
   reminds = false,
+  question,
 }: {
   /** `files`: how many files it brought, as the record says; the list's version says it when it is there. */
   items: readonly { id: string; title?: string; files?: number }[];
   max?: number;
   label: string;
   reminds?: boolean;
+  question?: GroupTitle;
 }) {
   const { list, open, unsent } = useContext(Artifacts);
   const tags = items.map(({ id, title, files }) => {
@@ -301,7 +304,7 @@ export function ArtifactChips({
       notes: artifact?.page ? pageNotes(artifact.page) : brought > 0 ? [`另带 ${brought} 个文件`] : [],
     };
   });
-  const among = tags.flatMap(({ artifact }) => artifact ?? []);
+  const among = { files: tags.flatMap(({ artifact }) => artifact ?? []), name: label, question };
   const shown = tags.slice(0, max);
   const more = tags.length - shown.length;
   const next = tags[shown.length]?.artifact;

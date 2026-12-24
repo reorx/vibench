@@ -5,6 +5,9 @@ import { index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlit
 // file. The device's migrations (packages/sessions/drizzle/, DEVICE_MIGRATIONS) are generated from both files,
 // with the triggers below added by hand after drizzle-kit's statements: drizzle-kit does not know triggers.
 
+/** Which of DEVICE_MIGRATIONS a store has had, by name, and when. Not in the migrations: whoever opens the store makes it. */
+export const DEVICE_MIGRATIONS_TABLE = '__device_migrations';
+
 /** Per session: how far its rows have changed and how far the server has them (D12, D25). */
 export const asSync = sqliteTable('as_sync', {
   sessionId: text('session_id').primaryKey(),

@@ -2,17 +2,17 @@
 // version's programs run, the services, and the few facts about the Mac that status asks. realContext
 // builds the real one; tests build their own (test/admin/support/context.ts).
 import { hostname, userInfo } from 'node:os';
+import { macosRefusal } from '@vibench/home';
 import { adminPaths, type AdminPaths } from './home.ts';
 import { terminalIO, type AdminIO } from './io.ts';
 import { launchctl, type Launchctl } from './launchd.ts';
 import { realRuntime, type Runtime } from './node-admin.ts';
 import { launchdServices, pathSnapshot, type ServiceControl } from './services.ts';
 import { codesignFile, type FileSignature } from './signature.ts';
-import { macosRefusal } from '../macos.ts';
 
 /** What status and setup read from the Mac; tests answer with fixed text. */
 export interface SystemFacts {
-  /** Standard output of a command that exits 0, else null (pmset, defaults, launchctl print-disabled). */
+  /** Standard output of a command that exits 0, else null (pmset, defaults). */
   output(command: string[]): string | null;
   /** The executable called `name` on `path`, or null. */
   which(name: string, path: string): string | null;
@@ -25,9 +25,17 @@ export interface SystemFacts {
   signature(file: string): FileSignature;
 }
 
-/** Test-only: stops an upgrade or rollback right after its marker reaches a phase, as if the process died there. */
+/** Test-only: stops an update or rollback at a phase or a point within one (at()), as if the process died there. */
 export interface Hooks {
   phase?(phase: string): 'crash' | void;
+}
+
+/** Thrown when a test hook stops the work as if the process had died: nothing after it runs, cleaning up included. */
+export class Interrupted extends Error {}
+
+/** A point where a test may do that: a phase, or between two steps of one. */
+export function at(ctx: Pick<AdminContext, 'hooks'>, point: string): void {
+  if (ctx.hooks?.phase?.(point) === 'crash') throw new Interrupted(`interrupted at ${point}`);
 }
 
 export interface AdminContext {
@@ -42,6 +50,10 @@ export interface AdminContext {
   launchctl: Launchctl;
   system: SystemFacts;
   hooks?: Hooks;
+  /** How often an upgrade looks whether a service is up; services.ts waitFor's own without (tests look more often). */
+  pollMs?: number;
+  /** Test-only: shorter ones than an update takes: before each new try of a download, for a stalled one, before the services stop. */
+  waits?: { retries?: number[]; stallSeconds?: number; beforeStop?: number };
 }
 
 /** Before setup or upgrade changes or downloads anything. */
@@ -70,7 +82,7 @@ const realSystem: SystemFacts = {
 };
 
 export function realContext(home: string, osHome: string, env: Record<string, string | undefined>): AdminContext {
-  const ctl = launchctl({ env });
+  const ctl = launchctl({ env, osHome });
   return {
     home,
     paths: adminPaths(home),
@@ -78,7 +90,13 @@ export function realContext(home: string, osHome: string, env: Record<string, st
     env,
     io: terminalIO(),
     runtime: realRuntime,
-    services: launchdServices({ home, osHome, launchctl: ctl, path: pathSnapshot(env.PATH, osHome) }),
+    services: launchdServices({
+      home,
+      osHome,
+      launchctl: ctl,
+      path: pathSnapshot(env.PATH, osHome),
+      binary: realRuntime.binary,
+    }),
     launchctl: ctl,
     system: realSystem,
   };

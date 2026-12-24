@@ -21,16 +21,18 @@ export class Unreachable extends Error {}
 
 const signs = [
   /^curl: \((5|6|7|16|18|28|35|52|55|56|92)\)/m,
-  /(returned error:|HTTP) (429|5\d\d)\b/,
+  /(returned error:|HTTP) (408|429|5\d\d)\b/,
   /net\/http: |dial tcp|i\/o timeout|\bEOF$|error connecting to|Timeout trying to log in/m,
   /SSL_connect|SSL_ERROR|connection (reset|refused|timed out)|could ?n[o']t (resolve|connect)|no such host/i,
 ];
+/** An answer that says no. curl ends with 56 for it as well, over HTTP/2. */
+const refused = /returned error: 4(?!08|29)\d\d\b/;
 /** Whether this is how curl, gh or git say that there was no answer. */
-export const unanswered = (text: string) => signs.some((sign) => sign.test(text));
+export const unanswered = (text: string) => !refused.test(text) && signs.some((sign) => sign.test(text));
 
 /**
- * For what only reads the network: asks again after each of `waits`, in seconds, while there is no answer. Never for a
- * change, which may have been made although nobody said so.
+ * For what only reads the network: asks again after each of `waits`, in seconds, while there is no answer. Not for a
+ * change, which may have been made although nobody said so, but for one that replaces what it left (`makeAgain`).
  */
 export function ask<T>(question: () => T, waits = [2, 5, 10]): T {
   for (let tries = 1; ; tries++)
@@ -54,6 +56,12 @@ const answer = (cmd: string, args: string[]) =>
 
 /** `run` for a program that only reads the network. */
 export const look = (cmd: string, ...args: string[]) => ask(() => answer(cmd, args));
+
+/**
+ * For a change that can be made again whatever became of it the last time: a file of a draft, which is replaced. The
+ * waits are longer than for a question: it was cut off after minutes.
+ */
+export const makeAgain = (cmd: string, ...args: string[]) => ask(() => answer(cmd, args), [10, 30, 60, 120]);
 
 /** `look` for a command that runs for hours with nobody there: a network that is away for a quarter of an hour. */
 export const lookLong = (cmd: string, ...args: string[]) =>

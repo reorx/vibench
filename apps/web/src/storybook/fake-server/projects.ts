@@ -46,7 +46,6 @@ export function projectCalls(
   | 'restoreAgentPreset'
   | 'getIssueChoices'
   | 'logout'
-  | 'getUpdate'
   | 'me'
   | 'listAgents'
   | 'listDevices'
@@ -118,11 +117,6 @@ export function projectCalls(
       stage.logoutCalls++;
       return stage.answer('logout', () => undefined);
     },
-    getUpdate: () =>
-      stage.answer(
-        'getUpdate',
-        () => stage.world.update ?? { current: null, latest: null, checkedAt: null, error: null },
-      ),
     me: () => stage.answer('me', () => stage.world.user),
 
     listAgents: (deviceId, _projectId, refresh, agent) =>

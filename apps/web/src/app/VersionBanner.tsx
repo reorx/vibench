@@ -7,23 +7,25 @@ import { Lamp } from '@/components/panel.tsx';
 import { Button } from '@/components/ui/button';
 import { versionNotice } from '@/lib/connection/version-notice.ts';
 import { WEB_BUILD } from '@/lib/web-build.ts';
+import { useUpdateScope } from '@/features/update/update-scope.ts';
 import { version, versionControl } from './runtime.ts';
 
 /**
  * The notice while the page may not use the server (connection/version-notice.ts): what is wrong,
  * the versions and builds of both sides, and the one thing to do about it. Every page has it at the top, the
- * login pages too; nothing while the versions are equal.
+ * login pages too; nothing while the versions are equal, or while the line of the update above it says the same
+ * (features/update/UpdateStrip.tsx).
  */
 export function VersionBanner() {
   const view = useSyncExternalStore(versionControl.watch, () => versionControl.view);
   const notice = versionNotice(view, version.client, WEB_BUILD.build);
-  const waiting =
-    view.mode.kind === 'hosted' && view.state.status === 'mismatch' && view.state.direction === 'host_older';
+  const { strip } = useUpdateScope().view;
+  const waiting = view.mode.kind === 'hosted' && view.state.status === 'mismatch';
   useEffect(() => {
     if (!waiting) return;
     return versionControl.watchUpgrade(() => !document.hidden);
   }, [waiting]);
-  if (!notice) return null;
+  if (!notice || strip) return null;
   const fault = notice.tone === 'danger';
   const act = {
     refresh: versionControl.refresh,

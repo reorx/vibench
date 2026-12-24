@@ -689,9 +689,9 @@ describe('引文和话的上限', () => {
 describe('已发的', () => {
   it('整体意见在组里单列，数在一起，正文里不标', () => {
     const [group] = sentGroups([
-      { entry: 12, at: AT, quote: '一', item: null, file: null, text: '甲' },
-      { entry: 12, at: AT, quote: null, item: null, file: null, text: '整体不错' },
-      { entry: 12, at: AT, quote: '二', item: null, file: null, text: '乙' },
+      { entry: 12, at: AT, quote: '一', item: null, file: null, spot: null, text: '甲', images: [] },
+      { entry: 12, at: AT, quote: null, item: null, file: null, spot: null, text: '整体不错', images: [] },
+      { entry: 12, at: AT, quote: '二', item: null, file: null, spot: null, text: '乙', images: [] },
     ]);
     expect(group!.whole.map(({ text }) => text)).toEqual(['整体不错']);
     expect(group!.annotations.map(({ id, text }) => [id, text])).toEqual([
@@ -702,9 +702,9 @@ describe('已发的', () => {
   });
 
   const sent = [
-    { entry: 12, at: '2026-12-22T03:15:00.000Z', quote: '一', item: null, file: null, text: '甲' },
-    { entry: 12, at: '2026-12-22T03:15:00.000Z', quote: '二', item: null, file: null, text: '乙' },
-    { entry: 30, at: '2026-12-22T05:00:00.000Z', quote: '一', item: null, file: null, text: '丙' },
+    { entry: 12, at: '2026-12-22T03:15:00.000Z', quote: '一', item: null, file: null, spot: null, text: '甲', images: [] },
+    { entry: 12, at: '2026-12-22T03:15:00.000Z', quote: '二', item: null, file: null, spot: null, text: '乙', images: [] },
+    { entry: 30, at: '2026-12-22T05:00:00.000Z', quote: '一', item: null, file: null, spot: null, text: '丙', images: [] },
   ];
 
   it('每次发送一组，新的在前，组里次序不变', () => {
@@ -737,8 +737,8 @@ describe('已发的', () => {
     ]);
     // One sent from another device: the second goes on from the first, never back before it.
     const later = [
-      { entry: 40, at: AT, quote: '二', item: null, file: null, text: '甲' },
-      { entry: 40, at: AT, quote: '一', item: null, file: null, text: '乙' },
+      { entry: 40, at: AT, quote: '二', item: null, file: null, spot: null, text: '甲', images: [] },
+      { entry: 40, at: AT, quote: '一', item: null, file: null, spot: null, text: '乙', images: [] },
     ];
     expect(placeSent(sentGroups(later), {}, text).map(({ start }) => start)).toEqual([1, 2]);
   });
@@ -753,7 +753,7 @@ describe('已发的', () => {
   });
 
   it('正文里没有的不标', () => {
-    expect(placeSent(sentGroups([{ entry: 1, at: AT, quote: '没有', item: null, file: null, text: '话' }]), {}, '正文')).toEqual([]);
+    expect(placeSent(sentGroups([{ entry: 1, at: AT, quote: '没有', item: null, file: null, spot: null, text: '话', images: [] }]), {}, '正文')).toEqual([]);
   });
 });
 
@@ -770,8 +770,8 @@ describe('Thread 上和文件上写什么', () => {
         ]),
       ),
     ).toEqual([
-      { artifact: 'A3-2', count: 2, parts: 1, whole: ['整体'] },
-      { artifact: 'A5-1', count: 1, parts: 0, whole: ['也行'] },
+      { artifact: 'A3-2', count: 2, parts: 1, whole: ['整体'], pictures: [] },
+      { artifact: 'A5-1', count: 1, parts: 0, whole: ['也行'], pictures: [] },
     ]);
     expect(annotatedWords({ artifact: 'A3-2', count: 2 }, '搜索接口的 plan')).toBe(
       '给 A3-2 搜索接口的 plan 提了 2 条意见',
@@ -873,7 +873,7 @@ describe('附带的 Markdown 上的批注', () => {
     const drafts = open();
     for (const each of [first!, second!]) drafts.add(C, MAIN, each);
     const refs = await send(drafts, 9);
-    const read = refs.map((ref) => ({ entry: 9, at: AT, quote: null, item: null, file: null, text: '', ...ref }));
+    const read = refs.map((ref) => ({ entry: 9, at: AT, quote: null, item: null, file: null, text: '', ...ref, spot: null, images: [] }));
     const groups = sentGroups(read);
     const { placed } = drafts.get(C, MAIN);
     const text = '同一句，同一句，同一句';
@@ -991,18 +991,19 @@ describe('对验收页上一项的意见', () => {
       { to: PAGE, item: 'C5', text: '太长' },
       { to: PAGE, text: '其余可以' },
     ]);
-    expect(pointedComments(entry)).toEqual([{ artifact: PAGE, count: 2, parts: 1, whole: ['其余可以'] }]);
+    expect(pointedComments(entry)).toEqual([{ artifact: PAGE, count: 2, parts: 1, whole: ['其余可以'], pictures: [] }]);
     const said = { entry: 9, at: AT };
     expect(
       sentGroups([
-        { ...said, quote: null, item: 'C5', file: null, text: '太长' },
-        { ...said, quote: null, item: null, file: null, text: '其余可以' },
+        { ...said, quote: null, item: 'C5', file: null, spot: null, text: '太长', images: [] },
+        { ...said, quote: null, item: null, file: null, spot: null, text: '其余可以', images: [] },
       ]),
     ).toEqual([
       {
         ...said,
         whole: [{ id: '9-whole-0', text: '其余可以' }],
         items: [{ id: '9-item-0', item: 'C5', text: '太长' }],
+        marks: [],
         annotations: [],
       },
     ]);

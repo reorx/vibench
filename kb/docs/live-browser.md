@@ -36,6 +36,8 @@ agent-browser --cdp 9333 snapshot -i   # 之后的操作都带 --cdp 9333
 agent-browser --cdp 9333 screenshot <路径>
 ```
 
+发布改了接口版本以后第一次 `open`，页面写着「正在下载新版本」时，工具会当成停用退出，新网页来不及装好，再开几次也一样（2026-12-24 遇到）。用同一份浏览器资料打开页面、不动它，等它自己刷新（那次约 6 秒），之后 `open` 就正常。
+
 用完先结束 `open` 进程（Ctrl-C，或停掉后台任务），再 `agent-browser close`。
 
 - 页面是 1440×900 的桌面宽度（Coordinator 页面窄屏打不开）。

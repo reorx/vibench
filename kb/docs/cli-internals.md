@@ -175,12 +175,30 @@ tags:
 
 ## 管理命令
 
-0.17.0 加入（P3a spec T4、C3–C5、D1）。名单在 `src/admin/commands.ts`：`setup`、`status`、`diagnostics`、`upgrade`、`rollback`、`pair-link`、`user`、`relay`、`direct`、`logs`、`service`、`config`、`uninstall`、`dir`、`service-run`（launchd 用），运维 `import-issues`、`stop-session`、`remove-verification`、`import-dev`、`sync-dev`。
+0.17.0 加入（P3a spec T4、C3–C5、D1）。名单在 `src/admin/commands.ts`：`setup`、`status`、`open`、`diagnostics`、`upgrade`、`rollback`、`pair-link`、`user`、`relay`、`direct`、`logs`、`service`、`config`、`uninstall`、`dir`、`service-run`（launchd 用），运维 `import-issues`、`stop-session`、`remove-verification`、`import-dev`、`sync-dev`。
 
-`src/admin/` 各文件：`home.ts`（根目录）、`config.ts`（`config.toml`）、`manifest.ts`、`launchd.ts`（plist、`launchctl`）、`launcher.ts`（`service-run`）是地基；`context.ts`（`AdminContext`）、`io.ts`（问答、确认）、`package.ts`（解包、核对）、`devices.ts`（包旁边的设备程序）、`state.ts`（`run/state.json`、`run/upgrade.json`、`current`/`previous`、锁）、`upgrade.ts`（升级、回滚、恢复、清理）、`signature.ts`、`portless.ts`、`services.ts`（起停和健康检查）、`node-admin.ts`、`owner.ts`（owner socket）、`setup.ts`、`status.ts`、`unattended.ts`、`ops.ts`（user、relay、logs、service、运维）、`config-command.ts`（含 D1 的 `devices.bind` 检查）、`uninstall.ts`。
+`src/admin/` 各文件：`home.ts`（根目录）、`config.ts`（`config.toml`）、`manifest.ts`、`launchd.ts`（plist、`launchctl`）、`launcher.ts`（`service-run`）是地基；`context.ts`（`AdminContext`）、`io.ts`（问答、确认）、`package.ts`（解包、核对）、`devices.ts`（包旁边的设备程序）、`state.ts`（`run/state.json`、`run/upgrade.json`、`current`/`previous`、锁）、`upgrade.ts`（停服务以后的升级事务、回滚、恢复、清理）、`prepare.ts`（解包、核对、演练、磁盘）、`download.ts`、`obtain.ts`（下载并检查成一份可以装的）、`staged.ts`（`versions/.ready/` 和 `.incoming-*`）、`progress.ts`（`run/update.json`）、`updater.ts`（后台更新程序）、`update-entry.ts`（隐藏入口 `__update`）、`upgrade-command.ts`（终端和会话里的 `upgrade`）、`device-store.ts`（本机设备库的副本和换回）、`underway.ts`（`service-run` 看到升级标记时等、开始恢复还是照常启动）、`recovery.ts`（另起进程恢复、能不能启动的核对）、`signature.ts`、`portless.ts`、`services.ts`（起停和健康检查）、`node-admin.ts`、`owner.ts`（owner socket）、`setup.ts`、`status.ts`、`open.ts`（在浏览器里打开本机网页，`setup` 也用它）、`unattended.ts`、`ops.ts`（user、relay、logs、service、运维）、`config-command.ts`（含 D1 的 `devices.bind` 检查）、`uninstall.ts`。
 
-- **会话内的管理命令**（C5）：`main.ts` 动态加载管理命令之前用 `allowedInSession` 检查完整参数。只允许帮助、`status [--json]` 和 `sessionUpgradeSource` 认出的显式升级。升级由 `sessionUpgrade` 在独立进程组执行，详见 [升级与回滚](deployment.md#升级与回滚)。`test/admin/refusal.test.ts`、`binary.test.ts` 守着。
-- **互斥和中断**：`withLock` 的锁，pid 已不在的自动接管。`run/upgrade.json` 在时照常的只读命令（`cli.ts` 的 `readsOnly`）是 `status`、`logs`、`dir`、`config get|list`、`relay status`、`direct status`、`service status`、`pair-link`。
+- **会话内的管理命令**（C5）：`main.ts` 动态加载管理命令之前用 `allowedInSession` 检查完整参数。只允许帮助、`status [--json]` 和 `sessionUpgradeSource` 认出的显式升级。升级由 `sessionUpgrade` 交给后台更新程序，它注册不上时另起一个独立进程组执行（`detachedUpgrade`），详见 [升级与回滚](deployment.md#升级与回滚)。`test/admin/refusal.test.ts`、`binary.test.ts` 守着。
+- **互斥和中断**：`withLock` 的锁，pid 已不在的自动接管。`run/upgrade.json` 在时照常的只读命令（`cli.ts` 的 `readsOnly`）是 `status`、`open`、`logs`、`dir`、`config get|list`、`relay status`、`direct status`、`service status`、`pair-link`。
+- **谁拿着锁**（`packages/home` 的 `lockHolder`，`withLock`、`service-run` 和 Server 共用）：锁文件里的 pid 活着、并且那个进程不比锁文件晚启动，才算有人拿着。断电重启后旧 pid 可能已经是别的进程。
+- **中断后的恢复**（[transaction.md](../plans/2026-12-23-in-app-update/transaction.md) T5、T7–T9）：判断都在 `underway.ts` 的 `ChangeWatch`。
+  - 标记在、锁有人拿、阶段是 `starting`：给 Server 传 `VIBENCH_HELD_BY`、`VIBENCH_LOCAL_DISPATCHER_ID`，它在标记删掉之前不开门。其他阶段：等。
+  - 标记在、锁没人拿：`service-run server` 用 `recoverInBackground` 叫后台更新程序来退回；要退回的版本没有它（`__update probe` 不认识）时，`recovery.ts` 另起一个进程组运行 `upgrade --recover`（`bootout` 停掉 `service-run` 时杀不到它）。一次运行最多起一次。`service-run dispatcher` 只等。
+  - 恢复进程拿到锁以后自己判断要不要退回。次数、失败时间和原因在标记的 `recovery` 里：被杀可以再试，最多 3 次；换不回来就写 `failedAt`，此后不再自动试，`service-run` 照常启动，启动前用 `startProblem` 核对库不比程序新。
+  - 恢复进程的环境是白名单（`recovery.ts` 的 `ENV`），`VIBENCH_LAUNCHCTL` 必须在里面：漏掉它，临时主机的恢复会在认主之前报错停下。
+- **后台更新程序**（[updater.md](../plans/2026-12-23-in-app-update/updater.md)，`updater.ts`）：
+  - `__update start download|restart --expect <版本>` 登记任务后就退出，打印一行 JSON；`__update cancel` 同样；`__update run <做什么> <编号>` 只由 launchd 运行。`__update get release`、`get devices <版本> <平台>` 替 Server 取公开版本的两个小文件，不拿锁、不写文件，更新进行中也能运行；回答里只有走法的名字和退出码，不带 curl 的原话，因为代理地址写错时原话里可能有密码。会话里都拒绝。根目录一定由 `VIBENCH_HOME` 给。
+  - **联网的走法只有 `download.ts` 的 `routesTo` 一份**：检查、下载、终端升级都用它，新加一处联网也从它取。有没有这个文件看 HTTP 状态码，不看 curl 的退出码：HTTP/2 的 404 退出码是 56，HTTP/1.1 的是 22，代理自己答 404 时状态码是 0。
+  - 要做什么写在 `run/update.json` 的 `request` 里，不经命令行参数，因为里面可能有带密码的代理地址。`request` 只有 CLI 读。
+  - 任务运行 `versions/<旧>/bin/vibench`：`bin/` 中途会被换掉，被杀后重新启动的必须是同一份程序。
+  - **做完一律以 0 退出**，失败也是：plist 是 `KeepAlive.SuccessfulExit=false`，只有被杀才会重新启动。重新启动时看到 `run/update.json` 里已经有 `pid`，就只收拾现场。
+  - **能不能取消只有一个分界**：`decide()` 用 `link(2)` 抢 `run/update-<编号>.decided`，更新程序和取消谁先写谁算，所以两边同时来也不会各做一半。
+  - 任务退出后仍登记在 launchd 里（已加载、没有运行），下一次 `start` 和卸载时 `bootout`。
+  - 子进程和 plist 的环境只有 `HOME`、`PATH`、`VIBENCH_HOME`，临时主机另有 `VIBENCH_LAUNCHCTL`；漏掉它就会去找真的 launchd。
+- **进度的写入顺序**：`run/state.json` → 进度写 `succeeded` → 清标记。标记一清 Server 就开门，网页连上时要已经读得到结果。换回时等旧版本确认正常才写 `failed`；换不回去时先写好 `stuck` 再启动服务。
+- **给用户看的失败原因只有一份**（`packages/home` 的 `failureMessage`），和 `pages.md`「没成功」那张表逐条对照，`test/admin/updater.test.ts` 守着。
+- **`revert` 最后才换程序**：设备库 → Server 库 → 程序。中途停下时留着的是新程序，两个库它都认识。升级和回滚都先写标记再动文件，任何一步被杀，从头再做一遍结果相同。
 - **碰库的事交给版本自己的程序**（T4、T5，不在管理命令的进程里开库）：快照、迁移条数、迁移演练经 `dbTools(ctx, <版本目录>)`，当前版本和新包各跑各的。版本目录没有 `node/`（0.33.0 起的包，[Server 迁到 Bun](../plans/2026-12-07-runtime-layering/server-on-bun.md)）就跑它的 `bin/vibench __db-tools <子命令和参数>`；有就用它的 Node 跑 `server/cli/db-tools.mjs`，两者参数、输出和退出码相同，环境都只有 `HOME PATH TMPDIR`。`user`、`relay`、运维命令是当前版本的 `bin/vibench __server-cli <脚本>`（`node-admin.ts` 的 `runServerScript`；带 `node/` 的版本仍是它的 `server/cli/*.mjs`），环境和 `service-run` 给 Server 的相同。带 Node 的两条分支留到可回滚的版本里不再有带 `node/` 的。
 - **新包里不能有任何 `node/` 条目**：旧版本的 `vibench` 见到 `<版本目录>/node` 就用它跑 db-tools（0.32.3 过渡版的分流规则）。
 - **测试用的坏包**：`build.json` 带 `testOnly` 的包只在 `VIBENCH_ALLOW_TEST_PACKAGE=1` 时接受，并打印醒目的警告。
@@ -206,13 +224,14 @@ tags:
 
 ### Server 的入口（`__server`、`__db-tools`、`__server-cli`）
 
-0.33.0 起 Server 编进 `bin/vibench`（[server-on-bun](../plans/2026-12-07-runtime-layering/server-on-bun.md) B6 的 C；Dispatcher 仍是 `bin/vibench-dispatcher`），包里没有 Node。三个隐藏入口不进任何用法，只给 `service-run`、升级、`install.sh` 和发布用（`src/entries.ts`）：
+0.33.0 起 Server 编进 `bin/vibench`（[server-on-bun](../plans/2026-12-07-runtime-layering/server-on-bun.md) B6 的 C；Dispatcher 仍是 `bin/vibench-dispatcher`），包里没有 Node。四个隐藏入口不进任何用法，只给 `service-run`、升级、`install.sh` 和发布用（`src/entries.ts`）：
 
 | 入口 | 跑什么 | 谁调用 |
 |---|---|---|
 | `__server` | `apps/server/src/main.ts` | `service-run server`（`launcher.ts` 的 `childCommand`：`current/bin/vibench __server`） |
 | `__db-tools <子命令> …` | `apps/server/src/cli/db-tools.ts`，约定见 rl-p4-bridge（私有归档 2026-12-07-rl-p4-bridge.md）「`__db-tools` 约定」 | `dbTools`、`install.sh` 读迁移数 |
 | `__server-cli <脚本> …` | `apps/server/src/cli/<脚本>.ts`：`relay`、`direct`、`set-user`、`session-stop`、`verification-remove`、`dev-to-live`、`smoke` | `ops.ts`、`direct.ts`，`smoke` 给 `deploy/release/verify.ts` |
+| `__service-plist <server\|dispatcher>` | 不是 Server 的：打印这个版本的 plist，根目录、`HOME`、`PATH` 取环境变量 | `launchdServices.start` 写 plist 时，运行 `bin/vibench` 的这个入口；失败就用自己的写法 |
 
 - **会话里拒绝**：`main.ts` 最先看第一个参数，是隐藏入口且在会话里（`inSession`）就以 `SESSION_REFUSAL` 退出 1，带 `--help` 也一样，不加载 Server 的任何代码。`test/entries.test.ts` 守着。
 - **入口只做自己参数里的事**：不解析根目录、不读 `config.toml`、不套生产根目录守卫（升级时它从 `versions/.incoming-<pid>/bin/vibench` 运行）。`process.argv` 去掉入口自己的词后交给 Server 的模块，模块照原样读 `process.argv.slice(2)`；例外是 `__db-tools migrate-check` 先看系统版本，低于 macOS 15 就按 db-tools 的失败格式报 `macos_unsupported`，旧版的 `vibench upgrade` 靠它在停服务之前拒绝（`deployment.md`「系统要求」）；`verification-remove`、`dev-to-live` 只在 `import.meta.main` 时自己运行，这里调它们导出的函数。`__db-tools migrate-check` 不给 `--migrations` 时，默认目录在二进制里不存在，报 `usage`。
@@ -265,6 +284,9 @@ tags:
 
 - **`service-run`**（`launcher.ts`）：Server 是当前版本自己的（`childCommand`）：`current/bin/vibench __server`，带 `node/` 的版本是 `current/node/bin/node current/server/main.mjs`；Dispatcher 是 `bin/vibench-dispatcher --config dispatcher.toml`。退避规则同旧 live 形态（连续短命时 5、10、20…封顶 300 秒）；Dispatcher 等 `/healthz`（最多 `service.health_seconds`）和配了的 Claude 代理（最多 `service.proxy_wait_seconds`），超时都照常启动；环境是白名单（Server：`HOME USER LOGNAME PATH TMPDIR LANG LC_*` 加 `serverEnv()`；Dispatcher 再加 `SHELL SSH_AUTH_SOCK`、`agent_env`、非默认根目录时的 `VIBENCH_HOME`）；日志 `<ISO 时间> 行`、标准错误加 `ERR`、自己的话加 `vibench:`，10 MB 轮转、留 3 份旧的；SIGTERM/SIGINT 只转给子进程，ExitTimeOut 前 3 秒还没退就 SIGKILL；主动停止清掉退避。
 - **LaunchAgent**：`launchdServices.start` 在 `bootstrap` 之前建 `logs/`（plist 的 `StandardOutPath` 在里面，`install.sh` 不建它；C6 用真会起进程的假 launchctl 查出来的）。plist 的 PATH 只有 `setup` 和 `service enable` 取当前终端的，`start` 和升级保留已有的。
+- **真的 `launchctl` 只给账号自己的 `HOME` 用**（`launchd.ts` 的 `launchctlProgram`）：有 `VIBENCH_LAUNCHCTL` 就用它；没有，而 `HOME` 不是 `/usr/bin/id -P` 给的主目录，就抛错。launchd 的标签每个账号只有一份，不分 `HOME` 和根目录。Bun 的 `homedir()`、`userInfo().homedir` 都跟着 `HOME` 走，不能用来判断。
+- **停、启之前先认主**（`services.ts` 的 `foreignJob`）：`launchctl print` 里的 plist 路径和程序都要属于这个根目录和 `HOME`。`launchdServices` 的 `start`、`stop`、`disable` 在写任何东西之前核对，`upgrade`、`rollback`、恢复一开始用 `requireOwnJobs` 核对两个。`status`、`service status`、`diagnostics` 遇到别的安装的任务，说明它是谁的，不当作自己的。
+- 原因：2026-12-24 一个临时主机的自动恢复漏了替身，用真的 `launchctl` 停了 live。
 - **健康检查用 `node:http`，不用 `fetch`**：Bun 的 `fetch` 对 127.0.0.1 也走代理变量（见「请求与输出」）。owner socket 用 `fetch` 的 `unix` 选项，`runAdmin` 先 `bypassProxy()`。
 
 ### 管理命令的测试
@@ -273,8 +295,9 @@ tags:
 
 - `support/fake-package.ts` 造假发布包：真实的目录和两份清单，Server、db-tools、各脚本是 `support/package/` 里的 Node 小程序，两个二进制是 shell 脚本，库是 JSON。`node: false` 造不带 `node/` 的版本目录，它的 `bin/vibench` 替身把每次 `__db-tools` 记进 `FakePackage.calls`，`__server-cli <脚本>` 转给 `ops.mjs`（记下 `program`）。替身 `db-tools.mjs` 的输出形状由 `test/entries.test.ts` 对着真实的 `__db-tools` 核对。
 - `support/context.ts` 的 `testContext()` 给临时根目录、预先写好的回答、假 `launchctl`、固定的 Mac 事实（`fixedSystem`），服务是真的 `service-run` 进程（`processServices`）；`support/host.ts` 的 `installedHost()` 是 setup 之后的样子。
-- `VIBENCH_LAUNCHCTL` 指向 `support/fake-tool` 的符号链接；要测 plist 和 launchctl 的调用顺序时用真的 `launchdServices` 加这个假 launchctl，要测服务真的起来时用 `processServices`。
+- `VIBENCH_LAUNCHCTL` 指向 `support/fake-tool` 的符号链接，另起的进程也要给它，漏了会报错而不是去用真的；要测 plist 和 launchctl 的调用顺序时用真的 `launchdServices` 加这个假 launchctl，要测服务真的起来时用 `processServices`。
 - 假包的程序经解释器运行（`testRuntime`）：每个新的可执行文件第一次运行都要等 XProtect 扫描。
 - owner socket 的路径不能超过 104 字节，`installedHost()` 的根目录要短。
+- `support/instant.ts` 的主机把服务和 db-tools 放在测试进程里跑，给要走遍每个中断点的测试用（起真的进程每条要几秒）；`interrupt.test.ts` 有一条在两种主机上各跑一次，核对它们一致。
 - 进程级信号测试经 `support/service-run-entry.ts`；在真实 launchd 上做探针只能用 `dev.vibench.p3a-probe.*` 标签，用完 bootout 并删 plist。
 - Bun 在 `$HOME/Library/Caches/bun` 写转译缓存，要数临时 HOME 里有什么，就给子进程设 `BUN_RUNTIME_TRANSPILER_CACHE_PATH=0`（`refusal.test.ts`）。

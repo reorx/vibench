@@ -1,6 +1,7 @@
 import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from 'react';
 import {
   recapFailed,
+  recapInterrupted,
   recapFrom,
   recapLead,
   recapMessage,
@@ -15,6 +16,7 @@ import { clockOn } from '../../lib/format.ts';
 import type { CoordinatorRecapItem } from '../../lib/api/types.ts';
 import type { BlockRecap, ThreadEntry } from '../../lib/coordinator-thread.ts';
 import type { WorkerView } from '../../lib/coordinator-view.ts';
+import { CardAtWork } from './InterruptRouter.tsx';
 import { Ic, Inline } from './parts.tsx';
 import './recap.css';
 
@@ -89,13 +91,13 @@ export function RecapCard({ n, recap }: { n: number; recap: BlockRecap }) {
   const { open, toggle } = useCardOpen(state, newest);
   if (!state) return null;
   const anchor = recap.written ? { 'data-anchor': recap.written.seq } : {};
-  const failed = state === 'failed';
+  const unwritten = state === 'failed' ? recapFailed : state === 'interrupted' ? recapInterrupted : null;
   if (!open)
     return (
       <FoldedCard
         name="Recap"
-        icon={failed ? 'alert' : 'recap'}
-        title={failed ? recapFailed.title : 'Recap'}
+        icon={unwritten ? UNWRITTEN_ICONS[state]! : 'recap'}
+        title={unwritten?.title ?? 'Recap'}
         headline={writtenRecap(recap.written)?.headline}
         at={(recap.request ?? recap.written)?.at}
         anchor={anchor}
@@ -106,8 +108,14 @@ export function RecapCard({ n, recap }: { n: number; recap: BlockRecap }) {
     <section className="recap" aria-label="Recap" aria-busy={state === 'writing'} {...anchor}>
       {state === 'written' ? (
         <Written recap={recap} onClose={newest ? undefined : toggle} />
-      ) : failed ? (
-        <CardFailed card={recap} words={recapFailed} onClose={newest ? undefined : toggle} onAgain={onAgain} />
+      ) : unwritten ? (
+        <CardUnwritten
+          card={recap}
+          icon={UNWRITTEN_ICONS[state]!}
+          words={unwritten}
+          onClose={newest ? undefined : toggle}
+          onAgain={onAgain}
+        />
       ) : (
         <CardWriting icon="recap" title="Recap" words="正在整理这段时间的事" />
       )}
@@ -153,10 +161,7 @@ export function CardWriting({ icon, title, words }: { icon: string; title: strin
   return (
     <>
       <CardBar icon={icon} title={title} />
-      <p className="rc-wait" role="status">
-        {words}
-        <span>写好了就显示在这里</span>
-      </p>
+      <CardAtWork words={words} />
     </>
   );
 }
@@ -272,14 +277,19 @@ export function Source({ source }: { source: RecapRef }) {
   );
 }
 
-/** The Router replied without writing it: said so, with the same words to send again on the newest. */
-export function CardFailed({
+/** The icon of a card nothing was written for: not written though the Router replied, or stopped by the user. */
+export const UNWRITTEN_ICONS: Partial<Record<RecapState, string>> = { failed: 'alert', interrupted: 'stop' };
+
+/** Nothing was written for it: said why, with the same words to send again on the newest. */
+export function CardUnwritten({
   card,
+  icon,
   words,
   onClose,
   onAgain,
 }: {
   card: BlockRecap;
+  icon: string;
   words: { title: string; detail: string };
   onClose?: () => void;
   /** Sends the same words again; without it they cannot be. */
@@ -295,7 +305,7 @@ export function CardFailed({
   };
   return (
     <>
-      <CardBar icon="alert" title={words.title} onClose={onClose} />
+      <CardBar icon={icon} title={words.title} onClose={onClose} />
       <div className="rc-wait">
         {words.detail}
         {/* Only the newest: an older one's words would start from somewhere else by now. */}

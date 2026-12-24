@@ -18,6 +18,7 @@ import {
   notOpenWords,
   pastReviews,
   pressGuard,
+  questionTitle,
   requestedFiles,
   reviewActions,
   reviewAttention,
@@ -30,7 +31,9 @@ import {
   sendTip,
   sendWords,
   shelveWords,
+  tabWords,
   versionNote,
+  viewerRow,
   waitingFiles,
   workerReview,
 } from '../src/lib/coordinator-reviews.ts';
@@ -82,8 +85,11 @@ const NO_DRAFT: AnnotationDraft = {
   why: '',
   annotations: [],
   items: [],
+  marks: [],
   words: '',
+  wordPictures: [],
   placed: {},
+  marked: {},
   back: [],
   sending: false,
   failure: null,
@@ -219,6 +225,165 @@ describe('查看器', () => {
     expect(groupTitle([{ ...PLAN, about: null }])).toEqual({ task: null, text: 'search-api 交的文件' });
   });
 
+  it('组标题：不同 Task 的一组有自己的名字就写它；问题附了两份以上总是写那道题', () => {
+    const same = { ...CLI, about: PLAN.about };
+    const name = '验证时交的文件';
+    expect(groupTitle([PLAN, CLI], { name })).toEqual({ task: null, text: name });
+    expect(groupTitle([PLAN, same], { name })).toEqual({ task: 'T1', text: '搜索接口' });
+    const question = questionTitle([{ n: 12, question: '第 7 天要不要再提醒一次' }]);
+    expect(question).toEqual({ task: 'Q12', text: '第 7 天要不要再提醒一次' });
+    expect(groupTitle([PLAN, CLI], { name, question })).toEqual(question);
+    expect(groupTitle([PLAN, same], { name, question })).toEqual(question);
+    expect(groupTitle([PLAN], { name, question })).toEqual({ task: 'T1', text: '搜索接口' });
+    const three = [1, 2, 3].map((n) => ({ n, question: `第 ${n} 题` }));
+    expect(questionTitle(three)).toEqual({ task: null, text: '3 个问题的参考文件' });
+  });
+
+  describe('一排放哪几份', () => {
+    const turn = (n: number, at: number | null, fields: Partial<CoordinatorArtifact> = {}) =>
+      file(n, `第 ${n} 个`, { worker: 'design', sessionNumber: 1, turn: at, about: PLAN.about, ...fields });
+    const [a7, a8, a9, a10] = [turn(7, 1), turn(8, 2), turn(9, 3), turn(10, 3)];
+    const [a14, a15, a16, a17] = [turn(14, 5), turn(15, 5), turn(16, 5), turn(17, 5)];
+    const list = [a7, a8, a9, a10, a14, a15, a16, a17];
+    const second = requestAt(120);
+    const reviews = [
+      review(8, 'lgtm'),
+      review(9, 'waiting', { request: second }),
+      review(10, 'comments', { request: second }),
+      review(17, 'lgtm', { request: requestAt(130) }),
+    ];
+    const dealt = reviews.map((each) => (each.state === 'waiting' ? { ...each, state: 'lgtm' as const } : each));
+    const row = (
+      opened: CoordinatorArtifact,
+      read: Partial<Parameters<typeof viewerRow>[1]> = {},
+    ): [string[], boolean] => {
+      const { files, together } = viewerRow(opened, { reviews, list, ...read });
+      return [files.map(artifactId), together];
+    };
+
+    it('同一次请你审阅的几份里还有没处理的：就是那几份，从哪里点开都一样', () => {
+      expect(row(a9)).toEqual([['A9-1', 'A10-1'], true]);
+      expect(row(a10, { among: { files: [a10, a7] } })).toEqual([['A9-1', 'A10-1'], true]);
+    });
+
+    it('都处理完了，单独点开：还是最近一次一起请你审阅的那几份，同一个 Task 的别的文件不在', () => {
+      expect(row(a9, { reviews: dealt })).toEqual([['A9-1', 'A10-1'], false]);
+      expect(row(a10, { reviews: dealt })).toEqual([['A9-1', 'A10-1'], false]);
+      expect(row(a8)).toEqual([['A8-1'], false]);
+    });
+
+    it('点开旧版：显示那一版，其余的是最新版，发完就关', () => {
+      const newer = [...list, turn(9, 6, { version: 2, entry: 300 }), turn(10, 6, { version: 2, entry: 301 })];
+      expect(row(a9, { list: newer })).toEqual([['A9-1', 'A10-2'], false]);
+    });
+
+    it('改过又单独请你审阅的，算新的那一次', () => {
+      const again = dealt.map((each) => (each.n === 10 ? { ...each, request: requestAt(140) } : each));
+      expect(row(a9, { reviews: again })).toEqual([['A9-1'], false]);
+      expect(row(a9, { reviews: again, among: { files: [a9, a10] } })).toEqual([['A9-1', 'A10-1'], false]);
+    });
+
+    it('从一组里点开：就是那几份，照那一组写的版本，按编号排；同一个文件给了两版只占一个', () => {
+      const a7again = turn(7, 6, { version: 2, entry: 300 });
+      const all = [...list, a7again];
+      expect(row(a14, { list: all, among: { files: [a14, a7] } })).toEqual([['A7-1', 'A14-1'], false]);
+      expect(row(a14, { list: all, among: { files: [a7, a14, a7again] } })).toEqual([['A7-2', 'A14-1'], false]);
+      expect(row(a7, { list: all, among: { files: [a7, a14, a7again] } })).toEqual([['A7-1', 'A14-1'], false]);
+    });
+
+    it('没请你审阅过的：同一回合交的几份，请你审阅过的不在；请了又撤回的算没请过', () => {
+      expect(row(a15)).toEqual([['A14-1', 'A15-1', 'A16-1'], false]);
+      const withdrawn = reviews.map((each) => (each.n === 17 ? { ...each, state: 'withdrawn' as const } : each));
+      expect(row(a17, { reviews: withdrawn })).toEqual([['A14-1', 'A15-1', 'A16-1', 'A17-1'], false]);
+      // Commented on, but never asked for.
+      const said = [...reviews, review(14, 'comments', { request: null })];
+      expect(row(a14, { reviews: said })).toEqual([['A14-1', 'A15-1', 'A16-1'], false]);
+    });
+
+    it('别的 Worker、别的会话、别的回合交的不在；不知道是哪一回合的只有它自己', () => {
+      const others = [turn(18, 5, { worker: 'api' }), turn(19, 5, { sessionNumber: 2 }), turn(20, 4)];
+      expect(row(a15, { list: [...list, ...others] })).toEqual([['A14-1', 'A15-1', 'A16-1'], false]);
+      const lost = [turn(21, null), turn(22, null)] as const;
+      expect(row(lost[0], { list: [...list, ...lost] })).toEqual([['A21-1'], false]);
+    });
+
+    it('那一组的名字只跟着那一组走', () => {
+      const among = { files: [a7, a14], name: '验证时交的文件' };
+      expect(viewerRow(a7, { reviews, list, among }).name).toBe('验证时交的文件');
+      expect(viewerRow(a9, { reviews, list, among: { ...among, files: [a9, a7] } }).name).toBeUndefined();
+      expect(viewerRow(a9, { reviews: dealt, list }).name).toBeUndefined();
+      expect(viewerRow(a15, { reviews, list }).name).toBe('design 交的文件');
+    });
+
+    // Whatever was submitted, asked for and dealt with, and from wherever it is opened.
+    it('任意文件、请求和入口：点开的总在，每个文件一个，按编号排；单独点开的要么全请过要么全没请过', () => {
+      const one = fc.record({
+        versions: fc.array(fc.option(fc.integer({ min: 1, max: 3 }), { nil: null }), { minLength: 1, maxLength: 3 }),
+        worker: fc.constantFrom('design', 'api'),
+        state: fc.constantFrom('waiting', 'lgtm', 'comments', 'shelved', 'withdrawn', 'none', 'none'),
+        request: fc.constantFrom(100, 110, null),
+      });
+      const property = fc.property(
+        fc.array(one, { minLength: 1, maxLength: 8 }),
+        fc.nat(),
+        fc.option(fc.array(fc.nat(), { maxLength: 6 }), { nil: undefined }),
+        (files, pick, from) => {
+          const list = files.flatMap(({ versions, worker }, k) =>
+            versions.map((at, v) => turn(k + 1, at, { version: v + 1, worker, entry: (v + 1) * 100 + k })),
+          );
+          const reviews = files.flatMap(({ state, request, versions }, k) =>
+            state === 'none'
+              ? []
+              : [
+                  review(k + 1, state as CoordinatorReview['state'], {
+                    version: versions.length,
+                    // Only what was written on can stand without a request.
+                    request: request === null && state === 'comments' ? null : requestAt(request ?? 100),
+                  }),
+                ],
+          );
+          const opened = list[pick % list.length]!;
+          const among = from && { files: from.map((at) => list[at % list.length]!) };
+          const row = viewerRow(opened, { reviews, list, among });
+          expect(row.files).toContain(opened);
+          const numbers = row.files.map(({ n }) => n);
+          expect(numbers).toEqual([...new Set(numbers)].sort((a, b) => a - b));
+          expect(row.together).toBe(reviewGroup(opened, { reviews, list }) !== null);
+          if (among && !row.together)
+            for (const each of row.files) expect([opened, ...among.files]).toContain(each);
+          if (among) return;
+          const asked = (n: number) =>
+            reviews.some((each) => each.n === n && each.request !== null && each.state !== 'withdrawn');
+          expect(new Set(numbers.map(asked)).size).toBe(1);
+          for (const each of row.files)
+            if (each !== opened) expect(each.version).toBe(files[each.n - 1]!.versions.length);
+        },
+      );
+      fc.assert(property, { numRuns: 400 });
+    });
+  });
+
+  it('标签右边的字：等你审阅、发过的写当时怎么处理的，之后又交了新版的前面加「旧版」', () => {
+    const said = (state: CoordinatorReview['state'], fields: Partial<CoordinatorReview> = {}) =>
+      tabWords(review(3, state, fields), PLAN, PLAN);
+    expect(said('waiting')).toBe('等你审阅');
+    expect(said('lgtm')).toBe('LGTM 过');
+    expect(said('comments')).toBe('提过意见');
+    expect(said('shelved')).toBe('已搁置');
+    expect(said('withdrawn')).toBe('撤回了');
+    const after = (state: CoordinatorReview['state']) => tabWords(review(3, state), PLAN_2, PLAN_2);
+    expect(after('lgtm')).toBe('旧版 LGTM 过');
+    expect(after('comments')).toBe('旧版提过意见');
+    expect(after('shelved')).toBe('旧版已搁置');
+    // It waits as its latest version, whichever was asked for.
+    expect(after('waiting')).toBe('等你审阅');
+    expect(after('withdrawn')).toBe('撤回了');
+    expect(tabWords(null, PLAN, PLAN)).toBeNull();
+    // Shown as an older version.
+    for (const state of ['waiting', 'lgtm'] as const) expect(tabWords(review(3, state), PLAN, PLAN_2)).toBe('旧版');
+    expect(tabWords(null, PLAN, PLAN_2)).toBe('旧版');
+  });
+
   it('三个按钮什么时候在', () => {
     const buttons = (shown: CoordinatorArtifact, reviews: CoordinatorReview[], list = LIST) => {
       const { shelve, lgtm } = reviewActions(shown, { reviews, list });
@@ -296,8 +461,9 @@ describe('查看器', () => {
   it('只数最新版上的，加上正在看的那一版上的意见；旧版上的 LGTM 不发', () => {
     const list = [...LIST, PLAN_2];
     const held = { 'A3-1': { ...written('旧版上的'), verdict: 'lgtm' as const }, 'A3-2': LGTM };
-    expect(of(pile(held, { shown: PAGE, list }).going)).toEqual(['A3-2']);
-    const old = pile(held, { shown: PLAN, list });
+    const group = [PLAN_2, PAGE, CLI];
+    expect(of(pile(held, { shown: PAGE, group, list }).going)).toEqual(['A3-2']);
+    const old = pile(held, { shown: PLAN, group, list });
     expect(old.going.map(({ artifact, draft }) => [artifactId(artifact), draft.verdict])).toEqual([
       ['A3-2', 'lgtm'],
       ['A3-1', null],
@@ -326,6 +492,12 @@ describe('查看器', () => {
     const alone = pile({ 'A3-1': written('整体', 61) }, { group: [PLAN] });
     expect(alone.left).toEqual({ artifact: 'A3-1', sent: 50, left: 12 });
     expect(full.left).toBeNull();
+  });
+
+  it('一排里照旧版放着的一份，写在它上面的也算在一起发的里', () => {
+    const list = [...LIST, PLAN_2];
+    const out = pile({ 'A3-1': written('旧版上的一句'), 'A8-1': LGTM }, { shown: CLI, group: [PLAN, CLI], list });
+    expect(out.going.map(({ artifact }) => artifactId(artifact))).toEqual(['A3-1', 'A8-1']);
   });
 
   it('Send 上的提示：先处理、还有谁没处理', () => {
@@ -541,11 +713,10 @@ describe('查看器', () => {
     expect(versionNote(review(3, 'withdrawn'), PLAN)).toBeNull();
   });
 
-  it('发完说一句：发了哪几份，还剩什么', () => {
-    const done = { files: ['A8-1'], part: null, undone: 0, later: 0 };
-    expect(dealtWords(done)).toBe('A8-1 已发给 Coordinator');
-    expect(dealtWords({ ...done, undone: 1 })).toBe('A8-1 已发给 Coordinator，还有 1 份没处理');
-    expect(dealtWords({ ...done, files: ['A8-1', 'A9-1'] })).toBe('2 份已发给 Coordinator');
+  it('发完还不关时说一句：发了哪几份，还剩什么', () => {
+    const done = { files: ['A8-1'], part: null, undone: 1, later: 0 };
+    expect(dealtWords(done)).toBe('A8-1 已发给 Coordinator，还有 1 份没处理');
+    expect(dealtWords({ ...done, files: ['A8-1', 'A9-1'], undone: 2 })).toBe('2 份已发给 Coordinator，还有 2 份没处理');
     expect(dealtWords({ ...done, files: ['A8-1', 'A9-1'], later: 1 })).toBe(
       '2 份已发给 Coordinator，还有 1 份这次放不下，再点一次就发',
     );
@@ -686,6 +857,7 @@ describe('Thread 上', () => {
         { to: 'A3-1', quote: '引文', text: '这里' },
         { to: 'A5-1', text: '颜色太深' },
         { to: 'A5-1', item: 'C2', text: '这一项也是' },
+        { to: 'A5-1', spot: { rect: { x: 0, y: 0, w: 1, h: 1 }, shot: null }, text: '这一处也是' },
       ],
     );
     expect(filesSaid(said)).toEqual([

@@ -33,6 +33,12 @@
 .crd .refbox.loading .rb-ex { color: var(--text-3); }
 .crd .refbox.lost .rb-ex { color: var(--red); }
 .crd.mobile .refbox { min-height: 34px; font-size: 13px; }
+/* The pictures of what is said of it. */
+.crd .rb-pics { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; max-width: 100%; margin-top: 6px; }
+.crd .rb-pics > button { display: grid; place-items: center; min-width: 40px; height: 74px; overflow: hidden; border: 1px solid var(--line); border-radius: 7px; background: #fff; color: #6b7280; cursor: zoom-in; }
+.crd .rb-pics > button:disabled { cursor: default; }
+.crd .rb-pics img { width: auto; height: 72px; max-width: 220px; object-fit: contain; object-position: center; }
+.crd .rb-pics [aria-label='缩略图读取中'] { width: 96px; }
 
 /* ── Which message the input replies to: in the desktop's box, above the phone's. ── */
 .crd .composer.replying { padding-top: 8px; }

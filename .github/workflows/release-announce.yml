@@ -1,0 +1,101 @@
+# Announces a stable version in #announcements of the Discord server, and pushes the message to the servers that follow
+# the channel. Runs in the private repository only: the public one has the same file, and the job there is skipped.
+#
+#   called by site-deploy.yml   once the website is out and the check before announcing has passed
+#   by hand                     checks only, unless `check` is turned off
+#
+# Can be run again at any time: a version that is announced is not announced twice, whoever did it, and one that was
+# not pushed to the followers is only pushed. A failure takes nothing back, the version stays as it is published.
+#
+# The bot is one of its own that may do nothing but this. How it is set up, and its token replaced, is in
+# scripts/discord/SETUP.md. scripts/discord/test/workflow.test.ts holds this file to what is said here.
+name: release-announce
+run-name: ${{ inputs.check && 'check' || 'announce' }} ${{ inputs.version }}
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: 稳定版 X.Y.Z
+        type: string
+        required: true
+      check:
+        description: 只核对，不发送
+        type: boolean
+        default: false
+    secrets:
+      DISCORD_RELEASE_BOT_TOKEN:
+        required: true
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 稳定版 X.Y.Z，要是最新的那一个
+        type: string
+        required: true
+      check:
+        description: 只核对，不发送。取消勾选会真的发到公开频道
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  announce:
+    # Only our own scripts, on Node alone: nothing is installed next to the token.
+    name: 发公告
+    if: github.repository == 'reorx/vibench-full'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # Two at once could both find that the version is not announced yet.
+    concurrency:
+      group: release-announce
+      queue: max
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.18.0
+          package-manager-cache: false
+      # Also when site-deploy.yml has just done it: a run that is repeated days later may be of a version withdrawn since.
+      - name: 公布前核对
+        run: node deploy/release/ci/announce-check.ts "$VERSION"
+        env:
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+      # What was published, not what master says by now.
+      - name: 取这一版公开的更新记录
+        run: curl -fsSL --retry 3 --max-time 60 -o "$RUNNER_TEMP/CHANGELOG.md" "https://raw.githubusercontent.com/reorx/vibench/v$VERSION/CHANGELOG.md"
+        env:
+          VERSION: ${{ inputs.version }}
+      - name: ${{ inputs.check && '核对能不能发，不发送' || '发到 Discord' }}
+        run: |
+          if [ -z "$DISCORD_BOT_TOKEN" ]; then
+            echo "::error::私有仓库还没有密钥 DISCORD_RELEASE_BOT_TOKEN，写入的做法见 scripts/discord/SETUP.md"
+            exit 1
+          fi
+          node scripts/discord/cli.ts announce --version "$VERSION" --changelog "$RUNNER_TEMP/CHANGELOG.md" --target public --crosspost ${CHECK:+"$CHECK"} 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+        env:
+          VERSION: ${{ inputs.version }}
+          CHECK: ${{ inputs.check && '--check' || '' }}
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_RELEASE_BOT_TOKEN }}
+      - name: 没有做成时怎么补
+        if: failure()
+        run: |
+          tee -a "$GITHUB_STEP_SUMMARY" <<END
+
+          $VERSION 的 Discord 公告这一步没有做成。已经发布的版本和官网不受影响，不用回退。
+
+          先按上面的报错处理，再在这次运行的页面点 Re-run failed jobs。发过的不会再发，只补没做完的。
+          GitHub 用不了时，在开发主机的私有仓库里用 Vibench Bot 发：
+
+              mise exec -- node scripts/discord/cli.ts announce --version $VERSION --target public --crosspost
+          END
+        env:
+          VERSION: ${{ inputs.version }}

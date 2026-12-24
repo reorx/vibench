@@ -18,7 +18,23 @@ export interface VersionNotice {
 }
 
 export const UPGRADE_COMMAND = 'vibench upgrade';
-export function upgradeNotice(direction: 'mixed' | 'host_older' | 'web_older', pairing = false) {
+
+/** The page that goes with the Mac is on its way: the same words on every page, the pairing's too. */
+export const CHANGING_PAGE = '正在换成和 Mac 配套的网页';
+/** It could not be had: no network, no room. */
+export const CHANGE_FAILED = '没能换成和 Mac 配套的网页';
+/** It was opened, and the versions differ all the same. */
+export const CHANGED_IN_VAIN = '换过网页，还是和 Mac 对不上';
+
+/**
+ * What to do when no page helps. `noPage`: the site was asked for the Mac's page and has none (the Mac was
+ * not updated for so long, or its versions were withdrawn); otherwise it could not be asked (a browser
+ * without service workers).
+ */
+export function upgradeNotice(
+  direction: 'mixed' | 'host_older' | 'web_older',
+  { pairing = false, noPage = false }: { pairing?: boolean; noPage?: boolean } = {},
+) {
   const next = pairing ? '更新后再用新的配对链接。' : '';
   if (direction === 'web_older')
     return {
@@ -29,26 +45,28 @@ export function upgradeNotice(direction: 'mixed' | 'host_older' | 'web_older', p
       copy: undefined,
     };
   const copy = { kind: 'copy_command' } as const;
-  return direction === 'mixed'
-    ? {
-        title: '网页和 Mac 的版本对不上',
-        body: '先在这台 Mac 的终端运行 ' + UPGRADE_COMMAND + (pairing ? '。' + next : '，再回来重新检查。'),
-        copy,
-      }
-    : {
-        title: '这台 Mac 上的 Vibench 需要更新',
-        body:
-          '网页已经是新版，Mac 更新之前这里不能操作。Mac 上的会话照常进行。在这台 Mac 的终端运行 ' +
-          UPGRADE_COMMAND +
-          (pairing ? '。' + next : '，完成后这里自动连上。'),
-        copy,
-      };
+  if (direction === 'mixed')
+    return {
+      title: '网页和 Mac 的版本对不上',
+      body: '先在这台 Mac 的终端运行 ' + UPGRADE_COMMAND + (pairing ? '。' + next : '，再回来重新检查。'),
+      copy,
+    };
+  return {
+    title: noPage ? '这台 Mac 上的 Vibench 太久没更新' : '这台 Mac 上的 Vibench 需要更新',
+    body:
+      (noPage ? '请先在 Mac 上更新，更新之前这里不能操作。' : '网页已经是新版，Mac 更新之前这里不能操作。') +
+      'Mac 上的会话照常进行。在这台 Mac 的终端运行 ' +
+      UPGRADE_COMMAND +
+      (pairing ? '。' + next : '，完成后这里自动连上。'),
+    copy,
+  };
 }
 export const WEB_ADDRESS_GUIDE =
   '请在运行 Vibench 的 Mac 上，用安装时显示的地址打开网页。也可以用 localhost 或 127.0.0.1 加上网页端口（默认 4638）。要从局域网里的其他设备访问，在这台 Mac 上运行 vibench config set server.web_bind <这台 Mac 的 IP>，说明见文档的『远程访问』。';
 const REFRESH = { kind: 'refresh', label: '刷新' } as const;
 const FORCE_REFRESH = { kind: 'force_refresh', label: '仍然刷新' } as const;
 const RECHECK = { kind: 'recheck', label: '重新检查' } as const;
+const AGAIN = { kind: 'recheck', label: '再试一次' } as const;
 
 /** Writing the drafts down for after a reload failed (also said by the offline shell's 刷新, shell-update.ts). */
 export const DRAFTS_UNSAVED = '没发出的内容没能保存，刷新会丢失。先复制要留的内容，再刷新。';
@@ -108,68 +126,54 @@ export function versionNotice(
     };
   }
 
-  if (state.direction !== 'web_older') {
-    return {
-      tone: 'caution',
-      ...upgradeNotice(state.direction),
-      versions,
-      action: RECHECK,
-    };
-  }
   switch (outcome) {
+    case 'switching':
     case 'reloading':
       return {
         tone: 'caution',
-        title: '正在刷新到新版本',
-        body: '主机已经升级，网页刷新一次就能对上。没发出的内容已存在这个标签页里。',
+        title: CHANGING_PAGE,
+        body: 'Mac 上的 Vibench 换了版本。换好后会自动刷新一次，没发出的内容还在。',
         versions,
       };
     case 'reloaded_before':
       return {
         tone: 'caution',
-        title: '网页已刷新，仍比主机旧',
-        body: '已经为这个版本刷新过一次，可能新版本的网页还没发布完。稍后再刷新。',
+        title: CHANGED_IN_VAIN,
+        body: '已经为 Mac 的这个版本刷新过一次，不再自动刷新。没发出的内容还在。',
         versions,
-        action: REFRESH,
+        action: AGAIN,
       };
     case 'drafts_unsaved':
     case 'mark_unsaved':
       return {
         tone: 'caution',
-        title: '网页需要刷新到新版本',
-        body: `主机比这个网页新。${DRAFTS_UNSAVED}`,
+        title: '网页需要刷新一次',
+        body: `刷新后就是和 Mac 配套的网页。${DRAFTS_UNSAVED}`,
         versions,
         action: FORCE_REFRESH,
       };
-    case 'fetching_web':
+    case 'unsaved':
       return {
         tone: 'caution',
-        title: '正在下载新版本',
-        body: '主机已经升级。新版本的网页下载好后会自动刷新一次，没发出的内容会先存在这个标签页里。',
+        title: '网页需要刷新一次',
+        body: '刷新后就是和 Mac 配套的网页。这个网页上有改动还没保存，现在保存不了。先复制要留的内容，再刷新。',
         versions,
+        action: REFRESH,
       };
-    case 'no_newer_web':
+    case 'switch_failed':
       return {
         tone: 'caution',
-        ...upgradeNotice(state.direction),
+        title: CHANGE_FAILED,
+        body: '网络断了，或者这台设备的存储空间不够。原来的网页和没发出的内容都还在，联网后再试。一直不行，就完全退出浏览器再打开。',
         versions,
-        action: RECHECK,
-      };
-    case 'web_download_failed':
-      return {
-        tone: 'caution',
-        title: '新版本没能下载',
-        body: '主机比这个网页新，新版本的网页没有下载完（网络断了或存储空间不够）。稍后重新检查。',
-        versions,
-        action: RECHECK,
+        action: AGAIN,
       };
     default:
       return {
         tone: 'caution',
-        title: '网页需要刷新到新版本',
-        body: '主机比这个网页新，刷新后再连接。',
+        ...upgradeNotice(state.direction, { noPage: outcome === 'no_page' }),
         versions,
-        action: REFRESH,
+        action: RECHECK,
       };
   }
 }

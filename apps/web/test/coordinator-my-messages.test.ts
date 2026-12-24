@@ -8,6 +8,7 @@ import {
   systemEvent,
   userAnswers,
   userGroupAnswers,
+  userHandled,
   userMentions,
   userOverview,
   userPoints,
@@ -56,6 +57,11 @@ describe('我的消息：从已读到的条目里取', () => {
       ]),
     ]);
     expect(list.map(mineNote)).toEqual(['给 A3-2 提了 2 条意见', '', 'LGTM A5-1', '搁置了 A3-2']);
+  });
+
+  it('报告 Flag 已处理：正文是附言，说明里写是哪一个', () => {
+    const [item] = myMessages([userHandled(1, AT, { flag: 'F13', title: '各试一次' }, '前两步过了')]);
+    expect([item!.text, mineNote(item!)]).toEqual(['前两步过了', '已处理 F13 各试一次']);
   });
 
   it('回答按题拼成几行，带题号范围；整组的补充在最后', () => {

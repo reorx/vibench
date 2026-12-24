@@ -1,5 +1,5 @@
 import type { PairingOffer } from '@vibench/http';
-import { base64urlBytes } from '../tunnel/keys.ts';
+import { base64urlBytes, bytesBase64url } from '../tunnel/keys.ts';
 
 // The pairing link (kb/plans/2026-10-29-hosted-pwa-relay/pairing-login.md「配对信封与本地解析」):
 // `<the hosted page's origin>/#offer=<canonical unpadded base64url of the UTF-8 JSON>`, the JSON
@@ -46,6 +46,12 @@ export function parseOffer(input: string, build: OfferBuild): OfferResult {
   if (!offer) return refused('bad_offer');
   if (offer.relayUrl !== build.relayUrl) return refused('other_relay');
   return { ok: true, offer };
+}
+
+/** The fragment a link carries this offer in: what the page before a reload leaves the one after it. */
+export function offerFragment({ format, relayUrl, hostId, hostPublicKey, token }: PairingOffer): string {
+  const json = JSON.stringify({ format, relayUrl, hostId, hostPublicKey, token });
+  return `#offer=${bytesBase64url(new TextEncoder().encode(json))}`;
 }
 
 /** The offer's JSON, when it is exactly what the host writes. */

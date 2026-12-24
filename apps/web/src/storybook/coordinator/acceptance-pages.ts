@@ -5,6 +5,7 @@ import type {
   CoordinatorEntryVNext,
   CoordinatorPageResult,
 } from '../../lib/api/types.ts';
+import { refPictures, refSpot } from '../../lib/coordinator-annotations.ts';
 import { artifactId, parseArtifactId } from '../../lib/coordinator-artifacts.ts';
 
 // Acceptance pages as packages/coordinator/src/components/pages.ts reads them back. The fake Server holds each
@@ -28,7 +29,7 @@ function saidOf(entries: readonly CoordinatorEntryVNext[], n: number) {
         'text' in ref && parseArtifactId(ref.to)?.n === n ? [ref] : [],
       );
       const verdict = entry.content.review?.find(({ artifact }) => parseArtifactId(artifact)?.n === n);
-      return comments.length || verdict ? [{ seq: entry.seq, at: entry.at, comments, verdict }] : [];
+      return comments.length || verdict ? [{ entry, seq: entry.seq, at: entry.at, comments, verdict }] : [];
     });
 }
 
@@ -36,7 +37,7 @@ function saidOf(entries: readonly CoordinatorEntryVNext[], n: number) {
 export function lastSaid(entries: readonly CoordinatorEntryVNext[], pages: Pages, key: string): Said[] {
   const { n, version } = parseArtifactId(key) as { n: number; version: number };
   let standing: Said[] = [];
-  for (const { seq, at, comments, verdict } of saidOf(entries, n)) {
+  for (const { entry, seq, at, comments, verdict } of saidOf(entries, n)) {
     const said = comments.filter((ref) => versionOf(ref.to) < version);
     if (verdict?.verdict !== 'shelved') {
       const newest = Math.max(0, ...said.map((ref) => versionOf(ref.to)));
@@ -45,7 +46,8 @@ export function lastSaid(entries: readonly CoordinatorEntryVNext[], pages: Pages
       standing = standing.filter(({ artifact }) => versionOf(artifact) >= newest && versionOf(artifact) > settled);
     }
     for (const ref of said) {
-      const item = 'item' in ref ? pages[ref.to]?.items.find((each) => each.id === ref.item) : undefined;
+      const on = 'item' in ref ? ref.item : 'spot' in ref ? ref.spot.picture?.item : undefined;
+      const item = pages[ref.to]?.items.find((each) => each.id === on);
       standing.push({
         entry: seq,
         at,
@@ -54,7 +56,9 @@ export function lastSaid(entries: readonly CoordinatorEntryVNext[], pages: Pages
         missing: !!item && !pages[key]!.items.some((each) => each.id === item.id),
         quote: 'quote' in ref ? ref.quote : null,
         file: ('quote' in ref && ref.file) || null,
+        spot: refSpot(entry, ref),
         text: ref.text,
+        images: refPictures(entry, ref),
       });
     }
   }

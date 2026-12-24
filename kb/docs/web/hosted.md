@@ -45,8 +45,8 @@ tags:
 - **沙箱站点是构建参数**：带 `VIBENCH_SANDBOX_ORIGIN`（稳定版是 `https://artifact.vibench.dev`，作者日常版是 `https://artifact-nightly.vibench.dev`；必须是 https，环回地址可以 http，不能和网址相同，写了空值直接报错）时，页面 CSP 的 `frame-src` 加上这个源，产物里多一个 `sandbox/`（`frame.html` 和打包好的 `frame.js`，`frame.js` 里写死本站的网址），构建清单多记 `sandboxOrigin` 和 `sandboxCsp`。`sandboxCsp` 是沙箱站点每个回答都要带的 CSP 响应头（`blob:` 框会继承它）：放行内联脚本和 eval（Alpine.js、运行时编译模板的 Vue 要它）、设计 skill 的五个 CDN 和 Google Fonts，图片和媒体只能内联，不能连网（`connect-src 'none'`），只允许本站和沙箱自身作为祖先（WebKit 也会检查 Blob 文档的直接父框），`frame-src blob:` 只允许加载 Blob 子框；外部来源取自 `@vibench/connection/artifact-page`，和「设计」提示词说的是同一份。`sandbox/` 不进离线外壳的清单，由沙箱站点单独提供，本站不提供它（部署见 `kb/docs/deployment.md`）。不带这个参数时构建和以前一样，HTML 退回不运行脚本的隔离框。
 - **直连地址的形状是构建参数**：`VIBENCH_DIRECT_ORIGINS`（空格分隔）同时进 CSP 的 `connect-src`（接在中转之后）和页面对主机所给地址的校验（`lib/tunnel/path.ts` 的 `allowedDirect`）。不给是正式构建的 `wss://*.ts.net`，空值是不开直连，本机构建没有。只接受 `wss://*.<域名>`、`wss://<域名>`、`ws://127.0.0.1:*`、`ws://localhost:*`（测试用），带分号、引号、裸 `*` 的直接报错（它们会原样进 CSP）。`build/web-build.ts` 的 `hostedCsp`、`pageCsp` 第三个参数默认就是正式构建的值，只传两个参数的调用点得到和发布一致的 CSP；回环或不开直连的要显式传。服务器上的 CSP 响应头来自 deploy 仓库的 role，和构建不一致时 `pnpm test:publish` 报红（`kb/docs/deployment.md`）。
 - 第三方许可证清单随产物一起发布，包括 Noise 实现里点名的那几份（安全审阅第 16 条）。
-- **离线外壳**：托管构建的 service worker 在第一次打开时，把这个构建的页面文件（`index.html`、`assets/`、两份 manifest、图标；不含 `sw.js`、`build.json` 和第三方许可）按构建清单逐个下载、核对 SHA-256，存进带构建号的缓存。全部存好才算装好：`index.html` 等别的文件都存好了才存，有它的缓存才算装完整。下载到一半断了或空间不够就整个不要，下次打开再试；浏览器中途结束安装时来不及清理，留下的半套缓存没有 `index.html`。同一个构建的缓存已经装完整（回滚到还留着的构建）时原样留着，不删也不重新下载。装完整不等于用过：worker 接管时在自己构建的缓存里记下接管的次序（`__vibench-shell/turn`，比留着的缓存都大），回滚后再接管的构建也重新排到最后。之后打开（包括从通知点进来、断网时），导航都直接用缓存里的 `index.html` 回答，不先试网络；文件先查这一代、再按接管次序从新到旧查接管过的缓存，都没有才走网络。只保留这一代和上一代（另外接管过的里面最后接管的那个，不看缓存建得早晚）：被新 worker 接管的旧页面还会加载自己那一代的代码块。没接管过的缓存（装到一半的，装完整但没来得及接管的）不读，接管时删掉；只有最新建的那个例外，它可能是正在装的新版本，留着。只存页面，不存主机的任何数据；`/__download/`、主机的路径（`/api`、`/cli` 等）、`sw.js`、`build.json` 不接管；页面因此不能放在这些路径下面（批准命令行客户端在 `/account/cli/authorize`）。本机构建的 worker 没有清单，什么都不缓存。
-- **新版本已就绪**：清单写在 `sw.js` 里，每次发布 `sw.js` 都会变。浏览器打开页面时会查，托管页面回到前台时也主动查一次；查到就在后台装新的 worker，装好后立刻接管，告诉所有页面它服务的构建。和页面自己的构建号不同时，顶部提示「新版本已就绪」：「刷新」先交接草稿再刷新（存不下时和版本提示一样说会丢，给「仍然刷新」）；可以关掉，这个页面不再提示；不点的话下次打开就是新版本。下载失败不提示，下次再试。版本提示在时不另外提示，它的刷新同样打开新版本。没配对的页面和探测页上也有这条。
+- **离线外壳**：托管构建的 service worker 在第一次打开时，把一个构建的页面文件（默认是自己的，配对的 Mac 是另一对版本时是那一对的，见「网页跟着 Mac 的版本走」；`index.html`、`assets/`、两份 manifest、图标；不含 `sw.js`、`build.json` 和第三方许可）按构建清单逐个下载、核对 SHA-256，存进带构建号的缓存。全部存好才算装好：`index.html` 等别的文件都存好了才存，有它的缓存才算装完整。下载到一半断了或空间不够就整个不要，下次打开再试；浏览器中途结束安装时来不及清理，留下的半套缓存没有 `index.html`。同一个构建的缓存已经装完整（回滚到还留着的构建）时原样留着，不删也不重新下载。装完整不等于用过：worker 接管时在自己构建的缓存里记下接管的次序（`__vibench-shell/turn`，比留着的缓存都大；旁边的 `__vibench-shell/kept` 写着是哪个构建、哪一对版本、有哪些文件），回滚后再接管的构建也重新排到最后。之后打开（包括从通知点进来、断网时），导航都直接用缓存里的 `index.html` 回答，不先试网络；文件先查这一代、再按接管次序从新到旧查接管过的缓存，都没有才走网络。只保留这一代和上一代（另外接管过的里面最后接管的那个，不看缓存建得早晚）：被新 worker 接管的旧页面还会加载自己那一代的代码块。没接管过的缓存（装到一半的，装完整但没来得及接管的）不读，接管时删掉；只有最新建的那个例外，它可能是正在装的新版本，留着。只存页面，不存主机的任何数据；`/__download/`、主机的路径（`/api`、`/cli` 等）、`sw.js`、`build.json` 不接管；页面因此不能放在这些路径下面（批准命令行客户端在 `/account/cli/authorize`）。站点对固定名字的文件（`index.html`、图标、manifest）怎么说都一律改成 `no-cache`：它们从 `/pages/<构建>/` 取来时带着 immutable，照样交出去，浏览器换了网页还用旧的。本机构建的 worker 没有清单，什么都不缓存。
+- **新版本已就绪**：清单写在 `sw.js` 里，每次发布 `sw.js` 都会变。浏览器打开页面时会查，托管页面回到前台时也主动查一次；查到就在后台装新的 worker，装好后立刻接管，告诉所有页面它服务的构建。和页面自己的构建号不同时，顶部提示「新版本已就绪」：「刷新」先交接草稿再刷新（存不下时和版本提示一样说会丢，给「仍然刷新」）；可以关掉，这个页面不再提示；不点的话下次打开就是新版本。下载失败不提示，下次再试。版本提示在时、正在为 Mac 换网页时不另外提示。没配对的页面和探测页上也有这条。
 - **加载提示**：托管的 `index.html` 的 `#root` 里有一段静态的提示（内联样式，没有脚本，CSP 不放行内联脚本）：0.3 秒后淡入「正在加载…」，8 秒后加上「网络较慢，仍在加载 · 重新加载」，颜色跟随首帧主题，主题脚本还没运行时跟随系统（测试用的 WebKit 里，早到的主题脚本要等入口运行完才运行，所以这一帧通常跟随系统；iPhone 上应当相同，没有在真机上核对）。从缓存打开时 React 在 0.3 秒内就整个换掉它。为了在 iPhone 上真的画出来，`index.html` 这样写：主题脚本是 async 的，下载卡住也不挡后面的解析；样式表先按 `media="print"` 下载、不挡首帧（另有 preload 保住优先级），入口在 React 渲染前把它换成 all。样式表下载失败的（入口运行之前失败的也算，靠 load 事件之后它还没有规则来认），入口隔 0.5 到 4 秒换个地址（加 `?retry=<次数>`，WebKit 对同一地址直接回之前的失败）再要，直到拿到才渲染，其间照旧是加载提示和 8 秒后的「重新加载」，不画没有样式的页面；提示用 opacity 淡入而不用 visibility，WebKit 在样式表或入口还没到时不画只有隐藏文字的页面。「重新加载」是空的 href：重新打开同一地址，但丢掉 `#` 后面的部分，所以还没被读走的配对链接会丢（浏览器自己的刷新会保留它）。
 - **探测页**（`/probe`，界面上没有链接）：在一台浏览器上试一次新建测试通行密钥、用它登录、订阅一次 Web Push，验证这台设备能不能用托管 Web，不连主机。测试通行密钥一台设备只有一把，再新建是替换；订阅读出推送服务的域名后立刻退订，已有订阅时不动它。从这里添加到主屏幕的是单独的测试 App。
 
@@ -83,15 +83,32 @@ tags:
 
 ## 稳定版与版本提示
 
-**先等 Mac 升级。** 已配对的网页每次从可信隧道得到版本，都会在配对库的 `versions` 键记下主机 ID、网页和主机各自的接口与隧道版本、发现时间。相同结果也更新时间。写入时核对配对代次，断开或更换配对时在同一事务里清掉记录。
+### 网页跟着 Mac 的版本走
 
-已有离线外壳时，如果上次发现网页和 Mac 的两个版本都一致，距今还不到 14 天，新 service worker 的接口或隧道版本又有变化，它会在下载页面文件前拒绝安装。旧版继续提供页面和通知。首次安装、记录缺失或格式错误、已满 14 天、两边版本已经不同，或新版只改了构建号时，照常安装。
+网页和 Mac 的接口版本、隧道版本要相同才能用。静态站给每一对版本留着最后一个构建（`/pages/<接口>-<隧道>.json` 和 `/pages/<构建>/`，留 90 天，见 `kb/docs/deployment.md`「发布事务」），手机用和它的 Mac 配套的那一个，站上有没有更新的与它无关。规格：`kb/plans/2026-12-24-continuous-release/phone-page.md`。
 
-网页发现 Mac 的版本更高后，先等版本记录写入完成，再找新版。新版接管后先保存草稿，再自动刷新一次。兼容的修复版安装后沿用「新版本已就绪」提示，下次打开直接用新版。
+- **由最新的 service worker 选**：浏览器只检查 `/sw.js`，worker 总是站上最新的，它提供的网页可以是旧的。选错了，发一个新 worker 就能修到每部手机。
+- **记下 Mac 的版本**：已配对的网页每次从可信隧道得到版本，都在配对库的 `versions` 键记下主机 ID、网页和主机各自的两个版本、时间。写入时核对配对代次，断开或更换配对时在同一事务里清掉。
+- **装新 worker 时**：没有配对，或 Mac 和自己是同一对，装自己的构建；否则装 Mac 那一对的。站上没有（404）就装自己的，手机里还存着那一对的旧网页也不再用。问不到、文件不全或哈希不对，这次不装，原来的网页照常用，浏览器以后再试。
+- **网页发现版本不同**：先等记录写好，再请 worker 换成那一对的（`SHELL_USE`）。换好了交接草稿、刷新一次。同一个标签页对同一对版本不会从同一个构建刷新第二次，防止来回刷。Mac 升级、退回都一样。
+  - 站上没有：Mac 旧就说「这台 Mac 上的 Vibench 太久没更新」和更新的命令，Mac 比站上新就说「网页还没有这个版本」，都不刷新。
+  - 网页上有没保存的提示词、改名这类刷新后不会回来的内容：不自动换，写明先复制，等用户点「刷新」。
+  - 断网或空间不够：说「没能换成和 Mac 配套的网页」，留在原来的网页，每 30 秒自己再试，也可以点「再试一次」。
+  - 第一个 worker 一直装不完（worker 还在装时关掉了唯一的标签页，WebKit 会这样，退出浏览器才好）：站上没有那一对，网页自己查得到，照上面说。站上有，等 90 秒后也说「没能换成」，提示里写了退出浏览器再打开。
+- **配对页一样**：换好后带着同一条配对链接刷新，接着配，不用重新扫码。链接放回地址的 `#` 后面，不发给任何服务器，新打开的网页第一件事就是读走并清掉它。
+- **2026-12-24 之前的网页**不会请 worker 换。它打开后，worker 在 15 秒内照它记下的 Mac 版本替它换，再告诉页面有新构建，页面照原来的办法刷新或提示。
+- **通知**照正在提供的那个网页的版本写和打开，不照 worker 自己的。
 
-登录后，Deck 首页和手机列表读取主机的 `GET /api/update`。收起卡片只记在这个浏览器，按目标版本区分。菜单仍可查看变更说明并复制 `vibench upgrade`。网页不直接请求发布清单。
+**旧网页在新 worker 下运行，最长 90 天**，所以这几样只能加、不能改含义，也不能删：
 
-配对和已配对的提示共用 `upgradeNotice`。版本和构建号折叠在「详细信息」。Mac 落后时，已配对的前台页面每 30 秒重新核对一次，用户也可以手动检查。配对页需使用新的链接。
+- 网页和 worker 之间的消息（`lib/shell-protocol.ts`）和下载协议（`lib/tunnel/download-protocol.ts`）。旧网页的消息样例存在 `apps/web/test/fixtures/shell-messages.json`，新 worker 必须都认得。
+- worker 会读的浏览器存储：配对库的各个键（`lib/tunnel/store.ts`）。
+- 主机发的推送内容和它要打开的地址（`apps/web/test/fixtures/old-pushes.json`）。
+- 页面沙箱的消息（`lib/page-sandbox.ts`）：壳总是最新的，框它的网页可以是旧的。
+
+登录后，Deck 首页和手机列表读取主机的 `GET /api/update`。手机和电脑上都能下载、重启更新（接口见 [server-api](../server-api.md)「稳定版更新」，几处提示见 [home-and-projects.md](home-and-projects.md)「更新 Vibench 的几处提示」）。重启时由更新的那一条写「正在更新到 1.4.0，马上自动连上」，换网页照上面的流程，不另外刷新。终端命令 `vibench upgrade` 一直留在面板里。网页不直接请求发布清单。
+
+配对和已配对的提示共用 `upgradeNotice`。版本和构建号折叠在「详细信息」。版本不同时，已配对的前台页面每 30 秒重新核对一次，用户也可以手动检查。站上没有配套的网页时，配对页要在 Mac 更新后用新的链接。
 
 ## 反馈问题
 
@@ -162,6 +179,7 @@ tags:
   - 壳加载好后向本站的源报 `ready`。页面只认来源是沙箱站点、`event.source` 是这个框的消息；这时经隧道把 HTML 读成文本（`PreviewLoader.acquireDocument`，同样最多 10 MB，片段补好外壳），发一条 `render`。壳创建一次性 Blob URL，交给 `sandbox="allow-scripts"` 的内层框，加载后撤销 URL。页面可以用 `pushState` 和 `replaceState` 改 hash，不能按目录加载相对路径资源。Coordinator 的 Artifact 带了文件时（`artifact-bundles.md`），读页面的同时经隧道读它用到的同组文件，图片、字体写成 `data:`，样式和脚本写进页面（`lib/artifact-bundle.ts` 的 `inlinePage`），页面和这些文件合起来最多 10 MB；壳和消息都不变。壳建好框就回 `rendered`；在这之前框不显示，盖着「读取中」的占位。
   - 消息都带 `v: 1`，版本不认识的壳不渲染，页面收到别的版本当作打不开。壳只认本站的源、而且是框住它的那个窗口发来的 `render`，只渲染一次，之后的一律不理；本站的源写死在 `frame.js` 里，不从地址或消息里取。别的网站框不住壳（`frame-ancestors`），壳根本不加载。
   - 内层框是不透明的源：脚本照跑，能从白名单 CDN 加载、用 Google Fonts，但读不到壳和本站的页面、存储，不能连网，不能把顶层页面导航走，也不能弹新窗口；它伪造的消息来源是 `null`，两边都不理。
+  - **标注**：Coordinator 的查看器发的 HTML 末尾带标注脚本（`@vibench/connection/mark-document` 的 `withMarks`，本机的 `?view=mark` 加的是同一段）。渲染好以后，壳在页面和本站之间转发标注的消息：页面说的包成 `mark`，本站说的包成 `marks`，两边都用 `@vibench/connection/page-marks` 校验一遍，别的一律不转。消息的版本仍是 1：旧的壳不转，页面就一直没说能标注，按钮点不了。没有沙箱站点的构建和超过 10 MB 的页面没有「标注」。
   - 8 秒内壳没有报 `ready`（沙箱站点被拦截、断网、DNS 不通），或者报了别的版本，查看器显示「页面沙箱打不开」，有「再试一次」（重新加载壳）和「下载」。经隧道读文本的时间不算在这 8 秒里：读不到、超过 10 MB 照前面的说法。
   - 构建没有沙箱站点时，`sandboxDocument` 在 doctype 后面加上面那条 CSP，在不跑脚本的隔离框里显示：靠脚本渲染的设计稿是空白，Google Fonts 回退成系统字体，框上方写明脚本不会运行。
   - 故事里没有托管页面，沙箱的两层框由构建的浏览器检查（`apps/web/test/build/hosted-build.test.ts`，Chromium 和 WebKit）和 e2e 验。
@@ -217,5 +235,6 @@ tags:
 - 隧道、凭据、标签页、连接状态、连接方式（`path.ts`）、预览和下载：`apps/web/src/lib/tunnel/`；本地网络权限和问主机的直连地址在 `apps/web/src/app/direct-path.ts`；连接状态的界面在 `apps/web/src/app/ConnectionGate.tsx`（整页）、`apps/web/src/app/ConnectionSignals.tsx`（浮层、细线）和 `apps/web/src/pages/ConnectionPage.tsx`；合成规则 `apps/web/src/lib/connection-signal.ts`，浏览器的网络和前后台事件 `apps/web/src/lib/page-presence.ts`；托管页面的文件在 `apps/web/src/features/files/hosted-files.tsx`；下载的另一半在 `apps/web/sw/download.ts`。
 - 页面沙箱：壳 `apps/web/sandbox/`（`frame.html`、`frame.ts`），打包和写进 `sandbox/` 的是 `apps/web/build/sandbox-shell.ts`，CSP 在 `apps/web/build/web-build.ts` 的 `sandboxCsp`；页面一侧的消息和时限 `apps/web/src/lib/page-sandbox.ts`（壳转发尺寸的判断 `relayedSize` 也在这里），界面是 `hosted-files.tsx` 的 `SandboxedPage`（查看器）和 `SandboxedEmbed`（plan 里的内嵌预览，只有框，由 `features/artifact-embed/` 摆放），两者共用 `useSandboxView`；规格 `kb/plans/2026-11-10-design-session-artifact-pages.md`「C 期」。内嵌预览的框怎么跟着尺寸改：`apps/web/src/lib/embed-size.ts`。
 - 退出登录：`apps/web/src/app/use-logout.ts`。
+- 网页跟着 Mac 换：`apps/web/src/lib/connection/page-change.ts`、`reload.ts`、`version-control.ts`，配对页在 `apps/web/src/lib/pairing/flow.ts`；浏览器里的检查 `apps/web/test/build/page-change.test.ts`，连真实 Server 的 `apps/e2e/test/hosted.test.ts`「16 · versions」。
 - 离线外壳：worker 一侧 `apps/web/sw/shell.ts`，两边共用的消息和清单 `apps/web/src/lib/shell-protocol.ts`，页面一侧的状态和说法 `apps/web/src/lib/shell-update.ts`，浏览器的 worker `apps/web/src/hosted/shell-worker.ts`，提示 `apps/web/src/hosted/ShellUpdateNotice.tsx`（应用的页面经 `apps/web/src/app/ShellUpdateBanner.tsx`）。加载提示和样式表的处理在 `apps/web/build/web-build.ts`、`apps/web/src/hosted/stylesheet.ts`。规格：`kb/plans/2026-11-05-hosted-offline-shell.md`。
 - 规格：`kb/plans/2026-10-29-hosted-pwa-relay/relay-service.md`「托管 Web 构建与发布交接」、`kb/plans/2026-10-29-hosted-pwa-relay/tunnel.md`「Web 连接、凭据和错误语义」「产物读取与下载」、`kb/plans/2026-10-29-hosted-pwa-relay/pairing-login.md`。安全审阅：`kb/reviews/2026-11-02-hosted-relay-security-review.md`。

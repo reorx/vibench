@@ -12,7 +12,7 @@ import {
 } from '@/lib/connection-signal.ts';
 import type { ConnectionNotice } from '@/lib/tunnel/connection-notice.ts';
 import { ConnectionLevelContext, ConnectionMenuContext } from './connection-signal-context.ts';
-import { hosted, presence, stream, version } from './runtime.ts';
+import { hosted, presence, stream, updateWatch, version } from './runtime.ts';
 
 /**
  * The one place the page says how its connection is (lib/connection-signal.ts): a notice floating
@@ -87,6 +87,7 @@ function useSignal(): { signal: ConnectionSignal | undefined; dismiss: () => voi
           tunnel: connection?.state,
           push: { downSince: stream.downSince },
           versions: version.state.status,
+          updating: updateWatch.quiet,
           ...presence.state,
           now,
         },
@@ -102,6 +103,7 @@ function useSignal(): { signal: ConnectionSignal | undefined; dismiss: () => voi
       stream.watch(evaluate),
       version.watch(evaluate),
       presence.watch(evaluate),
+      updateWatch.watch(evaluate),
     ];
     evaluate();
     return () => {

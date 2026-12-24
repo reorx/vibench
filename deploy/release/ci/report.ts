@@ -6,7 +6,7 @@
 import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { candidateFiles, readCandidate, type Candidate } from '../candidate.ts';
-import { INTEL, inOneLine } from '../intel.ts';
+import { INTEL, inOneLine } from '../try-programs.ts';
 import { parseRelease } from '../manifest.ts';
 import { runScript, summarize } from '../outputs.ts';
 import { assets, releaseOf, repository } from '../published.ts';
@@ -74,7 +74,7 @@ function facts(candidate: Candidate, size: number): string {
     compatibility,
     process.env.ROLLBACK_NEEDS_SNAPSHOT === 'false'
       ? '数据库没有变化，回滚不用恢复快照'
-      : '数据库有新的迁移，回滚要恢复升级前的快照，升级之后写入的数据会丢',
+      : `回滚要恢复升级前的快照，升级之后写入的数据会丢：${previous?.restores?.join('，') || '数据库有新的迁移'}`,
     intelFact(candidate, process.env.INTEL_REASON),
     realMac
       ? `**本版建议在真实的 Mac 上试装**，GitHub 的机器试不到系统授权和长期使用的环境，这一版改到了：${realMac}`
@@ -109,13 +109,15 @@ const headings = {
   approval: (version: string) => ({
     title: `Vibench ${version} 等待批准公开`,
     next:
-      '批准后 Release 公开，附件和标签从此不能再改。\n' +
+      '批准后 Release 公开，用户会下载到它，附件和标签从此不要再改。\n' +
       `要改就拒绝，改好并推了新的快照后用 \`pnpm release tag ${version} --replace\` 重打标签。`,
   }),
   published: (version: string, immutable: boolean) => ({
     title: `Vibench ${version} 已公开`,
     next:
-      (immutable ? 'Release 不可变，附件和标签已锁定。' : '**Release 不是不可变的**，仓库的这项设置没有打开。') +
+      (immutable
+        ? '**Release 锁定了**，不能再附加其他平台的程序。仓库的「公开后锁定 Release」要关掉：`node deploy/release/ci/settings.ts`。'
+        : 'Release 没有锁定，好让 GitHub 附加其他平台的程序。已有的附件和标签不要再改。') +
       `\n\n在开发主机运行 \`pnpm release switch-app ${version}\`。切完之后 \`vibench upgrade\` 和官网的安装命令才会拿到这一版。`,
   }),
 };

@@ -1,0 +1,47 @@
+E:9
+kind: user.message
+from: user
+to: router
+at: 2026-12-01T10:00:03.000Z
+expects: reply
+in batch: 4
+links: F1
+
+content:
+请先验证一下，再决定要不要关。
+
+[System: the user reports F1 “在 Safari 和 iPhone 上各试一次新查看器” as handled]
+
+----
+
+F1 open · blocking · reported as handled by the user · 在 Safari 和 iPhone 上各试一次新查看器
+
+----
+
+F1
+title: 在 Safari 和 iPhone 上各试一次新查看器
+impact: 发布等它。
+blocking: true
+blockingSince: 2026-12-01T10:00:03.000Z
+state: null
+status: open
+statusSince: 2026-12-01T10:00:03.000Z
+links: ["T1"]
+createdEntry: E:7
+createdAt: 2026-12-01T10:00:03.000Z
+updatedAt: 2026-12-01T10:00:03.000Z
+reported: {"entry":"E:9","at":"2026-12-01T10:00:03.000Z","checking":false}
+
+----
+
+F1 open · blocking · reported as handled, being verified · 在 Safari 和 iPhone 上各试一次新查看器
+
+----
+
+F1 open · 在 Safari 和 iPhone 上各试一次新查看器
+
+----
+
+
+<entry-xg3kv6 id="E:23" kind="system.event" from="system" at="2026-12-01T10:00:03.000Z" expects="act">
+The user reported F1 as handled and nothing was done with it. Close it, call update_flag with checking if you are having it verified, or update its impact and state to what the user has left to do. Otherwise the user is asked again.

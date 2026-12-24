@@ -112,17 +112,24 @@ function sorted(value: unknown): unknown {
   );
 }
 
-export const immutableReleases: Setting = {
-  name: '不可变 Release',
-  differences: (api) => (api('GET', 'immutable-releases')?.enabled ? [] : ['没有打开']),
-  apply: (api) => void api('PUT', 'immutable-releases'),
+/**
+ * Off: a version is public with the package for Apple Silicon alone, and GitHub adds the programs for other platforms to
+ * the same Release afterwards (devices.yml), which it refuses for a locked one. The price is that whoever can write to
+ * the repository can replace a public file. The package is safe from that: `vibench upgrade` and the install script
+ * compare it with the checksum on the app site. Releases that were locked before stay locked.
+ */
+export const openReleases: Setting = {
+  name: '公开后不锁定 Release',
+  differences: (api) =>
+    api('GET', 'immutable-releases')?.enabled ? ['锁定开着，公开以后就不能再附加其他平台的程序'] : [],
+  apply: (api) => void api('DELETE', 'immutable-releases'),
 };
 
 export const settingsFor = (owner: number): Setting[] => [
   environment('signing', []),
   environment('production', [owner]),
   tagRules(owner),
-  immutableReleases,
+  openReleases,
 ];
 
 /** Returns whether everything is as it should be, at the end. */

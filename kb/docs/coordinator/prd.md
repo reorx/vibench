@@ -116,7 +116,7 @@ tags:
 
 | 参与者 | 是什么 | 能做什么 | 不能做什么 |
 |---|---|---|---|
-| 用户 | 一个人 | 对 Router 说话，可以带附件；直接对任何一个 Worker 说话（对归档的说话要先确认，确认了它就重新启用）；接管 Worker 并选择带总结或直接交回；打断一个 Worker 正在进行的 turn；回答 Question；手动给 Router 或 `advisor` role 的 Worker 换一条 session；新建（可以选 Router 的模式和实验功能）、改名、end 和 reopen 一个 Coordinator；换 Router 的模式 | 第一版不能直接改 component，也不能直接归档 Worker、换它的 Agent 或 Model，要改就告诉 Router |
+| 用户 | 一个人 | 对 Router 说话，可以带附件；直接对任何一个 Worker 说话（对归档的说话要先确认，确认了它就重新启用）；接管 Worker 并选择带总结或直接交回；打断 Router 或一个 Worker 正在进行的 turn；回答 Question；手动给 Router 或 `advisor` role 的 Worker 换一条 session；新建（可以选 Router 的模式和实验功能）、改名、end 和 reopen 一个 Coordinator；换 Router 的模式 | 第一版不能直接改 component，也不能直接归档 Worker、换它的 Agent 或 Model，要改就告诉 Router |
 | Router | 用户的入口，全局的序点。每个 Coordinator 一个。有两种模式：`isolated`（默认）和 `in-project` | 回复用户；开 Worker、给它发话（可以带一个 Task）、打断它、归档它；放行 Worker 的题或自行向用户提问（一次 1 到 6 个，成一组），也能按题取消提过的问题；写 Status、Decisions、Flags；建 Task、标 `dropped`、改 Task 的 `status`、给 Task 加 note；给自己留提醒。`in-project` 时另能在项目里只读地看，加 Bash | `isolated` 时不进项目，没有内置工具。两种模式下都不改项目里的文件，都读不到 Worker 超长回复的全文：看不懂就追问那个 Worker，它归档后再请 `advisor` 解答。重大决策不自己做 |
 | Worker（`advisor` role） | 给 Router 答疑。可以没有，也可以同时有几个 | 只读项目，用 Bash 核查，读 entry 全文，读 component，按开关使用 `message_worker` 和 `notify_router`。有专用目录时能写长答复 | 不改项目文件，不负责规划和拆任务，默认不能写 Task |
 | Worker | 为一件事开的 Agent，有名字，说它管哪一块。role 从 coordinator.yaml 的名单里选，或不带 | 在项目里什么都能做；每个 turn 结束时交一段回复；把要给用户看的文件交成 Artifact；读 Status、Tasks、Decisions、Flags、Questions、Artifacts；按开关互发消息或用 `notify_router` 叫醒 Router；在手上的 Task 上加 note，记做到哪了（D292）。开了 Task 开关的还能建 Task、标 `dropped`，默认只有 `plan` 开 | 不写 Status、Decisions、Flags，不改 Task 的 `status`；能提题，由 Router 决定是否原样发给用户 |
@@ -135,7 +135,7 @@ tags:
 5. **重大决策不由 Router 自己做。** 后面的工作要以它为前提、定错了就得返工或收不回来的判断，Router 交给为它开的 Worker，或者问用户；交给谁做、先做哪个、记下什么是 Router 的事。交出去的结论回来后它照着执行，不自己重新评判。
 6. **派活默认先建 Task。** 要划边界、要写明什么算做完的工作，先建 Task 再交给 Worker；只有一次性的小事，Router 才直接开一个 Worker、只给一段话（D283）。Worker 身上只有名字和 role，工作写在 Task 和 Router 给它的话里（D282）。
 7. **Task 是一开始定的方向，建了不改。** Router 和开了 Task 开关的 Worker 都能建，默认只有 `plan` 开。要大改就 `dropped` 了重建，依赖它的一起清掉；`done` 之前的微调直接对 Worker 说，`done` 之后的改动建新 Task（D285）。Task 的进展由 Router 写；标成 `done` 时带着认可它的那条消息。验证不另建 Task，是同一个 Task 交给验证者（D286）。
-8. **Router 不被打断。** 它在处理时新来的话排着，等它这一个 turn 结束一起处理。用户随时可以发，不用等它停下。
+8. **只有用户能打断 Router。** 它在处理时新来的话默认排着，等它这一个 turn 结束一起处理。用户随时可以发，不用等它停下；发错了或要马上纠正，可以打断，也可以让排着的话立刻发送（2026-12-23 改，之前是不能打断）。打断只停 Router：已经派给 Worker 的活不收回。
 9. **Worker 正在工作时也收得到话。** Router 或用户发给它的话在回合中送达，它不用停。Worker 也能在回合中知会 Router 一声，不放下手里的活。
 10. **问进展由 Router 自己回答**，它读 Status，不去打断正在工作的 Worker。
 11. **用户写的话原样送到**，不改写。
@@ -357,6 +357,7 @@ Thread、「等你回答」条和对 Router 说话的输入框；头部见 5.4�
 - 附件拖进输入框或粘贴，在输入框里显示成缩略图，可以去掉。
 - 默认对 Router 说，不标。写 `@名字` 是直接对那个 Worker 说：输入时弹出候选，输入框里不另外标出发给谁；发出后有一条提示「直接发给了 名字」，Thread 上那条话标出发给了谁。
 - Router 在处理时也能发，不用等它停下。发出去的话必须看得出是还排着，还是 Router 已经在看。
+- Router 在处理时可以打断它，「处理中」旁边一个按钮，手机上一样。它排着的话下面有「立刻发送」，点哪条都一样：停下手上的，排着的全部一起送。打断后没有用户的话排着，就先等用户说话，最多 5 分钟，这期间别的消息都排着；到时间还没说话，它接着处理别的，不再做被打断的那句。Router 空闲、停下、等额度或等设备时没有这两个按钮。见 `foundation/08-thread.md`「打断 Router」。
 - 还没交给 Router 或 Worker 的话可以取消，点一下就生效，Thread 上收成一行「已取消 N 条消息」，点开看原文。Router 和 Worker 看不到取消的话。Worker 工作途中已经收到的不能取消。
 - Router 把话交给 Worker 时，附件跟着走。
 - 输入框底下是 Autopilot 的开关，第一版灰着，只写「Autopilot」，不加说明（见第 7 节）。
@@ -736,6 +737,7 @@ role 的名单可以在 coordinator.yaml 里改。下面写的 `execute` 泛指�
     - 一个 Worker 正在做 Router 派的活时在它的 session 里插一句：那个回合的回复照常叫醒 Router。
 12. 带一张图片对 Router 说话，Router 把这件事交给一个 Worker，那个 Worker 读得到这张图。
 13. 用户打断一个正在工作的 Worker：它停下，Thread 上有记录；Router 在下一批里知道，没有因此被叫醒。
+    - 用户打断 Router：这一轮停下、标着被用户打断，不自动重做。排着用户的话就马上送，没有就先等 5 分钟。这一轮里没处理的 Worker 回复下一轮处理。
 
 **停滞**
 

@@ -3,7 +3,10 @@ import { flushSync } from 'react-dom';
 import { type ReactNode, type RefObject, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { useMediaQuery, WIDE_SCREEN } from '@/components/use-media-query.ts';
 import { useNow } from '@/features/workbench/use-now.ts';
+import type { CoordinatorAttachment } from '@/lib/api/types.ts';
 import {
+  bodyOf,
+  type CommentBody,
   commentCount,
   inTextOrder,
   type Placed,
@@ -13,7 +16,7 @@ import {
   sentLabel,
 } from '@/lib/coordinator-annotations.ts';
 import { type AnnotationMarks, attachMarks, type Mark, type Spot } from './annotation-marks.ts';
-import { AnnotationEditor, Quote } from './AnnotationPanel.tsx';
+import { AnnotationEditor, Quote, Words } from './AnnotationPanel.tsx';
 import { PhoneSheet } from './PhoneSheet.tsx';
 import { useStable } from './stable.ts';
 import type { AnnotatedPassages, Annotating } from './use-annotating.ts';
@@ -62,8 +65,8 @@ export function AnnotatedText({
   const [selected, setSelected] = useState<Spot | null>(null);
   const [opened, setOpened] = useState<Opened | null>(null);
   const [lit, setLit] = useState<string | null>(null);
-  /** Words in the box that are not saved: closing it would lose them, a turned phone moves them to the other box. */
-  const unsaved = useRef<string | null>(null);
+  /** What is in the box and not saved: closing it would lose it, a turned phone moves it to the other box. */
+  const unsaved = useRef<CommentBody | null>(null);
   /** The press now going on is on something in the text that opens itself (a link). */
   const pressedThrough = useRef(false);
 
@@ -197,7 +200,7 @@ export function AnnotatedText({
     document.querySelector<HTMLElement>('.an-editor textarea[data-new]')?.focus();
   };
   const jump = (id: string) => {
-    open(null);
+    if (unsaved.current === null) open(null);
     library.current?.scrollTo(id);
     setLit(id);
   };
@@ -267,8 +270,8 @@ export function AnnotatedText({
 /** What stands in the box, and in the head of the phone's sheet. */
 type Boxed = { title: string; sub?: string; quote: string } & (
   | { kind: 'new'; passage: Placed; hold: string | undefined }
-  | { kind: 'draft'; id: string; text: string }
-  | { kind: 'sent'; text: string }
+  | { kind: 'draft'; id: string; body: CommentBody }
+  | { kind: 'sent'; text: string; images?: readonly CoordinatorAttachment[] }
 );
 
 /** Null for an annotation that is gone meanwhile: deleted in another tab. */
@@ -286,12 +289,15 @@ function content(opened: Opened, { draft, sent, file }: Annotating, now: Date): 
   const drafts = inTextOrder(draft.annotations.filter((each) => each.file === file));
   const at = drafts.findIndex(({ id }) => id === opened.id);
   if (at >= 0) {
-    const { id, quote, text } = drafts[at]!;
-    return { kind: 'draft', title: `第 ${at + 1} 条批注`, sub: '还没发', id, quote, text };
+    const held = drafts[at]!;
+    const { id, quote } = held;
+    return { kind: 'draft', title: `第 ${at + 1} 条批注`, sub: '还没发', id, quote, body: bodyOf(held) };
   }
   for (const group of sent) {
     const held = group.annotations.find(({ id }) => id === opened.id);
-    if (held) return { kind: 'sent', title: '批注', sub: sentLabel(group.at, now), quote: held.quote, text: held.text };
+    if (!held) continue;
+    const { quote, text, images } = held;
+    return { kind: 'sent', title: '批注', sub: sentLabel(group.at, now), quote, text, images };
   }
   return null;
 }
@@ -306,7 +312,7 @@ function OpenedBox({
   boxed: Boxed;
   wide: boolean;
   annotating: Annotating;
-  unsaved: RefObject<string | null>;
+  unsaved: RefObject<CommentBody | null>;
   onClose: () => void;
 }) {
   const { ended, draft } = annotating;
@@ -316,7 +322,7 @@ function OpenedBox({
     return (
       <>
         <Quote sent={boxed.kind === 'sent'}>{boxed.quote}</Quote>
-        <p className="said">{boxed.text}</p>
+        {boxed.kind === 'sent' ? <Words text={boxed.text} pictures={boxed.images} /> : <Words {...boxed.body} />}
         {wide ? (
           <div className="an-bar">
             <span className="an-note">{boxed.kind === 'sent' ? boxed.sub : draft.sending ? '正在发送' : '还没发'}</span>
@@ -341,7 +347,7 @@ function OpenedBox({
           hold={boxed.hold}
           saveLabel="保存批注"
           note={wide ? '先存在这台设备上，发出前可以改' : undefined}
-          onSave={(text) => done(() => annotating.add(boxed.passage, text))()}
+          onSave={(body) => done(() => annotating.add(boxed.passage, body))()}
           onCancel={onClose}
           unsaved={unsaved}
         />
@@ -349,9 +355,9 @@ function OpenedBox({
         <AnnotationEditor
           // On a phone the keyboard waits for a tap in the words: it is opened to be read first.
           autoFocus={wide}
-          initial={boxed.text}
+          initial={boxed.body}
           saveLabel="保存"
-          onSave={(text) => done(() => annotating.edit(boxed.id, text))()}
+          onSave={(body) => done(() => annotating.edit(boxed.id, body))()}
           onDelete={done(() => annotating.remove(boxed.id))}
           onCancel={onClose}
           unsaved={unsaved}

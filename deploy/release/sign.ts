@@ -158,6 +158,29 @@ export function signDevices(
 }
 
 /**
+ * Signs `programs` in place that go out without a package to be signed like; `fileOf` says where each is. Throws unless
+ * all of them come out with the Developer ID of one team.
+ */
+export function signAlone(
+  programs: DeviceProgram[],
+  fileOf: (each: DeviceProgram) => string,
+  identity: string,
+  options: { codesign?: string; log?: (line: string) => void } = {},
+): void {
+  let signing: Signing | undefined;
+  for (const each of programs) {
+    const identifier = identifierOf(each);
+    const command = options.codesign ?? DEFAULT_CODESIGN;
+    const info = signFile(command, fileOf(each), { identity, identifier, entitlements: ENTITLEMENTS });
+    if (info.authority === 'adhoc' || !info.teamId)
+      throw new Error(`${each.path} came out without a Developer ID: ${JSON.stringify(info)}`);
+    signing ??= { identity: info.authority, teamId: info.teamId };
+    checkDevice(each, info, signing);
+    options.log?.(`signed ${each.path} as ${identifier}: ${info.authority}`);
+  }
+}
+
+/**
  * Throws unless the Mac programs next to a package have a valid signature that is the package's. `fileOf` says where
  * each is. Returns the authority of each.
  */

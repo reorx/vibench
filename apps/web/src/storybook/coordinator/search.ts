@@ -50,6 +50,7 @@ function hitView(entry: ThreadEntry, text: string, query: string): CoordinatorSe
     ...stretch(text, query),
     files: entry.kind === 'user.message' ? (entry.attachments?.length ?? 0) : 0,
     ...(entry.kind === 'user.message' && entry.content.review && { review: entry.content.review }),
+    ...(entry.kind === 'user.message' && entry.content.handled && { handled: entry.content.handled }),
     links,
   };
 }

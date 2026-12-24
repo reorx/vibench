@@ -72,6 +72,8 @@ export class HostRelay {
   private error: string | null = null;
   private online = false;
   private closing = false;
+  /** Between start(true) and open(): only the owner socket is there. */
+  private held = false;
   private pending = 0;
   private queue: Promise<unknown> = Promise.resolve();
   constructor(dir: string, versions: VersionInfo, options: HostOptions = {}) {
@@ -98,27 +100,17 @@ export class HostRelay {
   /**
    * Runtime boundary: relay configuration/ownership failure never prevents local HTTP startup.
    * Resolves once the owner socket answers (or cannot); the connection to the relay is made after that.
+   * `held`: neither direct access nor the relay until open().
    */
-  async start(): Promise<void> {
+  async start(held = false): Promise<void> {
+    this.held = held;
     try {
       this.openOffline();
       this.loadIdentity();
       this.online = true;
-      if (this.directRecord) {
-        try {
-          await this.listenDirect(this.directRecord.url);
-        } catch (error) {
-          this.reportDirectError(error);
-        }
-      }
+      if (!held) await this.restoreDirect();
       this.management = await startManagement(this.dir, (value) => this.command(value), this.hooks.ownerUpgrade);
-      // Not awaited: the Server's ports open after this start, and the hardware identifier may take 500 ms. First in
-      // the queue, so that no command connects before it and this connects once more.
-      this.queue = this.loadUuid()
-        .then(() => this.reconnect())
-        .catch(() => {
-          this.error = 'state_error';
-        });
+      if (!held) this.connectFirst();
     } catch {
       await this.stopDirect();
       this.error = 'state_error';
@@ -127,6 +119,37 @@ export class HostRelay {
       this.owner = undefined;
     }
   }
+  /** What start(true) left out. */
+  async open(): Promise<void> {
+    if (!this.held) return;
+    this.held = false;
+    if (!this.online || this.closing) return;
+    await this.restoreDirect();
+    this.connectFirst();
+  }
+
+  private async restoreDirect(): Promise<void> {
+    if (!this.directRecord) return;
+    try {
+      await this.listenDirect(this.directRecord.url);
+    } catch (error) {
+      this.reportDirectError(error);
+    }
+  }
+
+  /**
+   * Not awaited: the Server's ports open after start(), and the hardware identifier may take 500 ms. In the queue, so
+   * that no command after it connects before it and this connects once more.
+   */
+  private connectFirst(): void {
+    this.queue = this.queue
+      .then(() => this.loadUuid())
+      .then(() => this.reconnect())
+      .catch(() => {
+        this.error = 'state_error';
+      });
+  }
+
   openOffline(): void {
     this.owner = acquireOwner(this.dir);
     try {
@@ -168,6 +191,7 @@ export class HostRelay {
 
   private async listenDirect(url: string): Promise<void> {
     if (!this.online) throw Error('management_unavailable');
+    if (this.held) throw Error('direct_unavailable');
     if (this.error) throw Error(this.error);
     if (!this.registration) throw Error('not_joined');
     if (!this.identity) throw Error('configuration_error');
@@ -363,6 +387,7 @@ export class HostRelay {
     const registration = this.registration;
     if (
       this.closing ||
+      this.held ||
       !this.online ||
       this.error ||
       !registration ||

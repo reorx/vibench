@@ -18,6 +18,8 @@ export interface Runtime {
   node(versionDir: string): string[];
   /** The command that runs the executable at `path`. */
   binary(path: string): string[];
+  /** Instead of a version's own db-tools: tests that go through hundreds of them. */
+  dbTools?(versionDir: string): DbTools;
 }
 
 export const realRuntime: Runtime = {
@@ -41,8 +43,11 @@ interface NodeRun {
   timeoutMs?: number;
 }
 
+/** What running a version's program needs; service-run has no more (recovery.ts). */
+type Host = Pick<AdminContext, 'home' | 'osHome' | 'env' | 'runtime'>;
+
 /** Runs `<versionDir>/server/cli/<script>.mjs` on the version's Node, in the home. */
-function runNodeScript(ctx: AdminContext, versionDir: string, script: string, options: NodeRun = {}): Ran {
+function runNodeScript(ctx: Host, versionDir: string, script: string, options: NodeRun = {}): Ran {
   const command = [
     ...ctx.runtime.node(versionDir),
     join(versionDir, 'server', 'cli', `${script}.mjs`),
@@ -52,7 +57,7 @@ function runNodeScript(ctx: AdminContext, versionDir: string, script: string, op
 }
 
 /** Runs one of a version's programs in the home; `options.args` are already in `command`. */
-function runInHome(ctx: AdminContext, command: string[], options: NodeRun): Ran {
+function runInHome(ctx: Host, command: string[], options: NodeRun): Ran {
   const result = Bun.spawnSync(command, {
     cwd: ctx.home,
     env: options.env ?? plainEnv(ctx),
@@ -77,7 +82,7 @@ function scriptEnv(ctx: AdminContext): Record<string, string> {
 }
 
 /** HOME, PATH and TMPDIR only: db-tools needs nothing else. */
-function plainEnv(ctx: AdminContext): Record<string, string> {
+function plainEnv(ctx: Host): Record<string, string> {
   return {
     HOME: ctx.osHome,
     PATH: '/usr/bin:/bin:/usr/sbin:/sbin',
@@ -155,7 +160,7 @@ export function relayStatus(ctx: AdminContext, timeoutMs = 1500): RelayStatus | 
 }
 
 /** db-tools of a version, as that version runs it: on its Node while it carries one, else by its bin/vibench. */
-function runDbTools(ctx: AdminContext, versionDir: string, args: string[]): Ran {
+function runDbTools(ctx: Host, versionDir: string, args: string[]): Ran {
   const options = { args, timeoutMs: 600_000 };
   if (existsSync(join(versionDir, 'node'))) return runNodeScript(ctx, versionDir, 'db-tools', options);
   const program = ctx.runtime.binary(join(versionDir, 'bin', 'vibench'));
@@ -163,21 +168,25 @@ function runDbTools(ctx: AdminContext, versionDir: string, args: string[]): Ran 
 }
 
 /** The database tools of a version (apps/server/src/cli/db-tools.ts). */
-export function dbTools(ctx: AdminContext, versionDir: string) {
-  const run = (args: string[], what: string) => lastJson(runDbTools(ctx, versionDir, args), what);
+export interface DbTools {
+  /** VACUUM INTO `<dir>/vibench.sqlite`, integrity checked before and after. */
+  snapshot(database: string, dir: string): { path: string; migrations: number; bytes: number };
+  /** How many migrations the database has had. */
+  migrations(database: string): number;
+  /** The same of a Dispatcher's device store, and when the last one ran; 0 without a store. */
+  deviceMigrations(store: string): { migrations: number; lastAppliedAt: string | null };
+  /** Migrates the copy at `copy` with the migrations in `migrations` (a package's server/drizzle). */
+  migrateCheck(copy: string, migrations: string): { applied: string[]; migrations: number; migrationsDir: string };
+}
+
+export function dbTools(ctx: Host, versionDir: string): DbTools {
+  if (ctx.runtime.dbTools) return ctx.runtime.dbTools(versionDir);
+  const run = <T>(args: string[], what: string) => lastJson(runDbTools(ctx, versionDir, args), what) as T;
   return {
-    /** VACUUM INTO `<dir>/vibench.sqlite`, integrity checked before and after. */
-    snapshot: (database: string, dir: string) =>
-      run(['snapshot', database, dir], '给库做快照') as { path: string; migrations: number; bytes: number },
-    /** How many migrations the database has had. */
-    migrations: (database: string) =>
-      (run(['migrations', database], '读库的迁移条数') as { migrations: number }).migrations,
-    /** Migrates the copy at `copy` with the migrations in `migrations` (a package's server/drizzle). */
-    migrateCheck: (copy: string, migrations: string) =>
-      run(['migrate-check', copy, '--migrations', migrations], '在库的拷贝上演练新版本的迁移') as {
-        applied: string[];
-        migrations: number;
-        migrationsDir: string;
-      },
+    snapshot: (database, dir) => run(['snapshot', database, dir], '给库做快照'),
+    migrations: (database) => run<{ migrations: number }>(['migrations', database], '读库的迁移条数').migrations,
+    deviceMigrations: (store) => run(['device-migrations', store], '读会话数据的迁移条数'),
+    migrateCheck: (copy, migrations) =>
+      run(['migrate-check', copy, '--migrations', migrations], '在库的拷贝上演练新版本的迁移'),
   };
 }

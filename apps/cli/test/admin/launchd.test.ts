@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import {
   LABELS,
   launchctl,
+  launchctlProgram,
   parsePrint,
   plistContent,
   plistPath,
@@ -173,6 +174,52 @@ describe('launchctl', () => {
       wasLoaded: true,
       gone: false,
     });
+  });
+
+  // On 2026-12-24 a recovery that had lost the variable stopped the installed host of the same Mac. Nothing here gets
+  // to the real program should the check fail: a domain and a label that do not exist.
+  describe('without a stand-in', () => {
+    const account = () => '/Users/someone';
+
+    test('the real one, but only in the home the account has in the system’s records', () => {
+      expect(launchctlProgram({ osHome: '/Users/someone' }, account)).toBe('/bin/launchctl');
+      expect(launchctlProgram({ env: { HOME: '/Users/someone' } }, account)).toBe('/bin/launchctl');
+      expect(launchctlProgram({ osHome: work.path, env: { VIBENCH_LAUNCHCTL: bin } }, account)).toBe(bin);
+    });
+
+    test.each([
+      ['another home', { osHome: work.path }, account],
+      ['HOME is another one', { env: { HOME: work.path } }, account],
+      ['HOME says it, but the host is elsewhere', { osHome: work.path, env: { HOME: '/Users/someone' } }, account],
+      ['no HOME', { env: {} }, account],
+      ['an empty stand-in', { osHome: work.path, env: { VIBENCH_LAUNCHCTL: '' } }, account],
+    ])('%s: refused', (_what, options, who) => {
+      expect(() => launchctlProgram(options, who)).toThrow('不是这个账号的主目录');
+    });
+
+    test('the account is not known: refused', () => {
+      const unknown = () => {
+        throw new Error('no such user');
+      };
+      expect(() => launchctlProgram({ osHome: '/Users/someone' }, unknown)).toThrow('no such user');
+    });
+
+    test('every verb fails before it starts anything', async () => {
+      const ctl = launchctl({ env: { HOME: work.path }, uid: 1 });
+      const label = 'dev.vibench.no-such-job';
+      for (const act of [
+        () => ctl.bootstrap(join(work.path, 'none.plist')),
+        () => ctl.bootout(label),
+        () => ctl.print(label),
+        () => ctl.kickstart(label),
+        () => ctl.enable(label),
+        () => ctl.disable(label),
+        () => ctl.printDisabled(),
+      ])
+        expect(act).toThrow('不是这个账号的主目录');
+      await expect(ctl.stop(label)).rejects.toThrow('不是这个账号的主目录');
+    });
+
   });
 
   test('the default uid is this process’s', () => {

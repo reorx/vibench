@@ -1,0 +1,33 @@
+The user stopped this turn. Do nothing more and end it now.
+
+=====
+
+Batch sent at 2026-12-01T10:00:00.000Z. 2 entries of the Thread, each between <entry-6brdx9> tags.
+
+<entry-6brdx9 id="E:5" kind="system.event" from="system" at="2026-12-01T10:00:00.000Z" expects="info">
+The user stopped your turn before it finished. Go by what they say next: later words add to or replace what they asked in E:1. If they have said nothing since, do not go on with E:1. These calls took effect: E:2 write_status; E:3 record_decision → D1. If later words make one wrong, correct it.
+</entry-6brdx9>
+
+<entry-6brdx9 id="E:6" kind="user.message" from="user" at="2026-12-01T10:00:00.000Z" expects="reply">
+No: only when the schema changes.
+</entry-6brdx9>
+
+=====
+
+Batch sent at 2026-12-01T10:05:00.000Z. 2 entries of the Thread, each between <entry-5l7srv> tags.
+
+<entry-5l7srv id="E:7" kind="system.event" from="system" at="2026-12-01T10:00:00.000Z" expects="act">
+{"text":"something to act on"}
+</entry-5l7srv>
+
+<entry-5l7srv id="E:9" kind="system.event" from="system" at="2026-12-01T10:00:00.000Z" expects="info">
+The user stopped your turn before it finished. Go by what they say next: later words add to or replace what they asked in E:1, E:6. If they have said nothing since, do not go on with E:1, E:6.
+</entry-5l7srv>
+
+=====
+
+Batch sent at 2026-12-01T10:10:00.000Z. One entry of the Thread, each between <entry-59k5zh> tags.
+
+<entry-59k5zh id="E:11" kind="system.event" from="system" at="2026-12-01T10:05:00.000Z" expects="act">
+The user stopped your turn before it finished. Go by what they say next: later words add to or replace what they asked in E:1, E:6. If they have said nothing since, do not go on with E:1, E:6. Still to handle from that turn: E:7.
+</entry-59k5zh>

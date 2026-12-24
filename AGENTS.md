@@ -37,7 +37,7 @@ Web ──HTTP / SSE──> Server <──WS（Dispatcher 主动外连）── 
 ## 必须遵守
 
 - **设备侧不出现业务的名字**：Dispatcher 和它运行的代码不认识 Issue、Coordinator、项目，不做跨会话的调度，不保存业务数据。只看一条会话自己就能做完的事（认出回合结束、输入归属、恢复、空闲释放）可以放在设备侧，要看别的会话或业务数据的留在 Server；会话包的 import 边界就是这条线。Issue 和 Coordinator 的会话都由设备上的会话包处理，见 `kb/plans/2026-12-07-runtime-layering/index.md`。
-- **Server 不碰用户的机器**：不直接调用 Agent，不直接读写代码仓库，一律经协议让 Dispatcher 去做。
+- **Server 不碰用户的机器**：不直接调用 Agent，不直接读写代码仓库，一律经协议让 Dispatcher 去做。唯一的例外是运行自己这份安装的命令行：启动和取消更新（`vibench __update start|cancel`）并读它的进度，和取公开版本的两个小文件（`get`，什么都不改）。
 - **Agent 配置按会话快照**：Agent / Model / Effort 和 Claude 运行方式在会话创建时存成快照，重试和恢复沿用；改默认或提示词只影响之后的新会话。配置与观测到的模型分开显示。见 `kb/docs/server-api.md`「Agent、Model 与 Effort」「Claude 运行方式」。
 - **等人的会话空闲够久就释放进程**：进程在、Agent 不在工作超过 `VIBENCH_IDLE_TIMEOUT_MINUTES` 分钟（默认 60，dev 也一样），就停掉进程，用户回复时恢复。见 `kb/docs/server-api.md`「空闲释放」。
 - **结束进程只对登记过的进程组**：同一台 Mac 上有 dev、live 两个 Dispatcher 和用户自己开的 claude、codex。Dispatcher 只对自己登记过、pid 和启动时间都对得上的进程组发信号，不按命令行找、不扫全机。会话里结束进程只按自己启动并核对过的进程号。测试只结束自己起的替身进程，不对 dev 或 live 的 `state_dir` 清理。见 `kb/docs/dispatcher-internals.md`「进程登记与监控（v18）」。
@@ -94,7 +94,7 @@ Web ──HTTP / SSE──> Server <──WS（Dispatcher 主动外连）── 
 
 ### 维护者本机运维
 
-公开快照不含以下本机文档。操作维护者的机器时，缺少清单或目标不符就先问维护者。
+公开仓库里只有批准过的方案和笔记，指向别的路径打不开，也不含以下本机文档。操作维护者的机器时，缺少清单或目标不符就先问维护者。
 
 - 连接、安装、备份或发布前，用 `kb/confidential/local-operations.md` 核对机器、账号和路径。
 - 选实机、授权、排查离线或调整代理与发布配置前，读 `kb/confidential/operations-guide.md`。
@@ -109,18 +109,19 @@ Web ──HTTP / SSE──> Server <──WS（Dispatcher 主动外连）── 
 
 - **用 `~/.vibench/bin/vibench` 管它**：会话里可查 `status [--json]`。`logs [server|dispatcher]` 和 `config list`（密钥已遮住）在会话外运行。日志在 `~/.vibench/logs/`。
 - **经批准的命令行客户端读写 live 是正常用途**，不算下面的「改 live 的数据」。
-- **会结束会话的操作先问用户**：`./deploy_all.sh`（日常发布）、`vibench upgrade|rollback|setup|uninstall`、停止或重启 live 的 Dispatcher（`vibench service stop|restart|disable`）。会话里先用 `./deploy_all.sh --dry-run` 查计划，用户同意后用 `./deploy_all.sh --detach --yes`，见 `kb/docs/deployment.md`「一次发布全部」。
+- **会结束会话的操作先问用户**：`./deploy_all.sh`、`vibench upgrade|rollback|setup|uninstall`、停止或重启 live 的 Dispatcher（`vibench service stop|restart|disable`）。会话里先加 `--dry-run` 查计划，用户同意后加 `--detach --yes`。
+- **合入 master 就等于可以公开**：谁发布都带上 master 的全部改动，没做完的、要等用户看过的先不合入。`./deploy_all.sh` 升级本机后就公开给所有用户，先运行 `pnpm release prepare`；只升级本机加 `--local-only`。用户同意公开，就包括推送公开快照和私有仓库的 `source/vX.Y.Z` 标签。见 `kb/docs/deployment.md`「发布稳定版」。
 - **live 的库可以直接读**：在 `apps/server` 里用 `pnpm coordinator:inspect <ID> thread --short --db ~/.vibench/data/vibench.sqlite` 看 Thread。辅助开发要看 live 数据就只读查 `~/.vibench/data/vibench.sqlite`（`sqlite3 -readonly 'file:<路径>?mode=ro'`，或在 `apps/server` 里 `pnpm session:inspect <会话 ID> --db <路径>`），不用先问。
 - **改 live 的数据先经用户明确同意**：直接写库、`vibench import-issues`、`remove-verification --apply`、`stop-session` 都算。先说清改哪些、为什么，同意后再做；直接写库前先 `VACUUM INTO` 备份一份。不删 `~/.vibench` 里的文件。
 - **要在 live 页面上做验证**：用 agent 专用的通行密钥（`apps/e2e` 里 `pnpm live-browser open`），先读 `kb/docs/live-browser.md`。登不上、说主机不认识这把钥匙，是用户撤销了，不要自己重建。
 - **不读密钥和主机身份**：`config.toml`、`dispatcher.toml`、`live.env`、`relay/`、`backups/identity-*`。
-- **托管 Web 与中转**都在 vibench-hosted。`deploy_all.sh` 只发 nightly 站，app 站留给稳定版。`pnpm hosted` 必须显式指定 `--profile app` 或 `--profile nightly`。按发布计划部署托管 Web 或中转无需单独确认。其他 VPS 改动仍先经用户确认。服务器配置在外部 deploy 仓库改，见 `kb/docs/deployment.md`「托管 Web 与中转的发布」。
+- **托管 Web 与中转**都在 vibench-hosted。app 站只随公开的版本切换。`pnpm hosted` 必须显式指定 `--profile app` 或 `--profile nightly`。按发布计划部署托管 Web 或中转无需单独确认。其他 VPS 改动仍先经用户确认。服务器配置在外部 deploy 仓库改，见 `kb/docs/deployment.md`「托管 Web 与中转的发布」。
 
 ## Documentation
 
 只列跨模块的，单个模块的文档列在它的 `AGENTS.md` 里。
 
-- `kb/docs/public-snapshot.md` — 发公开快照或改排除规则之前读。
+- `kb/docs/public-snapshot.md` — 新建顶层目录、根目录文件或 `scripts/` 下的文件，发公开快照，公开方案和笔记之前读。
 - `kb/docs/glossary.md` — 术语表。起名、写界面文字或文档之前读；改了枚举的取值、显示名或含义，同一个提交里改它。
 - `kb/docs/server-api.md` — 开发 Web、写 e2e 检查或调用 Server 接口之前读。
 - `kb/docs/agent-messages.md` — 改动 Server 发给 Agent 的任何文字之前读。

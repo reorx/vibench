@@ -9,10 +9,10 @@ import {
   withCheckMute,
   workersByTask,
 } from './components/tasks.ts';
-import { allFlags } from './components/flags.ts';
+import { allFlags, flagView } from './components/flags.ts';
 import { waitingSince } from './components/questions.ts';
 import { type ArtifactAbout, artifactAbout, taskInHand } from './components/artifact-about.ts';
-import { lastSaid, pageAt, pageCheck, taskPages } from './components/pages.ts';
+import { lastSaid, pageAt, pageCheck, shownSpot, taskPages } from './components/pages.ts';
 import { approvedByUser, reviewsWaitingSince } from './components/reviews.ts';
 import { pendingReminders, reminderId } from './components/reminders.ts';
 import {
@@ -47,7 +47,7 @@ import {
   displayArtifact,
   questionMaterials,
 } from './components/artifacts.ts';
-import { attachmentRows } from './components/attachments.ts';
+import { attachmentRows, picturesOf } from './components/attachments.ts';
 import type { Ctx } from './context.ts';
 import { and, asc, count, desc, eq, gt, inArray, isNull, lt, max, min, or, sql } from 'drizzle-orm';
 import { among } from '@vibench/sessions';
@@ -177,8 +177,13 @@ export function threadState(db: Tx, id: string) {
       .from(crdEntries)
       .where(of)
       .get()?.n ?? null;
+  // The record of a stopped batch waits like the others, but is not one of the messages waiting: the page has no row
+  // for it.
   const pending = db
-    .select({ first: min(crdEntries.seq), count: count() })
+    .select({
+      first: min(crdEntries.seq),
+      count: sql<number>`count(*) filter (where coalesce(json_extract(${crdEntries.content}, '$.event'), '') <> 'router_interrupted')`,
+    })
     .from(crdEntries)
     .where(pendingPredicate(id))
     .get()!;
@@ -456,7 +461,7 @@ function lastMessages(db: Tx, id: string, name?: string) {
   );
 }
 
-export const readFlags = (tx: Tx, id: string, now: string) => allFlags(tx, id).map((row) => withCheckMute(row, now));
+export const readFlags = (tx: Tx, id: string, now: string) => allFlags(tx, id).map((row) => flagView(row, now));
 
 /** What reading a Worker needs: the host (its sessions) and the limits. */
 type ReadCtx = Pick<Ctx, 'host' | 'limits'>;
@@ -658,7 +663,8 @@ export function ownersOfSessions(tx: Tx, sessionIds: readonly string[]) {
 
 /**
  * What the user wrote on this version, in order; quote null: on the whole of it, or on the item of the page. file: the
- * one that went along which the quote is from; null: the main one.
+ * one that went along which the quote is from; null: the main one. spot: what they marked, with the picture taken of
+ * it. images: the pictures of the comment.
  */
 export function readArtifactAnnotations(db: Tx, id: string, key: string) {
   if (!artifactExists(db, id, key)) return;
@@ -676,6 +682,11 @@ export function readArtifactAnnotations(db: Tx, id: string, key: string) {
     )
     .orderBy(asc(e.seq))
     .all();
+  const { attachments } = entryFiles(
+    db,
+    id,
+    rows.flatMap(({ entry, content }) => (Array.isArray(content.attachments) ? [entry] : [])),
+  );
   return rows.flatMap(({ entry, at, content }) =>
     ((content.refs ?? []) as MessageRef[]).flatMap((ref) =>
       ref.to === key && 'text' in ref
@@ -685,8 +696,10 @@ export function readArtifactAnnotations(db: Tx, id: string, key: string) {
               at,
               quote: 'quote' in ref ? ref.quote : null,
               item: 'item' in ref ? ref.item : null,
-              file: ('file' in ref && ref.file) || null,
+              file: ('quote' in ref && ref.file) || null,
+              spot: shownSpot(ref, attachments.get(entry) ?? []),
               text: ref.text,
+              images: picturesOf(ref, attachments.get(entry) ?? []),
             },
           ]
         : [],

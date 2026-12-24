@@ -25,16 +25,20 @@ function SheetClose({ ...props }: React.ComponentProps<typeof SheetPrimitive.Clo
 
 function SheetContent({
   className,
+  overlayClassName,
   children,
   onOpenAutoFocus,
   ...props
-}: React.ComponentProps<typeof SheetPrimitive.Content>) {
+}: React.ComponentProps<typeof SheetPrimitive.Content> & { overlayClassName?: string }) {
   const inset = useKeyboardInset();
   return (
     <SheetPrimitive.Portal>
       <SheetPrimitive.Overlay
         data-slot="sheet-overlay"
-        className="fixed inset-0 z-50 bg-[oklch(0.15_0.02_220/0.45)] data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0"
+        className={cn(
+          'fixed inset-0 z-50 bg-[oklch(0.15_0.02_220/0.45)] data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0',
+          overlayClassName,
+        )}
       />
       <SheetPrimitive.Content
         data-slot="sheet-content"

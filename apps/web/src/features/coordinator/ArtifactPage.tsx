@@ -3,14 +3,14 @@ import { Link, Navigate, useLocation, useNavigate } from 'react-router';
 import { paths } from '@/app/paths.ts';
 import type { CoordinatorArtifact, CoordinatorDetail } from '@/lib/api/types.ts';
 import { artifactId, namedArtifact } from '@/lib/coordinator-artifacts.ts';
-import { requestOpens, reviewGroup } from '@/lib/coordinator-reviews.ts';
+import { requestOpens, viewerRow } from '@/lib/coordinator-reviews.ts';
 import { CoordinatorFileViewer } from './CoordinatorFileViewer.tsx';
 import { isViewerWindow, leaveViewerWindow } from './window.ts';
 
 /**
  * The viewer on a page of its own (`?artifact=A3-2`), where the Deck, the phone's list and a notification
- * (RequestPage) lead: with the files that wait beside the one it names, and the Coordinator behind it once the last is
- * dealt with. The address is always the version shown, and the file that came along with it when one is open
+ * (RequestPage) lead: with the files it opens with by itself (`viewerRow`), and the Coordinator behind it once it
+ * closes. The address is always the version shown, and the file that came along with it when one is open
  * (`&file=plan%2Findex.md`): one it does not have is as none. In the window 「在新窗口打开」 opened (window.ts) closing
  * it closes the window, and nothing is said of the Questions that wait: they are answered in the window it came from.
  * `fresh`: read since the page opened, so that a file it lacks is not there.
@@ -28,7 +28,7 @@ export function ArtifactPage({
 }) {
   const { id } = detail.summary;
   const file = namedArtifact(version, detail.artifacts);
-  if (file) return <Shown key={id} file={file} member={member ?? undefined} detail={detail} />;
+  if (file) return <Shown key={id} file={file} member={member ?? undefined} detail={detail} fresh={fresh} />;
   return <NoFile id={id} words={fresh ? '找不到这个版本。' : READING} />;
 }
 
@@ -59,25 +59,25 @@ function Shown({
   file,
   member,
   detail,
+  fresh,
 }: {
   file: CoordinatorArtifact;
   member: string | undefined;
   detail: CoordinatorDetail;
+  fresh: boolean;
 }) {
   const navigate = useNavigate();
   // The phone's round goes on after the file (use-mobile-work.ts).
   const { state } = useLocation();
-  const { summary, artifacts, reviews, tasks, questions } = detail;
+  const { summary, artifacts, reviews, tasks } = detail;
   const { id } = summary;
   const ended = summary.state === 'ended';
-  const asked = () => (ended ? null : reviewGroup(file, { reviews, list: artifacts }));
-  const [held, setHeld] = useState(asked);
-  // The address was changed to a file of none of the tabs, or what waits was read only now.
-  if (!held?.some(({ n }) => n === file.n)) {
-    const group = asked();
-    if (group !== null || held !== null) setHeld(group);
-  }
-  const files = (held ?? [file]).map((each) =>
+  const open = () => ({ ...viewerRow(file, { reviews, list: artifacts }), fresh });
+  const [held, setHeld] = useState(open);
+  // The address was changed to a file of none of the tabs, or they were chosen from what was read before.
+  if ((fresh && !held.fresh) || !held.files.some(({ n }) => n === file.n)) setHeld(open());
+  const { files: row, together, name, question } = held;
+  const files = row.map((each) =>
     each.n === file.n ? file : (namedArtifact(`A${each.n}`, artifacts) ?? each),
   );
   const to = (where: string) => void navigate(where, { replace: true, state });
@@ -91,7 +91,6 @@ function Shown({
     // Where the browser keeps it open, it is the Coordinator's.
     if (!window.closed) leave(paths.coordinator(id));
   };
-  const open = ended || isViewerWindow() ? [] : questions.filter(({ status }) => status === 'open');
   const title = `${artifactId(file)} ${file.title}`;
   useEffect(() => {
     const original = document.title;
@@ -123,9 +122,9 @@ function Shown({
       review={{
         reviews,
         tasks,
-        questions: open.length,
-        onAnswer: open[0] && (() => leave(paths.coordinator(id, { target: { kind: 'question', n: open[0]!.n } }))),
-        together: held !== null,
+        together: together && !ended,
+        name,
+        question,
       }}
     />
   );

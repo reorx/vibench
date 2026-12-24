@@ -19,10 +19,13 @@ import {
 import { handBackProgress } from '@/lib/coordinator-talk.ts';
 import { flagWorker, type MobileItem, nextKindWord, nextLabel, workActions } from '@/lib/coordinator-mobile.ts';
 import { dismissedWords, dismissNext, NEXT_UNDO_MS, nextDismissed, undoDismiss } from '@/lib/next-dismissal.ts';
+import { flagWaits } from '@/lib/coordinator-flags.ts';
 import { formatSpan } from '@/lib/format.ts';
 import type { WorkerView } from '@/lib/coordinator-view.ts';
 import type { CoordinatorActions, CoordinatorWork } from './CoordinatorWorkPage.tsx';
 import type { MobileWork } from './use-mobile-work.ts';
+import { Prose } from '@/components/Prose.tsx';
+import { FlagCardFoot } from './FlagReport.tsx';
 import { ItemRows, MoreItems } from './MobileInbox.tsx';
 import { onControl, Rich, WorkerIcon } from './parts.tsx';
 import { MobileReviews } from './ReviewAsks.tsx';
@@ -75,7 +78,7 @@ function WorkerStrip({ work, mobile }: { work: CoordinatorWork; mobile: MobileWo
   const workers = work.workers
     .filter((worker) => worker.status !== 'archived')
     .sort((a, b) => priority(a) - priority(b));
-  const block = work.flags.find((f) => f.status === 'open' && f.blocking);
+  const block = work.flags.find(flagWaits);
   const [count, setCount] = useState(0);
   useLayoutEffect(() => {
     const root = row.current!;
@@ -229,11 +232,13 @@ export function MobileActions({
   mobile,
   now,
   onShelve,
+  onEntry,
 }: {
   work: CoordinatorWork;
   mobile: MobileWork;
   now: Date;
   onShelve: CoordinatorActions['onShelve'];
+  onEntry?: (seq: number) => void;
 }) {
   const { round, following, inbox, local, summary, connected } = mobile;
   const { pending, lead, leadShown, other } = workActions(local, {
@@ -245,6 +250,12 @@ export function MobileActions({
   const handback =
     request?.seq !== undefined && handBackProgress(request.name, work.entries, work.blocks, null, request.seq);
   const flag = work.flags.find((f) => f.n === mobile.flag && f.status === 'open');
+  // Closed or reported elsewhere, there is nothing left to write a note on.
+  const noSheet = mobile.layer === 'report' && (!flag || summary.state !== 'open');
+  const { close } = mobile;
+  useEffect(() => {
+    if (noSheet) close();
+  }, [noSheet, close]);
   const stalled = work.workers.find(workerStalled);
   const pointed = flag && flagWorker(flag, work.workers);
   const named = pointed ? work.workers.find((worker) => worker.name === pointed) : undefined;
@@ -294,13 +305,15 @@ export function MobileActions({
               收起
             </button>
           </div>
-          <p>{flag.impact}</p>
-          {flag.state && <p className="mob-flag-state">{flag.state}</p>}
-          <small>
-            {flag.blocking
-              ? '已阻塞 ' + formatSpan(+now - Date.parse(flag.blockingSince ?? flag.statusSince)) + ' · 尚未解除'
-              : '已不再阻塞'}
-          </small>
+          {flag.impact && <Prose text={flag.impact} />}
+          {flag.state && <Prose text={flag.state} />}
+          {!flag.reported && (
+            <small>
+              {flag.blocking
+                ? '已阻塞 ' + formatSpan(+now - Date.parse(flag.blockingSince ?? flag.statusSince)) + ' · 尚未解除'
+                : '已不再阻塞'}
+            </small>
+          )}
           {stalled ? (
             <button type="button" className="mob-link" onClick={() => mobile.workerPanel(stalled.name)}>
               {stalled.name}　{stallNote(stalled, now)}　<b>看现场</b>
@@ -315,6 +328,18 @@ export function MobileActions({
               全部 Worker
             </button>
           ) : null}
+          <FlagCardFoot
+            flag={flag}
+            today={now}
+            open={mobile.layer === 'report'}
+            onOpen={() => mobile.open('report')}
+            onClose={mobile.close}
+            onSent={() => mobile.flagReported(flag.n)}
+            onMessage={(entry) => {
+              mobile.collapseFlag();
+              onEntry?.(entry);
+            }}
+          />
         </div>
       )}
       {read && !mobile.readFailure && !mobile.unavailable && <p className="mob-read">✓ 已读</p>}
@@ -455,6 +480,7 @@ export function MobileSurfaces({
       !layer ||
       layer === 'viewer' ||
       layer === 'reviews' ||
+      layer === 'report' ||
       layer === 'message' ||
       layer === 'menu' ||
       layer === 'settings' ||

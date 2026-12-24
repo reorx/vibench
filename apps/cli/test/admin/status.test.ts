@@ -3,14 +3,17 @@
 // disabled, tools missing from their PATH, no automatic login, sleep. Not restarting after a power cut is no
 // problem (Atlas stays off on purpose). --json carries the top-level build deploy_all.sh reads.
 import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { UpdateRun } from '@vibench/http';
+import { updatePaths } from '@vibench/home';
 import { LABELS, plistContent, plistPath, writePlist } from '../../src/admin/launchd.ts';
 import { pathSnapshot } from '../../src/admin/services.ts';
-import { writeMarker } from '../../src/admin/state.ts';
-import { hostStatus, renderStatus } from '../../src/admin/status.ts';
+import { clearMarker, readState, writeMarker, writeState, type Marker } from '../../src/admin/state.ts';
+import { hostStatus, renderStatus, updateLines } from '../../src/admin/status.ts';
 import { powerValue } from '../../src/admin/unattended.ts';
 import { fixedSystem } from './support/context.ts';
+import { writeDb } from './support/fake-package.ts';
 import { installedHost } from './support/host.ts';
 import { tempDir } from '../support/run.ts';
 
@@ -23,11 +26,15 @@ const root = () => join(work.path, String(++count));
 const DESKTOP = 'AC Power:\n Sleep On Power Button 1\n autorestart          0\n sleep                10\n';
 const LAPTOP = 'Battery Power:\n sleep 1\n displaysleep 2\nAC Power:\n sleep 0\n displaysleep 10\n womp 1\n';
 
+/** What launchctl print-disabled says (fake-tool). */
+const DISABLED = {
+  FAKE_LAUNCHCTL_DISABLED:
+    'disabled services = {\n\t"com.vibench.server" => enabled\n\t"com.vibench.dispatcher" => disabled\n}',
+};
+
 function unattendedMac(power: string, autoLogin: string | null) {
   return fixedSystem({
     outputs: {
-      [`/bin/launchctl print-disabled gui/${process.getuid!()}`]:
-        'disabled services = {\n\t"com.vibench.server" => enabled\n\t"com.vibench.dispatcher" => disabled\n}',
       '/usr/bin/pmset -g custom': power,
       '/usr/bin/defaults read /Library/Preferences/com.apple.loginwindow autoLoginUser': autoLogin,
     },
@@ -43,9 +50,67 @@ test('powerValue reads the AC section of a laptop and the only one of a desktop'
   expect(powerValue(null, 'sleep')).toBeNull();
 });
 
+const update: UpdateRun = {
+  id: 'a1',
+  kind: 'upgrade',
+  from: '1.3.1',
+  to: '1.4.0',
+  notes: null,
+  skipped: [],
+  log: '/h/logs/upgrade-a1.log',
+  state: 'running',
+  step: 'restarting',
+  download: null,
+  startedAt: 0,
+  finishedAt: null,
+  restartLimitMs: 0,
+  failure: null,
+};
+
+test('one line says which version and step, then what waits for the restart or how the last one ended', () => {
+  const lines = (run: Partial<UpdateRun> | null, ready: string | null = null) =>
+    updateLines({ run: run && { ...update, ...run }, ready });
+  const download = { received: 3 * 1024 * 1024, size: 100 * 1024 * 1024 };
+  expect(lines({ kind: 'download', step: 'downloading', download })).toEqual(['更新：正在下载 1.4.0（3.0 MB，共 100.0 MB）']);
+  expect(lines({}, '1.4.0')).toEqual(['更新：正在重启到 1.4.0']);
+  expect(lines({ step: 'reverting' })).toEqual(['更新：1.4.0 没有成功，正在换回 1.3.1']);
+  const waiting = '更新：1.4.0 已下载，等重启（运行 vibench upgrade，或在网页上点「重启更新」）';
+  const done = { state: 'succeeded', finishedAt: 1000 } as const;
+  expect(lines({ ...done, kind: 'download' }, '1.4.0')).toEqual([waiting]);
+  expect(lines({ ...done, kind: 'download' })).toEqual([]);
+  expect(lines(null)).toEqual([]);
+  const log = '日志 /h/logs/upgrade-a1.log';
+  expect(lines(done)).toEqual([`上次更新到 1.4.0（1970-01-01T00:00:01.000Z）：成功。${log}`]);
+  const failure = { code: 'disk', message: '还差 1 GB。', outcome: 'unchanged' } as const;
+  expect(lines({ ...done, state: 'failed', failure }, '1.4.0')).toEqual([
+    `上次更新到 1.4.0（1970-01-01T00:00:01.000Z）：没有成功。还差 1 GB。${log}`,
+    waiting,
+  ]);
+  expect(lines({ ...done, kind: 'rollback', state: 'cancelled', log: null })).toEqual([
+    '上次回滚到 1.4.0（1970-01-01T00:00:01.000Z）：已取消。',
+  ]);
+});
+
 describe.concurrent('vibench status', () => {
+  test('an update that nobody is doing any more has stopped; what the command line keeps for itself is not shown', async () => {
+    const { ctx } = await installedHost(root(), { running: false });
+    const { progress } = updatePaths(ctx.home);
+    mkdirSync(ctx.paths.run, { recursive: true });
+    const request = { by: 'terminal', env: { HTTPS_PROXY: 'http://user:secret@proxy' } };
+    writeFileSync(progress, JSON.stringify({ schema: 1, ...update, step: 'checking', request, pid: 1 }));
+    expect((await hostStatus(ctx)).update.run?.state).toBe('running');
+    const at = new Date(Date.now() - 16_000);
+    utimesSync(progress, at, at);
+    const status = await hostStatus(ctx);
+    expect(status.update.run).toMatchObject({ state: 'failed', failure: { code: 'crashed', outcome: 'unchanged' } });
+    expect(renderStatus(status)).toContain('没有成功。更新程序意外停止');
+    expect(JSON.stringify(status)).not.toContain('secret');
+    writeFileSync(ctx.paths.lock, `${process.pid}\n`);
+    expect((await hostStatus(ctx)).update.run?.state).toBe('running');
+  });
+
   test('a running host: version, build, services, relay, devices; the fixes for a desktop Mac', async () => {
-    const host = await installedHost(root(), { system: unattendedMac(DESKTOP, 'someone') });
+    const host = await installedHost(root(), { system: unattendedMac(DESKTOP, 'someone'), env: DISABLED });
     try {
       const { ctx } = host;
       // The Server's LaunchAgent as this version writes it, with a PATH that has git but no claude; the
@@ -125,7 +190,8 @@ describe.concurrent('vibench status', () => {
       expect(permissions).toContain('屏幕录制');
       const update = {
         current: '1.0.0',
-        latest: { version: '1.1.0', notes: '', affectsPhone: true },
+        latest: { version: '1.1.0', notes: '', skipped: [], affectsPhone: true },
+        waiting: null,
         checkedAt: 1000,
         error: '检查超时',
       };
@@ -134,6 +200,11 @@ describe.concurrent('vibench status', () => {
       expect(report).toContain('vibench upgrade');
       expect(report).toContain('检查超时');
       expect(report).toContain('1970-01-01');
+      const waiting = { version: '1.1.0', platforms: ['linux-x64'], devices: ['pi'] };
+      const held = { ...update, latest: null, waiting, error: null };
+      expect(renderStatus({ ...status, server: { ...status.server, update: held } })).toContain(
+        '1.1.0 已发布，正在等 Linux 设备的程序',
+      );
       const blocked = renderStatus({
         ...status,
         server: {
@@ -164,9 +235,9 @@ describe.concurrent('vibench status', () => {
   }, 30_000);
 
   test('a laptop, nothing registered, nothing running, an upgrade cut short', async () => {
-    const host = await installedHost(root(), { running: false, system: unattendedMac(LAPTOP, null) });
+    const host = await installedHost(root(), { running: false, system: unattendedMac(LAPTOP, null), env: DISABLED });
     const { ctx } = host;
-    writeMarker(ctx.paths, {
+    const marker: Marker = {
       kind: 'upgrade',
       from: host.a.version,
       to: '0.16.0-local.202611130002',
@@ -176,7 +247,8 @@ describe.concurrent('vibench status', () => {
       snapshotMigrations: null,
       createdVersion: true,
       startedAt: '2026-11-13T12:00:00.000Z',
-    });
+    };
+    writeMarker(ctx.paths, marker);
     const status = await hostStatus(ctx);
     expect(status.services.server.loaded).toBe(false);
     expect('error' in status.server).toBe(true);
@@ -187,22 +259,44 @@ describe.concurrent('vibench status', () => {
     expect(problems).not.toContain('睡眠');
     expect(problems).toContain('没有开自动登录');
     const text = renderStatus(status);
-    expect(text).toContain('在「switching」中断了：运行 vibench upgrade --recover');
+    const change = `升级（${host.a.version} → ${marker.to}）`;
+    expect(text).toContain(`！上次的${change}在「switching」阶段中断了`);
+    expect(text).toContain('先运行 vibench upgrade --recover');
     expect(text).toContain('server：没有运行');
     expect(text).toContain('设备：读不到');
+
+    // Someone is working on it: this process, for one.
+    writeFileSync(ctx.paths.lock, `${process.pid}\n`);
+    expect(renderStatus(await hostStatus(ctx))).toContain(`！${change}正在进行`);
+    writeMarker(ctx.paths, { ...marker, phase: 'reverting', recovery: { attempts: 1 } });
+    expect(renderStatus(await hostStatus(ctx))).toContain(`！上次的${change}没有成功，正在退回 ${host.a.version}`);
+    rmSync(ctx.paths.lock);
+
+    // Given up, on a database that the program there does not know.
+    writeDb(ctx.home, { migrations: 9, rows: [] });
+    writeMarker(ctx.paths, { ...marker, recovery: { attempts: 1, failedAt: marker.startedAt, reason: 'ENOSPC' } });
+    const failed = renderStatus(await hostStatus(ctx));
+    expect(failed).toContain(`！上次的${change}中断后没能退回 ${host.a.version}（ENOSPC）`);
+    expect(failed).toContain('！库有 9 条迁移');
+
+    clearMarker(ctx.paths);
+    const at = '2026-11-13T12:05:00.000Z';
+    const { kind, from, to } = marker;
+    writeState(ctx.paths, { ...readState(ctx.paths), history: [{ kind, from, to, snapshot: null, recovered: true, at }] });
+    expect(renderStatus(await hostStatus(ctx))).toContain(`上次的${change}中断了，已在 ${at} 退回 ${host.a.version}`);
   }, 30_000);
 
   test('a host set up for unattended use has nothing to fix', async () => {
     const host = await installedHost(root(), {
       system: fixedSystem({
         outputs: {
-          [`/bin/launchctl print-disabled gui/${process.getuid!()}`]: 'disabled services = {\n}',
           // No autorestart line (it could not be read): still nothing to fix.
           '/usr/bin/pmset -g custom': 'AC Power:\n sleep 0\n',
           '/usr/bin/defaults read /Library/Preferences/com.apple.loginwindow autoLoginUser': 'someone',
         },
         username: 'someone',
       }),
+      env: { FAKE_LAUNCHCTL_DISABLED: 'disabled services = {\n}' },
     });
     try {
       const { ctx } = host;

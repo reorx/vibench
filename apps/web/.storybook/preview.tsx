@@ -16,6 +16,8 @@ import { DONE_CLOSED_KEY } from '../src/lib/setup-guide.ts';
 import { forgetEmbedSizes } from '../src/lib/embed-size.ts';
 import { SIGNALS_KEY, SIGNALS_STYLE_ID } from '../src/lib/signal-cache.ts';
 import { THEME_KEY, type ThemeChoice } from '../src/lib/theme.ts';
+import { UPDATE_MARKS_KEY } from '../src/lib/update-marks.ts';
+import { RESTART_KEY } from '../src/lib/update-watch.ts';
 import { LAYOUT_KEY } from '../src/lib/workbench-layout.ts';
 import type { World } from '../src/storybook/fake-server.ts';
 import { world } from '../src/storybook/fixtures.ts';
@@ -25,6 +27,7 @@ import {
   answerDrafts,
   coordinatorDrafts,
   coordinatorOutbox,
+  flagReports,
   dock,
   openVersions,
   panelClock,
@@ -34,6 +37,8 @@ import {
   server,
   stream,
   sync,
+  updateClock,
+  updateMarks,
   userClock,
 } from '../src/storybook/runtime.ts';
 import '../src/index.css';
@@ -107,6 +112,7 @@ const preview: Preview = {
     coordinatorOutbox.clear();
     answerDrafts.clearAll();
     annotationDrafts.clear();
+    flagReports.clear();
     window.localStorage.removeItem(ANNOTATION_PANEL_KEY);
     permissionAsks.clear();
     panelClock.clear();
@@ -139,6 +145,11 @@ const preview: Preview = {
     // And the account's colours a story before put on the page (app/signal-scheme.ts useAppliedSignals).
     document.getElementById(SIGNALS_STYLE_ID)?.remove();
     window.localStorage.removeItem(SIGNALS_KEY);
+    // And what it answered and saw of an update of Vibench, and the restart it went through.
+    window.localStorage.removeItem(UPDATE_MARKS_KEY);
+    window.localStorage.removeItem(`${RESTART_KEY}:local`);
+    updateMarks.reset();
+    updateClock.reset();
     // And where it left the page scrolled to, e.g. after going to an annotation far down a plan.
     window.scrollTo(0, 0);
     // The versions are asked for again, of this story's server, and its world's reloads and drafts are in the tab.

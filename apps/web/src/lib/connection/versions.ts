@@ -18,6 +18,10 @@ export interface VersionPair {
   tunnelVersion: number;
 }
 
+export function samePair(a: VersionPair, b: VersionPair): boolean {
+  return a.apiVersion === b.apiVersion && a.tunnelVersion === b.tunnelVersion;
+}
+
 /** Which side is behind; mixed is one higher and one lower, where nobody can say which to upgrade. */
 export type VersionDirection = 'host_older' | 'web_older' | 'mixed';
 
@@ -26,14 +30,15 @@ export type HostVersions = VersionPair & Partial<Pick<VersionInfo, 'dispatcherPr
 
 /**
  * What the page knows of the host's versions. checking: not asked yet; offline: asking failed on
- * the network; unreadable: an answer came that does not say them in the fixed shape.
+ * the network, or (`updating`) the host is there and lets nobody in until its new version has proved
+ * itself; unreadable: an answer came that does not say them in the fixed shape.
  */
 export type VersionState =
   | { status: 'checking' }
   | { status: 'equal'; host: VersionInfo }
   | { status: 'mismatch'; direction: VersionDirection; host: HostVersions }
   | { status: 'unreadable'; reason?: 'web_host_forbidden' }
-  | { status: 'offline' };
+  | { status: 'offline'; updating?: true };
 
 /** This page's versions: the ones it was built with. */
 export const CLIENT_VERSIONS: VersionPair = { apiVersion: API_VERSION, tunnelVersion: TUNNEL_VERSION };

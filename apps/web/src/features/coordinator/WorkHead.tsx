@@ -1,4 +1,7 @@
 import { useWithKey } from '@/features/cmd-bar/KeyCap.tsx';
+import { Badge } from '@/features/update/parts.tsx';
+import { UpdateChip } from '@/features/update/UpdateChip.tsx';
+import { useUpdateScope } from '@/features/update/update-scope.ts';
 import { HoverTip } from './HoverTip.tsx';
 import { Ic } from './parts.tsx';
 import './coordinator-list.css';
@@ -24,15 +27,21 @@ export function WorkHead({
   onHome?: () => void;
   list?: ListToggle;
 }) {
+  // This page has no menu: a new Vibench is told on the way home, where the card is.
+  const { dot } = useUpdateScope().view;
   return (
     <header className="head">
       <nav className="crumbs" aria-label="位置">
         {onHome ? (
-          <HoverTip tip="Home" named>
-            <button type="button" className="ib link" aria-label="Home" onClick={onHome}>
-              <Ic name="home" />
-            </button>
-          </HoverTip>
+          <>
+            <HoverTip tip={dot ?? 'Home'} named={!dot}>
+              <button type="button" className="ib link" aria-label="Home" onClick={onHome}>
+                <Ic name="home" />
+                {dot && <Badge />}
+              </button>
+            </HoverTip>
+            <UpdateChip narrow />
+          </>
         ) : (
           <HoverTip tip="Home">
             <span className="ib">

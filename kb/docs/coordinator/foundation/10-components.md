@@ -1,6 +1,6 @@
 ---
 created: 2026-11-26
-updated: 2026-12-23
+updated: 2026-12-24
 tags:
   - coordinator
   - foundation
@@ -32,7 +32,7 @@ component（组件）是 Coordinator 运作中数据层面的一块：结构固�
 恢复工作或重新弄清现状时第一个看的东西，看完就知道全貌。一次读取有两部分：
 
 - **写的**：`goal`（要做成什么、范围）、`summary`（做到哪了）、`next`（接下来是什么）。
-- **现算的**：Tasks 每条一行（带最新一条 note）、`active` 的 Worker（名字、role、手上的 Task 的短 ID、目录、state）、`proposed` 和 `open` 的 Question、`open` 的 Flag、最近几条 Decision、最近几条 Artifact（ID、标题、谁交的）、最近若干条 entry。
+- **现算的**：Tasks 每条一行（带最新一条 note）、`active` 的 Worker（名字、role、手上的 Task 的短 ID、目录、state）、`proposed` 和 `open` 的 Question、`open` 的 Flag、最近 20 条 Decision（`chose` 的全文，更早的只写条数）、最近几条 Artifact（ID、标题、谁交的）、最近若干条 entry。
 
 同一份东西用在三处：Router 和 Worker 用工具读；新 session 的第一条输入以它开头；界面上是它的 Panel。
 
@@ -73,6 +73,14 @@ Router 认为用户迟早要知道、又不该埋在 Thread 里的事：瓶颈�
 工作在等只有用户能做的操作时，Router 开 `blocking` Flag，在 `state` 写明具体步骤。用户答应做也要保留。用户说做好了或 Worker 查到已经生效后，Router 关闭 Flag。
 
 **`blocking` 的 Flag 必须在 `links` 里写明它挡着哪个 Task**，否则工具拒绝（2026-12-22，T250）。写明的 Task 在 Flag 关闭之前不进 Task 的检查，见 `12-sessions-clock-faults.md`「时钟」。以前开的、没写 Task 的照旧开着，只是挡不住检查。开着的 Flag 不能改 `links`，要把没写 Task 的改成 `blocking`，关掉重开。
+
+**用户能报告一个 Flag 已处理**（2026-12-24，[规划](../../../plans/2026-12-24-flag-handled/index.md)）。报告是发给 Router 的一条 `user.message`，`handled` 写明是哪个 Flag，可以带附言，没写就是默认的一句「请先验证一下，再决定要不要关。」。关不关仍由 Router 决定。
+
+- Flag 上记下是哪条消息报告的（`reported`），不是新的 `status`。有它的 Flag 不等用户：不在「等你处理」里，不通知。挡着的 Task 照样挡着。
+- Router 读到之后有三种做法：关掉；要验证就用 `update_flag` 的 `checking` 标明，每次更新都带着，直到有结果；写明用户还要做什么（不带 `checking` 的更新），这时 Flag 重新等用户，挡着工作的再通知一次。读到之前的更新不算答复。
+- 读到报告的那个回合结束时什么都没做，记一条 `flag_reminder` 提醒 Router 一次。下一个回合还没做，就当作没报过，Flag 重新等用户，挡着工作的再通知一次。
+- 正在验证的 Flag 等的是 Coordinator：它不拦 Task 的检查和全局静默，验证没了下文时由它们提醒 Router。
+- 用户取消了还没读到的报告，当作没报过，不通知。已经关闭的 Flag 也能报告（别的页面可能还没更新），消息照发，不记在 Flag 上。
 
 ## Question
 

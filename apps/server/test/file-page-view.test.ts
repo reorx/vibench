@@ -1,4 +1,5 @@
 import { EMBED_LIMIT, embedDocument, PAGE_MEASURE_SCRIPT, PAGE_SKELETON, PAGE_SNIFF_BYTES } from '@vibench/connection/artifact-page';
+import { MARK_LIMIT, PAGE_MARKS_SCRIPT } from '@vibench/connection/mark-document';
 import { API_VERSION, TUNNEL_VERSION } from '@vibench/connection/version';
 import { FS_READ_BYTES_MAX } from '@vibench/protocol';
 import { eq } from 'drizzle-orm';
@@ -220,11 +221,11 @@ describe('超过 1 MiB、从设备读的文件', () => {
 });
 
 describe('参数', () => {
-  it('view 只认 page 和 embed，别的值 400；文件不属于这个 Issue 仍是 404', async () => {
+  it('view 只认 page、embed 和 mark，别的值 400；文件不属于这个 Issue 仍是 404', async () => {
     const t = await submitted([{ name: 'a.html', bytes: utf8(FRAGMENT) }]);
     const wrong = await t.read('a.html', '?view=raw');
     expect([wrong.status, ((await wrong.json()) as { error: { code: string } }).error.code]).toEqual([400, 'invalid_request']);
-    for (const view of ['page', 'embed'])
+    for (const view of ['page', 'embed', 'mark'])
       expect((await t.server.api.get(`${t.path('a.html').replace(/iss_[^/]+/, 'iss_wrong')}?view=${view}`)).status, view).toBe(404);
   });
 });
@@ -292,6 +293,41 @@ describe('?view=embed：存了字节的', () => {
     expect(cached.headers.get('etag')).toBe(tag);
     for (const other of [(await t.read('a.html')).headers.get('etag')!, `"${sha256(utf8(FRAGMENT))}"`])
       expect((await t.read('a.html', '?view=embed', { 'If-None-Match': other })).status).toBe(200);
+  });
+});
+
+// …?view=mark (kb/plans/2026-12-23-viewer-annotation/index.md): the page of the viewer that can be marked, markDocument's
+// text; one too large for that is the page as without the script.
+describe('?view=mark：带标注脚本的网页', () => {
+  const MARK = utf8(PAGE_MARKS_SCRIPT);
+
+  it('片段补外壳、去掉自带的 CSP，末尾是脚本；ETag 和别的视图都不同，对上回 304；别的类型还是原文件', async () => {
+    const own = '<!doctype html><meta http-equiv="Content-Security-Policy" content="script-src none"><p>1</p>';
+    const t = await submitted([
+      { name: 'a.html', bytes: utf8(FRAGMENT) },
+      { name: 'own.html', bytes: utf8(own) },
+      { name: 'a.md', bytes: utf8('# 1') },
+    ]);
+    const mark = await t.read('a.html', '?view=mark', { Range: 'bytes=0-3' });
+    expect(mark.status).toBe(200);
+    expect(mark.headers.get('content-security-policy')).toBe("sandbox allow-scripts; frame-ancestors 'self'");
+    expect(mark.headers.get('cache-control')).toBe('private, no-cache');
+    const tag = mark.headers.get('etag')!;
+    await expectBody(mark, concat(SKELETON, utf8(FRAGMENT), MARK));
+    for (const view of ['', '?view=page', '?view=embed'])
+      expect((await t.read('a.html', view)).headers.get('etag')).not.toBe(tag);
+    expect((await t.read('a.html', '?view=mark', { 'If-None-Match': tag })).status).toBe(304);
+    await expectBody(await t.read('own.html', '?view=mark'), concat(utf8('<!doctype html><p>1</p>'), MARK));
+    await expectBody(await t.read('a.md', '?view=mark'), utf8('# 1'));
+  });
+
+  it('超过 10 MiB：没有脚本，和 ?view=page 一样', async () => {
+    const bytes = new Uint8Array(MARK_LIMIT + 1).fill(32);
+    bytes.set(utf8(FRAGMENT));
+    const t = await submitted([{ name: 'big.html', bytes }]);
+    const mark = await t.read('big.html', '?view=mark');
+    expect(mark.headers.get('etag')).toBe((await t.read('big.html', '?view=page')).headers.get('etag'));
+    await expectBody(mark, concat(SKELETON, bytes));
   });
 });
 

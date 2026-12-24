@@ -1,10 +1,16 @@
+import { type Anchor, isAnchor, isBox, isStroke } from '@vibench/connection/page-marks';
+import type { Stroke } from '@vibench/connection/strokes';
 import { reanchor } from './annotation-anchoring.ts';
 import type {
   CoordinatorArtifact,
   CoordinatorArtifactAnnotationsResponse,
+  CoordinatorAttachment,
   CoordinatorMessageReview,
   CoordinatorRef,
+  CoordinatorShownSpot,
+  CoordinatorSpot,
 } from './api/types.ts';
+import { type DraftPicture, PICTURES_AT_ONCE, type PictureStore } from './comment-pictures.ts';
 import { artifactId } from './coordinator-artifacts.ts';
 import { mentionedAtStart } from './coordinator-refs.ts';
 import type { ThreadEntry } from './coordinator-thread.ts';
@@ -13,13 +19,27 @@ import { isBlank } from './forms.ts';
 
 // The user's comments on an Artifact's version (kb/plans/2026-12-21-worker-questions-and-artifact-loop/
 // pointed-messages.md and artifact-review.md): 整体意见 on the whole file, 批注, each a passage selected in the
-// viewer and what the user says of it, in the main file or in a Markdown file that came along with it, and on an
-// acceptance page what they say of one of its items. With them stands what the user decided of the version, LGTM or
+// viewer and what the user says of it, in the main file or in a Markdown file that came along with it, on an
+// acceptance page what they say of one of its items, and 标注, each a place marked on a web page or a picture
+// (kb/plans/2026-12-23-viewer-annotation/index.md). With them stands what the user decided of the version, LGTM or
 // shelving it (kb/plans/2026-12-23-review-together/index.md): pressing either is only noted. Until they are sent they are
 // drafts in this device's browser, by Coordinator and version. Sent, they are part of a message of the user's in the
 // Thread, and the Server lists the comments of a version.
 // A message cancelled before anyone was given it puts them back among the drafts. Never part of an answer: an
 // Artifact is reviewed, a Question is answered. What the user does with a file: lib/coordinator-reviews.ts.
+
+/** What a comment says: words, pictures, or both. */
+export interface CommentBody {
+  text: string;
+  pictures: readonly DraftPicture[];
+}
+
+export const bodyOf = ({ text, pictures = [] }: { text: string; pictures?: readonly DraftPicture[] }): CommentBody => ({
+  text,
+  pictures,
+});
+
+export const saysNothing = ({ text, pictures }: CommentBody) => isBlank(text) && pictures.length === 0;
 
 /** A passage and what the user says of it. The offsets count the text as drawn (lib/annotation-text.ts). */
 export interface DraftAnnotation {
@@ -30,6 +50,7 @@ export interface DraftAnnotation {
   text: string;
   /** The file of the version it is in, by its path there (`plan/index.md`); without it, the main one. */
   file?: string;
+  pictures?: readonly DraftPicture[];
 }
 
 /** What the user says of one item (`C5`) of an acceptance page. */
@@ -37,7 +58,27 @@ export interface DraftItem {
   id: string;
   item: string;
   text: string;
+  pictures?: readonly DraftPicture[];
 }
+
+/** A place marked on a web page or a picture, and what the user says of it. */
+export interface DraftMark {
+  id: string;
+  spot: Omit<CoordinatorSpot, 'shot'>;
+  /** Finds the element on the web page again. Without it the mark is on a picture, or was sent from another device. */
+  anchor?: Anchor;
+  /** What was drawn there: on a web page from the element's top left corner in CSS pixels, on a picture as shares of it. */
+  strokes: readonly Stroke[];
+  /** The picture of the place, with what was drawn on it; null: none could be taken. */
+  shot: DraftPicture | null;
+  /** Something of the page could not be read for the shot, which may look different. */
+  partial?: boolean;
+  text: string;
+  pictures?: readonly DraftPicture[];
+}
+
+/** What only this device knows of a mark that was sent: where on the page it is, and what was drawn there. */
+type Marked = Pick<DraftMark, 'anchor' | 'strokes' | 'partial'>;
 
 /** What the user decided of a version. */
 export type Verdict = CoordinatorMessageReview['verdict'];
@@ -51,10 +92,15 @@ export interface AnnotationDraft {
   annotations: readonly DraftAnnotation[];
   /** Only on an acceptance page, which has no passages. */
   items: readonly DraftItem[];
+  marks: readonly DraftMark[];
   /** What the user says of the whole file; it may stay empty. */
   words: string;
+  /** Those that go with these words. */
+  wordPictures: readonly DraftPicture[];
   /** Where the passages of the messages sent from this device begin, by the message: a quote alone may occur twice. */
   placed: Readonly<Record<number, readonly number[]>>;
+  /** The same of the marks. */
+  marked: Readonly<Record<number, readonly Marked[]>>;
   /** The cancelled messages whose comments were put back: each of them once. */
   back: readonly number[];
   sending: boolean;
@@ -67,8 +113,11 @@ const NO_DRAFT: AnnotationDraft = {
   why: '',
   annotations: [],
   items: [],
+  marks: [],
   words: '',
+  wordPictures: [],
   placed: {},
+  marked: {},
   back: [],
   sending: false,
   failure: null,
@@ -102,17 +151,29 @@ export interface Going {
   artifact: string;
   /** On the whole file; of one shelved, what goes along with that. */
   words: string;
-  annotations: DraftAnnotation[];
-  items: DraftItem[];
+  wordPictures: readonly DraftPicture[];
+  annotations: readonly DraftAnnotation[];
+  items: readonly DraftItem[];
+  marks: readonly DraftMark[];
   verdict: Verdict | null;
 }
 
-/** 「3 条意见」: the whole-file words are one, each annotation and each on an item is one. */
-export function commentCount({ words, annotations, items }: Pick<AnnotationDraft, 'words' | 'annotations' | 'items'>): number {
-  return annotations.length + items.length + (isBlank(words) ? 0 : 1);
+type Comments = Pick<AnnotationDraft, 'words' | 'wordPictures' | 'annotations' | 'items' | 'marks'>;
+
+/** 「3 条意见」: what is said of the whole file is one, in words or pictures; so is each annotation, item said of, and mark. */
+export function commentCount({ words, wordPictures, annotations, items, marks }: Comments): number {
+  return annotations.length + items.length + marks.length + (isBlank(words) && wordPictures.length === 0 ? 0 : 1);
 }
 
-type Written = Pick<AnnotationDraft, 'words' | 'annotations' | 'items' | 'verdict' | 'why'>;
+type Pictured = DraftAnnotation | DraftItem | DraftMark;
+
+/** The pictures of a comment, in the order they go: of a mark the shot first. */
+export const picturesWith = (comment: Pictured): readonly DraftPicture[] => [
+  ...('shot' in comment && comment.shot ? [comment.shot] : []),
+  ...(comment.pictures ?? []),
+];
+
+type Written = Comments & Pick<AnnotationDraft, 'verdict' | 'why'>;
 
 /** Something was done with the version, and is not sent. */
 export const isHandled = (draft: Written) => draft.verdict !== null || commentCount(draft) > 0;
@@ -125,38 +186,76 @@ export function didWords(draft: Written): string {
 }
 
 /** All a version would send: shelved, only what goes along with that; what was written on it stays. */
-function allOf({ artifact, words, annotations, items, verdict, why }: { artifact: string } & Written): Going {
-  if (verdict === 'shelved') return { artifact, verdict, words: isBlank(why) ? '' : why, items: [], annotations: [] };
+function allOf({ artifact, words, wordPictures, annotations, items, marks, verdict, why }: { artifact: string } & Written): Going {
+  if (verdict === 'shelved')
+    return { artifact, verdict, words: isBlank(why) ? '' : why, wordPictures: [], items: [], marks: [], annotations: [] };
   const whole = isBlank(words) ? '' : words;
-  return { artifact, verdict, words: whole, items: [...items], annotations: inTextOrder(annotations) };
+  return { artifact, verdict, words: whole, wordPictures, items, marks, annotations: inTextOrder(annotations) };
 }
 
-/** As much of it as there is room for. */
-function cutTo(room: number, all: Going): Going {
-  const parts = room - (all.words ? 1 : 0);
-  const items = all.items.slice(0, parts);
-  return { ...all, items, annotations: all.annotations.slice(0, parts - items.length) };
+/** What a message has room for. */
+interface Room {
+  comments: number;
+  pictures: number;
+}
+
+const WHOLE_ROOM: Room = { comments: SENT_AT_ONCE, pictures: PICTURES_AT_ONCE };
+const sizeOf = (going: Going): Room => ({ comments: commentCount(going), pictures: commentPictures([going]).length });
+
+/** As much of it as there is room for, up to the first comment there is none for. */
+function cutTo({ comments, pictures }: Room, all: Going): Going {
+  const wordPictures = all.wordPictures.slice(0, pictures);
+  let left: Room = {
+    comments: comments - (all.words || wordPictures.length > 0 ? 1 : 0),
+    pictures: pictures - wordPictures.length,
+  };
+  const taken = <T extends Pictured>(these: readonly T[]): T[] =>
+    these.filter((each) => {
+      const its = picturesWith(each).length;
+      const fits = left.comments > 0 && its <= left.pictures;
+      left = fits ? { comments: left.comments - 1, pictures: left.pictures - its } : { comments: 0, pictures: 0 };
+      return fits;
+    });
+  const [items, marks] = [taken(all.items), taken(all.marks)];
+  return { ...all, wordPictures, items, marks, annotations: taken(all.annotations) };
 }
 
 /**
- * What goes when these versions are sent together. A message takes so many comments: a version goes whole or waits for
- * the next one, but for one with more than a message takes, which goes in parts.
+ * What goes when these versions are sent together. A message takes so many comments and so many pictures: a version goes
+ * whole or waits for the next one, but for one with more than a message takes, which goes in parts.
  */
 export function goingNow(versions: readonly ({ artifact: string } & Written)[]): Going[] {
-  let room = SENT_AT_ONCE;
+  let room = WHOLE_ROOM;
   return versions.flatMap((version) => {
     if (!isHandled(version)) return [];
     const all = allOf(version);
-    if (commentCount(all) > room && room < SENT_AT_ONCE) return [];
+    const needs = sizeOf(all);
+    const fits = needs.comments <= room.comments && needs.pictures <= room.pictures;
+    if (!fits && room.comments < SENT_AT_ONCE) return [];
     const going = cutTo(room, all);
-    room -= commentCount(going);
+    const took = sizeOf(going);
+    room = { comments: room.comments - took.comments, pictures: room.pictures - took.pictures };
     return [going];
   });
 }
 
-/** Why what a version would send is held: its words on the whole file, or those that go along with shelving it. */
-export const draftHold = ({ verdict, words, why }: Written): string | undefined =>
-  verdict === 'shelved' ? annotationHold(why, '附的话') : annotationHold(words);
+/** How many comments of a version stay behind when this much of it goes. */
+export function commentsLeft(draft: Written, going: Going): number {
+  if (draft.verdict === 'shelved') return 0;
+  const cut = draft.wordPictures.length > going.wordPictures.length ? 1 : 0;
+  return commentCount(draft) - commentCount(going) + cut;
+}
+
+/** Why what a version would send is held: the first of its comments that cannot go, or the words shelving it. */
+export function draftHold({ verdict, words, why, items, marks, annotations }: Written): string | undefined {
+  if (verdict === 'shelved') return annotationHold(why, '附的话');
+  const parts = [...items, ...marks, ...annotations].map(commentHold);
+  return [annotationHold(words), ...parts].find((hold) => hold !== undefined);
+}
+
+/** Why a comment that is kept cannot be sent: it was kept as the viewer was left with it half written. */
+export const commentHold = (comment: Pictured): string | undefined =>
+  'quote' in comment ? (quoteHold(comment.quote, 0) ?? textHold(comment.text)) : itemHold(comment.text);
 
 /** Why nothing can be written on the passage selected; undefined when it can. `waiting`: how many are not sent. */
 export function quoteHold(quote: string, waiting: number): string | undefined {
@@ -180,29 +279,84 @@ export function annotationHold(words: string, kind = '整体意见'): string | u
   return `写了 ${words.length.toLocaleString('en-US')} 个字，${kind}最多 ${TEXT_LIMIT.toLocaleString('en-US')} 个字`;
 }
 
-/** Why words on an item cannot be saved: with no quote before them, an opening @name reads as said to that Worker. */
+/** Why words on an item, or a mark, cannot be saved: with no quote before them, an opening @name reads as said to that Worker. */
 export const itemHold = (text: string) => annotationHold(text, '一条意见');
 
-/** What goes with the message: of each version the words on the whole of it, on its items, then each passage as selected. */
+/**
+ * What goes with the message: of each version the words on the whole of it, on its items, its marks, then each passage
+ * as selected.
+ * `images` counts through `commentPictures`.
+ */
 export function commentRefs(going: readonly Going[]): CoordinatorRef[] {
-  return going.flatMap(({ artifact, words, items, annotations }) => [
-    ...(isBlank(words) ? [] : [{ to: artifact, text: words }]),
-    ...items.map(({ item, text }) => ({ to: artifact, item, text })),
-    ...annotations.map(({ file, quote, text }) => ({ to: artifact, ...(file && { file }), quote, text })),
+  let count = 0;
+  const images = (pictures: readonly DraftPicture[] = []) =>
+    pictures.length > 0 ? { images: pictures.map(() => count++) } : {};
+  return going.flatMap(({ artifact, words, wordPictures, items, marks, annotations }) => [
+    ...(isBlank(words) && wordPictures.length === 0 ? [] : [{ to: artifact, text: words, ...images(wordPictures) }]),
+    ...items.map(({ item, text, pictures }) => ({ to: artifact, item, text, ...images(pictures) })),
+    ...marks.map(({ spot, shot, text, pictures }) => ({
+      to: artifact,
+      spot: { ...spot, shot: shot ? count++ : null },
+      text,
+      ...images(pictures),
+    })),
+    ...annotations.map(({ file, quote, text, pictures }) => ({
+      to: artifact,
+      ...(file && { file }),
+      quote,
+      text,
+      ...images(pictures),
+    })),
   ]);
 }
 
-type Passage = Extract<CoordinatorRef, { quote: string }>;
-type OnItem = Extract<CoordinatorRef, { item: string }>;
-
-/** What a message says of one version, in the order it says it. */
-interface Comments {
-  passages: Passage[];
-  items: OnItem[];
-  whole: string[];
+/** The pictures of these comments, in the order of `commentRefs`: the message's attachments. */
+export function commentPictures(going: readonly Omit<Comments, 'words'>[]): DraftPicture[] {
+  return going.flatMap(({ wordPictures, items, marks, annotations }) => [
+    ...wordPictures,
+    ...[...items, ...marks, ...annotations].flatMap(picturesWith),
+  ]);
 }
 
-function commentsOf(entry: ThreadEntry): Map<string, Comments> {
+type Comment = Extract<CoordinatorRef, { text: string }>;
+type Passage = Extract<Comment, { quote: string }>;
+type OnItem = Extract<Comment, { item: string }>;
+type OnSpot = Extract<Comment, { spot: CoordinatorSpot }>;
+
+/** What a message says of one version, in the order it says it. */
+interface Said {
+  passages: Passage[];
+  items: OnItem[];
+  marks: OnSpot[];
+  whole: Comment[];
+}
+
+/** The pictures that go with a comment of this message, but for the shot of a mark. */
+export function refPictures(entry: Pick<ThreadEntry, 'attachments'>, { images = [] }: Pick<Comment, 'images'>): CoordinatorAttachment[] {
+  return images.flatMap((at) => entry.attachments?.[at] ?? []);
+}
+
+/** The place a comment of this message is on, with the picture taken of it; null: it is on no place marked. */
+export function refSpot(entry: Pick<ThreadEntry, 'attachments'>, ref: Comment): CoordinatorShownSpot | null {
+  if (!('spot' in ref)) return null;
+  const { shot } = ref.spot;
+  return { ...ref.spot, shot: shot === null ? null : (entry.attachments?.[shot] ?? null) };
+}
+
+/** Which of the message's files a comment has: of a mark the shot first. */
+export const filesOf = (ref: Comment): number[] => [
+  ...('spot' in ref && ref.spot.shot !== null ? [ref.spot.shot] : []),
+  ...(ref.images ?? []),
+];
+
+/** The files of a message that go with none of its comments. */
+export function looseFiles(entry: ThreadEntry): CoordinatorAttachment[] {
+  const refs = entry.kind === 'user.message' ? (entry.content.refs ?? []) : [];
+  const used = new Set(refs.flatMap((ref) => ('text' in ref ? filesOf(ref) : [])));
+  return (entry.attachments ?? []).filter((_, at) => !used.has(at));
+}
+
+function commentsOf(entry: ThreadEntry): Map<string, Said> {
   const refs = entry.kind === 'user.message' ? (entry.content.refs ?? []) : [];
   const said = Map.groupBy(
     refs.filter((ref) => 'text' in ref),
@@ -214,7 +368,8 @@ function commentsOf(entry: ThreadEntry): Map<string, Comments> {
       {
         passages: held.filter((ref) => 'quote' in ref),
         items: held.filter((ref) => 'item' in ref),
-        whole: held.flatMap((ref) => ('quote' in ref || 'item' in ref ? [] : [ref.text])),
+        marks: held.filter((ref) => 'spot' in ref),
+        whole: held.filter((ref) => !('quote' in ref) && !('item' in ref) && !('spot' in ref)),
       },
     ]),
   );
@@ -225,32 +380,35 @@ export interface PointedComments {
   artifact: string;
   /** 「提了 N 条意见」. */
   count: number;
-  /** How many of them are on a part of it: a passage, or an item of a page. */
+  /** How many of them are on a part of it: a passage, an item of a page, or a place marked. */
   parts: number;
   /** Those on the whole file, which the message shows in full. */
   whole: string[];
+  /** Those of all of them, the shots of what was marked among them. */
+  pictures: CoordinatorAttachment[];
 }
 
 /** What a message says of each version, and decides of it; a version only decided on is there too. */
-function saidOf(entry: ThreadEntry): [artifact: string, said: Comments, verdict: Verdict | null][] {
+function saidOf(entry: ThreadEntry): [artifact: string, said: Said, verdict: Verdict | null][] {
   const comments = commentsOf(entry);
   const review = entry.kind === 'user.message' ? (entry.content.review ?? []) : [];
   const verdicts = new Map(review.map(({ artifact, verdict }) => [artifact, verdict]));
   return [...new Set([...comments.keys(), ...verdicts.keys()])].map((artifact) => [
     artifact,
-    comments.get(artifact) ?? { passages: [], items: [], whole: [] },
+    comments.get(artifact) ?? { passages: [], items: [], marks: [], whole: [] },
     verdicts.get(artifact) ?? null,
   ]);
 }
 
 /** The versions a message comments on. */
 export function pointedComments(entry: ThreadEntry): PointedComments[] {
-  return Array.from(commentsOf(entry), ([artifact, { passages, items, whole }]) => ({
-    artifact,
-    count: passages.length + items.length + whole.length,
-    parts: passages.length + items.length,
-    whole,
-  }));
+  return Array.from(commentsOf(entry), ([artifact, { passages, items, marks, whole }]) => {
+    const parts = passages.length + items.length + marks.length;
+    const pictures = [...whole, ...items, ...marks, ...passages].flatMap((ref) =>
+      filesOf(ref).flatMap((at) => entry.attachments?.[at] ?? []),
+    );
+    return { artifact, count: parts + whole.length, parts, whole: whole.map(({ text }) => text), pictures };
+  });
 }
 
 /** 「给 A3-2 搜索接口的 plan 提了 3 条意见」. */
@@ -263,28 +421,43 @@ export interface SentGroup {
   entry: number;
   at: string;
   /** Those on the whole file; they mark no passage. */
-  whole: readonly { id: string; text: string }[];
+  whole: readonly SentComment[];
   /** Those on an item of an acceptance page. */
-  items: readonly DraftItem[];
-  annotations: readonly { id: string; quote: string; text: string; file?: string }[];
+  items: readonly (SentComment & { item: string })[];
+  marks: readonly SentMark[];
+  annotations: readonly (SentComment & { quote: string; file?: string })[];
+}
+
+export type SentMark = SentComment & { spot: CoordinatorShownSpot };
+
+interface SentComment {
+  id: string;
+  text: string;
+  images?: readonly CoordinatorAttachment[];
 }
 
 /** What was sent of a version, by message, the latest first; those of a message in the order they went. */
 export function sentGroups(sent: CoordinatorArtifactAnnotationsResponse['annotations']): SentGroup[] {
+  const said = ({ text, images }: (typeof sent)[number]) => ({ text, ...(images.length > 0 && { images }) });
   return Array.from(
     Map.groupBy(sent, ({ entry }) => entry),
     ([entry, held]) => ({
       entry,
       at: held[0]!.at,
       whole: held
-        .filter(({ quote, item }) => quote === null && item === null)
-        .map(({ text }, n) => ({ id: `${entry}-whole-${n}`, text })),
+        .filter(({ quote, item, spot }) => quote === null && item === null && spot === null)
+        .map((each, n) => ({ id: `${entry}-whole-${n}`, ...said(each) })),
       items: held
-        .flatMap(({ item, text }) => (item === null ? [] : [{ item, text }]))
-        .map((said, n) => ({ id: `${entry}-item-${n}`, ...said })),
+        .flatMap((each) => (each.item === null ? [] : [{ item: each.item, ...said(each) }]))
+        .map((each, n) => ({ id: `${entry}-item-${n}`, ...each })),
+      marks: held
+        .flatMap((each) => (each.spot === null ? [] : [{ spot: each.spot, ...said(each) }]))
+        .map((each, n) => ({ id: `${entry}-mark-${n}`, ...each })),
       annotations: held
-        .flatMap(({ quote, file, text }) => (quote === null ? [] : [{ quote, text, ...(file && { file }) }]))
-        .map((said, n) => ({ id: `${entry}-${n}`, ...said })),
+        .flatMap((each) =>
+          each.quote === null ? [] : [{ quote: each.quote, ...said(each), ...(each.file && { file: each.file }) }],
+        )
+        .map((each, n) => ({ id: `${entry}-${n}`, ...each })),
     }),
   ).sort((a, b) => b.entry - a.entry);
 }
@@ -405,7 +578,7 @@ export function keepPanelOpen(page: Page, open: boolean): void {
 
 export const ANNOTATION_DRAFTS_KEY = 'vibench.annotations.v1';
 
-type Kept = Pick<AnnotationDraft, 'verdict' | 'why' | 'annotations' | 'items' | 'words' | 'placed' | 'back'>;
+type Kept = Omit<AnnotationDraft, 'sending' | 'failure'>;
 type Versions = Readonly<Record<string, AnnotationDraft>>;
 type All = Readonly<Record<string, Versions>>;
 
@@ -415,11 +588,20 @@ export interface AnnotationDrafts {
   get(id: string, artifact: string): AnnotationDraft;
   add(id: string, artifact: string, annotation: DraftAnnotation): void;
   addItem(id: string, artifact: string, said: DraftItem): void;
-  /** Of an annotation, or of what is said of an item. */
-  edit(id: string, artifact: string, comment: string, text: string): void;
+  addMark(id: string, artifact: string, mark: DraftMark): void;
+  /** Puts the mark in place of the one with its ID. */
+  changeMark(id: string, artifact: string, mark: DraftMark): void;
+  /** Of an annotation, a mark, or of what is said of an item. Without `pictures` those it has stay. */
+  edit(id: string, artifact: string, comment: string, text: string, pictures?: readonly DraftPicture[]): void;
   remove(id: string, artifact: string, comment: string): void;
   /** Changes the words on the whole file. */
   write(id: string, artifact: string, words: string): void;
+  /** Changes the pictures that go with them. */
+  writePictures(
+    id: string,
+    artifact: string,
+    change: (pictures: readonly DraftPicture[]) => readonly DraftPicture[],
+  ): void;
   /** Notes LGTM or shelving, in place of what was noted before; null takes it off. Nothing is sent. */
   decide(id: string, artifact: string, verdict: Verdict | null, why?: string): void;
   /**
@@ -451,31 +633,72 @@ export interface AnnotationDrafts {
 /** The ID of the nth annotation, or comment on an item, taken back from a message. */
 const backId = (seq: number, n: number) => `back-${seq}-${n}`;
 const itemBackId = (seq: number, n: number) => `back-${seq}-item-${n}`;
+const markBackId = (seq: number, n: number) => `back-${seq}-mark-${n}`;
+const wholeBackId = (seq: number, n: number) => `back-${seq}-whole-${n}`;
 
-/** The draft with what the message `seq` said of its version, and decided of it, back in it. */
+/** A picture taken back with a message: the host has it. */
+const pictureBack = ({ fileId, name, mime, width, height }: CoordinatorAttachment, id: string): DraftPicture => ({
+  id,
+  name,
+  width,
+  height,
+  from: { file: fileId, mime },
+});
+
+/** Of the pictures of the comment `comment`, taken back from the message `entry`. */
+const picturesBack = (entry: ThreadEntry, ref: Comment, comment: string): DraftPicture[] =>
+  refPictures(entry, ref).map((picture, n) => pictureBack(picture, `${comment}-picture-${n}`));
+
+const some = (pictures: readonly DraftPicture[]) => (pictures.length > 0 ? { pictures } : {});
+
+/** The nth mark of the message, taken back. `known`: what this device kept of it. */
+function markBack(entry: ThreadEntry, ref: OnSpot, n: number, known: Marked = { strokes: [] }): DraftMark {
+  const id = markBackId(entry.seq, n);
+  const { shot, ...spot } = ref.spot;
+  const its = shot === null ? undefined : entry.attachments?.[shot];
+  const back = its ? pictureBack(its, `${id}-shot`) : null;
+  return { id, spot, ...known, shot: back, text: ref.text, ...some(picturesBack(entry, ref, id)) };
+}
+
+/** The draft with what the message `entry` said of its version, and decided of it, back in it. */
 function withBack(
   draft: AnnotationDraft,
-  seq: number,
-  { passages, items, whole: said }: Comments,
+  entry: ThreadEntry,
+  { passages, items, marks, whole: told }: Said,
   verdict: Verdict | null,
 ): AnnotationDraft {
+  const { seq } = entry;
   if (draft.back.includes(seq)) return draft;
   // What was said of the whole file as it was shelved went along with that.
+  const said = told.map(({ text }) => text).filter((text) => !isBlank(text));
   const [whole, why] = verdict === 'shelved' ? [[], said.join('\n')] : [said, ''];
   const decided = draft.verdict === null && verdict !== null ? { verdict, why } : {};
   // Sent from another device, nothing says where they were: in the order they went, found again by their quotes.
   const { [seq]: starts, ...placed } = draft.placed;
-  const annotations = passages.map(({ quote, text, file }, n) => {
+  const { [seq]: known, ...marked } = draft.marked;
+  const annotations = passages.map((ref, n) => {
+    const { quote, text, file } = ref;
     const start = starts?.[n] ?? n;
-    return { id: backId(seq, n), quote, start, end: start + quote.length, text, ...(file && { file }) };
+    const id = backId(seq, n);
+    const pictures = some(picturesBack(entry, ref, id));
+    return { id, quote, start, end: start + quote.length, text, ...(file && { file }), ...pictures };
   });
   return {
     ...draft,
     ...decided,
     annotations: [...annotations, ...draft.annotations],
-    items: [...items.map(({ item, text }, n) => ({ id: itemBackId(seq, n), item, text })), ...draft.items],
+    items: [
+      ...items.map((ref, n) => {
+        const id = itemBackId(seq, n);
+        return { id, item: ref.item, text: ref.text, ...some(picturesBack(entry, ref, id)) };
+      }),
+      ...draft.items,
+    ],
+    marks: [...marks.map((ref, n) => markBack(entry, ref, n, known?.[n])), ...draft.marks],
     words: [...whole, draft.words].filter((each) => !isBlank(each)).join('\n'),
+    wordPictures: [...told.flatMap((ref, n) => picturesBack(entry, ref, wholeBackId(seq, n))), ...draft.wordPictures],
     placed,
+    marked,
     back: [...draft.back, seq],
     failure: null,
   };
@@ -488,19 +711,40 @@ function without(held: AnnotationDraft, seq: number, went: Going | undefined): A
   const same = held.verdict === went.verdict && (!shelved || held.why === went.words || isBlank(held.why + went.words));
   const draft = same ? { ...held, verdict: null, why: '' } : held;
   if (shelved) return draft;
-  const gone = new Set([...went.annotations, ...went.items].map(({ id }) => id));
+  const gone = new Set([...went.annotations, ...went.items, ...went.marks, ...went.wordPictures].map(({ id }) => id));
   return {
     ...draft,
     annotations: draft.annotations.filter(({ id }) => !gone.has(id)),
     items: draft.items.filter(({ id }) => !gone.has(id)),
+    marks: draft.marks.filter(({ id }) => !gone.has(id)),
     words: draft.words === went.words ? '' : draft.words,
+    wordPictures: draft.wordPictures.filter(({ id }) => !gone.has(id)),
     placed: went.annotations.length > 0 ? { ...draft.placed, [seq]: went.annotations.map(({ start }) => start) } : draft.placed,
+    marked: went.marks.length > 0 ? { ...draft.marked, [seq]: went.marks.map(markedOf) } : draft.marked,
   };
 }
 
+const markedOf = ({ anchor, strokes, partial }: DraftMark): Marked => ({
+  ...(anchor && { anchor }),
+  strokes,
+  ...(partial && { partial }),
+});
+
 type StorageAccess = () => Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | undefined;
 
-export function createAnnotationDrafts(storage: StorageAccess): AnnotationDrafts {
+/** Every picture this browser keeps for these drafts. */
+const picturesIn = (all: All): Set<string> =>
+  new Set(
+    Object.values(all)
+      .flatMap((versions) => commentPictures(Object.values(versions)))
+      .flatMap(({ id, from }) => (from ? [] : [id])),
+  );
+
+/** `pictures`: told of those no comment has any more. */
+export function createAnnotationDrafts(
+  storage: StorageAccess,
+  pictures?: { [Told in 'drop' | 'sweep' | 'clear']: (...of: Parameters<PictureStore[Told]>) => unknown },
+): AnnotationDrafts {
   let key = `${ANNOTATION_DRAFTS_KEY}:local`;
   let all: All = {};
   let kept = true;
@@ -522,13 +766,17 @@ export function createAnnotationDrafts(storage: StorageAccess): AnnotationDrafts
       : all;
   const change = (id: string, artifact: string, next: (draft: AnnotationDraft) => AnnotationDraft) => {
     const held = latest();
-    all = { ...held, [id]: { ...held[id], [artifact]: next(held[id]?.[artifact] ?? NO_DRAFT) } };
+    const before = held[id]?.[artifact] ?? NO_DRAFT;
+    all = { ...held, [id]: { ...held[id], [artifact]: next(before) } };
     kept =
       attempt(() => {
         const store = storage();
         store?.setItem(key, writeDrafts(all));
         return store !== undefined;
       }) ?? false;
+    const has = picturesIn(all);
+    const gone = commentPictures([before]).flatMap(({ id, from }) => (from || has.has(id) ? [] : [id]));
+    if (gone.length > 0) pictures?.drop(gone);
     emit();
   };
   const receive = (text: string | null) => {
@@ -543,6 +791,7 @@ export function createAnnotationDrafts(storage: StorageAccess): AnnotationDrafts
       all = {};
       kept = true;
       receive(attempt(() => storage()?.getItem(key)) ?? null);
+      pictures?.sweep(picturesIn(all));
       if (typeof window === 'undefined') return;
       const changed = (event: StorageEvent) => event.key === key && receive(event.newValue);
       window.addEventListener('storage', changed);
@@ -557,12 +806,25 @@ export function createAnnotationDrafts(storage: StorageAccess): AnnotationDrafts
       })),
     addItem: (id, artifact, said) =>
       change(id, artifact, (draft) => ({ ...draft, items: [...draft.items, said], failure: null })),
-    edit: (id, artifact, comment, text) => {
-      const edited = <T extends { id: string }>(held: T) => (held.id === comment ? { ...held, text } : held);
+    addMark: (id, artifact, mark) =>
+      change(id, artifact, (draft) => ({ ...draft, marks: [...draft.marks, mark], failure: null })),
+    changeMark: (id, artifact, mark) =>
+      change(id, artifact, (draft) => ({
+        ...draft,
+        marks: draft.marks.map((held) => (held.id === mark.id ? mark : held)),
+        failure: null,
+      })),
+    edit: (id, artifact, comment, text, pictures) => {
+      const edited = <T extends Pictured>(held: T): T => {
+        if (held.id !== comment) return held;
+        const { pictures: had = [], ...rest } = held;
+        return { ...rest, text, ...some(pictures ?? had) } as T;
+      };
       change(id, artifact, (draft) => ({
         ...draft,
         annotations: draft.annotations.map(edited),
         items: draft.items.map(edited),
+        marks: draft.marks.map(edited),
         failure: null,
       }));
     },
@@ -571,9 +833,12 @@ export function createAnnotationDrafts(storage: StorageAccess): AnnotationDrafts
         ...draft,
         annotations: draft.annotations.filter((held) => held.id !== comment),
         items: draft.items.filter((held) => held.id !== comment),
+        marks: draft.marks.filter((held) => held.id !== comment),
         failure: null,
       })),
     write: (id, artifact, words) => change(id, artifact, (draft) => ({ ...draft, words, failure: null })),
+    writePictures: (id, artifact, next) =>
+      change(id, artifact, (draft) => ({ ...draft, wordPictures: next(draft.wordPictures), failure: null })),
     decide: (id, artifact, verdict, why = '') =>
       change(id, artifact, (draft) => ({ ...draft, verdict, why, failure: null })),
     send: async (id, artifacts, deliver, { failed = String } = {}) => {
@@ -608,23 +873,28 @@ export function createAnnotationDrafts(storage: StorageAccess): AnnotationDrafts
       // Sent before 整体意见 there was, what was said along is the message's own text.
       let along = entry.kind === 'user.message' ? entry.content.text : '';
       for (const [artifact, said, verdict] of saidOf(entry)) {
-        const whole = [along, ...said.whole].filter((each) => !isBlank(each));
-        change(id, artifact, (draft) => withBack(draft, entry.seq, { ...said, whole }, verdict));
+        const whole = [...(isBlank(along) ? [] : [{ to: artifact, text: along }]), ...said.whole];
+        change(id, artifact, (draft) => withBack(draft, entry, { ...said, whole }, verdict));
         along = '';
       }
     },
     takenBack: (id, entry) => {
       const taken: TakenBack = { lgtm: 0, shelved: 0, comments: 0 };
-      for (const [artifact, { passages, items: said, whole }, verdict] of saidOf(entry)) {
-        const { annotations, items, words, back, verdict: now } = get(id, artifact);
+      for (const [artifact, { passages, items: said, marks: spots, whole }, verdict] of saidOf(entry)) {
+        const { annotations, items, marks, words, wordPictures, back, verdict: now } = get(id, artifact);
         if (!back.includes(entry.seq)) continue;
         if (verdict !== null && now === verdict) taken[verdict] += 1;
         const ids = new Set([
           ...passages.map((_, n) => backId(entry.seq, n)),
           ...said.map((_, n) => itemBackId(entry.seq, n)),
+          ...spots.map((_, n) => markBackId(entry.seq, n)),
         ]);
-        taken.comments += [...annotations, ...items].filter((held) => ids.has(held.id)).length;
-        if (verdict !== 'shelved') taken.comments += whole.filter((said) => words.includes(said)).length;
+        taken.comments += [...annotations, ...items, ...marks].filter((held) => ids.has(held.id)).length;
+        const there = (said: Comment, n: number) =>
+          isBlank(said.text)
+            ? wordPictures.some((picture) => picture.id.startsWith(`${wholeBackId(entry.seq, n)}-`))
+            : words.includes(said.text);
+        if (verdict !== 'shelved') taken.comments += whole.filter(there).length;
       }
       return taken;
     },
@@ -632,6 +902,7 @@ export function createAnnotationDrafts(storage: StorageAccess): AnnotationDrafts
       clears += 1;
       all = {};
       attempt(() => storage()?.removeItem(key));
+      pictures?.clear();
       emit();
     },
     kept: () => kept,
@@ -654,7 +925,9 @@ function attempt<T>(run: () => T): T | undefined {
 function writeDrafts(all: All): string {
   const kept = Object.entries(all).flatMap(([id, versions]) => {
     const held = Object.entries(versions).flatMap(([artifact, { sending: _, failure: __, ...kept }]): [string, Kept][] =>
-      isHandled(kept) || Object.keys(kept.placed).length > 0 || kept.back.length > 0 ? [[artifact, kept]] : [],
+      isHandled(kept) || kept.back.length > 0 || [kept.placed, kept.marked].some((its) => Object.keys(its).length > 0)
+        ? [[artifact, kept]]
+        : [],
     );
     return held.length > 0 ? [[id, Object.fromEntries(held)]] : [];
   });
@@ -680,17 +953,22 @@ function readDrafts(text: string | null | undefined, held: All): All {
 }
 
 function readDraft(
-  { verdict, why, annotations, items, words, placed, back }: Shape,
+  { verdict, why, annotations, items, marks, words, wordPictures, placed, marked, back }: Shape,
   held: AnnotationDraft = NO_DRAFT,
 ): AnnotationDraft {
   return {
     verdict: verdict === 'lgtm' || verdict === 'shelved' ? verdict : null,
     why: typeof why === 'string' ? why : '',
-    annotations: Array.isArray(annotations) ? annotations.filter(isAnnotation) : [],
-    items: Array.isArray(items) ? items.filter(isItem) : [],
+    annotations: Array.isArray(annotations) ? annotations.filter(isAnnotation).map(readPictured) : [],
+    items: Array.isArray(items) ? items.filter(isItem).map(readPictured) : [],
+    marks: Array.isArray(marks) ? marks.filter(isMark).map(readPictured) : [],
     words: typeof words === 'string' ? words : '',
+    wordPictures: readPictures(wordPictures),
     placed: isShape(placed)
       ? Object.fromEntries(Object.entries(placed).filter((each): each is [string, number[]] => isStarts(each[1])))
+      : {},
+    marked: isShape(marked)
+      ? Object.fromEntries(Object.entries(marked).filter((each): each is [string, Marked[]] => isAllMarked(each[1])))
       : {},
     back: isStarts(back) ? back : [],
     sending: held.sending,
@@ -699,6 +977,22 @@ function readDraft(
 }
 
 const isStarts = (value: unknown): value is number[] => Array.isArray(value) && value.every(Number.isInteger);
+
+const readPictures = (value: unknown): DraftPicture[] => (Array.isArray(value) ? value.filter(isPicture) : []);
+
+/** A comment as it was kept; before pictures there were none. */
+function readPictured<T extends Pictured>({ pictures, ...said }: T): T {
+  return { ...said, ...some(readPictures(pictures)) } as T;
+}
+
+const isSide = (value: unknown) => value === null || typeof value === 'number';
+
+function isPicture(value: unknown): value is DraftPicture {
+  if (!isShape(value) || !isSide(value.width) || !isSide(value.height)) return false;
+  const { id, name, from } = value;
+  const known = from === undefined || (isShape(from) && typeof from.file === 'string' && typeof from.mime === 'string');
+  return known && typeof id === 'string' && typeof name === 'string';
+}
 
 function isAnnotation(value: unknown): value is DraftAnnotation {
   if (!isShape(value)) return false;
@@ -715,4 +1009,19 @@ function isAnnotation(value: unknown): value is DraftAnnotation {
 
 function isItem(value: unknown): value is DraftItem {
   return isShape(value) && ['id', 'item', 'text'].every((field) => typeof value[field] === 'string');
+}
+
+const isMarked = (value: unknown): value is Marked =>
+  isShape(value) &&
+  (value.anchor === undefined || isAnchor(value.anchor)) &&
+  Array.isArray(value.strokes) &&
+  value.strokes.every(isStroke);
+const isAllMarked = (value: unknown): value is Marked[] => Array.isArray(value) && value.every(isMarked);
+
+function isMark(value: unknown): value is DraftMark {
+  if (!isMarked(value)) return false;
+  const { id, text, shot, spot }: Shape = { ...value };
+  return (
+    typeof id === 'string' && typeof text === 'string' && (shot === null || isPicture(shot)) && isShape(spot) && isBox(spot.rect)
+  );
 }

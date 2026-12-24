@@ -305,8 +305,10 @@ export function createHarness(ctx: Ctx, reports: RouterReports, sessions: Sessio
     const has = (inputs: string[]) => item !== null && inputs.includes(item);
     switch (event.kind) {
       case 'started':
-      case 'settled':
       case 'recovered':
+        reports.running(tx, session.coordinatorId);
+        return;
+      case 'settled':
         return;
       case 'turn_ended': {
         // in-project: its calls up to this turn first (a later turn's stay for its own end), then the next turn's so far.
@@ -399,6 +401,10 @@ export function createHarness(ctx: Ctx, reports: RouterReports, sessions: Sessio
     }
   }
 
+  /** The session's device reachable, and what it did meanwhile taken. */
+  const upToDate = (tx: Tx, session: RouterSessionRow) =>
+    sessions.blocked(session.sessionId, tx) === null && sessions.get(session.sessionId, tx)?.replaying === false;
+
   // in-project: a turn's calls are seen while it runs. A change may be lost: the three moments above make it up.
   const unsubscribe = sessions.onChange((change) => {
     if (ctx.closed || change.owner !== OWNER || !change.created.length) return;
@@ -439,6 +445,14 @@ export function createHarness(ctx: Ctx, reports: RouterReports, sessions: Sessio
       if (!session || attempt.routerSession !== session.n || attempt.inputId === null) return false;
       return sessions.replaceInput(tx, session.sessionId, attempt.inputId, text);
     },
+    interrupt(tx, coordinatorId) {
+      const session = currentRouterSession(tx, coordinatorId);
+      return !!session && sessions.interrupt(tx, session.sessionId) === 'turn';
+    },
+    reachable(tx, coordinatorId) {
+      const session = currentRouterSession(tx, coordinatorId);
+      return !!session && upToDate(tx, session);
+    },
     stop(tx, coordinatorId) {
       const session = currentRouterSession(tx, coordinatorId);
       if (session) sessions.stop(tx, session.sessionId);
@@ -456,8 +470,7 @@ export function createHarness(ctx: Ctx, reports: RouterReports, sessions: Sessio
       const input = sessions.input(session.sessionId, attempt.inputId, tx);
       // Not handed over yet (still a command, or kept by the device), or its turn already ended.
       if (!input?.sentAt || input.turn !== null) return false;
-      if (sessions.blocked(session.sessionId, tx) !== null) return false;
-      if (sessions.get(session.sessionId, tx)?.replaying !== false) return false;
+      if (!upToDate(tx, session)) return false;
       const from = Math.max(Date.parse(input.sentAt), madeAt);
       return Date.parse(now) - from > ctx.limits.routerTurnTimeoutMs;
     },

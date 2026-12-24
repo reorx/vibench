@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { runAdmin } from '../../src/admin/cli.ts';
 import { SESSION_REFUSAL } from '../../src/admin/commands.ts';
 import { diagnostics } from '../../src/admin/diagnostics.ts';
-import { LABELS } from '../../src/admin/launchd.ts';
+import { LABELS, UPDATER_LABEL } from '../../src/admin/launchd.ts';
 import { installedHost } from './support/host.ts';
 import { testContext } from './support/context.ts';
 import { run, tempDir } from '../support/run.ts';
@@ -100,6 +100,37 @@ function fixture() {
   return { ...host, paths, home, log: (name: string) => join(paths.logs, name + '.log') };
 }
 
+test('one line of the updater, in words of its own', async () => {
+  const { ctx, paths } = fixture();
+  const line = async () => (await diagnostics(ctx, false, now))?.split('\n').find((text) => text.startsWith('更新程序'));
+  ctx.launchctl.print = (label) => (label === UPDATER_LABEL ? { state: 'not running' } : undefined);
+  expect(await line()).toBe('更新程序　已加载 · 未运行 · 没有更新记录');
+  mkdirSync(paths.run, { recursive: true });
+  const write = (more: object) =>
+    writeFileSync(
+      join(paths.run, 'update.json'),
+      JSON.stringify({
+        ...{ schema: 1, id: secret, kind: 'upgrade', from: secret, to: secret, notes: secret, log: secret },
+        ...{ state: 'running', step: 'confirming', download: null, startedAt: now, finishedAt: null, restartLimitMs: 0 },
+        ...{ failure: null, ...more },
+      }),
+    );
+  writeFileSync(paths.lock, `${process.pid}\n`);
+  write({});
+  expect(await line()).toBe('更新程序　已加载 · 未运行 · 正在升级（确认）');
+  const failed = (code: string) => ({ state: 'failed', failure: { code, message: secret, outcome: 'reverted' } });
+  write(failed('start_server'));
+  expect(await line()).toBe('更新程序　已加载 · 未运行 · 上次升级失败（主服务没有起来）');
+  for (const code of [secret, 'constructor']) {
+    write(failed(code));
+    expect(await line()).toBe('更新程序　已加载 · 未运行 · 上次升级失败（原因未知）');
+  }
+  write({ state: 'cancelled', kind: 'download' });
+  expect(await line()).toEndWith('上次下载已取消');
+  writeFileSync(join(paths.run, 'update.json'), secret);
+  expect(await line()).toEndWith('没有更新记录');
+});
+
 test('no usable probes, then one valid restart record even with the installation link missing', async () => {
   const { ctx, paths, home } = fixture();
   ctx.launchctl.print = () => {
@@ -113,6 +144,15 @@ test('no usable probes, then one valid restart record even with the installation
   const text = await diagnostics(ctx, false, now);
   expect(text).toContain('安装版本未知');
   expect(text).toContain('重启 3 次');
+  expect(text).not.toContain(secret);
+});
+
+test('a service of another installation under our label is not reported as running', async () => {
+  const { ctx } = fixture();
+  ctx.launchctl.print = () => ({ state: 'running', path: `/tmp/${secret}/com.vibench.server.plist` });
+  const text = await diagnostics(ctx, false, now);
+  expect(text).toContain('主服务　未加载 · 后台任务的名字被另一份安装占用');
+  expect(text).not.toContain('正在运行');
   expect(text).not.toContain(secret);
 });
 

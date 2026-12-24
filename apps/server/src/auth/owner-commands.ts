@@ -3,6 +3,7 @@ import type { ListenerState } from '../http/device-entry.ts';
 import type { Config } from '../config.ts';
 import type { Db } from '../db/client.ts';
 import type { DeviceService } from '../domain/devices.ts';
+import { otherDevices, type OtherDevice } from '../domain/update-waiting.ts';
 import type { LocalPairingCode, PairingService } from '../domain/pairing.ts';
 import type { HostCommand } from '../relay/rpc.ts';
 import type { PasskeyService } from './passkeys.ts';
@@ -35,7 +36,7 @@ export function runHostCommand(command: HostCommand, passkeys: PasskeyService, a
 /** What `vibench status` and `vibench setup` learn about the running Server (owner socket server_status). */
 export interface ServerStatus {
   sessions: { working: number; waiting: number };
-  update?: import('@vibench/http').UpdateStatus;
+  update?: import('../domain/update-check.ts').UpdateCheck;
   /** VIBENCH_VERSION; null in a checkout. */
   version: string | null;
   build: string;
@@ -51,6 +52,8 @@ export interface ServerStatus {
     version: string;
     readiness: DeviceReadiness;
   }>;
+  /** Still used, and of a platform whose programs an update may have to wait for. */
+  otherDevices: OtherDevice[];
   /** Where it listens; null for an entrance that is not configured. The devices' entrance may be failing (retrying). */
   listeners: Record<'server' | 'web' | 'lan' | 'devices', ListenerState | null>;
 }
@@ -62,7 +65,7 @@ export interface RunningServer {
   devices: DeviceService;
   processes(deviceId: string): readonly { state: string }[];
   isLoopback(deviceId: string): boolean;
-  update?: import('@vibench/http').UpdateStatus;
+  update?: import('../domain/update-check.ts').UpdateCheck;
   listeners: ServerStatus['listeners'];
 }
 
@@ -94,6 +97,7 @@ export function runServerCommand(
       version: device.version,
       readiness: device.readiness,
     })),
+    otherDevices: otherDevices(devices, Date.now()),
     update: server.update,
     listeners: server.listeners,
   };

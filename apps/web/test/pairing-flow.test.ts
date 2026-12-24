@@ -4,8 +4,10 @@ import { API_VERSION, API_VERSION_HEADER, TUNNEL_VERSION, TUNNEL_VERSION_HEADER 
 import type { TunnelMetadata } from '@vibench/connection/tunnel';
 import type { PairingOffer, VersionInfo, WebAuthnJSON } from '@vibench/http';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { RELOAD_MARK, reloadedForHost } from '../src/lib/connection/reload.ts';
 import { PairingFlow, type PairingState } from '../src/lib/pairing/flow.ts';
 import type { WebAuthn } from '../src/lib/passkey.ts';
+import { SHELL_NOT_THERE, SHELL_USED, type ShellAnswer } from '../src/lib/shell-protocol.ts';
 import { bytesBase64url } from '../src/lib/tunnel/keys.ts';
 import { PairingStore } from '../src/lib/tunnel/store.ts';
 import type { TabSignal } from '../src/lib/tunnel/tabs.ts';
@@ -201,6 +203,7 @@ async function setup(
     offer?: Partial<PairingOffer>;
     idb?: IDBFactory;
     start?: boolean;
+    pages?: ReturnType<typeof pageSource>;
   } = {},
 ) {
   const keys = hostKeys();
@@ -227,6 +230,7 @@ async function setup(
     webauthn: auth.webauthn,
     tabs: { post: (signal) => posted.push(signal), listen: () => () => undefined },
     random: () => 0.5,
+    pages: options.pages,
     createSocket: (url, protocol) => {
       const behaviour = options.sockets?.[sockets.length] ?? {};
       const privateKey = behaviour.wrongKey ? hostKeys().privateKey : keys.privateKey;
@@ -243,6 +247,34 @@ async function setup(
     await flush();
   }
   return { flow, store, idb, sockets, seen, posted, auth, keyB64, states };
+}
+
+/** The page's worker and its reload; `answers` are how asking for the Mac's page ends, one after another. */
+function pageSource(answers: ShellAnswer[], { build = 'this-page', supported = true, held = new Map<string, string>() } = {}) {
+  const wanted: unknown[] = [];
+  const reload = vi.fn();
+  return {
+    held,
+    wanted,
+    reload,
+    shell: {
+      supported,
+      use: async (versions: { apiVersion: number; tunnelVersion: number }) => {
+        wanted.push(versions);
+        return answers.shift()!;
+      },
+    },
+    reloader: {
+      marks: {
+        getItem: (key: string) => held.get(key) ?? null,
+        setItem: (key: string, value: string) => void held.set(key, value),
+        removeItem: (key: string) => void held.delete(key),
+      },
+      build,
+      flushDrafts: () => true,
+      reload,
+    },
+  };
 }
 
 const paths = (seen: Seen[]) => seen.map((request) => `${request.method} ${request.path}`);
@@ -290,6 +322,83 @@ describe('打开链接：先核对主机，再把 token 交给它', () => {
       host: { apiVersion: API_VERSION + 1 },
     });
     expect(t.seen).toEqual([]);
+  });
+
+  describe('主机的版本不一样：先换成和它配套的网页，再接着配对', () => {
+    const MAC = { ...HOST, apiVersion: API_VERSION - 6 };
+    const OTHER = { apiVersion: MAC.apiVersion, tunnelVersion: TUNNEL_VERSION };
+    const old = { sockets: [{ versions: MAC }, { versions: MAC }, { versions: MAC }] };
+
+    it('换好了就刷新一次；token 没有发出，什么都没存，刷新后还能用这条链接', async () => {
+      const pages = pageSource([{ type: SHELL_USED, build: 'mac-page' }]);
+      const t = await setup({ ...old, pages });
+
+      expect(pages.wanted).toEqual([OTHER]);
+      expect(pages.reload).toHaveBeenCalledOnce();
+      expect(reloadedForHost(HOST_ID, pages.reloader.marks)).toBe(true);
+      expect(t.states.filter(({ step }) => step === 'version')).toMatchObject([
+        { direction: 'host_older', outcome: 'switching' },
+        { direction: 'host_older', outcome: 'reloading' },
+      ]);
+      expect(t.seen).toEqual([]);
+      expect(await t.store.read()).toEqual({ status: 'unpaired', generation: 0 });
+    });
+
+    it('刷新回来还是这个网页：停下，不来回刷；再试一次才重来', async () => {
+      const held = pageSource([]).held;
+      await setup({ ...old, pages: pageSource([{ type: SHELL_USED, build: 'mac-page' }], { held }) });
+      const again = pageSource([{ type: SHELL_USED, build: 'mac-page' }], { held });
+      const t = await setup({ ...old, pages: again });
+      expect(t.flow.state).toMatchObject({ step: 'version', outcome: 'reloaded_before' });
+      expect(again.reload).not.toHaveBeenCalled();
+
+      await t.flow.retry();
+      await flush();
+
+      expect(again.reload).toHaveBeenCalledOnce();
+    });
+
+    it.each([
+      ['站上没有', 'none', 'no_page'],
+      ['换的时候断网', 'offline', 'switch_failed'],
+    ] as const)('%s：说明，不刷新；再试一次重新去要', async (_name, reason, outcome) => {
+      const pages = pageSource([{ type: SHELL_NOT_THERE, reason }, { type: SHELL_USED, build: 'mac-page' }]);
+      const t = await setup({ ...old, pages });
+      expect(t.flow.state).toMatchObject({ step: 'version', outcome });
+      expect(pages.reload).not.toHaveBeenCalled();
+
+      await t.flow.retry();
+      await flush();
+
+      expect(pages.wanted).toEqual([OTHER, OTHER]);
+      expect(pages.reload).toHaveBeenCalledOnce();
+    });
+
+    it('换好之前用户点了返回：不刷新', async () => {
+      const answer = Promise.withResolvers<ShellAnswer>();
+      const pages = pageSource([]);
+      pages.shell.use = () => answer.promise;
+      const t = await setup({ ...old, pages, start: false });
+      void t.flow.start();
+      await flush();
+      expect(t.flow.state).toMatchObject({ step: 'version', outcome: 'switching' });
+
+      t.flow.close();
+      answer.resolve({ type: SHELL_USED, build: 'mac-page' });
+      await flush();
+
+      expect(pages.reload).not.toHaveBeenCalled();
+    });
+
+    it('换过来的网页和主机对上了：清掉刷新的标记，接着问链接', async () => {
+      const pages = pageSource([]);
+      pages.held.set(RELOAD_MARK, 'left by the page before');
+      const t = await setup({ pages });
+
+      expect(t.flow.state.step).toBe('ready');
+      expect(pages.held.size).toBe(0);
+      expect(pages.wanted).toEqual([]);
+    });
   });
 
   it('主机不在线：等着，带上连接的状态；按现在重试、主机回来了，接着问链接', async () => {

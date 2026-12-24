@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { expect, userEvent, waitFor, within } from 'storybook/test';
 import { paths } from '@/app/paths.ts';
-import { question, systemEvent, userSays, userTalks, workerReply } from '@/storybook/coordinator/build.ts';
+import { question, routerCall, systemEvent, userSays, userTalks, workerReply } from '@/storybook/coordinator/build.ts';
 import { demoAnswer, demoEnd, replyAdvance } from '@/storybook/coordinator/work-demo.ts';
 import imageUrl from '@/storybook/data/login-ok.png';
 import { coordinatorOf, playCoordinator } from '@/storybook/fake-server/coordinators.ts';
@@ -682,7 +682,7 @@ export const EndFromInbox: Story = {
     await button(/从第一件开始/);
     const key = storyRouter.current!.state.location.key;
     await click(/^Issue 全文搜索/);
-    await click('Issue 全文搜索');
+    await click('Issue 全文搜索 vibench');
     await userEvent.click(await body().findByRole('button', { name: 'End' }));
     await click('End');
     await button(/从第一件开始/);
@@ -745,6 +745,41 @@ export const TalkLine: Story = {
     await click('写总结再交回');
     await expectOneLine('正在给 Coordinator 写总结', '接管');
     expect(body().getAllByText(/正在给 Coordinator 写总结/)).toHaveLength(1);
+  },
+};
+
+export const SendNow: Story = {
+  name: '手机上打断 Coordinator、立刻发送：按钮够手指点，停下后接着处理新的话',
+  parameters: { url: paths.coordinator('search') },
+  play: async () => {
+    await button('发送消息');
+    playCoordinator(server, 'search', (demo) => {
+      const at = demo.now.toISOString();
+      const seq = Math.max(...demo.work.entries.map((entry) => entry.seq)) + 1;
+      const n = Math.max(...demo.work.blocks.map((block) => block.n)) + 1;
+      return {
+        ...demo,
+        work: {
+          ...demo.work,
+          router: { ...demo.work.router, state: 'processing', since: at },
+          blocks: [...demo.work.blocks, { n, state: 'processing', createdAt: at }],
+          entries: [
+            ...demo.work.entries,
+            userSays(seq, at, '每次发布都把搜索索引重建一遍', n),
+            routerCall(seq + 1, at, n, 'message_worker', { name: 'fts5-check', message: '每次发布都重建搜索索引' }),
+            userSays(seq + 2, at, '说错了，只在表结构变了才重建，平时发布不动它'),
+          ],
+        },
+      };
+    });
+    const thread = within(document.querySelector<HTMLElement>('.center')!);
+    const now = await thread.findByRole('button', { name: '立刻发送' });
+    for (const each of [now, thread.getByRole('button', { name: '打断' })])
+      expect(each.getBoundingClientRect().height).toBeGreaterThanOrEqual(36);
+    await userEvent.click(now);
+    await expect(await thread.findByText(/你打断了这一轮。已经发给/)).toBeVisible();
+    await expect(await thread.findByRole('button', { name: '打断' })).toBeVisible();
+    expect(server.coordinatorWrites.map((write) => write.call)).toEqual(['interrupt-router']);
   },
 };
 

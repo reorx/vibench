@@ -49,7 +49,7 @@ export const ROUTE_WORDS: ReadonlySet<string> = new Set([
   'usage',
   'page',
   'pages',
-  'update',
+  ...['update', 'download', 'restart'],
   'coordinator-preference',
   ...['api', 'version', 'accept', 'access', 'activities', 'agent-presets', 'agents', 'answer', 'appearance'],
   ...['approve', 'attachments', 'auth', 'authorizations', 'auto-continue', 'blocks', 'cancel', 'categories'],

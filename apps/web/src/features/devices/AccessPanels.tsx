@@ -4,6 +4,7 @@ import { type FormEvent, useState } from 'react';
 import { Link } from 'react-router';
 import { useInterfacePaths } from '@/app/interface.ts';
 import { api, queryClient, sync } from '@/app/runtime.ts';
+import { useUnsavedEdit } from '@/app/use-unsaved-edit.ts';
 import { ApiFault, CautionBox, Lamp, Plate } from '@/components/panel.tsx';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -60,6 +61,7 @@ function SshTargetForm({ device }: { device: DeviceDetail }) {
   });
   const problem = sshTargetProblem(value);
   const unchanged = value === device.sshTarget;
+  useUnsavedEdit('edit', value !== sshTargetPrefill(device));
 
   function submit(event: FormEvent) {
     event.preventDefault();

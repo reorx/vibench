@@ -1,7 +1,9 @@
+import { HANDLED_DEFAULT_NOTE, isBlank } from '@vibench/prompts';
 import type {
   CoordinatorAttachment,
   CoordinatorDetail,
   CoordinatorEntryVNext,
+  CoordinatorFlag,
   CoordinatorMessageReview,
   CoordinatorOverviewCard,
   CoordinatorQuestionGroupAnswerInput,
@@ -25,6 +27,7 @@ import {
   recapMaterials,
   recapWritten,
   userGroupAnswers,
+  userHandled,
   userOverview,
   userRecap,
   userPoints,
@@ -68,6 +71,8 @@ export function routerAt(state: string, since: string, session: { n: number; id:
     needsUser: false,
     autoRetries: 0,
     switchRequested: false,
+    interrupting: false,
+    holdUntil: null,
     session,
     sessions: session ? [session] : [],
     authSource: null,
@@ -286,6 +291,23 @@ export function demoSend(
   };
 }
 
+/** The user reports a Flag as handled (packages/coordinator commands.ts reportHandled). */
+export function demoReport(demo: WorkDemo, { n, title }: CoordinatorFlag, note: string, sendId?: string): WorkDemo {
+  const seq = nextSeq(demo);
+  const at = demo.now.toISOString();
+  const said = userHandled(seq, at, { flag: `F${n}`, title }, isBlank(note) ? HANDLED_DEFAULT_NOTE : note);
+  const reported = { entry: seq, at, checking: false };
+  return {
+    ...demo,
+    fresh: [],
+    work: {
+      ...demo.work,
+      entries: sentAs([...demo.work.entries, said], sendId),
+      flags: demo.work.flags.map((held) => (held.n === n && held.status === 'open' ? { ...held, reported } : held)),
+    },
+  };
+}
+
 /**
  * The user's submission of the group asked at `group`: each of its open Questions is answered as
  * listed or skipped, in one entry that waits for the Router. Items for others are ignored.
@@ -497,8 +519,15 @@ export function replyNext(demo: WorkDemo): string | null {
   if (!playing(demo)) return null;
   if (demo.work.router.state === 'processing' && demo.work.blocks.some((block) => block.state === 'processing'))
     return 'Coordinator 回复这一批';
-  return demo.work.entries.some(wakesRouter) ? 'Coordinator 收下排着的话，回复' : null;
+  return demo.work.entries.some(wakesRouter) && !holding(demo.work) ? 'Coordinator 收下排着的话，回复' : null;
 }
+
+/** Stopped by the user, the Router takes nothing before they speak or the wait is over. */
+const holding = ({ router, entries }: CoordinatorWork) => router.holdUntil !== null && !entries.some(wordsWaiting);
+
+/** The user's words that wait for the Router: a stopped one goes on with them at once. */
+const wordsWaiting = (entry: CoordinatorEntryVNext) =>
+  waiting(entry) && entry.placement.held === null && (entry.kind === 'user.answer' || entry.expects === 'reply');
 
 /** The Router replies to the block it is on, or takes what is queued and replies to it. */
 export function replyAdvance(demo: WorkDemo, reply?: (said: string | null) => string): WorkDemo {
@@ -735,7 +764,7 @@ export function nextSeq(demo: WorkDemo): number {
 export function takeQueued(work: CoordinatorWork, n: number, iso: string): CoordinatorWork {
   return {
     ...work,
-    router: { ...work.router, state: 'processing', since: iso },
+    router: { ...work.router, state: 'processing', since: iso, holdUntil: null },
     entries: work.entries.map((entry) =>
       waiting(entry) ? { ...entry, placement: { ...entry.placement, inBatch: n } } : entry,
     ),
@@ -763,6 +792,72 @@ export function setTask(
 
 export function setWorker(workers: readonly WorkerView[], name: string, state: WorkerView['state']): WorkerView[] {
   return workers.map((each) => (each.name === name ? { ...each, state, activity: null } : each));
+}
+
+/** The user asks for the Router's turn to stop (packages/coordinator commands.ts interruptRouter). */
+export function demoInterruptRouter(demo: WorkDemo): WorkDemo {
+  return { ...demo, work: { ...demo.work, router: { ...demo.work.router, interrupting: true } } };
+}
+
+/**
+ * The turn the user stopped has ended (packages/coordinator delivery.ts closeInterrupted): its block is over, the
+ * record says what it leaves, and the Router takes the user's words that wait or waits 5 minutes for them to speak,
+ * by the page's own `clock`.
+ */
+export function demoRouterStopped(demo: WorkDemo, clock = Date.now()): WorkDemo {
+  const { work } = demo;
+  const { n } = work.blocks.find((block) => block.state === 'processing')!;
+  const now = new Date(demo.now.getTime() + 1_000);
+  const iso = now.toISOString();
+  const inputs = work.entries.filter((entry) => entry.placement.inBatch === n);
+  const before = inputs.flatMap((entry) => (isInterruption(entry) ? [entry.content] : []));
+  const seqs = (entries: readonly CoordinatorEntryVNext[]) => entries.map((entry) => entry.seq);
+  const content = {
+    event: 'router_interrupted' as const,
+    batch: n,
+    words: [...before.flatMap((each) => each.words), ...seqs(inputs.filter((entry) => entry.kind === 'user.message'))],
+    calls: seqs(work.entries.filter((entry) => entry.placement.byBatch === n && entry.kind === 'router.call')),
+    left: [
+      ...before.flatMap((each) => each.left),
+      ...seqs(
+        inputs.filter(
+          (entry) =>
+            entry.kind !== 'user.message' &&
+            !isInterruption(entry) &&
+            (entry.expects === 'act' || entry.expects === 'reply'),
+        ),
+      ),
+    ],
+  };
+  const record: CoordinatorEntryVNext = {
+    ...systemRecord(nextSeq(demo), iso, content),
+    to: 'router',
+    expects: content.left.length > 0 ? 'act' : 'info',
+    links: content.left.map((seq) => `E:${seq}`),
+  };
+  const stopped: CoordinatorWork = {
+    ...work,
+    router: {
+      ...work.router,
+      state: 'idle',
+      reason: null,
+      since: iso,
+      interrupting: false,
+      holdUntil: new Date(clock + 5 * 60_000).toISOString(),
+    },
+    entries: [...work.entries, record],
+    blocks: work.blocks.map((block) => (block.n === n ? { ...block, state: 'interrupted' } : block)),
+  };
+  const words = stopped.entries.some(wordsWaiting);
+  return { ...demo, now, fresh: [], work: words ? takeQueued(stopped, n + 1, iso) : stopped };
+}
+
+type Interruption = Extract<CoordinatorEntryVNext, { kind: 'system.event' }> & {
+  content: { event: 'router_interrupted'; words: number[]; left: number[] };
+};
+
+export function isInterruption(entry: CoordinatorEntryVNext): entry is Interruption {
+  return entry.kind === 'system.event' && entry.content.event === 'router_interrupted';
 }
 
 /** Not in a batch yet and expecting something of the Router. */

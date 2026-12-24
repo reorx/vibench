@@ -46,6 +46,8 @@ export function submitting<TaskKey extends string>(tasks: Record<TaskKey, string
   const texts: Record<string, string> = {};
   const pages: Record<string, CoordinatorAcceptancePage> = {};
   let batch = 0;
+  /** How many turns of each Worker submitted so far: files of one turn are opened together. */
+  const turns = new Map<string, number>();
   const add = (make: (seq: number) => CoordinatorEntryVNext) => {
     entries.push(make(entries.length + 1));
     return entries.length;
@@ -57,6 +59,7 @@ export function submitting<TaskKey extends string>(tasks: Record<TaskKey, string
     const held = artifact(n, title, {
       version,
       worker: by,
+      turn: turns.get(by) ?? 1,
       name,
       path: `/Users/me/code/vibench/kb/search/${name}`,
       mime: page ? 'application/json' : (made.mime ?? MARKDOWN),
@@ -89,8 +92,9 @@ export function submitting<TaskKey extends string>(tasks: Record<TaskKey, string
       /** Whose turn it was, when it submitted nothing. */
       whose?: Pick<Submission<TaskKey>, 'worker' | 'task'>,
     ) => {
-      for (const one of each) submit(minutes + 1, one);
       const { worker: by, task: of } = whose ?? each[0]![2];
+      turns.set(by, (turns.get(by) ?? 0) + 1);
+      for (const one of each) submit(minutes + 1, one);
       batch += 1;
       const turn = add((seq) => {
         const reply = workerReply(seq, ago(minutes), by, words, { inBatch: batch, ...(of && { task: of }) });

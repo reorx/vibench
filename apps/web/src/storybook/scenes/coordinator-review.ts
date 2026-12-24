@@ -10,11 +10,13 @@ import { coordinatorWorld } from './coordinators.ts';
 //
 // - `one`: the screenshots of a search box (A5, a report with two images) wait.
 // - `group`: a plan in three files (A10, A11, A12) waits, asked for in one call, with a word of the Coordinator.
+// - `dealt`: that plan, dealt with and sent: LGTM, comments, shelved. Then one more turn of the same Worker and Task:
+//   four files (A13 to A16), and only the last is to be reviewed.
 // - `past`: nothing waits; one of each other state: LGTM, comments, shelved with a newer version, withdrawn.
 // - `many`: all of the above, a plan commented on and asked for again (A3-2), an HTML design (A7), three Questions.
 
 export const REVIEW_ID = 'crd_review';
-export type ReviewScene = 'one' | 'group' | 'past' | 'many';
+export type ReviewScene = 'one' | 'group' | 'dealt' | 'past' | 'many';
 
 export const SHOTS = 'A5-1';
 export const PLAN = 'A3-2';
@@ -258,8 +260,9 @@ function reviewCoordinator(scene: ReviewScene) {
     asks(11, [SHOTS]);
     replies(11, '窄屏搜索框的截图（A5-1）请你看。');
   }
-  if (scene === 'group' || scene === 'many') {
-    const of = { worker: 'search-plan', task: 'T6' as const };
+  const grouped = scene === 'group' || scene === 'dealt' || scene === 'many';
+  const of = { worker: 'search-plan', task: 'T6' as const };
+  if (grouped) {
     submits(8, '二期的规划写好了，一份总的、两份分期的。', [
       [10, 1, { ...of, title: '搜索二期：总 plan', name: 'index.md', text: TOTAL_TEXT, forUser: '分期的先后，和每期做到哪算完' }],
       [11, 1, { ...of, title: '一期：拼音和同义词', name: 'pinyin.md', text: PINYIN_TEXT, forUser: '同义词表放在哪、谁来维护' }],
@@ -268,7 +271,30 @@ function reviewCoordinator(scene: ReviewScene) {
     asks(7, GROUP, '三份一起看。总 plan 定了，另外两份才好开工。');
   }
   const questioned = scene === 'many' ? add((seq) => routerCall(seq, ago(6), thread.batch(), 'ask_user', {}, ['Q1', 'Q2', 'Q3'])) : 0;
-  if (scene === 'group' || scene === 'many') replies(6, '二期的规划（A10 到 A12）请你看。');
+  if (grouped) replies(6, '二期的规划（A10 到 A12）请你看。');
+  if (scene === 'dealt') {
+    says(
+      5,
+      '',
+      [
+        { to: 'A11-1', text: '同义词先放十个' },
+        { to: 'A12-1', text: '月底再看' },
+      ],
+      [
+        { artifact: 'A10-1', verdict: 'lgtm' },
+        { artifact: 'A12-1', verdict: 'shelved' },
+      ],
+    );
+    replies(5, '一期可以开工了，同义词先放十个。');
+    submits(3, '一期做完了，上线的步骤要你看一下。', [
+      [13, 1, { ...of, title: '一期的改动', name: 'changes.md', text: '# 一期的改动\n\n拼音和同义词都能搜到了。\n' }],
+      [14, 1, { ...of, title: '一期的验证记录', name: 'checks.md', text: '# 一期的验证记录\n\n四十个词都搜到了该有的结果。\n' }],
+      [15, 1, { ...of, title: '一期前后的耗时', name: 'timing.md', text: '# 一期前后的耗时\n\n8 毫秒，加了拼音后 9 毫秒。\n' }],
+      [16, 1, { ...of, title: '一期上线的步骤', name: 'rollout.md', text: '# 一期上线的步骤\n\n先建索引，再换网页。\n', forUser: '先后的次序' }],
+    ]);
+    asks(2, ['A16-1']);
+    replies(2, '一期上线的步骤（A16-1）请你看。');
+  }
 
   const shared = { askedEntry: questioned, createdAt: ago(6) };
   const demo: DemoCoordinator = {
@@ -282,7 +308,7 @@ function reviewCoordinator(scene: ReviewScene) {
         title: 'Issue 全文搜索',
         workers: [...new Set(list.map((each) => each.worker))].map((name) => worker(name, idle(ago(12)))),
         tasks: Object.entries(TASKS).map(([key, title]) =>
-          task(Number(key.slice(1)), title, { createdAt: ago(399), updatedAt: ago(12), statusSince: ago(399), status: key === 'T3' && scene !== 'one' && scene !== 'group' ? 'done' : 'doing' }),
+          task(Number(key.slice(1)), title, { createdAt: ago(399), updatedAt: ago(12), statusSince: ago(399), status: key === 'T3' && (scene === 'past' || scene === 'many') ? 'done' : 'doing' }),
         ),
         artifacts: list,
         questions: questioned

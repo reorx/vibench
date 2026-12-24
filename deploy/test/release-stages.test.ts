@@ -48,7 +48,8 @@ test('the three stages one by one make the package that build makes in one go, b
       fakeSteps(),
     );
     const { out: unsigned, steps, result } = compiled(t, repo);
-    assert.deepEqual(steps.calls, ['install', 'web', 'binaries', 'app'], 'nothing compiled is run');
+    const devices = ['darwin-x64', 'linux-x64', 'linux-arm64'].map((platform) => 'devices ' + platform);
+    assert.deepEqual(steps.calls, ['install', 'web', 'binaries', ...devices, 'app'], 'nothing compiled is run');
     assert.equal(result.build, sha);
     const out = join(scratch(t), 'out');
     const parts = await packageRelease({ unsigned, out, channel: 'local', ...common });
@@ -257,6 +258,24 @@ test('a stable package is X.Y.Z, signed, and from the commit of its own tag', as
   const packed = await pack(tagged, '0.22.0');
   assert.deepEqual([packed.channel, packed.compression], ['stable', 'xz']);
   await assert.rejects(pack(compiled(t, repo, { testBreak: 'server-start' }).out, '0.22.0'), /test-break/);
+});
+
+test('a stable package is also made before the public tag, from the private commit tagged source/vX.Y.Z', async (t) => {
+  const { repo, sha, git, write: edit, commit } = fixtureRepo(t);
+  const out = join(scratch(t), 'out');
+  const build = (options: Partial<Parameters<typeof buildRelease>[0]>) =>
+    buildRelease({ repo, ref: sha, out, now, arch: NO_INTEL, ...signed, ...options }, fakeSteps());
+  const stable = { version: '0.21.0', channel: 'stable' } as const;
+  const before = await build({});
+  assert.match(before.version, /^0\.21\.0-local\./);
+  git('tag', 'source/v0.21.1');
+  await assert.rejects(build(stable), /source\/v0\.21\.0/, 'the tag of another version');
+  git('tag', 'source/v0.21.0');
+  assert.equal(json<ReleaseManifest>((await build(stable)).release).build, sha);
+  // 0.21.0-local would be less than what is released, and be offered 0.21.0 as an update.
+  edit('apps/web/index.html', '<title>next</title>');
+  commit();
+  assert.match((await build({ ref: 'HEAD' })).version, /^0\.21\.1-local\./);
 });
 
 test('compile from the command line is refused like build: by its options, before any work', (t) => {

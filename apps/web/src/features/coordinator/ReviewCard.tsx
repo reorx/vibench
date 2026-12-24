@@ -23,7 +23,7 @@ export function ReviewCard({ entry }: { entry: ThreadEntry }) {
   const files = requestedFiles(entry) ?? [];
   const rows = reviewRows({ seq: entry.seq, files }, { reviews, list, past, now });
   const { note } = ((entry.kind === 'router.call' && entry.content.args) || {}) as { note?: string };
-  const among = rows.flatMap(({ opens }) => storedArtifact(opens, list) ?? []);
+  const among = { files: rows.flatMap(({ opens }) => storedArtifact(opens, list) ?? []) };
   const show = (id: string, waits: boolean) => {
     const artifact = namedArtifact(id, list);
     return artifact && open

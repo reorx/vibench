@@ -68,6 +68,7 @@ function flagFocus(flag: CoordinatorDetail['flags'][number] | undefined, ended: 
   if (!flag) return UNREAD;
   const id = `F${flag.n}`;
   if (flag.status !== 'open') return handled(`${id} 已经关闭了`);
+  if (flag.reported) return handled(`${id} 已经报告处理了`);
   if (!flag.blocking) return handled(`${id} 已经不挡着工作了`);
   return ended ? handled(`Coordinator 已经结束了，${id} 不用再处理`) : WAITS;
 }

@@ -136,6 +136,8 @@ export interface WorldOptions {
   quotaAlertEveryMs?: number;
   backoffCapMs?: number;
   clockEveryMs?: number;
+  interruptHoldMs?: number;
+  interruptGraceMs?: number;
   /** Clocks other than the package's own. */
   clocks?: PackageClock[];
 }
@@ -156,6 +158,8 @@ const CLOCK_OPTIONS = [
   'quotaAlertEveryMs',
   'backoffCapMs',
   'clockEveryMs',
+  'interruptHoldMs',
+  'interruptGraceMs',
 ] as const;
 
 /** 10b's options the test gave, for the host. */

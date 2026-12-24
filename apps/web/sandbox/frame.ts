@@ -1,4 +1,4 @@
-import { relayedSize, renderedHtml, shellMessage } from '../src/lib/page-sandbox.ts';
+import { relayedMarks, relayedSize, renderedHtml, shellMessage, toldPage } from '../src/lib/page-sandbox.ts';
 
 // The sandbox site's shell (kb/plans/2026-11-10-design-session-artifact-pages.md「沙箱的壳」), built into
 // sandbox/frame.js of a hosted build given a sandbox origin (build/sandbox-shell.ts). The hosted page
@@ -10,7 +10,9 @@ import { relayedSize, renderedHtml, shellMessage } from '../src/lib/page-sandbox
 //
 // A page sent for an embedded preview in a plan reports its size to this shell (PAGE_MEASURE_SCRIPT,
 // from an origin of "null"): what the frame made here sent, and readPageSize reads, goes on to the
-// app as `size`, four numbers. Nothing else the page says goes anywhere.
+// app as `size`, four numbers. A page shown to be marked has the marking script in it: what that and
+// the viewer say to each other (packages/connection src/page-marks.ts) is read here too, both ways,
+// before it goes on. Nothing else the page says goes anywhere.
 
 declare const __VIBENCH_APP_ORIGIN__: string;
 
@@ -19,15 +21,21 @@ const APP_ORIGIN = __VIBENCH_APP_ORIGIN__;
 
 /** Rendered once: a later render, from anyone, changes nothing. */
 let rendered = false;
-/** The frame the page is in, once rendered: only its window's sizes are passed on. */
+/** The frame the page is in, once rendered: only what its window says is passed on. */
 let inner: HTMLIFrameElement | undefined;
 
 window.addEventListener('message', (event) => {
-  const size = relayedSize(event, inner?.contentWindow);
-  if (size) return window.parent.postMessage(size, APP_ORIGIN);
+  const said = relayedSize(event, inner?.contentWindow) ?? relayedMarks(event, inner?.contentWindow);
+  if (said) return window.parent.postMessage(said, APP_ORIGIN);
   // Only the page framing this shell: the app's origin, and the parent window itself (not the
   // artifact's frame below, whose origin is "null", nor another window at the app's origin).
-  if (rendered || event.origin !== APP_ORIGIN || event.source !== window.parent) return;
+  if (event.origin !== APP_ORIGIN || event.source !== window.parent) return;
+  if (rendered) {
+    const told = toldPage(event.data);
+    // Its origin is opaque: there is none to name.
+    if (told) inner?.contentWindow?.postMessage(told, '*');
+    return;
+  }
   const html = renderedHtml(event.data);
   // Another version's render, or no render: nothing is shown and nothing is said; the app, hearing
   // nothing, says the sandbox cannot open.

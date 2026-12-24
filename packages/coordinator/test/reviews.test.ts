@@ -168,8 +168,8 @@ describe('what the user does with a file', () => {
     expect(state(2)).toMatchObject({ state: 'comments', comments: 1, request: null, entry: seq });
     const { at } = entry(seq);
     expect(w.coordinators.artifactAnnotations(id, 'A1-1')).toEqual([
-      { entry: seq, at, quote: 'q', item: null, file: null, text: 'one' },
-      { entry: seq, at, quote: null, item: null, file: null, text: 'two' },
+      { entry: seq, at, quote: 'q', item: null, file: null, spot: null, text: 'one', images: [] },
+      { entry: seq, at, quote: null, item: null, file: null, spot: null, text: 'two', images: [] },
     ]);
   });
 

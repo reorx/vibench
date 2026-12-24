@@ -6,7 +6,7 @@ import { existsSync, readdirSync, readFileSync, readlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import type { FileSignature } from '../../src/admin/signature.ts';
 import { readState } from '../../src/admin/state.ts';
-import { upgrade } from '../../src/admin/upgrade.ts';
+import { upgrade } from '../../src/admin/upgrade-command.ts';
 import { fixedSystem, SW_VERS } from './support/context.ts';
 import { readDb, serverStarts, testRuntime } from './support/fake-package.ts';
 import { healthy, installedHost } from './support/host.ts';
@@ -70,6 +70,7 @@ test('stable pointer checks, refuses an incomplete download, upgrades and stops 
       latest: '1.2.3',
       available: true,
       affectsPhone: true,
+      waiting: null,
     });
     manifest.minUpgradeFrom = '1.0.0';
     await expect(upgrade(host.ctx, options)).rejects.toThrow('1.0.0');
@@ -98,7 +99,8 @@ test('stable pointer checks, refuses an incomplete download, upgrades and stops 
     expect(host.io.stdout).toContain('ab');
     expect(host.io.stdout).not.toContain('\u001b');
     await upgrade(host.ctx, options);
-    expect(downloads).toBe(5);
+    // The empty answer at the start was asked for once more (support/context.ts `waits`).
+    expect(downloads).toBe(6);
     expect(host.io.stderr).not.toContain('条会话在工作');
     expect(host.services.starts.server).toBe(2);
     expect(readState(host.ctx.paths).current).toBe('1.2.3');
@@ -163,6 +165,7 @@ describe.concurrent('upgrade', () => {
       expect(readdirSync(join(paths.backups, snapshot!)).sort()).toEqual([
         'backup.json',
         'config.toml',
+        'device-store',
         'dispatcher.toml',
         'vibench.sqlite',
       ]);

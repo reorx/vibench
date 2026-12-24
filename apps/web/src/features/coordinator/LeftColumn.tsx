@@ -8,6 +8,7 @@ import type {
   CoordinatorTaskVNext,
 } from '../../lib/api/types.ts';
 import type { WorkerView } from '../../lib/coordinator-view.ts';
+import { reportedRow } from '../../lib/coordinator-flags.ts';
 import { decisionMark, flagRows, shortSpan, taskLine, taskRows } from '../../lib/coordinator-work.ts';
 import { formatClock, formatFull } from '../../lib/format.ts';
 import { QuestionSection } from './QuestionSection.tsx';
@@ -104,7 +105,7 @@ export function LeftColumn({
               data-flag={`F${flag.n}`}
               onClick={() => onRecord(`F${flag.n}`)}
             >
-              <span className={`ico${flag.blocking ? ' amber' : ''}`}>
+              <span className={`ico${flag.blocking && !flag.reported ? ' amber' : ''}`}>
                 <Ic name="flag" />
               </span>
               <span className="main">
@@ -112,10 +113,14 @@ export function LeftColumn({
                   <span className="id">F{flag.n}</span>
                   {flag.title}
                 </span>
-                <span className="t2">
-                  {flag.blocking ? <span className="amber">挡着工作 · </span> : null}
-                  {flag.impact}
-                </span>
+                {flag.reported ? (
+                  <span className="t2">{reportedRow(flag.reported)}</span>
+                ) : (
+                  <span className="t2">
+                    {flag.blocking ? <span className="amber">挡着工作 · </span> : null}
+                    {flag.impact}
+                  </span>
+                )}
               </span>
               <span className="tm">{shortSpan(flag.createdAt, now)}</span>
             </button>

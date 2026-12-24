@@ -117,6 +117,8 @@ export const workParam: Record<string, string> = {
   approval_entry: 'Approval entry ID: E: followed by a positive integer without leading zeros.',
   impact: 'Impact if this remains unresolved.',
   blocking: 'Whether this blocks work.',
+  checking:
+    'true while you or a Worker verify what the user reported as handled. Repeat it on every update until you know. Not for what only the user can see: their report settles it.',
   state: 'Current situation, or the exact steps for a user action.',
   links: 'Related record IDs. Artifact IDs require a version, e.g. A5-1 or A5-2.',
   artifacts: '1 to 10 Artifact versions of different files, e.g. A3-1, in the order the user should read them.',

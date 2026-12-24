@@ -6,8 +6,10 @@ import { Button } from '@/components/ui/button';
 import { Wordmark } from '@/components/wordmark.tsx';
 import { DisconnectSheet } from '@/features/account/DisconnectSheet.tsx';
 import { BuildLine } from '@/hosted/shell-parts.tsx';
+import { versionNotice } from '@/lib/connection/version-notice.ts';
 import type { ConnectionControl } from '@/lib/tunnel/connection.ts';
 import { type ConnectionNotice, connectionView } from '@/lib/tunnel/connection-notice.ts';
+import { version, versionControl } from './runtime.ts';
 import { ShellUpdateBanner } from './ShellUpdateBanner.tsx';
 import { VersionBanner } from './VersionBanner.tsx';
 
@@ -53,17 +55,7 @@ export function ConnectionGate({
         </ShellColumn>
       );
     case 'version':
-      return (
-        <>
-          <VersionBanner />
-          <ShellColumn>
-            <h1 className="text-[1.0625rem] font-bold tracking-[0.01em]">暂时不能使用</h1>
-            <p className="mt-2 text-[0.9375rem] leading-relaxed text-muted-foreground">
-              网页和主机的版本对不上，上面写着差在哪里、该做什么。在 Mac 上仍然可以照常直接打开 Vibench。
-            </p>
-          </ShellColumn>
-        </>
-      );
+      return <VersionPage />;
     case 'page':
       return (
         <>
@@ -76,6 +68,33 @@ export function ConnectionGate({
     case 'app':
       return children;
   }
+}
+
+/** The versions differ: the page that goes with the Mac is on its way, or the notice says what to do. */
+function VersionPage() {
+  const view = useSyncExternalStore(versionControl.watch, () => versionControl.view);
+  const changing = view.outcome === 'switching' || view.outcome === 'reloading';
+  const notice = changing ? versionNotice(view, version.client) : undefined;
+  if (notice)
+    return (
+      <ShellColumn>
+        <section role="status">
+          <h1 className="text-[1.0625rem] font-bold tracking-[0.01em]">{notice.title}</h1>
+          <p className="mt-2 text-[0.9375rem] leading-relaxed text-muted-foreground">{notice.body}</p>
+        </section>
+      </ShellColumn>
+    );
+  return (
+    <>
+      <VersionBanner />
+      <ShellColumn>
+        <h1 className="text-[1.0625rem] font-bold tracking-[0.01em]">暂时不能使用</h1>
+        <p className="mt-2 text-[0.9375rem] leading-relaxed text-muted-foreground">
+          网页和主机的版本对不上，上面写着差在哪里、该做什么。在 Mac 上仍然可以照常直接打开 Vibench。
+        </p>
+      </ShellColumn>
+    </>
+  );
 }
 
 /** The column the hosted shell's pages use (连接你的 Mac): the wordmark, then the page, then which web this is. */

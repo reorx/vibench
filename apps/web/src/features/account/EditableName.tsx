@@ -1,5 +1,6 @@
 import { Pencil } from 'lucide-react';
 import { useRef, useState } from 'react';
+import { useUnsavedEdit } from '@/app/use-unsaved-edit.ts';
 import { Input } from '@/components/ui/input';
 import { checkPasskeyName } from '@/lib/passkey.ts';
 
@@ -24,6 +25,7 @@ export function EditableName({
   const [draft, setDraft] = useState<string>();
   // Enter, Escape and leaving the field each end the editing once.
   const ended = useRef(false);
+  useUnsavedEdit('edit', draft !== undefined && draft !== name);
 
   if (draft === undefined) {
     return (

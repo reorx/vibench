@@ -1,0 +1,99 @@
+;; What the tests and the walkthroughs of an upgrade may do on the Mac that runs live. Applied by run.sh, to the whole tree of
+;; processes: a child keeps it whatever its environment is and however it was detached. The last rule that matches wins.
+;; Parameters: ACCOUNT the account's home, WORKTREE the one folder of the account that may be written (this worktree; on
+;; the test machine ~/vibench-remote, where its checkouts and TMPDIR are).
+;; SANDBOX is the folder of this file and run.sh.
+;; run.sh appends a rule for each port that somebody on this Mac listens on at that moment.
+(version 1)
+(allow default)
+
+;; --- launchd: no program that talks to it, under its name or as a copy ---
+(deny process-exec* (literal "/bin/launchctl"))
+(deny process-exec* (signing-identifier "com.apple.xpc.launchctl"))
+;; Nor can a copy be made in here: signed again it would start, and launchd answers it (tried with print). What is left
+;; is a program written to talk to launchd itself; there is none in this repository.
+(deny file-read-data (literal "/bin/launchctl"))
+(deny job-creation)
+(deny mach-lookup (global-name "com.apple.xpc.smd") (global-name "com.apple.smd"))
+
+;; Programs that run as root are refused in a sandbox. ps only reads, and the code asks it for start times.
+(allow process-exec* (literal "/bin/ps") (with no-sandbox))
+
+;; --- nobody outside does it for us ---
+(deny process-exec*
+  (literal "/usr/bin/open") (literal "/usr/bin/osascript") (literal "/usr/bin/automator") (literal "/usr/bin/shortcuts")
+  (literal "/usr/bin/ssh") (literal "/usr/bin/scp") (literal "/usr/bin/sftp")
+  (literal "/usr/bin/crontab") (literal "/usr/bin/at") (literal "/usr/bin/batch")
+  (literal "/usr/bin/sudo") (literal "/usr/bin/login") (literal "/usr/bin/su")
+  ;; The installed ones: the tests have fakes of the same names in their temporary folders.
+  (require-all
+    (regex #"/(herdr|tmux|screen|docker|portless|process-compose)$")
+    (require-not (regex #"^/private/(var/folders|tmp)/"))
+    (require-not (subpath (param "WORKTREE"))))
+  ;; live's own programs, its app, and every other installed host of the account.
+  (subpath (string-append (param "ACCOUNT") "/.vibench"))
+  ;; Where a walkthrough ran whose programs have the fault that stopped live on 2026-12-24.
+  (subpath "/private/tmp/vb-t125"))
+(deny lsopen)
+(deny appleevent-send)
+(deny mach-lookup
+  (global-name "com.apple.coreservices.launchservicesd")
+  (global-name "com.apple.coreservices.appleevents"))
+;; Unix sockets: only those of the tests' and the walkthrough's own temporary folders, and the name service.
+(deny network-outbound (remote unix-socket))
+(allow network-outbound
+  (remote unix-socket (regex #"^/private/var/folders/[^/]+/[^/]+/T/"))
+  (remote unix-socket (regex #"^/private/tmp/vb-"))
+  (remote unix-socket (subpath (param "WORKTREE")))
+  (remote unix-socket (path-literal "/private/var/run/mDNSResponder"))
+  (remote unix-socket (path-literal "/private/var/run/syslog")))
+(deny network-outbound (remote unix-socket (subpath "/private/tmp/vb-t125")))
+;; Nothing but this Mac by its loopback: no other machine, no proxy or tunnel that takes any address, no local network,
+;; for which macOS would ask the person in the name of live's programs. The ports refused below are refused here too.
+(deny network-outbound (remote ip))
+(allow network-outbound (remote ip "localhost:*"))
+;; live's ports by number, on any address (this Mac's tailnet address too); ssh to this Mac; dev's ports.
+(deny network-outbound
+  (remote ip "*:22") (remote ip "*:4630") (remote ip "*:4631") (remote ip "*:4632") (remote ip "*:4638")
+  (remote ip "*:4620") (remote ip "*:4621"))
+;; Portless, which passes on to live by the name asked for. Nothing in here needs the web outside either.
+(deny network-outbound (remote ip "*:443") (remote ip "*:80"))
+
+;; --- signals only among ourselves ---
+(deny signal)
+(allow signal (target same-sandbox))
+
+;; --- files: nothing is written but in the temporary folders and this worktree ---
+;; A link is judged by where it leads, a rename by both names: with an allow-list neither the protected folders nor
+;; what is above them can be moved.
+(deny file-write*)
+(allow file-write*
+  (regex #"^/private/var/folders/[^/]+/[^/]+/[TC]/")
+  (regex #"^/private/tmp/vb-")
+  ;; The queue of scripts/test-lock.ts: pids and command lines, .lock, .lock.2 and .lock.queue.
+  (regex #"^/private/tmp/vibench-test-heavy\.lock(\.2|\.queue)?(/|$)")
+  (subpath (param "WORKTREE"))
+  (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") (literal "/dev/dtracehelper")
+  (regex #"^/dev/(fd/|ttys|ptmx|std)"))
+(deny file-write* (subpath "/private/tmp/vb-t125"))
+;; Said once more by name, so that no rule above can open them.
+(deny file-write*
+  (subpath (string-append (param "ACCOUNT") "/.vibench"))
+  (subpath (string-append (param "ACCOUNT") "/.vibench.dev"))
+  (subpath (string-append (param "ACCOUNT") "/Library/LaunchAgents"))
+  (subpath "/Library/LaunchAgents") (subpath "/Library/LaunchDaemons")
+  ;; What the next run is started with.
+  (subpath (param "SANDBOX")) (regex #"^/private/tmp/vb-sbx-profile"))
+;; Where macOS asks the person before a program may read (TCC): refused here first, so that it does not come to ask.
+;; The packages of the walkthrough are signed as live's programs are, and macOS would keep the answer for both.
+(deny file-read*
+  (subpath (string-append (param "ACCOUNT") "/Documents"))
+  (subpath (string-append (param "ACCOUNT") "/Desktop"))
+  (subpath (string-append (param "ACCOUNT") "/Downloads"))
+  (subpath (string-append (param "ACCOUNT") "/Pictures"))
+  (subpath (string-append (param "ACCOUNT") "/Library/Mobile Documents"))
+  (subpath "/Volumes"))
+;; live's data and secrets are not read either.
+(deny file-read-data (subpath (string-append (param "ACCOUNT") "/.vibench")))
+;; The folder itself, whose real path the code asks for to refuse it: its first level of names, nothing in it.
+(allow file-read-data (literal (string-append (param "ACCOUNT") "/.vibench")))

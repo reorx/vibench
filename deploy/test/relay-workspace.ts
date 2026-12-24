@@ -1,5 +1,5 @@
 // For the tests that run the real analysis of the relay's package (deploy/hosted/relay-changes.ts) in a throwaway
-// repository: deploy-all.test.ts and cut.test.ts.
+// repository: deploy-all-fixture.ts and release-prepare.test.ts.
 /**
  * A small workspace shaped like the real one, for the relay's analysis: the relay imports one file of
  * packages/connection, a constant of version.ts (the real relay does not; here it shows that only what the bundle

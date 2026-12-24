@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>升级 · Vibench 文档</title>
-<meta name="description" content="怎么知道有新版、升级会不会打断工作、升坏了怎么办">
+<meta name="description" content="怎么知道有新版、在网页上怎么更新、会不会打断工作、更新坏了怎么办">
 <link rel="stylesheet" href="/docs/docs.css">
 <script defer src="/docs/docs.js"></script>
 </head>
@@ -42,36 +42,51 @@
   <main>
     <article>
       <h1>升级</h1>
-      <p>升级到 1.3.1 时，请先在 Mac 上运行 <code>vibench upgrade</code>，再打开手机网页。这页讲怎么知道有新版、升级时会发生什么，以及升坏了怎么退回。</p>
+      <p>有新版时，在网页上点一下就能更新，电脑和手机都行。1.3.1 和更早的版本还没有这个按钮，先在 Mac 的终端运行一次 <code>vibench upgrade</code>。这页讲怎么知道有新版、更新时会发生什么，以及更新坏了怎么退回。</p>
 <h2 id="怎么知道有新版">怎么知道有新版</h2>
-<p>Mac 每天会查一次稳定版（启动 60 秒后第一次，之后每 24 小时一次；要关掉，运行 <code>vibench config set update.check false</code> 后再运行 <code>vibench service restart server</code> 重启主服务）。有新版时会在三个地方提醒，但不发推送通知，也不会自动升级：</p>
+<p>Mac 每天会查一次稳定版（启动 60 秒后第一次，之后每 24 小时一次；要关掉，运行 <code>vibench config set update.check false</code> 后再运行 <code>vibench service restart server</code> 重启主服务）。有新版时会在下面几处提醒，但不发推送通知，也不会自动下载或更新：</p>
 <ul>
-<li><strong>首页卡片</strong>：出现「Vibench 1.3.1 可以更新」，带升级命令和提示，点「以后再说」可以收起。</li>
-<li><strong>右上角菜单</strong>：一直留着「可以更新到 ……」。</li>
+<li><strong>首页卡片</strong>：出现「Vibench …… 可以更新」和更新说明的前几条，点「看全部说明」看完整的。点「以后再说」收起，同一个版本不再出现。</li>
+<li><strong>右上角菜单</strong>：不在首页时，菜单按钮上会有一个蓝色小点；菜单里一直留着「可以更新到 ……」。没有新版时，这一行写着现在的版本，点开可以「检查更新」。</li>
 <li><strong>终端</strong>：运行 <code>vibench status</code>，在「稳定版」一行会写明可更新的版本和命令。</li>
 </ul>
-<h2 id="升级">升级</h2>
+<p>如果你接入了 Linux 机器或 Intel 芯片的 Mac 当设备，会等它们的程序也准备好再提示，最多等一天。</p>
+<h2 id="在网页上更新">在网页上更新</h2>
+<ol>
+<li>点「下载更新」。下载和检查时照常使用，关掉网页也会接着下。</li>
+<li>下载好后，网页最上面会问要不要现在重启，写明会打断几条会话。也可以点「以后再说」，过几天再重启，菜单旁边会一直提示「等重启」。</li>
+<li>点「重启更新」。通常不到半分钟，期间网页连不上；换好后网页自己刷新一次，写着「已更新到 ……」。没发出的消息和意见都还在。</li>
+</ol>
+<p>改到一半、还没保存的提示词，刷新后不会留下，重启前网页会提醒你先保存。</p>
+<p>隔了几版才更新，会一次更新到最新的一版，中间每一版的说明都能看到。</p>
+<h2 id="在终端更新">在终端更新</h2>
 <pre><code class="language-sh">vibench upgrade
 </code></pre>
 <p>只想看有没有新版、不下载，可以运行 <code>vibench upgrade --check</code>。</p>
-<p>运行 <code>vibench upgrade</code> 后，程序会依次完成下载、校验，并在数据库的一份副本上试跑新版的数据迁移；这几步如果失败，还没切换，原版本不会动，直接报原错误。确认前如果能在 1.5 秒内取到状态，提示里还会写明本机有几条会话在工作、几条在等你（取不到时照常请求确认，不显示数字）。你确认后，程序会先停掉后台服务，再给数据库拍快照，接着切换版本、启动服务并检查健康；进入切换阶段后如果失败，程序会尝试自动退回原来的版本并说明原因。升级完成后，上一个版本会留在机器上，随时可以用 <code>vibench rollback</code> 退回去。</p>
-<p>如果下载失败，设置 <code>HTTPS_PROXY</code> 环境变量后再重新运行升级命令。</p>
+<p>运行 <code>vibench upgrade</code> 后，程序会依次下载、校验，并在数据库的一份副本上试跑新版的数据迁移。这几步如果失败，还没切换，原版本不会动，直接报原错误。确认前还会列出本机有几条会话在工作、几条在等你（取不到时照常请求确认，不显示数字）。你确认后，程序会先停掉后台服务，给数据拍快照，再切换版本、启动服务并检查健康状态。从 1.4.0 及之后的版本更新时，确认后关掉终端也会继续做完，用 <code>vibench status</code> 看结果；从更早的版本更新，做完之前别关终端。更新完成后，上一个版本会留在机器上，随时可以用 <code>vibench rollback</code> 退回去。</p>
+<p>如果你的 Mac 要靠代理上网，检查和下载时会自动尝试你给 Vibench 设过的代理和系统设置里的 HTTPS 代理。还是下载不了，就在终端里设置 <code>HTTPS_PROXY</code> 环境变量，再运行上面的命令。</p>
 <p>如果你在 macOS 27 上从 1.0.0 升级，之前即使已经给 Vibench 打开完全磁盘访问，网页和 <code>vibench status</code> 也可能仍提示你去打开。1.1.0 已修复这个问题；升级后从首页右上角菜单进「设备」，点这台 Mac，在「系统授权」里点「重新检查」即可刷新状态。</p>
 <h2 id="正在做的事会怎样">正在做的事会怎样</h2>
-<p>升级要停掉后台服务，所有正在进行的会话都会结束，服务起来后自动恢复：正在工作的会话会被打断，服务回来后自动接着做；在等你的会话上下文不会丢，你回复时照常接着做。建议挑手头没在赶工的时候升级。</p>
+<p>更新要停掉后台服务，所有正在进行的会话都会结束，服务起来后自动恢复：正在工作的会话会被打断，服务回来后自动接着做；在等你的会话上下文不会丢，你回复时照常接着做。会话留在后台运行的命令（例如开发服务器）会停掉。建议挑手头没在赶工的时候重启。</p>
 <h2 id="出了问题">出了问题</h2>
+<ul>
+<li><strong>还没重启就失败</strong>（下载、校验或试跑迁移）：原版本不会动，网页或终端会写明原因，可以再试一次。</li>
+<li><strong>新版本起不来</strong>：程序会自动换回原来的版本，数据和重启前一样，网页上写着「没有更新成功，现在仍是 ……」和原因。</li>
+<li><strong>中途断电或 Mac 重启了</strong>：从 1.4.0 及之后的版本更新时，重新登录后会自动换回原来的版本；从更早的版本更新，或者等不及，就在终端运行 <code>vibench upgrade --recover</code>。</li>
+<li><strong>换不回去</strong>：网页上写着「更新没有正常结束」，照它给的命令在 Mac 的终端里处理。网页打不开时，运行 <code>vibench status</code> 看停在哪一步。</li>
+</ul>
+<p>装好后觉得不对，运行 <code>vibench rollback</code> 回到上一个版本（如果还没升级过，会提示没有上一个版本可以回去）：</p>
 <pre><code class="language-sh">vibench rollback
 </code></pre>
-<p>下载、校验或试跑迁移失败时还没切换，原版本不会动，终端直接报原错误。进入停服切换阶段后如果失败，程序会尝试自动退回原来的版本——退回成功时会提示「升级没有成功（……），已退回 ……」；若退回本身也出错，先按报错排除故障再运行 <code>vibench upgrade --recover</code>；若文件已换回但旧服务没起来，运行 <code>vibench status</code> 和 <code>vibench logs</code> 排查。如果升级中途因断电或关终端被打断，运行 <code>vibench upgrade --recover</code> 收拾现场。</p>
-<p>装好后觉得不对，运行上面的 <code>vibench rollback</code> 回到上一个版本（如果还没升级过，会提示没有上一个版本可以回去）。注意两件事：</p>
+<p>注意两件事：</p>
 <ul>
 <li>如果新版改过数据结构，回滚要恢复到升级前的快照，快照之后写入的数据（Issue、会话、配置变更）会丢——命令会先说清楚并请你确认，丢掉的库也会另留一份。</li>
 <li>如果两个版本的签名者不同，退回去后可能要在这台 Mac 前重新给系统授权。</li>
 </ul>
 <h2 id="手机">手机</h2>
-<p>当新版网页改变了接口或隧道版本时，只要手机已有可用的离线网页，且上次与这台 Mac 匹配（接口和隧道版本一致）的记录未满 14 天，Mac 升级前手机会继续用配套的旧网页（兼容的修复版不限制，可直接更新网页）；Mac 升级后，若新网页已可用，手机下次打开会按版本状态自动切换到新网页。如果回滚到旧版且接口或隧道版本变了，手机要等 Mac 再升级后才能用，Mac 上的浏览器不受影响。详见<a href="/docs/phone#mac-升级前后">在手机上用</a>。</p>
+<p>手机总是用和你的 Mac 配套的网页，不用另外操作。Mac 更新后，手机下次打开时会写着「正在换成和 Mac 配套的网页」，几秒后自己刷新一次，写到一半的消息还在。Mac 退回旧版，手机也跟着换回去。详见<a href="/docs/phone#mac-升级前后">在手机上用</a>。</p>
 <h2 id="版本号">版本号</h2>
-<p>稳定版发布在 GitHub Releases，当前稳定版是 <code>1.3.1</code>。常规版（例如 <code>1.1.0</code>）攒了一批新功能，涉及接口或隧道版本变化时手机网页和 Mac 要配套更新；修复版（例如 <code>1.0.1</code>）只修紧急问题，按发布检查不会改动接口、隧道、协议或数据结构，不要求手机配套升级。</p>
+<p>稳定版发布在 <a href="https://github.com/reorx/vibench/releases">GitHub Releases</a>，那里有每一版的说明。每发一版，最后一位数字通常加一。更新时不用管是哪一位变了，跳过几版也能直接更新到最新的一版。</p>
     </article>
     <footer><nav aria-label="翻页"><a rel="prev" href="/docs/privacy"><small>上一篇</small>隐私与数据</a>
 <a rel="next" href="/docs/troubleshooting"><small>下一篇</small>出问题怎么办</a></nav></footer>
@@ -80,7 +95,8 @@
   <button type="button" class="toc-toggle" aria-expanded="false" aria-controls="page-toc"><span class="toc-label">本页目录</span><span class="toc-current"></span></button>
   <nav id="page-toc" class="toc-nav">
 <a href="#怎么知道有新版">怎么知道有新版</a>
-<a href="#升级">升级</a>
+<a href="#在网页上更新">在网页上更新</a>
+<a href="#在终端更新">在终端更新</a>
 <a href="#正在做的事会怎样">正在做的事会怎样</a>
 <a href="#出了问题">出了问题</a>
 <a href="#手机">手机</a>

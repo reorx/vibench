@@ -169,23 +169,6 @@ export function artifactGroups(
 }
 
 /**
- * What the viewer steps through: each file of `among` (every file, without) once, as its latest version there,
- * and in the place of the file opened the version that was.
- */
-export function viewGroup(
-  list: readonly CoordinatorArtifact[],
-  opened: CoordinatorArtifact,
-  among: readonly CoordinatorArtifact[] = [...list].sort(newestFirst),
-): CoordinatorArtifact[] {
-  const group = new Map<string, CoordinatorArtifact>();
-  for (const each of among) {
-    const held = group.get(each.path);
-    if (!held || each.entry > held.entry) group.set(each.path, each);
-  }
-  return [...group.set(opened.path, opened).values()];
-}
-
-/**
  * The files a group of Questions is asked with. One version of each, the latest, but for what the Questions
  * write out: those versions, all of them. Only names in the Questions themselves promote an image.
  */

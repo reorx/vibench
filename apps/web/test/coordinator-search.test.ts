@@ -139,12 +139,16 @@ describe('正文下面的小字', () => {
     expect(hitNote(hit({ links: ['A3-2', 'A1-1'], files: 1 }), 'mine')).toBe('给 A3-2、A1-1 提了意见 · 1 个附件');
     const review = [{ artifact: 'A5-1', verdict: 'lgtm' as const }];
     expect(hitNote(hit({ links: ['A5-1', 'A3-2'], review }), 'mine')).toBe('LGTM A5-1，给 A3-2 提了意见');
+    const handled = { flag: 'F13', title: '各试一次' };
+    expect(hitNote(hit({ links: ['F13'], handled }), 'mine')).toBe('已处理 F13 各试一次');
     // Of one with no words, that stands for them already.
     expect(hitNote(hit({ text: '', links: ['A5-1'], review }), 'mine')).toBe('');
   });
   it('别的范围只写附件数、回复和批注：其余的第一行已经写了', () => {
     expect(hitNote(hit({ files: 2, to: 'web-results', hitCount: 3 }), 'all')).toBe('2 个附件');
     expect(hitNote(hit({ links: ['A3-2'] }), 'all')).toBe('给 A3-2 提了意见');
+    const handled = { flag: 'F13', title: '各试一次' };
+    expect(hitNote(hit({ links: ['F13'], handled }), 'all')).toBe('已处理 F13 各试一次');
     // Only the user's own words point at something: a call's links are what it made.
     expect(hitNote(hit({ kind: 'worker.call', tool: 'submit_artifact', links: ['docs', 'A3-2'] }), 'all')).toBe('');
     expect(hitNote(hit({ kind: 'user.answer', links: ['Q1'] }), 'all')).toBe('');

@@ -120,7 +120,14 @@ describe('pnpm release switch-app', { concurrency: 4 }, () => {
     ],
     ['another package', release((r) => (r.assets[0].digest = 'sha256:' + '0'.repeat(64))), /release\.json.*包/],
     ['a script GitHub has another digest of', (f) => f.set('assets/install.sh', '#!/bin/sh\n'), /install\.sh.*摘要/],
-    ['a failed attestation', (f) => f.set('fail', 'verify-asset'), /injected failure/],
+    [
+      'a failed attestation of a locked Release',
+      (f) => {
+        f.edit('releases', (all) => (all.at(-1).immutable = true));
+        f.set('fail', 'verify-asset');
+      },
+      /injected failure/,
+    ],
     ['a newer app site', (f) => f.edit('site/release.json', (r) => (r.version = '1.2.0')), /app 站已经是 1\.2\.0/],
     [
       'the same version with other files on the app site',
@@ -243,6 +250,14 @@ describe('the website after the switch', { concurrency: 3 }, () => {
     assert.equal(failed.status, 1);
     assert.match(failed.stderr, /官网的发布没有通过（publish）：https.*\/90\napp 站保持 1\.1\.0.*重跑同一条命令/);
     assert.deepEqual([f.appVersion(), f.switches()], ['1.1.0', ['deploy ' + f.commit]]);
+    // The website is out by then, and it says so.
+    const announced = [job('公布前核对', 'completed', 'success'), job('Discord 公告 / 发公告', 'completed', 'failure')];
+    f.set('website', JSON.stringify({ status: 'completed', conclusion: 'failure', jobs: announced }));
+    const silent = await f.cli(['switch-app', '1.1.0']);
+    assert.equal(silent.status, 1);
+    assert.match(silent.stderr, /官网 1\.1\.0 已发布，公布前核对通过，但 Discord 公告没有发成：https.*\/90/);
+    assert.doesNotMatch(silent.stderr, /官网的发布没有通过/);
+
     f.set('website', JSON.stringify({ status: 'completed', conclusion: 'success', jobs: [] }));
     const again = await f.cli(['switch-app', '1.1.0']);
     assert.deepEqual([again.status, again.result.switched, again.result.website], [0, false, url], again.stderr);

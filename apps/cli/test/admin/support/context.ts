@@ -138,7 +138,15 @@ export function testContext(home: string, options: TestContextOptions = {}) {
   const launchctlDir = options.launchctlDir ?? join(home, '..', `launchctl-${Math.random().toString(36).slice(2, 8)}`);
   mkdirSync(launchctlDir, { recursive: true });
   const ctlEnv = fakeLaunchctlEnv(launchctlDir);
-  const env = { HOME: osHome, PATH: process.env.PATH, TMPDIR: process.env.TMPDIR, ...ctlEnv, ...options.env };
+  const env = {
+    HOME: osHome,
+    PATH: process.env.PATH,
+    TMPDIR: process.env.TMPDIR,
+    // In the test's own process, not in a job of the fake launchctl, which runs nothing (updater.test.ts has one that does).
+    VIBENCH_UPGRADE_FOREGROUND: '1',
+    ...ctlEnv,
+    ...options.env,
+  };
   const io = scriptedIO(options.answers, { interactive: options.interactive });
   const services = options.services ?? processServices(home, osHome);
   const ctx: AdminContext = {
@@ -152,6 +160,7 @@ export function testContext(home: string, options: TestContextOptions = {}) {
     launchctl: launchctl({ env, uid: 501 }),
     system: options.system ?? fixedSystem(),
     hooks: options.hooks,
+    waits: { retries: [5], beforeStop: 0 },
   };
   return { ctx, io, services: services as ProcessServices, osHome, launchctlDir };
 }

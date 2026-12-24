@@ -153,6 +153,7 @@ export { BUILTIN_PREFERENCE, BUILTIN_PREFERENCE_YAML } from './coordinator/built
 export * from './coordinator/preference.ts';
 export { approvalReminder, proposalReminder, routerSystemPrompt } from './coordinator/router.ts';
 export * from './coordinator/reviews.ts';
+export * from './coordinator/flags.ts';
 export {
   conversationIdleText,
   quietText,
@@ -177,7 +178,9 @@ export {
   handedBackText,
   interruptRequestedText,
   questionsCancelledText,
+  routerInterruptedText,
 } from './coordinator/direct.ts';
+export type { RouterInterruptedInput } from './coordinator/direct.ts';
 export type { FlagCheckInput, QuietInput, TaskCheckInput, WorkerIdleInput, WorkerStalledInput } from './coordinator/clocks.ts';
 export {
   LIST_ERRORS,

@@ -1,16 +1,24 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { VersionInfo } from '@vibench/http';
 import { createReloadDrafts } from '../src/lib/connection/reload-drafts.ts';
-import { reloadMarkKey, reloadOnce, type ReloadTarget } from '../src/lib/connection/reload.ts';
+import {
+  forgetReloads,
+  RELOAD_MARK,
+  reloadedForHost,
+  reloadOnce,
+  type ReloadTarget,
+} from '../src/lib/connection/reload.ts';
 import { type ConnectionMode, VersionControl } from '../src/lib/connection/version-control.ts';
 import { VersionGate, type VersionState } from '../src/lib/connection/version-gate.ts';
 import { versionNotice } from '../src/lib/connection/version-notice.ts';
 import { keptReview } from '../src/lib/plan-review.ts';
+import { SHELL_NOT_THERE, SHELL_USED } from '../src/lib/shell-protocol.ts';
 import { ShellUpdates } from '../src/lib/shell-update.ts';
 import { fakeWorker } from './support/shell-worker.ts';
 
-// What happens once the versions differ: the drafts written down, one reload per target version for
-// a hosted page whose web is older, and what the page says (api-version spec「Web 对接与草稿」).
+// What happens once the versions differ: the drafts written down, a hosted page changed into the one that
+// goes with its Mac with one reload (kb/plans/2026-12-24-continuous-release/phone-page.md), and what the
+// page says (api-version spec「Web 对接与草稿」).
 
 /** A sessionStorage stand-in; `refuse` makes every write throw, as a full or blocked storage does. */
 function memoryStorage() {
@@ -157,17 +165,20 @@ describe('刷新前的草稿交接', () => {
   });
 });
 
-describe('同一主机同一版本只自动刷新一次', () => {
-  function reloader(marks = memoryStorage(), flushed = true) {
+const PAGE_BUILD = 'a'.repeat(40);
+
+describe('同一主机同一版本，同一个网页只自动刷新一次', () => {
+  function reloader(marks = memoryStorage(), { flushed = true, build = PAGE_BUILD } = {}) {
     const order: string[] = [];
     return {
       marks,
+      build,
       order,
       flushDrafts: vi.fn(() => {
         order.push('drafts');
         return flushed;
       }),
-      reload: vi.fn(() => order.push(`reload:${marks.getItem(reloadMarkKey(TARGET)) !== null}`)),
+      reload: vi.fn(() => order.push(`reload:${marks.getItem(RELOAD_MARK) !== null}`)),
     };
   }
 
@@ -179,7 +190,7 @@ describe('同一主机同一版本只自动刷新一次', () => {
     expect(tools.order).toEqual(['drafts', 'reload:true']);
   });
 
-  it('刷新后仍是同一个目标版本：不再刷新', () => {
+  it('刷新后还是同一个网页、同一个目标版本：不再刷新', () => {
     const marks = memoryStorage();
     reloadOnce(TARGET, reloader(marks));
     const after = reloader(marks);
@@ -190,28 +201,52 @@ describe('同一主机同一版本只自动刷新一次', () => {
     expect(after.flushDrafts).not.toHaveBeenCalled();
   });
 
-  it('目标换成更新的版本：允许再刷新一次', () => {
+  it('在两个网页之间也不来回刷：各刷一次就停', () => {
+    const marks = memoryStorage();
+    const pages = [PAGE_BUILD, 'b'.repeat(40), PAGE_BUILD, 'b'.repeat(40)];
+
+    const outcomes = pages.map((build) => reloadOnce(TARGET, reloader(marks, { build })));
+
+    expect(outcomes).toEqual(['reloading', 'reloading', 'reloaded_before', 'reloaded_before']);
+  });
+
+  it.each([
+    ['目标换成更新的版本', { apiVersion: 3 }],
+    ['换了隧道版本', { tunnelVersion: 2 }],
+    ['换了主机', { hostId: 'host_2' }],
+    ['换了中转', { relayOrigin: 'https://relay.example' }],
+  ])('%s：允许再刷新一次', (_name, changes) => {
     const marks = memoryStorage();
     reloadOnce(TARGET, reloader(marks));
     const after = reloader(marks);
 
-    expect(reloadOnce({ ...TARGET, apiVersion: 3 }, after)).toBe('reloading');
+    expect(reloadOnce({ ...TARGET, ...changes }, after)).toBe('reloading');
     expect(after.reload).toHaveBeenCalledOnce();
   });
 
-  it('标记的键分开主机和中转', () => {
-    const keys = new Set([
-      reloadMarkKey(TARGET),
-      reloadMarkKey({ ...TARGET, hostId: 'host_2' }),
-      reloadMarkKey({ ...TARGET, relayOrigin: 'https://relay.example' }),
-      reloadMarkKey({ ...TARGET, tunnelVersion: 2 }),
-    ]);
-    expect(keys.size).toBe(4);
+  it('对上以后标记清掉：Mac 退回先前的版本时，这个标签页还能跟着换回去', () => {
+    const marks = memoryStorage();
+    reloadOnce(TARGET, reloader(marks));
+    expect(reloadedForHost(TARGET.hostId, marks)).toBe(true);
+
+    forgetReloads(marks);
+
+    expect(marks.held.size).toBe(0);
+    expect(reloadedForHost(TARGET.hostId, marks)).toBe(false);
+    expect(reloadOnce(TARGET, reloader(marks))).toBe('reloading');
+  });
+
+  it('标记被写坏：当作没有', () => {
+    const marks = memoryStorage();
+    marks.setItem(RELOAD_MARK, '{"target":');
+
+    expect(reloadedForHost(TARGET.hostId, marks)).toBe(false);
+    expect(reloadOnce(TARGET, reloader(marks))).toBe('reloading');
   });
 
   it('草稿存不下：不刷新、不写标记', () => {
     const marks = memoryStorage();
-    const tools = reloader(marks, false);
+    const tools = reloader(marks, { flushed: false });
 
     expect(reloadOnce(TARGET, tools)).toBe('drafts_unsaved');
 
@@ -231,7 +266,7 @@ describe('同一主机同一版本只自动刷新一次', () => {
   it('没有每标签的存储：不刷新', () => {
     const tools = { flushDrafts: vi.fn(() => true), reload: vi.fn() };
 
-    expect(reloadOnce(TARGET, { ...tools, marks: undefined })).toBe('mark_unsaved');
+    expect(reloadOnce(TARGET, { ...tools, build: PAGE_BUILD, marks: undefined })).toBe('mark_unsaved');
     expect(tools.reload).not.toHaveBeenCalled();
   });
 });
@@ -254,7 +289,7 @@ const HOSTED: ConnectionMode = {
 describe('版本变化之后页面做什么', () => {
   function control(mode: ConnectionMode, versions: VersionInfo, marks = memoryStorage()) {
     const gate = hostedGate(versions);
-    const reloader = { marks, flushDrafts: vi.fn(() => true), reload: vi.fn() };
+    const reloader = { marks, build: PAGE_BUILD, flushDrafts: vi.fn(() => true), reload: vi.fn() };
     return { gate, reloader, control: new VersionControl(gate, { mode, reloader }) };
   }
 
@@ -266,7 +301,7 @@ describe('版本变化之后页面做什么', () => {
         fetch: async () => Response.json(host),
         client: { apiVersion: 2, tunnelVersion: 1 },
       });
-      const reloader = { marks: memoryStorage(), flushDrafts: vi.fn(() => true), reload: vi.fn() };
+      const reloader = { marks: memoryStorage(), build: PAGE_BUILD, flushDrafts: vi.fn(() => true), reload: vi.fn() };
       const versions = new VersionControl(gate, { mode: HOSTED, reloader });
       await gate.check();
       expect(versions.view.state.status).toBe('mismatch');
@@ -285,7 +320,7 @@ describe('版本变化之后页面做什么', () => {
     }
   });
 
-  it('托管、可信、网页落后：自动刷新一次', async () => {
+  it('托管、可信、网页落后，浏览器没有 service worker：站上只有最新的，自动刷新一次', async () => {
     const { gate, reloader, control: versions } = control(HOSTED, { ...SAME, apiVersion: 2 });
 
     await gate.check();
@@ -296,7 +331,7 @@ describe('版本变化之后页面做什么', () => {
 
   it('托管、网页落后、已为这个版本刷新过：停下并说明', async () => {
     const marks = memoryStorage();
-    marks.setItem(reloadMarkKey({ ...TARGET, apiVersion: 2 }), '1');
+    reloadOnce({ ...TARGET, apiVersion: 2 }, { marks, build: PAGE_BUILD, flushDrafts: () => true, reload: () => {} });
     const { gate, reloader, control: versions } = control(HOSTED, { ...SAME, apiVersion: 2 }, marks);
 
     await gate.check();
@@ -308,10 +343,10 @@ describe('版本变化之后页面做什么', () => {
   it.each([
     ['主机落后', { ...SAME, apiVersion: 0 + 1, tunnelVersion: 1 }, { apiVersion: 2, tunnelVersion: 1 }],
     ['一高一低', { ...SAME, apiVersion: 2, tunnelVersion: 1 }, { apiVersion: 1, tunnelVersion: 2 }],
-  ])('托管、%s：不刷新', async (_name, versions, client) => {
+  ])('托管、%s，浏览器没有 service worker：换不了，不刷新', async (_name, versions, client) => {
     const fetch = vi.fn(async () => new Response(JSON.stringify(versions), { status: 200 }));
     const gate = new VersionGate({ fetch, client });
-    const reloader = { marks: memoryStorage(), flushDrafts: vi.fn(() => true), reload: vi.fn() };
+    const reloader = { marks: memoryStorage(), build: PAGE_BUILD, flushDrafts: vi.fn(() => true), reload: vi.fn() };
     new VersionControl(gate, { mode: HOSTED, reloader });
 
     await gate.check();
@@ -355,7 +390,7 @@ describe('版本变化之后页面做什么', () => {
     const versions = { current: { ...SAME, apiVersion: 2 } };
     const fetch = vi.fn(async () => new Response(JSON.stringify(versions.current), { status: 200 }));
     const gate = new VersionGate({ fetch, client: { apiVersion: 1, tunnelVersion: 1 } });
-    const reloader = { marks: memoryStorage(), flushDrafts: vi.fn(() => false), reload: vi.fn() };
+    const reloader = { marks: memoryStorage(), build: PAGE_BUILD, flushDrafts: vi.fn(() => false), reload: vi.fn() };
     const control = new VersionControl(gate, { mode: { kind: 'local' }, reloader });
     await gate.check();
     control.refresh();
@@ -368,155 +403,193 @@ describe('版本变化之后页面做什么', () => {
   });
 });
 
-describe('托管页面有离线外壳：网页旧时等新版本下载好再刷新', () => {
-  const PAGE_BUILD = 'a'.repeat(40);
-  const NEWER_BUILD = 'b'.repeat(40);
-  const HOST_NEWER = { ...SAME, apiVersion: 2 };
+describe('托管页面有离线外壳：换成和 Mac 配套的网页，刷新一次', () => {
+  const MAC_BUILD = 'b'.repeat(40);
+  const MAC = { apiVersion: 2, tunnelVersion: 1 };
+  const USED = { type: SHELL_USED, build: MAC_BUILD } as const;
+  const NONE = { type: SHELL_NOT_THERE, reason: 'none' } as const;
+  const OFFLINE = { type: SHELL_NOT_THERE, reason: 'offline' } as const;
 
-  /** The hosted page with its shell, the host at `versions`. */
-  function shelled(options: { controlled?: boolean; marks?: ReturnType<typeof memoryStorage> } = {}) {
-    const versions = { current: HOST_NEWER as VersionInfo };
+  /** The hosted page (API `page`) with its shell, the Mac at `versions`. */
+  function shelled(options: { page?: number; marks?: ReturnType<typeof memoryStorage> } = {}) {
+    const versions = { current: { ...SAME, ...MAC } as VersionInfo };
     const fetch = vi.fn(async () => new Response(JSON.stringify(versions.current), { status: 200 }));
-    const gate = new VersionGate({ fetch, client: { apiVersion: 1, tunnelVersion: 1 } });
-    const worker = fakeWorker({ controlled: options.controlled ?? true });
+    const gate = new VersionGate({ fetch, client: { apiVersion: options.page ?? 1, tunnelVersion: 1 } });
+    const worker = fakeWorker();
     const shell = new ShellUpdates(worker, PAGE_BUILD);
     shell.listen();
-    const reloader = { marks: options.marks ?? memoryStorage(), flushDrafts: vi.fn(() => true), reload: vi.fn() };
+    const marks = options.marks ?? memoryStorage();
+    const reloader = { marks, build: PAGE_BUILD, flushDrafts: vi.fn(() => true), reload: vi.fn() };
     const control = new VersionControl(gate, { mode: HOSTED, reloader, shell });
     return { gate, worker, shell, reloader, control, versions };
   }
 
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-  it('每次发现都记版本，写完才找新网页，重新检查也不能抢先', async () => {
-    const { gate, worker, versions, control } = shelled();
-    const pending = Promise.withResolvers<'written'>();
-    const remember = vi.fn(() => pending.promise);
-    gate.remember = remember;
-    versions.current = SAME;
-    await gate.check();
-    await gate.check();
-    expect(remember).toHaveBeenCalledTimes(2);
-    versions.current = HOST_NEWER;
-    await gate.check();
-    control.recheck();
-    await gate.check();
-    expect(worker.updates).toBe(0);
-    pending.resolve('written');
-    await gate.saved;
-    expect(worker.updates).toBe(1);
-  });
-
-  it('新版本已经下载好：照现在的规则自动刷新一次', async () => {
-    const { gate, worker, reloader, control } = shelled();
-    worker.says(NEWER_BUILD);
-
-    await gate.check();
-
-    expect(reloader.reload).toHaveBeenCalledOnce();
-    expect(control.view.outcome).toBe('reloading');
-    expect(worker.updates).toBe(0);
-  });
-
-  it('还没下载好：说正在下载新版本，不刷新；下载好后自动刷新一次，先存草稿再写标记', async () => {
-    const { gate, worker, reloader, control } = shelled();
-    worker.finds = 'newer';
-
+  it.each([
+    ['Mac 更新了（网页旧）', 1],
+    ['Mac 退回了旧版本（网页新）', 3],
+  ])('%s：先要 Mac 那一对，换好才刷新，先存草稿再写标记', async (_name, page) => {
+    const { gate, worker, reloader, control } = shelled({ page });
     await gate.check();
     await settle();
 
-    expect(worker.updates).toBe(1);
-    expect(control.view.outcome).toBe('fetching_web');
+    expect(worker.wanted).toEqual([MAC]);
+    expect(control.view.outcome).toBe('switching');
     expect(reloader.reload).not.toHaveBeenCalled();
 
-    worker.says(NEWER_BUILD);
-    worker.installEnds(true);
-    await settle();
+    await worker.answers(USED);
 
+    expect(control.view.outcome).toBe('reloading');
     expect(reloader.flushDrafts).toHaveBeenCalledOnce();
     expect(reloader.reload).toHaveBeenCalledOnce();
-    expect(reloader.marks.getItem(reloadMarkKey({ ...TARGET, apiVersion: 2 }))).not.toBeNull();
-    expect(control.view.outcome).toBe('reloading');
+    expect(reloader.marks.getItem(RELOAD_MARK)).not.toBeNull();
   });
 
-  it('静态站上还没有新版本（主机先升级）：提示，不刷新；重新检查找到了，下载好就刷新', async () => {
-    const { gate, worker, reloader, control } = shelled();
+  it('换好的消息和回答都到，不论先后：只刷新一次', async () => {
+    for (const order of ['message first', 'answer first']) {
+      const { gate, worker, reloader, control } = shelled();
+      await gate.check();
+      await settle();
 
-    await gate.check();
-    await settle();
+      if (order === 'message first') worker.says(MAC_BUILD, MAC);
+      await worker.answers(USED);
+      worker.says(MAC_BUILD, MAC);
+      await gate.check();
+      await settle();
 
-    expect(control.view.outcome).toBe('no_newer_web');
-    expect(reloader.reload).not.toHaveBeenCalled();
-
-    worker.finds = 'newer';
-    control.recheck();
-    await settle();
-    expect(control.view.outcome).toBe('fetching_web');
-    worker.says(NEWER_BUILD);
-    await settle();
-
-    expect(reloader.reload).toHaveBeenCalledOnce();
+      expect(reloader.reload, order).toHaveBeenCalledOnce();
+      expect(control.view.outcome, order).toBe('reloading');
+    }
   });
 
-  it('还没有新版本时浏览器自己找到了（回到前台）：下载好也自动刷新一次', async () => {
+  it('worker 换成了别的一对（装了站上最新的）：不为它刷新', async () => {
     const { gate, worker, reloader } = shelled();
     await gate.check();
     await settle();
 
-    worker.says(NEWER_BUILD);
+    worker.says('c'.repeat(40), { apiVersion: 7, tunnelVersion: 1 });
 
-    expect(reloader.reload).toHaveBeenCalledOnce();
-  });
-
-  it('下载没完成：说没能下载，不刷新，可以重新检查', async () => {
-    const { gate, worker, reloader, control } = shelled();
-    worker.finds = 'newer';
-    await gate.check();
-    await settle();
-
-    worker.installEnds(false);
-    await settle();
-
-    expect(control.view.outcome).toBe('web_download_failed');
     expect(reloader.reload).not.toHaveBeenCalled();
   });
 
-  it('已为这个版本刷新过一次、仍比主机旧：不等新版本，也不再自动刷新', async () => {
+  it('先记下 Mac 的版本再换：写的时候装上的 worker 也按它选', async () => {
+    const { gate, worker } = shelled();
+    const pending = Promise.withResolvers<'written'>();
+    gate.remember = vi.fn(() => pending.promise);
+
+    await gate.check();
+    await settle();
+    expect(worker.wanted).toEqual([]);
+
+    pending.resolve('written');
+    await settle();
+    expect(worker.wanted).toEqual([MAC]);
+  });
+
+  it('站上没有这一对：说明，不刷新，也不反复去要；重新检查时再要一次', async () => {
+    const { gate, worker, reloader, control } = shelled();
+    await gate.check();
+    await settle();
+    await worker.answers(NONE);
+    expect(control.view.outcome).toBe('no_page');
+
+    await gate.check();
+    await gate.check();
+    await settle();
+    expect(worker.wanted).toHaveLength(1);
+
+    control.recheck();
+    await settle();
+    await worker.answers(USED);
+
+    expect(worker.wanted).toHaveLength(2);
+    expect(reloader.reload).toHaveBeenCalledOnce();
+  });
+
+  it('换的时候断网：说没换成，不刷新；每 30 秒自己再试，联网后换成', async () => {
+    vi.useFakeTimers();
+    try {
+      const { gate, worker, reloader, control } = shelled();
+      const stop = control.watchUpgrade(() => true);
+      await gate.check();
+      await vi.advanceTimersByTimeAsync(0);
+      void worker.answers(OFFLINE);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(control.view.outcome).toBe('switch_failed');
+      expect(reloader.reload).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(30000);
+      expect(worker.wanted).toHaveLength(2);
+      // Asked quietly: the page does not go back and forth between the two sentences.
+      expect(control.view.outcome).toBe('switch_failed');
+      void worker.answers(USED);
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(reloader.reload).toHaveBeenCalledOnce();
+      stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('为这个版本刷新过、回来还是这个网页：停下说明，不再自动换；用户再试一次才重来', async () => {
     const marks = memoryStorage();
-    marks.setItem(reloadMarkKey({ ...TARGET, apiVersion: 2 }), '1');
+    reloadOnce({ ...TARGET, ...MAC }, { marks, build: PAGE_BUILD, flushDrafts: () => true, reload: () => {} });
     const { gate, worker, reloader, control } = shelled({ marks });
 
     await gate.check();
-
-    expect(control.view.outcome).toBe('reloaded_before');
-    expect(worker.updates).toBe(0);
-    worker.says(NEWER_BUILD);
     await settle();
-    expect(reloader.reload).not.toHaveBeenCalled();
-  });
+    expect(control.view.outcome).toBe('reloaded_before');
+    expect(worker.wanted).toEqual([]);
 
-  it('外壳没装上（页面不受 worker 控制）：照旧从网上刷新一次', async () => {
-    const { gate, worker, reloader, control } = shelled({ controlled: false });
-
-    await gate.check();
-
-    expect(worker.updates).toBe(0);
+    control.recheck();
+    await settle();
+    await worker.answers(USED);
     expect(reloader.reload).toHaveBeenCalledOnce();
-    expect(control.view.outcome).toBe('reloading');
   });
 
-  it('等的时候版本回到一致：不再等，新版本下载好也不自动刷新', async () => {
-    const { gate, worker, reloader, versions } = shelled();
-    worker.finds = 'newer';
+  it('草稿写不下：网页换好了也不自己刷新，用户选仍然刷新', async () => {
+    const { gate, worker, reloader, control } = shelled();
+    reloader.flushDrafts.mockReturnValue(false);
+    await gate.check();
+    await settle();
+    await worker.answers(USED);
+
+    expect(control.view.outcome).toBe('drafts_unsaved');
+    expect(reloader.reload).not.toHaveBeenCalled();
+
+    control.forceRefresh();
+    expect(reloader.reload).toHaveBeenCalledOnce();
+  });
+
+  it('等的时候版本回到一致：换好了也不刷新', async () => {
+    const { gate, worker, reloader, control, versions } = shelled();
     await gate.check();
     await settle();
 
     versions.current = SAME;
     await gate.check();
-    worker.says(NEWER_BUILD);
+    await worker.answers(USED);
+
+    expect(control.view.outcome).toBeUndefined();
+    expect(reloader.reload).not.toHaveBeenCalled();
+  });
+
+  it('等的时候 Mac 又换了一版：只为后来的那一版刷新', async () => {
+    const { gate, worker, reloader, versions } = shelled();
+    await gate.check();
+    await settle();
+    versions.current = { ...SAME, apiVersion: 5 };
+    await gate.check();
     await settle();
 
+    worker.says(MAC_BUILD, MAC);
     expect(reloader.reload).not.toHaveBeenCalled();
+    worker.says('e'.repeat(40), { apiVersion: 5, tunnelVersion: 1 });
+
+    expect(worker.wanted.map(({ apiVersion }) => apiVersion)).toEqual([2, 5]);
+    expect(reloader.reload).toHaveBeenCalledOnce();
   });
 });
 
@@ -611,28 +684,38 @@ describe('版本提示', () => {
     expect(notice!.action?.kind).not.toBe('refresh');
   });
 
-  it.each([
-    ['reloading', '正在刷新到新版本', undefined],
-    ['reloaded_before', '网页已刷新，仍比主机旧', 'refresh'],
-    ['drafts_unsaved', '网页需要刷新到新版本', 'force_refresh'],
-    ['mark_unsaved', '网页需要刷新到新版本', 'force_refresh'],
-  ] as const)('托管、网页落后（%s）', (outcome, title, action) => {
-    const notice = versionNotice({ state: mismatch('web_older', { apiVersion: 2 }), mode: HOSTED, outcome }, CLIENT);
+  it.each(['host_older', 'web_older', 'mixed'] as const)('托管、版本不同（%s）：换网页的每一步各说各的', (direction) => {
+    const say = (outcome: Parameters<typeof versionNotice>[0]['outcome']) =>
+      versionNotice({ state: mismatch(direction, { apiVersion: 2 }), mode: HOSTED, outcome }, CLIENT)!;
 
-    expect(notice!.title).toBe(title);
-    expect(notice!.action?.kind).toBe(action);
+    expect(say('switching')).toMatchObject({
+      title: '正在换成和 Mac 配套的网页',
+      body: 'Mac 上的 Vibench 换了版本。换好后会自动刷新一次，没发出的内容还在。',
+    });
+    expect(say('switching').action).toBeUndefined();
+    expect(say('reloading')).toEqual(say('switching'));
+    expect(say('switch_failed')).toMatchObject({
+      title: '没能换成和 Mac 配套的网页',
+      action: { kind: 'recheck', label: '再试一次' },
+    });
+    expect(say('reloaded_before').action).toEqual({ kind: 'recheck', label: '再试一次' });
+    for (const outcome of ['drafts_unsaved', 'mark_unsaved'] as const) {
+      expect(say(outcome).body).toContain('没能保存');
+      expect(say(outcome).action).toEqual({ kind: 'force_refresh', label: '仍然刷新' });
+    }
+    expect(say('switch_failed').versions).toHaveLength(2);
   });
 
-  it.each([
-    ['fetching_web', '正在下载新版本', undefined],
-    ['no_newer_web', '网页还没有这个版本', 'recheck'],
-    ['web_download_failed', '新版本没能下载', 'recheck'],
-  ] as const)('托管、网页旧、等离线外壳的新版本（%s）', (outcome, title, action) => {
-    const notice = versionNotice({ state: mismatch('web_older', { apiVersion: 2 }), mode: HOSTED, outcome }, CLIENT);
+  it('托管、站上没有和 Mac 配套的网页：Mac 旧就请先更新 Mac，Mac 新就等网站', () => {
+    const say = (direction: 'host_older' | 'web_older') =>
+      versionNotice({ state: mismatch(direction, {}), mode: HOSTED, outcome: 'no_page' }, CLIENT)!;
 
-    expect(notice!.title).toBe(title);
-    expect(notice!.action?.kind).toBe(action);
-    expect(notice!.versions).toHaveLength(2);
+    expect(say('host_older').title).toBe('这台 Mac 上的 Vibench 太久没更新');
+    expect(say('host_older').body).toContain('请先在 Mac 上更新');
+    expect(say('host_older').body).toContain('vibench upgrade');
+    expect(say('host_older').copy?.kind).toBe('copy_command');
+    expect(say('web_older').title).toBe('网页还没有这个版本');
+    expect(say('web_older').action?.kind).toBe('recheck');
   });
 
   it('一高一低：列出两组版本，先升级 Mac 再检查', () => {

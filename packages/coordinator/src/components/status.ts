@@ -12,8 +12,8 @@ import { visibleToRouter } from '../entries.ts';
 const STATUS_PARTS = ['goal', 'summary', 'next'] as const;
 type StatusPart = (typeof STATUS_PARTS)[number];
 
-/** read_status shows this many of the latest Decisions and entries. */
-const RECENT_DECISIONS = 5;
+/** The Status shows this many of the latest Decisions and entries. */
+const RECENT_DECISIONS = 20;
 const RECENT_ENTRIES = 10;
 
 export interface StatusWrite {
@@ -59,6 +59,8 @@ export interface StatusView {
   summary: string | null;
   next: string | null;
   decisions: DecisionRow[];
+  /** How many Decisions are before those. */
+  earlierDecisions: number;
   /** null: not read (a brief has its own entries). */
   entries: EntryRow[] | null;
 }
@@ -73,12 +75,15 @@ export function statusView(
   coordinator: CoordinatorRow,
   options: { before?: number; entries?: boolean } = {},
 ): StatusView {
+  const decisions = recentDecisions(tx, coordinator.id, RECENT_DECISIONS);
   const view = {
     title: coordinator.title,
     goal: coordinator.goal,
     summary: coordinator.summary,
     next: coordinator.next,
-    decisions: recentDecisions(tx, coordinator.id, RECENT_DECISIONS),
+    decisions,
+    // They are numbered from 1 with no gaps, and none is ever deleted.
+    earlierDecisions: decisions.length ? decisions[0]!.n - 1 : 0,
   };
   if (options.entries === false) return { ...view, entries: null };
   // Taken from those there for the tools: the words said in a Worker's session are not (entries.ts).

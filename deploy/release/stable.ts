@@ -1,5 +1,5 @@
-// pnpm release stable | withdraw (kb/docs/deployment.md「在本机整条发布」): a stable release made on this Mac, for when GitHub
-// Actions cannot make it. It promotes the signed package live is running, or builds a hotfix, and then runs the
+// pnpm release stable | withdraw (kb/docs/deployment.md「急修」「撤回」): a hotfix made on this Mac. `pnpm release public`
+// makes every other version public. It promotes the signed package live is running, or builds a hotfix, and then runs the
 // steps of stable-steps.ts after each other; state.json says how far it got. What only this source of the package
 // needs is here: live's version and files, and the public snapshot of the private commit.
 import { existsSync, mkdirSync } from 'node:fs';
@@ -13,6 +13,7 @@ import {
   devicesIn,
   makeCandidate,
   notesFor,
+  recentNotes,
   previousFacts,
   readCandidate,
   unpack,
@@ -20,7 +21,7 @@ import {
 } from './candidate.ts';
 import { platformsOf, type DevicePlatform } from './devices.ts';
 import { checkIdentity, checkStart, compatibilityAt, scriptChanges } from './hotfix.ts';
-import { INTEL } from './intel.ts';
+import { INTEL } from './try-programs.ts';
 import {
   archiveName,
   compareSemver,
@@ -48,9 +49,6 @@ import { look, pnpm, read, run, Unreachable } from './shell.ts';
 import { keepSource, releaseSnapshot, sourceTag } from './snapshot.ts';
 import { runStep, steps, type Step } from './stable-steps.ts';
 
-// For cut.ts.
-export { notesFor } from './candidate.ts';
-
 /** How far `stable` got, and with what. */
 export interface State {
   done?: Step;
@@ -58,9 +56,11 @@ export interface State {
   previous?: string;
 }
 const devicesLine = (platforms: DevicePlatform[]) =>
-  '设备程序 ' +
-  (platforms.join('、') || '没有') +
-  (platforms.includes(INTEL) ? '' : '。这一版没有 Intel Mac 的，主机装了它就不能再接入新的 Intel Mac');
+  platforms.length
+    ? '设备程序 ' +
+      platforms.join('、') +
+      (platforms.includes(INTEL) ? '' : '。这一版没有 Intel Mac 的，主机装了它就不能再接入新的 Intel Mac')
+    : '设备程序不在包里，由 GitHub 在公开后打';
 
 export async function publish(state: State, save: (s: State) => void, execute: (step: Step) => Promise<void>) {
   for (const step of steps.slice(state.done ? steps.indexOf(state.done) + 1 : 0)) {
@@ -147,7 +147,8 @@ export async function stable(command: 'stable' | 'withdraw', version: string, op
     console.log('已撤回 ' + version + '，app 恢复到 ' + versions[1]);
     return;
   }
-  const notes = notesFor(read('CHANGELOG.md'), version);
+  const changelog = read('CHANGELOG.md');
+  const notes = notesFor(changelog, version);
   const bin = join(homedir(), '.vibench/bin/vibench');
   const live = ref ? undefined : JSON.parse(run(bin, 'status', '--json'));
   const sha: string = ref ? run('git', 'rev-parse', '--verify', '--end-of-options', ref + '^{commit}') : live.build;
@@ -239,6 +240,7 @@ export async function stable(command: 'stable' | 'withdraw', version: string, op
           version,
           archive: source,
           notes,
+          recent: recentNotes(changelog, version),
           target,
           tree,
           ...(ref ? { hotfix: true as const } : { promotedFrom: original.version }),

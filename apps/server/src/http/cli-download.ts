@@ -5,6 +5,7 @@ import type { Config } from '../config.ts';
 import { AppError } from '../errors.ts';
 import { binaryResponse } from './binary-download.ts';
 import { deviceProgramResponse } from './device-programs.ts';
+import type { ReleasedPrograms } from './device-release.ts';
 
 // The agents' command line, handed out like the dispatcher (dispatcher-download.ts). Its version is the installed
 // one (config.version), or apps/cli/package.json's in a checkout, read when asked rather than imported: the file
@@ -23,7 +24,12 @@ export function cliVersion(config: Config): string | undefined {
 }
 
 /** Public artifact boundary; hash and body are of the same file (binary-download.ts). Another platform than the host's: device-programs.ts. */
-export async function downloadCli(config: Config, platform: DevicePlatform, method: string): Promise<Response> {
+export async function downloadCli(
+  config: Config,
+  released: ReleasedPrograms,
+  platform: DevicePlatform,
+  method: string,
+): Promise<Response> {
   const version = cliVersion(config);
   if (version === undefined)
     throw new AppError(404, 'cli_unavailable', 'CLI 不可用：读不到 apps/cli/package.json 里的版本号');
@@ -33,7 +39,7 @@ export async function downloadCli(config: Config, platform: DevicePlatform, meth
     'X-Vibench-Cli-Version': version,
     'Cache-Control': 'no-store',
   };
-  if (platform !== 'darwin-arm64') return deviceProgramResponse(config, 'cli', platform, version, headers, method);
+  if (platform !== 'darwin-arm64') return deviceProgramResponse(config, released, 'cli', platform, version, headers, method);
   try {
     return await binaryResponse(config.cliBinary ?? DEFAULT_BINARY, headers, method);
   } catch (error) {

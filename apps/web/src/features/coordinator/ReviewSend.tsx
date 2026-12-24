@@ -1,13 +1,23 @@
-import { ChevronLeft, ChevronRight, X } from 'lucide-react';
+import { ChevronRight, X } from 'lucide-react';
 import { AlertDialog } from 'radix-ui';
 import { type ReactNode, useState } from 'react';
 import { useAcceptancePage } from '@/app/coordinator-queries.ts';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover.tsx';
 import type { CoordinatorArtifact } from '@/lib/api/types.ts';
-import { type AnnotationDraft, byFile, draftHold, inTextOrder } from '@/lib/coordinator-annotations.ts';
+import {
+  type AnnotationDraft,
+  bodyOf,
+  byFile,
+  type CommentBody,
+  draftHold,
+  inTextOrder,
+  picturesWith,
+  saysNothing,
+} from '@/lib/coordinator-annotations.ts';
 import { artifactId } from '@/lib/coordinator-artifacts.ts';
+import { markPlace } from '@/lib/coordinator-marks.ts';
 import { fileCount, leaveWords, pileMark, sendTip, sendWords } from '@/lib/coordinator-reviews.ts';
-import { isBlank } from '@/lib/forms.ts';
+import { PictureLine } from './CommentPictures.tsx';
 import { HoverTip } from './HoverTip.tsx';
 import { PhoneSheet } from './PhoneSheet.tsx';
 import { ReviewIcon } from './ReviewIcon.tsx';
@@ -20,26 +30,6 @@ import './review.css';
 // message. Review lists what goes and what does not; with one file there is no Review, only Send. At the end of the head
 // on the desktop, at the bottom of a phone. Closed with something not sent, the viewer asks.
 
-/** From one file to the next, where they were not asked for together: no tabs then. */
-export interface Steps {
-  at: number;
-  count: number;
-  go: (at: number) => void;
-}
-
-function Step({ steps: { at, count, go } }: { steps: Steps }) {
-  return (
-    <span className="rv-step">
-      <button type="button" className="rv-x" aria-label="上一个文件" onClick={() => go((at + count - 1) % count)}>
-        <ChevronLeft aria-hidden />
-      </button>
-      {at + 1} / {count}
-      <button type="button" className="rv-x" aria-label="下一个文件" onClick={() => go((at + 1) % count)}>
-        <ChevronRight aria-hidden />
-      </button>
-    </span>
-  );
-}
 
 /** Grey with nothing to send, outlined in black with something, black with all of it. `last`: it stands in a box. */
 function SendButton({
@@ -80,24 +70,17 @@ function SendButton({
 export function ReviewSend({
   coordinatorId,
   reviewing,
-  steps,
-  sends,
   onVersion,
 }: {
   coordinatorId: string;
   reviewing: Reviewing;
-  steps: Steps | null;
-  /** Something can be: not once the Coordinator ended. */
-  sends: boolean;
   onVersion: (id: string) => void;
 }) {
   const { pile } = reviewing;
   const [open, setOpen] = useState(false);
   const off = pile.going.length === 0;
-  if (!sends) return steps ? <Step steps={steps} /> : null;
   return (
     <>
-      {steps ? <Step steps={steps} /> : null}
       {pile.solo ? null : (
         <Popover open={open && !off} onOpenChange={setOpen}>
           <HoverTip tip={open ? '' : off ? '先处理一份' : '看看每一份要发什么'} align="end">
@@ -138,25 +121,19 @@ const TITLE = '要发给 Coordinator 的';
 export function ReviewBar({
   coordinatorId,
   reviewing,
-  steps,
-  sends,
   onVersion,
   children,
 }: {
   coordinatorId: string;
   reviewing: Reviewing;
-  steps: Steps | null;
-  sends: boolean;
   onVersion: (id: string) => void;
   children: ReactNode;
 }) {
   const { pile } = reviewing;
   const [open, setOpen] = useState(false);
   const count = fileCount([...pile.going, ...pile.later]);
-  if (!sends) return <footer className="rv-bar">{steps ? <Step steps={steps} /> : null}</footer>;
   return (
     <footer className="rv-bar">
-      {steps ? <Step steps={steps} /> : null}
       {children || <span className="rv-dec none" />}
       {pile.solo ? (
         <SendButton reviewing={reviewing} className=" end" />
@@ -210,7 +187,7 @@ function ReviewList({
         onPicked();
         const at = tabs?.findIndex((tab) => tab.artifact.n === artifact.n) ?? -1;
         if (tabs?.[at]?.shown) onVersion(artifactId(artifact));
-        else go(at);
+        else go(at, artifactId(artifact));
       }}
     />
   );
@@ -255,31 +232,44 @@ function Row({
 }
 
 /**
- * The user's own words: what goes along with shelving it, or each comment under what it is on. The first on each file
- * that came along has that file's path over it.
+ * The user's own words and pictures: what goes along with shelving it, or each comment under what it is on. The first of
+ * a passage on each file that came along has that file's path over it.
  */
 function Said({ coordinatorId, artifact, draft }: { coordinatorId: string; artifact: string; draft: AnnotationDraft }) {
-  const { verdict, why, annotations, items, words } = draft;
-  const page = useAcceptancePage(coordinatorId, items.length > 0 ? artifact : undefined);
-  const titled = (item: string) => page.data?.page.items.find(({ id }) => id === item)?.title ?? item;
-  const said: { id: string; file?: string; quote: string | null; text: string }[] =
+  const { verdict, why, annotations, items, marks, words, wordPictures } = draft;
+  const onItems = items.length > 0 || marks.some(({ spot }) => spot.picture);
+  const page = useAcceptancePage(coordinatorId, onItems ? artifact : undefined);
+  const itemOf = (item: string | undefined) => page.data?.page.items.find(({ id }) => id === item);
+  const said: (CommentBody & { id: string; file?: string; quote: string | null })[] =
     verdict === 'shelved'
-      ? [{ id: 'why', quote: null, text: why }]
+      ? [{ id: 'why', quote: null, text: why, pictures: [] }]
       : [
-          ...items.map(({ id, item, text }) => ({ id, quote: titled(item), text })),
+          ...items.map((said) => ({ id: said.id, quote: itemOf(said.item)?.title ?? said.item, ...bodyOf(said) })),
+          ...marks.map((said) => ({
+            id: said.id,
+            quote: markPlace(said.spot, itemOf(said.spot.picture?.item)),
+            text: said.text,
+            pictures: picturesWith(said),
+          })),
           ...byFile(inTextOrder(annotations)).flatMap(({ file, annotations }) =>
-            annotations.map(({ id, quote, text }, at) => ({ id, file: at === 0 ? file : undefined, quote, text })),
+            annotations.map((said, at) => ({
+              id: said.id,
+              file: at === 0 ? file : undefined,
+              quote: said.quote,
+              ...bodyOf(said),
+            })),
           ),
-          { id: 'words', quote: null, text: words },
+          { id: 'words', quote: null, text: words, pictures: wordPictures },
         ];
-  const shown = said.filter(({ text }) => !isBlank(text));
+  const shown = said.filter((each) => !saysNothing(each));
   if (shown.length === 0) return null;
   return (
     <span className="said-list">
-      {shown.map(({ id, file, quote, text }) => (
+      {shown.map(({ id, file, quote, text, pictures }) => (
         <span key={id} className="one">
           {file ? <span className="along">{file}</span> : null}
           {quote === null ? null : <span className="an-quote">{quote}</span>}
+          <PictureLine pictures={pictures} />
           {text}
         </span>
       ))}

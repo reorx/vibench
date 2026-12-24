@@ -28,6 +28,8 @@ export interface FileSource {
   url: string;
   /** An HTML file as a page (`?view=page`). */
   pageUrl: string;
+  /** The same for the viewer that marks places of it (`?view=mark`): a Coordinator's only. */
+  markUrl?: string;
   textKey: QueryKey;
   readText: (limit: number) => Promise<{ text: string; cut: boolean }>;
   /** How it stands on its device now; without it the file is shown as it was submitted, nothing asked. */
@@ -103,6 +105,7 @@ export function coordinatorSource(
     file: { name: file.name, mime: file.mime, size: file.size, stored: true, path: file.path ?? null },
     url: api.coordinatorFileUrl(coordinatorId, file.fileId),
     pageUrl: api.coordinatorPageUrl(coordinatorId, file.fileId),
+    markUrl: api.coordinatorMarkUrl(coordinatorId, file.fileId),
     textKey: queryKeys.coordinatorFileText(coordinatorId, file.fileId),
     readText: (limit) => api.readCoordinatorFileText(coordinatorId, file.fileId, limit),
     rich: true,

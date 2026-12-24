@@ -222,6 +222,10 @@ describe('recapState：卡片的几种样子', () => {
     expect(state([request], 'processing', { halted: true })).toBeNull();
     expect(state([request], 'failed')).toBeNull();
   });
+  it('你打断了那一轮：没写出来的是已打断，写出来了的照旧', () => {
+    expect(state([request, materials], 'interrupted')).toBe('interrupted');
+    expect(state([request, materials, written], 'interrupted')).toBe('written');
+  });
   it('排着的、取消了的没有卡片：它们不在任何一块里', () => {
     const waiting = userRecap(10, iso(16, 15, 33), '/recap');
     const items = threadView([waiting], []);

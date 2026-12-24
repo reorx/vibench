@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { AddProject } from '@/features/deck/AddProject.tsx';
-import { UpdateCard } from '@/features/deck/UpdateCard.tsx';
+import { UpdateCard } from '@/features/update/UpdateCard.tsx';
 import { SetupCard } from '@/features/setup-guide/SetupCard.tsx';
 import { CoordinatorMenu } from '@/features/deck/DeckHeader.tsx';
 import { useNavigate, useSearchParams } from 'react-router';

@@ -22,12 +22,14 @@ import type {
   CoordinatorQuestion,
   CoordinatorQuestionGroupAnswerInput,
   CoordinatorRef,
+  CoordinatorSpot,
   CoordinatorRouterMode,
   Item,
 } from '@/lib/api/types.ts';
 import { artifactId, parseArtifactId } from '@/lib/coordinator-artifacts.ts';
 import { checkTitle } from '@/lib/coordinator-lifecycle.ts';
 import { answerInput } from '@/lib/coordinator-question.ts';
+import { filesOf, refPictures, refSpot } from '@/lib/coordinator-annotations.ts';
 import { mentionedAtStart } from '@/lib/coordinator-refs.ts';
 import { canCancel, isCancelled, talkedInSession } from '@/lib/coordinator-thread.ts';
 import { fileKind } from '@/lib/files.ts';
@@ -36,6 +38,7 @@ import { textOpening } from '@/lib/text-opening.ts';
 import { ATTACHMENTS_PER_ISSUE } from '@vibench/connection/attachments';
 import { composeDeckStart, QUESTIONS_CANCELLED_REASON, renderWithAttachments, WORKER_HANDBACK } from '@vibench/prompts';
 import type { HeldUpload } from './attachments.ts';
+import { markDocument } from '@vibench/connection/mark-document';
 import { pageBlob, SAMPLE_IMAGE } from './files.ts';
 import { record as activity } from './activities.ts';
 import { workerMessage, itemsOf, systemEvent, userMentions, userTalks } from '../coordinator/build.ts';
@@ -59,10 +62,13 @@ import { searchView } from '../coordinator/search.ts';
 import {
   demoAnswer,
   demoEnd,
+  demoInterruptRouter,
   demoQuotaAlerts,
   demoRename,
   demoReopen,
   demoRetry,
+  demoRouterStopped,
+  demoReport,
   demoSend,
   demoStartFailed,
   demoSwitched,
@@ -105,7 +111,9 @@ type Calls = Pick<
   | 'handBackCoordinatorWorker'
   | 'coordinatorFileUrl'
   | 'coordinatorFileInfo'
+  | 'readCoordinatorFile'
   | 'coordinatorPageUrl'
+  | 'coordinatorMarkUrl'
   | 'readCoordinatorFileText'
   | 'answerCoordinatorQuestionGroup'
   | 'renameCoordinator'
@@ -120,6 +128,7 @@ type Calls = Pick<
   | 'endCoordinator'
   | 'reopenCoordinator'
   | 'retryCoordinatorRouter'
+  | 'interruptCoordinatorRouter'
 >;
 
 function login(entry?: AgentEntry): DeviceCoordinatorPreferenceResponse['agents'][number]['login'] {
@@ -130,6 +139,9 @@ function login(entry?: AgentEntry): DeviceCoordinatorPreferenceResponse['agents'
   if (!answer.installed || answer.error?.code === 'agent_not_found') return 'not_installed';
   return answer.authenticated && !answer.error ? 'ready' : 'not_logged_in';
 }
+
+/** How long the Router takes to stop, for the page to be seen saying so. */
+const ROUTER_STOPS_MS = 400;
 
 function devicePreference(stage: Stage, deviceId: string): DeviceCoordinatorPreferenceResponse {
   if (!stage.device(deviceId).online)
@@ -956,7 +968,7 @@ export function coordinatorCalls(stage: Stage): Calls {
       id,
       text,
       attachments = [],
-      { to, via, takenOver, reactivate, refs = [], review = [], sendId } = {},
+      { to, via, takenOver, reactivate, refs = [], review = [], handled, sendId } = {},
     ) => {
       stage.coordinatorWrites.push({
         call: 'send',
@@ -967,6 +979,7 @@ export function coordinatorCalls(stage: Stage): Calls {
         ...(reactivate !== undefined && { reactivate }),
         ...(refs.length > 0 && { refs }),
         ...(review.length > 0 && { review }),
+        ...(handled !== undefined && { handled }),
         ...(attachments.length > 0 && {
           files: attachments.map((upload) => stage.world.uploads?.[upload]?.name ?? upload),
         }),
@@ -977,6 +990,15 @@ export function coordinatorCalls(stage: Stage): Calls {
           sendId !== undefined && coordinatorOf(stage, id).demo.work.entries.find((entry) => entry.sendId === sendId);
         if (written) return { rev: nextRev(), entry: written };
         const record = open(stage, id);
+        if (handled !== undefined) {
+          if (attachments.length > 0 || [to, via, takenOver, reactivate].some((v) => v !== undefined) || refs.length || review.length)
+            throw invalid('报告 Flag 已处理时只能写附言，只发给 Coordinator。');
+          const flag = record.demo.work.flags.find(({ n }) => handled === `F${n}`);
+          if (!flag) throw notFound();
+          playCoordinator(stage, id, (demo) => demoReport(demo, flag, text, sendId));
+          publishChange(stage, record);
+          return { rev: nextRev(), entry: record.demo.work.entries.at(-1)! };
+        }
         const annotates = refs.some((ref) => 'text' in ref);
         if (isBlank(text) && attachments.length === 0 && !annotates && !review.length) throw invalid('消息不能是空的');
         checkRefs(record, refs, review, to ?? mentionedAtStart(text), via);
@@ -984,6 +1006,7 @@ export function coordinatorCalls(stage: Stage): Calls {
           throw invalid('指定 Worker 后才能在会话里直接谈或重新启用');
         // As the server (coordinators.ts say): the uploads are taken first, in the transaction a refusal rolls back.
         const uploads = heldUploads(stage, attachments);
+        checkPictures(refs, uploads);
         const worker = addressee(record, text, to);
         if (worker?.status === 'archived' && !(to !== undefined && reactivate === true))
           throw refused('worker_archived', `Worker ${worker.name} is archived`);
@@ -1020,7 +1043,9 @@ export function coordinatorCalls(stage: Stage): Calls {
                       quote: 'quote' in ref ? ref.quote : null,
                       item: 'item' in ref ? ref.item : null,
                       file: ('file' in ref && ref.file) || null,
+                      spot: refSpot(entry, ref),
                       text: ref.text,
+                      images: refPictures(entry, ref),
                     },
                   ]
                 : [],
@@ -1134,8 +1159,25 @@ export function coordinatorCalls(stage: Stage): Calls {
         if (!file) throw notFound();
         return { name: file.name, mime: file.mime, size: file.size };
       }),
+    readCoordinatorFile: async (id, fileId) => {
+      const url = await stage.answer('readCoordinatorFile', () => {
+        stillStored(coordinatorOf(stage, id), fileId);
+        const held = storedUrl(stage, id, fileId);
+        if (!held) throw notFound();
+        return held;
+      });
+      return (await fetch(url)).blob();
+    },
     coordinatorPageUrl: (id, fileId) =>
       storedUrl(stage, id, fileId) ?? `/api/coordinators/${id}/files/${fileId}?view=page`,
+    coordinatorMarkUrl: (id, fileId) => {
+      const text = stage.world.fileUrls?.[fileId] ? undefined : stage.world.coordinatorTexts?.[fileId];
+      return (
+        (text && storedUrl(stage, id, fileId) && pageBlob(markDocument(text))) ??
+        storedUrl(stage, id, fileId) ??
+        `/api/coordinators/${id}/files/${fileId}?view=mark`
+      );
+    },
     readCoordinatorFileText: (id, fileId, limit) => {
       stage.fileReads.push(fileId);
       return stage.answer('readCoordinatorFileText', () => {
@@ -1297,6 +1339,21 @@ export function coordinatorCalls(stage: Stage): Calls {
         return followModels(stage, coordinatorOf(stage, id)) ? answer(coordinatorOf(stage, id)) : reopened;
       });
     },
+    // interruptRouter (commands.ts). The turn ends a moment after the answer.
+    interruptCoordinatorRouter: (id, { batch }) => {
+      stage.coordinatorWrites.push({ call: 'interrupt-router', id, batch });
+      return stage.answer('interruptCoordinatorRouter', () => {
+        const record = open(stage, id);
+        const { router, blocks } = record.demo.work;
+        const current = blocks.findLast((block) => block.state === 'processing')?.n;
+        const asked = current === batch && !router.interrupting;
+        if (asked && router.state !== 'processing')
+          throw refused('router_not_processing', `the Coordinator is ${router.state}: there is no turn to interrupt`);
+        const { meta: _meta, ...stopping } = asked ? act(id, demoInterruptRouter) : answer(record);
+        if (asked) stage.later(ROUTER_STOPS_MS, () => coordinatorOf(stage, id).demo.work.router.interrupting && act(id, demoRouterStopped));
+        return stopping;
+      });
+    },
     retryCoordinatorRouter: (id) => {
       stage.coordinatorWrites.push({ call: 'retry', id });
       return stage.answer('retryCoordinatorRouter', () => {
@@ -1371,7 +1428,7 @@ function checkRefs(
     if ('text' in ref) {
       const annotation = 'quote' in ref;
       if (annotation && (isBlank(ref.quote) || ref.quote.length > 2000)) throw invalid('引文不能为空或超过 2,000 个字符');
-      if (isBlank(ref.text) || ref.text.length > 8192)
+      if ((isBlank(ref.text) && !ref.images?.length) || ref.text.length > 8192)
         throw invalid(annotation ? '批注不能为空或超过 8,192 个字符' : '意见不能为空或超过 8,192 个字符');
       if (!hasVersion(record, ref.to)) throw invalid('指定的 Artifact 版本不存在');
       if ('item' in ref && !record.pages?.[ref.to]?.items.some((item) => item.id === ref.item))
@@ -1381,10 +1438,34 @@ function checkRefs(
         if (!files.some(({ path }) => path === ref.file)) throw invalid(`${ref.to} 没有附带 ${ref.file}`);
         if (!/\.(?:md|markdown)$/i.test(ref.file)) throw invalid(`${ref.file} 不是 Markdown，不能选一段写批注`);
       }
+      if ('spot' in ref) checkSpot(record, ref.to, ref.spot);
       continue;
     }
     const target = record.demo.work.entries.find((entry) => ref.to === `E:${entry.seq}`);
     if (!target || isCancelled(target) || talkedInSession(target)) throw invalid('回复的消息不存在');
+  }
+}
+
+/** Mirror checkSpot (packages/coordinator/src/components/message-refs.ts). */
+function checkSpot(record: DemoCoordinator, to: string, { file, picture, element, rect, pageWidth = 1 }: CoordinatorSpot) {
+  if (![rect.x, rect.y, rect.w, rect.h, pageWidth].every(Number.isFinite) || rect.w < 0 || rect.h < 0 || pageWidth <= 0)
+    throw invalid('标注的位置不对');
+  if (element && (element.words.length > 120 || element.selector.length > 300)) throw invalid('标注的元素说明太长');
+  const { files } = record.demo.work.artifacts.find((each) => artifactId(each) === to)!;
+  if (file !== undefined && !files.some(({ path }) => path === file)) throw invalid(`${to} 没有附带 ${file}`);
+  if (!picture) return;
+  const shown = record.pages?.[to]?.items.find((item) => item.id === picture.item)?.[picture.side];
+  if (!shown || !('image' in shown)) throw invalid(`${to} 的 ${picture.item} 没有这张图`);
+}
+
+/** Mirror checkPictures (packages/coordinator/src/components/message-refs.ts). */
+function checkPictures(refs: readonly CoordinatorRef[], uploads: readonly HeldUpload[]) {
+  const images = refs.flatMap((ref) => ('text' in ref ? filesOf(ref) : []));
+  for (const [at, n] of images.entries()) {
+    const file = uploads[n];
+    if (!file) throw invalid('意见里的图片不在这条消息的附件里');
+    if (!file.mime.startsWith('image/')) throw invalid(`${file.name} 不是图片，不能放进意见`);
+    if (images.indexOf(n) < at) throw invalid(`${file.name} 在意见里用了两次`);
   }
 }
 
@@ -1539,13 +1620,17 @@ function demoCancel(demo: WorkDemo, seq: number): WorkDemo {
         entry.at >= since &&
         !isCancelled(entry),
     );
+  // Not reported then (packages/coordinator components/flags.ts forgetReport).
+  const flags = demo.work.flags.map((held) =>
+    held.reported?.entry === seq ? { ...held, reported: null } : held,
+  );
   const { to } = entries.find((entry) => entry.seq === seq)!;
   const workers = demo.work.workers.map((held) =>
     held.name === to && held.takeover
       ? { ...held, takeover: { ...held.takeover, talked: talked(held.name, held.takeover.since) } }
       : held,
   );
-  return { ...demo, fresh: [], work: { ...demo.work, entries, workers } };
+  return { ...demo, fresh: [], work: { ...demo.work, entries, flags, workers } };
 }
 
 /** The hand-back (commands.ts handBack): recorded, and its request goes into the session; the Worker is at work on it. */

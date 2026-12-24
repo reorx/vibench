@@ -1,0 +1,20 @@
+看一下 [Image #1: /att/crd_1/cfl_7/loose.png]
+
+[System: comment on a spot of A1-1, “保存” (div.foot > button.save), page 1004 px wide, screenshot [Image #2: /att/crd_1/cfl_4/A1-1-spot-1.png]]
+点了就生效，
+  这个按钮去掉。
+[Image #3: /att/crd_1/cfl_5/image.png]
+
+[System: comment on a spot of A2-1, in the now picture of C1, screenshot [Image #4: /att/crd_1/cfl_6/A2-1-spot-1.png]]
+这句再短一点。
+
+[System: comment on a spot of A1-1, (main > div), page 390 px wide, no screenshot]
+没截成
+
+[System: comment on a spot of A2-1, in the now picture of C1, 10–35% across and 0–100% down, no screenshot]
+没截成的图
+
+[System: comment on a spot of A2-1, in c1-now.png, 0–100% across and 0–100% down, no screenshot]
+附带的图
+
+[System: Not mentioned on A2-1: C2 “Title of C2”, flagged for the user to judge.]

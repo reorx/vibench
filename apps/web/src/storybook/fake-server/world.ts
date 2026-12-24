@@ -3,7 +3,6 @@ import type { ApiClient } from '@/lib/api/client.ts';
 import type { FakeVersion } from './agent-versions.ts';
 import type { HeldUpload } from './attachments.ts';
 import type { SetupGuide } from '@vibench/http';
-import type { ReloadTarget } from '@/lib/connection/reload.ts';
 import type { ConnectionMode } from '@/lib/connection/version-control.ts';
 import type { VersionPair } from '@/lib/connection/versions.ts';
 
@@ -547,15 +546,16 @@ export interface World {
   versions?: unknown;
   /** The versions the page was built with, to play a page older or newer than the server; its own without it. */
   pageVersions?: VersionPair;
-  /** offline: the version query does not get through, as when the network is down. */
-  versionQuery?: 'offline';
+  /**
+   * offline: the version query does not get through, as when the network is down. updating: the Server's own 503
+   * while it tries a new version.
+   */
+  versionQuery?: 'offline' | 'updating';
   /** How the page is used: the Mac's own (without it), or the hosted web through a relay (phase 3). */
   connection?: ConnectionMode;
 
   /** full: this tab's storage refuses every write, so neither drafts nor reload marks can be written down. */
   tabStorage?: 'full';
-  /** The reloads this tab made for a version change before the story opens (their marks in sessionStorage). */
-  reloadMarks?: ReloadTarget[];
   /** Drafts a reload handed over before the story opens, by the key their page keeps them under. */
   handedOver?: Record<string, unknown>;
   /** Calls that do not work the way the server normally answers. */

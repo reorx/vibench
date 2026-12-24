@@ -156,6 +156,8 @@ export function deckExample(projectId = 'prj_a', id = 'iss_12', coordinatorId = 
         needsUser: false,
         autoRetries: 0,
         switchRequested: false,
+        interrupting: false,
+        holdUntil: null,
         sessions: [],
         authSource: null,
         authMismatch: false,

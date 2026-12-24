@@ -66,6 +66,7 @@ Web 的 API、全部数据、全部业务逻辑。Hono + SQLite（`node:sqlite`�
 - **用户填的内容只判断、不改动**：是不是只有空白一律用 `src/domain/text.ts` 的 `isBlank`，通过的原样保存、原样发送，不裁剪首尾空白。
 - **业务层不认原生工具名**：原始消息和原生请求的读取在 `@vibench/sessions` 的适配层，回答的编码在 `src/agents/claude/`、`src/agents/codex/`，`domain/issue-sessions/` 只处理统一视图、配置快照和交互。新增 Agent 实现不在业务层加原生工具名的判断。
 - **Issue 和执行分别更新状态**。Issue 状态只经 `issues/core.ts` 的 `closeIssue`、`reopenIssue` 写，执行状态只经 `issue-sessions/runs.ts` 的 `setRunStatus` 写。
+- **更新这份安装的事都在 CLI 里**：`domain/updates.ts` 只启动 `vibench __update` 和读它写的文件，不下载、不换文件、不停服务，也不给它 Server 的环境变量。安装版查新版本也由它联网取文件（`domain/public-files.ts`），Server 不自己试代理。见实现说明「从网页更新」。
 - **`issues/` 不引用 `issue-sessions/`、`kanban/`、`issue-views/` 或它们的表**。其他模块要响应 Issue 变动，向 `issues/changes.ts` 登记。写入入口加载 `domain/issue-subscriptions.ts`，在同一事务内先处理关闭时撤队，再调整看板，最后合成推送。模块依赖和写入边界由 `test/issue-boundaries.test.ts` 检查。
 - **Web Push**：新增通知字段先改 `packages/http/src/push.ts`（`PushNoticeContent`；外壳 `PushNotice` 的三个字段永远不改），不要在 Server 复制 Web 的通知文案。订阅归谁只由 HTTP 层的 `pushOwner` 按入口和登录给出，不读正文。见实现说明「Web Push」。
 - **主机中转**（`src/relay/`）：中转和注册的故障不得影响本机启动。`noise-key.json` 坏了只报 `configuration_error`，从不自动换（设备固定了公钥）。进入 API 的唯一入口是 `ingress.ts` 的 `createTunnelDispatch`。状态目录 `data/relay/` 里有私钥，已被 `.gitignore` 忽略，不要提交；测试用独立的 state dir，不碰 live。改生命周期或管理命令之前读 `kb/docs/deployment.md`「主机加入中转」和实现说明「主机中转与 owner socket」「设备隧道」。

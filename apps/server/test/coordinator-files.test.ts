@@ -2,7 +2,11 @@ import { storageResult } from '../src/domain/storage.ts';
 import { fullOverview } from './support/overview.ts';
 import { crdEntries, crdReplyFiles } from '@vibench/coordinator';
 import { API_VERSION, TUNNEL_VERSION } from '@vibench/connection/version';
-import type { CoordinatorEntryResponse, CoordinatorMessageResponseVNext } from '@vibench/http';
+import type {
+  CoordinatorArtifactAnnotationsResponse,
+  CoordinatorEntryResponse,
+  CoordinatorMessageResponseVNext,
+} from '@vibench/http';
 import { expect, it } from '@vibench/test-kit';
 import { purgeExpiredArtifacts, coordinatorFile } from '../src/domain/coordinator-files.ts';
 import { attachmentUploads } from '../src/db/schema.ts';
@@ -17,11 +21,11 @@ import { waitFor } from './support/harness.ts';
 
 const root = '/api/coordinators';
 
-async function upload(server: TestServer, name: string, text: string) {
+async function upload(server: TestServer, name: string, content: string | Buffer) {
   const response = await fetch(`${server.url}/api/attachments?name=${encodeURIComponent(name)}`, {
     method: 'POST',
     headers: { ...server.api.headers(), 'content-type': 'application/octet-stream' },
-    body: Buffer.from(text),
+    body: Buffer.from(content),
   });
   expect(response.status).toBe(201);
   return ((await response.json()) as { upload: { id: string } }).upload.id;
@@ -160,7 +164,7 @@ it('accepts annotation-only messages and reads notes by exact version and Coordi
   expect(content).toEqual({ text: '', refs: [ref] });
   const url = '/artifacts/A1-1/annotations';
   expect((await server.api.get(path + url)).body).toEqual({
-    annotations: [{ entry: seq, at, quote: ref.quote, item: null, file: null, text: ref.text }],
+    annotations: [{ entry: seq, at, quote: ref.quote, item: null, file: null, spot: null, text: ref.text, images: [] }],
   });
   expect((await server.api.get(root + '/' + other + url)).status).toBe(404);
   for (const body of [
@@ -171,6 +175,84 @@ it('accepts annotation-only messages and reads notes by exact version and Coordi
     { text: 'reply', refs: [ref], to: 'builder' },
   ])
     expect((await send(body)).status).toBe(400);
+});
+
+it('takes comments with pictures: said with nothing else, read back with each comment’s own', async () => {
+  const { server, path } = await bundled();
+  // What they are is read from their bytes.
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const files = [
+    await upload(server, 'a.png', png),
+    await upload(server, 'b.jpg', Buffer.from([0xff, 0xd8, 0xff, 0xe0])),
+    await upload(server, 'c.txt', 'text'),
+  ];
+  const send = (refs: unknown[]) =>
+    server.api.post<CoordinatorMessageResponseVNext>(path + '/messages', { text: '', attachments: files, refs });
+  const invalid = { status: 400, body: { error: { code: 'invalid_request' } } };
+  const whole = { to: 'A1-1', text: '' };
+  for (const images of [[], [2], [3], [0, 0], [-1], [0.5], ['0'], Array(21).fill(0)])
+    expect(await send([{ ...whole, images }])).toMatchObject(invalid);
+  expect(await send([{ to: 'E:1', images: [0] }])).toMatchObject(invalid);
+
+  const quote = { to: 'A1-1', quote: 'rendered', text: '像这样' };
+  const sent = await send([{ ...whole, images: [1] }, { ...quote, images: [0] }]);
+  expect(sent).toMatchObject({ status: 201 });
+  const { attachments } = sent.body.entry;
+  const read = await server.api.get<CoordinatorArtifactAnnotationsResponse>(path + '/artifacts/A1-1/annotations');
+  const said = (found: typeof read) => found.body.annotations.map(({ text, images }) => ({ text, images }));
+  // Delivered or not is as it is when it is read.
+  const pictures = said(read).flatMap(({ images }) => images);
+  expect(pictures.map(({ delivered: _, ...file }) => file)).toEqual(
+    [attachments![1]!, attachments![0]!].map(({ delivered: _, ...file }) => file),
+  );
+  expect(said(read).map(({ text, images }) => [text, images.map(({ name, mime }) => [name, mime])])).toEqual([
+    ['', [['b.jpg', 'image/jpeg']]],
+    ['像这样', [['a.png', 'image/png']]],
+  ]);
+});
+
+it('takes what was marked on a file, and reads it back with the file of its picture', async () => {
+  const { server, path } = await bundled();
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const attachments = [await upload(server, 'A1-1-spot-1.png', png)];
+  const send = (refs: unknown[]) =>
+    server.api.post<CoordinatorMessageResponseVNext>(path + '/messages', { text: '', attachments, refs });
+  const spot = {
+    element: { words: '保存', selector: 'button.save' },
+    rect: { x: -3, y: 0.5, w: 66, h: 38 },
+    pageWidth: 1004,
+    shot: 0,
+  };
+  const ref = { to: 'A1-1', spot, text: '去掉' };
+  for (const change of [
+    { shot: 1 },
+    { shot: undefined },
+    { shot: 0.5 },
+    { rect: { x: 0, y: 0, w: 1 } },
+    { rect: { ...spot.rect, w: '1' } },
+    { element: { words: '保存' } },
+    { element: { words: '字'.repeat(121), selector: 'a' } },
+    { picture: { item: 'C1', side: 'now' } },
+    { picture: { item: 'C1', side: 'left' } },
+    { file: 'nowhere.html' },
+    { more: 1 },
+  ])
+    expect(await send([{ ...ref, spot: { ...spot, ...change } }])).toMatchObject({
+      status: 400,
+      body: { error: { code: 'invalid_request' } },
+    });
+  const sent = await send([ref]);
+  expect(sent).toMatchObject({ status: 201 });
+  expect(sent.body.entry.content).toMatchObject({ refs: [ref] });
+  const { annotations } = (
+    await server.api.get<CoordinatorArtifactAnnotationsResponse>(path + '/artifacts/A1-1/annotations')
+  ).body;
+  // Its picture is as the message has it, and no more: the row says where it is on the device.
+  // It may have been put there since.
+  const shot = { ...sent.body.entry.attachments![0]!, delivered: expect.any(Boolean) };
+  expect(shot.name).toBe('A1-1-spot-1.png');
+  expect(annotations).toMatchObject([{ quote: null, item: null, file: null, text: '去掉', images: [] }]);
+  expect(annotations[0]!.spot).toEqual({ ...spot, shot });
 });
 
 async function bundled() {

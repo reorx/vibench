@@ -10,6 +10,7 @@ import {
   BUNDLES_ID,
   bundlesWorld,
   CHECKER,
+  DESIGN_A,
   DESIGN_B,
   DESIGNER,
   LONG_TITLE,
@@ -20,7 +21,7 @@ import type { PreviewLoader } from '@/lib/tunnel/preview.ts';
 import { CoordinatorsPage } from './CoordinatorsPage.tsx';
 
 // Artifact 的界面（kb/docs/coordinator/ui/02-work.md），走应用的路由和数据层，连假 Server：左栏第五节
-// 的行和分组，查看器按类型显示、左右换文件、编号按钮换版本，Worker 回复下面的标签和文字里的编号，
+// 的行和分组，查看器按类型显示、一起打开的几份各一个标签、编号按钮换版本，Worker 回复下面的标签和文字里的编号，
 // 答题面板的参考文件，内容已清理的样子。
 
 const meta = {
@@ -72,6 +73,11 @@ const viewer = async () => {
   return dialog;
 };
 const noViewer = () => waitFor(() => expect(within(document.body).queryByRole('dialog')).toBeNull(), LONG);
+/** The files opened together, a tab each: what the tabs say, the one shown with a `*`. */
+const tabs = (dialog: HTMLElement) =>
+  within(within(dialog).getByRole('navigation', { name: '一起打开的文件' })).getAllByRole('button');
+const row = (dialog: HTMLElement) =>
+  tabs(dialog).map((tab) => `${tab.getAttribute('aria-current') === 'true' ? '*' : ''}${tab.textContent}`);
 const head = (dialog: HTMLElement) => dialog.querySelector<HTMLElement>('[data-viewer-head]')!;
 /** Where the head, the row under it and the buttons in them stand. */
 const places = (dialog: HTMLElement) =>
@@ -114,53 +120,66 @@ export const LeftSection: Story = {
 };
 
 export const Viewer: Story = {
-  name: '查看器：谁交的，原路径收在「文件信息」里，左右键走过页面、Markdown、zip、diff、图片，关掉焦点回到那一条',
+  name: '查看器：谁交的，原路径收在「文件信息」里；旁边是同一回合交的几份，点标签和左右键都能换；页面、Markdown、zip、图片、diff 各照类型显示；关掉焦点回到那一条',
   play: async ({ canvasElement }) => {
     const page = await workPage(canvasElement);
     await userEvent.click(page.row('A8'));
     let dialog = await viewer();
     await expect(head(dialog)).toHaveTextContent(`A8-1${DESIGN_B}`);
     await expect(within(head(dialog)).getByRole('button', { name: DESIGNER })).toBeVisible();
-    await expect(head(dialog)).toHaveTextContent('2 / 7');
+    await expect(row(dialog)).toEqual([`A7-1${DESIGN_A}`, `*A8-1${DESIGN_B}`, `A9-1${LONG_TITLE}`]);
+    await expect(within(dialog).queryByRole('button', { name: /[上下]一个文件/ })).toBeNull();
     const folded = await facts(dialog);
     await expect(folded).toContain('/Users/me/code/vibench/design/home-b.html');
     await expect(folded).toContain('交的时候存下的，之后改了原文件这里也不变');
     await expect(within(dialog).getByTitle('home-b.html 的页面')).toHaveAttribute('sandbox', 'allow-scripts');
 
-    // The newest one, a Markdown file: typeset.
-    await userEvent.keyboard('{ArrowLeft}');
+    // The next one, a Markdown file: typeset. After the last, round to the first, and never to another turn's.
+    await userEvent.keyboard('{ArrowRight}');
     await expect(head(dialog)).toHaveTextContent('A9-1');
     await heading(dialog, LONG_TITLE);
+    await userEvent.keyboard('{ArrowRight}');
+    await expect(head(dialog)).toHaveTextContent('A7-1');
+    await userEvent.keyboard('{Escape}');
+    await noViewer();
+    await expect(page.row('A8')).toHaveFocus();
 
-    // A8, A7 once, whatever its versions, then the archive.
-    await userEvent.keyboard('{ArrowRight}{ArrowRight}{ArrowRight}');
-    await expect(head(dialog)).toHaveTextContent('A6-1');
+    // An archive and an image, of another turn.
+    await userEvent.click(page.row('A6'));
+    dialog = await opened('A6-1');
+    await expect(row(dialog)).toEqual(['A4-1结果页截图', '*A6-1素材包']);
     await waitFor(() => expect(within(dialog).getByText('这种类型的文件在页面里显示不了，可以下载后查看')).toBeVisible());
     await expect(within(dialog).getByRole('link', { name: '下载' })).toBeVisible();
+    await userEvent.click(tabs(dialog)[0]!);
+    await expect(head(dialog)).toHaveTextContent('A4-1');
+    await waitFor(() => expect(within(dialog).getByRole('img', { name: 'results.png' })).toBeVisible());
+    await userEvent.keyboard('{Escape}');
+    await noViewer();
 
+    // Submitted alone: no tabs, and the keys go nowhere.
+    await userEvent.click(page.row('A5'));
+    dialog = await opened('A5-1');
+    await expect(within(dialog).queryByRole('navigation')).toBeNull();
     await userEvent.keyboard('{ArrowRight}');
     await expect(head(dialog)).toHaveTextContent('A5-1');
     await waitFor(() => expect(dialog.querySelector('[data-diff="add"]')).not.toBeNull(), LONG);
     await expect(dialog.querySelector('[data-diff="add"]')).toHaveTextContent('+ return index.match(query);');
     await expect(dialog.querySelector('[data-diff="del"]')).toHaveTextContent('- return scan(query);');
     await expect(dialog.querySelector('[data-diff="hunk"]')).toHaveTextContent('@@ -1,3 +1,3 @@');
-
-    await userEvent.keyboard('{ArrowRight}');
-    await expect(head(dialog)).toHaveTextContent('A4-1');
-    await waitFor(() => expect(within(dialog).getByRole('img', { name: 'results.png' })).toBeVisible());
+    await userEvent.keyboard('{Escape}');
+    await noViewer();
 
     // The plan: its image is read as its description and fetches nothing, its table is a table.
-    await userEvent.keyboard('{ArrowRight}');
-    await expect(head(dialog)).toHaveTextContent('A2-1');
+    await userEvent.click(within(page.section).getByRole('button', { name: '显示其余 1 个' }));
+    await userEvent.click(page.row('A2'));
+    dialog = await opened('A2-1');
     const plan = await within(dialog).findByRole('heading', { level: 1, name: '搜索接口的 plan' }, LONG);
     const text = plan.closest<HTMLElement>('[data-text-as="markdown"]')!;
     await expect(text).toHaveTextContent('结构图');
     await expect(text.querySelector('img')).toBeNull();
     await waitFor(() => expect(within(text).getByRole('table')).toBeVisible());
-
     await userEvent.keyboard('{Escape}');
     await noViewer();
-    await expect(page.row('A8')).toHaveFocus();
 
     // The Worker named in the head leads to its session.
     await userEvent.click(page.row('A8'));
@@ -187,7 +206,8 @@ export const ThreadTags: Story = {
     await userEvent.click(within(tags).getByRole('button', { name: '还有 1 个' }));
     let dialog = await viewer();
     await expect(head(dialog)).toHaveTextContent('A9-1');
-    await expect(head(dialog)).toHaveTextContent('3 / 3');
+    await expect(row(dialog)).toEqual([`A7-1${DESIGN_A}`, `A8-1${DESIGN_B}`, `*A9-1${LONG_TITLE}`]);
+    await expect(dialog.querySelector('.rv-head h2')).toHaveTextContent(`${DESIGNER} 交的文件`);
     await userEvent.keyboard('{Escape}');
     await noViewer();
 
@@ -197,7 +217,7 @@ export const ThreadTags: Story = {
     dialog = await viewer();
     await expect(head(dialog)).toHaveTextContent('A1-1');
     await expect(told(dialog)).toHaveTextContent('这是旧版，最新的是 A7-1');
-    await expect(head(dialog)).toHaveTextContent('3 / 7');
+    await expect(within(dialog).queryByRole('navigation')).toBeNull();
     await userEvent.keyboard('{Escape}');
     await noViewer();
   },
@@ -218,7 +238,7 @@ export const QuestionPanel: Story = {
 };
 
 export const AnswerFiles: Story = {
-  name: '答题面板：整组共享参考文件，查看器里可以切换，关掉后选的那一项还在',
+  name: '答题面板：整组共享参考文件，在查看器里每份一个标签，给一份写意见，发完就关上，选的那一项还在',
   play: async ({ canvasElement }) => {
     const page = await workPage(canvasElement);
     const bar = await within(page.thread).findByRole('group', { name: '等你回答' }, LONG);
@@ -237,10 +257,14 @@ export const AnswerFiles: Story = {
 
     await userEvent.click(within(files).getByRole('button', { name: /A7/ }));
     const dialog = await viewer();
-    await expect(head(dialog)).toHaveTextContent('1 / 3');
+    await expect(row(dialog)).toEqual([`*A7-1${DESIGN_A}`, `A8-1${DESIGN_B}`, `A9-1${LONG_TITLE}`]);
+    await expect(dialog.querySelector('.rv-head h2')).toHaveTextContent('2 个问题的参考文件');
     await userEvent.keyboard('{ArrowRight}');
     await expect(head(dialog)).toHaveTextContent(`A8-1${DESIGN_B}`);
-    await userEvent.keyboard('{Escape}');
+    // Nothing waits to be reviewed: once this is sent there is nothing to stay for.
+    await userEvent.click(within(dialog).getByRole('button', { name: '写意见' }));
+    await userEvent.type(await within(dialog).findByRole('textbox', { name: '整体意见' }), '页头再矮一点');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Send 1 份' }));
     await noViewer();
 
     await expect(within(await first()).getByRole('button', { name: /A 版/ })).toHaveAttribute('aria-pressed', 'true');
@@ -340,11 +364,11 @@ export const NewWindow: Story = {
 };
 
 export const Versions: Story = {
-  name: '多版：左栏只有一条，编号按钮换版本，左右只换文件，翻回来还是刚才那一版',
+  name: '多版：左栏只有一条，编号按钮换版本，标签和左右键只换文件，换回来还是刚才那一版',
   parameters: VERSIONS,
   play: async ({ canvasElement }) => {
     const page = await workPage(canvasElement);
-    await expect(page.listed()).toEqual(['A5', 'A8', 'A6', 'A4', 'A7', 'A2']);
+    await expect(page.listed()).toEqual(['A5', 'A8', 'A7', 'A6', 'A4', 'A2']);
     await expect(page.row('A5')).toHaveTextContent(`${API_WORKER} · 共 3 版`);
     // A1, A3 and A4 were the numbers of one file before versions.
     await expect(page.row('A4')).toHaveTextContent('home-design · 共 4 版');
@@ -352,22 +376,14 @@ export const Versions: Story = {
 
     await userEvent.click(page.row('A5'));
     let dialog = await opened('A5-3');
-    await expect(head(dialog)).toHaveTextContent('1 / 6');
+    await expect(within(dialog).queryByRole('navigation')).toBeNull();
     await expect(told(dialog)).not.toHaveTextContent('旧版');
-
-    // The list is the keyboard's while it is open: the sideways arrows change no file, Escape closes only it.
     await userEvent.click(picker(dialog));
     const menu = await versionMenu();
     const items = within(menu).getAllByRole('menuitemradio');
     await expect(items.map((item) => item.getAttribute('aria-checked'))).toEqual(['true', 'false', 'false']);
     await expect(items[0]).toHaveTextContent(`A5-3最新搜索接口的规划（已认可）${API_WORKER} · `);
     await expect(items[2]).toHaveTextContent('A5-1搜索接口的规划（待审阅）search-plan · ');
-    await userEvent.keyboard('{ArrowRight}{ArrowLeft}{ArrowLeft}');
-    await expect(head(dialog)).toHaveTextContent('1 / 6');
-    await userEvent.keyboard('{Escape}');
-    await noMenu();
-    dialog = await opened('A5-3');
-
     await choose(dialog, 'A5-1');
     const link = within(dialog).getByRole('link', { name: '在新窗口打开' });
     await expect(link).toHaveAttribute('href', paths.coordinator(VERSIONS_ID) + '?artifact=A5-1');
@@ -375,19 +391,37 @@ export const Versions: Story = {
     await heading(dialog, '搜索接口的规划（待审阅）');
     await expect(told(dialog)).toHaveTextContent(new RegExp(`^这是旧版，最新的是 A5-3，${API_WORKER} .+ 交的看最新版`));
 
-    // The other files are as they were; back on this one, still the version left.
-    await userEvent.click(within(dialog).getByRole('button', { name: '下一个文件' }));
-    await expect(head(dialog)).toHaveTextContent('A8-1');
+    await userEvent.keyboard('{Escape}');
+    await noViewer();
+
+    await userEvent.click(page.row('A6'));
+    dialog = await opened('A6-2');
+    const [PROTOTYPE, SHOT] = ['搜索结果页原型', 'A7-1搜索结果页手机截图'];
+    await expect(row(dialog)).toEqual([`*A6-2${PROTOTYPE}（加空结果）`, SHOT]);
+    // The list is the keyboard's while it is open: the sideways arrows change no file, Escape closes only it.
+    await userEvent.click(picker(dialog));
+    await versionMenu();
+    await userEvent.keyboard('{ArrowRight}{ArrowLeft}{ArrowLeft}');
+    await expect(head(dialog)).toHaveTextContent('A6-2');
+    await userEvent.keyboard('{Escape}');
+    await noMenu();
+    dialog = await opened('A6-2');
+
+    // The other file is as it was; back on this one, still the version left.
+    await choose(dialog, 'A6-1');
+    await expect(row(dialog)).toEqual([`*A6-1${PROTOTYPE}旧版`, SHOT]);
+    await userEvent.click(tabs(dialog)[1]!);
+    await expect(head(dialog)).toHaveTextContent('A7-1');
     await expect(within(dialog).queryByRole('button', { name: /^正在看/ })).toBeNull();
-    await userEvent.click(within(dialog).getByRole('button', { name: '上一个文件' }));
-    await expect(picker(dialog)).toHaveTextContent('A5-1');
+    await userEvent.click(tabs(dialog)[0]!);
+    await expect(picker(dialog)).toHaveTextContent('A6-1');
 
     await userEvent.click(within(dialog).getByRole('button', { name: '看最新版' }));
-    await expect(picker(dialog)).toHaveTextContent('A5-3');
+    await expect(picker(dialog)).toHaveTextContent('A6-2');
     // The button pressed is gone; the keys still step.
     await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
     await userEvent.keyboard('{ArrowRight}');
-    await expect(head(dialog)).toHaveTextContent('A8-1');
+    await expect(head(dialog)).toHaveTextContent('A7-1');
     await userEvent.keyboard('{Escape}');
     await noViewer();
   },
@@ -443,7 +477,7 @@ export const WrittenIds: Story = {
     await userEvent.click(tags[1]!);
     let dialog = await viewer();
     await expect(picker(dialog)).toHaveTextContent('A5-1');
-    await expect(within(dialog).queryByRole('button', { name: '下一个文件' })).toBeNull();
+    await expect(within(dialog).queryByRole('navigation')).toBeNull();
     await userEvent.keyboard('{Escape}');
     await noViewer();
     // The tag kept as a bare A1.
@@ -478,17 +512,26 @@ async function allGone(canvasElement: HTMLElement) {
   await expect(page.section).toHaveTextContent('内容都已清理，只留下编号和记录');
   await expect(page.row('A5')).toHaveTextContent('共 3 版');
   await expect(page.row('A5')).not.toHaveTextContent('已清理');
+  // The page with the image beside it, and the diff, each by its own way of being read.
+  await userEvent.click(page.row('A6'));
+  let dialog = await opened('A6-2');
+  await clearedBody(dialog);
+  await userEvent.keyboard('{ArrowRight}');
+  await expect(head(dialog)).toHaveTextContent('A7-1');
+  await clearedBody(dialog);
+  await userEvent.keyboard('{Escape}');
+  await noViewer();
+  await userEvent.click(page.row('A2'));
+  dialog = await opened('A2-1');
+  await clearedBody(dialog);
+  await userEvent.keyboard('{Escape}');
+  await noViewer();
+
   await userEvent.click(page.row('A5'));
-  const dialog = await opened('A5-3');
+  dialog = await opened('A5-3');
   await expect(await facts(dialog)).toMatch(/大小9.*KB内容已经清理，看不到了$/);
   await clearedBody(dialog);
-  // The page, the image and the diff, each by its own way of being read.
-  for (let step = 0; step < 5; step += 1) {
-    await userEvent.keyboard('{ArrowRight}');
-    await clearedBody(dialog);
-  }
   // An older one has no newer content to go to.
-  await userEvent.keyboard('{ArrowRight}');
   await userEvent.click(picker(dialog));
   const menu = await versionMenu();
   await expect(menu).not.toHaveTextContent('已清理');
@@ -565,11 +608,11 @@ export const Phone: Story = {
     const body = within(document.body);
     await userEvent.click(await body.findByRole('button', { name: '查看全局' }, LONG));
     await body.findByRole('button', { name: '关闭全局' }, LONG);
-    await userEvent.click(document.querySelector<HTMLElement>('[data-artifact="A5"]')!);
-    const dialog = await opened('A5-3');
+    await userEvent.click(document.querySelector<HTMLElement>('[data-artifact="A6"]')!);
+    const dialog = await opened('A6-2');
     // What is pressed at the top is only the version, 文件信息 and the way out.
     await expect(within(head(dialog)).getAllByRole('button').map(({ textContent }) => textContent)).toEqual([
-      'A5-3',
+      'A6-2',
       '文件信息',
       '',
     ]);
@@ -587,14 +630,14 @@ export const Phone: Story = {
     const box = menu.getBoundingClientRect();
     await expect(box.left).toBeGreaterThanOrEqual(0);
     await expect(box.right).toBeLessThanOrEqual(innerWidth);
-    await choose(dialog, 'A5-1');
-    await waitFor(() => expect(told(dialog)).toHaveTextContent('这是旧版，最新的是 A5-3'));
+    await choose(dialog, 'A6-1');
+    await waitFor(() => expect(told(dialog)).toHaveTextContent('这是旧版，最新的是 A6-2'));
     await userEvent.click(within(told(dialog)).getByRole('button', { name: '看最新版' }));
-    await expect(picker(dialog)).toHaveTextContent('A5-3');
+    await expect(picker(dialog)).toHaveTextContent('A6-2');
 
     // One version: its ID beside the title, in sight however long that is.
-    await userEvent.click(within(dialog).getByRole('button', { name: '下一个文件' }));
-    await expect(within(head(dialog)).getByText('A8-1')).toBeVisible();
+    await userEvent.click(tabs(dialog)[1]!);
+    await expect(within(head(dialog)).getByText('A7-1')).toBeVisible();
     await expect(head(dialog).getBoundingClientRect().bottom).toBe(bottom);
 
     // Back closes the viewer alone, however many versions and files were looked at.

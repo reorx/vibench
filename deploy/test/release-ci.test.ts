@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import { realMacPaths } from '../release/ci/plan.ts';
 import { intelFact, packageSize } from '../release/ci/report.ts';
 import { compileRelease } from '../release/compile.ts';
-import type { Tried } from '../release/intel.ts';
+import type { Tried } from '../release/try-programs.ts';
 import { hashFiles, listFiles } from '../release/manifest.ts';
 import { publicRelease, publishedRelease, worldIn } from './public-release-fixture.ts';
 import {
@@ -140,10 +140,11 @@ test('plan: refuses a tag that is no release', async (t) => {
 async function intel(t: T, text = '', extra: Record<string, string> = {}) {
   const { repo } = fixtureRepo(t);
   const steps = fakeSteps();
-  const { binaries } = steps;
-  steps.binaries = (...args) => {
-    binaries(...args);
-    write(args[0], 'apps/dispatcher/dist/darwin-x64/vibench-dispatcher', machO(text + '\n'));
+  const { devices } = steps;
+  steps.devices = (source, platform) => {
+    devices(source, platform);
+    if (platform === 'darwin-x64')
+      write(source, 'apps/dispatcher/dist/darwin-x64/vibench-dispatcher', machO(text + '\n'));
   };
   const out = join(scratch(t), 'unsigned');
   await compileRelease({ repo, ref: 'HEAD', out }, steps);
@@ -240,9 +241,14 @@ test('report: what the approver reads, and what stays of the release', async (t)
   assert.match(asked.text, /\| macOS 15 SQLite \(others\) \| 还没跑完，不拦发布 \| — \|/);
   assert.match(asked.text, /- 新的/);
 
+  const facts = join(f.dir, 'candidate.json');
+  const candidate = JSON.parse(readFileSync(facts, 'utf8'));
+  assert.deepEqual(candidate.previous.restores, []);
+  candidate.previous.restores = ['会话数据的迁移 4 → 5'];
+  writeFileSync(facts, JSON.stringify(candidate));
   const careful = { ROLLBACK_NEEDS_SNAPSHOT: 'true', REAL_MAC: 'deploy/release/install.sh' };
   const { text } = await page(f, 'report.ts', ['approval', '1.1.0'], careful);
-  assert.match(text, /回滚要恢复升级前的快照/);
+  assert.match(text, /回滚要恢复升级前的快照，.*会话数据的迁移 4 → 5$/m);
   assert.match(text, /建议在真实的 Mac 上试装.*deploy\/release\/install\.sh/);
 
   const early = await page(f, 'report.ts', ['published', '1.1.0'], careful);
@@ -252,10 +258,12 @@ test('report: what the approver reads, and what stays of the release', async (t)
   const done = await page(f, 'report.ts', ['published', '1.1.0'], careful);
   assert.equal(done.status, 0, done.stderr);
   assert.match(done.text, /1\.1\.0 已公开/);
-  assert.match(done.text, /不可变/);
+  assert.match(done.text, /没有锁定.*附加其他平台的程序/);
   assert.match(done.text, /pnpm release switch-app 1\.1\.0/);
   assert.equal(readFileSync(f.at(done.result.file as string), 'utf8'), done.text, 'the artifact');
 
+  f.edit('releases', (all) => (all[1].immutable = true));
+  assert.match((await page(f, 'report.ts', ['published', '1.1.0'], careful)).text, /\*\*Release 锁定了\*\*/);
   f.edit('releases', (all) => (all[1].assets[0].digest = 'sha256:0'));
   assert.match((await page(f, 'report.ts', ['published', '1.1.0'], careful)).stderr, /GitHub 摘要不符/);
 });

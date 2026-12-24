@@ -38,7 +38,7 @@ import { assignedWorkerTasks, staleTaskApprovals, taskNotes, withCheckMute } fro
 import { composeStatus } from './composer/tools.ts';
 import { clip, cut, firstSentence } from './composer/truncate.ts';
 import { allDecisions, decisionId } from './components/decisions.ts';
-import { allFlags } from './components/flags.ts';
+import { allFlags, flagForAgent, flagRow } from './components/flags.ts';
 import { readFlags, boardTasks, readReminders, readWorkers, readWorker } from './reads.ts';
 import type { Ctx } from './context.ts';
 import type { Tx } from './host.ts';
@@ -111,7 +111,7 @@ export function listBoard(
         kind: what,
         rows: allFlags(tx, id)
           .filter((f) => !forStatus || f.status === 'open')
-          .map((f) => ({ ...f, title: firstSentence(f.title) })),
+          .map((f) => ({ ...flagForAgent(tx, f, ctx.host.now().toISOString()), title: firstSentence(f.title) })),
       });
     case 'workers':
       return composeBoardList({
@@ -364,9 +364,9 @@ export function boardRecord(
       body = [{ name: 'text', text: cut(text, limit) }];
     }
   } else if (/^F[1-9]\d*$/.test(key)) {
-    const row = readFlags(tx, id, ctx.host.now().toISOString()).find((f) => f.n === Number(key.slice(1)));
+    const row = flagRow(tx, id, Number(key.slice(1)));
     if (row) {
-      const { checkMute, ...f } = row;
+      const { checkMute, reported, ...f } = flagForAgent(tx, row, ctx.host.now().toISOString());
       data = {
         ...f,
         links: f.links.map((ref) => displayArtifact(ref)),
@@ -375,6 +375,7 @@ export function boardRecord(
         state: f.state && cut(f.state, limit),
         createdEntry: entryId(f.createdEntry),
         ...(checkMute && { checkMute }),
+        ...(reported && { reported: { ...reported, entry: entryId(reported.entry) } }),
       };
     }
   } else {

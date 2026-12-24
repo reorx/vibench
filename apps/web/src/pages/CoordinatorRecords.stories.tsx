@@ -456,7 +456,7 @@ export const QuotaAlerts: Story = {
     expect(thread.getByText('你关闭了额度提醒')).toBeVisible();
     expect(thread.getByText('你打开了额度提醒')).toBeVisible();
 
-    await userEvent.click(thread.getByRole('button', { name: 'Issue 全文搜索' }));
+    await userEvent.click(thread.getByRole('button', { name: /^Issue 全文搜索/ }));
     const settings = within(await page().findByRole('region', { name: '配置' }));
     const row = settings.getByText('额度提醒').closest('.pf-row')!;
     expect(row).toHaveTextContent('Claude 的 7 天额度低于 5%');

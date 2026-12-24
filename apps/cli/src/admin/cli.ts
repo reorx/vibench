@@ -14,18 +14,23 @@ import { directCommand } from './direct.ts';
 import { adminHome, adminPaths, installedHome, type HomeSources } from './home.ts';
 import { serviceRunCommand } from './launcher.ts';
 import { SERVICES, type ServiceName } from './launchd.ts';
+import { realRecovery } from './recovery.ts';
 import { logsCommand, opsCommand, pairLink, relayCommand, serviceCommand, userCommand } from './ops.ts';
+import { openCommand } from './open.ts';
 import { setup } from './setup.ts';
-import { interruptedNotice, readMarker, withLock } from './state.ts';
+import { interruptedNotice, lockHeld, readMarker, withLock, type Marker } from './state.ts';
 import { hostStatus, renderStatus } from './status.ts';
 import { uninstall, uninstallOptions, verifyCaller, printable } from './uninstall.ts';
-import { recover, rollback, upgrade } from './upgrade.ts';
+import { recover, rollback } from './upgrade.ts';
+import { FOREGROUND_VARIABLE, upgrade, upgradeFromSession } from './upgrade-command.ts';
+import { recoverInBackground } from './updater.ts';
 
 export const ADMIN_USAGE = `管理这台 Mac 上安装的 Vibench（~/.vibench，VIBENCH_HOME 可改）：
 
   vibench setup [--claude-proxy none|<地址>] [--adopt-device <设备 id>] [--yes]
                                          初始化：账号、中转、本机 Dispatcher、后台服务，最后在浏览器里打开设置向导；可以重复运行
   vibench status [--json]                版本、服务、中转、设备、快照、无人值守的条件
+  vibench open                           按端口在浏览器里打开这台 Mac 的网页，并显示地址
   vibench diagnostics [--events]         在会话外生成私下排查摘要。仅加 --events 时读取最近 10 分钟的主机事件
   vibench upgrade [--from <包>] [--yes] [--force]
                                          升级到最新稳定版，或用 --from 指定 .tar.gz 或包目录
@@ -62,7 +67,7 @@ export const OPS_USAGE = `运维（只操作这台主机的库）：
 
 /** Commands that only read: they run while an upgrade is cut short, with a warning. */
 function readsOnly(command: string, positionals: string[]): boolean {
-  if (['status', 'logs', 'dir', 'pair-link'].includes(command)) return true;
+  if (['status', 'open', 'logs', 'dir', 'pair-link'].includes(command)) return true;
   if (command === 'user') return !positionals[0];
   if (command === 'config') return ['get', 'list'].includes(positionals[0] ?? '');
   if (command === 'relay') return ['status', 'pair-link'].includes(positionals[0] ?? '');
@@ -81,6 +86,7 @@ type Values = Record<string, string | boolean | undefined>;
 const OPTIONS: Record<string, ParseArgsOptionsConfig> = {
   setup: { yes: { type: 'boolean' }, 'claude-proxy': { type: 'string' }, 'adopt-device': { type: 'string' } },
   status: { json: { type: 'boolean' } },
+  open: {},
   upgrade: {
     from: { type: 'string' },
     yes: { type: 'boolean' },
@@ -104,6 +110,7 @@ const OPTIONS: Record<string, ParseArgsOptionsConfig> = {
 const POSITIONALS: Record<string, number> = {
   setup: 0,
   status: 0,
+  open: 0,
   upgrade: 0,
   rollback: 0,
   'pair-link': 0,
@@ -137,6 +144,9 @@ async function dispatch(
       ctx.io.out(values.json ? JSON.stringify(status, null, 2) + '\n' : renderStatus(status));
       return 0;
     }
+    case 'open':
+      await openCommand(ctx);
+      return 0;
     case 'upgrade':
       if (values.json && !values.check) throw new Error('--json 需要 --check');
       if (values.check && (values.recover || values.from !== undefined || yes || values.force))
@@ -201,13 +211,25 @@ async function dispatch(
   }
 }
 
-/** Stopping the Dispatcher can kill this caller. Let the ordinary upgrade finish independently. */
-function sessionUpgrade(sources: HomeSources, from: string | null): Promise<number> {
+/** Stopping the Dispatcher can kill this caller: the updater does it, from the download on. */
+async function sessionUpgrade(sources: HomeSources, from: string | null): Promise<number> {
+  const home = installedHome(sources);
+  const env = { ...sources.env };
+  for (const marker of SESSION_MARKERS) delete env[marker];
+  if (env[FOREGROUND_VARIABLE] !== '1') {
+    bypassProxy();
+    if (await upgradeFromSession(realContext(home, sources.osHome, env), from)) return 0;
+  }
+  return detachedUpgrade(sources, from);
+}
+
+/** Without the updater: the ordinary upgrade in a process of its own. */
+function detachedUpgrade(sources: HomeSources, from: string | null): Promise<number> {
   const dir = adminPaths(installedHome(sources)).logs;
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const log = join(dir, 'upgrade-' + crypto.randomUUID() + '.log');
-  const env = { ...sources.env };
-  for (const marker of SESSION_MARKERS) delete env[marker];
+  const env: HomeSources['env'] = { ...sources.env, [FOREGROUND_VARIABLE]: '1' };
+  for (const marker of SESSION_MARKERS) delete (env as Record<string, unknown>)[marker];
   const cli = sources.compiled ? [sources.execPath] : [sources.execPath, process.argv[1]!];
   const runner = '"$@"; code=$?; echo "DONE $code"; exit "$code"';
   const fd = openSync(log, 'wx', 0o600);
@@ -237,7 +259,11 @@ export async function runAdmin(
 ): Promise<number> {
   const [command, ...rest] = argv;
   if (!command) throw new Error('no command');
-  if (command === 'service-run') return serviceRunCommand(rest, sources);
+  if (command === 'service-run')
+    return serviceRunCommand(rest, sources, (home) => {
+      const ctx = realContext(home, sources.osHome, { ...sources.env });
+      return realRecovery(ctx, () => recoverInBackground(ctx));
+    });
   const ops = (OPS_COMMANDS as readonly string[]).includes(command);
   if (rest.includes('--help') || rest.includes('-h')) {
     process.stdout.write(ops ? OPS_USAGE : ADMIN_USAGE);
@@ -290,9 +316,10 @@ export async function runAdmin(
     bypassProxy();
     const ctx = context ? context(home) : realContext(home, sources.osHome, env);
     const pending = command === 'dir' ? undefined : readMarker(ctx.paths);
+    const notice = (marker: Marker) => interruptedNotice(marker, lockHeld(ctx.paths));
     if (pending && !['upgrade', 'rollback'].includes(command)) {
-      if (!readsOnly(command, positionals)) throw new Error(interruptedNotice(pending));
-      ctx.io.err(`注意：${interruptedNotice(pending)}\n`);
+      if (!readsOnly(command, positionals)) throw new Error(notice(pending));
+      ctx.io.err(`注意：${notice(pending)}\n`);
     }
     const run = () => dispatch(ctx, command, values, positionals, process.cwd());
     if (readsOnly(command, positionals) || ['upgrade', 'rollback', 'logs'].includes(command)) return await run();

@@ -18,6 +18,7 @@ export interface Composed {
   ids: string[];
 }
 
+/** A Decision in a list: the first sentence of what was chosen. */
 export function decisionLine(decision: DecisionRow) {
   return { id: decisionId(decision.n), text: firstSentence(decision.chose) };
 }
@@ -37,7 +38,8 @@ export function composeStatus(
       goal: view.goal,
       summary: view.summary,
       next: view.next,
-      decisions: view.decisions.map(decisionLine),
+      decisions: view.decisions.map(({ n, chose }) => ({ id: decisionId(n), text: chose })),
+      earlierDecisions: view.earlierDecisions,
       entries: view.entries && view.entries.map((entry) => entryLine(tx, entry)),
       worker,
       sections,

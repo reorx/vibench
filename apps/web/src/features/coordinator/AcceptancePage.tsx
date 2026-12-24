@@ -1,10 +1,20 @@
 import { cn } from 'cn';
 import { ChevronDown } from 'lucide-react';
-import { type CSSProperties, type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type CSSProperties,
+  type ReactNode,
+  type RefObject,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { flushSync } from 'react-dom';
 import { ApiFault } from '@/components/panel.tsx';
 import { Button } from '@/components/ui/button';
 import { useOpenBrought } from '@/features/files/FileViewer.tsx';
+import { isPicture, Markable } from '@/features/files/markable.ts';
 import { coordinatorSource } from '@/features/files/source.ts';
 import type { useAcceptancePage } from '@/app/coordinator-queries.ts';
 import {
@@ -26,14 +36,18 @@ import {
 import type {
   CoordinatorAcceptancePageResponse,
   CoordinatorArtifact,
+  CoordinatorAttachment,
   CoordinatorPageResult,
 } from '@/lib/api/types.ts';
-import { sentLabel } from '@/lib/coordinator-annotations.ts';
+import { bodyOf, type CommentBody, sentLabel } from '@/lib/coordinator-annotations.ts';
+import { isBlank } from '@/lib/forms.ts';
 import { AnnotationEditor, Quote } from './AnnotationPanel.tsx';
+import { PictureRow } from './CommentPictures.tsx';
 import { type LargePicture, Picture, PictureLayer, type PictureSource, type Size, Switch } from './PagePicture.tsx';
 import { PhoneSheet } from './PhoneSheet.tsx';
 import { useStable } from './stable.ts';
 import type { AnnotatedPassages, Annotating } from './use-annotating.ts';
+import { MarkingNow } from './use-marking.ts';
 import './annotations.css';
 import './acceptance-page.css';
 
@@ -135,7 +149,7 @@ function Page({
     };
   }, [coordinatorId, artifact]);
 
-  const drawn = (item: PageItem, more: { said?: string[]; folds?: boolean; main?: boolean } = {}) => (
+  const drawn = (item: PageItem, more: Partial<Pick<ItemProps, 'said' | 'folds' | 'main'>> = {}) => (
     <Item
       key={item.id}
       item={item}
@@ -154,10 +168,10 @@ function Page({
       <p className="ap-lead">{page.summary}</p>
       {nothingMissing ? <p className="ap-none">{nothingMissing}</p> : null}
       {whole.map((said, at) => (
-        <LastSaid key={at} text={said.text} passage={passageWords(said, page.plan)} quote={said.quote} />
+        <LastSaid key={at} said={said} passage={passageWords(said, page.plan)} quote={said.quote} />
       ))}
-      {gone.map(({ title, text }, at) => (
-        <LastSaid key={at} text={text} on={title} />
+      {gone.map(({ title, ...said }, at) => (
+        <LastSaid key={at} said={said} on={title} />
       ))}
       {returned.map(({ item, said }) => drawn(item, { said, main: true }))}
       {groups.map((group) => (
@@ -214,12 +228,12 @@ function Group({ at, title, none, children }: PageGroup & { children: ReactNode 
  * `passage`: which file the quote under it is from, as it was then. It leads nowhere: this version may say it anew.
  */
 function LastSaid({
-  text,
+  said: { text, images },
   on,
   passage,
   quote,
 }: {
-  text: string;
+  said: OnceSaid;
   on?: string;
   passage?: string | null;
   quote?: string | null;
@@ -233,8 +247,15 @@ function LastSaid({
       {on ? <p className="gone">说的是「{on}」。这一版没有写到它。</p> : null}
       {passage ? <p className="gone">{passage}</p> : null}
       {passage && quote ? <Quote sent>{quote}</Quote> : null}
+      <PictureRow pictures={images} />
     </div>
   );
+}
+
+/** What the user said of the version before, and the pictures that went with it. */
+interface OnceSaid {
+  text: string;
+  images: readonly CoordinatorAttachment[];
 }
 
 type Large = { title: string; pictures: LargePicture[]; at: number };
@@ -244,7 +265,7 @@ interface ItemProps {
   /** What of it no Worker looked at. */
   marks: string[];
   /** What the user said of it the last time. */
-  said?: string[];
+  said?: readonly OnceSaid[];
   /** One line, the rest once it is pressed. */
   folds?: boolean;
   /** Its title is a heading. */
@@ -280,6 +301,11 @@ function Item({
     setOpen(true);
     box.current?.scrollIntoView({ block: 'center' });
   }, [lit]);
+  // Scrolled to by its picture's own marks (MarkLayer.tsx).
+  const led = useLedTo(id);
+  useEffect(() => {
+    if (led) setOpen(true);
+  }, [led]);
   const head = (
     <>
       <Label result={result} />
@@ -310,8 +336,8 @@ function Item({
         </div>
       )}
       <div className="under">
-        {said.map((text, at) => (
-          <LastSaid key={at} text={text} />
+        {said.map((each, at) => (
+          <LastSaid key={at} said={each} />
         ))}
         {open && note ? <p className="note">{note}</p> : null}
         {open && sidesOf(item).length > 0 ? (
@@ -342,6 +368,12 @@ function Label({ result }: { result: CoordinatorPageResult }) {
   );
 }
 
+/** The mark the list led to, if it is on a picture of the item. */
+function useLedTo(item: string) {
+  const lit = useContext(MarkingNow)?.lit;
+  return lit?.spot.picture?.item === item ? lit : null;
+}
+
 /** What stands where a picture was. */
 const Cleared = () => <span className="ap-lost">图已清理</span>;
 /** A picture that is not there, or not read, takes about this much. */
@@ -356,6 +388,10 @@ function Show({ item, wide, pictures, onLarge }: Pick<ItemProps, 'item' | 'wide'
   const pair = sides.length > 1;
   /** On a phone, of a pair that does not fit it: the new one until the user turns to the other. */
   const [only, setOnly] = useState<Side>(sides.at(-1)!.side);
+  const led = useLedTo(item.id);
+  useEffect(() => {
+    if (led) setOnly(led.spot.picture!.side);
+  }, [led]);
   const source = ({ name, shown }: OneSide): PictureSource | null => {
     const found = 'image' in shown ? pictures(shown.image) : null;
     return found && { ...found, alt: pair ? `${item.title}，${name}` : item.title };
@@ -383,6 +419,7 @@ function Show({ item, wide, pictures, onLarge }: Pick<ItemProps, 'item' | 'wide'
     const size = read[at];
     return (
       <PictureButton
+        on={{ item: item.id, side }}
         source={its}
         slides={!wide && !!size && slides(size)}
         onSize={(size) => setSizes((held) => ({ ...held, [side]: size }))}
@@ -412,18 +449,21 @@ function Show({ item, wide, pictures, onLarge }: Pick<ItemProps, 'item' | 'wide'
 }
 
 function PictureButton({
+  on,
   source,
   slides,
   onSize,
   onFail,
   onPress,
 }: {
+  on: { item: string; side: Side };
   source: PictureSource;
   slides: boolean;
   onSize: (size: Size) => void;
   onFail: () => void;
   onPress: () => void;
 }) {
+  const markable = useContext(Markable);
   const [failed, setFailed] = useState(false);
   const picture = (
     <Picture
@@ -441,10 +481,11 @@ function PictureButton({
   // Not read: it has a button of its own.
   if (failed) return picture;
   return (
-    <span className={slides ? 'slide' : undefined}>
+    <span className={cn('mk-holder', slides && 'slide')}>
       <button type="button" className="pic" aria-label={`看大图：${source.alt}`} onClick={onPress}>
         {picture}
       </button>
+      {isPicture(source.mime) ? markable?.over({ picture: on }) : null}
     </span>
   );
 }
@@ -478,12 +519,12 @@ function useComments({
 }): { comments: ReactNode; button: ReactNode } {
   /** The one written: an ID of the drafts, or a new one. */
   const [writing, setWriting] = useState<string | 'new' | null>(null);
-  const unsaved = useRef<string | null>(null);
+  const unsaved = useRef<CommentBody | null>(null);
   if (!annotating) return { comments: null, button: null };
   const { draft, sent, ended } = annotating;
   const drafts = draft.items.filter(({ item }) => item === id);
   const gone = sent.flatMap(({ at, items }) =>
-    items.flatMap((said) => (said.item === id ? [{ id: said.id, text: said.text, at }] : [])),
+    items.flatMap((said) => (said.item === id ? [{ ...said, at }] : [])),
   );
   const held = drafts.find((each) => each.id === writing);
   const write = (which: string) => {
@@ -504,12 +545,12 @@ function useComments({
       key={writing}
       fresh
       on="item"
-      initial={held?.text}
+      initial={held && bodyOf(held)}
       saveLabel={held ? '保存' : '保存意见'}
       note={wide && !held ? '先存在这台设备上，发出前可以改' : undefined}
-      onSave={(text) => {
-        if (held) annotating.edit(held.id, text);
-        else annotating.addItem(id, text);
+      onSave={(body) => {
+        if (held) annotating.edit(held.id, body);
+        else annotating.addItem(id, body);
         close();
       }}
       onCancel={close}
@@ -535,14 +576,16 @@ function useComments({
         <div className="mine" data-annotation-ui>
           {gone.map((said) => (
             <div key={said.id} className="one sent">
-              <p>{said.text}</p>
+              {isBlank(said.text) ? null : <p>{said.text}</p>}
+              <PictureRow pictures={said.images} />
               <span className="when">{sentLabel(said.at, now)}</span>
             </div>
           ))}
           {drafts.map((said) =>
             wide && said.id === writing ? null : (
               <div key={said.id} className="one">
-                <p>{said.text}</p>
+                {isBlank(said.text) ? null : <p>{said.text}</p>}
+                <PictureRow pictures={said.pictures} />
                 <span className="when">
                   {draft.sending ? '正在发送' : '还没发'}
                   {ended || draft.sending ? null : (

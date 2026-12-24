@@ -26,6 +26,8 @@ type Surface =
   | 'answer'
   /** The files that wait to be reviewed, all of them. */
   | 'reviews'
+  /** The note on the Flag of the card, to report it as handled. */
+  | 'report'
   | 'viewer'
   | 'message'
   | 'settings'
@@ -180,6 +182,19 @@ export function useMobileWork(
     next.delete('flag');
     void navigate({ search: next.toString() }, { replace: true, preventScrollReset: true, state: location.state });
   };
+  /** The Flag was reported: its sheet and its card close together, the sheet's own entry first. */
+  const collapsing = useRef(false);
+  const flagReported = useStable((n: number): void => {
+    if (flag !== n) return;
+    if (top !== 'report') return collapseFlag();
+    collapsing.current = true;
+    back(1);
+  });
+  useLayoutEffect(() => {
+    if (top === 'report' || !collapsing.current) return;
+    collapsing.current = false;
+    collapseFlag();
+  }, [top, location.key]);
   const replaceTarget = (target: MobileTarget) =>
     void navigate(paths.coordinator(id, { target }), {
       replace: true,
@@ -282,6 +297,7 @@ export function useMobileWork(
             (item) =>
               item !== 'viewer' &&
               item !== 'reviews' &&
+              item !== 'report' &&
               item !== 'message' &&
               item !== 'settings' &&
               item !== 'record' &&
@@ -297,6 +313,7 @@ export function useMobileWork(
         reset,
         target,
         collapseFlag,
+        flagReported,
         home,
         workerPanel,
         handBack,

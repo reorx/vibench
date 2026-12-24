@@ -22,6 +22,7 @@ import type {
 } from './api/types.ts';
 import { takeoverConflict } from './coordinator-error.ts';
 import { type Outgoing, outgoingInput } from './coordinator-outbox.ts';
+import { refPictures, refSpot } from './coordinator-annotations.ts';
 import { isCancelled, type ThreadEntry } from './coordinator-thread.ts';
 import { workerViews } from './coordinator-view.ts';
 import {
@@ -82,6 +83,7 @@ export type CoordinatorApi = Pick<
   | 'endCoordinator'
   | 'reopenCoordinator'
   | 'retryCoordinatorRouter'
+  | 'interruptCoordinatorRouter'
 >;
 
 export type CoordinatorThreadCache = ThreadCache<ThreadEntry, CoordinatorBlockSummary>;
@@ -559,6 +561,13 @@ export class CoordinatorSync {
     return entry;
   }
 
+  /** Reports a Flag as handled. Done once the page reads that it no longer waits for the user, not a moment before. */
+  async reportFlag(id: string, n: number, note: string, sendId: string): Promise<void> {
+    await this.send(id, note, [], { handled: `F${n}`, sendId });
+    // It went. What cannot be read now is read when the connection is back.
+    await this.refresh(id).catch(() => {});
+  }
+
   /** Sends a message of the outbox, however often it asks. Refused as the takeover changed, who has the Worker is read again. */
   async deliver(id: string, row: Outgoing, signal: AbortSignal): Promise<ThreadEntry> {
     const { attachments, target } = outgoingInput(row);
@@ -591,7 +600,9 @@ export class CoordinatorSync {
                 quote: 'quote' in ref ? ref.quote : null,
                 item: 'item' in ref ? ref.item : null,
                 file: ('file' in ref && ref.file) || null,
+                spot: refSpot(entry, ref),
                 text: ref.text,
+                images: refPictures(entry, ref),
               })),
             ],
           },
@@ -742,6 +753,11 @@ export class CoordinatorSync {
 
   retry(id: string): Promise<void> {
     return this.partsCommand(id, () => this.api.retryCoordinatorRouter(id));
+  }
+
+  /** Stops the Router on `batch`, the block the page shows it on: a click that comes late stops no other. */
+  interruptRouter(id: string, batch: number): Promise<void> {
+    return this.partsCommand(id, () => this.api.interruptCoordinatorRouter(id, { batch }));
   }
 
   async setRouterThreshold(id: string, input: CoordinatorRouterThresholdInput) {

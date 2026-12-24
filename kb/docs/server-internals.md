@@ -30,10 +30,27 @@ tags:
 | `VIBENCH_VERSION` | 安装的版本（semver），发给设备的 Dispatcher 和命令行都报它（`X-Vibench-Version`、`X-Vibench-Cli-Version`），owner socket 的 `server_status` 也报它。没设时各读 checkout 里的 `package.json`。 |
 | `VIBENCH_RESOURCE_DIR` | 包里 Server 的资源目录（`current/server`），必须是绝对路径。迁移在它的 `drizzle/` 下（`db/client.ts` 的 `migrationsDir`，`runtime.ts` 按 `config.resourceDir` 传）；发给设备的两个二进制默认是 `<它>/../bin/vibench`、`<它>/../bin/vibench-dispatcher`，显式的 `VIBENCH_CLI_BINARY`、`VIBENCH_DISPATCHER_BINARY` 优先。编译进二进制后 `import.meta.dirname` 是 `/$bunfs/root`，没有它就找不到迁移。旁边的 `<它>/../devices.json` 列着和这个版本一起发布的别的平台的设备程序（`http/device-programs.ts`）。 |
 | `VIBENCH_MIGRATION_BACKUP` | `off`：迁移前不做 `.bak-*` 副本（`apps/server/AGENTS.md`「迁移」第 1 条）。只有升级时的那次启动设它。 |
+| `VIBENCH_HELD_BY`、`VIBENCH_LOCAL_DISPATCHER_ID` | 升级标记 `run/upgrade.json` 的绝对路径，和本机 Dispatcher 的 ID。只有启动器在升级时设，见下面「升级还没确认时不开门」。 |
 | `VIBENCH_WEB_BIND` | 仅在同时配置 `VIBENCH_WEB_DIST` 和 `VIBENCH_WEB_PORT` 时增加局域网入口。与 CLI 共用 `@vibench/connection/web-bind` 校验具体的局域网或 tailnet IPv4 地址。 |
 | `VIBENCH_DEVICE_BINARIES_DIR` | 别的平台的设备程序在本机的目录，绝对路径，下面是 `<平台>/vibench-dispatcher` 和 `<平台>/vibench`。目录不在或里面没有这个平台，就只靠 `devices.json` 跳转。安装版的启动器总是设成 `<根目录>/device-binaries/<版本>`，`pnpm stack up --linux` 也用它。 |
+| `VIBENCH_INSTALL_ROOT` | 这个 Server 所在的安装目录，只有启动器设。有它才能从网页更新，见下文「从网页更新」。 |
 | `VIBENCH_DEVICE_DOWNLOAD_BASE` | 稳定版跳转去取设备程序的地址，默认是 GitHub Release，必须是 HTTPS 或回环地址。只给测试和发布演练改。 |
 | `VIBENCH_DEVICE_BIND`、`VIBENCH_DEVICE_PORT` | 子设备入口（`http/device-entry.ts`）：设了 IP 才在它上面监听，端口默认 4631。规则见 server-api「子设备入口」。 |
+
+**升级还没确认时不开门**（`src/held.ts` 的 `HeldDoors`，`kb/plans/2026-12-23-in-app-update/transaction.md` T5、T6）：`VIBENCH_HELD_BY` 指的文件在启动时还在，Server 就只做到「能检查」：owner socket、浏览器入口、主端口照常监听，中转、直连、局域网、子设备入口都不开，定时工作（会话、Coordinator、通知、清理文件、检查更新）也不开始。这时可能还要退回旧版本，写进库的都会丢，删掉的文件回不来。每 250 毫秒看一次，文件没了就按平时的顺序打开其余的，不用重启。没有这个变量时启动顺序和以前完全一样，`test/startup-order.test.ts` 守着。
+
+- HTTP：`http/held-gate.ts` 在所有路由之前，规则见 server-api「Web 接口版本」的「正在更新」。
+- Dispatcher：`gateway.ts` 收到 `hello` 时先问 `admits`，不是 `VIBENCH_LOCAL_DISPATCHER_ID` 就用 1013 断开。不能只看是不是回环连接：子设备可能经转发进来，来源也是 127.0.0.1。
+- 这时从 owner socket 加入中转或 `on` 只写进注册文件，开门时才连；`direct_set` 报 `direct_unavailable`。
+
+**有没有新版**由 `src/domain/update-check.ts` 查，要不要等其他平台的设备程序由 `src/domain/update-waiting.ts` 判断，规则见[接口说明](server-api.md)「稳定版更新」。清单和设备程序的 JSON 由 `src/domain/public-files.ts` 取：安装版运行 `vibench __update get`（代理的顺序只写在命令行里），没有安装目录时直接 `fetch`。时限到了或 Server 关闭时，结束自己启动的那个命令行进程。
+
+**从网页更新**（`src/domain/updates.ts`，[updater.md](../plans/2026-12-23-in-app-update/updater.md)）：Server 只做两件事，运行 `<安装目录>/bin/vibench __update start|cancel`（`src/domain/updater-command.ts`），和读 `run/update.json`、`versions/.ready/ready.json`、`run/upgrade.json`、管理锁。它不下载、不换文件、不停服务。
+
+- `VIBENCH_INSTALL_ROOT` 由启动器给，没有它（开发环境、`pnpm stack`）时是 `not_installed`。`config.install.env` 是子进程的全部环境，Server 的密钥和其他 `VIBENCH_*` 不在里面。
+- 文件不用监视：进行中或有人拿着锁时每 0.5 秒读一次，平时每 2 秒一次。更新程序用改名替换文件，监视容易漏。变了才推 `update.changed`，`impact` 变了不推。
+- 动作排成一队，一个做完再做下一个，每个开始时重新看一遍现场。同时来的重复请求因此只做一次。
+- 「正在进行」而管理锁连续 15 秒没人拿，显示为意外停止（`goneRun`），不改文件。
 
 包里另有两个给 `vibench` 和构建脚本用的入口，参数写在各自文件开头。安装版经 `bin/vibench` 的隐藏入口运行它们（`__db-tools`、`__server-cli smoke`；`relay`、`set-user`、`session-stop`、`verification-remove`、`dev-to-live` 同样经 `__server-cli <名>`）；在 checkout 里和 `src/cli/` 的其他脚本一样用 `mise exec -- bun src/cli/<名>.ts` 运行。`dev-to-live`、`verification-remove` 只在作为主模块时自己运行，隐藏入口调它们导出的 `devToLive`、`verificationRemove`：
 
@@ -277,7 +294,7 @@ Reporter 与回报（Agent 的写入统一经过 Reporter 回报）：
 
 - `domain/files.ts`：每个文件是 `files` 的一行，有自己的 id、所属 Issue、交上来时的名字和在设备上的路径。文件本身没有类型，由指向它的附件、产物版本或提交里的角色决定用途。有文件的版本 `filePath` 为空，位置在版本的 `file.path`。`insertFile` 写、`fileOf` 读、`fileRefs` 给 Web 的样子、`fileText` 读存了字节的文本文件。
 - 删掉版本或提交之后一律调 `deleteUnreferencedFiles`，清掉这个 Issue 下没有附件、版本或提交指向的文件：删会话、草稿删附件都是；命令行重跑独立验证按同一条规则列进预览。
-- `domain/file-serving.ts` 的 `FileServer` 按 `{ issueId, fileId }` 下载文件和查状态：按文件 id 取设备和路径，文件必须属于地址里的 Issue；小文件读库里的快照，大文件经 Dispatcher 分块读，取消流时不预取下一块。`?view=page` 的片段边读边发（开头一块判断，之后接着流）；`?view=embed` 要先拿到整篇才能去 meta、追加脚本，所以在 10 MiB 以内一块接一块读完（`whole`、`chunk`，每块都核对路径、偏移、大小和修改时间）再回，304 不读块。
+- `domain/file-serving.ts` 的 `FileServer` 按 `{ issueId, fileId }` 下载文件和查状态：按文件 id 取设备和路径，文件必须属于地址里的 Issue；小文件读库里的快照，大文件经 Dispatcher 分块读，取消流时不预取下一块。`?view=page` 的片段边读边发（开头一块判断，之后接着流）；`?view=embed` 和 `?view=mark` 要先拿到整篇才能去 meta、追加脚本，所以在 10 MiB 以内一块接一块读完（`whole`、`chunk`，每块都核对路径、偏移、大小和修改时间）再回，304 不读块。
 - 提交与读取的限额和错误码见 server-api「提交」「Reporter 回报的数据规则」。
 
 ## Issue 类别与 Workbench

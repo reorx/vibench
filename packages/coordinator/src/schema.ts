@@ -20,6 +20,7 @@ import type {
   ReminderStatus,
   ReviewState,
   RoleDefaults,
+  RouterInterrupt,
   RouterMode,
   RouterReason,
   RouterState,
@@ -59,6 +60,10 @@ export const crdCoordinators = sqliteTable(
     routerStateSince: text('router_state_since').notNull(),
     /** The user asked for a new Router session; it happens at the next delivery (10a). */
     routerSwitch: integer('router_switch', { mode: 'boolean' }).notNull().default(false),
+    /** The user asked to stop the batch being processed; null: no, or it is over. */
+    routerInterrupt: text('router_interrupt', { mode: 'json' }).$type<RouterInterrupt>(),
+    /** Stopped with nothing of the user's waiting: no batch before this, unless they speak. The next batch clears it. */
+    routerHoldUntil: text('router_hold_until'),
     /** The quiet clock (10b): how many times it woke the Router with nothing moving since. */
     quietCount: integer('quiet_count').notNull().default(0),
     /** When the quiet clock wakes the Router next; null: not counting. */
@@ -409,6 +414,11 @@ export const crdFlags = sqliteTable(
     /** The Router muted the check of it until then (mute_check); an update of the Flag ends that. */
     checkMutedUntil: text('check_muted_until'),
     checkMuteReason: text('check_mute_reason'),
+    /** The user's message that reported it as handled, until something came of it (components/flags.ts). */
+    reportedEntry: integer('reported_entry'),
+    reportedAt: text('reported_at'),
+    /** The Router said it is being verified; null without a report. */
+    reportChecking: integer('report_checking', { mode: 'boolean' }),
   },
   (t) => [primaryKey({ columns: [t.coordinatorId, t.n] })],
 );

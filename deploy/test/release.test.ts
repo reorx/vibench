@@ -3,17 +3,21 @@
 // (pnpm install, Web, the two Bun compiles) are fakes from release-fixture.ts and codesign is
 // deploy/test/fake-codesign; the real build runs by hand (`pnpm release build`), never in daily tests.
 import assert from 'node:assert/strict';
-import './cut.test.ts';
+import './release-prepare.test.ts';
 import './stable.test.ts';
 import './stable-hotfix.test.ts';
 import './stable-steps.test.ts';
 import './release-ci.test.ts';
+import './release-lock.test.ts';
 import './release-network.test.ts';
+import './review-plans.test.ts';
+import './release-public.test.ts';
 import './release-settings.test.ts';
 import './release-stages.test.ts';
 import './release-tag.test.ts';
 import './release-tidy.test.ts';
 import './release-watch.test.ts';
+import './daily-workflow.test.ts';
 import './release-workflow.test.ts';
 import './site-deploy.test.ts';
 import './site-workflow.test.ts';
@@ -99,7 +103,8 @@ test('build.json lists every file of the package with its SHA-256, the commit an
   const { repo, sha } = fixtureRepo(t);
   const steps = fakeSteps();
   const result = await build(t, repo, { version: '0.16.0-local.202611130507' }, steps);
-  assert.deepEqual(steps.calls, ['install', 'web', 'binaries', 'app', 'smoke']);
+  const devices = ['darwin-x64', 'linux-x64', 'linux-arm64'].map((platform) => 'devices ' + platform);
+  assert.deepEqual(steps.calls, ['install', 'web', 'binaries', ...devices, 'app', 'smoke']);
   assert.deepEqual(steps.testBreaks, [undefined]);
 
   const root = unpack(t, result.archive);
@@ -140,6 +145,7 @@ test('build.json lists every file of the package with its SHA-256, the commit an
       tunnelVersion: 1,
       protocolVersion: 17,
       migrations: 1,
+      deviceMigrations: 2,
       signing: null,
       files: undefined,
     },
@@ -470,6 +476,11 @@ test('the package is built from the commit: files the working tree has not commi
   const root = unpack(t, result.archive);
   assert.deepEqual(readdirSync(join(root, 'server/drizzle')), ['20260101000000_init']);
   assert.equal(json<BuildManifest>(join(root, 'build.json')).migrations, 1);
+  // A commit from before the device store: the package does not say, rather than 0.
+  fixture.git('rm', '-rq', 'packages/sessions/drizzle');
+  fixture.git('commit', '-qm', 'no device store', '--', 'packages/sessions/drizzle');
+  const older = await build(t, fixture.repo, { version: '0.16.0-local.2' });
+  assert.ok(!('deviceMigrations' in json<BuildManifest>(join(unpack(t, older.archive), 'build.json'))));
   assert.doesNotMatch(readFileSync(join(root, 'web/index.html'), 'utf8'), /uncommitted/);
 });
 

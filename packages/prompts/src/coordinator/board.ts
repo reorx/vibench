@@ -1,3 +1,4 @@
+import { reportedText } from './flags.ts';
 import { backgroundText, processText, waitingText, type BackgroundInput, type ProcessInput } from './background.ts';
 import { DIRECT_TALK_TEXT } from './direct.ts';
 
@@ -33,7 +34,10 @@ type BoardList =
         decisions?: string[];
       }[];
     }
-  | { kind: 'flags'; rows: { n: number; status: string; blocking: boolean; title: string }[] }
+  | {
+      kind: 'flags';
+      rows: { n: number; status: string; blocking: boolean; title: string; reported: { checking: boolean } | null }[];
+    }
   /** Newest first; total: how many there are, when more than the rows. */
   | {
       kind: 'artifacts';
@@ -138,7 +142,10 @@ function lines(list: BoardList): [string, string][] {
         ];
       });
     case 'flags':
-      return list.rows.map((f) => ['F' + f.n, details([f.status, f.blocking ? 'blocking' : '', f.title])]);
+      return list.rows.map((f) => [
+        'F' + f.n,
+        details([f.status, f.blocking ? 'blocking' : '', f.reported ? reportedText(f.reported) : '', f.title]),
+      ]);
     case 'artifacts':
       return list.rows.map((a) => [
         a.id,

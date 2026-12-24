@@ -92,7 +92,7 @@ export function recapText(start: Pick<RecapStart, 'send'>, written: string): str
   return written.trim() ? `${COMMAND} ${written}` : start.send;
 }
 
-export type RecapState = 'writing' | 'written' | 'failed';
+export type RecapState = 'writing' | 'written' | 'failed' | 'interrupted';
 
 /**
  * How the card of a command (a Recap, an Overview) in a block stands; null for no card: nobody asked, the Router
@@ -102,7 +102,7 @@ export type RecapState = 'writing' | 'written' | 'failed';
  */
 export function cardState(
   card: BlockRecap | undefined,
-  { reply, processing }: Pick<ThreadBlock, 'reply' | 'processing'>,
+  { reply, processing, interrupted }: Pick<ThreadBlock, 'reply' | 'processing' | 'interrupted'>,
   { halted, gaps }: { halted: boolean; gaps: readonly number[] },
   returned = false,
 ): RecapState | null {
@@ -111,13 +111,14 @@ export function cardState(
   if (card.written && !(returned && going)) return 'written';
   const { request } = card;
   if (!request) return card.written ? 'writing' : null;
+  if (interrupted) return 'interrupted';
   if (reply) return gaps.some((after) => after >= request.seq && after < reply.seq) ? null : 'failed';
   return processing && !halted ? 'writing' : null;
 }
 
 /** How a block's Recap card stands (`cardState`). */
 export function recapState(
-  block: Pick<ThreadBlock, 'recap' | 'reply' | 'processing'>,
+  block: Pick<ThreadBlock, 'recap' | 'reply' | 'processing' | 'interrupted'>,
   seen: { halted: boolean; gaps: readonly number[] },
 ): RecapState | null {
   return cardState(block.recap, block, seen);
@@ -132,6 +133,7 @@ export function latestRecap(
 }
 
 export const recapFailed = { title: 'Recap 没写成', detail: 'Coordinator 回复了，但没有写出 recap' };
+export const recapInterrupted = { title: 'Recap 已打断', detail: '你打断了这一轮，recap 没有写出来' };
 
 type SectionKey = 'waiting' | 'findings' | 'done' | 'decided' | 'running';
 

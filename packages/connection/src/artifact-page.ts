@@ -137,9 +137,14 @@ export function stripPageMetas(html: string): string {
  * page's, as the hosted page reads it) comes out the same as the fragment it was made from.
  */
 export function embedDocument(text: string): string {
+  return stripPageMetas(pageDocumentOf(text)) + PAGE_MEASURE_SCRIPT;
+}
+
+/** An HTML file's text as a page: a fragment after PAGE_SKELETON, less a byte order mark. */
+export function pageDocumentOf(text: string): string {
   // The first characters as bytes again, the byte order mark included: the same bytes isPageFragment
   // looks at in the file (as long as the file was UTF-8).
   const fragment = isPageFragment(new TextEncoder().encode(text.slice(0, PAGE_SNIFF_BYTES)));
   const html = text.startsWith('\uFEFF') ? text.slice(1) : text;
-  return stripPageMetas(fragment ? PAGE_SKELETON + html : html) + PAGE_MEASURE_SCRIPT;
+  return fragment ? PAGE_SKELETON + html : html;
 }

@@ -110,6 +110,8 @@ export function fixtureRepo(
   );
   write(repo, 'packages/protocol/src/common.ts', 'export const PROTOCOL_VERSION = 17;\n');
   write(repo, 'apps/server/drizzle/20260101000000_init/migration.sql', 'CREATE TABLE a (id text);\n');
+  for (const name of ['20260101000000_store', '20260102000000_more'])
+    write(repo, `packages/sessions/drizzle/${name}/migration.sql`, 'CREATE TABLE s (id text);\n');
   write(repo, 'apps/web/index.html', '<!doctype html><title>Vibench</title>\n');
   const scripts = scriptsFor(devices);
   write(repo, 'apps/cli/package.json', cliPackage('0.21.0', scripts));
@@ -150,9 +152,22 @@ const vibench = (testBreak: string | undefined) =>
     'exit 2',
   ].join('\n') + '\n';
 
+/** What Bun says is in the two programs: one package each. */
+function graphs(source: string): void {
+  for (const app of ['cli', 'dispatcher']) {
+    const base = 'apps/' + app;
+    write(source, base + '/dist/modules.json', JSON.stringify({ inputs: { 'node_modules/pkg/index.js': {} } }));
+    write(
+      source,
+      base + '/node_modules/pkg/package.json',
+      JSON.stringify({ name: 'fixture-' + app, version: '1', license: 'MIT' }),
+    );
+    write(source, base + '/node_modules/pkg/LICENSE', 'MIT fixture');
+  }
+}
+
 /**
- * Steps that stand in for pnpm install, the Web and the Bun builds. The device programs are always made: whether a
- * commit has them is what its package.json files say. `calls` lists the steps in order, `testBreaks` what
+ * Steps that stand in for pnpm install, the Web and the Bun builds. `calls` lists the steps in order, `testBreaks` what
  * each binaries step was asked to break. smoke runs the real one (deploy/release/verify.ts) only with `smoke: true`:
  * each run costs about half a second of fresh executables, and verifyRelease runs it anyway.
  */
@@ -186,22 +201,18 @@ export function fakeSteps(options: { smoke?: boolean } = {}): BuildSteps & {
       write(bundle, 'Contents/MacOS/Vibench', '#!/bin/sh\nexit 0\n', 0o755);
     },
     binaries(source, testBreak, notices) {
-      for (const app of ['cli', 'dispatcher']) {
-        const base = 'apps/' + app;
-        write(source, base + '/dist/modules.json', JSON.stringify({ inputs: { 'node_modules/pkg/index.js': {} } }));
-        write(
-          source,
-          base + '/node_modules/pkg/package.json',
-          JSON.stringify({ name: 'fixture-' + app, version: '1', license: 'MIT' }),
-        );
-        write(source, base + '/node_modules/pkg/LICENSE', 'MIT fixture');
-      }
+      if (notices) graphs(source);
       notices?.();
       calls.push('binaries');
       testBreaks.push(testBreak);
       write(source, 'apps/cli/dist/vibench', vibench(testBreak), 0o755);
       write(source, 'apps/dispatcher/dist/vibench-dispatcher', `#!/bin/sh\n${version('0.1.0')}exit 2\n`, 0o755);
-      for (const { platform, program, built } of devicePrograms(DEVICE_PLATFORMS))
+    },
+    devices(source, platform, notices) {
+      if (notices) graphs(source);
+      notices?.();
+      calls.push('devices ' + platform);
+      for (const { program, built } of devicePrograms([platform]))
         write(source, built, deviceProgram(platform, `${program} for ${platform}\n`), 0o755);
     },
     smoke(out, version) {

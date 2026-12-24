@@ -74,7 +74,10 @@ it('sends three annotations as one message, keeping the approval open and the no
   expect(w.coordinators.question(id, 1)).toEqual(before);
   await submit('# Revised');
   expect(w.coordinators.artifactAnnotations(id, 'A1-1')).toEqual(
-    refs.map(({ quote, text }) => ({ entry: row.seq, at: row.at, quote, item: null, file: null, text })),
+    refs.map(({ quote, text }) => ({
+      ...{ entry: row.seq, at: row.at, quote, text },
+      ...{ item: null, file: null, spot: null, images: [] },
+    })),
   );
   expect(w.coordinators.artifactAnnotations(id, 'A1-2')).toEqual([]);
   await expect(words + '\n').toMatchFileSnapshot('./messages/pointed-annotations.txt');

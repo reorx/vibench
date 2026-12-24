@@ -300,6 +300,7 @@ Claude 认证的临时目录由本次启动持有。会话停止时拒绝未确�
   |---|---|
   | Server 回了 | 状态码和内容原样转回（去掉 `content-encoding`、`content-length` 等，`fetch` 已解压；`redirect: 'manual'`） |
   | 连不上、这次停机不满 10 分钟 | 扣着 |
+  | 503，错误码是 `updating`（Server 起来了，新版本还没确认） | 当作连不上：扣着再试，不算收到了应答，10 分钟从最早连不上时算起。请求没有被处理过，重发安全。别的 503 照旧原样转回 |
   | 连不上、这次停机已满 10 分钟 | HTTP 200，JSON-RPC 错误 `-32001` / `UNREACHABLE_TEXT` |
   | 已经转出去、60 秒没回完 | 断开到 Server 的请求；`-32001` / `TIMED_OUT_TEXT` |
   | 已经转出去、中途出错 | 不重发（可能已经执行）；`-32603` / 拿到的错误原文 |
@@ -340,6 +341,7 @@ Claude 认证的临时目录由本次启动持有。会话停止时拒绝未确�
 - `service install` 仅由编译二进制执行。macOS 上注册用户 GUI 域的 LaunchAgent（下面几条），launchctl 从 PATH 解析；Linux 上是 systemd 的用户服务（最后一条）。
 - plist 只有二进制一个参数，不带 `--config`：服务按 plist 给的 `HOME`（根目录不是默认的再加 `VIBENCH_HOME`）找 `<根目录>/dispatcher.toml`；日志在 `<根目录>/logs/`。默认根目录下旧位置有配置、新位置没有时，先把旧文件原样 `rename` 过去；老 plist（带 `--config <旧位置>`）内容变了，走下面的 bootout/bootstrap 重载。
 - PATH 是安装快照，配置不变时 kickstart，变化时 bootout/bootstrap 重读。
+- **写任何东西之前先核对两件事**（launchd 的标签每个账号只有一份，不分 `HOME` 和根目录）：PATH 里找到的是系统的 `/bin/launchctl`（按文件编号认，经链接也算），`HOME` 又不是这个账号的主目录，就报错；launchd 里已有的 `com.vibench.dispatcher` 来自别的 plist 或别的根目录，也报错，写明是谁的、怎么卸掉。安装版主机的同名规则在 `apps/cli/src/admin/launchd.ts`、`services.ts`。测试用的 uid 是 1，不会对上真实的域。
 - **bootout 成功不代表 job 已消失**：真实验证中，运行中的 Agent 探测让 job 暂留 SIGTERMed，立即 bootstrap 得到错误 5。plist 变化时先每 100 ms 查询 print，只有退出码 113（该域中无此服务）才 bootstrap；等待上限 10 秒，每次 launchctl 命令上限 5 秒。查询异常和等待超时明确失败，不把权限错误当作卸载完成。对应复现、超时及错误分支在 `test/install.test.ts`。
 - **Linux**（`src/systemd.ts`，测试 `test/service-linux.test.ts`）：先用 `systemctl --user show-environment` 确认用户服务能用，不能用就在写文件之前报错；再写 `~/.config/systemd/user/vibench-dispatcher.service`，依次 `daemon-reload`、`enable`、`restart`。每次都全做一遍：`enable --now` 不会重启已经在运行的旧进程，单元没变时 `daemon-reload` 也没有害处。最后看 linger，没开就自己开（`loginctl --no-ask-password enable-linger <uid>`，发行版一般允许用户给自己开），开不了不算失败，返回一句话由 `main.ts` 打印。单元里几项的理由：
   - `KillMode=process`：停服务只结束 Dispatcher，Agent 由它自己按登记结束，和 launchd 的行为一致；用默认的 `control-group` 会把 Agent 放到后台的命令一起杀掉。

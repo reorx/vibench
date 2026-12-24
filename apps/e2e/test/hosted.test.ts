@@ -2,6 +2,8 @@
 // injected where TLS ends (src/tunnel/proxy.ts); no Agent; they run in `pnpm test:hosted`.
 // Numbers refer to the acceptance criteria of the hosted PWA plan (kb/plans/2026-10-29-hosted-pwa-relay/index.md
 // 「验收标准」); test/tunnel.test.ts has the same criteria for the reference device.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
 import type { Page } from 'playwright';
@@ -17,11 +19,12 @@ import {
 import { seedRunningSessions, stubCodex } from '../src/hosted/session-seed.ts';
 import { home, openDeviceCount, signalBox } from '../src/hosted/home.ts';
 import { hostedChecks } from '../src/hosted/suite.ts';
+import type { HostedBuild } from '../src/hosted/web.ts';
 import { TestDevice } from '../src/tunnel/device.ts';
 import { parseOffer } from '../src/tunnel/offer.ts';
 import { waitFor } from '../src/wait.ts';
 
-const { start } = hostedChecks({ relayLimits: DEVICE_RATE_RAISED });
+const { start, track } = hostedChecks({ relayLimits: DEVICE_RATE_RAISED });
 
 const SHORT = { timeout: 15_000 };
 /** Reconnecting backs off up to 30 seconds; a restarted relay takes the host a few seconds more. */
@@ -304,27 +307,94 @@ describe('13 · replay, tampering and reordering', () => {
 describe('16 · versions', () => {
   /** What the runtime does when the network comes back: asks the versions again (apps/web/src/app/runtime.ts). */
   const askAgain = (page: Page) => page.evaluate(() => window.dispatchEvent(new Event('online')));
-  const reloadMarks = (page: Page) =>
-    page.evaluate(() => Object.keys(sessionStorage).filter((key) => key.startsWith('vibench:version-reload')));
+  /** The page is this build's: by the script its index.html starts with. */
+  const pageOf = (page: Page, web: HostedBuild) => {
+    const [, entry] = /<script type="module"[^>]* src="([^"]+)"/.exec(readFileSync(join(web.dir, 'index.html'), 'utf8'))!;
+    return page.locator(`script[type="module"][src="${entry}"]`).waitFor({ state: 'attached', ...LONG });
+  };
+
+  // The page goes with its Mac's versions, whatever is on the site
+  // (kb/plans/2026-12-24-continuous-release/phone-page.md「验收标准」1, 3, 6).
+  it('the host goes to B while the site is at C, and back: the page follows it, one reload each time, what was being written still there (WebKit)', async () => {
+    const h = await start();
+    const b = await h.release(API_VERSION + 1);
+    const c = await h.release(API_VERSION + 2);
+    const { api } = await h.dispatcher();
+    const project = await api.addProject(h.tunnel.run.repo('follows'), HOSTED_DEVICE);
+    const { page, navigations } = await h.open({
+      session: await h.enrol(),
+      kind: 'webkit',
+      path: `/v1/projects/${project.id}/issues/new`,
+    });
+    const text = page.getByRole('textbox', { name: '标题' });
+    await text.fill('写到一半');
+    const loads = navigations.length;
+    h.site.publish(b);
+    h.site.publish(c);
+
+    await h.tunnel.restartServer(b.apiVersion);
+    await pageOf(page, b);
+    expect(await text.inputValue()).toBe('写到一半');
+    await h.tunnel.restartServer();
+    await pageOf(page, h.web);
+    expect(await text.inputValue()).toBe('写到一半');
+
+    // The host's answers are read again: the page and the host go together.
+    expect(await page.locator('[aria-label="版本提示"]').count()).toBe(0);
+    await page.waitForTimeout(1500);
+    expect(navigations.length).toBe(loads + 2);
+  });
+
+  // Criterion 2. WebKit has no virtual authenticator: there it is followed until the passkey is asked for.
+  it.each(['chromium', 'webkit'] as const)(
+    'a new phone pairing with a host at B while the site is at C: the page changes and goes on with the same link (%s)',
+    async (kind) => {
+      const h = await start({ hostApiVersion: API_VERSION + 1 });
+      const b = await h.release(API_VERSION + 1);
+      h.site.publish(b);
+      h.site.publish(await h.release(API_VERSION + 2));
+      const context = track(await (await h.browser(kind)).newContext({ viewport: { width: 390, height: 844 } }));
+      const page = await context.newPage();
+      let loads = 0;
+      page.on('load', () => loads++);
+      if (kind === 'chromium') await h.authenticator(page);
+
+      await page.goto(await h.pairingLink());
+
+      await pageOf(page, b);
+      const add = page.getByRole('button', { name: '添加通行密钥并连接' });
+      await add.waitFor(LONG);
+      expect(loads).toBe(2);
+      expect(new URL(page.url()).hash).toBe('');
+      expect(await h.passkeys()).toEqual([]);
+      if (kind === 'webkit') return;
+      await add.click();
+      await home(page);
+      expect(await h.passkeys()).toHaveLength(1);
+      // The app opens with a load of its own, as after every pairing.
+      expect(loads).toBe(3);
+    },
+  );
 
   // Nobody asks the versions again in the next two (no online event, no visibility change): before
   // W1 was fixed (3de3860) the first query ran before the tunnel had read its pairing and the version
   // page stayed without a notice.
-  it('W1 · a host older than the hosted Web: the version page says the host needs updating, unasked; never a reload', async () => {
-    const h = await start({ webApiVersion: API_VERSION + 1 });
-    expect(h.web.apiVersion).toBe(API_VERSION + 1);
+  it('a host whose page the site has no more: the page says to update the host, unasked; never a reload', async () => {
+    const h = await start();
+    const c = await h.release(API_VERSION + 2);
+    h.site.publish(c);
+    h.site.withdraw(h.web);
     const opened = await h.open({ session: await h.enrol() });
     await opened.page.getByRole('heading', { name: '暂时不能使用' }).waitFor(SHORT);
     const loads = opened.navigations.length;
-    await banner(opened.page, '这台 Mac 上的 Vibench 需要更新').waitFor({ timeout: 8000 });
+    await banner(opened.page, '这台 Mac 上的 Vibench 太久没更新').waitFor({ timeout: 8000 });
     await opened.page.getByRole('button', { name: '复制命令' }).waitFor(SHORT);
     const details = opened.page.locator('[aria-label="版本提示"] details');
     expect(await details.getAttribute('open')).toBeNull();
-    await h.tunnel.restartServer(API_VERSION + 1);
+    await h.tunnel.restartServer(c.apiVersion);
     await opened.page.getByRole('heading', { name: '暂时不能使用' }).waitFor({ state: 'detached', ...LONG });
     await home(opened.page);
     expect(opened.navigations.length).toBe(loads);
-    expect(await reloadMarks(opened.page)).toEqual([]);
     expect((await h.tunnel.localApi('GET', '/api/projects')).status).toBe(200);
   });
 
@@ -334,12 +404,10 @@ describe('16 · versions', () => {
     await home(opened.page);
     const loads = opened.navigations.length;
     await h.tunnel.restartServer(API_VERSION + 1);
-    // The offline shell must find a newer static build before reloading (web/hosted.md).
     await banner(opened.page, '网页还没有这个版本').waitFor(LONG);
     // The decision is made by now (the banner says it); a reload would follow within moments.
     await opened.page.waitForTimeout(2500);
     expect(opened.navigations.length).toBe(loads);
-    expect(await reloadMarks(opened.page)).toEqual([]);
     const local = await h.tunnel.localApi('GET', '/api/version');
     expect(local.status).toBe(200);
     expect(local.json.apiVersion).toBe(API_VERSION + 1);
@@ -360,7 +428,6 @@ describe('16 · versions', () => {
     await askAgain(opened.page);
     await opened.page.waitForTimeout(2000);
     expect(opened.navigations.length).toBe(loads);
-    expect(await reloadMarks(opened.page)).toEqual([]);
     expect(await opened.page.locator('[aria-label="版本提示"]').count()).toBe(0);
   });
 });

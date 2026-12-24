@@ -23,7 +23,7 @@ export async function permissionCheck(relayDir: string) {
 /** apps/server/src/auth/owner-commands.ts ServerStatus. */
 export interface ServerStatus {
   sessions?: { working: number; waiting: number };
-  update?: import('@vibench/http').UpdateStatus;
+  update?: Pick<import('@vibench/http').UpdateStatus, 'current' | 'latest' | 'waiting' | 'checkedAt' | 'error'>;
   version: string | null;
   build: string;
   migrations: number;
@@ -35,7 +35,11 @@ export interface ServerStatus {
     permissions?: PermissionReport | null;
     version: string;
     readiness: DeviceReadiness;
+    /** Whether the sessions on it can be used, while it is online. Without: a Server that did not tell. */
+    sessionsStore?: { state: 'ready' | 'unavailable'; reason?: string };
   }>;
+  /** Still used, and of a platform whose programs an update may have to wait for. Without: a Server up to 1.3.1. */
+  otherDevices?: Array<{ name: string; platform: string }>;
   listeners: Record<
     'server' | 'web' | 'lan' | 'devices',
     { host: string; port: number; listening: boolean; error: string | null } | null

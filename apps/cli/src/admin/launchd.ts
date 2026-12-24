@@ -2,8 +2,17 @@
 // `<home>/bin/vibench service-run <server|dispatcher>`, which delays restarts, waits for what the
 // service needs, cleans the environment, keeps the log and forwards stop signals to the child.
 // VIBENCH_LAUNCHCTL replaces launchctl in tests.
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, join } from 'node:path';
+import { accountHome, realPath } from '@vibench/home';
 
 export type ServiceName = 'server' | 'dispatcher';
 export const SERVICES: readonly ServiceName[] = ['server', 'dispatcher'];
@@ -87,6 +96,50 @@ export function plistContent(options: PlistOptions): string {
     entry('AbandonProcessGroup', '<false/>'),
     entry('StandardOutPath', string(log)),
     entry('StandardErrorPath', string(log)),
+    '</dict>',
+    '</plist>',
+    '',
+  ].join('\n');
+}
+
+/** The updater (updater.ts): only there while it has an update to do. */
+export const UPDATER_LABEL = 'com.vibench.updater';
+
+/**
+ * Its plist, which is not in ~/Library/LaunchAgents: launchd forgets it at logout. Runs once, and again right away when it
+ * was killed (SuccessfulExit: it always ends with 0 by itself). What it starts goes with it.
+ */
+export function updaterPlistContent(options: {
+  program: string[];
+  home: string;
+  env: Record<string, string>;
+  log: string;
+}): string {
+  const string = (value: string) => `<string>${xml(value)}</string>`;
+  const entry = (key: string, value: string) => `\t<key>${xml(key)}</key>${value}`;
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+    '<plist version="1.0">',
+    '<dict>',
+    entry('Label', string(UPDATER_LABEL)),
+    entry('ProgramArguments', `<array>${options.program.map(string).join('')}</array>`),
+    entry('WorkingDirectory', string(options.home)),
+    entry(
+      'EnvironmentVariables',
+      `<dict>${Object.entries(options.env)
+        .map(([key, value]) => `<key>${xml(key)}</key>${string(value)}`)
+        .join('')}</dict>`,
+    ),
+    // As the services it waits for: launchd takes a job for background work that may wait otherwise.
+    entry('ProcessType', string('Interactive')),
+    entry('RunAtLoad', '<true/>'),
+    entry('KeepAlive', '<dict><key>SuccessfulExit</key><false/></dict>'),
+    entry('ThrottleInterval', '<integer>1</integer>'),
+    entry('LimitLoadToSessionType', string('Aqua')),
+    entry('AbandonProcessGroup', '<false/>'),
+    entry('StandardOutPath', string(options.log)),
+    entry('StandardErrorPath', string(options.log)),
     '</dict>',
     '</plist>',
     '',
@@ -195,11 +248,15 @@ export interface Launchctl {
   /** Whether launchd may load it at login; kept by launchd across logins. */
   enable(label: string): void;
   disable(label: string): void;
+  /** What launchd says it does not load at login; null when it could not tell. */
+  printDisabled(): string | null;
 }
 
 export interface LaunchctlOptions {
   /** VIBENCH_LAUNCHCTL names a stand-in for /bin/launchctl; the whole env goes to it. */
   env?: Record<string, string | undefined>;
+  /** HOME of the installation whose services these are; the env's by default. */
+  osHome?: string;
   /** The gui/<uid> domain; this process's user by default. */
   uid?: number;
 }
@@ -207,12 +264,30 @@ export interface LaunchctlOptions {
 /** launchctl print's 113 and bootout's 3: there is no such job in the domain. */
 const NOT_LOADED = [3, 113];
 
+/**
+ * The stand-in, else the real launchctl, which is only for an installation in the account's own home: launchd loads no
+ * other's plists, and the labels are the same in every home. A host in a temporary one that has lost its stand-in on
+ * the way to a child process would stop the services the person uses (it did, on 2026-12-24).
+ */
+export function launchctlProgram(options: Omit<LaunchctlOptions, 'uid'>, account = accountHome): string {
+  const env = options.env ?? process.env;
+  if (env.VIBENCH_LAUNCHCTL) return env.VIBENCH_LAUNCHCTL;
+  const mine = options.osHome ?? env.HOME;
+  const home = account();
+  if (!mine || realPath(mine) !== realPath(home))
+    throw new Error(
+      `HOME（${mine || '没有设置'}）不是这个账号的主目录（${home}），不能管理这个账号的后台服务，什么都没有做`,
+    );
+  return '/bin/launchctl';
+}
+
 export function launchctl(options: LaunchctlOptions = {}): Launchctl {
   const env = options.env ?? process.env;
-  const bin = env.VIBENCH_LAUNCHCTL || '/bin/launchctl';
+  let bin: string | undefined;
   const domain = `gui/${options.uid ?? process.getuid!()}`;
   const target = (label: string) => `${domain}/${label}`;
   const run = (args: string[]) => {
+    bin ??= launchctlProgram(options);
     const result = Bun.spawnSync([bin, ...args], { env: env as Record<string, string>, stdin: 'ignore' });
     return { code: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString() };
   };
@@ -251,6 +326,10 @@ export function launchctl(options: LaunchctlOptions = {}): Launchctl {
     kickstart: (label, kick = {}) => void check(['kickstart', ...(kick.kill ? ['-k'] : []), target(label)]),
     enable: (label) => void check(['enable', target(label)]),
     disable: (label) => void check(['disable', target(label)]),
+    printDisabled: () => {
+      const result = run(['print-disabled', domain]);
+      return result.code === 0 ? result.stdout.trim() : null;
+    },
   };
 }
 

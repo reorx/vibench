@@ -3,14 +3,15 @@ import type { Preference } from './preference/schema.ts';
 import { applyPreference, changePreference, followCatalog, type Inspection } from './preference/runtime.ts';
 import { alertsInForce } from './clocks/quota-alert.ts';
 import { effectiveFeatures, featureOn } from './features.ts';
-import { QUESTIONS_CANCELLED_REASON, WORKER_HANDBACK } from '@vibench/prompts';
+import { HANDLED_DEFAULT_NOTE, isBlank, QUESTIONS_CANCELLED_REASON, WORKER_HANDBACK } from '@vibench/prompts';
+import { flagRow, forgetReport, reportFlag } from './components/flags.ts';
 import { cancelWorkerQuestions, openWorkerQuestionIds, saveGroupAnswer } from './components/questions.ts';
 import { addressee, mentionedName } from './control/address.ts';
 import { messageLinks, type MessageRef } from './components/message-refs.ts';
 import { checkVerdicts, rereadReviews, reviewed } from './components/reviews.ts';
 import { setTakeover } from './store.ts';
 import { type Ctx, coordinatorRow, routerContextLimit } from './context.ts';
-import { personRetries, processingBatch } from './control/delivery.ts';
+import { closeInterrupted, personRetries, processingBatch, sendInterrupt } from './control/delivery.ts';
 import { appendEntry } from './control/thread.ts';
 import { CoordinatorsError } from './host.ts';
 import {
@@ -243,10 +244,13 @@ function lifecycleEntry(ctx: Ctx, tx: Tx, id: string, content: Lifecycle, at: st
 
 export function end(ctx: Ctx, id: string, cause?: EndCause, scope?: CoordinatorTransaction) {
   return command(ctx, scope, (tx) => {
+    // Asked to stop already: over with the end, so that a reopen does not send the batch again.
+    const stopping = requireState(tx, id, 'open').routerInterrupt && openAttempt(tx, id);
+    if (stopping) closeInterrupted(ctx, tx, stopping, { reason: 'interrupted', sawTurnEnd: false });
     const row = requireState(tx, id, 'open');
     const at = ctx.now();
     const entry = lifecycleEntry(ctx, tx, id, { event: 'coordinator_ended', ...(cause && { cause }) }, at);
-    updateCoordinator(tx, id, { status: 'ended', endedAt: at });
+    updateCoordinator(tx, id, { status: 'ended', endedAt: at, routerHoldUntil: null });
     const attempt = openAttempt(tx, id);
     // Stopped already: left for a person (final), so that neither reopen nor tick sends the batch again.
     if (row.routerState === 'stopped' && row.routerReason && !row.routerReason.final)
@@ -333,6 +337,8 @@ export interface SayOptions extends Partial<CoordinatorTransaction> {
   refs?: MessageRef[];
   /** What the user does with files they were asked to review: only for the Router. */
   review?: MessageReview[];
+  /** The Flag the user reports as handled (F13): only for the Router, with nothing but words. */
+  handled?: string;
   /** The Worker the words are for, by name; the start of the words is not read then. */
   to?: string;
   /** session: said in that Worker's own session (only with to). */
@@ -353,6 +359,7 @@ export interface SayOptions extends Partial<CoordinatorTransaction> {
  * in the same one (step 1 of「一句带附件的话」). Returns the entry's seq; whom it went to is its to.
  */
 export function say(ctx: Ctx, coordinatorId: string, text: string, options: SayOptions = {}): number {
+  if (options.handled !== undefined) return reportHandled(ctx, coordinatorId, text, options.handled, options);
   const attachments = options.attachments ?? [];
   const refs = options.refs ?? [];
   const review = options.review ?? [];
@@ -382,7 +389,7 @@ export function say(ctx: Ctx, coordinatorId: string, text: string, options: SayO
     requireState(tx, coordinatorId, 'open');
     const worker = addressee(tx, coordinatorId, text, options.to);
     if (worker) return sayToWorker(ctx, tx, coordinatorId, worker.name, text, options);
-    const links = messageLinks(tx, coordinatorId, refs);
+    const links = messageLinks(tx, coordinatorId, refs, attachments);
     checkVerdicts(tx, coordinatorId, review);
     // Shelving with nothing said asks nothing of the Router: it reads it with what comes next.
     const silent =
@@ -417,6 +424,45 @@ export function say(ctx: Ctx, coordinatorId: string, text: string, options: SayO
     if (files.length) reviewed(tx, coordinatorId, { seq, kind: 'user.message', content }, files);
     if (attachments.length) keepAttachments(ctx, tx, coordinatorId, seq, attachments);
     return seq;
+  });
+}
+
+/**
+ * The user reports a Flag as handled: words for the Router whatever they begin with, the default note when there are
+ * none. The Router decides what becomes of the Flag; until then it does not wait for the user (components/flags.ts).
+ */
+function reportHandled(ctx: Ctx, id: string, text: string, handled: string, options: SayOptions): number {
+  const { to, via, takenOver, reactivate, refs, review, attachments } = options;
+  const more = [to, via, takenOver, reactivate].some((v) => v !== undefined);
+  if (more || refs?.length || review?.length || attachments?.length)
+    throw new CoordinatorsError('invalid_message', '报告 Flag 已处理时只能写附言，只发给 Coordinator。');
+  return command(ctx, options, (tx) => {
+    requireState(tx, id, 'open');
+    const n = /^F([1-9]\d*)$/.exec(handled)?.[1];
+    const flag = n === undefined ? undefined : flagRow(tx, id, Number(n));
+    if (!flag) throw new CoordinatorsError('not_found', `no Flag ${handled} in coordinator ${id}`, 'flag_not_found');
+    const at = ctx.now();
+    const content: UserMessageContent = {
+      text: isBlank(text) ? HANDLED_DEFAULT_NOTE : text,
+      handled: { flag: handled, title: flag.title },
+    };
+    const entry = appendEntry(ctx, tx, id, {
+      at,
+      kind: 'user.message',
+      from: 'user',
+      to: 'router',
+      expects: 'reply',
+      links: [handled],
+      content: { ...content },
+      byBatch: null,
+      byAttempt: null,
+      sessionId: null,
+      turn: null,
+      source: null,
+      sendId: options.sendId,
+    });
+    reportFlag(tx, id, flag.n, { entry, at });
+    return entry;
   });
 }
 
@@ -583,6 +629,8 @@ export function cancelMessage(ctx: Ctx, id: string, seq: number, scope?: Coordin
       throw new CoordinatorsError('not_allowed', 'the message was already sent', 'message_already_sent');
     setHeld(tx, id, seq, 'dropped', { kind: 'cancelled', at: ctx.now() });
     rereadReviews(tx, id, entry.links);
+    const { handled } = entry.content as unknown as UserMessageContent;
+    if (handled) forgetReport(tx, id, Number(handled.flag.slice(1)), seq);
     ctx.kick(id);
     ctx.afterCommit(() => {
       forgetDelivery(ctx, id, seq);
@@ -732,6 +780,31 @@ export function interruptWorker(ctx: Ctx, id: string, name: string): number {
       turn: null,
       source: null,
     });
+  });
+}
+
+/**
+ * The user stops the batch the Router is on (kb/plans/2026-12-23-router-interrupt/index.md): noted, and the
+ * interrupt goes out now or as soon as the session has a turn. How the batch ends is its turn's to say
+ * (delivery.ts closeInterrupted). That batch over already, or asked already: nothing changes; interrupting:
+ * whether it is being stopped now. Refused (router_not_processing): the Router waits or stopped.
+ */
+export function interruptRouter(ctx: Ctx, id: string, batch: number): { interrupting: boolean } {
+  return command(ctx, undefined, (tx) => {
+    const coordinator = requireState(tx, id, 'open');
+    if (processingBatch(tx, id)?.n !== batch) return { interrupting: false };
+    if (coordinator.routerInterrupt) return { interrupting: true };
+    if (coordinator.routerState !== 'processing')
+      throw new CoordinatorsError(
+        'not_allowed',
+        `the Coordinator is ${coordinator.routerState}: there is no turn to interrupt`,
+        'router_not_processing',
+      );
+    const routerInterrupt = { batch, at: ctx.now(), sentAt: null };
+    updateCoordinator(tx, id, { routerInterrupt });
+    sendInterrupt(ctx, tx, { ...coordinator, routerInterrupt });
+    ctx.changed(id);
+    return { interrupting: true };
   });
 }
 

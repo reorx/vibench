@@ -4,7 +4,7 @@ import { join, relative } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from '@vibench/test-kit';
 import { MIGRATIONS_DIR, openDatabase } from '../src/db/client.ts';
-import { appliedMigrations, checkIntegrity, migrateCheck, snapshot } from '../src/db/tools.ts';
+import { appliedMigrations, checkIntegrity, deviceMigrations, migrateCheck, snapshot } from '../src/db/tools.ts';
 import { smoke } from '../src/smoke.ts';
 import { SERVER_DIR, runCli } from './support/host.ts';
 
@@ -152,6 +152,45 @@ describe('migrate-check（升级前用新包的迁移试一份拷贝）', () => 
   });
 });
 
+describe('device-migrations（设备库，Dispatcher 的 sessions.sqlite）', () => {
+  /** A store as the Dispatcher leaves it on a clean close: WAL mode, no -wal content. */
+  function store(applied: Record<string, string>): string {
+    const path = join(temp(), 'sessions.sqlite');
+    const client = new DatabaseSync(path);
+    client.exec('PRAGMA journal_mode = WAL');
+    client.exec('CREATE TABLE __device_migrations (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL)');
+    const add = client.prepare('INSERT INTO __device_migrations VALUES (?, ?)');
+    for (const [name, at] of Object.entries(applied)) add.run(name, at);
+    client.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+    client.close();
+    return path;
+  }
+
+  it('条数和最后一条的时间；没有库、还没有迁移表时是 0', () => {
+    const path = store({ '1_a': '2026-12-01T00:00:00.000Z', '2_b': '2026-12-23T08:00:00.000Z' });
+    expect(deviceMigrations(path)).toEqual({ migrations: 2, lastAppliedAt: '2026-12-23T08:00:00.000Z' });
+    expect(deviceMigrations(join(temp(), 'sessions.sqlite'))).toEqual({ migrations: 0, lastAppliedAt: null });
+    const empty = join(temp(), 'sessions.sqlite');
+    new DatabaseSync(empty).close();
+    expect(deviceMigrations(empty)).toEqual({ migrations: 0, lastAppliedAt: null });
+  });
+
+  it('读过之后主文件的大小和时间不变，-wal 是空的：Dispatcher 的 .clean 标记仍然有效', () => {
+    const path = store({ '1_a': '2026-12-01T00:00:00.000Z' });
+    const before = statSync(path, { bigint: true });
+    deviceMigrations(path);
+    const after = statSync(path, { bigint: true });
+    expect([after.size, after.mtimeNs]).toEqual([before.size, before.mtimeNs]);
+    expect(statSync(`${path}-wal`, { throwIfNoEntry: false })?.size ?? 0).toBe(0);
+  });
+
+  it('不是数据库：抛错，不当作 0', () => {
+    const path = join(temp(), 'sessions.sqlite');
+    writeFileSync(path, 'not a database, but long enough to have a header'.repeat(4));
+    expect(() => deviceMigrations(path)).toThrow();
+  });
+});
+
 describe('命令行 db-tools', () => {
   it('输出一行 JSON；失败时退出码 1，标准错误里有原因', async () => {
     const path = database();
@@ -168,12 +207,14 @@ describe('命令行 db-tools', () => {
     // migrate-check changes the file it is given (and puts it back when it fails), so like an upgrade it gets one that
     // nothing else is reading.
     const checked = database();
-    const [count, failed, usage] = await Promise.all([
+    const [count, device, failed, usage] = await Promise.all([
       runCli('db-tools.ts', ['migrations', path], {}),
+      runCli('db-tools.ts', ['device-migrations', join(temp(), 'sessions.sqlite')], {}),
       runCli('db-tools.ts', ['migrate-check', checked, '--migrations', folder], {}),
       runCli('db-tools.ts', ['snapshot', path], {}),
     ]);
     expect(JSON.parse(count.stdout)).toEqual({ migrations: MIGRATION_NAMES.length });
+    expect(JSON.parse(device.stdout)).toEqual({ migrations: 0, lastAppliedAt: null });
     expect(failed.code).toBe(1);
     expect(failed.stdout).toBe('');
     expect(JSON.parse(failed.stderr.trim().split('\n').at(-1)!)).toMatchObject({

@@ -177,6 +177,8 @@ it('an acceptance page: its counts, the whole of it with what the user said last
       quote: null,
       file: null,
       text: '短一点',
+      images: [],
+      spot: null,
     },
   ]);
   expect((await detail()).tasks).toMatchObject([{ n: 1, page: 'A1-2' }]);

@@ -21,6 +21,8 @@ import {
   api,
   coordinatorDrafts,
   coordinatorOutbox,
+  flagReports,
+  sendReview,
   sync,
 } from '@/app/runtime.ts';
 import { CallDetail } from '@/features/coordinator/CallDetail.tsx';
@@ -28,6 +30,7 @@ import { middleLink } from '@/features/coordinator/window.ts';
 import { CoordinatorFileViewer } from '@/features/coordinator/CoordinatorFileViewer.tsx';
 import { ArtifactPage, RequestPage } from '@/features/coordinator/ArtifactPage.tsx';
 import { CoordinatorWorkPage, type CoordinatorWork } from '@/features/coordinator/CoordinatorWorkPage.tsx';
+import type { FlagReporting } from '@/features/coordinator/FlagReport.tsx';
 import { CoordinatorFrame, usePhone } from '@/features/coordinator/CoordinatorFrame.tsx';
 import { CoordinatorListPanel } from '@/features/coordinator/CoordinatorListPanel.tsx';
 
@@ -38,7 +41,6 @@ import { useRouterThreshold } from '@/features/coordinator/use-router-threshold.
 import type { ThreadReading } from '@/features/coordinator/ThreadColumn.tsx';
 import type { WorkerSessionView, WorkerTalk } from '@/features/coordinator/WorkersColumn.tsx';
 import { useStable } from '@/features/coordinator/stable.ts';
-import { sendReview } from '@/features/coordinator/use-reviewing.ts';
 import type { NarrowList } from '@/features/deck/sections.ts';
 import { useNow } from '@/features/workbench/use-now.ts';
 import {
@@ -315,6 +317,9 @@ const Opened = memo(function Opened({
     mutationKey: workerKey,
     mutationFn: (name: string) => sync.coordinators.interruptWorker(id, name),
   });
+  const interruptRouter = useMutation({
+    mutationFn: (batch: number) => sync.coordinators.interruptRouter(id, batch),
+  });
   const cancelKey = ['coordinator-cancel', id];
   const cancelMessage = useMutation({
     mutationKey: cancelKey,
@@ -327,6 +332,16 @@ const Opened = memo(function Opened({
   });
   // Said in the Worker's session it was pressed in, until something is cancelled or said there again.
   const [cancelRefused, setCancelRefused] = useState<{ name: string | null; text: string } | null>(null);
+  const reporting = useMemo<FlagReporting>(
+    () => ({
+      subscribe: flagReports.subscribe,
+      get: (n) => flagReports.get(id, n),
+      write: (n, note) => flagReports.write(id, n, note),
+      send: (n) => flagReports.send(id, n),
+    }),
+    [id],
+  );
+  useEffect(() => flagReports.settle(id, detail.flags), [id, detail.flags]);
   const [offers, setOffers] = useState(new Map<string, boolean>());
   const recordOffer = (name: string, event: 'first' | 'sent' | 'dismiss') => {
     setOffers((current) => new Map(current).set(name, updateOffer(current.get(name), event)));
@@ -474,7 +489,7 @@ const Opened = memo(function Opened({
     titleSetBy: meta.titleSetBy,
     life,
     where: {
-      project: projects.data?.find((project) => project.id === meta.projectId)?.name ?? meta.projectId,
+      project: projects.data?.find((project) => project.id === meta.projectId)?.name ?? null,
       device: device?.name ?? meta.deviceId,
       cwd: meta.cwd,
     },
@@ -672,7 +687,8 @@ const Opened = memo(function Opened({
           ? undefined
           : (artifact) => {
               setCommandError(null);
-              return sendReview(id, [{ artifact, verdict: 'shelved', words: '', items: [], annotations: [] }]).then(
+              const none = { words: '', wordPictures: [], items: [], marks: [], annotations: [] };
+              return sendReview(id, [{ artifact, verdict: 'shelved', ...none }]).then(
                 () => {
                   // An LGTM pressed in the viewer before and not sent no longer stands.
                   if (annotationDrafts.get(id, artifact).verdict) annotationDrafts.decide(id, artifact, null);
@@ -686,6 +702,18 @@ const Opened = memo(function Opened({
             }
       }
       onSwitchWorker={ended ? undefined : (name) => sync.coordinators.switchWorker(id, name)}
+      interrupting={{
+        stopping: interruptRouter.isPending,
+        interrupt: async () => {
+          const batch = detail.router.currentBlock;
+          if (batch !== null)
+            await attempt(
+              () => interruptRouter.mutateAsync(batch),
+              (error) => commandFailure('interrupt', error),
+            );
+        },
+      }}
+      reporting={reporting}
       cancelling={{
         pending: cancelling,
         failure: cancelRefused?.name === openName ? (cancelRefused?.text ?? null) : null,

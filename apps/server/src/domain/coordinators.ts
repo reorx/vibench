@@ -106,6 +106,7 @@ import {
   entryReads,
   entryView,
   pageView,
+  saidView,
   searchHitView,
 } from './coordinator-views.ts';
 
@@ -453,14 +454,14 @@ export class CoordinatorService {
     this.require(id);
     const annotations = this.coordinators.artifactAnnotations(id, key);
     if (!annotations) throw notFound('Artifact');
-    return { annotations };
+    return { annotations: annotations.map(saidView) };
   }
 
   artifactPage(id: string, key: string): CoordinatorAcceptancePageResponse {
     this.require(id);
     const read = this.coordinators.artifactPage(id, key);
     if (!read) throw notFound('Artifact');
-    return { ...read, page: pageView(read.page) };
+    return { ...read, page: pageView(read.page), said: read.said.map(saidView) };
   }
 
   artifactFile(id: string, key: string, path: string): ServedFile {
@@ -651,6 +652,12 @@ export class CoordinatorService {
   retry(id: string, user: string): CoordinatorRetryResponseVNext {
     this.require(id);
     coordinatorCommand(() => this.coordinators.retryRouter(id));
+    return this.routerResponse(id, user);
+  }
+
+  interruptRouter(id: string, batch: number, user: string): CoordinatorRetryResponseVNext {
+    this.require(id);
+    coordinatorCommand(() => this.coordinators.interruptRouter(id, batch));
     return this.routerResponse(id, user);
   }
 
@@ -845,6 +852,8 @@ function coordinatorCommand<T>(run: () => T): T {
         throw notFound('Worker');
       case 'message_not_found':
         throw new AppError(404, 'entry_not_found', '没有这条消息');
+      case 'flag_not_found':
+        throw notFound('Flag');
       case 'review_not_open':
         throw new AppError(409, error.refusal, '这个文件已经不在等你审阅');
       case 'switch_refused':
@@ -867,6 +876,7 @@ function coordinatorCommand<T>(run: () => T): T {
       case 'nothing_to_hand_back':
       case 'message_already_sent':
       case 'message_not_sent':
+      case 'router_not_processing':
         throw new AppError(409, `coordinator_${error.refusal}`, error.message);
     }
     switch (error.code) {

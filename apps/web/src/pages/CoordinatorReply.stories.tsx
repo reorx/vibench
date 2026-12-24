@@ -71,7 +71,8 @@ export const Desktop: Story = {
     await userEvent.click(await (await row(64)).findByRole('button', { name: '回复 Coordinator 的这条回复' }));
     expect(strip()).toHaveTextContent(`回复 Coordinator：${ASKING} 在问 --json 要不要`);
     await userEvent.keyboard('{Enter}');
-    const box = await body.findByRole('button', { name: /^回复 Coordinator：\s*search-cli 在问/ }, LONG);
+    // The recorded message's: the one drawn while it is being sent goes away under the click.
+    const box = (await row(71)).getByRole('button', { name: /^回复 Coordinator：\s*search-cli 在问/ });
     expect(strip()).toBeNull();
     expect(input).toHaveValue('');
     expect(sent()).toEqual([expect.objectContaining({ text: '要', refs: [{ to: 'E:64' }] })]);

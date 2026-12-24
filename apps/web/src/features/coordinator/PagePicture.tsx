@@ -3,6 +3,7 @@ import { Dialog } from 'radix-ui';
 import { type KeyboardEvent, type MouseEvent, type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import { artifacts } from '@/app/runtime.ts';
 import { ONLY_DOWNLOAD, usePreview } from '@/features/files/hosted-files.tsx';
+import './acceptance-page.css';
 
 // A picture of an acceptance page (AcceptancePage.tsx): in its item, and large over the viewer. On the hosted page
 // its bytes come through the tunnel, as every file's do (features/files/hosted-files.tsx).
@@ -12,6 +13,8 @@ export interface PictureSource {
   mime: string;
   /** What it shows, for who cannot see it. */
   alt: string;
+  /** This page made the address: there is nothing to read from the host. */
+  own?: boolean;
 }
 
 export interface Size {
@@ -24,17 +27,19 @@ type PictureProps = PictureSource & {
   onSize?: (size: Size) => void;
   /** It cannot be shown. */
   onFail?: () => void;
+  /** Stands in its place then, where there is no room for the way to try again. */
+  lost?: ReactNode;
 };
 
 export function Picture(props: PictureProps) {
-  return artifacts.access.kind === 'tunnel' ? <TunnelPicture {...props} /> : <OwnPicture {...props} />;
+  return artifacts.access.kind === 'tunnel' && !props.own ? <TunnelPicture {...props} /> : <OwnPicture {...props} />;
 }
 
-function OwnPicture({ url, alt, onSize, onFail }: PictureProps) {
+function OwnPicture({ url, alt, onSize, onFail, lost }: PictureProps) {
   const [attempt, setAttempt] = useState(0);
   const [broken, setBroken] = useState(false);
   if (broken)
-    return (
+    return lost ?? (
       <Unread
         onRetry={() => {
           setBroken(false);
@@ -49,14 +54,15 @@ function OwnPicture({ url, alt, onSize, onFail }: PictureProps) {
   return <Img key={attempt} src={url} alt={alt} onSize={onSize} onError={fail} />;
 }
 
-function TunnelPicture({ url, mime, alt, onSize, onFail }: PictureProps) {
+function TunnelPicture({ url, mime, alt, onSize, onFail, lost }: PictureProps) {
   const preview = usePreview(url, 'image', mime);
   const failed = preview.status === 'error';
   useLayoutEffect(() => {
     if (failed) onFail?.();
   }, [failed]);
   if (preview.status === 'loading') return <span aria-label="图片读取中" className="ap-reading" />;
-  if (preview.status === 'error') return <Unread why={ONLY_DOWNLOAD[preview.reason]} onRetry={preview.retry} />;
+  if (preview.status === 'error')
+    return lost ?? <Unread why={ONLY_DOWNLOAD[preview.reason]} onRetry={preview.retry} />;
   return <Img src={preview.value} alt={alt} onSize={onSize} onError={onFail} />;
 }
 
@@ -135,7 +141,7 @@ export function PictureLayer({
     <Dialog.Root open onOpenChange={(open) => !open && onClose()}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-[60] bg-[oklch(0.15_0.02_220/0.75)]" />
-        <Dialog.Content aria-describedby={undefined} className="ap-large" onKeyDown={keys}>
+        <Dialog.Content data-annotation-ui aria-describedby={undefined} className="ap-large" onKeyDown={keys}>
           <div className="ap-large-head">
             <Dialog.Title>{title}</Dialog.Title>
             {several ? <Switch names={pictures.map(({ name }) => name!)} at={at} onAt={onAt} /> : null}

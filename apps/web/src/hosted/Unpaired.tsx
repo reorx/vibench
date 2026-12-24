@@ -11,13 +11,15 @@ import { PairPage } from './PairPage.tsx';
 /**
  * The hosted page while this device has no pairing: 连接你的 Mac, and from a link (pasted, or the one
  * the page was opened with, `opened`, already gone from the address) the pairing itself. An iPhone's
- * Safari opened with a link first suggests the home screen app. `startPairing` connects to the
+ * Safari opened with a link first suggests the home screen app, but not again after the page changed for
+ * the link's host (`goesOn`): the pairing goes on where it was. `startPairing` connects to the
  * link's host (hosted/pairing-browser.ts; the stories' stand-in); once paired, `onPaired` opens the
  * app (the page loads again from the pairing it now reads).
  */
 export function Unpaired({
   device,
   opened,
+  goesOn = () => false,
   fromNotice,
   startPairing,
   onPaired,
@@ -25,13 +27,15 @@ export function Unpaired({
 }: {
   device: ShellDevice;
   opened?: string;
+  /** This page was opened by the one before it changing for the offer's host. */
+  goesOn?: (offer: PairingOffer) => boolean;
   /** Opened by a click on a notification of a host this device is no longer paired with (ConnectPage says so). */
   fromNotice?: boolean;
   startPairing: (offer: PairingOffer) => Promise<PairingControl>;
   onPaired: () => void;
   build?: OfferBuild;
 }) {
-  const [view, setView] = useState<View>(() => first(opened, device, build));
+  const [view, setView] = useState<View>(() => first(opened, device, build, goesOn));
   const [flow, setFlow] = useState<PairingControl>();
 
   const pair = (offer: PairingOffer) => {
@@ -83,11 +87,16 @@ type View =
   | { kind: 'pair'; offer: PairingOffer };
 
 /** Where the page starts: the link it was opened with, read as a pasted one would be. */
-function first(opened: string | undefined, device: ShellDevice, build: OfferBuild): View {
+function first(
+  opened: string | undefined,
+  device: ShellDevice,
+  build: OfferBuild,
+  goesOn: (offer: PairingOffer) => boolean,
+): View {
   if (opened === undefined) return { kind: 'connect' };
   const result = parseOffer(opened, build);
   if (!result.ok) return { kind: 'connect', problem: result.problem };
-  if (asksForHomeScreen(device)) return { kind: 'safari', link: opened, offer: result.offer };
+  if (asksForHomeScreen(device) && !goesOn(result.offer)) return { kind: 'safari', link: opened, offer: result.offer };
   return { kind: 'pair', offer: result.offer };
 }
 

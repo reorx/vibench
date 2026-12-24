@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
+import { SHELL_NOT_THERE, SHELL_USED } from '../src/lib/shell-protocol.ts';
 import { shellNotice, ShellUpdates } from '../src/lib/shell-update.ts';
 import { fakeWorker } from './support/shell-worker.ts';
 
 // The hosted page and its offline shell's new versions (kb/plans/2026-11-05-hosted-offline-shell.md PRD
 // 功能 2): a worker that serves another build than this page's, every file of it kept, is 新版本已就绪;
-// 刷新 hands the drafts over first; the notice can be closed for this page; and, for the version gate,
-// the page can ask the static site whether there is a newer web and hear how its download ends.
+// 刷新 hands the drafts over first; the notice can be closed for this page; and a page whose Mac has other
+// versions has the worker serve the one that goes with them.
 
 const PAGE = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const NEWER = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
@@ -45,7 +46,7 @@ describe('新版本已就绪', () => {
 
     worker.says(NEWER);
 
-    expect(shell.view.ready).toBe(NEWER);
+    expect(shell.view.ready).toEqual({ build: NEWER });
     expect(changed).toHaveBeenCalled();
     expect(shellNotice(shell.view)).toMatchObject({
       title: '新版本已就绪',
@@ -70,7 +71,7 @@ describe('新版本已就绪', () => {
     worker.says('cccccccccccccccccccccccccccccccccccccccc');
 
     expect(shellNotice(shell.view)).toBeUndefined();
-    expect(shell.view.ready).toBe('cccccccccccccccccccccccccccccccccccccccc');
+    expect(shell.view.ready).toEqual({ build: 'cccccccccccccccccccccccccccccccccccccccc' });
   });
 
   it('刷新：先交接草稿，再刷新', () => {
@@ -110,98 +111,47 @@ describe('新版本已就绪', () => {
     await shell.register();
     expect(worker.registered).toBe(1);
 
-    worker.finds = 'unreachable';
+    worker.unreachable = true;
     shell.check();
     await settle();
 
     expect(worker.updates).toBe(1);
-    expect(shell.view.search).toBe('idle');
     expect(shellNotice(shell.view)).toBeUndefined();
   });
 });
 
-describe('找新版本（给版本闸门）', () => {
-  it('静态站上没有更新的 sw.js：none', async () => {
+describe('换成 Mac 那一对的网页（给版本闸门和配对页）', () => {
+  const MAC = { apiVersion: 191, tunnelVersion: 1 };
+
+  it('交给 worker，换好了照它说的回答；这时不提示新版本已就绪，页面自己会刷新', async () => {
     const { shell, worker } = updates();
 
-    await shell.search();
+    const used = shell.use(MAC);
+    expect(worker.wanted).toEqual([MAC]);
+    worker.says(NEWER, MAC);
+    await worker.answers({ type: SHELL_USED, build: NEWER });
 
-    expect(worker.updates).toBe(1);
-    expect(shell.view.search).toBe('none');
+    expect(await used).toEqual({ type: SHELL_USED, build: NEWER });
+    expect(shell.view.ready).toEqual({ build: NEWER, versions: MAC });
+    expect(shellNotice(shell.view)).toBeUndefined();
   });
 
-  it('有：先是 downloading；装好后 worker 说出新构建：就绪', async () => {
+  it('没换成：照旧，之后有新版本仍会提示', async () => {
     const { shell, worker } = updates();
-    worker.finds = 'newer';
 
-    const searching = shell.search();
-    await settle();
-    expect(shell.view.search).toBe('downloading');
-
+    const used = shell.use(MAC);
+    await worker.answers({ type: SHELL_NOT_THERE, reason: 'offline' });
     worker.says(NEWER);
-    worker.installEnds(true);
-    await searching;
 
-    expect(shell.view.ready).toBe(NEWER);
-    expect(shell.view.search).toBe('idle');
+    expect(await used).toEqual({ type: SHELL_NOT_THERE, reason: 'offline' });
+    expect(shellNotice(shell.view)?.title).toBe('新版本已就绪');
   });
 
-  it('装好的消息还没到：问一次接管的 worker；它说的仍是这个构建：none', async () => {
-    const { shell, worker } = updates();
-    worker.finds = 'newer';
-    const searching = shell.search();
-    await settle();
-    const before = worker.asked;
-
-    worker.installEnds(true);
-    await searching;
-    expect(worker.asked).toBe(before + 1);
-    worker.says(PAGE);
-
-    expect(shell.view.search).toBe('none');
-    expect(shell.view.ready).toBeUndefined();
-  });
-
-  it('下载没完成（断网、空间不够，worker 被丢弃）：failed', async () => {
-    const { shell, worker } = updates();
-    worker.finds = 'newer';
-    const searching = shell.search();
-    await settle();
-
-    worker.installEnds(false);
-    await searching;
-
-    expect(shell.view.search).toBe('failed');
-  });
-
-  it('检查本身失败（连不上静态站）：failed', async () => {
-    const { shell, worker } = updates();
-    worker.finds = 'unreachable';
-
-    await shell.search();
-
-    expect(shell.view.search).toBe('failed');
-  });
-
-  it('已经就绪：不再检查；正在找：不重复检查', async () => {
-    const { shell, worker } = updates();
-    worker.finds = 'newer';
-    void shell.search();
-    void shell.search();
-    await settle();
-    expect(worker.updates).toBe(1);
-
-    worker.says(NEWER);
-    await shell.search();
-    expect(worker.updates).toBe(1);
-  });
-
-  it('浏览器没有 service worker：不受控制，找不到', async () => {
+  it('浏览器没有 service worker：换不了', async () => {
     const shell = new ShellUpdates(undefined, PAGE);
     shell.listen();
 
-    expect(shell.controlled()).toBe(false);
-    await shell.search();
-    expect(shell.view.search).toBe('failed');
+    expect(shell.supported).toBe(false);
+    expect(await shell.use(MAC)).toEqual({ type: SHELL_NOT_THERE, reason: 'none' });
   });
 });

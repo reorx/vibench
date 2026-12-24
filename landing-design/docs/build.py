@@ -89,7 +89,7 @@ def read_page(path, facts):
     from markdown.extensions.toc import slugify_unicode
 
     text = re.sub(r'<!--.*?-->', '', path.read_text(), flags=re.S)
-    text = re.sub(r'\{(install|upgrade|repo|version)\}', lambda m: facts[m[1]], text)
+    text = re.sub(r'\{(install|upgrade|repo)\}', lambda m: facts[m[1]], text)
     header = re.match(r'---\n(.*?)\n---[ \t]*\n', text, re.S)
     if not header:
         sys.exit(f'{path.name} 缺少 frontmatter')

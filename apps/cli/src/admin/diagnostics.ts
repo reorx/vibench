@@ -1,12 +1,15 @@
 // Private, manual copy only. Never interpolate a probe's error or any open string from a status response.
 import { existsSync, lstatSync } from 'node:fs';
 import { join } from 'node:path';
+import type { UpdateFailure, UpdateRun } from '@vibench/http';
 import { isVersion } from '../version.ts';
 import type { AdminContext } from './context.ts';
 import { eventSummary } from './diagnostic-events.ts';
-import { LABELS, SERVICES } from './launchd.ts';
+import { LABELS, SERVICES, UPDATER_LABEL } from './launchd.ts';
 import { readRelease } from './manifest.ts';
 import { serverStatus } from './owner.ts';
+import { readUpdateNow } from './progress.ts';
+import { foreignJob, foreignTo } from './services.ts';
 import { readMarker, type Marker, type Phase } from './state.ts';
 import { restartRecord } from './status.ts';
 
@@ -27,7 +30,59 @@ function interruption(marker: Marker | undefined): string {
     !Object.hasOwn(PHASES, marker.phase)
   )
     return '升级标记无法读取';
-  return (marker.kind === 'upgrade' ? '升级' : '回滚') + '未完成（' + PHASES[marker.phase] + '）';
+  const what = marker.kind === 'upgrade' ? '升级' : '回滚';
+  if (marker.recovery?.failedAt) return what + '中断后没能恢复原版本';
+  return what + '未完成（' + PHASES[marker.phase] + '）';
+}
+
+const KINDS: Record<UpdateRun['kind'], string> = { download: '下载', upgrade: '升级', rollback: '回滚' };
+const STEPS: Record<UpdateRun['step'], string> = {
+  downloading: '下载',
+  checking: '检查',
+  restarting: '重启',
+  confirming: '确认',
+  reverting: '换回',
+};
+const ENDED = { succeeded: '成功', cancelled: '已取消', failed: '失败' };
+const FAILURES: Record<UpdateFailure, string> = {
+  download: '下载不了',
+  verify: '没有通过检查',
+  disk: '磁盘空间不够',
+  rehearse: '处理不了现有的数据',
+  changed: '可更新的版本变了',
+  damaged: '下载好的坏了',
+  withdrawn: '新版本已撤回',
+  stop: '重启之前出错',
+  start_server: '主服务没有起来',
+  start_dispatcher: '设备服务没有起来',
+  device_store: '会话数据没有就绪',
+  crashed: '更新程序意外停止',
+  interrupted: '电脑重启或断电',
+};
+
+/** run/update.json, words from here only: a later version may have written it. */
+function progress(ctx: AdminContext, now: number): string {
+  const run = readUpdateNow(ctx.paths, now);
+  if (!run) return '没有更新记录';
+  if (run.state === 'running') return '正在' + KINDS[run.kind] + '（' + STEPS[run.step] + '）';
+  const code = run.failure?.code ?? '';
+  const why = Object.hasOwn(FAILURES, code) ? FAILURES[code as UpdateFailure] : '原因未知';
+  return '上次' + KINDS[run.kind] + ENDED[run.state] + (run.state === 'failed' ? '（' + why + '）' : '');
+}
+
+function updater(ctx: AdminContext, now: number): string {
+  let state = '加载和运行状态未取得';
+  let last = '更新记录无法读取';
+  try {
+    const printed = ctx.launchctl.print(UPDATER_LABEL);
+    state = foreignTo(printed, join(ctx.paths.run, 'updater.plist'), ctx.home)
+      ? '未加载 · 后台任务的名字被另一份安装占用'
+      : loadState(printed?.state);
+  } catch {}
+  try {
+    last = progress(ctx, now);
+  } catch {}
+  return '更新程序　' + state + ' · ' + last;
 }
 
 function installation(version: string): string {
@@ -167,7 +222,9 @@ export async function diagnostics(
     try {
       const printed = ctx.launchctl.print(LABELS[service]);
       available ||= installed || printed !== undefined;
-      state = loadState(printed?.state);
+      state = foreignJob(printed, service, ctx)
+        ? '未加载 · 后台任务的名字被另一份安装占用'
+        : loadState(printed?.state);
     } catch {}
     try {
       const file = lstatSync(join(paths.restart, service), { throwIfNoEntry: false });
@@ -182,6 +239,7 @@ export async function diagnostics(
     } catch {}
     lines.push((service === 'server' ? '主服务' : '设备服务') + '　' + state + ' · ' + restarts);
   }
+  lines.push(updater(ctx, now));
   const status = await owner(paths.relay, 1500).catch(() => undefined);
   lines.push(...serverLines(status));
   if (events) {

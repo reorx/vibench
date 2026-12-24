@@ -12,6 +12,7 @@
   },
   "devDependencies": {
     "@types/node": "^26.6.3",
+    "@vibench/http": "workspace:*",
     "@vibench/test-kit": "workspace:*",
     "typescript": "^7.0.2"
   },

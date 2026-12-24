@@ -5,6 +5,7 @@ import type {
   CoordinatorDetail,
   CoordinatorEntryVNext,
   CoordinatorFlag,
+  CoordinatorHandledFlag,
   CoordinatorMessageReview,
   CoordinatorQuestion,
   CoordinatorQuestionAnswerInput,
@@ -90,6 +91,22 @@ export function userSays(seq: number, at: string, text: string, inBatch: number 
     at,
     { kind: 'user.message', content: { text } },
     { from: 'user', to: 'router', expects: 'reply', placement: placed({ inBatch }) },
+  );
+}
+
+/** The user reports a Flag as handled, with their note or the default one. */
+export function userHandled(
+  seq: number,
+  at: string,
+  handled: CoordinatorHandledFlag,
+  text: string,
+  inBatch: number | null = null,
+): CoordinatorEntryVNext {
+  return entry(
+    seq,
+    at,
+    { kind: 'user.message', content: { text, handled } },
+    { from: 'user', to: 'router', expects: 'reply', links: [handled.flag], placement: placed({ inBatch }) },
   );
 }
 
@@ -552,6 +569,7 @@ export function flag(n: number, title: string, fields: Partial<CoordinatorFlag> 
     createdAt: at,
     updatedAt: at,
     checkMute: null,
+    reported: null,
     ...fields,
   };
 }
@@ -709,6 +727,8 @@ export function detailOf(summary: CoordinatorSummary, fields: Partial<Coordinato
       needsUser: summary.attention.some(({ kind }) => kind === 'router'),
       autoRetries: 0,
       switchRequested: false,
+      interrupting: false,
+      holdUntil: null,
       session: null,
       sessions: [],
       authSource: null,

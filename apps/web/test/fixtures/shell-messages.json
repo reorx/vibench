@@ -1,0 +1,137 @@
+{
+  "about": "What pages on people's phones send the service worker, and read from it, as the builds that did so sent it. A page of ninety days ago runs under today's worker: add samples, never change or drop one while the site may still keep a page that sends it (test/shell-protocol.test.ts).",
+  "pageToWorker": [
+    {
+      "since": "API 162",
+      "means": "ask",
+      "message": {
+        "type": "vibench:shell-ask"
+      }
+    },
+    {
+      "since": "API 197",
+      "means": "use",
+      "message": {
+        "type": "vibench:shell-use",
+        "apiVersion": 162,
+        "tunnelVersion": 1
+      }
+    },
+    {
+      "since": "API 162",
+      "means": "download",
+      "message": {
+        "type": "vibench-download",
+        "id": "0123456789abcdef0123456789abcdef",
+        "filename": "报告.pdf",
+        "size": 5,
+        "generation": 3
+      }
+    },
+    {
+      "since": "API 162",
+      "means": "download",
+      "message": {
+        "type": "vibench-download",
+        "id": "fedcba9876543210fedcba9876543210",
+        "filename": "log.txt",
+        "generation": 3
+      }
+    }
+  ],
+  "pageOnDownloadPort": [
+    {
+      "since": "API 162",
+      "message": {
+        "type": "chunk"
+      },
+      "bytes": "hello"
+    },
+    {
+      "since": "API 162",
+      "message": {
+        "type": "end"
+      }
+    }
+  ],
+  "workerToPage": [
+    {
+      "since": "API 162",
+      "means": "ready",
+      "message": {
+        "type": "vibench:shell-ready",
+        "build": "5cb0a9a52"
+      }
+    },
+    {
+      "since": "API 197",
+      "means": "ready",
+      "message": {
+        "type": "vibench:shell-ready",
+        "build": "c968e9c11",
+        "apiVersion": 191,
+        "tunnelVersion": 1
+      }
+    },
+    {
+      "since": "API 162",
+      "means": "notice",
+      "message": {
+        "type": "vibench:notice",
+        "entry": "/notification?host=rh_Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7x&version=162&issue=iss_01K8ZB7J4S5QX9Q2V3W4E5R6T7",
+        "generation": 3
+      }
+    },
+    {
+      "since": "API 197",
+      "means": "answer",
+      "message": {
+        "type": "vibench:shell-used",
+        "build": "c968e9c11"
+      }
+    },
+    {
+      "since": "API 197",
+      "means": "answer",
+      "message": {
+        "type": "vibench:shell-not-there",
+        "reason": "none"
+      }
+    },
+    {
+      "since": "API 197",
+      "means": "answer",
+      "message": {
+        "type": "vibench:shell-not-there",
+        "reason": "offline"
+      }
+    }
+  ],
+  "workerOnDownloadPort": [
+    {
+      "since": "API 162",
+      "message": {
+        "type": "registered"
+      }
+    },
+    {
+      "since": "API 162",
+      "message": {
+        "type": "claimed"
+      }
+    },
+    {
+      "since": "API 162",
+      "message": {
+        "type": "credit",
+        "bytes": 65536
+      }
+    },
+    {
+      "since": "API 162",
+      "message": {
+        "type": "cancel"
+      }
+    }
+  ]
+}

@@ -145,9 +145,15 @@ vibench logs
 <li><strong>怎么办</strong>：先确认 Mac 开着、没有睡眠（在终端运行 <code>vibench status</code> 可以查看无人值守还要满足的条件）。遇到版本提示时照页面上的说明操作，详见<a href="/docs/phone#mac-升级前后">在手机上用</a>。配对二维码过期了，重新打开一个再扫。</li>
 </ul>
 <h2 id="升级失败">升级失败</h2>
-<p>下载、校验或试跑迁移失败时还没切换，原版本不动，终端会直接报原错误；进入切换阶段后失败，程序会尝试自动退回原来的版本（退回成功时提示「升级没有成功（……），已退回 ……」）。如果退回本身也出错，先按报错排除故障，再运行 <code>vibench upgrade --recover</code> 重新尝试退回；如果文件已换回但旧服务没起来，运行 <code>vibench status</code> 和 <code>vibench logs</code> 排查。如果升级中途因断电或关终端被打断，运行 <code>vibench upgrade --recover</code> 收拾现场；装好后想手动退回上一版，运行 <code>vibench rollback</code>。详见<a href="/docs/upgrade#出了问题">升级</a>。</p>
+<ul>
+<li><strong>还没重启就失败</strong>（下载、校验或试跑迁移）：原版本不会动，网页或终端会写明原因，可以再试一次。</li>
+<li><strong>新版本起不来</strong>：程序会自动换回原来的版本，数据和重启前一样。</li>
+<li><strong>中途断电或 Mac 重启了</strong>：从 1.4.0 及之后的版本更新时，重新登录后会自动换回原来的版本；从更早的版本更新，或者等不及，就在终端运行 <code>vibench upgrade --recover</code>。</li>
+<li><strong>网页写着「更新后一直没有连上」，或者打不开</strong>：在 Mac 的终端运行 <code>vibench status</code>，看停在哪一步，照它写的命令做；日志用 <code>vibench logs</code> 看。</li>
+</ul>
+<p>装好后想手动退回上一版，运行 <code>vibench rollback</code>。详见<a href="/docs/upgrade#出了问题">升级</a>。</p>
 <h2 id="下载不下来">下载不下来</h2>
-<p>安装或升级时提示「下载失败」，在终端里设置 <code>HTTPS_PROXY</code> 环境变量后再重新运行原来的命令即可。详见<a href="/docs/install#下载不下来">安装</a>。</p>
+<p>安装或升级时提示「下载失败」，或者网页上写着「没有下载完」，在终端里设置 <code>HTTPS_PROXY</code> 环境变量，再运行安装命令或 <code>vibench upgrade</code> 即可。详见<a href="/docs/install#下载不下来">安装</a>。</p>
 <h2 id="还是不行">还是不行</h2>
 <p>Vibench 不会自动上报错误，需要由你自己预览、检查后再决定把哪些内容发出去。</p>
 <h3 id="使用内置反馈与终端诊断推荐">使用内置反馈与终端诊断（推荐）</h3>

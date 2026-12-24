@@ -10,6 +10,7 @@ import {
   unlinkSync,
 } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
+import { accountHome } from '@vibench/home';
 import type { AdminContext } from './context.ts';
 import type { HomeSources } from './home.ts';
 import { parseRelease, parseBuild } from './package.ts';
@@ -59,8 +60,8 @@ const broad = new Set([
 export function verifyCaller(sources: HomeSources, root: string) {
   if (!sources.compiled || realpathSync.native(sources.execPath) !== join(root, 'bin/vibench'))
     throw new Error('请用安装根目录里的 bin/vibench 卸载，不能从源码或其他副本卸载 ' + root);
-  // Bun's homedir() and userInfo() both trust HOME. Only the isolated launchctl harness uses a synthetic HOME.
-  const account = Bun.spawnSync(['/usr/bin/id', '-P']).stdout.toString().split(':')[8];
+  // Only the isolated launchctl harness uses a synthetic HOME.
+  const account = accountHome();
   const sandbox =
     sources.env.VIBENCH_LAUNCHCTL?.startsWith(sources.osHome + '/') &&
     sources.osHome !== account &&
@@ -69,7 +70,6 @@ export function verifyCaller(sources: HomeSources, root: string) {
     root.startsWith(sources.osHome + '/') &&
     sources.env.FAKE_TOOL_STATE?.startsWith(sources.osHome + '/');
   if (
-    !account ||
     (!sandbox && account !== sources.osHome) ||
     root === account ||
     account.startsWith(root + '/') ||

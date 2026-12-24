@@ -19,6 +19,9 @@ import { usePalette } from './theme.tsx';
 import { ConnectionSignals } from './ConnectionSignals.tsx';
 import { ShellUpdateBanner } from './ShellUpdateBanner.tsx';
 import { TopBanners } from './TopBanners.tsx';
+import { UpdateScope } from '@/features/update/UpdateScope.tsx';
+import { UpdateStrip } from '@/features/update/UpdateStrip.tsx';
+import { useThroughRestart } from '@/features/update/use-through-restart.ts';
 import { TrafficRecorderPanel } from './TrafficRecorderPanel.tsx';
 import { VersionBanner } from './VersionBanner.tsx';
 
@@ -61,6 +64,14 @@ function PendingPage() {
 function AppPages() {
   const me = useMe();
   const loggedIn = me.data !== undefined;
+  return (
+    <UpdateScope reads={loggedIn}>
+      <LoggedInPages me={me} loggedIn={loggedIn} />
+    </UpdateScope>
+  );
+}
+
+function LoggedInPages({ me, loggedIn }: { me: ReturnType<typeof useMe>; loggedIn: boolean }) {
   useAppliedSignals(loggedIn);
   const { pathname } = useLocation();
   const lastPage = useRef<string | undefined>(undefined);
@@ -86,13 +97,21 @@ function AppPages() {
     return () => stream.stop();
   }, [loggedIn]);
 
+  const lost = me.error instanceof ApiError && me.error.status === 401;
+  // Opened in the middle of an update: nobody is let in before the new version has proved itself.
+  const waiting = useThroughRestart({
+    failed: me.isError && !loggedIn && !lost,
+    read: async () => (await me.refetch()).isError,
+  });
+
   const versionOnly = (
     <TopBanners>
+      <UpdateStrip />
       <VersionBanner />
       <ShellUpdateBanner />
     </TopBanners>
   );
-  if (me.isPending)
+  if (me.isPending || waiting)
     return (
       <>
         {versionOnly}
@@ -101,7 +120,7 @@ function AppPages() {
     );
   // A lost login is handled by the API client: it goes to the login page by itself. Versions that
   // differ are what the notice says.
-  if (me.error instanceof ApiError && me.error.status === 401) return versionOnly;
+  if (lost) return versionOnly;
   // What was read stays on the page while the versions differ: the notice says why nothing more comes.
   if (me.error instanceof VersionMismatchError && !loggedIn) return versionOnly;
   // Read once, the page stays whatever a later read finds: the connection's notice says why.
@@ -124,6 +143,7 @@ function AppPages() {
     <>
       <ScrollRestoration />
       <TopBanners>
+        <UpdateStrip />
         <VersionBanner />
         <ShellUpdateBanner />
         <ClaudeGuardBanner />

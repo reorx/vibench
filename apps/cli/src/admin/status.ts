@@ -1,11 +1,14 @@
 // `vibench status [--json]` (spec 逻辑变动 status): the installed version and build, the two services
 // (launchd's view, the last start, automatic restarts), the relay (relay.mjs status, 1.5 s), the devices and
 // listeners the running Server reports (owner socket server_status), the latest upgrade snapshot and what
-// backups/ and data/failed-* take, an upgrade cut short, and the unattended conditions with their fixes.
+// backups/ and data/failed-* take, an upgrade under way, cut short or undone, and the unattended conditions with
+// their fixes.
 // `--json` is for scripts (deploy_all.sh reads the top-level `build`). Every part that cannot be read says
 // why instead of failing the whole command.
 import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { UpdateRun } from '@vibench/http';
+import { programsFor, updateRunOf } from '@vibench/home';
 import { readConfig } from './config.ts';
 import type { AdminContext } from './context.ts';
 import { LABELS, SERVICES, type ServiceName } from './launchd.ts';
@@ -13,7 +16,12 @@ import { readBuild, readRelease } from './manifest.ts';
 import { APPLY_CODE, REVOKED } from './ops.ts';
 import { relayStatus, type RelayStatus } from './node-admin.ts';
 import { serverStatus, type ServerStatus } from './owner.ts';
-import { linkedVersion, readMarker, type Marker } from './state.ts';
+import { deviceStorePath, failedStores, COPY_DIR } from './device-store.ts';
+import { readUpdateNow } from './progress.ts';
+import { startProblem } from './recovery.ts';
+import { foreignJob, foreignNotice } from './services.ts';
+import { readyVersion } from './staged.ts';
+import { changeOf, interruptedNotice, linkedVersion, lockHeld, readMarker, readState, type Marker } from './state.ts';
 import { unattended, type UnattendedReport } from './unattended.ts';
 
 interface ServiceStatus {
@@ -21,6 +29,8 @@ interface ServiceStatus {
   /** launchctl's word for it (`running`, `not running`, …), when it knows the job. */
   state: string | null;
   pid: number | null;
+  /** The plist of another installation that has the service's label in launchd; ours is then not loaded. */
+  foreign: string | null;
   /** Automatic restarts since the last start someone asked for (run/restart/<service>). */
   autoRestarts: number;
   lastAutoRestart: string | null;
@@ -34,11 +44,18 @@ export interface HostStatus {
   build: string | null;
   previous: string | null;
   interrupted: Marker | null;
+  /** The marker's change in words, and why a service was not started after it; empty without one. */
+  interruption: string[];
+  /** The last change was cut short and undone, by itself or by `upgrade --recover`. */
+  undone: { change: string; version: string; at: string } | null;
+  /** The update under way or the last one, and the version that is downloaded and waits for the restart. */
+  update: { run: UpdateRun | null; ready: string | null };
   services: Record<ServiceName, ServiceStatus>;
   relay: RelayStatus | { error: string };
   server: ServerStatus | { error: string };
   snapshot: { path: string; at: string | null; bytes: number } | null;
-  storage: { backupsBytes: number; failed: Array<{ path: string; bytes: number }> };
+  /** storeCopiesBytes: of backupsBytes, the copies of the sessions, which share their blocks with the original. */
+  storage: { backupsBytes: number; storeCopiesBytes: number; failed: Array<{ path: string; bytes: number }> };
   unattended: UnattendedReport;
   warnings: string[];
 }
@@ -75,7 +92,33 @@ function storage(ctx: AdminContext): HostStatus['storage'] {
         .filter((name) => name.startsWith('failed-'))
         .map((name) => ({ path: join(data, name), bytes: bytesOf(join(data, name)) }))
     : [];
-  return { backupsBytes: existsSync(backups) ? bytesOf(backups) : 0, failed };
+  const store = deviceStorePath(ctx);
+  const copies = existsSync(backups)
+    ? readdirSync(backups)
+        .map((name) => join(backups, name, COPY_DIR))
+        .filter(existsSync)
+    : [];
+  return {
+    backupsBytes: existsSync(backups) ? bytesOf(backups) : 0,
+    storeCopiesBytes: copies.reduce((sum, dir) => sum + bytesOf(dir), 0),
+    failed: [...failed, ...(store ? failedStores(store) : [])],
+  };
+}
+
+function interruption(ctx: AdminContext, marker: Marker | undefined): string[] {
+  if (!marker) return [];
+  const problems = marker.recovery?.failedAt ? SERVICES.map((service) => startProblem(ctx, service)) : [];
+  return [interruptedNotice(marker, lockHeld(ctx.paths)), ...problems.filter((problem) => problem !== undefined)];
+}
+
+function undone(ctx: AdminContext): HostStatus['undone'] {
+  const last = readState(ctx.paths).history.at(-1);
+  return last?.recovered ? { change: changeOf(last), version: last.from, at: last.at } : null;
+}
+
+function update(ctx: AdminContext, version: string): HostStatus['update'] {
+  const run = readUpdateNow(ctx.paths);
+  return { run: run ? updateRunOf(run) : null, ready: readyVersion(ctx.paths, version)?.info.version ?? null };
 }
 
 export function restartRecord(
@@ -98,9 +141,12 @@ export function restartRecord(
 }
 
 function serviceStatus(ctx: AdminContext, service: ServiceName): ServiceStatus {
-  const printed = ctx.launchctl.print(LABELS[service]);
+  const job = ctx.launchctl.print(LABELS[service]);
+  const foreign = foreignJob(job, service, ctx) ?? null;
+  const printed = foreign ? undefined : job;
   return {
-    loaded: ctx.services.loaded(service),
+    foreign,
+    loaded: !foreign && ctx.services.loaded(service),
     state: printed?.state ?? null,
     pid: printed?.pid ?? null,
     ...restartRecord(ctx, service),
@@ -120,6 +166,7 @@ export async function hostStatus(ctx: AdminContext): Promise<HostStatus> {
   } catch (error) {
     warnings = [(error as Error).message];
   }
+  const marker = readMarker(paths);
   const server = await serverStatus(paths.relay, 1500).catch((error: Error) => ({ error: error.message }));
   return {
     permissionHolder: 'error' in server ? null : (server.devices.find((d) => d.loopback)?.permissions?.holder ?? null),
@@ -128,7 +175,10 @@ export async function hostStatus(ctx: AdminContext): Promise<HostStatus> {
     channel: release.channel ?? null,
     build,
     previous: linkedVersion(paths.previous) ?? null,
-    interrupted: readMarker(paths) ?? null,
+    interrupted: marker ?? null,
+    interruption: interruption(ctx, marker),
+    undone: undone(ctx),
+    update: update(ctx, release.version),
     services: Object.fromEntries(SERVICES.map((service) => [service, serviceStatus(ctx, service)])) as Record<
       ServiceName,
       ServiceStatus
@@ -142,9 +192,31 @@ export async function hostStatus(ctx: AdminContext): Promise<HostStatus> {
   };
 }
 
+const STEPS: Record<UpdateRun['step'], (run: UpdateRun) => string> = {
+  downloading: ({ to, download }) =>
+    `正在下载 ${to}${download ? `（${MB(download.received)}，共 ${MB(download.size)}）` : ''}`,
+  checking: ({ to }) => `正在检查 ${to}`,
+  restarting: ({ to }) => `正在重启到 ${to}`,
+  confirming: ({ to }) => `${to} 已经启动，正在确认`,
+  reverting: ({ to, from }) => `${to} 没有成功，正在换回 ${from}`,
+};
+const KINDS: Record<UpdateRun['kind'], string> = { download: '下载', upgrade: '更新到', rollback: '回滚到' };
+
+/** What is under way, or how the last one ended and what waits for the restart. */
+export function updateLines({ run, ready }: HostStatus['update']): string[] {
+  if (run?.state === 'running') return [`更新：${STEPS[run.step](run)}`];
+  const waiting = ready ? [`更新：${ready} 已下载，等重启（运行 vibench upgrade，或在网页上点「重启更新」）`] : [];
+  // A download that went through is what waits; with nothing waiting it has been installed or dropped since.
+  if (!run || (run.kind === 'download' && run.state === 'succeeded')) return waiting;
+  const result = run.state === 'succeeded' ? '成功。' : run.state === 'cancelled' ? '已取消。' : `没有成功。${run.failure?.message ?? ''}`;
+  const at = new Date(run.finishedAt ?? run.startedAt).toISOString();
+  return [`上次${KINDS[run.kind]} ${run.to}（${at}）：${result}${run.log ? `日志 ${run.log}` : ''}`, ...waiting];
+}
+
 const MB = (bytes: number) => `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 
 function serviceLine(service: ServiceName, s: ServiceStatus): string {
+  if (s.foreign) return `${service}：没有运行。${foreignNotice(service, s.foreign)}`;
   const state = s.loaded ? `运行中${s.pid ? `（pid ${s.pid}）` : ''}` : '没有运行';
   const restarts = s.autoRestarts ? `，自动重启过 ${s.autoRestarts} 次（最近 ${s.lastAutoRestart ?? '未知'}）` : '';
   return `${service}：${state}${restarts}`;
@@ -193,10 +265,9 @@ export function renderStatus(s: HostStatus): string {
     `目录：${s.home}`,
     s.previous ? `上一个版本：${s.previous}（vibench rollback 回到它）` : '上一个版本：没有',
   ];
-  if (s.interrupted)
-    lines.push(
-      `！上次的${s.interrupted.kind === 'upgrade' ? '升级' : '回滚'}（${s.interrupted.from} → ${s.interrupted.to}）在「${s.interrupted.phase}」中断了：运行 vibench upgrade --recover`,
-    );
+  for (const line of s.interruption) lines.push(`！${line}`);
+  if (s.undone && !s.interrupted) lines.push(`上次的${s.undone.change}中断了，已在 ${s.undone.at} 退回 ${s.undone.version}`);
+  lines.push(...updateLines(s.update));
   lines.push(serviceLine('server', s.services.server), serviceLine('dispatcher', s.services.dispatcher));
   const update = 'error' in s.server ? undefined : s.server.update;
   if (update && (update.checkedAt !== null || update.error)) {
@@ -204,9 +275,11 @@ export function renderStatus(s: HostStatus): string {
       update.checkedAt === null ? '尚未成功检查' : '上次成功检查 ' + new Date(update.checkedAt).toISOString();
     const available = update.latest
       ? '可以更新到 ' + update.latest.version + '，运行 vibench upgrade'
-      : update.error
-        ? ''
-        : '没有新版';
+      : update.waiting
+        ? `${update.waiting.version} 已发布，正在等 ${programsFor(update.waiting.platforms)}`
+        : update.error
+          ? ''
+          : '没有新版';
     lines.push('稳定版：' + [available, last, update.error].filter(Boolean).join('，'));
   }
   lines.push(relayLine(s.relay), ...serverLines(s.server));
@@ -232,8 +305,11 @@ export function renderStatus(s: HostStatus): string {
       ? `最近的升级快照：${s.snapshot.path}（${s.snapshot.at ?? '时间未知'}，${MB(s.snapshot.bytes)}）`
       : '最近的升级快照：没有',
     `backups/ 共 ${MB(s.storage.backupsBytes)}` +
+      (s.storage.storeCopiesBytes
+        ? `（其中会话数据的副本 ${MB(s.storage.storeCopiesBytes)}，和原来的共用磁盘空间，实际占用比这少）`
+        : '') +
       (s.storage.failed.length
-        ? `；升级失败时留下的库 ${s.storage.failed.map((f) => `${f.path}（${MB(f.bytes)}）`).join('、')}，确认不要了可以删`
+        ? `；退回时换下来的数据 ${s.storage.failed.map((f) => `${f.path}（${MB(f.bytes)}）`).join('、')}，确认不要了可以删`
         : ''),
   );
   for (const warning of s.warnings) lines.push(`config.toml：${warning}`);

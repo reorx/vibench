@@ -1,5 +1,5 @@
 import { afterAll, afterEach, expect, it } from 'bun:test';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync, existsSync, statSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, realpathSync, rmSync, existsSync, statSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -37,7 +37,7 @@ esac
 `,
       { mode: 0o700 },
     );
-    const input = { home: h, vibenchHome: join(h, '.vibench'), executable: join(h, 'dispatcher'), path: bin + ':/usr/bin:/bin', uid: 501 };
+    const input = { home: h, vibenchHome: join(h, '.vibench'), executable: join(h, 'dispatcher'), path: bin + ':/usr/bin:/bin', uid: 1 };
     await installService(input);
     writeFileSync(join(h, 'calls'), '');
     const reload = installService({ ...input, path: input.path + ':/new-tools', ...(state === 'stuck' ? { bootoutTimeoutMs: 100 } : {}) });
@@ -55,14 +55,14 @@ esac
 it('installs escaped plist, snapshots PATH and uses fake launchctl bootstrap then kickstart', async () => {
   const h = home(), bin = join(h, 'fake'); mkdirSync(bin);
   writeFileSync(join(bin, 'launchctl'), '#!/bin/sh\nprintf "%s\\n" "$*" >> "$HOME/calls"\nif [ "$1" = print ]; then test -f "$HOME/loaded"; else touch "$HOME/loaded"; fi\n', { mode: 0o700 });
-  const input = { home: h, vibenchHome: join(h, '.vibench'), executable: join(h, 'bin & tools/dispatcher'), path: bin + ':/usr/bin:/bin', uid: 501 };
+  const input = { home: h, vibenchHome: join(h, '.vibench'), executable: join(h, 'bin & tools/dispatcher'), path: bin + ':/usr/bin:/bin', uid: 1 };
   await installService(input); await installService(input);
   const plist = readFileSync(join(h, 'Library/LaunchAgents/com.vibench.dispatcher.plist'), 'utf8');
   expect(plist).toContain('bin &amp; tools/dispatcher'); expect(plist).toContain(input.path);
   expect(plist).toContain('<key>RunAtLoad</key><true/>'); expect(plist).toContain('<key>KeepAlive</key><true/>');
   const calls = readFileSync(join(h, 'calls'), 'utf8');
-  expect(calls).toContain(`bootstrap gui/501 ${h}/Library/LaunchAgents/com.vibench.dispatcher.plist`);
-  expect(calls).toContain('kickstart -k gui/501/com.vibench.dispatcher');
+  expect(calls).toContain(`bootstrap gui/1 ${h}/Library/LaunchAgents/com.vibench.dispatcher.plist`);
+  expect(calls).toContain('kickstart -k gui/1/com.vibench.dispatcher');
 });
 for (const failure of ['protocol', 'checksum', 'http', 'reason', 'none']) it(`self-update validates ${failure}, preserves old binary on failure and backs off across restarts`, async () => {
   const h = home(), executable = join(h, 'dispatcher'), stateDir = join(h, 'state');
@@ -102,7 +102,7 @@ function readPlist(h: string): { ProcessType?: string; ProgramArguments: string[
 it('the plist has no --config, logs under the Vibench home, and HOME is all launchd needs to find the config', async () => {
   const h = home(), root = join(h, '.vibench'), path = launchctlPath, executable = join(root, 'bin/vibench-dispatcher');
   mkdirSync(root, { recursive: true }); writeFileSync(join(root, 'dispatcher.toml'), 'server_url = "http://127.0.0.1:9"\ntoken = "t"\n');
-  await installService({ home: h, vibenchHome: root, executable, path, uid: 501 });
+  await installService({ home: h, vibenchHome: root, executable, path, uid: 1 });
   const plist = readPlist(h);
   expect(plist.ProgramArguments).toEqual([executable]);
   expect(plist.ProcessType).toBe('Interactive');
@@ -121,7 +121,7 @@ it('the plist has no --config, logs under the Vibench home, and HOME is all laun
 });
 it('a non-default Vibench home goes into the plist as VIBENCH_HOME', async () => {
   const h = home(), root = join(h, 'vibench & home'), path = launchctlPath;
-  await installService({ home: h, vibenchHome: root, executable: join(root, 'bin/vibench-dispatcher'), path, uid: 501 });
+  await installService({ home: h, vibenchHome: root, executable: join(root, 'bin/vibench-dispatcher'), path, uid: 1 });
   const plist = readPlist(h);
   expect(plist.EnvironmentVariables).toEqual({ HOME: h, PATH: path, VIBENCH_HOME: root, VIBENCH_PROCESS_TYPE: 'Interactive' });
   expect(plist.StandardErrorPath).toBe(join(root, 'logs/dispatcher.stderr.log'));
@@ -133,7 +133,7 @@ it('the install script always passes VIBENCH_HOME; $HOME/.vibench in any spellin
   mkdirSync(dirname(legacy), { recursive: true }); writeFileSync(legacy, 'token = "old"\n', { mode: 0o600 });
   for (const [osHome, value] of [[h, `${h}/.vibench`], [h, `${h}//.vibench/`], [h, '~/.vibench'], [`${h}/`, `${h}/.vibench`]] as const) {
     const vibenchHome = resolveVibenchHome({ VIBENCH_HOME: value }, osHome);
-    await installService({ home: osHome, vibenchHome, executable: join(vibenchHome, 'bin/vibench-dispatcher'), path: launchctlPath, uid: 501 });
+    await installService({ home: osHome, vibenchHome, executable: join(vibenchHome, 'bin/vibench-dispatcher'), path: launchctlPath, uid: 1 });
     expect(Object.keys(readPlist(h).EnvironmentVariables).sort()).toEqual(['HOME', 'PATH', 'VIBENCH_PROCESS_TYPE']);
   }
   expect(readFileSync(join(h, '.vibench', 'dispatcher.toml'), 'utf8')).toBe('token = "old"\n');
@@ -143,7 +143,7 @@ it('moves a config at the old location into the default Vibench home, keeping it
   const h = home(), root = join(h, '.vibench'), path = launchctlPath, legacy = legacyConfigPath(h);
   const content = 'server_url = "http://127.0.0.1:9"\ntoken = "secret"\ndispatcher_id = "dsp_orbit"\nauto_update = true\n';
   mkdirSync(dirname(legacy), { recursive: true }); writeFileSync(legacy, content, { mode: 0o600 });
-  await installService({ home: h, vibenchHome: root, executable: join(root, 'bin/vibench-dispatcher'), path, uid: 501 });
+  await installService({ home: h, vibenchHome: root, executable: join(root, 'bin/vibench-dispatcher'), path, uid: 1 });
   expect(existsSync(legacy)).toBe(false);
   expect(readFileSync(join(root, 'dispatcher.toml'), 'utf8')).toBe(content);
   expect(statSync(join(root, 'dispatcher.toml')).mode & 0o777).toBe(0o600);
@@ -154,7 +154,7 @@ it('leaves the old config alone when the Vibench home already has one, or is not
     const h = home(), root = which === 'both' ? join(h, '.vibench') : join(h, '.vibench.dev'), path = launchctlPath, legacy = legacyConfigPath(h);
     mkdirSync(dirname(legacy), { recursive: true }); writeFileSync(legacy, 'token = "old"\n', { mode: 0o600 });
     if (which === 'both') { mkdirSync(root, { recursive: true }); writeFileSync(join(root, 'dispatcher.toml'), 'token = "new"\n'); }
-    await installService({ home: h, vibenchHome: root, executable: join(root, 'bin/vibench-dispatcher'), path, uid: 501 });
+    await installService({ home: h, vibenchHome: root, executable: join(root, 'bin/vibench-dispatcher'), path, uid: 1 });
     expect(readFileSync(legacy, 'utf8')).toBe('token = "old"\n');
     expect(existsSync(join(root, 'dispatcher.toml'))).toBe(which === 'both');
   }
@@ -166,7 +166,7 @@ it('reloads a running service whose old plist still has --config <old location>'
   // What service install wrote before the Vibench home, loaded and running.
   writeFileSync(file, `<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>Label</key><string>com.vibench.dispatcher</string><key>ProgramArguments</key><array><string>${executable}</string><string>--config</string><string>${legacy}</string></array></dict></plist>\n`);
   writeFileSync(join(h, 'loaded'), '');
-  await installService({ home: h, vibenchHome: root, executable, path, uid: 501 });
+  await installService({ home: h, vibenchHome: root, executable, path, uid: 1 });
   const calls = readFileSync(join(h, 'calls'), 'utf8').trim().split('\n').map((call) => call.split(' ')[0]);
   expect(calls).toEqual(['print', 'bootout', 'print', 'bootstrap']);
   expect(readPlist(h).ProgramArguments).toEqual([executable]);
@@ -175,7 +175,7 @@ it('reloads a running service whose old plist still has --config <old location>'
 it('reloads a running service whose plist has no ProcessType yet', async () => {
   // An automatic update replaces the binary only: the plist gets it when service install runs again.
   const h = home(), root = join(h, '.vibench');
-  const input = { home: h, vibenchHome: root, executable: join(root, 'bin/vibench-dispatcher'), path: launchctlPath, uid: 501 };
+  const input = { home: h, vibenchHome: root, executable: join(root, 'bin/vibench-dispatcher'), path: launchctlPath, uid: 1 };
   await installService(input);
   const file = join(h, 'Library/LaunchAgents/com.vibench.dispatcher.plist'), text = readFileSync(file, 'utf8');
   writeFileSync(file, text.replace('<key>ProcessType</key><string>Interactive</string>\n', '').replace('<key>VIBENCH_PROCESS_TYPE</key><string>Interactive</string>', ''));
@@ -185,12 +185,54 @@ it('reloads a running service whose plist has no ProcessType yet', async () => {
   expect(readPlist(h).ProcessType).toBe('Interactive');
   expect(readFileSync(join(h, 'calls'), 'utf8').trim().split('\n').map((call) => call.split(' ')[0])).toEqual(['print', 'bootout', 'print', 'bootstrap']);
 });
+/** What launchctl print says of a job, as far as the installer reads it (macOS 26.5). */
+const printed = (plist: string, environment: Record<string, string>) =>
+  `gui/1/com.vibench.dispatcher = {\n\tpath = ${plist}\n\tstate = running\n\n\tprogram = /somewhere/vibench-dispatcher\n` +
+  `\tinherited environment = {\n\t\tVIBENCH_HOME => /inherited\n\t}\n\n` +
+  `\tenvironment = {\n${Object.entries(environment).map(([name, value]) => `\t\t${name} => ${value}\n`).join('')}\t}\n}\n`;
+/** A launchctl whose print answers with $HOME/loaded. */
+const answering = mkdtempSync(join(tmpdir(), 'vibench-g-launchctl-'));
+afterAll(() => rmSync(answering, { recursive: true, force: true }));
+writeFileSync(join(answering, 'launchctl'), '#!/bin/sh\nprintf "%s\\n" "$*" >> "$HOME/calls"\ncase "$1" in print) cat "$HOME/loaded" 2>/dev/null || exit 113 ;; bootout) rm "$HOME/loaded" ;; esac\n', { mode: 0o700 });
+const everything = (h: string) => readdirSync(h, { recursive: true }).map(String).sort();
+for (const [who, job] of [
+  ['another HOME', (h: string) => printed('/Users/someone/Library/LaunchAgents/com.vibench.dispatcher.plist', { HOME: '/Users/someone', PATH: `${h}/bin` })],
+  ['another VIBENCH_HOME', (h: string) => printed(join(h, 'Library/LaunchAgents/com.vibench.dispatcher.plist'), { HOME: h, VIBENCH_HOME: join(h, '.vibench.dev') })],
+  ['the default Vibench home', (h: string) => printed(join(h, 'Library/LaunchAgents/com.vibench.dispatcher.plist'), { HOME: h })],
+] as const)
+  it(`leaves the service of an installation with ${who} alone: launchd has one job of this name per account`, async () => {
+    const h = home(), root = join(h, 'mine');
+    writeFileSync(join(h, 'loaded'), job(h));
+    const file = join(h, 'Library/LaunchAgents/com.vibench.dispatcher.plist'); mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, 'theirs');
+    const before = everything(h);
+    const install = installService({ home: h, vibenchHome: root, executable: join(root, 'bin/vibench-dispatcher'), path: `${answering}:/usr/bin:/bin`, uid: 1 });
+    await expect(install).rejects.toThrow('belongs to another Vibench installation');
+    expect(readFileSync(join(h, 'calls'), 'utf8')).toBe('print gui/1/com.vibench.dispatcher\n');
+    expect(readFileSync(file, 'utf8')).toBe('theirs');
+    expect(everything(h)).toEqual([...before, 'calls'].sort());
+  });
+for (const root of ['.vibench', 'elsewhere'])
+  it(`reloads its own service in ${root}, wherever the program it ran was`, async () => {
+    const h = home(), file = join(h, 'Library/LaunchAgents/com.vibench.dispatcher.plist');
+    // Links on the way to it, as in /tmp and /var, are the same place.
+    writeFileSync(join(h, 'loaded'), printed(realpathSync(h) + file.slice(h.length), { HOME: h, ...(root === '.vibench' ? {} : { VIBENCH_HOME: join(realpathSync(h), root) }) }));
+    await installService({ home: h, vibenchHome: join(h, root), executable: join(h, 'dispatcher'), path: `${answering}:/usr/bin:/bin`, uid: 1 });
+    expect(readFileSync(join(h, 'calls'), 'utf8').trim().split('\n').map((call) => call.split(' ')[0])).toEqual(['print', 'bootout', 'print', 'bootstrap']);
+  });
+for (const way of ['in PATH', 'through a link'])
+  it(`without a stand-in, a HOME that is not the account’s own never reaches the real launchctl: ${way}`, async () => {
+    const h = home(), root = join(h, '.vibench'), links = home();
+    symlinkSync('/bin/launchctl', join(links, 'launchctl'));
+    const install = installService({ home: h, vibenchHome: root, executable: join(root, 'bin/vibench-dispatcher'), path: way === 'in PATH' ? '/usr/bin:/bin' : links, uid: 1 });
+    await expect(install).rejects.toThrow('is not the home directory of this account');
+    expect(everything(h)).toEqual([]);
+  });
 it('refreshes a loaded service when PATH changes and exposes launchctl failures', async () => {
   const h = home(), bin = join(h, 'fake'); mkdirSync(bin);
   writeFileSync(join(bin, 'launchctl'), '#!/bin/sh\nprintf "%s\\n" "$*" >> "$HOME/calls"\nif [ -f "$HOME/fail" ]; then echo refused >&2; exit 1; fi\nif [ "$1" = print ]; then test -f "$HOME/loaded" || exit 113; elif [ "$1" = bootout ]; then rm -f "$HOME/loaded"; else touch "$HOME/loaded"; fi\n', { mode: 0o700 });
-  const input = { home: h, vibenchHome: join(h, '.vibench'), executable: join(h, 'dispatcher'), path: bin + ':/usr/bin:/bin', uid: 501 };
+  const input = { home: h, vibenchHome: join(h, '.vibench'), executable: join(h, 'dispatcher'), path: bin + ':/usr/bin:/bin', uid: 1 };
   await installService(input); await installService({ ...input, path: input.path + ':/new-tools' });
-  expect(readFileSync(join(h, 'calls'), 'utf8')).toContain('bootout gui/501/com.vibench.dispatcher');
+  expect(readFileSync(join(h, 'calls'), 'utf8')).toContain('bootout gui/1/com.vibench.dispatcher');
   expect(readFileSync(join(h, 'Library/LaunchAgents/com.vibench.dispatcher.plist'), 'utf8')).toContain('/new-tools');
   writeFileSync(join(h, 'fail'), '');
   await expect(installService(input)).rejects.toThrow('refused');

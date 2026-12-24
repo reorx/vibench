@@ -37,7 +37,7 @@ Vibench 在你的 Mac 上运行，这页逐条列出数据存在哪、什么会�
 <!-- 事实：Tailscale 直连用同一条 Noise 隧道（remote-access.md「用 Tailscale 直连」）；局域网入口是明文 HTTP（remote-access.md「为什么不推荐用局域网 IP」；apps/cli/src/admin/web-bind.ts） -->
 - **Agent 与自己的模型服务商通信**：Claude Code、Codex、Antigravity 照常连各自的模型服务商，和你平时在终端里用它们一样。Vibench 不转发你和 Agent 的对话。
 - **每天查一次新版**：向 `https://app.vibench.dev/release.json` 发一个普通请求，不带版本、设备编号和账号（对方能看到 IP）。可以在终端运行 `vibench config set update.check false`，再运行 `vibench service restart server` 重启主服务后生效。
-- **升级下载**：运行升级命令时从 GitHub Releases 下载安装包。Linux 机器和 Intel 芯片的 Mac 作为设备接入时，也从那里下载自己要用的程序，之后自动升级时也从那里下载。
+- **升级下载**：你点「下载更新」或运行升级命令时，从 GitHub Releases 下载安装包。Linux 机器和 Intel 芯片的 Mac 作为设备接入时，也从那里下载自己要用的程序，之后自动升级时也从那里下载；接入了这些设备的 Mac 会向 GitHub 查它们的程序好了没有。检查和下载更新时直连不通，会改用你给 Vibench 设过的代理或系统设置里的代理。
 - **查 Agent 的新版本**：你打开「模型」页面时，会向各家 Agent 自己的发布地址查一次最新版本号：Claude Code 是 `downloads.claude.ai`，Codex 是 `releases.openai.com`，Antigravity 是它的自动更新服务。对方能看到 IP。用 Homebrew、npm 装的或应用自带的不查；不打开这个页面就不会查。
 - **手机中转**：你主动加入中转后，Mac 会连上 `relay.vibench.dev`，手机经它连回来；内容端到端加密。
 - **Tailscale 直连**（默认关闭）：你开启后，设备经 Tailscale 直接连到 Mac，内容同样端到端加密，见[远程访问](remote-access.md#用-tailscale-直连)。
@@ -106,7 +106,7 @@ Vibench 在你的 Mac 上运行，这页逐条列出数据存在哪、什么会�
 ## 我们收到的
 
 <!-- 事实：申请需勾选同意，邮箱用途和承诺按 Q242、Q245 定稿，联系地址按 Q243 确认（survey/form.json 的 privacy、consent，publish/worker/validate.ts） -->
-首页不收邮箱。当前（Vibench {version}）官方中转已开放申请：只有在你前往[调查页](/survey)填写新版调查并勾选同意说明时，维护者才会收到你的答卷和邮箱。答卷用来了解大家如何使用 Agent。邮箱只用来处理你的申请和与你联系：发验证码和准入码、核对你查看申请时的身份、安排排队、发送重要的服务通知，以及在需要时就你的留言回复你。邮箱不会公开，不会提供给他人，也不会用来发推广邮件；提交申请不会订阅任何更新邮件。维护者只会用 `vibench-support@intake.llc` 就留言联系你。
+首页不收邮箱。官方中转已开放申请：只有在你前往[调查页](/survey)填写新版调查并勾选同意说明时，维护者才会收到你的答卷和邮箱。答卷用来了解大家如何使用 Agent。邮箱只用来处理你的申请和与你联系：发验证码和准入码、核对你查看申请时的身份、安排排队、发送重要的服务通知，以及在需要时就你的留言回复你。邮箱不会公开，不会提供给他人，也不会用来发推广邮件；提交申请不会订阅任何更新邮件。维护者只会用 `vibench-support@intake.llc` 就留言联系你。
 
 <!-- 事实：服务名称见 survey/form.json 的 delivery（Q245） -->
 保管和发信用到三项服务：

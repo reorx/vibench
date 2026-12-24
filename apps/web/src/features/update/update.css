@@ -1,0 +1,192 @@
+/* 更新 Vibench：顶部一条、带字的提示、小点、首页卡片、面板。来自原型 kb/plans/2026-12-23-in-app-update/mockups/src/update.css，
+   首页卡片的颜色来自同一目录的 card.css（选的是 data-card='new'）。
+   颜色自己带一套，值和 coordinator.css 的一致：顶部一条在所有页面上，旧版（/v1）也有，那里没有 .crd 的变量。
+   「更新」一家用蓝色，和琥珀（等你处理）、红（出错）、连接状态的点分开。 */
+.u, .u-veil, .u-badge, .u-row {
+  --u-bg: #ffffff; --u-fill: #f3f3f3; --u-hover: #ececec; --u-line: #e8e8e8; --u-edge: #d2d2d2;
+  --u-ink: #1d1d1d; --u-ink2: #5c5c5c; --u-ink3: #6e6e6e;
+  --u-blue: #2a6bd1; --u-blue-fill: #edf3fd; --u-blue-line: #cfdff8; --u-on-blue: #ffffff;
+  --u-card-fill: #e3edfd; --u-card-line: #b4cdf6; --u-card-track: #c5d8f7; --u-card-ink: #174a9c; --u-card-ink2: #4a5a73;
+  --u-green: #1f8547; --u-red: #b92f2f; --u-red-fill: #fdeeee; --u-red-line: #f3cfcf;
+  --u-amber: #8f5f00; --u-amber-fill: #fdf5e2; --u-amber-line: #eeddb0;
+  --u-shadow: 0 16px 44px rgb(0 0 0 / 16%), 0 1px 3px rgb(0 0 0 / 8%); --u-veil: rgb(0 0 0 / 30%);
+  --u-soft: rgb(127 127 127 / 14%);
+  --u-font: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Helvetica Neue', 'Microsoft YaHei', sans-serif;
+  --u-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+}
+[data-theme='dark'] :is(.u, .u-veil, .u-badge, .u-row) {
+  --u-bg: #242424; --u-fill: #2f2f2f; --u-hover: #383838; --u-line: #363636; --u-edge: #4c4c4c;
+  --u-ink: #ececec; --u-ink2: #b8b8b8; --u-ink3: #a0a0a0;
+  --u-blue: #8ab4f8; --u-blue-fill: #20293a; --u-blue-line: #33435f; --u-on-blue: #17202f;
+  --u-card-fill: #22304a; --u-card-line: #3d5785; --u-card-track: #3a4d70; --u-card-ink: #b5d0fb; --u-card-ink2: #b4bfd1;
+  --u-green: #6fcf8c; --u-red: #f3a09a; --u-red-fill: #3a2222; --u-red-line: #5c3230;
+  --u-amber: #e8bd62; --u-amber-fill: #362d18; --u-amber-line: #574723;
+  --u-shadow: 0 16px 44px rgb(0 0 0 / 55%), 0 1px 3px rgb(0 0 0 / 40%); --u-veil: rgb(0 0 0 / 55%);
+}
+
+.u, .u * { box-sizing: border-box; }
+.u { font: 14px/20px var(--u-font); color: var(--u-ink); -webkit-font-smoothing: antialiased; }
+.u button { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; cursor: pointer; text-align: left; }
+.u p, .u ul { margin: 0; padding: 0; }
+.u ul { list-style: none; }
+.u :focus-visible, .u.u-chip:focus-visible { outline: 2px solid var(--u-blue); outline-offset: 2px; border-radius: 8px; }
+.u code { font-family: var(--u-mono); font-size: 0.92em; padding: 1px 5px; border-radius: 5px; background: var(--u-soft); white-space: nowrap; }
+.u .u-i { display: block; flex: none; width: 16px; height: 16px; }
+@keyframes u-spin { to { transform: rotate(360deg); } }
+.u .u-spin { animation: u-spin 1.1s linear infinite; }
+
+/* 按钮：和设置向导同一种，一处只有一个黑的 */
+.u .u-b { display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 6px; height: 32px; padding: 0 14px; border: 1px solid var(--u-edge); border-radius: 9px; background: var(--u-bg); font-size: 13.5px; white-space: nowrap; }
+.u .u-b:hover { background: var(--u-hover); }
+.u .u-b.go { border-color: var(--u-ink); background: var(--u-ink); color: var(--u-bg); font-weight: 500; }
+.u .u-b.go:hover { opacity: 0.86; }
+.u .u-b.quiet { border-color: transparent; background: none; color: var(--u-ink2); padding: 0 10px; }
+.u .u-b.quiet:hover { background: var(--u-soft); color: var(--u-ink); }
+.u .u-b[aria-disabled] { cursor: default; opacity: 0.6; }
+.u .u-b > .u-i { width: 14px; height: 14px; }
+.u .u-x { display: grid; flex: none; place-items: center; width: 30px; height: 30px; border-radius: 8px; color: var(--u-ink3); }
+.u .u-x:hover { background: var(--u-soft); color: var(--u-ink); }
+.u .u-link { color: var(--u-ink2); text-decoration: underline; text-decoration-color: var(--u-edge); text-underline-offset: 3px; }
+.u .u-link:hover { color: var(--u-ink); }
+
+/* 小点：按钮角上一个蓝色向上的箭头。连接状态的点是 7px 的琥珀或红色圆点，形状、大小、颜色都不同 */
+.u-badge { position: absolute; top: -5px; right: -5px; display: grid; place-items: center; width: 15px; height: 15px; border: 1.5px solid var(--u-bg); border-radius: 50%; background: var(--u-blue); box-sizing: border-box; pointer-events: none; }
+.u-badge > svg { width: 9px !important; height: 9px !important; color: var(--u-on-blue) !important; stroke-width: 3.4; transform: none !important; }
+:is(.ib, .mob-icon):has(> .u-badge) { position: relative; }
+:is(.ib, .mob-icon) > .u-badge { top: 0; right: 0; }
+
+/* 带字的提示：下载时写进度，下载好以后写等重启 */
+.u.u-chip { display: inline-flex; flex: none; align-items: center; gap: 6px; height: 28px; margin: 0; padding: 0 10px 0 8px; border: 1px solid var(--u-blue-line); border-radius: 14px; background: var(--u-blue-fill); font-size: 12.5px; line-height: 18px; font-weight: 500; white-space: nowrap; font-variant-numeric: tabular-nums; cursor: pointer; }
+.u.u-chip:hover { border-color: var(--u-blue); }
+.u.u-chip .u-i { width: 14px; height: 14px; color: var(--u-blue); }
+.u.u-chip.busy { border-color: var(--u-line); background: var(--u-fill); font-weight: 400; color: var(--u-ink2); }
+/* 手机首页的页头两端对齐：提示挨着菜单按钮 */
+.home > .left > .head .u-chip { margin-left: auto; }
+.crumbs > .u.u-chip { height: 26px; margin-left: 2px; padding: 0 8px 0 6px; gap: 4px; font-size: 12px; }
+.u-chip .u-shortest { display: none; }
+
+/* 首页卡片：标题那一截是浅蓝底，前面一个蓝色圆标；更新说明在白底上，和标题对齐。没有说明的几个状态整张浅蓝 */
+.u.u-card { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; gap: 2px 14px; align-items: center; margin-bottom: 12px; padding: 14px 14px 14px 16px; border: 1px solid var(--u-card-line); border-radius: 16px; background: var(--u-card-fill); white-space: normal; overflow: hidden; }
+.u-card > .u-mark { grid-column: 1; grid-row: 1 / span 2; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: var(--u-blue); color: var(--u-on-blue); }
+.u-card > .u-mark > .u-i { width: 19px; height: 19px; stroke-width: 2.6; }
+.u-card > b { grid-column: 2; font-size: 15px; line-height: 22px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--u-card-ink); }
+.u-card .sub { grid-column: 2; font-size: 13px; line-height: 20px; color: var(--u-card-ink2); }
+.u-card .acts { grid-column: 3; grid-row: 1 / span 2; display: flex; align-items: center; gap: 4px; }
+.u.u-card .acts .u-b.quiet { color: var(--u-card-ink2); }
+.u-card .notes { grid-column: 1 / -1; margin: 14px -14px -14px -16px; padding: 11px 16px 13px 64px; border-top: 1px solid var(--u-card-line); background: var(--u-bg); }
+.u-card .u-under { grid-column: 2 / -1; min-width: 0; margin-top: 6px; }
+.u.u-card .u-cmd { margin-top: 0; background: var(--u-bg); }
+.u .u-notes li { position: relative; padding-left: 14px; font-size: 13.5px; line-height: 22px; overflow-wrap: anywhere; }
+.u .u-notes li::before { content: ''; position: absolute; left: 2px; top: 9px; width: 4px; height: 4px; border-radius: 50%; background: var(--u-ink3); }
+.u .u-notes.short li { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.u-card .notes .u-link { display: inline-block; margin-top: 4px; font-size: 13px; }
+.u-bar { height: 6px; border-radius: 3px; background: rgb(127 127 127 / 20%); overflow: hidden; }
+.u-bar i { display: block; height: 100%; border-radius: 3px; background: var(--u-blue); transition: width 0.3s linear; }
+.u-bar.any i { width: 34%; animation: u-any 1.5s ease-in-out infinite; }
+@keyframes u-any { 0% { transform: translateX(-100%); } 100% { transform: translateX(300%); } }
+.u-card > .u-bar { grid-column: 2 / -1; margin-top: 10px; background: var(--u-card-track); }
+
+.u .u-notes code, .u-newer code { white-space: normal; }
+.u .u-notes b { font-weight: 600; }
+/* 几版的说明：版本号一行，下面是这一版的 */
+.u-versions section + section { margin-top: 12px; }
+.u-versions h3 { margin-bottom: 2px; font-variant-numeric: tabular-nums; }
+
+/* 顶部一条：每个状态一样高（桌面 56，手机 60），换状态时页面不跳 */
+.u.u-strip { display: flex; align-items: center; gap: 12px; height: 56px; padding: 0 16px 0 20px; border-bottom: 1px solid var(--u-blue-line); background: var(--u-blue-fill); }
+.u.u-strip[data-tone='info'] { --u-tone: var(--u-blue); }
+.u.u-strip[data-tone='good'] { --u-tone: var(--u-green); }
+.u.u-strip[data-tone='bad'] { --u-tone: var(--u-red); border-color: var(--u-red-line); background: var(--u-red-fill); }
+.u.u-strip[data-tone='hold'] { --u-tone: var(--u-amber); border-color: var(--u-amber-line); background: var(--u-amber-fill); }
+.u-strip > .u-i, .u-strip > .line > .u-i { width: 20px; height: 20px; color: var(--u-tone); }
+.u-strip .t { flex: 1; min-width: 0; }
+.u-strip .t > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.u-strip .t > b { font-size: 14px; line-height: 20px; font-weight: 600; }
+.u-strip .t > span { font-size: 13px; line-height: 19px; color: var(--u-ink2); font-variant-numeric: tabular-nums; }
+.u-strip .wide { font-style: normal; }
+.u-strip .acts { display: flex; align-items: center; gap: 4px; }
+.u-strip .acts .go { margin-left: 4px; }
+@media (max-width: 1240px) { .u-strip .wide { display: none; } }
+
+/* 面板：桌面是中间的弹窗，手机是底部弹出来的 */
+.u-veil { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 24px; background: var(--u-veil); }
+.u.u-panel { display: flex; flex-direction: column; width: 100%; max-width: 460px; max-height: 100%; min-height: 0; border-radius: 16px; background: var(--u-bg); box-shadow: var(--u-shadow); overflow: hidden; outline: none; }
+.u-panel > header { display: flex; align-items: flex-start; gap: 8px; padding: 18px 14px 0 22px; }
+.u-panel > header h2 { flex: 1; margin: 0; padding-top: 2px; font-size: 16px; line-height: 24px; font-weight: 600; text-wrap: balance; }
+.u-panel > .body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 6px 22px 4px; font-size: 14px; line-height: 22px; }
+.u-panel > .body:last-child { padding-bottom: 22px; }
+.u-panel > .body > * + * { margin-top: 12px; }
+.u-panel .meta { color: var(--u-ink2); font-size: 13.5px; }
+.u-facts li { position: relative; padding: 9px 0 9px 28px; border-top: 1px solid var(--u-line); }
+.u-facts li:first-child { border-top: 0; }
+.u-facts li > .u-i { position: absolute; left: 0; top: 12px; color: var(--u-ink3); }
+.u-facts li.warn > .u-i { color: var(--u-amber); }
+.u-facts small { display: block; font-size: 13px; line-height: 20px; color: var(--u-ink2); }
+.u-panel h3 { margin: 0; font-size: 13px; line-height: 20px; font-weight: 600; }
+.u-box { padding: 12px 14px; border-radius: 12px; background: var(--u-fill); }
+.u-newer { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; align-items: center; }
+.u-newer b { font-weight: 600; }
+.u-newer span { grid-column: 1; font-size: 13px; line-height: 20px; color: var(--u-ink2); }
+.u-newer .u-b { grid-column: 2; grid-row: 1 / span 2; }
+.u-newer .u-bar { grid-column: 1 / -1; margin-top: 8px; }
+.u-panel details > summary { display: inline-flex; align-items: center; gap: 2px; font-size: 13.5px; color: var(--u-ink2); cursor: pointer; list-style: none; }
+.u-panel details > summary::-webkit-details-marker { display: none; }
+.u-panel details > summary .u-i { width: 14px; height: 14px; transition: transform 0.15s; }
+.u-panel details[open] > summary .u-i { transform: rotate(90deg); }
+.u-panel details > summary:hover { color: var(--u-ink); }
+.u-panel details > .in { margin-top: 6px; }
+.u-panel details > .in > * + * { margin-top: 12px; }
+.u .u-cmd { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; padding: 6px 6px 6px 12px; border-radius: 10px; background: var(--u-fill); }
+.u .u-cmd code { min-width: 0; background: none; padding: 0; overflow: hidden; text-overflow: ellipsis; }
+.u .u-cmd .u-b { height: 28px; padding: 0 10px; font-size: 13px; }
+.u-prog { display: flex; justify-content: space-between; margin-bottom: 7px; font-size: 13px; color: var(--u-ink2); font-variant-numeric: tabular-nums; }
+.u-panel > footer { display: flex; align-items: center; justify-content: flex-end; gap: 6px; padding: 14px 22px 18px; }
+.u-panel > footer .left { margin-right: auto; margin-left: -10px; }
+
+/* 菜单里固定的一行 */
+.dk .dk-menu .u-row svg { color: var(--u-blue); }
+.dk .dk-menu .u-row small { font-variant-numeric: tabular-nums; }
+.dk .dk-menu .u-row.off { cursor: default; color: var(--u-ink3); }
+.dk .dk-menu .u-row.off small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 170px; }
+
+/* 手机 */
+@media (width < 768px) {
+  .u.u-strip.phone { gap: 0; height: 60px; padding: 0; }
+  .u-strip.phone > .line { display: flex; flex: 1; align-items: center; gap: 10px; min-width: 0; height: 100%; padding: 0 8px 0 14px; }
+  .u-strip.phone > .line:focus-visible { outline-offset: -2px; }
+  .u-strip.phone .t > b { font-size: 15px; line-height: 21px; }
+  .u-strip.phone .more { display: grid; place-items: center; width: 32px; height: 44px; color: var(--u-ink3); }
+  .u-strip.phone > .u-x { width: 40px; height: 44px; margin-right: 8px; }
+  .u.u-card { margin: 14px 0 4px; padding: 14px 16px; grid-template-columns: 34px minmax(0, 1fr); column-gap: 12px; }
+  .u-card > .u-mark { align-self: start; margin-top: 2px; }
+  .u-card > b { font-size: 16px; }
+  .u-card .sub { font-size: 14px; line-height: 21px; }
+  .u-card > .u-bar, .u-card .u-under { grid-column: 1 / -1; }
+  .u-card .notes { margin: 14px -16px 0; padding: 11px 16px 0; }
+  .u-card .acts { grid-column: 1 / -1; grid-row: auto; order: 5; margin-top: 12px; gap: 8px; }
+  .u-card .acts .u-b { flex: 1; height: 42px; border-radius: 11px; font-size: 15px; }
+  .u.u-card .acts .u-b.quiet { border-color: var(--u-card-line); background: var(--u-bg); }
+  /* 有说明时，按钮跟在说明下面，也在白底上 */
+  .u-card:has(> .notes) > .acts { margin: -3px -16px -14px; padding: 15px 16px 14px; background: var(--u-bg); }
+  .u.u-card:has(> .notes) > .acts .u-b.quiet { border-color: transparent; background: var(--u-fill); color: var(--u-ink2); }
+  .u .u-notes li { font-size: 14.5px; line-height: 23px; }
+  .u.u-chip { height: 32px; border-radius: 16px; }
+  .u-veil { place-items: end stretch; padding: 0; }
+  .u.u-panel { max-width: none; max-height: 88dvh; padding-bottom: env(safe-area-inset-bottom); border-radius: 18px 18px 0 0; }
+  .u-panel > header { padding: 16px 8px 0 18px; }
+  .u-panel > header h2 { font-size: 17px; }
+  .u-panel > header .u-x { width: 40px; height: 36px; }
+  .u-panel > .body { padding: 6px 18px 4px; font-size: 15px; line-height: 23px; }
+  .u-panel > footer { gap: 8px; padding: 14px 18px 22px; }
+  .u-panel > footer .u-b { flex: 1; height: 46px; border-radius: 12px; font-size: 16px; }
+  .u-panel > footer .u-b.quiet { background: var(--u-fill); }
+  .u-panel > footer .left { display: none; }
+  .u-newer .u-b { height: 38px; }
+  .u .u-cmd .u-b { height: 34px; }
+}
+/* 最窄的手机：「1.4.0 等重启」会把页头挤出屏幕 */
+@media (width < 360px) {
+  .u-chip .u-short { display: none; }
+  .u-chip .u-shortest { display: inline; }
+}
+@media (prefers-reduced-motion: reduce) { .u .u-spin, .u-bar.any i { animation-duration: 4s; } }

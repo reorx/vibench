@@ -3,7 +3,10 @@ import { isAbsolute, join } from 'node:path';
 import { redaction } from './redaction.ts';
 
 export const local = process.env.VIBENCH_PUBLIC_REPO_URL;
-const url = local ?? 'git@github.com:reorx/vibench.git';
+const trial = process.env.VIBENCH_RELEASE_REPO;
+/** The public repository, or another one to try a release on (VIBENCH_RELEASE_REPO=owner/name), which may be private. */
+export const repository = trial || 'reorx/vibench';
+const url = local ?? 'git@github.com:' + repository + '.git';
 const first = '5fe1162b15858a28e4991d8b7db9c55faaedd8c4';
 const original = '5c1d8839c7e6eb07d81df677073c01c9a49fd174';
 
@@ -20,7 +23,25 @@ export function git(...args: string[]) {
   return rawGit(args).toString().trimEnd();
 }
 
-export function buildTree(rev: string, excluded: string[], cwd: string, temp = cwd) {
+/** Those of `blobs` that this repository does not have. */
+export function missingBlobs(blobs: string[]): string[] {
+  if (!blobs.length) return [];
+  return rawGit(['cat-file', '--batch-check=%(objectname) %(objecttype)'], process.cwd(), blobs.join('\n') + '\n')
+    .toString()
+    .trimEnd()
+    .split('\n')
+    .filter((line) => !line.endsWith(' blob'))
+    .map((line) => line.split(' ')[0]);
+}
+
+/** The tree of `rev` without `excluded`, and with another version of the files in `replaced`. */
+export function buildTree(
+  rev: string,
+  excluded: string[],
+  cwd: string,
+  temp = cwd,
+  replaced: { path: string; blob: string; mode: string }[] = [],
+) {
   const index = join(temp, 'tmp-index-' + crypto.randomUUID());
   const indexed = (args: string[], input = '') => rawGit(args, cwd, input, { GIT_INDEX_FILE: index });
   indexed(['read-tree', rev]);
@@ -32,6 +53,11 @@ export function buildTree(rev: string, excluded: string[], cwd: string, temp = c
     if (blob !== replacement) throw Error('脱敏结果不符');
     indexed(['update-index', '--cacheinfo', '100644,' + blob + ',' + path]);
   }
+  if (replaced.length)
+    indexed(
+      ['update-index', '-z', '--index-info'],
+      replaced.map(({ path, blob, mode }) => mode + ' ' + blob + '\t' + path + '\0').join(''),
+    );
   if (excluded.length) indexed(['update-index', '--force-remove', '-z', '--stdin'], excluded.join('\0') + '\0');
   return indexed(['write-tree']).toString().trim();
 }
@@ -43,7 +69,7 @@ export function fetchPublic(anonymous = false) {
   ) {
     throw new Error('测试地址必须是本地裸仓库绝对路径');
   }
-  const target = anonymous && !local ? 'https://github.com/reorx/vibench.git' : url;
+  const target = anonymous && !local && !trial ? 'https://github.com/' + repository + '.git' : url;
   const config = anonymous ? ['-c', 'credential.helper=', '-c', 'http.extraHeader='] : [];
   rawGit(
     [...config, 'fetch', '-q', '--no-tags', '--no-recurse-submodules', target, 'refs/heads/master'],

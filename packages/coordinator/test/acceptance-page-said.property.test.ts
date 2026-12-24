@@ -187,7 +187,7 @@ describe('what the user said last time (property, fixed seed)', () => {
           for (let version = 1; version <= pages.length; version++) {
             const said = w.coordinators.artifactPage(id, `A1-${version}`)!.said;
             const expected = standing(messages, pages, version);
-            expect(said.map(({ at: _, ...rest }) => rest)).toEqual(expected);
+            expect(said.map(({ at: _, images: __, spot: ___, ...rest }) => rest)).toEqual(expected);
             seen.shown += expected.length;
             seen.missing += expected.filter((each) => each.missing).length;
             seen.onMain += expected.filter((each) => each.quote !== null && each.file === null).length;

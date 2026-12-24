@@ -28,6 +28,7 @@ import { basename, dirname, join } from 'node:path';
 import { drizzle } from 'drizzle-orm/bun-sqlite';
 import {
   DEVICE_MIGRATIONS,
+  DEVICE_MIGRATIONS_TABLE,
   DEVICE_TRIGGER_NAMES,
   markBoot,
   type DeviceMigration,
@@ -37,9 +38,6 @@ import type { Logger } from './log.ts';
 
 /** The store's file name in state_dir. */
 export const DEVICE_STORE_FILE = 'sessions.sqlite';
-
-/** Which of the device's migrations the store has had, by name (not one of the package's tables). */
-const MIGRATIONS_TABLE = '__device_migrations';
 
 export interface OpenStore {
   db: SessionsDb;
@@ -209,8 +207,8 @@ function check(client: Database): void {
 
 function migrate(client: Database, path: string, options: DeviceStoreOptions, at: Date): void {
   const known = options.migrations ?? DEVICE_MIGRATIONS;
-  client.exec(`CREATE TABLE IF NOT EXISTS ${MIGRATIONS_TABLE} (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL)`);
-  const applied = (client.query(`SELECT name FROM ${MIGRATIONS_TABLE}`).all() as { name: string }[]).map(
+  client.exec(`CREATE TABLE IF NOT EXISTS ${DEVICE_MIGRATIONS_TABLE} (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL)`);
+  const applied = (client.query(`SELECT name FROM ${DEVICE_MIGRATIONS_TABLE}`).all() as { name: string }[]).map(
     (row) => row.name,
   );
   const names = new Set(known.map((migration) => migration.name));
@@ -227,7 +225,7 @@ function migrate(client: Database, path: string, options: DeviceStoreOptions, at
     for (const migration of pending) {
       for (const statement of migration.statements) client.exec(statement);
       client
-        .query(`INSERT INTO ${MIGRATIONS_TABLE} (name, applied_at) VALUES (?, ?)`)
+        .query(`INSERT INTO ${DEVICE_MIGRATIONS_TABLE} (name, applied_at) VALUES (?, ?)`)
         .run(migration.name, at.toISOString());
     }
     client.exec('COMMIT');

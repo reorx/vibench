@@ -1,0 +1,340 @@
+{
+  "about": "What Macs of releases before send in a Web Push, one of each kind (API 162 is 1.2.6; packages/connection/fixtures/push.ts at those builds). The service worker is always the newest and words these too (sw/handlers.ts): add samples, never change or drop one while the site keeps a page of its version.",
+  "pushes": [
+    {
+      "apiVersion": 162,
+      "hostId": "rh_Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7x",
+      "notice": {
+        "kind": "enabled"
+      }
+    },
+    {
+      "apiVersion": 162,
+      "hostId": "rh_Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7x",
+      "notice": {
+        "kind": "test"
+      }
+    },
+    {
+      "apiVersion": 162,
+      "hostId": "rh_Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7x",
+      "notice": {
+        "kind": "attention",
+        "projectName": "vibench",
+        "issue": {
+          "id": "iss_01K8ZB7J4S5QX9Q2V3W4E5R6T7",
+          "number": 12,
+          "title": "登录接口",
+          "errorText": null,
+          "attention": {
+            "reason": "question",
+            "since": "2026-11-02T08:00:00.000Z",
+            "note": null,
+            "reportId": null
+          },
+          "session": {
+            "errorMessage": null,
+            "errorDetail": null,
+            "usageLimit": null,
+            "verification": null,
+            "deviceName": null,
+            "agent": null
+          }
+        },
+        "glance": {
+          "question": {
+            "count": 1,
+            "first": "用哪种数据库？"
+          }
+        }
+      }
+    },
+    {
+      "apiVersion": 162,
+      "hostId": "rh_Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7x",
+      "notice": {
+        "kind": "herdr",
+        "device": {
+          "id": "dsp_macmini",
+          "name": "Mac mini"
+        },
+        "showDevice": true,
+        "agent": {
+          "paneId": "w1:p1",
+          "kind": "claude",
+          "name": "backend",
+          "workspace": "Vibench",
+          "tab": "Server"
+        }
+      }
+    },
+    {
+      "apiVersion": 162,
+      "hostId": "rh_Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7x",
+      "notice": {
+        "kind": "coordinator",
+        "noticeId": "crd_01KCDA8M6N2P4Q6R8S0T2V4W6X:3",
+        "coordinator": {
+          "id": "crd_01KCDA8M6N2P4Q6R8S0T2V4W6X",
+          "title": "结账页改版"
+        },
+        "event": "question",
+        "ref": "Q2",
+        "occurrence": 2,
+        "text": "支付先接 Stripe 还是 Adyen？",
+        "question": {
+          "forWorker": "checkout",
+          "count": 2,
+          "askedEntry": 41,
+          "waitedMinutes": 35
+        }
+      }
+    },
+    {
+      "apiVersion": 162,
+      "hostId": "rh_Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7x",
+      "notice": {
+        "kind": "coordinator",
+        "noticeId": "crd_01KCDA8M6N2P4Q6R8S0T2V4W6X:4",
+        "coordinator": {
+          "id": "crd_01KCDA8M6N2P4Q6R8S0T2V4W6X",
+          "title": "结账页改版"
+        },
+        "event": "reply",
+        "ref": "E:57",
+        "occurrence": 1,
+        "text": "三个 Task 都做完了，合并请求在 checkout 分支上。",
+        "reply": {
+          "why": "settled",
+          "worker": null
+        }
+      }
+    },
+    {
+      "apiVersion": 162,
+      "hostId": "rh_Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7x",
+      "notice": {
+        "kind": "coordinator",
+        "noticeId": "crd_01KCDA8M6N2P4Q6R8S0T2V4W6X:5",
+        "coordinator": {
+          "id": "crd_01KCDA8M6N2P4Q6R8S0T2V4W6X",
+          "title": "结账页改版"
+        },
+        "event": "flag",
+        "ref": "F1",
+        "occurrence": 60,
+        "text": "卡号不能经过我们的服务器"
+      }
+    },
+    {
+      "apiVersion": 162,
+      "hostId": "rh_Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7x",
+      "notice": {
+        "kind": "coordinator",
+        "noticeId": "crd_01KCDA8M6N2P4Q6R8S0T2V4W6X:6",
+        "coordinator": {
+          "id": "crd_01KCDA8M6N2P4Q6R8S0T2V4W6X",
+          "title": null
+        },
+        "event": "router_stopped",
+        "ref": "E:62",
+        "occurrence": 1,
+        "text": "API Error: 500",
+        "router": {
+          "code": "turn_error",
+          "waiting": false
+        }
+      }
+    },
+    {
+      "apiVersion": 191,
+      "hostId": "rh_Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7x",
+      "notice": {
+        "kind": "enabled"
+      }
+    },
+    {
+      "apiVersion": 191,
+      "hostId": "rh_Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7x",
+      "notice": {
+        "kind": "test"
+      }
+    },
+    {
+      "apiVersion": 191,
+      "hostId": "rh_Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7x",
+      "notice": {
+        "kind": "attention",
+        "projectName": "vibench",
+        "issue": {
+          "id": "iss_01K8ZB7J4S5QX9Q2V3W4E5R6T7",
+          "number": 12,
+          "title": "登录接口",
+          "errorText": null,
+          "attention": {
+            "reason": "question",
+            "since": "2026-11-02T08:00:00.000Z",
+            "note": null,
+            "reportId": null
+          },
+          "session": {
+            "errorMessage": null,
+            "errorDetail": null,
+            "usageLimit": null,
+            "verification": null,
+            "deviceName": null,
+            "agent": null
+          }
+        },
+        "glance": {
+          "question": {
+            "count": 1,
+            "first": "用哪种数据库？"
+          }
+        }
+      }
+    },
+    {
+      "apiVersion": 191,
+      "hostId": "rh_Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7x",
+      "notice": {
+        "kind": "herdr",
+        "device": {
+          "id": "dsp_macmini",
+          "name": "Mac mini"
+        },
+        "showDevice": true,
+        "agent": {
+          "paneId": "w1:p1",
+          "kind": "claude",
+          "name": "backend",
+          "workspace": "Vibench",
+          "tab": "Server"
+        }
+      }
+    },
+    {
+      "apiVersion": 191,
+      "hostId": "rh_Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7x",
+      "notice": {
+        "kind": "coordinator",
+        "noticeId": "crd_01KCDA8M6N2P4Q6R8S0T2V4W6X:3",
+        "coordinator": {
+          "id": "crd_01KCDA8M6N2P4Q6R8S0T2V4W6X",
+          "title": "结账页改版"
+        },
+        "event": "question",
+        "ref": "Q2",
+        "occurrence": 2,
+        "text": "支付先接 Stripe 还是 Adyen？",
+        "question": {
+          "forWorker": "checkout",
+          "count": 2,
+          "files": 0,
+          "askedEntry": 41,
+          "waitedMinutes": 35
+        }
+      }
+    },
+    {
+      "apiVersion": 191,
+      "hostId": "rh_Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7x",
+      "notice": {
+        "kind": "coordinator",
+        "noticeId": "crd_01KCDA8M6N2P4Q6R8S0T2V4W6X:4",
+        "coordinator": {
+          "id": "crd_01KCDA8M6N2P4Q6R8S0T2V4W6X",
+          "title": "结账页改版"
+        },
+        "event": "reply",
+        "ref": "E:57",
+        "occurrence": 1,
+        "text": "三个 Task 都做完了，合并请求在 checkout 分支上。",
+        "reply": {
+          "why": "settled",
+          "worker": null
+        }
+      }
+    },
+    {
+      "apiVersion": 191,
+      "hostId": "rh_Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7x",
+      "notice": {
+        "kind": "coordinator",
+        "noticeId": "crd_01KCDA8M6N2P4Q6R8S0T2V4W6X:5",
+        "coordinator": {
+          "id": "crd_01KCDA8M6N2P4Q6R8S0T2V4W6X",
+          "title": "结账页改版"
+        },
+        "event": "flag",
+        "ref": "F1",
+        "occurrence": 60,
+        "text": "卡号不能经过我们的服务器"
+      }
+    },
+    {
+      "apiVersion": 191,
+      "hostId": "rh_Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7x",
+      "notice": {
+        "kind": "coordinator",
+        "noticeId": "crd_01KCDA8M6N2P4Q6R8S0T2V4W6X:6",
+        "coordinator": {
+          "id": "crd_01KCDA8M6N2P4Q6R8S0T2V4W6X",
+          "title": null
+        },
+        "event": "router_stopped",
+        "ref": "E:62",
+        "occurrence": 1,
+        "text": "API Error: 500",
+        "router": {
+          "code": "turn_error",
+          "waiting": false
+        }
+      }
+    },
+    {
+      "apiVersion": 191,
+      "hostId": "rh_Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7x",
+      "notice": {
+        "kind": "coordinator",
+        "noticeId": "crd_01KCDA8M6N2P4Q6R8S0T2V4W6X:7",
+        "coordinator": {
+          "id": "crd_01KCDA8M6N2P4Q6R8S0T2V4W6X",
+          "title": "结账页改版"
+        },
+        "event": "review",
+        "ref": "E:70",
+        "occurrence": 1,
+        "text": "窄屏结账页的截图",
+        "review": {
+          "count": 2,
+          "artifact": "A3-1",
+          "forUser": "按钮的文字，和没有优惠券时的样子"
+        }
+      }
+    },
+    {
+      "apiVersion": 191,
+      "hostId": "rh_Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7x",
+      "notice": {
+        "kind": "coordinator",
+        "noticeId": "crd_01KCDA8M6N2P4Q6R8S0T2V4W6X:8",
+        "coordinator": {
+          "id": "crd_01KCDA8M6N2P4Q6R8S0T2V4W6X",
+          "title": "结账页改版"
+        },
+        "event": "question_reminder",
+        "ref": "E:70",
+        "occurrence": 1,
+        "text": "窄屏结账页的截图",
+        "question": {
+          "forWorker": "checkout",
+          "count": 3,
+          "files": 2,
+          "askedEntry": 70,
+          "waitedMinutes": 60
+        }
+      }
+    }
+  ]
+}

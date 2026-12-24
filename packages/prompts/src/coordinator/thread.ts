@@ -65,12 +65,15 @@ function speaker(entry: ThreadEntry) {
   return entry.kind === 'router.turn_end' ? 'ROUTER' : 'SYSTEM';
 }
 
+/** Its lines after the first indented, so that what begins at the start of a line is a new item. */
+export const indentRest = (text: string) => text.replace(/\r\n|[\r\n\u2028\u2029]/gu, '$&  ');
+
 export function threadEntry(entry: ThreadEntry): string {
   const prefix = (entry.hit ? '> ' : '') + [entry.seq, entry.time, entry.mark].filter(Boolean).join(' ') + ' ';
   if (entry.call) {
     const actor = entry.kind === 'worker.call' ? '@' + entry.from + ' ' : '';
     const body = callText(entry.call);
-    if (entry.time && !entry.call.limit) return prefix + actor + body.replace(/\r\n|[\r\n\u2028\u2029]/gu, '$&  ');
+    if (entry.time && !entry.call.limit) return prefix + actor + indentRest(body);
     const line = body.replace(/[\r\n\u2028\u2029]/gu, ' ');
     return prefix + actor + line + (entry.time && body !== line && !line.endsWith(' …') ? ' …' : '');
   }
@@ -86,7 +89,7 @@ export function threadEntry(entry: ThreadEntry): string {
       ' …'
     );
   if (!/[\r\n\u2028\u2029]/u.test(entry.text)) return name + ' ' + entry.text;
-  return name + '\n  ' + entry.text.replace(/\r\n|[\r\n\u2028\u2029]/gu, '$&  ');
+  return name + '\n  ' + indentRest(entry.text);
 }
 
 export const THREAD_INDENT = 'Indented lines belong to the entry above.';

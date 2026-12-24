@@ -1,4 +1,5 @@
 import { EMBED_LIMIT, embedDocument, isPageFragment, PAGE_MEASURE_SCRIPT, PAGE_SKELETON, PAGE_SNIFF_BYTES } from '@vibench/connection/artifact-page';
+import { MARK_LIMIT, markDocument, PAGE_MARKS_SCRIPT } from '@vibench/connection/mark-document';
 import type { FileState } from '@vibench/http';
 import { FS_READ_BYTES_MAX } from '@vibench/protocol';
 import { and, eq } from 'drizzle-orm';
@@ -20,9 +21,10 @@ export interface FileAddress {
 /**
  * `page`: an HTML file as the Mac's own page shows it, a page fragment after its skeleton
  * (`@vibench/connection/artifact-page`). `embed`: as an embedded preview in a plan shows it, that
- * module's embedDocument.
+ * module's embedDocument. `mark`: as a Coordinator's viewer shows it, with the script that marks its
+ * places (`@vibench/connection/mark-document`).
  */
-type FileView = 'page' | 'embed';
+type FileView = 'page' | 'embed' | 'mark';
 
 export interface ServeOptions {
   range?: string;
@@ -33,8 +35,15 @@ export interface ServeOptions {
 const SKELETON = new TextEncoder().encode(PAGE_SKELETON);
 /** Part of a fragment's ETag: a skeleton changed by an upgrade makes every page a new one. */
 const SKELETON_SHA256 = createHash('sha256').update(SKELETON).digest('hex');
-/** Part of an embedded page's ETag: a skeleton or a measuring script changed by an upgrade makes every one a new one. */
-const EMBED_SHA256 = createHash('sha256').update(`embed:${SKELETON_SHA256}:${createHash('sha256').update(PAGE_MEASURE_SCRIPT).digest('hex')}`).digest('hex');
+/** The views that put a script of ours in the page. */
+const SCRIPTED = {
+  embed: { document: embedDocument, sha256: scriptedSha256('embed', PAGE_MEASURE_SCRIPT) },
+  mark: { document: markDocument, sha256: scriptedSha256('mark', PAGE_MARKS_SCRIPT) },
+};
+/** Part of such a page's ETag: a skeleton or a script changed by an upgrade makes every one a new one. */
+function scriptedSha256(view: string, script: string): string {
+  return createHash('sha256').update(`${view}:${SKELETON_SHA256}:${createHash('sha256').update(script).digest('hex')}`).digest('hex');
+}
 /** UTF-8's byte order mark. */
 const BOM = [0xef, 0xbb, 0xbf];
 /** An HTML file's text for embedDocument, its byte order mark kept: it tells a fragment from the same bytes as isPageFragment. */
@@ -85,7 +94,7 @@ export class FileServer {
    * `view: 'page'`: an HTML page fragment comes after the skeleton, whole (`page`); a complete document,
    * and any other type, is the file as without it. On a device, its first bytes are read to tell.
    * `view: 'embed'`: an HTML file as an embedded preview shows it (`embed`); any other type is the file
-   * as without it.
+   * as without it. `view: 'mark'`: the same with the marking script; one over MARK_LIMIT, as `page`.
    */
   async serve(address: FileAddress, options: ServeOptions = {}): Promise<Response> {
     return this.serveFile(requireFile(this.db, address), options);
@@ -108,8 +117,9 @@ export class FileServer {
       if (!result.ok) throw readError(result.error);
       size = result.payload.size; sha256 = result.payload.sha256!; modifiedAt = result.payload.modifiedAt;
     }
-    if (options.view === 'embed' && file.mime === 'text/html') return this.embed(file, { size, sha256, modifiedAt: modifiedAt! }, options.ifNoneMatch);
-    if (options.view === 'page' && file.mime === 'text/html') {
+    const view = options.view === 'mark' && size > MARK_LIMIT ? 'page' : options.view;
+    if ((view === 'embed' || view === 'mark') && file.mime === 'text/html') return this.scripted(view, file, { size, sha256, modifiedAt: modifiedAt! }, options.ifNoneMatch);
+    if (view === 'page' && file.mime === 'text/html') {
       const head = file.bytes ?? await this.head(file, size, modifiedAt!);
       if (isPageFragment(head)) return this.page(file, { size, sha256, modifiedAt: modifiedAt!, head }, options.ifNoneMatch);
     }
@@ -158,21 +168,21 @@ export class FileServer {
   /**
    * An HTML file as an embedded preview shows it (`@vibench/connection/artifact-page`'s embedDocument:
    * a fragment after the skeleton, the page's own CSP and refresh metas out, the measuring script at
-   * the end). That needs all of it, so it is read whole before anything is sent, and only up to
+   * the end), or as it can be marked (markDocument, another script). That needs all of it, so it is read whole before anything is sent, and only up to
    * EMBED_LIMIT: past it 413, nothing read. Like a page, no ranges and asked again each time; its ETag
    * is the skeleton's, the script's and the file's SHA-256 hashed together, so a 304 reads nothing of
    * a file on its device.
    */
-  private async embed(file: ServedFile, current: { size: number; sha256: string; modifiedAt: string }, ifNoneMatch: string | undefined): Promise<Response> {
+  private async scripted(view: keyof typeof SCRIPTED, file: ServedFile, current: { size: number; sha256: string; modifiedAt: string }, ifNoneMatch: string | undefined): Promise<Response> {
     if (current.size > EMBED_LIMIT) throw new AppError(413, 'file_too_large', `文件超过 ${EMBED_LIMIT / 1024 / 1024} MiB，不能内嵌预览`);
     const headers = fileHeaders(file, 'private, no-cache');
-    const etag = `"${createHash('sha256').update(`${EMBED_SHA256}:${current.sha256}`).digest('hex')}"`;
+    const etag = `"${createHash('sha256').update(`${SCRIPTED[view].sha256}:${current.sha256}`).digest('hex')}"`;
     headers.set('ETag', etag);
     headers.set('Accept-Ranges', 'none');
     if (file.bytes === null && file.sha256 !== null && current.sha256 !== file.sha256) headers.set('X-File-Changed', '1');
     if (matches(ifNoneMatch, etag)) return new Response(null, { status: 304, headers });
     const bytes = file.bytes ?? await this.whole(file, current.size, current.modifiedAt);
-    const body = new TextEncoder().encode(embedDocument(UTF8_WITH_BOM.decode(bytes)));
+    const body = new TextEncoder().encode(SCRIPTED[view].document(UTF8_WITH_BOM.decode(bytes)));
     headers.set('Content-Length', String(body.length));
     return new Response(body, { status: 200, headers });
   }

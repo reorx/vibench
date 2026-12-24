@@ -85,7 +85,7 @@ export const Start: Story = {
     await expect(canvas.getByRole('menu', { name: '选项目' })).toBeVisible();
     await userEvent.click(menu.getByRole('menuitem', { name: /notes-site/ }));
     const thread = await canvas.findByRole('main', { name: 'Thread' });
-    await userEvent.click(within(thread).getByRole('button', { name: '新的 Coordinator' }));
+    await userEvent.click(within(thread).getByRole('button', { name: /^新的 Coordinator/ }));
     const section = within(await within(thread).findByRole('region', { name: '配置' }));
     await expect(section.getByRole('region', { name: 'Coordinator' })).toHaveTextContent(/high开工时选的/);
     await expect(await section.findByText('Opus 5.5')).toBeVisible();
@@ -101,7 +101,7 @@ export const InvalidProjectFile: Story = {
     const menu = within(await canvas.findByRole('menu', { name: '选项目' }));
     await userEvent.click(await menu.findByRole('menuitem', { name: /notes-site/ }));
     const thread = within(await canvas.findByRole('main', { name: 'Thread' }));
-    await userEvent.click(thread.getByRole('button', { name: '新的 Coordinator' }));
+    await userEvent.click(thread.getByRole('button', { name: /^新的 Coordinator/ }));
     const section = within(await thread.findByRole('region', { name: '配置' }));
     await expect(section.getByText(/^项目配置文件写错了，没有用它。第 2 行/)).toBeVisible();
     await userEvent.click(section.getByRole('button', { name: '重新读取' }));

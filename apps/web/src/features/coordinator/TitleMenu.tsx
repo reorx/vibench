@@ -4,6 +4,7 @@ import { useMutation } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from 'react-router';
 import { openCoordinatorWindow } from './window.ts';
 import { paths } from '../../app/paths.ts';
+import { useUnsavedEdit } from '../../app/use-unsaved-edit.ts';
 import type { AgentEntry } from '../../lib/api/types.ts';
 import { copyText } from '../../lib/copy-text.ts';
 import { commandFailure } from '../../lib/coordinator-error.ts';
@@ -237,7 +238,8 @@ export function TitleMenu({
                 </>
               }
             >
-              {where.project} · {where.device} · <code>{homePath(where.cwd, meta?.preference?.files ?? [])}</code>
+              {where.project && `${where.project} · `}
+              {where.device} · <code>{homePath(where.cwd, meta?.preference?.files ?? [])}</code>
               {coordinatorId && <CopyId key={coordinatorId} id={coordinatorId} />}
             </Line>
             {switching.error && (
@@ -465,6 +467,7 @@ function Rename({
   const [text, setText] = useState(title ?? '');
   const [touched, setTouched] = useState(false);
   const problem = checkTitle(text);
+  useUnsavedEdit('edit', text !== (title ?? ''));
   const onSubmit = (event: FormEvent) => {
     event.preventDefault();
     if (problem === null) onSave(text);

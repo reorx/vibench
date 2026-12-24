@@ -1,5 +1,5 @@
 import { assembleOverview } from '../src/lib/coordinator-sync.ts';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { fc } from '../../../packages/connection/test/support/property.ts';
 import type {
   AssistantTextItem,
@@ -605,15 +605,75 @@ describe('带指向的话', () => {
     const { quote, text } = note;
     expect(await api.listCoordinatorAnnotations(ID, 'A1-1')).toEqual({
       annotations: [
-        { entry: first.entry.seq, at, quote, item: null, file: null, text },
-        { entry: second.entry.seq, at, quote, item: null, file: null, text: '第二次' },
-        { entry: second.entry.seq, at, quote: null, item: null, file: null, text: whole.text },
+        { entry: first.entry.seq, at, quote, item: null, file: null, spot: null, text, images: [] },
+        { entry: second.entry.seq, at, quote, item: null, file: null, spot: null, text: '第二次', images: [] },
+        { entry: second.entry.seq, at, quote: null, item: null, file: null, spot: null, text: whole.text, images: [] },
       ],
     });
     await api.cancelCoordinatorMessage(ID, first.entry.seq);
     expect(await api.listCoordinatorAnnotations(ID, 'A1-2')).toEqual({ annotations: [] });
     for (const id of ['A1-3', 'A1', 'A9-1'])
       await expect(api.listCoordinatorAnnotations(ID, id)).rejects.toMatchObject({ status: 404 });
+  });
+
+  // The real side: packages/coordinator/test/pointed-spots.test.ts and apps/server/test/coordinator-files.test.ts.
+  it('标注：读回来带着截图那个文件；位置不对、说明太长、标在没有的文件或图上、截图用了两次的退回', async () => {
+    const { api } = pointed();
+    const shot = new File(['x'], 'A1-1-spot-1.png', { type: 'image/png' });
+    const files = [(await api.uploadAttachment(shot, { name: shot.name, width: 10, height: 10 })).id];
+    const spot = {
+      element: { words: '保存', selector: 'button.save' },
+      rect: { x: -3, y: -3, w: 66, h: 38 },
+      pageWidth: 1004,
+      shot: 0,
+    };
+    const mark = { to: 'A1-1', spot, text: '去掉' };
+    for (const [refs, why] of [
+      [[{ ...mark, spot: { ...spot, rect: { ...spot.rect, w: -1 } } }], '标注的位置不对'],
+      [[{ ...mark, spot: { ...spot, pageWidth: 0 } }], '标注的位置不对'],
+      [[{ ...mark, spot: { ...spot, element: { words: '字'.repeat(121), selector: 'a' } } }], '标注的元素说明太长'],
+      [[{ ...mark, spot: { ...spot, file: 'nowhere.html' } }], 'A1-1 没有附带 nowhere.html'],
+      [[{ ...mark, spot: { ...spot, picture: { item: 'C1', side: 'now' } } }], 'A1-1 的 C1 没有这张图'],
+      [[{ ...mark, spot: { ...spot, shot: 1 } }], '意见里的图片不在这条消息的附件里'],
+      [[mark, { ...mark, text: '也去掉' }], 'A1-1-spot-1.png 在意见里用了两次'],
+      [[{ ...mark, text: '' }], '意见不能为空或超过 8,192 个字符'],
+    ] as [(typeof mark)[], string][])
+      await expect(api.sendCoordinatorMessage(ID, '', files, { refs })).rejects.toMatchObject({ status: 400, message: why });
+    const { entry } = await api.sendCoordinatorMessage(ID, '', files, { refs: [mark] });
+    expect((await api.listCoordinatorAnnotations(ID, 'A1-1')).annotations).toEqual([
+      {
+        ...{ entry: entry.seq, at: expect.any(String), quote: null, item: null, file: null, text: '去掉', images: [] },
+        spot: { ...spot, shot: entry.attachments![0] },
+      },
+    ]);
+  });
+
+  // The real side: packages/coordinator/test/pointed-images.test.ts and apps/server/test/coordinator-files.test.ts.
+  it('意见带图：没写字也收，读那一版的意见时各条带着自己的图，按写的先后；用了没有的、不是图的、用两次的退回', async () => {
+    const { api } = pointed();
+    const upload = async (name: string, type: string) =>
+      (await api.uploadAttachment(new File(['x'], name, { type }), { name, width: null, height: null })).id;
+    const files = [await upload('a.png', 'image/png'), await upload('b.jpg', 'image/jpeg'), await upload('c.txt', 'text/plain')];
+    const whole = { to: 'A1-1', text: '' };
+    for (const [refs, why] of [
+      [[{ ...whole, images: [3] }], '意见里的图片不在这条消息的附件里'],
+      [[{ ...whole, images: [2] }], 'c.txt 不是图片，不能放进意见'],
+      [[{ ...whole, images: [0] }, { ...note, images: [0] }], 'a.png 在意见里用了两次'],
+      [[{ ...whole, images: [] }], '意见不能为空或超过 8,192 个字符'],
+    ] as const)
+      await expect(
+        api.sendCoordinatorMessage(ID, '', files, { refs: refs.map((ref) => ({ ...ref, images: [...ref.images] })) }),
+      ).rejects.toMatchObject({ status: 400, message: why });
+    const { entry } = await api.sendCoordinatorMessage(ID, '', files, {
+      refs: [{ ...whole, images: [1] }, { ...note, images: [0] }],
+    });
+    const { annotations } = await api.listCoordinatorAnnotations(ID, 'A1-1');
+    expect(annotations.map(({ text, images }) => [text, images.map(({ name }) => name)])).toEqual([
+      ['', ['b.jpg']],
+      [note.text, ['a.png']],
+    ]);
+    expect(annotations[1]!.images).toEqual([entry.attachments![0]]);
+    expect(await (await api.readCoordinatorFile(ID, entry.attachments![0]!.fileId)).text()).toBe('x');
   });
 
   it('拒绝：发给 Worker 的、开头是 @名字 的、指着没有或看不见的、没写字的回复、超过长度和条数的', async () => {
@@ -919,7 +979,9 @@ describe('验收页', () => {
           missing: true,
           quote: null,
           file: null,
+          spot: null,
           text: ' 太长 ',
+          images: [],
         },
       ],
       checked: { by: 'self', worker: 'search-web', entry: 99 },
@@ -2379,6 +2441,71 @@ describe('直通、直接谈、交回和打断（API 98）', () => {
     ).rejects.toMatchObject({ status: 409, code: 'coordinator_ended' });
     for (const action of [api.interruptCoordinatorWorker, api.handBackCoordinatorWorker])
       await expect(action(ID, 'builder')).rejects.toMatchObject({ status: 409, code: 'coordinator_ended' });
+  });
+});
+
+// The Server's samples: apps/server/test/coordinator-router-interrupt.test.ts (API 192).
+describe('打断 Coordinator 的一轮（API 192）', () => {
+  /** The Router at work on the user's first words. */
+  const atWork =
+    (...queued: ThreadEntry[]) =>
+    (demo: WorkDemo) =>
+      withWork(demo, {
+        router: { ...demo.work.router, state: 'processing', since: AT },
+        entries: [userSays(1, AT, 'Tell search to use Meilisearch', 1), ...queued],
+        blocks: [{ n: 1, state: 'processing', createdAt: AT }],
+      });
+  const router = async (api: FakeServer['api']) => assembleOverview(await api.getCoordinator(ID)).router;
+
+  it('排着用户的话：那一轮以被打断结束、记一条，话马上进下一轮；过时的批号什么都不变', async () => {
+    const { api } = server(atWork(userSays(2, AT, 'No: Postgres')));
+    expect(await api.interruptCoordinatorRouter(ID, { batch: 1 })).toMatchObject({
+      rev: expect.any(Number),
+      summary: { router: { state: 'processing' } },
+      router: { interrupting: true, currentBlock: 1 },
+    });
+    await vi.waitFor(async () => expect((await router(api)).currentBlock).toBe(2));
+    expect(await router(api)).toMatchObject({ state: 'processing', interrupting: false, holdUntil: null });
+    const { entries, blocks } = await api.getCoordinatorThread(ID, { after: 0 });
+    expect(blocks.find((block) => block.n === 1)).toMatchObject({ state: 'interrupted' });
+    expect(entries.filter((entry) => entry.kind === 'system.event')).toMatchObject([
+      {
+        from: 'system',
+        to: 'router',
+        expects: 'info',
+        content: { event: 'router_interrupted', batch: 1, words: [1], calls: [], left: [] },
+        placement: { inBatch: 2 },
+      },
+    ]);
+    expect(await api.interruptCoordinatorRouter(ID, { batch: 1 })).toMatchObject({
+      router: { interrupting: false, currentBlock: 2 },
+    });
+  });
+
+  it('什么都没排着：停下后等用户 5 分钟，那条记录不算排着的消息', async () => {
+    const { api } = server(atWork());
+    await api.interruptCoordinatorRouter(ID, { batch: 1 });
+    await vi.waitFor(async () => expect((await router(api)).state).toBe('idle'));
+    const { holdUntil, ...stopped } = await router(api);
+    expect(stopped).toMatchObject({ interrupting: false, currentBlock: null, pending: { count: 0 } });
+    expect(Math.round((Date.parse(holdUntil!) - Date.now()) / 1000)).toBe(300);
+  });
+
+  it('不在处理时 409，结束之后也是 409', async () => {
+    const { api } = server((demo) =>
+      withWork(atWork()(demo), {
+        router: { ...demo.work.router, state: 'stopped', reason: { code: 'turn_failed', manual: true, entry: 1 } },
+      }),
+    );
+    await expect(api.interruptCoordinatorRouter(ID, { batch: 1 })).rejects.toMatchObject({
+      status: 409,
+      code: 'coordinator_router_not_processing',
+    });
+    await api.endCoordinator(ID);
+    await expect(api.interruptCoordinatorRouter(ID, { batch: 1 })).rejects.toMatchObject({
+      status: 409,
+      code: 'coordinator_ended',
+    });
   });
 });
 

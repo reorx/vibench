@@ -36,6 +36,8 @@ export class ScriptedRouter implements RouterRun {
   readonly usedTokens = new Map<string, number>();
   /** Sessions the test says cannot be used any more. */
   readonly unusable = new Set<string>();
+  /** The sessions it was asked to interrupt, in order. */
+  readonly interrupts: string[] = [];
   /** A turn's time limit (the package's default): an attempt not played this long after it was taken is overdue. */
   turnTimeoutMs = 30 * 60_000;
   /** When each input was taken (ms), by its id. */
@@ -78,6 +80,17 @@ export class ScriptedRouter implements RouterRun {
   }
 
   stop(): void {}
+
+  interrupt(tx: Tx, coordinatorId: string): boolean {
+    const session = currentRouterSession(tx, coordinatorId);
+    if (!session) return false;
+    this.need().afterCommit(() => this.interrupts.push(session.sessionId));
+    return true;
+  }
+
+  reachable(): boolean {
+    return true;
+  }
 
   retire(tx: Tx, coordinatorId: string): void {
     const session = currentRouterSession(tx, coordinatorId);

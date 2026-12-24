@@ -12,6 +12,7 @@ import { initialConfig, setValue, writeConfig, type HostConfig } from '../../../
 import type { Runtime } from '../../../src/admin/node-admin.ts';
 import { contentIdOf, installBinaries, listFiles, openPackage, sha256File } from '../../../src/admin/package.ts';
 import { DEVICE_PLATFORMS, devicePrograms } from '../../../../../deploy/release/devices.ts';
+import { ENTRY } from '../../support/run.ts';
 
 const SUPPORT = join(import.meta.dirname, 'package');
 /** The Node the tests run the fake packages' scripts with (the one mise put on PATH for `pnpm test`). */
@@ -29,6 +30,15 @@ export interface FakePackageOptions {
   appVersion?: string;
   /** Folders in server/drizzle. */
   migrations: number;
+  /** What build.json says the Dispatcher's device store has; null: a package from before it said so. Default 1. */
+  deviceMigrations?: number | null;
+  /**
+   * What its Dispatcher does with the store: migrates it to deviceMigrations and connects (ok), cannot (broken: it
+   * connects with the sessions unavailable), or migrates it and never connects.
+   */
+  store?: 'ok' | 'broken' | 'migrate-then-exit';
+  /** false: a Server from before server_status told the state of the devices' sessions. */
+  reportsStore?: false;
   /** How the Server behaves: starts, exits at once (--test-break), or migrates and then exits. */
   start?: 'ok' | 'exit' | 'migrate-then-exit';
   /** The last migration fails migrate-check. */
@@ -37,6 +47,8 @@ export interface FakePackageOptions {
   signing?: { identity: string; teamId: string } | null;
   /** A real binary to be bin/vibench (the compiled command line, C6). */
   vibench?: string;
+  /** Its `__update` is this checkout's command line, run from source, which writes its environment to `<home>/run/env`. */
+  updater?: true;
   /** devices.json in the package and, next to it, the programs it lists, under the names a release gives them. */
   devices?: boolean;
   /**
@@ -90,6 +102,9 @@ export function buildPackage(out: string, options: FakePackageOptions): FakePack
         '#!/bin/sh',
         `# fake vibench ${version}`,
         'if [ "$1" = --version ]; then cat "$0.version" 2>/dev/null || echo 0.0.1; exit 0; fi',
+        ...(options.updater
+          ? [`if [ "$1" = __update ]; then env > "$VIBENCH_HOME/run/env"; exec '${process.execPath}' '${ENTRY}' "$@"; fi`]
+          : []),
         ...(withNode
           ? []
           : [
@@ -114,7 +129,10 @@ export function buildPackage(out: string, options: FakePackageOptions): FakePack
     );
   put(
     'bin/vibench-dispatcher',
-    readFileSync(join(SUPPORT, 'vibench-dispatcher.sh'), 'utf8').replace('#!/bin/sh\n', `#!/bin/sh\n# ${version}\n`),
+    readFileSync(join(SUPPORT, 'vibench-dispatcher.sh'), 'utf8').replace(
+      '#!/bin/sh\n',
+      `#!/bin/sh\n# ${version}\nknown=${options.deviceMigrations ?? 1}\nstore_does=${options.store ?? 'ok'}\n`,
+    ),
     0o755,
   );
   if (withNode) {
@@ -122,7 +140,7 @@ export function buildPackage(out: string, options: FakePackageOptions): FakePack
     put('node/LICENSE', 'fake\n');
   }
   if (withNode) put('server/main.mjs', `// ${version}\n` + readFileSync(join(SUPPORT, 'server-main.mjs'), 'utf8'));
-  put('server/behaviour.json', JSON.stringify({ start: options.start ?? 'ok' }));
+  put('server/behaviour.json', JSON.stringify({ start: options.start ?? 'ok', reportsStore: options.reportsStore !== false }));
   if (withNode) {
     put('server/cli/db-tools.mjs', readFileSync(join(SUPPORT, 'db-tools.mjs')));
     for (const name of ['relay', 'set-user', 'session-stop', 'verification-remove', 'dev-to-live', 'smoke'])
@@ -157,6 +175,7 @@ export function buildPackage(out: string, options: FakePackageOptions): FakePack
     tunnelVersion: 1,
     protocolVersion: 9,
     migrations: options.migrations,
+    ...(options.deviceMigrations !== null && { deviceMigrations: options.deviceMigrations ?? 1 }),
     signing: options.signing ?? null,
     files,
     ...(options.testOnly && { testOnly: true }),
@@ -212,6 +231,8 @@ export function installFake(home: string, pkg: FakePackage): void {
 export interface FakeDatabase {
   migrations: number;
   rows: string[];
+  /** Of a device store, by instant.ts: when its last migration ran. The others tell by the file's time. */
+  appliedAt?: string;
 }
 
 export function writeDb(home: string, db: FakeDatabase): void {
@@ -221,6 +242,22 @@ export function writeDb(home: string, db: FakeDatabase): void {
 
 export function readDb(home: string): FakeDatabase {
   return JSON.parse(readFileSync(adminPaths(home).database, 'utf8'));
+}
+
+/** The fake Dispatcher's store, where the real one would keep it. */
+export function storePath(home: string): string {
+  const toml = Bun.TOML.parse(readFileSync(join(home, 'dispatcher.toml'), 'utf8')) as Record<string, string>;
+  return join(home, 'dispatcher', `${toml.dispatcher_id}@${new URL(toml.server_url!).host.replace(':', '_')}`, 'sessions.sqlite');
+}
+
+export function writeStore(home: string, db: FakeDatabase): void {
+  const path = storePath(home);
+  mkdirSync(join(path, '..'), { recursive: true });
+  writeFileSync(path, JSON.stringify(db), { mode: 0o600 });
+}
+
+export function readStore(home: string): FakeDatabase {
+  return JSON.parse(readFileSync(storePath(home), 'utf8'));
 }
 
 /** Two ports nothing listens on. */

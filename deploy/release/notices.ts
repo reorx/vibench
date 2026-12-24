@@ -52,28 +52,41 @@ export function sourceNote(repo: string, sha: string): string {
   );
 }
 
-export function writeNotices(source: string, stage: string, link: string): void {
-  const apps = ['cli', 'dispatcher'].map((name) => join(source, 'apps', name));
-  const license = read(join(source, 'LICENSE'));
+const programs = (source: string) => ['cli', 'dispatcher'].map((name) => join(source, 'apps', name));
+
+/** Of what is in the two programs, which were just compiled with their graphs, and in the page when there is one. */
+function thirdParty(source: string, page: string[]): string {
   const bun = /^bun = "([^"]+)"/m.exec(read(join(source, 'mise.toml')))?.[1];
   if (!bun) throw new Error('Missing Bun version');
-  const packages = [...new Set(apps.flatMap(bundled))].map((dir) => notice(source, dir)).sort();
-  const web = read(join(stage, 'web/third-party-licenses.md'));
-  if (!web || !packages.length) throw new Error('Missing third-party notices');
-  const notices =
+  const packages = [...new Set(programs(source).flatMap(bundled))].map((dir) => notice(source, dir)).sort();
+  if (!packages.length) throw new Error('Missing third-party notices');
+  return (
     [
       `## Bun ${bun}\n\nhttps://github.com/oven-sh/bun/blob/bun-v${bun}/LICENSE.md`,
       read(join(source, 'apps/dispatcher/THIRD_PARTY_NOTICES.md')),
       ...packages,
-      web,
-    ].join('\n\n') + '\n';
+      ...page,
+    ].join('\n\n') + '\n'
+  );
+}
+
+/** Only the git archive is edited. Standalone downloads have no sibling license files. */
+function embed(source: string, link: string, notices: string): void {
+  const text = [link.trimEnd(), read(join(source, 'LICENSE')), notices].join('\n\n');
+  for (const app of programs(source))
+    writeFileSync(join(app, 'src/licenses.ts'), 'export default ' + JSON.stringify(text) + ';\n');
+}
+
+/** For a package: its files, and the text its programs carry. */
+export function writeNotices(source: string, stage: string, link: string): void {
+  const web = read(join(stage, 'web/third-party-licenses.md'));
+  if (!web) throw new Error('Missing third-party notices');
+  const notices = thirdParty(source, [web]);
   writeFileSync(join(stage, 'LICENSE'), readFileSync(join(source, 'LICENSE')));
   writeFileSync(join(stage, 'SOURCE.md'), link);
   writeFileSync(join(stage, 'THIRD_PARTY_NOTICES.md'), notices);
-  // Only the git archive is edited. Standalone downloads have no sibling license files.
-  for (const app of apps)
-    writeFileSync(
-      join(app, 'src/licenses.ts'),
-      'export default ' + JSON.stringify([link.trimEnd(), license, notices].join('\n\n')) + ';\n',
-    );
+  embed(source, link, notices);
 }
+
+/** For the two programs alone, which come without the page. */
+export const writeProgramNotices = (source: string, link: string) => embed(source, link, thirdParty(source, []));

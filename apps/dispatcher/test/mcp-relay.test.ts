@@ -83,6 +83,10 @@ class FakeClock implements RelayClock {
   get waiting(): number {
     return this.timers.length;
   }
+  /** Someone sleeps until at most ms from now: 500 tells a held call from one that is out, which has a minute. */
+  wakesIn(ms: number): boolean {
+    return this.timers.some((timer) => timer.at <= this.time + ms);
+  }
   advance(ms: number): void {
     this.time += ms;
     const due = this.timers.filter((timer) => timer.at <= this.time);
@@ -354,6 +358,64 @@ describe('MCP 中继', () => {
     upstream.start();
     clock.advance(500);
     expect((await again).body).toMatchObject({ result: { echo: 'tools/call' } });
+  });
+
+  // The Server of a version that is not confirmed yet answers everything so, before it looks at the request.
+  describe('Server 起来了，但答 503 updating（正在更新）', () => {
+    const updating = () => Response.json({ error: { code: 'updating', message: 'x' } }, { status: 503 });
+
+    test('当作还没回来：扣着再试，开门后拿到它的应答', async () => {
+      const { clock, upstream, url } = setup();
+      const normal = upstream.answer;
+      upstream.answer = updating;
+      upstream.start();
+      const pending = call(url);
+      const settled = settledYet(pending);
+      await until('the relay to hold the call', () => clock.wakesIn(500));
+      clock.advance(500);
+      await until('the relay to hold it again', () => upstream.seen.length === 2 && clock.wakesIn(500));
+      expect(settled()).toBe(false);
+      upstream.answer = normal;
+      clock.advance(500);
+      expect((await pending).body).toMatchObject({ result: { echo: 'tools/call' } });
+    });
+
+    test('不算收到了回答：10 分钟从最早连不上的那一刻算起', async () => {
+      const { clock, upstream, url } = setup();
+      const pending = call(url);
+      await until('the relay to hold the call', () => clock.waiting > 0);
+      upstream.answer = updating;
+      upstream.start();
+      clock.advance(MCP_HOLD_MS - 1);
+      await until('the Server to refuse it', () => upstream.seen.length === 1 && clock.wakesIn(500));
+      clock.advance(500);
+      expect((await pending).body).toMatchObject({ error: { code: -32001, message: UNREACHABLE_TEXT } });
+    });
+
+    test('扣着的时候被取消：不再发', async () => {
+      const { clock, upstream, url } = setup();
+      upstream.answer = updating;
+      upstream.start();
+      const pending = call(url);
+      await until('the relay to hold the call', () => upstream.seen.length === 1 && clock.wakesIn(500));
+      const id = upstream.seen[0]!.rpc.id;
+      expect((await call(url, 'notifications/cancelled', { id: null, params: { requestId: id } })).status).toBe(202);
+      expect((await pending).body).toMatchObject({ error: { message: 'cancelled' } });
+      expect(upstream.methods()).toEqual(['tools/call']);
+    });
+
+    test('别的 503 照旧原样转回', async () => {
+      const { upstream, url } = setup();
+      upstream.start();
+      for (const body of ['busy', JSON.stringify({ error: { code: 'other' } }), 'null']) {
+        upstream.answer = () => new Response(body, { status: 503 });
+        const answer = await fetch(url, {
+          method: 'POST',
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call' }),
+        });
+        expect({ status: answer.status, body: await answer.text() }).toEqual({ status: 503, body });
+      }
+    });
   });
 
   // agy gives up a call after 180 s whatever it is told: the relay has to answer before that, or the Agent does

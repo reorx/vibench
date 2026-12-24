@@ -27,6 +27,8 @@ import { SERVICES, type ServiceName } from './launchd.ts';
 import { readBuild, readRelease } from './manifest.ts';
 import { ownerSocket } from './owner.ts';
 import { nameState, portlessRoutes, type RunResult } from './portless.ts';
+import { readMarker } from './state.ts';
+import { ChangeWatch, type Recovery, type Start } from './underway.ts';
 
 export interface Clock {
   /** Milliseconds since the epoch. */
@@ -73,6 +75,8 @@ export interface ServiceRunOptions {
   hostEnv: Record<string, string | undefined>;
   clock?: Clock;
   probes?: Probes;
+  /** For an upgrade or a rollback that was cut short (recovery.ts). */
+  recovery: Recovery;
   /** Replaces the child's command (tests); childCommand() otherwise. */
   command?: string[];
   /** 10 MB and 3 older files (spec 数据变动 1). */
@@ -139,11 +143,15 @@ export async function serviceRun(options: ServiceRunOptions): Promise<number> {
   let child: Bun.Subprocess<'ignore', 'pipe', 'pipe'> | undefined;
   let killTimer: ReturnType<typeof setTimeout> | undefined;
   const graceMs = options.stopGraceMs ?? STOP_GRACE_MS[service];
+  const ended = new AbortController();
   const onSignal = (signal: StopSignal) => {
     stopping = signal;
     if (!child) return abort.abort();
     say(`收到 ${signal}，转给子进程 ${child.pid}`);
-    child.kill(signal);
+    endChild(signal);
+  };
+  const endChild = (signal: StopSignal) => {
+    child?.kill(signal);
     killTimer ??= setTimeout(() => {
       say(`子进程 ${graceMs / 1000} 秒内没有退出，发 SIGKILL`);
       child?.kill('SIGKILL');
@@ -169,7 +177,15 @@ export async function serviceRun(options: ServiceRunOptions): Promise<number> {
     Object.assign(record, { delaySeconds: restart.delaySeconds, autoRestarts: restart.autoRestarts });
     if (restart.warning) warn(record, say, restart.warning);
     if (abort.signal.aborted) return stoppedEarly();
-    const step = { ...options, paths, clock, probes, signal: abort.signal, record, say };
+    const watch = new ChangeWatch({ service, paths, recovery: options.recovery, clock, say });
+    const start = await watch.settle(abort.signal);
+    if (abort.signal.aborted) return stoppedEarly();
+    if (start === 'after failure') {
+      const problem = options.recovery.problem(service);
+      if (problem) throw new Error(problem);
+      say(`上次的升级或回滚中断后没能退回（${readMarker(paths)?.recovery?.reason}），用现在的版本照常启动`);
+    }
+    const step = { ...options, paths, clock, probes, signal: abort.signal, record, say, start };
     const env = service === 'server' ? await prepareServer(step) : await prepareDispatcher(step);
     if (abort.signal.aborted) return stoppedEarly();
     const command = options.command ?? childCommand(service, home);
@@ -177,7 +193,18 @@ export async function serviceRun(options: ServiceRunOptions): Promise<number> {
     child = Bun.spawn(command, { cwd: home, env, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' });
     record.pid = child.pid;
     finish(true, 'started');
+    const holding =
+      start === 'held' && service === 'server'
+        ? watch.whileHeld(ended.signal).catch((error: Error) => error.message)
+        : Promise.resolve(undefined);
+    const restarted = holding.then((why) => {
+      if (why === undefined || ended.signal.aborted) return;
+      say(why);
+      endChild('SIGTERM');
+    });
     const code = await superviseChild(child, (line) => log.write(`${stamp()} ${line}\n`));
+    ended.abort();
+    await restarted;
     clearTimeout(killTimer);
     say(`子进程退出，退出码 ${code}`);
     // A stop someone asked for (launchctl bootout or kickstart -k, logout) is not a crash: no back-off next time.
@@ -203,6 +230,7 @@ interface Step extends ServiceRunOptions {
   signal: AbortSignal;
   record: BootRecord;
   say: (message: string) => void;
+  start: Start;
 }
 
 /** The Server's environment from config.toml and the manifests; its Portless name registered first. */
@@ -214,9 +242,26 @@ async function prepareServer(step: Step): Promise<Record<string, string>> {
   const values = serverEnv(config, readRelease(paths.release), readBuild(paths.build), step.home);
   values.VIBENCH_KEEP_VERSIONS = String(s.service.keepVersions);
   values.VIBENCH_KEEP_SNAPSHOTS = String(s.service.keepSnapshots);
-  if (upgradeStarting(paths.upgrade, say)) values.VIBENCH_MIGRATION_BACKUP = 'off';
+  // What the Server has an update started with, and only that (updater.md P1, P8).
+  values.VIBENCH_INSTALL_ROOT = step.home;
+  // A host in a temporary HOME: its updater must not go to the real launchd either.
+  if (step.hostEnv.VIBENCH_LAUNCHCTL) values.VIBENCH_LAUNCHCTL = step.hostEnv.VIBENCH_LAUNCHCTL;
+  if (step.start === 'held') Object.assign(values, heldEnv(paths));
   if (s.portless.name) say(`portless: ${await registerPortless(step, s.portless.name, s.server.webPort)}`);
   return childEnv('server', step.hostEnv, { server: values });
+}
+
+/**
+ * Until the upgrade is confirmed, which is when its marker goes, the Server lets this Mac's Dispatcher in and nobody
+ * else (transaction.md T5). An upgrade with a snapshot of its own needs no copy from the Server's migrations.
+ */
+function heldEnv(paths: Step['paths']): Record<string, string> {
+  const id = readDispatcherToml(paths.dispatcherToml)?.dispatcher_id;
+  return {
+    VIBENCH_HELD_BY: paths.upgrade,
+    ...(typeof id === 'string' && { VIBENCH_LOCAL_DISPATCHER_ID: id }),
+    ...(readMarker(paths)?.snapshot && { VIBENCH_MIGRATION_BACKUP: 'off' }),
+  };
 }
 
 /** `portless list` and `portless alias` share this much time; the Server never waits longer. */
@@ -310,12 +355,23 @@ async function superviseChild(child: Bun.Subprocess<'ignore', 'pipe', 'pipe'>, l
 }
 
 /** `vibench service-run <server|dispatcher>`: the installed home of this binary, then serviceRun. */
-export async function serviceRunCommand(args: string[], sources: HomeSources): Promise<number> {
+export async function serviceRunCommand(
+  args: string[],
+  sources: HomeSources,
+  recovery: (home: string) => Recovery,
+): Promise<number> {
   const service = args[0];
   if (args.length !== 1 || !SERVICES.includes(service as ServiceName))
     throw new Error('用法：vibench service-run server|dispatcher（由 launchd 运行，不用手动运行）');
   const home = installedHome(sources);
-  return serviceRun({ service: service as ServiceName, home, osHome: sources.osHome, hostEnv: { ...sources.env } });
+  const hostEnv = { ...sources.env };
+  return serviceRun({
+    service: service as ServiceName,
+    home,
+    osHome: sources.osHome,
+    hostEnv,
+    recovery: recovery(home),
+  });
 }
 
 /**
@@ -586,19 +642,6 @@ async function drainWithin(drained: Promise<unknown>, ms: number): Promise<void>
 function exitCode(child: Bun.Subprocess): number {
   if (child.signalCode) return 128 + (constants.signals[child.signalCode as keyof typeof constants.signals] ?? 0);
   return child.exitCode ?? 1;
-}
-
-/** run/upgrade.json says the upgrade is starting the new Server and took its own snapshot (spec upgrade step 6). */
-function upgradeStarting(file: string, say: (message: string) => void): boolean {
-  if (!existsSync(file)) return false;
-  let marker: { phase?: unknown; snapshot?: unknown };
-  try {
-    marker = JSON.parse(readFileSync(file, 'utf8'));
-  } catch {
-    say(`${file} 读不懂，当作没有进行中的升级`);
-    return false;
-  }
-  return marker?.phase === 'starting' && typeof marker.snapshot === 'string' && marker.snapshot !== '';
 }
 
 function warn(record: BootRecord, say: (message: string) => void, message: string): void {

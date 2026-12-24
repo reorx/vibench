@@ -1,22 +1,28 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { paths } from '@/app/paths.ts';
 import { useAcceptancePage } from '@/app/coordinator-queries.ts';
 import { useMediaQuery, WIDE_SCREEN } from '@/components/use-media-query.ts';
 import { broughtAt, type MarkdownFrame, SourceDialog, type Trail } from '@/features/files/FileViewer.tsx';
+import { isMarkablePage, isPicture } from '@/features/files/markable.ts';
 import { coordinatorSource } from '@/features/files/source.ts';
 import { useNow } from '@/features/workbench/use-now.ts';
+import { sidesOf } from '@/lib/acceptance-page.ts';
 import { artifactId, artifactKind, versionsOf } from '@/lib/coordinator-artifacts.ts';
 import { heldTask } from '@/lib/coordinator-reviews.ts';
 import { AcceptancePage } from './AcceptancePage.tsx';
 import { AnnotatedText } from './AnnotatedText.tsx';
 import { CommentPanel, CommentSheet } from './AnnotationPanel.tsx';
+import { PicturesOf } from './CommentPictures.tsx';
 import type { FileView } from './CoordinatorWorkPage.tsx';
-import { LeaveBox, ReviewBar, ReviewSend, type Steps } from './ReviewSend.tsx';
+import { MarkBar, MarkBox, MarkButton, MarkHint } from './Marking.tsx';
+import { MarkingFiles } from './MarkLayer.tsx';
+import { LeaveBox, ReviewBar, ReviewSend } from './ReviewSend.tsx';
 import { ReviewActs, ReviewAsk, ReviewTabs, ReviewTell } from './ReviewViewer.tsx';
 import { useStable } from './stable.ts';
-import { UnsavedWords } from './unsaved-words.ts';
+import { type SaveBox, UnsavedWords } from './unsaved-words.ts';
 import { type AnnotatedPassages, useAnnotating } from './use-annotating.ts';
+import { useMarking } from './use-marking.ts';
 import { useReviewing } from './use-reviewing.ts';
 import { ViewerHead } from './ViewerHead.tsx';
 
@@ -26,10 +32,11 @@ import { ViewerHead } from './ViewerHead.tsx';
  * it was submitted, so its device is never asked: the file changed, deleted, its Worker archived or
  * the device offline, it opens the same. A file the user attached has the plain head (name, size, type).
  * An Artifact has three rows, whose heights hold for every file (kb/plans/2026-12-23-review-together/index.md): what
- * the files are for, the one shown and sending (ViewerHead.tsx, ReviewSend.tsx); a tab each, when the user was asked for
- * them together; what to check and what can be done with it (ReviewViewer.tsx). On a phone all that is pressed is at the
- * bottom. What the user says of it stands beside it (意见, AnnotationPanel.tsx). An acceptance page and a plan page are
- * drawn as such (AcceptancePage.tsx). `page`: it is a page by itself (ArtifactPage.tsx) and fills the window. Reads
+ * the files are for, the one shown and sending (ViewerHead.tsx, ReviewSend.tsx); a tab each, when there is more than
+ * one; what to check and what can be done with it (ReviewViewer.tsx). On a phone all that is pressed is at the
+ * bottom. What the user says of it stands beside it (意见, AnnotationPanel.tsx), and what of it they mark lies over it
+ * (Marking.tsx). An acceptance page and a plan page are drawn as such (AcceptancePage.tsx). `page`: it is a page by itself
+ * (ArtifactPage.tsx) and fills the window. Reads
  * through the runtime's `api`, so the page that holds the data gives it to the work page (pages/CoordinatorPage.tsx).
  */
 export function CoordinatorFileViewer({
@@ -65,9 +72,21 @@ export function CoordinatorFileViewer({
   const shown = 'n' in file ? file : null;
   /** An acceptance page is drawn from what the Server read of it, not from the file (AcceptancePage.tsx). */
   const isPage = !!shown?.page;
-  const [boxes] = useState(() => new Set<() => boolean>());
-  /** What is typed in a box still open is kept as if it were saved; false when it cannot be. */
-  const keep = () => [...boxes].every((save) => save());
+  const [boxes] = useState(() => new Set<SaveBox>());
+  /** What is written in a box still open is kept as if it were saved; false when it cannot be. */
+  const keep = (leaving = false) => [...boxes].every((save) => save(leaving));
+  // Gone back from, or the page itself left, there is nobody to say no to: then also what cannot be sent as it is. Before
+  // the boxes are gone, whose own effects end after this one's.
+  useLayoutEffect(() => {
+    const leave = () => {
+      for (const save of boxes) save(true);
+    };
+    window.addEventListener('pagehide', leave);
+    return () => {
+      window.removeEventListener('pagehide', leave);
+      leave();
+    };
+  }, [boxes]);
   const [trail, setTrail] = useState<Trail>({ index, paths: first ? [first] : [] });
   /** One that came along with it is open over it. */
   const member = shown ? broughtAt(shown.files, trail, index) : undefined;
@@ -87,6 +106,17 @@ export function CoordinatorFileViewer({
     focus,
     onThread: thread(onThread),
   });
+  const area = useRef<HTMLDivElement>(null);
+  const marking = useMarking({
+    annotating,
+    wide,
+    area,
+    keep,
+    onFile: (path) => toBrought({ index, paths: path === undefined ? [] : [...brought, path] }),
+  });
+  /** Goes on once the pictures of the places marked are taken: showing something else would end that. */
+  const settled = marking?.settled ?? ((run: () => void) => run());
+  const close = () => settled(onClose);
   /** The phone's sheet of comments: opened to read them, or to write. */
   const [listing, setListing] = useState<'read' | 'write' | null>(focus?.entry === undefined ? null : 'read');
   const reviewing = useReviewing({
@@ -98,18 +128,19 @@ export function CoordinatorFileViewer({
     now,
     context,
     ended,
-    keep,
+    keep: () => keep(),
+    settled,
     onShow: (at, artifact) => {
       setListing(null);
       onIndex(at, artifact);
     },
-    onClose,
+    onClose: close,
   });
   const [text, setText] = useState<AnnotatedPassages | null>(null);
   /** The comment gone to from the list, while the file it is on is not drawn yet. */
   const wanted = useRef<{ id: string; file: string | undefined } | null>(null);
   const toBrought = (next: Trail) => {
-    if (keep()) setTrail(next);
+    if (keep()) settled(() => setTrail(next));
   };
   const brought = trail.index === index ? trail.paths : [];
   const goTo = (id: string, file: string | undefined) => {
@@ -125,7 +156,7 @@ export function CoordinatorFileViewer({
     if (!next.unplaced.has(to.id)) next.jump(to.id);
   });
   const escape = useRef<(() => boolean) | null>(null);
-  const onEscape = useCallback(() => escape.current?.() ?? false, []);
+  const onEscape = useStable(() => marking?.escape() || (escape.current?.() ?? false));
 
   const write = () => {
     if (wide && annotating?.panel) return annotating.setPanel(false);
@@ -138,9 +169,14 @@ export function CoordinatorFileViewer({
     if (!keep()) return;
     // What is not sent there is why it is gone to.
     if (reviewing?.standing.to?.artifact === id && reviewing.standing.tone !== 'old') annotating?.showPanel();
-    onVersion(id);
+    settled(() => onVersion(id));
   };
   const toWorker = (name: string) => keep() && onWorker(name);
+  /** It is a file that takes marks, whether it is read yet or not. */
+  const marksExpected =
+    isPage && !member
+      ? !!page.data?.page.items.some((item) => sidesOf(item).some(({ shown }) => 'image' in shown))
+      : !!shown && (isPicture((member ?? shown).mime) || isMarkablePage(member ?? shown));
   const acts = shown && annotating && reviewing && !ended && (
     <ReviewActs
       artifact={shown}
@@ -161,7 +197,12 @@ export function CoordinatorFileViewer({
       onVersion={toVersion}
       onComments={read}
     >
-      {wide ? acts : null}
+      {wide && acts ? (
+        <div className="rv-acts">
+          {marking ? <MarkButton marking={marking} expected={marksExpected} disabled={reviewing.sending} /> : null}
+          {acts}
+        </div>
+      ) : null}
     </ReviewAsk>
   );
   const lead = !wide && ask && <div className="rv-lead">{ask}</div>;
@@ -199,6 +240,7 @@ export function CoordinatorFileViewer({
   const comments = annotating &&
     reviewing && {
       annotating,
+      marking,
       now,
       text,
       goTo,
@@ -210,16 +252,16 @@ export function CoordinatorFileViewer({
       },
       approvedBy: reviewing.review?.state === 'lgtm' ? reviewing.review.entry : null,
     };
-  const steps: Steps | null =
-    reviewing && !reviewing.tabs && files.length > 1 ? { at: index, count: files.length, go: reviewing.go } : null;
+  /** Something can be sent: not once the Coordinator ended. */
   const sends = !ended && (!!annotating || !!reviewing?.tabs);
-  return (
+  const aiming = marking?.aiming ?? false;
+  const viewer = (
     <UnsavedWords.Provider value={boxes}>
       <SourceDialog
         sources={files.map((each) => coordinatorSource(coordinatorId, each))}
         index={index}
         onIndex={reviewing ? reviewing.go : onIndex}
-        onClose={reviewing ? reviewing.leave : onClose}
+        onClose={reviewing ? reviewing.leave : close}
         page={alone}
         markdown={annotated}
         body={drawn ? { name: shown.page!.kind === 'plan' ? 'plan 页' : '验收页', drawn } : undefined}
@@ -247,21 +289,15 @@ export function CoordinatorFileViewer({
                   : paths.coordinatorArtifact(coordinatorId, artifactId(shown), member?.path)
               }
               said={reviewing.said}
-              onPopOut={keep}
-              onPoppedOut={onClose}
+              onPopOut={() => keep()}
+              onPoppedOut={close}
               onVersion={toVersion}
               onBrought={(path) => toBrought({ index, paths: path === null ? [] : [...brought, path] })}
               onWorker={toWorker}
               onClose={reviewing.leave}
             >
-              {sends || steps ? (
-                <ReviewSend
-                  coordinatorId={coordinatorId}
-                  reviewing={reviewing}
-                  steps={steps}
-                  sends={sends}
-                  onVersion={toVersion}
-                />
+              {sends ? (
+                <ReviewSend coordinatorId={coordinatorId} reviewing={reviewing} onVersion={toVersion} />
               ) : null}
             </ViewerHead>
           ) : undefined
@@ -270,7 +306,7 @@ export function CoordinatorFileViewer({
           shown && reviewing ? (
             <>
               <ReviewTabs reviewing={reviewing} wide={wide} />
-              <ReviewTell reviewing={reviewing} onAnswer={context.onAnswer} />
+              <ReviewTell reviewing={reviewing} />
               {wide ? ask : null}
             </>
           ) : undefined
@@ -278,9 +314,15 @@ export function CoordinatorFileViewer({
         frame={(body) => (
           <>
             <div className="rv-body">
-              <div key={shown?.n} className={`file${reviewing?.way ? ` enter-${reviewing.way}` : ''}`}>
+              <div
+                key={shown?.n}
+                ref={area}
+                className={`file${reviewing?.way ? ` enter-${reviewing.way}` : ''}${aiming && wide ? ' aiming' : ''}`}
+              >
                 {text || drawn ? null : lead}
-                {body}
+                <MarkingFiles marking={marking}>{body}</MarkingFiles>
+                {marking && wide ? <MarkHint marking={marking} /> : null}
+                {marking && annotating ? <MarkBox marking={marking} annotating={annotating} now={now} wide={wide} /> : null}
               </div>
               {comments && wide && annotating.panel ? <CommentPanel {...comments} /> : null}
             </div>
@@ -292,23 +334,20 @@ export function CoordinatorFileViewer({
                 onClose={() => setListing(null)}
               />
             ) : null}
-            {reviewing && !wide && (sends || steps) ? (
-              <ReviewBar
-                coordinatorId={coordinatorId}
-                reviewing={reviewing}
-                steps={steps}
-                sends={sends}
-                onVersion={toVersion}
-              >
+            {marking && aiming && !wide ? (
+              <MarkBar marking={marking} />
+            ) : reviewing && !wide && sends ? (
+              <ReviewBar coordinatorId={coordinatorId} reviewing={reviewing} onVersion={toVersion}>
                 {acts}
               </ReviewBar>
             ) : null}
             {reviewing ? (
-              <LeaveBox reviewing={reviewing} wide={wide} kept={annotating?.kept ?? true} onLeave={onClose} />
+              <LeaveBox reviewing={reviewing} wide={wide} kept={annotating?.kept ?? true} onLeave={close} />
             ) : null}
           </>
         )}
       />
     </UnsavedWords.Provider>
   );
+  return <PicturesOf.Provider value={coordinatorId}>{viewer}</PicturesOf.Provider>;
 }

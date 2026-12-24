@@ -11,7 +11,7 @@ import { leaveWithDirectCleanup } from './direct.ts';
 import { confirm, confirmStop } from './io.ts';
 import { LABELS, SERVICES, type ServiceName } from './launchd.ts';
 import { scriptFailure, serverScript, type Ran, type RelayStatus } from './node-admin.ts';
-import { logOf, stopAll } from './services.ts';
+import { foreignJob, foreignNotice, logOf, stopAll } from './services.ts';
 import { useAppCommand } from './use-app.ts';
 
 /** Prints what a script printed; throws with its error when it failed. */
@@ -179,9 +179,13 @@ export async function serviceCommand(
   switch (action) {
     case 'status':
       for (const name of targets(service, true)) {
-        const printed = ctx.launchctl.print(LABELS[name]);
+        const job = ctx.launchctl.print(LABELS[name]);
+        const foreign = foreignJob(job, name, ctx);
+        const state = ctx.services.loaded(name) ? '运行中' : '没有运行';
         ctx.io.out(
-          `${name}：${ctx.services.loaded(name) ? '运行中' : '没有运行'}${printed?.pid ? `（pid ${printed.pid}）` : ''}\n`,
+          foreign
+            ? `${name}：没有运行。${foreignNotice(name, foreign)}\n`
+            : `${name}：${state}${job?.pid ? `（pid ${job.pid}）` : ''}\n`,
         );
       }
       return;

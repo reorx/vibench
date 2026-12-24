@@ -9,9 +9,11 @@ import {
   cpSync,
   linkSync,
   mkdirSync,
+  mkdtempSync,
   realpathSync,
   readdirSync,
   readFileSync,
+  rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
@@ -19,9 +21,14 @@ import {
 import { dirname, join } from 'node:path';
 import { productionHome } from '@vibench/home';
 import { fakeLaunchctlEnv } from './admin/support/context.ts';
-import { buildPackage, installFake } from './admin/support/fake-package.ts';
+import { buildPackage, installFake, writeTestConfig } from './admin/support/fake-package.ts';
+import { releaseSite } from './admin/support/release-site.ts';
 import pkg from '../package.json' with { type: 'json' };
 import { SESSION_REFUSAL } from '../src/admin/commands.ts';
+import { adminPaths } from '../src/admin/home.ts';
+import { readUpdate } from '../src/admin/progress.ts';
+import { waitFor } from '../src/admin/services.ts';
+import { lockHeld } from '../src/admin/state.ts';
 import { VERSION_CHECK_TIMEOUT_MS } from '../src/client.ts';
 import { fakeServer, recordingProxy } from './support/fake-server.ts';
 import { run, sessionEnv, tempDir } from './support/run.ts';
@@ -142,6 +149,46 @@ describe('the compiled binary', () => {
     expect(refused.stderr).toContain('终端');
     expect(readdirSync(root).sort()).toEqual(before);
   });
+  // The Server runs `start` and `cancel` with bin/vibench, launchd `run` with versions/<version>/bin/vibench; what they do
+  // is in admin/updater.test.ts and updater-process.test.ts.
+  test('the updater: start, run and cancel are in it, and it takes the installation it is part of for its own', async () => {
+    const root = realpathSync(mkdtempSync(join(work.path, 'updater-')));
+    const home = join(root, 'h');
+    const packages = join(root, 'p');
+    installFake(home, buildPackage(packages, { version: '1.3.1', migrations: 2 }));
+    const binary = join(home, 'bin/vibench');
+    for (const file of [binary, join(home, 'versions/1.3.1/bin/vibench')]) {
+      rmSync(file);
+      linkSync(oldBinary, file);
+    }
+    const site = releaseSite();
+    site.offer(buildPackage(packages, { version: '1.4.0', migrations: 2 }));
+    writeTestConfig(home, [1, 2], { 'update.manifest_url': `${site.url}release.json` });
+    const supervise = join(import.meta.dirname, 'admin/support/supervise.ts');
+    const env: Record<string, string> = {
+      ...{ HOME: root, PATH: process.env.PATH!, VIBENCH_HOME: home },
+      ...{ FAKE_LAUNCHCTL_RUNS: `${process.execPath} ${supervise}`, ...fakeLaunchctlEnv(root) },
+    };
+    const paths = adminPaths(home);
+    const update = async (...args: string[]) => JSON.parse((await run(['__update', ...args], env, binary)).stdout);
+    const until = (state: string) => waitFor(async () => readUpdate(paths)?.state === state, 15, 20);
+    try {
+      expect(await run(['__update', 'probe'], env, binary)).toEqual({ code: 0, stdout: '', stderr: '' });
+      expect(await update('start', 'download', '--expect', '1.4.0')).toMatchObject({ ok: true });
+      // The package is signed by nobody.
+      expect(await until('failed')).toBe(true);
+      expect(readUpdate(paths)?.failure?.code).toBe('verify');
+      expect(await waitFor(async () => !lockHeld(paths), 5, 20)).toBe(true);
+      site.answer = () => new Response(new ReadableStream({ start: (stream) => stream.enqueue(new Uint8Array(1)) }));
+      expect(await update('start', 'download', '--expect', '1.4.0')).toMatchObject({ ok: true });
+      expect(await update('cancel')).toEqual({ ok: true });
+      expect(readUpdate(paths)?.state).toBe('cancelled');
+    } finally {
+      await update('cancel');
+      Bun.spawnSync([env.VIBENCH_LAUNCHCTL!, 'bootout', 'gui/1/com.vibench.updater'], { env });
+      site.stop();
+    }
+  }, 40_000);
   test('in a fresh HOME outside a session: only usable in a session vibench started', async () => {
     const home = tempDir('vibench-cli-home-');
     try {

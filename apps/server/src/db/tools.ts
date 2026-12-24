@@ -1,6 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, rmSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { DEVICE_MIGRATIONS_TABLE } from '@vibench/sessions';
 import type { Logger } from '../logger.ts';
 import { openDatabaseReadOnly, openMigratedDatabase } from './client.ts';
 
@@ -73,6 +74,29 @@ export function appliedMigrations(database: string): number {
   }
 }
 
+export interface DeviceMigrations {
+  /** Compared with build.json's `deviceMigrations`; 0 when there is no store yet. */
+  migrations: number;
+  /** When the last one ran: whether an upgrade at a known time brought it. */
+  lastAppliedAt: string | null;
+}
+
+/**
+ * How many migrations a Dispatcher's device store (sessions.sqlite) has had. Reading it leaves its file's size and
+ * time as they are, by which the Dispatcher knows that it closed the store cleanly.
+ */
+export function deviceMigrations(store: string): DeviceMigrations {
+  if (!existsSync(store)) return { migrations: 0, lastAppliedAt: null };
+  const client = openDatabaseReadOnly(store);
+  try {
+    if (!hasTable(client, DEVICE_MIGRATIONS_TABLE)) return { migrations: 0, lastAppliedAt: null };
+    const row = client.prepare(`SELECT count(*) AS n, max(applied_at) AS at FROM ${DEVICE_MIGRATIONS_TABLE}`).get()!;
+    return { migrations: Number(row.n), lastAppliedAt: (row.at as string | null) ?? null };
+  } finally {
+    client.close();
+  }
+}
+
 export interface MigrateCheck {
   /** The migrations that ran, by name; empty when the folder has nothing new. */
   applied: string[];
@@ -125,8 +149,11 @@ export function clearDeviceToken(database: string, deviceId: string): { deviceId
 }
 
 function countMigrations(client: DatabaseSync): number {
-  const table = client.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(MIGRATIONS_TABLE);
-  return table ? Number(client.prepare(`SELECT count(*) AS n FROM ${MIGRATIONS_TABLE}`).get()?.n) : 0;
+  return hasTable(client, MIGRATIONS_TABLE) ? Number(client.prepare(`SELECT count(*) AS n FROM ${MIGRATIONS_TABLE}`).get()?.n) : 0;
+}
+
+function hasTable(client: DatabaseSync, name: string): boolean {
+  return !!client.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name);
 }
 
 /** Opening a path that is not there would make an empty database. */

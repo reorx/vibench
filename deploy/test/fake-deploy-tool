@@ -1,6 +1,5 @@
 #!/bin/bash
-# The pnpm, ~/.vibench/bin/vibench, codesign and security of deploy/test/deploy-all.test.ts (and the pnpm of
-# cut.test.ts), linked under each name: logs "<name> <arguments>" to $FAKE_CALLS and answers from $FAKE_STATE.
+# The pnpm, ~/.vibench/bin/vibench, codesign and security of deploy/test/deploy-all-fixture.ts, linked under each name: logs "<name> <arguments>" to $FAKE_CALLS and answers from $FAKE_STATE.
 # Checked in, so that macOS scans one file once instead of a new executable per test.
 name=$(basename "$0")
 echo "$name $*" >> "$FAKE_CALLS"
@@ -32,6 +31,14 @@ case "$name $*" in
     # scripts/test-run.ts writes its log under the checkout's tmp/test-runs/.
     mkdir -p tmp/test-runs
     echo "fake hosted run" > tmp/test-runs/hosted-fake.log
+    # Somebody starts another release while this one runs.
+    if [ -f "$FAKE_STATE/second" ]; then
+      checkout=$(cat "$FAKE_STATE/second")
+      rm "$FAKE_STATE/second"
+      env -u VIBENCH_RELEASE_LOCK FAKE_CALLS="$FAKE_STATE/second-calls" "$checkout/deploy_all.sh" --local-only --yes \
+        > "$FAKE_STATE/second-output" 2>&1 < /dev/null
+      echo "exit $?" >> "$FAKE_STATE/second-output"
+    fi
     [ ! -f "$FAKE_STATE/hosted-fail" ] || { echo "✗ pnpm --dir apps/e2e test:hosted" >&2; exit 1; }
     ;;
   "pnpm -s hosted build --profile nightly --ref "*)
@@ -59,13 +66,24 @@ case "$name $*" in
     printf '%s' "${VIBENCH_CODESIGN_IDENTITY-<unset>}" > "$FAKE_STATE/release-identity"
     ref=HEAD
     [ "$4" != --ref ] || ref=$5
+    [ "$6 $8 $9" != "--version --channel stable" ] || archive=vibench-$7-darwin-arm64
     git rev-parse "$ref" > "$FAKE_STATE/release-ref"
     mkdir -p tmp/releases/vibench
     : > "tmp/releases/vibench/$archive.tar.gz"
+    printf '{"channel":"%s","build":"%s"}\n' "${9:-local}" "$(git rev-parse "$ref")" > "tmp/releases/vibench/$archive.release.json"
     printf '{"archive":"%s","release":"%s","devices":%s,"leftOut":%s,"version":"0.19.0-local.202611140900"}\n' \
       "$PWD/tmp/releases/vibench/$archive.tar.gz" "$PWD/tmp/releases/vibench/$archive.release.json" \
       "$(cat "$FAKE_STATE/devices" 2> /dev/null || echo '[]')" \
       "$(cat "$FAKE_STATE/left-out" 2> /dev/null || echo '[]')"
+    ;;
+  "pnpm -s release public "*)
+    # Its own steps are in release-public.test.ts. It runs under the lock of the release that calls it.
+    [ "$(jq -r .token tmp/deploy-all/lock/owner.json)" = "$VIBENCH_RELEASE_LOCK" ] || { echo "not under the lock" >&2; exit 1; }
+    [ ! -f "$FAKE_STATE/public-fail" ] || { echo "本机已是 $4，用户还是 1.3.1。停在「上传附件」" >&2; exit 1; }
+    case "$*" in *" --before-live"*) ;; *) echo "$4 已公开，本机、GitHub、手机网页一致" ;; esac
+    ;;
+  "pnpm hosted deploy "*)
+    [ ! -f "$FAKE_STATE/nightly-fail" ] || { echo "ssh: connection refused" >&2; exit 1; }
     ;;
   "pnpm relay:release deploy "*)
     # Who has the package open between its build and the upgrade, as deploy/release/tidy.ts asks.
@@ -81,8 +99,9 @@ case "$name $*" in
     ;;
   "vibench upgrade "*)
     [ -z "$FAKE_UPGRADE_EXIT" ] || exit "$FAKE_UPGRADE_EXIT"
-    # The installed build is the commit the package was built from.
-    printf '{"home":"x","version":"0.19.0-local.202611140900","build":"%s"}\n' "$(cat "$FAKE_STATE/release-ref")" \
+    # The installed build is the commit the package was built from, its version the one in the package's name.
+    version=${3##*/vibench-}
+    printf '{"home":"x","version":"%s","build":"%s"}\n' "${version%-darwin-arm64.tar.gz}" "$(cat "$FAKE_STATE/release-ref")" \
       > "$FAKE_STATE/live.json"
     ;;
   "codesign -dv "*)

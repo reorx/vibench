@@ -83,19 +83,27 @@ export interface PageGroup {
 export interface PageSections {
   /** What the user said of the whole page the last time, and of items it no longer has. */
   whole: Said[];
-  gone: { title: string; text: string }[];
-  /** The items the user commented on, with their words. */
-  returned: { item: PageItem; said: string[] }[];
+  gone: ({ title: string } & Pick<Said, 'text' | 'images'>)[];
+  /** The items the user commented on, or marked a picture of, with what they said. */
+  returned: { item: PageItem; said: Pick<Said, 'text' | 'images'>[] }[];
   /** Under the summary: that the Worker listed nothing as not done or not checked. */
   nothingMissing: string | null;
   groups: PageGroup[];
 }
 
+/** The pictures of what was said: of a place that was marked the one taken of it first. */
+const withShot = <T extends Said>({ spot, images, ...said }: T) => ({
+  ...said,
+  spot,
+  images: [...(spot?.shot ? [spot.shot] : []), ...images],
+});
+
 export function pageSections(
   kind: CoordinatorPageKind,
   items: readonly PageItem[],
-  said: readonly Said[],
+  comments: readonly Said[],
 ): PageSections {
+  const said = comments.map(withShot);
   const { order, titles, none } = PAGES[kind];
   const words = Map.groupBy(
     said.filter((each) => each.item && !each.missing),
@@ -118,10 +126,10 @@ export function pageSections(
   });
   return {
     whole: said.filter(({ item }) => !item),
-    gone: said.flatMap(({ item, missing, text }) => (item && missing ? [{ title: item.title, text }] : [])),
+    gone: said.flatMap(({ item, missing, text, images }) => (item && missing ? [{ title: item.title, text, images }] : [])),
     returned: items.flatMap((item) => {
       const its = words.get(item.id);
-      return its ? [{ item, said: its.map(({ text }) => text) }] : [];
+      return its ? [{ item, said: its.map(({ text, images }) => ({ text, images })) }] : [];
     }),
     nothingMissing: listsNone && none.top ? none.words : null,
     groups: groups.filter(({ items, none }) => items.length > 0 || none !== null),

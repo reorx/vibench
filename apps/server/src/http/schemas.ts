@@ -55,6 +55,11 @@ const emptyOrFilled = (label: string) =>
 const noDeviceOverride = z.never({ error: 'Issue 只能在项目主设备上执行，不能指定 deviceId' }).optional();
 export const moveIssueBody = z.object({ categoryId: z.string().min(1), deviceId: noDeviceOverride });
 
+/** A public version, as release.json has it. */
+export const updateVersionBody = z.strictObject({
+  version: z.string().regex(/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/),
+});
+
 export const loginBody = z.object({
   username: z.string().min(1),
   password: z.string().min(1),
@@ -541,6 +546,7 @@ export const coordinatorRouterModelBody = z.union([
   }),
   z.strictObject({ followFile: z.literal(true) }),
 ]);
+export const coordinatorRouterInterruptBody = z.strictObject({ batch: z.number().int().positive() });
 export const coordinatorReadBody = z.object({ seq: z.number().int().positive() }).strict();
 export const coordinatorGroupAnswerBody = z
   .object({
@@ -562,7 +568,20 @@ export const coordinatorWorkerDisplayBody = z.strictObject({
 });
 export const coordinatorHandBackBody = z.object({ summary: z.boolean() }).strict();
 
-/** Blank words are allowed only with attachments (9b), annotations or review; the ids are checked when the words are taken. */
+/** What the user says of a file, with its pictures (API 193): which of the message's attachments they are. */
+const comment = { to: z.string(), text: z.string(), images: z.array(z.number().int().min(0)).max(20).optional() };
+
+/** Where on a file it is (API 195), as the user marked it. */
+const spot = z.strictObject({
+  file: z.string().optional(),
+  picture: z.strictObject({ item: z.string(), side: z.enum(['before', 'now', 'after']) }).optional(),
+  element: z.strictObject({ words: z.string(), selector: z.string() }).optional(),
+  rect: z.strictObject({ x: z.number(), y: z.number(), w: z.number(), h: z.number() }),
+  pageWidth: z.number().optional(),
+  shot: z.number().int().min(0).nullable(),
+});
+
+/** Blank words are allowed only with attachments (9b), annotations, review or handled; the ids are checked when the words are taken. */
 export const coordinatorMessageBody = z
   .object({
     text: z.string(),
@@ -570,15 +589,20 @@ export const coordinatorMessageBody = z
       .array(
         z.union([
           z.strictObject({ to: z.string() }),
-          z.strictObject({ to: z.string(), quote: z.string(), text: z.string(), file: z.string().optional() }),
-          z.strictObject({ to: z.string(), item: z.string(), text: z.string() }),
-          z.strictObject({ to: z.string(), text: z.string() }),
+          z.strictObject({ ...comment, quote: z.string(), file: z.string().optional() }),
+          z.strictObject({ ...comment, item: z.string() }),
+          z.strictObject({ ...comment, spot }),
+          z.strictObject(comment),
         ]),
       )
       .optional(),
     review: z
       .array(z.strictObject({ artifact: z.string(), verdict: z.enum(['lgtm', 'shelved']) }))
       .min(1)
+      .optional(),
+    handled: z
+      .string()
+      .regex(/^F[1-9]\d*$/)
       .optional(),
     attachments: z.array(z.string().min(1)).max(20).optional(),
     to: z.string().optional(),
@@ -593,6 +617,7 @@ export const coordinatorMessageBody = z
       (body.attachments?.length ?? 0) > 0 ||
       body.refs?.some((ref) => 'text' in ref) ||
       !!body.review ||
+      body.handled !== undefined ||
       !isBlank(body.text),
     {
       message: '消息不能为空或只有空白',
@@ -672,9 +697,10 @@ export const coordinatorWorkerItemsQuery = itemsQuery.safeExtend({
 
 /**
  * A file's address may say how to show it: `view=page`, an HTML page fragment after its skeleton;
- * `view=embed`, an HTML file as an embedded preview in a plan shows it. The version query passes.
+ * `view=embed`, an HTML file as an embedded preview in a plan shows it; `view=mark` (API 195), one with the marking
+ * script, as a Coordinator's viewer shows it. The version query passes.
  */
-export const fileQuery = z.object({ view: z.enum(['page', 'embed']).optional() });
+export const fileQuery = z.object({ view: z.enum(['page', 'embed', 'mark']).optional() });
 
 export const itemIdParam = z.coerce.number().int().positive();
 export const endIssueBody = z

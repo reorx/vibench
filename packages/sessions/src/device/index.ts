@@ -28,6 +28,7 @@ export {
   asRuns,
   asSecrets,
   asSync,
+  DEVICE_MIGRATIONS_TABLE,
   DEVICE_TRIGGER_NAMES,
   DEVICE_TRIGGERS,
 } from './schema.ts';

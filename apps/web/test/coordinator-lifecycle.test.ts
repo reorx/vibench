@@ -12,9 +12,10 @@ import {
   switchedWords,
   type RouterSwitchAnswer,
   headlineIcon,
+  holdMinutes,
   workHeadline,
 } from '../src/lib/coordinator-lifecycle.ts';
-import { idle, worker, working } from '../src/storybook/coordinator/build.ts';
+import { idle, userSays, worker, workerReply, working } from '../src/storybook/coordinator/build.ts';
 
 const at = (hour: number, minute = 0) => new Date(2026, 11, 3, hour, minute).toISOString();
 const router = (state: string, reason: CoordinatorRouter['reason'] = null): CoordinatorRouter => ({
@@ -143,6 +144,49 @@ describe('workHeadline：中间栏头部 Router 的状态', () => {
       tone: 'plain',
     });
     expect(workHeadline(open, { ...router('processing'), autoRetries: 0 }, 0)?.text).toBe('处理中');
+  });
+});
+
+describe('用户打断了 Coordinator 这一轮', () => {
+  const open = { state: 'open', endedAt: null };
+  const stopping = (state: string, code?: string) => ({
+    ...router(state, code ? { code, entry: 9 } : null),
+    interrupting: true,
+  });
+
+  it('还没停下：头部、排着的一组都这样写，那一块照旧算在处理', () => {
+    expect(workHeadline(open, stopping('processing'), 2)).toEqual({ text: '正在停下', tone: 'plain' });
+    expect(queuedCaption(open, stopping('processing'), '1 条用户消息')).toBe('排着，停下后一起送给 Coordinator');
+    expect(blockHalt(open, stopping('processing'))).toBeNull();
+  });
+
+  it('等设备时：设备上线后停下，不是接着做', () => {
+    expect(routerNotice(stopping('waiting', 'device_offline'))).toMatchObject({
+      title: 'Coordinator 在等设备',
+      detail: '设备上线后停下',
+    });
+    expect(routerNotice(stopping('waiting', 'claude_halted'))?.detail).toBe('解除暂停后停下');
+    expect(blockHalt(open, stopping('waiting', 'device_offline'))).toBeNull();
+    expect(workHeadline(open, stopping('waiting', 'device_offline'), 0)?.text).toBe('正在停下');
+  });
+
+  it('停下后等用户说话：写最多等多久，说过话或到点就不写', () => {
+    const idle = router('idle');
+    expect(queuedCaption(open, idle, '1 条 Worker 消息', 3)).toBe('排着，等你说话后一起送给 Coordinator，最多等 3 分钟');
+    expect(queuedCaption(open, idle, '1 条 Worker 消息', null)).toBe('排着 1 条 Worker 消息');
+    const until = Date.parse(at(15, 45));
+    const minutes = (now: number, waits: Parameters<typeof holdMinutes>[1] = []) =>
+      holdMinutes({ holdUntil: at(15, 45) }, waits, now);
+    expect(minutes(until - 300_000)).toBe(5);
+    // The page's clock moves every half minute: what it shows never passes the whole wait.
+    expect(minutes(until - 320_000)).toBe(5);
+    expect(minutes(until - 240_000)).toBe(4);
+    expect(minutes(until - 61_000)).toBe(2);
+    expect(minutes(until - 1_000)).toBe(1);
+    expect(minutes(until)).toBeNull();
+    expect(holdMinutes({ holdUntil: null }, [], until)).toBeNull();
+    expect(minutes(until - 60_000, [userSays(4, at(15, 41), '在等附件')])).toBeNull();
+    expect(minutes(until - 60_000, [workerReply(5, at(15, 41), 'search-index', '好了')])).toBe(1);
   });
 });
 

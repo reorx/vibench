@@ -200,11 +200,12 @@ test('verify runs the packed Mac programs where Intel programs run, and only say
 /** Steps whose Intel program for `app` has `text` in it. */
 function stepsWith(app: 'cli' | 'dispatcher', text: string) {
   const steps = fakeSteps();
-  const { binaries } = steps;
+  const { devices } = steps;
   const file = app === 'cli' ? 'vibench' : 'vibench-dispatcher';
-  steps.binaries = (...args) => {
-    binaries(...args);
-    writeFileSync(join(args[0], 'apps', app, 'dist/darwin-x64', file), machO(text + '\n'));
+  steps.devices = (source, platform) => {
+    devices(source, platform);
+    if (platform === 'darwin-x64')
+      writeFileSync(join(source, 'apps', app, 'dist/darwin-x64', file), machO(text + '\n'));
   };
   return steps;
 }
@@ -294,10 +295,10 @@ test('a program compiled for another processor, or not compiled, fails the build
     [(file: string) => rmSync(file), /ENOENT.*linux-arm64\/vibench/],
   ] as const) {
     const steps = fakeSteps();
-    const { binaries } = steps;
-    steps.binaries = (source, testBreak, notices) => {
-      binaries(source, testBreak, notices);
-      change(join(source, 'apps/cli/dist/linux-arm64/vibench'));
+    const { devices } = steps;
+    steps.devices = (source, platform) => {
+      devices(source, platform);
+      if (platform === 'linux-arm64') change(join(source, 'apps/cli/dist/linux-arm64/vibench'));
     };
     const out = join(scratch(t), 'out');
     await assert.rejects(build(t, repo, { out }, steps), reason);
@@ -328,6 +329,32 @@ test('a commit without the build scripts still builds: no devices.json, no progr
   ]);
   assert.ok(!existsSync(join(unpack(t, result.archive), 'devices.json')));
   assert.deepEqual((await verify(result.archive)).devices, []);
+});
+
+test('a stable package goes without device programs, any other with them, unless it is said which', async (t) => {
+  const { repo, git } = fixtureRepo(t);
+  git('tag', 'v0.21.0');
+  const stable = { version: '0.21.0', channel: 'stable', compression: 'gzip', signIdentity: TEST_IDENTITY } as const;
+  const none = ['install', 'web', 'binaries', 'app', 'smoke'];
+  const all = [...none.slice(0, 3), ...DEVICE_PLATFORMS.map((platform) => 'devices ' + platform), ...none.slice(3)];
+  for (const [options, expected] of [
+    [stable, none],
+    [{ ...stable, devices: 'local' }, all],
+    [{}, all],
+    [{ devices: 'none' }, none],
+  ] as const) {
+    const steps = fakeSteps();
+    const result = await build(t, repo, options, steps);
+    assert.deepEqual(steps.calls, expected, JSON.stringify(options));
+    const without = expected === none;
+    assert.equal(result.devices.length, without ? 0 : 6);
+    assert.equal(existsSync(join(unpack(t, result.archive), 'devices.json')), !without);
+    assert.deepEqual([result.leftOut, result.intel], [[], without ? null : { result: 'passed' }]);
+    assert.ok((await verify(result.archive)).ok);
+  }
+  const steps = fakeSteps();
+  await assert.rejects(build(t, repo, { devices: 'github' as 'none' }, steps), /--devices must be none or local: github/);
+  assert.deepEqual(steps.calls, []);
 });
 
 test('build refuses before any work when a program of that version is there, and cleans up after a failed copy', async (t) => {

@@ -1,5 +1,5 @@
 // The Server's programs inside bin/vibench (kb/plans/2026-12-07-runtime-layering/server-on-bun.md B6 C,「接口变动」1):
-// the hidden entries __server, __db-tools and __server-cli <script>. Inside a Vibench session each is refused before
+// the hidden entries __server, __db-tools, __server-cli <script>, __service-plist and __update. Inside a Vibench session each is refused before
 // anything of the Server loads; outside, each runs the Server's own module with the arguments after its name.
 // __db-tools answers exactly as the Server's db-tools.ts the Node packages ran (private archive: 2026-12-07-rl-p4-bridge.md
 //「__db-tools 约定」), and in the shape the upgrade tests' stand-in (support/package/db-tools.mjs) answers in.
@@ -49,6 +49,15 @@ function database(dir: string): string {
   return path;
 }
 
+/** A Dispatcher's store with one migration, as it notes them (apps/dispatcher/src/session-store.ts). */
+function storeWithOne(path: string): string {
+  const client = new DatabaseSync(path);
+  client.exec('CREATE TABLE __device_migrations (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL)');
+  client.exec("INSERT INTO __device_migrations VALUES ('0000_a', '2026-12-08T00:00:00.000Z')");
+  client.close();
+  return path;
+}
+
 async function spawn(command: string[], cwd: string, env: Record<string, string>, input?: string): Promise<Ran> {
   const stdin = input === undefined ? 'ignore' : new TextEncoder().encode(input);
   const child = Bun.spawn(command, { cwd, env, stdin, stdout: 'pipe', stderr: 'pipe' });
@@ -73,6 +82,8 @@ describe('inside a session', () => {
       __server: [],
       '__db-tools': ['migrations', 'nowhere.sqlite'],
       '__server-cli': ['relay', 'status'],
+      '__service-plist': ['server'],
+      __update: ['start', 'download', '--expect', '1.2.3'],
     };
     expect(([...HIDDEN_ENTRIES] as string[]).sort()).toEqual(Object.keys(typed).sort());
     for (const marker of SESSION_MARKERS)
@@ -97,8 +108,12 @@ describe('__db-tools', () => {
   test('answers byte for byte as the Server’s db-tools.ts on the same input: every command, success and failure', async () => {
     const dir = fresh();
     const db = database(dir);
+    const store = storeWithOne(join(dir, 'sessions.sqlite'));
     const cases: Array<[string, (side: string) => string[]]> = [
       ['migrations', () => ['migrations', db]],
+      ['device-migrations', () => ['device-migrations', store]],
+      ['device-migrations of no store', () => ['device-migrations', join(dir, 'none.sqlite')]],
+      ['device-migrations of something else', () => ['device-migrations', DB_TOOLS]],
       ['integrity', () => ['integrity', db]],
       ['snapshot', (side) => ['snapshot', db, join(dir, `snap-${side}`)]],
       ['snapshot onto one already there', () => ['snapshot', db, dir]],
@@ -232,6 +247,14 @@ describe('__db-tools', () => {
       [
         ['migrations', db],
         ['migrations', fake],
+      ],
+      [
+        ['device-migrations', join(dir, 'none')],
+        ['device-migrations', join(dir, 'none')],
+      ],
+      [
+        ['device-migrations', storeWithOne(join(dir, 'sessions.sqlite'))],
+        ['device-migrations', fake],
       ],
       [
         ['integrity', db],

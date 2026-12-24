@@ -3,11 +3,20 @@ import { pageKind, type TitledItem } from '@vibench/prompts';
 import { visibleToRouter } from '../entries.ts';
 import { itemsOf } from '../files/acceptance-page.ts';
 import type { Tx } from '../host.ts';
-import { type ArtifactRow, crdArtifacts, crdAssignments, crdEntries, crdTasks, crdWorkers } from '../schema.ts';
+import {
+  type ArtifactRow,
+  type AttachmentRow,
+  crdArtifacts,
+  crdAssignments,
+  crdEntries,
+  crdTasks,
+  crdWorkers,
+} from '../schema.ts';
 import type { AcceptancePage, PageItem } from '../types.ts';
 import { artifactAbout } from './artifact-about.ts';
 import { artifactId, parseArtifactId } from './artifacts.ts';
-import type { MessageRef } from './message-refs.ts';
+import { attachmentRows, picturesOf, shotOf } from './attachments.ts';
+import { itemOf, type MessageRef, type Spot } from './message-refs.ts';
 import { commentRefs, doneCalls, entriesAbout, verdictOn } from './reviews.ts';
 
 // Acceptance pages read back (kb/plans/2026-12-21-worker-questions-and-artifact-loop/verification-evidence.md), and
@@ -46,8 +55,18 @@ export interface PageSaid {
   quote: string | null;
   /** The file of that version the quote is from, by its path; null: the main file, or no quote. */
   file: string | null;
+  /** What they marked on it; its item, if it is on a picture of one, is `item` too. */
+  spot: ShownSpot | null;
   text: string;
+  /** The pictures of the comment. */
+  images: AttachmentRow[];
 }
+
+/** A spot as it is read: with the picture taken of it. */
+export type ShownSpot = Omit<Spot, 'shot'> & { shot: AttachmentRow | null };
+
+export const shownSpot = (ref: MessageRef, files: readonly AttachmentRow[]): ShownSpot | null =>
+  'spot' in ref ? { ...ref.spot, shot: shotOf(ref, files) } : null;
 
 /**
  * What the user last said of the versions before this one, their words as written, oldest first (K6). It stands
@@ -71,9 +90,11 @@ export function lastSaid(tx: Tx, id: string, { row, page }: PageVersion): PageSa
       const settled = approved < row.version ? approved : 0;
       standing = standing.filter(({ version }) => version >= newest && version > settled);
     }
+    const files = Array.isArray(content.attachments) ? attachmentRows(tx, id, [seq]) : [];
     standing.push(
       ...said.map(({ ref, version }) => {
-        const item = 'item' in ref ? pageOf(ref.to)?.items.find((each) => each.id === ref.item) : undefined;
+        const on = itemOf(ref);
+        const item = on === undefined ? undefined : pageOf(ref.to)?.items.find((each) => each.id === on);
         return {
           entry: seq,
           at,
@@ -82,7 +103,9 @@ export function lastSaid(tx: Tx, id: string, { row, page }: PageVersion): PageSa
           missing: !!item && !page.items.some((each) => each.id === item.id),
           quote: 'quote' in ref ? ref.quote : null,
           file: ('quote' in ref && ref.file) || null,
+          spot: shownSpot(ref, files),
           text: ref.text,
+          images: picturesOf(ref, files),
           version,
         };
       }),
@@ -109,7 +132,7 @@ export function unjudged(tx: Tx, id: string, { row, page }: PageVersion, upTo = 
   const mentioned = new Set(
     said
       .flatMap(({ content }) => commentRefs(content, row.n))
-      .flatMap(({ ref }) => (ref.to === version && 'item' in ref ? [ref.item] : [])),
+      .flatMap(({ ref }) => (ref.to === version ? (itemOf(ref) ?? []) : [])),
   );
   return flagged.filter((item) => !mentioned.has(item.id));
 }

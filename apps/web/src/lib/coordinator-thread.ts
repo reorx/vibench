@@ -73,6 +73,8 @@ export interface ThreadBlock {
    */
   after: number;
   processing: boolean;
+  /** The user stopped the Router on it. */
+  interrupted?: InterruptedTurn;
   inputs: ThreadInput[];
   /** The user's words cancelled between its inputs, or after them before its batch was taken. */
   cancelled?: ThreadEntry[];
@@ -85,6 +87,14 @@ export interface ThreadBlock {
   cardCalls?: ThreadEntry[];
   /** The Overview asked for in it, drawn as a card (lib/coordinator-overview-card.ts). */
   overview?: BlockRecap;
+}
+
+/** What the last line of a block the user stopped says besides that. */
+export interface InterruptedTurn {
+  /** The Workers it had already sent words to: they go on. */
+  workers: string[];
+  /** How many other messages the Router had to handle in it, which it does later. */
+  left: number;
 }
 
 /**
@@ -205,6 +215,34 @@ function workerWrites(entries: readonly ThreadEntry[], current: WorkerProgress) 
   return { writes, grouped, live };
 }
 
+type Interruption = Extract<ThreadEntry, { kind: 'system.event' }> & {
+  content: { event: 'router_interrupted'; batch: number; left: number[] };
+};
+
+/** The record of a block the user stopped has no row of its own: the block's last line says it. */
+function isInterruption(entry: ThreadEntry): entry is Interruption {
+  return entry.kind === 'system.event' && entry.content.event === 'router_interrupted';
+}
+
+/** Whom the block's calls sent words to. */
+function toldWorkers(actions: readonly ActionRow[]): string[] {
+  return [
+    ...new Set(actions.flatMap((row) => (row.kind === 'open_worker' || row.kind === 'message_worker' ? [row.name] : []))),
+  ];
+}
+
+/** The last line of a block the user stopped. */
+export function interruptedWords({ workers, left }: InterruptedTurn): string {
+  const many = workers.length > 1 ? ` 等 ${workers.length} 个 Worker` : '';
+  return [
+    '你打断了这一轮',
+    workers.length > 0 && `已经发给 ${workers[0]}${many} 的话不会收回`,
+    left > 0 && `这一轮里另外 ${left} 条消息会接着处理`,
+  ]
+    .filter(Boolean)
+    .join('。');
+}
+
 /** A Worker's calls without a row of their own: the reply of their turn has them as tags. */
 export const TAGGED_CALLS = new Set(['submit_artifact', 'propose_questions']);
 
@@ -222,6 +260,7 @@ export function threadView(
   const cancelled: ThreadEntry[] = [];
   // Workers whose talk began with words that were cancelled: the next ones open it.
   const unopened = new Set<string>();
+  const interruptions = new Map<number, Interruption>();
 
   const blockOf = (n: number) => {
     let block = open.get(n);
@@ -268,6 +307,10 @@ export function threadView(
       continue;
     }
     const { inBatch, byBatch } = entry.placement;
+    if (isInterruption(entry)) {
+      interruptions.set(entry.content.batch, entry);
+      if (inBatch === null) continue;
+    }
     if (inBatch !== null) blockOf(inBatch).inputs.push(entry);
     else if (byBatch !== null && entry.kind === 'router.call') blockOf(byBatch).calls.push(entry);
     else if (byBatch !== null && entry.kind === 'router.turn_end') blockOf(byBatch).reply = entry;
@@ -287,6 +330,9 @@ export function threadView(
     if (cards.length) block.cardCalls = cards;
     block.actions = actionRows(block.calls.filter((call) => !recapCall(call) && !overviewCall(call)));
     block.caption = blockCaption(block.inputs, summaries.get(block.n)?.inputs?.count ?? 0);
+    const interruption = interruptions.get(block.n);
+    if (interruption || summaries.get(block.n)?.state === 'interrupted')
+      block.interrupted = { workers: toldWorkers(block.actions), left: interruption?.content.left.length ?? 0 };
     delete (block as Partial<typeof block>).calls;
   }
   const spans = blockSpans(entries, open, summaries);
@@ -296,6 +342,7 @@ export function threadView(
     if (block) anchors.set(entry, block);
   }
   placeBlocks(entries, spans, anchors);
+  for (const block of open.values()) block.inputs = block.inputs.filter((entry) => !isInterruption(entry));
   for (const item of items) {
     const block = item.kind === 'between' ? anchors.get(item.entry) : undefined;
     if (item.kind === 'between' && block) item.anchor = { n: block.n, after: block.after };
@@ -440,9 +487,14 @@ export interface ThreadGap {
 
 /**
  * 「收到 1 条 Worker 消息，1 条用户消息」 for a batch of more than one entry. With only part of it loaded, how
- * many of each kind it took is not known: its size, from the summary, and how many are here.
+ * many of each kind it took is not known: its size, from the summary, and how many are here. The record of a
+ * block the user stopped is not counted; a batch of nothing else goes on with what that block left.
  */
-function blockCaption(held: readonly ThreadEntry[], total: number): string | null {
+function blockCaption(taken: readonly ThreadEntry[], all: number): string | null {
+  const held = taken.filter((entry) => !isInterruption(entry));
+  const total = all - (taken.length - held.length);
+  const left = taken.findLast(isInterruption)?.content.left.length ?? 0;
+  if (left > 0 && held.length === 0 && total <= 0) return `接着处理你打断的那一轮里的 ${left} 条消息`;
   if (total > 1 && total > held.length)
     return `收到 ${total} 条消息，这里${held.length > 0 ? `读到 ${held.length} 条` : '还没读到'}`;
   return held.length > 1 ? `收到 ${countWords(held)}` : null;
@@ -768,6 +820,7 @@ const SWITCH_WORDS: Record<CoordinatorSessionSwitchReason, string> = {
   tokens: '上下文用得多了',
   cache_expired: '隔得久了，缓存已过期',
   dead: '原来那条会话不能用了',
+  interrupted: '你打断的那一轮没能停下',
 };
 
 /** Why a session was switched for a new one (`session_switched`, a Worker session's `endedReason`). */
@@ -978,6 +1031,8 @@ export function systemWords(entry: ThreadEntry, retried = false, switchPending: 
       return content.reason.errorCode
         ? `Coordinator 停下了 · ${startErrorReason(content.reason.errorCode) ?? content.reason.errorCode}`
         : 'Coordinator 停下了';
+    case 'router_interrupted':
+      return '你打断了 Coordinator 的一轮';
     case 'router_waiting':
       return `Coordinator 在等${WAIT_WORDS[content.reason.code] ?? ''}`;
     case 'start_failed':
@@ -1080,6 +1135,8 @@ export function systemWords(entry: ThreadEntry, retried = false, switchPending: 
       return `Worker 提的 ${entry.links.join('、')} 还没发给你，已提醒 Coordinator 处理`;
     case 'review_reminder':
       return `${(content.files ?? []).map(({ id }) => id).join('、')} 还没请你审阅，已提醒 Coordinator 处理`;
+    case 'flag_reminder':
+      return `${entry.links.join('、')} 你报告了已处理，已提醒 Coordinator 确认`;
     // Its predecessor, in old Threads only.
     case 'approval_reminder':
       return `${entry.links.join('、')} 还没请你审阅，已提醒 Coordinator 处理`;

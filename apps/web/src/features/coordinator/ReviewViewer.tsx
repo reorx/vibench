@@ -1,4 +1,3 @@
-import { ArrowRight } from 'lucide-react';
 import { Fragment, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover.tsx';
 import { pageAsk } from '@/lib/acceptance-page.ts';
@@ -14,7 +13,7 @@ import type { Reviewing, ReviewTab } from './use-reviewing.ts';
 import './review.css';
 
 // What the viewer has around an Artifact so that it can be reviewed (kb/docs/coordinator/ui/02-work.md「审阅一个文件」),
-// under its head (ViewerHead.tsx): the files asked for together, a tab each; what to check in the one shown, and the
+// under its head (ViewerHead.tsx): the files opened together, a tab each; what to check in the one shown, and the
 // three things the user can do with it. Each is only noted: sending it all is ReviewSend.tsx's. The rules and the words
 // are lib/coordinator-reviews.ts's.
 
@@ -38,7 +37,7 @@ export function Did({ draft }: { draft: AnnotationDraft }) {
 }
 
 function Tab({
-  tab: { artifact, review, draft, shown },
+  tab: { artifact, review, draft, words, shown },
   wide,
   onPress,
 }: {
@@ -50,31 +49,31 @@ function Tab({
   const done = mark?.unsent ? mark.state : null;
   // The icon moves only as something is done, not as the tabs are first drawn.
   const [first] = useState(done);
-  const id = artifactId(artifact);
+  const whole = [`${artifactId(artifact)} ${artifact.title}`, done ? didWords(draft) : words].filter(Boolean).join('，');
   return (
-    <HoverTip tip={`${id} ${artifact.title}`} named>
+    <HoverTip tip={whole} named>
       <button
         type="button"
         className={`rv-tab${done && done !== first ? ' stamped' : ''}`}
         aria-current={shown || undefined}
-        aria-label={wide ? undefined : `${id} ${artifact.title}${done ? `，${didWords(draft)}` : ''}`}
+        aria-label={wide ? undefined : whole}
         onClick={onPress}
       >
         {mark ? <ReviewIcon key={done} state={mark.state} unsent={mark.unsent} /> : null}
-        <span className="num">{id}</span>
+        <span className="num">{artifactId(artifact)}</span>
         {wide ? <span className="tt">{artifact.title}</span> : null}
         {done ? (
           <Did draft={draft} />
-        ) : wide && review && review.state !== 'waiting' ? (
-          <span className="rv-did">{review.state === 'withdrawn' ? '撤回了' : '回过了'}</span>
+        ) : wide && words ? (
+          <span className={`rv-did stands${words === '等你审阅' ? ' waiting' : ''}`}>{words}</span>
         ) : null}
       </button>
     </HoverTip>
   );
 }
 
-/** One tab a file: where it stands, and what was done with it and is not sent. */
-export function ReviewTabs({ reviewing: { tabs, go }, wide }: { reviewing: Reviewing; wide: boolean }) {
+/** One tab a file: where it stands, or what was done with it and is not sent. */
+export function ReviewTabs({ reviewing: { tabs, asked, go }, wide }: { reviewing: Reviewing; wide: boolean }) {
   const tray = useRef<HTMLElement>(null);
   const at = tabs?.findIndex(({ shown }) => shown);
   // Where there are more than one sees, that end of the row fades.
@@ -97,7 +96,7 @@ export function ReviewTabs({ reviewing: { tabs, go }, wide }: { reviewing: Revie
   if (!tabs) return null;
   return (
     <div className="rv-strip">
-      <nav ref={tray} className="rv-tabs" aria-label="这次请你看的文件" onScroll={fade}>
+      <nav ref={tray} className="rv-tabs" aria-label={asked ? '这次请你看的文件' : '一起打开的文件'} onScroll={fade}>
         {tabs.map((tab, at) => (
           <Tab key={tab.artifact.n} tab={tab} wide={wide} onPress={() => go(at)} />
         ))}
@@ -106,9 +105,8 @@ export function ReviewTabs({ reviewing: { tabs, go }, wide }: { reviewing: Revie
   );
 }
 
-/** What became of the last sending: why it did not go, or that it went and what is left. */
-export function ReviewTell({ reviewing, onAnswer }: { reviewing: Reviewing; onAnswer?: () => void }) {
-  const { failure, flash, rest } = reviewing;
+/** What became of the last sending: why it did not go, or what is left, which keeps the viewer open. */
+export function ReviewTell({ reviewing: { failure, flash } }: { reviewing: Reviewing }) {
   if (failure)
     return (
       <p className="rv-tell bad" role="alert">
@@ -120,12 +118,6 @@ export function ReviewTell({ reviewing, onAnswer }: { reviewing: Reviewing; onAn
     <div className="rv-tell" role="status">
       <ReviewIcon state="lgtm" named />
       <span>{flash}</span>
-      {rest !== null && onAnswer ? (
-        <button type="button" className="rv-b" onClick={onAnswer}>
-          还有 {rest} 个问题等你回答
-          <ArrowRight aria-hidden />
-        </button>
-      ) : null}
     </div>
   );
 }

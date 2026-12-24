@@ -1,6 +1,6 @@
 ---
 created: 2026-10-21
-updated: 2026-12-23
+updated: 2026-12-24
 tags:
   - multi-device
   - installation
@@ -23,7 +23,7 @@ Server 管理者先按[部署说明](deployment.md#多设备安装与升级入�
 
 ## Linux 设备（试用）
 
-x86_64 和 arm64 两种芯片都是试用：安装、后台服务、进程识别和自动升级在 x86_64 的 Ubuntu 24.04 上实测过；**真实的 Agent 会话没有在 Linux 上跑过**，arm64 只编译过、没有在真机上运行过（2026-12-23）。
+x86_64 和 arm64 两种芯片都是试用：安装、后台服务、进程识别和自动升级在 x86_64 的 Ubuntu 24.04 上实测过，稳定版 1.3.1 的安装命令经跳转从 GitHub 下载也走过（2026-12-24）；**真实的 Agent 会话没有在 Linux 上跑过**；arm64 只在 GitHub 的 arm64 机器上编译并启动过（2026-12-24），没有当设备接入过。
 
 **要什么**（安装脚本在下载之前逐项检查，缺了就说缺什么、怎么装，什么都不写）：
 
@@ -51,7 +51,7 @@ systemctl --user stop vibench-dispatcher       # 停掉
 | 设备重启后告诉 Router | 不报 |
 | `vibench` 命令行 | Agent 用的和客户端命令都能用；`setup`、`status`、`upgrade` 这些管理主机的命令拒绝执行 |
 
-**程序从哪来**：主机的安装包里只有 Mac 的程序。主机是稳定版时，设备向主机要，主机给出版本号、协议版本和 SHA-256，再跳转到 GitHub 上同一个版本的文件，所以设备要能访问 GitHub；内容和主机给的 SHA-256 对不上就不装。两个程序共约 236 MB，下载在兑换配对码之前，而配对码 15 分钟过期：平均不到约 260 KB/s 的网络装不完，要换快一点的网络或代理再试。主机是本地构建的版本时由主机自己发，程序由 `vibench upgrade --from` 从包旁边带进来，没有时安装命令会说明先在主机上装稳定版（见[部署说明](deployment.md#设备程序)）。
+**程序从哪来**：主机的安装包里只有 Mac 的程序。主机是稳定版时，设备向主机要，主机给出版本号、协议版本和 SHA-256，再跳转到 GitHub 上同一个版本的文件，所以设备要能访问 GitHub，主机也要能访问（SHA-256 从那里读）。这些程序由 GitHub 在版本公开之后才打，刚公开的一段时间里还没有：安装命令会说还没准备好、什么都不装，过一会儿重跑；已经接入的设备每 10 分钟自己再试；内容和主机给的 SHA-256 对不上就不装。两个程序共约 236 MB，下载在兑换配对码之前，而配对码 15 分钟过期：平均不到约 260 KB/s 的网络装不完，要换快一点的网络或代理再试。主机是本地构建的版本时由主机自己发，程序由 `vibench upgrade --from` 从包旁边带进来，没有时安装命令会说明先在主机上装稳定版（见[部署说明](deployment.md#设备程序)）。
 
 `<根目录>` 默认也是 `~/.vibench`，布局和 Mac 相同。
 
@@ -61,7 +61,7 @@ Intel 芯片的 Mac 只能当设备，不能当主机。要 macOS 15 及以上�
 
 **实测到哪里**（2026-12-23）：在 Apple Silicon 的 Mac 上用 Rosetta 走过安装脚本、配对、真实的 Claude 会话、打断、重启后恢复和自动升级，没有装后台服务。**没有在真的 Intel Mac 上装过**：后台服务、长时间的会话、升级后系统授权还在不在，都还没有结果。
 
-- **有的版本可能不带 Intel 的程序。** 每个版本打包前都先试运行它们，稳定版在 GitHub 的 Intel Mac 上试，没通过就不带，其他平台照常发布。主机装了这样的版本，安装命令会说主机没有这个平台的程序；已经接入的 Intel Mac 在协议版本变了之后会离线，等主机升到带 Intel 程序的版本才回来。
+- **有的版本可能不带 Intel 的程序。** 版本公开后，GitHub 在 Intel Mac 上编译、试运行，通过了才附加到这一版，没通过就不带，其他平台不受影响。主机装了这样的版本，安装命令会一直说程序还没有准备好；已经接入的 Intel Mac 在协议版本变了之后会离线，等主机升到带 Intel 程序的版本才回来。
 - **下载**：两个程序共约 216 MB，从哪下载和 Linux 设备一样（见上一节「程序从哪来」）。配对码 15 分钟过期，平均不到约 240 KB/s 的网络装不完。
 - **`vibench` 命令行**：Agent 用的和客户端命令都能用；`setup`、`status`、`upgrade` 这些管理主机的命令拒绝执行。
 - Apple Silicon 的 Mac 在 Rosetta 终端里执行安装命令，装的仍是 Apple Silicon 的程序。
@@ -138,7 +138,7 @@ Claude 默认不走代理（2026-11-14 起；之前默认是 `http://127.0.0.1:7
 ~/.vibench/bin/vibench-dispatcher service install
 ```
 
-根目录不是默认的，换成 `VIBENCH_HOME=<根目录> <根目录>/bin/vibench-dispatcher service install`：不带 `VIBENCH_HOME` 时它按 `~/.vibench` 算，而二进制不在 `~/.vibench/bin` 下，会直接报错退出。Mac 上，配置没变时它会 kickstart；PATH 或其他 plist 内容变化时会重新加载服务。只运行 kickstart 不会更新已加载的 PATH。Linux 上它每次都重写单元文件并重启服务。服务重启会中断现有 Agent，会话按既有机制恢复；应在可以接受中断时操作。
+根目录不是默认的，换成 `VIBENCH_HOME=<根目录> <根目录>/bin/vibench-dispatcher service install`：不带 `VIBENCH_HOME` 时它按 `~/.vibench` 算，而二进制不在 `~/.vibench/bin` 下，会直接报错退出。Mac 上一个账号只有一个 Vibench 后台服务：已有的属于另一个根目录时，它报错说明是哪一个，什么都不改；那一份不用了，先运行提示里的 `launchctl bootout …` 再装。Mac 上，配置没变时它会 kickstart；PATH 或其他 plist 内容变化时会重新加载服务。只运行 kickstart 不会更新已加载的 PATH。Linux 上它每次都重写单元文件并重启服务。服务重启会中断现有 Agent，会话按既有机制恢复；应在可以接受中断时操作。
 
 `<根目录>/bin/vibench-dispatcher` 之外的 Dispatcher（开发 checkout 里的源码、`dist/` 下编译出的二进制、测试的副本）都不许用 `~/.vibench`：不设 `VIBENCH_HOME` 或设成它，启动时就以 1 退出，什么都不写。
 
@@ -186,6 +186,8 @@ Git 服务端判断的是是否非快进，而不是客户端有没有写 `-f`�
 
 ## 自动升级
 
+主机有 Linux 或 Intel Mac 设备时，新版公开后要等它们的程序也好了才提示主机更新，最多等 24 小时。点「检查更新」看得到在等什么，不想等就在主机的终端运行 `vibench upgrade`，这些设备可能要等程序好了才能重新连上。
+
 安装命令写入 `auto_update = true`。Server 在握手时发现协议不兼容，会通知期望版本，设备从同一 Server 下载二进制，核对协议头及 SHA-256，然后原子替换自身并以非零退出，由 launchd（Linux 上是 systemd）重启。没有协议变化的普通发布不会自动触发下载。自动升级只换二进制，不重写后台服务的 plist 或单元文件。主 Mac 原来以 process-compose 运行的 Dispatcher 默认不自动升级，继续沿用原来的更新方式。实测（2026-11-15，live 从协议 17 升到 18）：node 在 Server 重启后 12 秒内自己下载、替换、由 launchd 重启并重连，没人动手。
 
 设备页在第一次版本不匹配后显示「升级中」；10 分钟后仍没有兼容的 hello，显示「升级未完成」。重新尝试不会重置这 10 分钟，兼容连接成功才清除状态。校验、网络或安装失败会保留旧二进制，并用本地退避记录限制为每 10 分钟最多尝试一次。升级会中断现有会话，重新连接后按现有恢复机制处理。第 5 期起协议加了两版（26、27）：子设备第一次升级到 27 时 Dispatcher 在 `state_dir` 里建设备库 `sessions.sqlite`（Coordinator 的会话在设备上跑，见 [部署说明](deployment.md)「设备库」）；建不了就不带会话包运行，Issue 的会话照常，原因在 Dispatcher 日志里。设备侧会话包的行为变了、协议没变的发布，子设备不会自动升级，所以这种改动一律加协议版本。
@@ -199,7 +201,9 @@ Git 服务端判断的是是否非快进，而不是客户端有没有写 `-f`�
 | 安装命令生成失败，public_url_missing | Server 没配置公开地址，联系 Server 管理者。 |
 | curl 连接失败或脚本 404 | 核对网络、入口路由和 Server 地址；当前 live 不提供这些路由。 |
 | dispatcher_binary_missing / 下载 404 | 管理者在同一 checkout 编译 Dispatcher，并确认下载路径。 |
-| device_binary_missing（Linux、Intel Mac） | 主机没有这个平台的程序：主机装的是本地构建的版本、升级时没有带上，或者这个版本没有发布它（Intel 的程序没通过试运行时就不带）。在主机上装稳定版或升级主机，然后重跑安装命令；本地构建的见[部署说明](deployment.md#设备程序)「第一次要多做一步」。 |
+| device_program_pending（Linux、Intel Mac），安装命令说程序还没有准备好 | 这一版刚公开，GitHub 还没打好这个平台的程序。过一会儿重跑安装命令，已经接入的设备自己会再试。过了半天还没有，多半是这个平台的试运行没通过，等下一版。 |
+| device_program_unreachable（Linux、Intel Mac），安装命令说主机读不到 GitHub | 是主机连不上 github.com，不是这台设备。主机先直连，不通时依次试 `server.push_proxy`、系统设置里的 HTTPS 代理、`dispatcher.claude_proxy`。在主机上设好其中一个（不用重启），或查网络，然后重跑安装命令。主机日志里 `could not read a public file` 一行写着每种走法怎么失败的。 |
+| device_binary_missing（Linux、Intel Mac） | 主机没有这个平台的程序：主机装的是本地构建的版本、升级时没有带上，或者这个版本没有发布它。在主机上装稳定版或升级主机，然后重跑安装命令；本地构建的见[部署说明](deployment.md#设备程序)「第一次要多做一步」。 |
 | systemd does not run services for the user（Linux） | 终端是用 `su` 或 `sudo` 切过来的。以这个用户直接用 SSH 登录，重跑安装命令。 |
 | checksum / protocol mismatch | 产物、代理缓存或传输内容不一致；不要跳过校验，修复下载源后重跑。 |
 | 配对失败 | 读取终端错误；过期/已用生成新码，次数过多等待锁定解除。 |

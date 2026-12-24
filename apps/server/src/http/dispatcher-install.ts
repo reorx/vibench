@@ -130,7 +130,8 @@ check_available() {
   }
   case "$status" in 2??|3??) return 0 ;; esac
   reason=$(curl -sS --connect-timeout 15 --max-time 60 "$server$1" | sed -n 's/.*"message":"\([^"]*\)".*/\1/p') || reason=
-  echo "The Vibench host cannot provide the programs for $platform (HTTP $status). $reason" >&2; exit 1
+  echo "The Vibench host cannot provide the programs for $platform (HTTP $status). $reason" >&2
+  echo 'Nothing was installed.' >&2; exit 1
 }
 install_dispatcher() {
   if [ "$#" -ne 1 ]; then echo 'Usage: install.sh <pairing-code> | install.sh --cli-only' >&2; exit 1; fi

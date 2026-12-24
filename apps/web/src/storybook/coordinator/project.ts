@@ -18,6 +18,7 @@ import {
   storedArtifact,
   storedId,
 } from '../../lib/coordinator-artifacts.ts';
+import { flagWaits } from '../../lib/coordinator-flags.ts';
 import { openGroups, replySeq } from '../../lib/coordinator-question.ts';
 import type { CoordinatorWork } from '../../features/coordinator/CoordinatorWorkPage.tsx';
 import { isCancelled, talkedInSession } from '../../lib/coordinator-thread.ts';
@@ -25,7 +26,7 @@ import { taskPages } from './acceptance-pages.ts';
 import { checksInForce } from './checks.ts';
 import type { DemoCoordinator } from './home-demo.ts';
 import { requestsOf, reviewsOf } from './reviews.ts';
-import { waiting } from './work-demo.ts';
+import { isInterruption, waiting } from './work-demo.ts';
 
 // What the server answers for a Coordinator, worked out from what the demo holds of it, the way
 // apps/server/src/domain/coordinator-views.ts and the package's reads do it. A rule changed there
@@ -73,7 +74,7 @@ export function summaryView(record: DemoCoordinator, full = false): CoordinatorS
   const router = { state: work.router.state, reason: work.router.reason, since: work.router.since };
   const active = work.workers.filter((worker) => worker.status === 'active');
   const flags = work.flags
-    .filter((flag) => flag.status === 'open' && flag.blocking)
+    .filter(flagWaits)
     .map((flag) => ({
       kind: 'flag' as const,
       n: flag.n,
@@ -207,7 +208,7 @@ export function routerView(record: DemoCoordinator): CoordinatorDetail['router']
       startedAt: record.createdAt,
     }, record.preference?.router.contextLimit),
     currentBlock: block,
-    pending: { count: entries.filter(waiting).length },
+    pending: { count: entries.filter((entry) => waiting(entry) && !isInterruption(entry)).length },
   };
 }
 

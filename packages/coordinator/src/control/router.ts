@@ -65,6 +65,10 @@ export interface RouterRun {
   replace(tx: Tx, attempt: Attempt): Delivered | null;
   /** Replaces the text of the open attempt while its input still waits to go; false: it has gone, nothing changed. */
   rewrite(tx: Tx, attempt: AttemptRow, text: string): boolean;
+  /** Interrupts the current session's turn, or the one its input is to start; false: there is none yet (starting). */
+  interrupt(tx: Tx, coordinatorId: string): boolean;
+  /** Whether the current session's device can be reached and its replica has caught up. */
+  reachable(tx: Tx, coordinatorId: string): boolean;
   /** Stops (end, phase 9). */
   stop(tx: Tx, coordinatorId: string): void;
   /**
@@ -123,6 +127,8 @@ export interface RouterReports {
     coordinatorId: string,
     wait: { wait: 'device_offline' | 'claude_halted'; waitSeq: number; source?: string },
   ): void;
+  /** The current session runs, for the first time or again: an interrupt that found no turn can go now. */
+  running(tx: Tx, coordinatorId: string): void;
   /** That wait is over: the input went out. */
   resumed(tx: Tx, coordinatorId: string, waitSeq: number): void;
   /** A turn no attempt can be credited with. */

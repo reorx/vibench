@@ -6,6 +6,8 @@
 //   snapshot <database> <dir>        VACUUM INTO <dir>/<file name> (0600), integrity_check before and after
 //   integrity <database>             PRAGMA integrity_check
 //   migrations <database>            how many migrations it has had
+//   device-migrations <store>        the same of a Dispatcher's device store (<state_dir>/sessions.sqlite), and when the
+//                                    last one ran; 0 when there is none
 //   migrate-check <copy> [--migrations <dir>]
 //                                    migrate a throwaway copy the way the Server would; the folder defaults to
 //                                    $VIBENCH_RESOURCE_DIR/drizzle (this checkout's without it); usage when that
@@ -21,7 +23,15 @@ import { dirname, join, resolve } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { parseArgs } from 'node:util';
 import { migrationsDir } from '../db/client.ts';
-import { ToolError, appliedMigrations, checkIntegrity, clearDeviceToken, migrateCheck, snapshot } from '../db/tools.ts';
+import {
+  ToolError,
+  appliedMigrations,
+  checkIntegrity,
+  clearDeviceToken,
+  deviceMigrations,
+  migrateCheck,
+  snapshot,
+} from '../db/tools.ts';
 import type { Logger } from '../logger.ts';
 import { acquireOwner } from '../relay/state.ts';
 
@@ -38,6 +48,7 @@ const FAILURES: Record<string, string> = {
   snapshot: 'snapshot_failed',
   integrity: 'integrity_failed',
   migrations: 'migrations_failed',
+  'device-migrations': 'migrations_failed',
   'migrate-check': 'migrate_failed',
   'clear-device-token': 'clear_failed',
 };
@@ -57,9 +68,16 @@ function parse(args: string[]) {
 function run(args: string[]): unknown {
   const { values, positionals } = parse(args);
   const [command, database, dir, ...rest] = positionals;
-  const arity = { snapshot: 2, integrity: 1, migrations: 1, 'migrate-check': 1, 'clear-device-token': 2 }[command ?? ''];
+  const arity = {
+    snapshot: 2,
+    integrity: 1,
+    migrations: 1,
+    'device-migrations': 1,
+    'migrate-check': 1,
+    'clear-device-token': 2,
+  }[command ?? ''];
   if (arity === undefined || [database, dir].filter(Boolean).length !== arity || rest.length > 0)
-    throw new UsageError('usage: db-tools snapshot <database> <dir> | integrity <database> | migrations <database> | migrate-check <database> [--migrations <dir>] | clear-device-token <database> <device id> [--state-dir <dir>]');
+    throw new UsageError('usage: db-tools snapshot <database> <dir> | integrity <database> | migrations <database> | device-migrations <store> | migrate-check <database> [--migrations <dir>] | clear-device-token <database> <device id> [--state-dir <dir>]');
   if (values.migrations !== undefined && command !== 'migrate-check') throw new UsageError('--migrations is for migrate-check');
   if (values['state-dir'] !== undefined && command !== 'clear-device-token')
     throw new UsageError('--state-dir is for clear-device-token');
@@ -70,6 +88,7 @@ function run(args: string[]): unknown {
   if (command === 'snapshot') return snapshot(database!, dir!);
   if (command === 'integrity') return checkIntegrity(database!);
   if (command === 'migrations') return { migrations: appliedMigrations(database!) };
+  if (command === 'device-migrations') return deviceMigrations(database!);
   const folder = values.migrations ?? migrationsDir();
   // In bin/vibench the default is inside the binary, where there are none: the caller names the package's folder.
   if (values.migrations === undefined && !existsSync(folder))

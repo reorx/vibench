@@ -5,7 +5,6 @@ import { spawnSync } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { BuildSteps } from './build.ts';
-import { devicePlatforms } from './compile.ts';
 import { smokePackage } from './verify.ts';
 
 function run(command: string, args: string[], cwd: string, env: NodeJS.ProcessEnv = process.env): void {
@@ -72,6 +71,25 @@ function buildApp(source: string, bundle: string): void {
   }
 }
 
+/** Runs a script of apps/<app>'s package.json. */
+const script = (source: string, app: string, name: string, ...args: string[]) =>
+  run('pnpm', ['--filter', '@vibench/' + app, name, ...args], source);
+
+/** What Bun put into the program goes to apps/<app>/dist/modules.json, where notices.ts reads it. */
+const GRAPH = '--metafile=dist/modules.json';
+
+/** Compiles both programs, twice with `notices`: what is in them is known from exactly the command that makes them. */
+function compile(source: string, scripts: { cli: string; dispatcher: string }, notices?: () => void): void {
+  const both = (...args: string[]) => {
+    for (const [app, name] of Object.entries(scripts)) script(source, app, name, ...args);
+  };
+  if (notices) {
+    both(GRAPH);
+    notices();
+  }
+  both();
+}
+
 export function realSteps(): BuildSteps {
   return {
     install: (source) => run('pnpm', ['install', '--frozen-lockfile', '--ignore-scripts'], source),
@@ -84,28 +102,10 @@ export function realSteps(): BuildSteps {
         VIBENCH_BUILD_ID: build,
         VIBENCH_WEB_MODE: 'local',
       }),
-    binaries: (source, testBreak, notices) => {
-      if (notices) {
-        // Use the compile graphs from exactly the same commands as the final binaries.
-        for (const app of ['cli', 'dispatcher'])
-          run(
-            'pnpm',
-            [
-              '--filter',
-              '@vibench/' + app,
-              app === 'cli' ? cliBuildScript(testBreak) : 'build',
-              '--metafile=dist/modules.json',
-            ],
-            source,
-          );
-        notices();
-      }
-      run('pnpm', ['--filter', '@vibench/cli', cliBuildScript(testBreak)], source);
-      run('pnpm', ['--filter', '@vibench/dispatcher', 'build'], source);
-      for (const platform of devicePlatforms(source))
-        for (const app of ['cli', 'dispatcher'])
-          run('pnpm', ['--filter', '@vibench/' + app, 'build:' + platform], source);
-    },
+    binaries: (source, testBreak, notices) =>
+      compile(source, { cli: cliBuildScript(testBreak), dispatcher: 'build' }, notices),
+    devices: (source, platform, notices) =>
+      compile(source, { cli: 'build:' + platform, dispatcher: 'build:' + platform }, notices),
     app: buildApp,
     smoke: (out, version) => void smokePackage(out, version),
   };

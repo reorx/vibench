@@ -30,7 +30,7 @@ Summary: Nothing built yet.
 Next: Build the cart.
 
 ## Recent Decisions
-D1 Stripe for payments.
+D1 Stripe for payments. It was the user's call.
 
 ## Recent entries of the Thread
 ROUTER is you. Unnamed tool calls are yours. In tools write entry 12 as E:12.

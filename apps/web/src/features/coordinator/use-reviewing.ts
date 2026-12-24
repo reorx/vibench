@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { annotationDrafts, sync } from '@/app/runtime.ts';
+import { annotationDrafts, sendReview } from '@/app/runtime.ts';
 import type { CoordinatorArtifact, CoordinatorAttachment, CoordinatorReview } from '@/lib/api/types.ts';
-import { type AnnotationDraft, commentRefs, type Going, type Verdict } from '@/lib/coordinator-annotations.ts';
+import type { AnnotationDraft, Going, Verdict } from '@/lib/coordinator-annotations.ts';
 import { artifactId, versionsOf } from '@/lib/coordinator-artifacts.ts';
 import { annotationFailure, reviewNotOpen } from '@/lib/coordinator-error.ts';
 import {
   dealtWords,
+  type GroupTitle,
   groupTitle,
-  isAsked,
   liveDraft,
   nextUndone,
   notOpenWords,
@@ -19,25 +19,24 @@ import {
   reviewOf,
   reviewPile,
   reviewStanding,
+  tabWords,
+  type ViewerRow,
 } from '@/lib/coordinator-reviews.ts';
 import { useStable } from './stable.ts';
 
-/** What of the Coordinator the viewer needs to have its files dealt with; the page has it. */
-export interface ReviewContext {
+/** What of the Coordinator the viewer needs to have its files dealt with, and why these are open; the page has it. */
+export interface ReviewContext extends Omit<ViewerRow, 'files'> {
   reviews: readonly CoordinatorReview[];
   tasks: readonly { n: number; status: string }[];
-  /** How many Questions wait for the user, and the way to them. */
-  questions: number;
-  onAnswer?: () => void;
-  /** The files are those of one request to review: a tab each, dealt with one by one and sent together. */
-  together: boolean;
 }
 
-/** One file of the group, as its latest version, or the one shown. */
+/** One file of the row, as the version it has there. */
 export interface ReviewTab {
   artifact: CoordinatorArtifact;
   review: CoordinatorReview | null;
   draft: AnnotationDraft;
+  /** Where it stands, once nothing done with it is unsent. */
+  words: string | null;
   shown: boolean;
 }
 
@@ -48,29 +47,29 @@ export interface Reviewing {
   /** What is done with the version shown, and not sent. */
   draft: AnnotationDraft;
   /** What the files are for. */
-  title: ReturnType<typeof groupTitle>;
+  title: GroupTitle;
   /** The files opened together; null: there is only the one. */
   tabs: readonly ReviewTab[] | null;
+  /** They are what the user was asked to review at once. */
+  asked: boolean;
   /** What one press of Send sends, and what is left. */
   pile: ReviewPile;
-  /** What was just sent. */
+  /** What was just sent, and what is left. */
   flash: string | null;
-  /** All is dealt with, and Questions still wait: how many. */
-  rest: number | null;
   sending: boolean;
   failure: string | null;
   /** For a screen reader: what LGTM noted, and the file it went on to. */
   said: string;
   /** Which way the file shown came in; null: it was opened. */
   way: 'next' | 'prev' | null;
-  /** Notes LGTM and goes on to the next file, or takes it off. */
+  /** Notes LGTM and goes on to the next file that waits with it, or takes it off. */
   lgtm: () => void;
   shelve: (why: string) => void;
   /** Takes off what was decided. */
   undo: () => void;
   send: () => void;
-  /** Shows the file of a tab, as its latest version, or another of those the arrows step through. */
-  go: (index: number) => void;
+  /** Shows the file of a tab, as the version it has there, or as this one. */
+  go: (index: number, artifact?: string) => void;
   /** Closes the viewer, or asks first when something done is not sent. */
   leave: () => void;
   leaving: boolean;
@@ -78,15 +77,6 @@ export interface Reviewing {
   stay: () => void;
 }
 
-/** Sends what was done with these versions, in one message of the user's to the Router. */
-export function sendReview(id: string, going: readonly Going[]) {
-  const refs = commentRefs(going);
-  const review = going.flatMap(({ artifact, verdict }) => (verdict ? [{ artifact, verdict }] : []));
-  return sync.coordinators.send(id, '', [], {
-    ...(refs.length > 0 && { refs }),
-    ...(review.length > 0 && { review }),
-  });
-}
 
 /** Draws again as the drafts of these versions change. */
 function useDraftsOf(id: string, artifacts: readonly string[]): void {
@@ -114,8 +104,8 @@ const idsOf = (files: ReviewPile['going']) =>
 /**
  * What is done with the files the viewer was opened on. Pressing LGTM or shelving, like writing, is only noted
  * (lib/coordinator-annotations.ts); `send` sends it all. `shown`: the Artifact shown, null for a file nothing can be said
- * of. `keep` saves what is typed in a box still open, and says whether it could. `onShow` shows another file, as the
- * version named, or as it is.
+ * of. `keep` saves what is typed in a box still open, and says whether it could; `settled` goes on once the picture of a
+ * place just marked is there. `onShow` shows another file, as the version named, or as it is.
  */
 export function useReviewing({
   id,
@@ -127,6 +117,7 @@ export function useReviewing({
   context,
   ended,
   keep,
+  settled: afterShots,
   onShow,
   onClose,
 }: {
@@ -139,22 +130,22 @@ export function useReviewing({
   context: ReviewContext;
   ended: boolean;
   keep: () => boolean;
+  settled: (run: () => void) => void;
   onShow: (index: number, artifact?: string) => void;
   onClose: () => void;
 }): Reviewing | null {
-  const { tasks, questions, together } = context;
+  const { tasks, together, name, question } = context;
   const [settled, setSettled] = useState<Settled>(new Map());
   const reviews = settle(context.reviews, settled);
+  const latest = (file: CoordinatorArtifact) => versionsOf(file, list)[0] ?? file;
   const group = !shown
     ? []
-    : together
-      ? files.flatMap((file) => ('n' in file ? [file.n === shown.n ? shown : (versionsOf(file, list)[0] ?? file)] : []))
-      : [shown];
+    : files.flatMap((file) => ('n' in file ? [file.n === shown.n ? shown : together ? latest(file) : file] : []));
   useDraftsOf(id, [...group, ...group.flatMap((file) => versionsOf(file, list))].map(artifactId));
   const draft = (artifact: string) => annotationDrafts.get(id, artifact);
   const pileOf = (reviews: readonly CoordinatorReview[]) => reviewPile({ group, shown: shown!, reviews, list, draft });
 
-  const [flash, setFlash] = useState<{ on: string; words: string; end: boolean } | null>(null);
+  const [flash, setFlash] = useState<{ on: string; words: string } | null>(null);
   /** The versions of a message that was refused for one of them. */
   const [refused, setRefused] = useState<readonly string[] | null>(null);
   const [said, setSaid] = useState('');
@@ -173,13 +164,17 @@ export function useReviewing({
     setRefused(null);
     setSaid('');
   };
-  const move = (at: number, way: 'next' | 'prev') => {
+  const move = (at: number, way: 'next' | 'prev', artifact = artifactId(group[at]!)) => {
     guard.moved();
     setWay(way);
-    onShow(at, together ? artifactId(group[at]!) : undefined);
+    afterShots(() => onShow(at, artifact));
   };
 
-  /** To what of the group still waits; with nothing left the viewer closes, unless Questions wait or nobody asked. */
+  /**
+   * To the next of the files to be reviewed together that still waits; with none left the viewer closes, whatever
+   * Questions wait. Opened otherwise it closes, whatever waits beside: that was not opened to be dealt with. What there
+   * was no room for keeps it where it is, for another press of Send.
+   */
   const onward = useStable((sent: ReviewPile, seq: number) => {
     const before = context.reviews;
     const over = new Map(settled);
@@ -203,29 +198,19 @@ export function useReviewing({
         if (older.version < artifact.version && draft(artifactId(older)).verdict)
           annotationDrafts.decide(id, artifactId(older), null);
     setSettled(over);
-    // Closed, or a file of another group taken up, while it went.
-    if (!mounted.current || !shown || !(together || sent.going.some(({ artifact }) => artifact.n === shown.n))) return;
+    // Closed, or another file taken up, while it went.
+    if (!mounted.current || !shown || !sent.going.some(({ artifact }) => group.some(({ n }) => n === artifact.n))) return;
     const after = settle(before, over);
-    const left = pileOf(after);
-    const words = dealtWords({
-      files: idsOf(sent.going),
-      part: sent.left,
-      undone: left.undone.length,
-      later: idsOf(sent.later).length,
-    });
-    const say = (on: CoordinatorArtifact, end = false) => setFlash({ on: artifactId(on), words, end });
-    const waits = (file: CoordinatorArtifact) => reviewOf(file, after)?.state === 'waiting';
-    if (sent.left || waits(shown)) return say(shown);
-    const order = group.map((_, step) => (index + 1 + step) % group.length);
-    const next = together ? order.find((at) => waits(group[at]!)) : undefined;
-    if (next !== undefined) {
-      move(next, 'next');
-      return say(group[next]!);
-    }
-    if (sent.later.length > 0) return say(shown);
-    if (!together && !isAsked(reviewOf(shown, before))) return say(shown);
-    if (questions === 0) return onClose();
-    say(shown, true);
+    const waits = (file: CoordinatorArtifact) => together && reviewOf(file, after)?.state === 'waiting';
+    const undone = group.filter(waits).length;
+    const later = idsOf(sent.later).length;
+    const words = dealtWords({ files: idsOf(sent.going), part: sent.left, undone, later });
+    const say = (on: CoordinatorArtifact) => setFlash({ on: artifactId(on), words });
+    if (sent.left || later > 0 || waits(shown)) return say(shown);
+    if (undone === 0) return onClose();
+    const next = group.map((_, step) => (index + 1 + step) % group.length).find((at) => waits(group[at]!))!;
+    move(next, 'next');
+    say(group[next]!);
   });
 
   if (!shown) return null;
@@ -247,6 +232,7 @@ export function useReviewing({
   };
   const send = async () => {
     if (ended || !keep()) return;
+    await new Promise<void>(afterShots);
     const now = pileOf(reviews);
     if (now.going.length === 0 || now.hold || now.going.some(({ draft }) => draft.sending)) return;
     quiet();
@@ -273,19 +259,20 @@ export function useReviewing({
     actions: reviewActions(shown, { reviews, list }),
     standing: reviewStanding({ shown, reviews, list, tasks, now, draft, ended }),
     draft: own,
-    title: groupTitle(group),
+    title: groupTitle(group, { name, question }),
+    asked: name === undefined && question === undefined,
     tabs:
       group.length > 1
         ? group.map((artifact, at) => ({
             artifact,
             review: reviewOf(artifact, reviews),
             draft: live(artifact),
+            words: tabWords(reviewOf(artifact, reviews), artifact, latest(artifact)),
             shown: at === index,
           }))
         : null,
     pile,
     flash: flashed?.words ?? null,
-    rest: flashed?.end && questions > 0 ? questions : null,
     sending,
     failure: refused ? notOpenWords(withdrawn!, refused.length) : (failed ?? null),
     said,
@@ -294,17 +281,17 @@ export function useReviewing({
       if (guard.holds() || !keep()) return;
       if (own.verdict === 'lgtm') return decide(null);
       decide('lgtm');
-      const next = nextUndone(pileOf(reviews), group, shown);
+      const next = together ? nextUndone(pileOf(reviews), group, shown) : null;
       setSaid(`${key} 记下了 LGTM${next === null ? '' : `，正在看 ${artifactId(group[next]!)}`}`);
       if (next !== null) move(next, 'next');
     },
     shelve: (why) => decide('shelved', why),
     undo: () => decide(null),
     send: () => void send(),
-    go: (at) => {
+    go: (at, artifact) => {
       if (at === index || !keep()) return;
       quiet();
-      move(at, at > index ? 'next' : 'prev');
+      move(at, at > index ? 'next' : 'prev', artifact);
     },
     leave: () => {
       if (sending || ended) return onClose();

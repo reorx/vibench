@@ -74,6 +74,7 @@ import {
   handBack,
   archiveWorker,
   takeOver,
+  interruptRouter,
   interruptWorker,
   cancelMessage,
   type NewAttachment,
@@ -379,6 +380,8 @@ export interface Coordinators {
    * background tasks, not working, archived; the message says which), worker_not_found.
    */
   interruptWorker(id: string, name: string): number;
+  /** The user stops the batch the Router is on. Asked already, or that batch over: nothing changes. */
+  interruptRouter(id: string, batch: number): { interrupting: boolean };
   /** Retries the Router's batch (stopped or waiting only): in the same session, or a new one. */
   retryRouter(coordinatorId: string): { via: AttemptVia };
   /**
@@ -575,6 +578,7 @@ export function createCoordinators(host: CoordinatorsHost, options: Coordinators
     takeOver: (id, name) => takeOver(ctx, id, name),
     archiveWorker: (id, name) => archiveWorker(ctx, id, name),
     interruptWorker: (id, name) => interruptWorker(ctx, id, name),
+    interruptRouter: (id, batch) => interruptRouter(ctx, id, batch),
     cancelMessage: (id, seq, scope) => cancelMessage(ctx, id, seq, scope),
     retryRouter: (coordinatorId) => retryRouter(ctx, coordinatorId),
     setWorkerDisplay: (id, name, display) => setWorkerDisplay(ctx, id, name, display),

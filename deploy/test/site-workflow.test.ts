@@ -19,8 +19,11 @@ const only = (condition: (job: string) => boolean) => Object.keys(jobs).filter((
 /** The steps of a job, by name, id or what they use. */
 const steps = (job: string) => job.split(/^ {6}- /m).slice(1);
 
+/** All that this file does itself. The last job is another workflow, with a token that is not Cloudflare's. */
+const { discord, ...own } = jobs;
+
 test('runs in the private repository only, for the Worker’s code or by hand, on Linux', () => {
-  assert.deepEqual(Object.keys(jobs), ['plan', 'build', 'publish', 'announce']);
+  assert.deepEqual(Object.keys(jobs), ['plan', 'build', 'publish', 'announce', 'discord']);
   const events = [...head.split(/^on:\n/m)[1].matchAll(/^ {2}(\w+):/gm)].map((match) => match[1]);
   assert.deepEqual(events.slice(0, 2), ['push', 'workflow_dispatch']);
   assert.match(head, /push:\n {4}branches: \[master\]\n {4}paths: \['landing-design\/publish\/worker\/\*\*'\]\n/);
@@ -31,6 +34,7 @@ test('runs in the private repository only, for the Worker’s code or by hand, o
     const parts = (condition?.[1] ?? condition?.[2] ?? '').replace(/\([^()]*\)/g, '()');
     assert.match(parts.trim(), /(^|&& )github\.repository == 'reorx\/vibench-full'\s*(&&|$)/, name);
     assert.doesNotMatch(parts, /\|\|/, name);
+    if (job === discord) continue;
     assert.match(job, /^ {4}runs-on: ubuntu-24\.04$/m, name);
     assert.match(job, /^ {4}timeout-minutes: \d+$/m, name);
   }
@@ -44,11 +48,15 @@ test('one run at a time, and none is stopped halfway', () => {
 test('the token is only where Cloudflare is asked, next to no one else’s code', () => {
   assert.deepEqual(
     [...new Set([...text.matchAll(/secrets\.(\w+)/g)].map((match) => match[1]))],
-    ['CLOUDFLARE_API_TOKEN'],
+    ['CLOUDFLARE_API_TOKEN', 'DISCORD_RELEASE_BOT_TOKEN'],
   );
   assert.deepEqual(
-    only((job) => job.includes('secrets.')),
+    only((job) => job.includes('CLOUDFLARE_API_TOKEN')),
     ['plan', 'publish'],
+  );
+  assert.deepEqual(
+    only((job) => job.includes('DISCORD_RELEASE_BOT_TOKEN')),
+    ['discord'],
   );
   for (const name of ['plan', 'publish'])
     for (const step of steps(jobs[name]).filter((step) => step.includes('secrets.')))
@@ -62,6 +70,7 @@ test('the token is only where Cloudflare is asked, next to no one else’s code'
 test('actions are pinned to the commits release.yml has', () => {
   const uses = (source: string) => new Set([...source.matchAll(/uses: (.*)/g)].map((match) => match[1]));
   const known = uses(plain('.github/workflows/release.yml'));
+  known.add('./.github/workflows/release-announce.yml'); // our own, of the same commit
   for (const action of uses(text)) assert.ok(known.has(action), action);
 });
 
@@ -83,9 +92,21 @@ test('a version is read back after it is served, and the one before is served ag
   assert.match(jobs.publish, /needs\.build\.result == 'success' \|\| needs\.plan\.outputs\.mode == 'rollback'/);
 });
 
-test('a job after it can go by the check before a version is announced', () => {
+test('a version is announced after the check of it, also when the website had it already', () => {
   assert.match(jobs.announce, /^ {4}outputs:\n {6}version: \$\{\{ steps\.check\.outputs\.version \}\}$/m);
   assert.match(jobs.announce, /inputs\.version != ''/);
+  assert.match(discord, /^ {4}needs: announce$/m);
+  // The jobs before are skipped then. Without !cancelled() that skips every job behind them.
+  assert.match(discord, /!cancelled\(\) && [^]*needs\.announce\.result == 'success'/);
+  const [, called] = /^ {4}uses: \.\/(\S+)$/m.exec(discord)!;
+  assert.ok(existsSync(join(root, called)), called);
+});
+
+test('the tests of the website get the history they open: one of them runs the pages of an earlier release', () => {
+  const code = steps(jobs.build).filter((step) => /^ {10}path: code$/m.test(step));
+  assert.equal(code.length, 1);
+  // Without it the test is skipped, and the run is green all the same.
+  assert.match(code[0], /^ {10}fetch-depth: 0\b/m);
 });
 
 test('names what is there: the scripts, and what `pnpm release switch-app` starts', () => {
@@ -97,7 +118,9 @@ test('names what is there: the scripts, and what `pnpm release switch-app` start
 });
 
 test('`pnpm release switch-app` looks for every secret and variable a run needs', () => {
-  const named = (kind: string) => [...new Set([...text.matchAll(RegExp(`\\b${kind}\\.(\\w+)`, 'g'))].map((m) => m[1]))];
+  // What the website needs. An announcement that cannot be sent does not hold it up.
+  const source = Object.values(own).join('');
+  const named = (kind: string) => [...new Set([...source.matchAll(RegExp(`\\b${kind}\\.(\\w+)`, 'g'))].map((m) => m[1]))];
   assert.deepEqual(needs, { secrets: named('secrets'), variables: named('vars') });
 });
 

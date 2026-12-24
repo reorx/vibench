@@ -258,13 +258,13 @@ X-Access-Nonce 的值
 
 ### 自动发布
 
-由私有仓库的 `.github/workflows/site-deploy.yml` 发布，脚本在 `ci/`。2026-12-23 在 Actions 上跑通了 `check`，**还没有真实发布过。** 公开仓库有同一份文件，在那里全部跳过。
+由私有仓库的 `.github/workflows/site-deploy.yml` 发布，脚本在 `ci/`。2026-12-24 随 1.3.1 第一次真实发布，`all` 从上传、切流量到回读都通过；自动只发 Worker、迁移拦截和退回还没有真实发生过。公开仓库有同一份文件，在那里全部跳过。
 
 | 怎么触发 | 发什么 |
 |---|---|
 | master 的推送改到 `landing-design/publish/worker/**` | 只发 Worker 代码，页面保持线上那一版 |
 | 手动，`action=all`，`commit` 写提交 | 这个提交的页面和 Worker 代码 |
-| `pnpm release switch-app` 切完 app 站自动触发 | 同上，发完再做[公布前核对](../../kb/docs/deployment.md) |
+| `pnpm release switch-app` 切完 app 站自动触发 | 同上，发完再做[公布前核对](../../kb/docs/deployment.md)，通过后发 Discord 公告 |
 | 手动，`action=worker` | 和推送一样，可以用 `commit` 指定提交 |
 | 手动，`action=check` | 不发布，核对线上和它记下的提交一致 |
 | 手动，`action=rollback` | 退回上一个版本，或 `target` 写的版本 |

@@ -5,7 +5,7 @@ export const oldTerm = /acceptance|验收/i;
 export const excludedPaths = [
   'apps/server/drizzle/**',
   'packages/connection/contracts/api-history.json',
-  ...['sessions', 'plans', 'reviews', 'notes', 'refs'].map(dir => `kb/${dir}/**`),
+  ...['sessions', 'plans', 'reviews', 'notes', 'refs', 'articles'].map(dir => `kb/${dir}/**`),
   // Design discussions are records from the moment they are written. Their conclusions live in the checked prd, foundation and ui files.
   'kb/docs/coordinator/archive/**',
   'kb/docs/coordinator/brainstorm-*.md',
@@ -13,6 +13,8 @@ export const excludedPaths = [
   'kb/docs/coordinator/history.md',
   // One-off experiments and their raw output. The code is checked once it moves into apps/ or packages/.
   'experiments/**',
+  // Drafts and source material for the launch article, not product text or documentation.
+  'launch-post/**',
   'apps/web/src/storybook/data/*.json',
   'packages/prompts/test/messages/**',
 ];
@@ -41,6 +43,7 @@ export const exemptions: Exemption[] = [
       'apps/server/test/coordinator-reviews.test.ts',
       'apps/web/src/lib/acceptance-page.ts',
       'apps/web/src/storybook/scenes/coordinator-acceptance-page.ts',
+      'apps/web/src/storybook/scenes/coordinator-marks.ts',
       'apps/web/test/acceptance-page.test.ts',
       'apps/web/test/coordinator-artifacts.test.ts',
       'apps/web/test/coordinator-fake-contract.test.ts',

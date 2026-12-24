@@ -145,14 +145,21 @@ describe('inside a session', () => {
     expect(written(home)).toEqual([]);
   });
 
-  test('explicit session upgrade reaches normal package checks in a separate process and reports failure', async () => {
+  test('explicit session upgrade: a package that is not there is said at once; without the updater a separate process checks it', async () => {
     const root = fresh();
     const home = join(root, 'h');
     installFake(home, buildPackage(join(root, 'p'), { version: '0.16.0-local.202611130001', migrations: 1 }));
     const session = sessionEnv(server.url);
     const env = { HOME: root, VIBENCH_HOME: home, ...session, ...fakeLaunchctlEnv(root) };
     const path = join(root, 'missing $package.tar.gz');
-    const result = await run(['upgrade', '--from', path, '--yes', allow], env);
+    expect(await run(['upgrade', '--from', path, '--yes', allow], env)).toEqual({
+      code: 1,
+      stdout: '',
+      stderr: `vibench：没有这个文件或目录：${path}\n`,
+    });
+    expect(existsSync(join(root, 'launchctl.log'))).toBe(false);
+    const foreground = { ...env, VIBENCH_UPGRADE_FOREGROUND: '1' };
+    const result = await run(['upgrade', '--from', path, '--yes', allow], foreground);
     expect(result.code).toBe(1);
     const log = result.stderr.match(/日志：(.+)\n/)?.[1];
     expect(log).toBeDefined();
@@ -161,7 +168,9 @@ describe('inside a session', () => {
     expect(output).toContain('没有这个文件或目录：' + path);
     expect(output).toEndWith('DONE 1\n');
     expect(output).not.toContain(session.VIBENCH_SESSION_AUTH!);
-    expect(existsSync(join(root, 'launchctl.log'))).toBe(false);
+    // It asked whose services these are, and touched none.
+    const asked = readFileSync(join(root, 'launchctl.log'), 'utf8').trim().split('\n');
+    expect(asked.map((line) => line.split(' ')[1])).toEqual(['print', 'print']);
     expect(server.requests).toEqual([]);
   });
 
@@ -210,10 +219,10 @@ describe.concurrent('outside a session', () => {
   const parts = (text: string, order: string[]) => order.map((part) => text.indexOf(part));
   const ascending = (places: number[]) => places.every((at, i) => at > (places[i - 1] ?? -1));
 
-  test('--help starts with this Mac (setup, status, user), then the client, then the commands of a session', async () => {
+  test('--help starts with this Mac (setup, status, open, user), then the client, then the commands of a session', async () => {
     const help = await run(['--help'], {});
     expect(help.stdout).toStartWith('管理这台 Mac 上的 Vibench：\n');
-    const order = ['vibench setup', 'vibench status', 'vibench user [<用户名>]', 'vibench help --all'];
+    const order = ['vibench setup', 'vibench status', 'vibench open', 'vibench user [<用户名>]', 'vibench help --all'];
     order.push('命令行客户端：让你自己终端里的 Agent 或脚本读写 Vibench。', '它不是网页登录', 'vibench login [--name');
     order.push('Vibench 启动的会话里，Agent 使用的命令：', 'vibench issue [N]', 'vibench licenses', '工作报告');
     expect({ order, ascending: ascending(parts(help.stdout, order)) }).toEqual({ order, ascending: true });

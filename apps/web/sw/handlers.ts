@@ -1,3 +1,4 @@
+import { API_VERSION } from '@vibench/connection/version';
 import { clickEntry, type NoticeMessage } from '../src/lib/notice-intent.ts';
 import { type NoticeDisplay, type NoticeOwner, pushDisplay } from '../src/lib/push-notice.ts';
 
@@ -6,6 +7,10 @@ import { type NoticeDisplay, type NoticeOwner, pushDisplay } from '../src/lib/pu
 // (kb/plans/2026-10-29-hosted-pwa-relay/hosted-push.md「SW、点击与多标签」). Both read whose notifications this
 // page shows (`owner`: a hosted page's public record in IndexedDB, the local page's fixed) at the
 // moment they run; one that cannot be read is never taken to mean the notification is this page's.
+//
+// The page is the one the worker serves, of the Mac's versions, maybe months older than the worker
+// (shell.ts): a notice is of this page's version when it is of that page's (`servedApi`). So the newest
+// worker reads what a Mac of up to ninety days ago sends (test/fixtures/old-pushes.json).
 
 export const ICON = '/icons/icon-192.png';
 
@@ -22,15 +27,31 @@ export interface NotificationShower {
 /** Whose notifications this page shows now; may reject when IndexedDB cannot be read. */
 export type OwnerReader = () => Promise<NoticeOwner | null>;
 
+/** The API version of the page the worker serves. */
+export type ServedApi = () => Promise<number>;
+
+const OWN_API: ServedApi = async () => API_VERSION;
+
 /** Shows the push as a notification. Every push shows one, even one that cannot be read. */
 export async function onPush(
   data: PushData | null,
   registration: NotificationShower,
   owner: OwnerReader,
   now: number = Date.now(),
+  servedApi: ServedApi = OWN_API,
 ): Promise<void> {
-  const shown = pushDisplay(readText(data), await owner().catch(() => null), now);
+  const [current, apiVersion] = await Promise.all([owner().catch(() => null), servedApi()]);
+  const shown = inWords(readText(data), current, now, apiVersion);
   await registration.showNotification(shown.title, options(shown));
+}
+
+/** What an older Mac sent may lack what the words are made of: it is said without them, never not at all. */
+function inWords(text: string | null, owner: NoticeOwner | null, now: number, apiVersion: number): NoticeDisplay {
+  try {
+    return pushDisplay(text, owner, now, apiVersion);
+  } catch {
+    return pushDisplay(null, owner, now, apiVersion);
+  }
 }
 
 function readText(data: PushData | null): string | null {
@@ -79,10 +100,11 @@ export async function onNotificationClick(
   clients: WindowClients,
   owner: OwnerReader,
   origin: string,
+  servedApi: ServedApi = OWN_API,
 ): Promise<void> {
   notification.close();
-  const current = await owner().catch(() => null);
-  const entry = clickEntry(notification.data, current);
+  const [current, apiVersion] = await Promise.all([owner().catch(() => null), servedApi()]);
+  const entry = clickEntry(notification.data, current, apiVersion);
   const open = (await clients.matchAll({ type: 'window', includeUncontrolled: true })).find(
     (client) => URL.parse(client.url)?.origin === origin,
   );

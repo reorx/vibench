@@ -74,7 +74,7 @@ def plain(text: str) -> str:
 def slots(facts: dict[str, str], copy: dict[str, dict[str, str]]) -> dict[str, str]:
     """静态文字里的 {词}：链接和命令在这里拼，答案先按建议填，访客选了再由脚本改。"""
     return {
-        'version': f'<a class="lnk-t" href="{facts["repo"]}/releases">{facts["version"]}</a>',
+        'releases': f'<a class="lnk-t" href="{facts["repo"]}/releases">GitHub Releases</a>',
         'command': f'<code class="mono">{facts["upgrade"]}</code>',
         'contact': f'<a class="lnk-t" href="{facts["contact"]}">{copy["install.contact"]["text"]}</a>',
         'discord': (

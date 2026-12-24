@@ -98,6 +98,8 @@ const kinds = () =>
     queryClient
       .getQueryCache()
       .getAll()
+      // One that is not to be read here holds nothing: the login page's of the update.
+      .filter((query) => query.state.data !== undefined || query.state.fetchStatus !== 'idle')
       .map((query) => query.queryKey[0]),
   );
 const holdCoordinator = () =>

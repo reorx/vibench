@@ -22,10 +22,10 @@ function batchStart(tx: Tx, coordinatorId: string, batch: number): number | unde
 }
 
 /**
- * The calls earlier attempts of the batch made that took effect, in seq order: not rejected, and with
- * side effects (a read keeps what it returned, not a result).
+ * The calls the attempts of the batch made that took effect, in seq order: not rejected, and with side
+ * effects (a read keeps what it returned, not a result).
  */
-function doneCalls(tx: Tx, coordinatorId: string, batch: number): RouterDoneCall[] {
+export function doneCalls(tx: Tx, coordinatorId: string, batch: number): (RouterDoneCall & { seq: number })[] {
   return tx
     .select()
     .from(crdEntries)
@@ -44,6 +44,7 @@ function doneCalls(tx: Tx, coordinatorId: string, batch: number): RouterDoneCall
       if (typeof content.result !== 'string') return [];
       return [
         {
+          seq: entry.seq,
           tool: content.tool,
           args: JSON.stringify(displayArgs(content.tool, content.args)),
           returned: entry.links.map(displayArtifact),
@@ -53,10 +54,10 @@ function doneCalls(tx: Tx, coordinatorId: string, batch: number): RouterDoneCall
 }
 
 /**
- * Whether an earlier attempt of the batch went to an in-project session (S7): its commands are not among the
- * calls made, and may have run.
+ * Whether an attempt of the batch went to an in-project session (S7): its commands are not among the calls
+ * made, and may have run.
  */
-function ranInProject(tx: Tx, coordinatorId: string, batch: number): boolean {
+export function ranInProject(tx: Tx, coordinatorId: string, batch: number): boolean {
   return (
     tx
       .select({ n: crdBatchAttempts.n })

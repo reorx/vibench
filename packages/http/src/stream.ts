@@ -24,6 +24,8 @@ export type PushEvent =
   | { type: 'claude_api.updated'; credentials: ClaudeApiCredentialsView }
   /** Something 设置向导 depends on changed: GET /api/setup-guide again. */
   | { type: 'setup_guide.updated' }
+  /** GET /api/update again: another step or outcome, a new version; at most once a second while it downloads. */
+  | { type: 'update.changed' }
   | { type: 'issue.updated'; issue: Issue }
   /** The whole item with all its versions, without their content. Sent on every connection. */
   | { type: 'issue.item.updated'; issueId: string; item: IssueItem }

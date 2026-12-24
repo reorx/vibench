@@ -1,5 +1,6 @@
 import type { StorageDirectory } from '../domain/storage.ts';
 import { switchToWorktreeBody } from './schemas.ts';
+import { heldGate } from './held-gate.ts';
 import { serverVersions, versionGate } from './version.ts';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { CHALLENGE_TTL_MS } from '../auth/challenges.ts';
@@ -52,6 +53,7 @@ import {
 import { fileQuery, startIssueBody } from './schemas.ts';
 import type { DeviceAccessService } from '../domain/device-access.ts';
 import { requestedPlatform } from './device-programs.ts';
+import type { ReleasedPrograms } from './device-release.ts';
 import { downloadDispatcher } from './dispatcher-download.ts';
 import { installDispatcher } from './dispatcher-install.ts';
 import { downloadCli } from './cli-download.ts';
@@ -127,6 +129,7 @@ import { usagePageBody } from './schemas.ts';
 import { tunnelContextOf } from '../relay/ingress.ts';
 import { BODY_LIMITS, readBodyBytes, readBodyText } from './body.ts';
 import type { CoordinatorService } from '../domain/coordinators.ts';
+import type { Updates } from '../domain/updates.ts';
 import { readWorkReport } from '../domain/work-report/read.ts';
 import { confirmLabels, revokeLabels } from '../domain/work-report/labels.ts';
 import type { ReportRewriter } from '../domain/work-report/rewrite.ts';
@@ -183,6 +186,7 @@ import {
   coordinatorQuestionGroupParam,
   coordinatorGroupAnswerBody,
   coordinatorPresenceBody,
+  coordinatorRouterInterruptBody,
   coordinatorRouterModelBody,
   coordinatorRouterThresholdBody,
   coordinatorReadBody,
@@ -205,11 +209,14 @@ import {
   continueBody,
   reviewBody,
   updateIssueBody,
+  updateVersionBody,
 } from './schemas.ts';
 
 export interface HttpDeps {
+  /** Whether the Server still keeps its doors shut (held.ts). */
+  held: () => boolean;
   stalls: StallWatch;
-  readUpdate: () => import('@vibench/http').UpdateStatus;
+  updates: Updates;
   streams?: StreamRegistry;
   /** What the host has stored about its relay membership and identity, for pairing. */
   hostPairing: () => HostPairingState;
@@ -220,6 +227,7 @@ export interface HttpDeps {
   pairing: PairingService;
   agentPresets: AgentPresets;
   config: Config;
+  releasedPrograms: ReleasedPrograms;
   logger: Logger;
   bus: WebEventBus;
   auth: AuthService;
@@ -320,6 +328,9 @@ export function createHttpApp(deps: HttpDeps): Hono<Env> {
     }
   });
 
+  // Before every route: those of the Dispatcher, the sessions and the downloads come before the /api/* checks below.
+  app.use('*', heldGate(deps.held));
+
   const mcp = coordinatorMcp(deps.coordinator.coordinators, deps.agentSessions, deps.logger, deps.stalls);
   // The package's own session (a Coordinator's) by the owner the proxy has of it; any other (an Issue's on either
   // engine, a Reporter's) is the Issues' (issuesOwner).
@@ -353,11 +364,11 @@ export function createHttpApp(deps: HttpDeps): Hono<Env> {
 
   // Hono answers a HEAD with the GET route's headers; the method lets a download skip its body.
   app.get('/dispatcher/download/:platform', (c) =>
-    downloadDispatcher(deps.config, requestedPlatform(c.req.param('platform')), c.req.method),
+    downloadDispatcher(deps.config, deps.releasedPrograms, requestedPlatform(c.req.param('platform')), c.req.method),
   );
   app.get('/dispatcher/install.sh', () => installDispatcher(deps.config));
   app.get('/cli/download/:platform', (c) =>
-    downloadCli(deps.config, requestedPlatform(c.req.param('platform')), c.req.method),
+    downloadCli(deps.config, deps.releasedPrograms, requestedPlatform(c.req.param('platform')), c.req.method),
   );
   // Session credentials and approved clients share the project-scoped read API.
   app.route('/agent/v1', agentRoutes(deps.config, deps.db, sessions, deps));
@@ -763,7 +774,17 @@ export function createHttpApp(deps: HttpDeps): Hono<Env> {
   app.post('/api/storage/:deviceId/measure', (c) =>
     c.json(deps.storage.measure(devices.get(c.req.param('deviceId')).id), 202),
   );
-  app.get('/api/update', (c) => c.json(deps.readUpdate()));
+  app.get('/api/update', (c) => c.json(deps.updates.view()));
+  app.post('/api/update/check', async (c) => c.json(await deps.updates.check()));
+  app.post('/api/update/download', async (c) => {
+    const { version } = await readBody(c, updateVersionBody);
+    return c.json(await deps.updates.download(version), 202);
+  });
+  app.post('/api/update/restart', async (c) => {
+    const { version } = await readBody(c, updateVersionBody);
+    return c.json(await deps.updates.restart(version), 202);
+  });
+  app.post('/api/update/cancel', async (c) => c.json(await deps.updates.cancel()));
   app.get('/api/devices', (c) => c.json({ devices: devices.list() }));
   app.get('/api/devices/:id', (c) => c.json({ device: deps.deviceChecks.detail(c.req.param('id')) }));
   app.post('/api/devices/:id/check', async (c) => {
@@ -1063,6 +1084,10 @@ export function createHttpApp(deps: HttpDeps): Hono<Env> {
   app.post('/api/coordinators/:id/router/retry', (c) =>
     c.json(deps.coordinator.retry(c.req.param('id'), c.get('user').id)),
   );
+  app.post('/api/coordinators/:id/router/interrupt', async (c) => {
+    const { batch } = await readBody(c, coordinatorRouterInterruptBody);
+    return c.json(deps.coordinator.interruptRouter(c.req.param('id'), batch, c.get('user').id));
+  });
   app.post('/api/coordinators/:id/router/switch-model', async (c) => {
     const input = await readBody(c, coordinatorRouterModelBody);
     return c.json(await deps.coordinator.switchRouterModel(c.req.param('id'), input, c.get('user').id));

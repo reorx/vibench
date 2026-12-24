@@ -8,7 +8,7 @@
 |---|---|
 | `index.html`、`review.html`、`copy.md` | **生成的，手改会被下一次 `build.py` 覆盖** |
 | `og.png` | 分享图（1200×630），由 `../og/render.py b` 生成，不要手改。head 里的 `og:image`、`twitter:image` 写在 `src/index.html`，替代文字是 `copy.toml` 的 `meta.image_alt`。拼站时放到站点根目录 |
-| `copy.toml` | 全部文案，每条带意图。`[facts]` 是版本号、链接和安装命令 |
+| `copy.toml` | 全部文案，每条带意图。`[facts]` 是链接和安装命令，不写当前版本号 |
 | `src/index.html` | 页面骨架。`copy="编号"` 填文案，`[[名字]]` 填 `facts` 和生成的内容 |
 | `src/kit.js` | 演示的故事和产品部件，全部挂在 `K` 上，只拼 DOM |
 | `src/page.js` | 把部件装进页面、记访客的回答、画轨道 |

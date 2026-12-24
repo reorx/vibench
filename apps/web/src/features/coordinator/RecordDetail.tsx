@@ -27,6 +27,7 @@ import {
   questionState,
   STATE_WORDS,
 } from '@/lib/coordinator-question.ts';
+import { flagStatus } from '@/lib/coordinator-flags.ts';
 import { dueClock } from '@/lib/coordinator-reminders.ts';
 import { reviewMark, reviewOf } from '@/lib/coordinator-reviews.ts';
 import { latestNote, stateWords } from '@/lib/coordinator-work.ts';
@@ -34,6 +35,7 @@ import { formatFull } from '@/lib/format.ts';
 import type { CoordinatorWork } from './CoordinatorWorkPage.tsx';
 import { approvalWords, Artifacts, type Preview, taskWords } from './parts.tsx';
 import { ArtifactChips, KindIcon } from './Artifacts.tsx';
+import { FlagFoot, Reporting } from './FlagReport.tsx';
 import { QuestionDialog } from './QuestionDetail.tsx';
 import { useKept } from './stable.ts';
 import { BackToStatus, StatusDialog, type StatusPlace, type StatusTab } from './StatusDialog.tsx';
@@ -61,7 +63,7 @@ function recordIndex({ tasks, flags, decisions }: Pick<CoordinatorWork, 'tasks' 
       row,
       title: row.title,
       summary: row.impact || row.state || '',
-      status: row.status === 'closed' ? '已关闭' : row.blocking ? '挡着工作' : '未关闭',
+      status: flagStatus(row),
     });
   for (const row of decisions)
     index.set(`D${row.n}`, {
@@ -193,6 +195,8 @@ export function useRecordDetails(work: CoordinatorWork, mobile: MobileWork | und
         opener={shown.opener}
         back={toStatus}
         still={shown.still}
+        phone={!!mobile}
+        today={now}
         onEntry={lead.entry}
         leave={leave}
       >
@@ -237,6 +241,8 @@ function RecordDialog({
   opener,
   back,
   still,
+  phone,
+  today,
   onEntry,
   leave,
   children,
@@ -247,12 +253,16 @@ function RecordDialog({
   opener: HTMLElement | null;
   back?: ReactNode;
   still?: boolean;
+  phone: boolean;
+  today: Date;
   onEntry: (seq: number) => void;
   leave: () => void;
   children: (leaveFor: (go: () => void) => void) => ReactNode;
 }) {
   const { leaveFor, restoreFocus } = useLeaving(leave, opener);
   const jump = (seq: number) => leaveFor(() => onEntry(seq));
+  const reporting = useContext(Reporting);
+  const flag = 'impact' in item.row && item.row.status === 'open' ? item.row : null;
   return (
     <DetailDialog
       title={item.kind + ' ' + id}
@@ -262,6 +272,19 @@ function RecordDialog({
       still={still}
       restoreFocus={restoreFocus}
       status={<span className="text-[13px] text-neutral-500 dark:text-neutral-400">{item.status}</span>}
+      foot={
+        flag && reporting ? (
+          <FlagFoot
+            key={id}
+            flag={flag}
+            reporting={reporting}
+            phone={phone}
+            today={today}
+            onSent={close}
+            onMessage={jump}
+          />
+        ) : undefined
+      }
     >
       <div
         key={id}

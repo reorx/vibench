@@ -15,14 +15,15 @@ case "$name" in
     verb=$1
     case "$verb" in
       bootstrap)
-        label=$(basename "$3" .plist)
+        label=$(sed -n 's/.*<key>Label<\/key><string>\([^<]*\)<.*/\1/p' "$3")
+        [ -n "$label" ] || label=$(basename "$3" .plist)
         if [ -e "$FAKE_TOOL_STATE/$label" ]; then echo "Bootstrap failed: 5: Input/output error" >&2; exit 5; fi
         if ! grep -q '<key>Label</key>' "$3"; then echo "Bootstrap failed: 22: Invalid argument" >&2; exit 22; fi
         {
           printf '\tpath = %s\n' "$3"
           printf '\tprogram = %s\n' "$(/usr/bin/plutil -extract ProgramArguments.0 raw -o - "$3")"
           printf '\targuments = {\n'
-          for i in 0 1 2; do
+          for i in 0 1 2 3 4 5 6 7; do
             arg=$(/usr/bin/plutil -extract "ProgramArguments.$i" raw -o - "$3" 2>/dev/null) || break
             printf '\t\t%s\n' "$arg"
           done
@@ -32,11 +33,17 @@ case "$name" in
             printf '\t\t%s => %s\n' "$key" "$arg"
           done
           printf '\t}\n'
-        } > "$FAKE_TOOL_STATE/$label" ;;
+        } > "$FAKE_TOOL_STATE/$label"
+        # $FAKE_LAUNCHCTL_RUNS: `<bun> <supervise.ts>`, which really runs the job.
+        if [ -n "$FAKE_LAUNCHCTL_RUNS" ]; then
+          $FAKE_LAUNCHCTL_RUNS "$3" "$FAKE_TOOL_STATE/$label.supervisor" > /dev/null 2>&1 < /dev/null &
+          while [ ! -e "$FAKE_TOOL_STATE/$label.supervisor" ] && kill -0 $! 2> /dev/null; do sleep 0.01; done
+        fi ;;
       bootout)
         label=${2##*/}
         if [ ! -e "$FAKE_TOOL_STATE/$label" ]; then echo "Boot-out failed: 3: No such process" >&2; exit 3; fi
         rm "$FAKE_TOOL_STATE/$label"
+        if [ -e "$FAKE_TOOL_STATE/$label.supervisor" ]; then kill "$(cat "$FAKE_TOOL_STATE/$label.supervisor")"; fi
         # Like launchd: bootout returns at once; the job stays listed while it exits ($FAKE_LAUNCHCTL_LINGER prints).
         if [ -n "$FAKE_LAUNCHCTL_LINGER" ]; then echo "$FAKE_LAUNCHCTL_LINGER" > "$FAKE_TOOL_STATE/$label.linger"; fi ;;
       print)
@@ -44,10 +51,11 @@ case "$name" in
         linger="$FAKE_TOOL_STATE/$label.linger"
         if [ ! -e "$FAKE_TOOL_STATE/$label" ] && [ -e "$linger" ] && [ "$(cat "$linger")" -gt 0 ]; then
           echo $(( $(cat "$linger") - 1 )) > "$linger"
-        elif [ ! -e "$FAKE_TOOL_STATE/$label" ]; then echo "Could not find service \"$label\" in domain for user gui: 501" >&2; exit 113; fi
+        elif [ ! -e "$FAKE_TOOL_STATE/$label" ] && [ ! -e "$FAKE_TOOL_STATE/$label.supervisor" ]; then echo "Could not find service \"$label\" in domain for user gui: 501" >&2; exit 113; fi
         printf '%s = {\n\tactive count = 1\n\ttype = LaunchAgent\n\tstate = running\n' "$2"
         if [ -f "$FAKE_TOOL_STATE/$label" ]; then cat "$FAKE_TOOL_STATE/$label"; fi
         printf '\truns = 2\n\tpid = 4242\n\tlast exit code = 143: Terminated: 15\n\n\tproperties = keepalive | runatload\n}\n' ;;
+      print-disabled) [ -n "$FAKE_LAUNCHCTL_DISABLED" ] || exit 1; printf '%s\n' "$FAKE_LAUNCHCTL_DISABLED" ;;
       kickstart|enable|disable) ;;
       *) echo "Unrecognized subcommand: $verb" >&2; exit 64 ;;
     esac ;;

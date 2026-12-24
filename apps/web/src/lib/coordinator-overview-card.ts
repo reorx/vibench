@@ -420,3 +420,4 @@ export function overviewHeadline(card: Card | null): string {
 }
 
 export const overviewFailed = { title: 'Overview 没写成', detail: 'Coordinator 回复了，但没有写出 Overview' };
+export const overviewInterrupted = { title: 'Overview 已打断', detail: '你打断了这一轮，Overview 没有写出来' };

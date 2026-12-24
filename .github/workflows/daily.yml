@@ -1,0 +1,81 @@
+# Tries the newest public version once a day as a user would get it (kb/docs/deployment.md「每日检查」): on a Mac that
+# never had Vibench, the version before it, the upgrade, the way back, the upgrade again and the removal, and a fresh
+# installation. A version is made public from the maintainer's Mac without waiting for GitHub, so this is where a clean
+# machine sees it. `pnpm release prepare` says how the last run ended.
+#
+# Runs in the public repository only: the private one has the same file, and every job there is skipped. It only reads:
+# no Release is changed, and there is no secret. deploy/test/daily-workflow.test.ts holds this file to what is said here.
+name: daily
+
+on:
+  schedule:
+    - cron: '23 20 * * *' # 04:23 in Shanghai, away from the full hour, when GitHub drops runs
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: daily
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  plan:
+    if: github.repository == 'reorx/vibench'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      previous: ${{ steps.plan.outputs.previous }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.18.0
+          package-manager-cache: false
+      - id: plan
+        run: node deploy/release/ci/daily.ts
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  accept:
+    # As in release.yml, on both systems we support, with what is public instead of what is about to be.
+    needs: plan
+    if: github.repository == 'reorx/vibench'
+    name: accept (${{ matrix.system }})
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [macos-15, macos-26]
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      PREVIOUS: ${{ needs.plan.outputs.previous }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: deploy/release
+      - name: Download the version
+        run: |
+          mkdir "$RUNNER_TEMP/package"
+          cd "$RUNNER_TEMP/package"
+          from=https://github.com/reorx/vibench/releases/download/v$VERSION
+          package=vibench-$VERSION-darwin-arm64
+          curl -fsSL --retry 3 --max-time 600 -o "$package.tar.gz" "$from/$package.tar.gz"
+          curl -fsSL --retry 3 --max-time 60 -o "$package.release.json" "$from/release.json"
+      - name: Upgrade, rollback, upgrade again, uninstall, install afresh
+        run: bash deploy/release/ci/accept.sh "$RUNNER_TEMP/package" "$PREVIOUS" "$RUNNER_TEMP/accept"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: accept-${{ matrix.system }}
+          path: ${{ runner.temp }}/accept
+          if-no-files-found: ignore
+          retention-days: 14

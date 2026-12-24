@@ -3,6 +3,7 @@ import { expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { waitFor, within } from 'storybook/test';
 import meta from '@/pages/CoordinatorQuota.stories.tsx';
+import { server } from '@/storybook/runtime.ts';
 import {
   agyLeft,
   bothAgents,
@@ -15,12 +16,25 @@ import {
 
 // The work page's head with the quota button, at every width the page gives it (plan 2026-12-16-topbar-quota B):
 // one line, nothing past its edge, the title still to be read, and what is on the right whole and pressable.
+// The project after the title is whole, cut with enough of it left to read, or not there at all.
 // The panel stays within the window. Only a browser lays this out.
 
 const canvas = () => within(document.body);
 const LONG = { timeout: 4000 };
 const frames = () =>
   new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+
+/** How much of the project shows in the title's line, and how much there is of it. */
+function projectShown(head: HTMLElement) {
+  const line = head.querySelector<HTMLElement>('.title-line')!.getBoundingClientRect();
+  const project = head.querySelector<HTMLElement>('.title-project')!;
+  const box = project.getBoundingClientRect();
+  const high = Math.min(box.bottom, line.bottom) - Math.max(box.top, line.top);
+  const wide = Math.min(box.right, line.right) - Math.max(box.left, line.left);
+  const words = document.createRange();
+  words.selectNodeContents(project);
+  return { shown: high > 0.5 ? Math.max(0, wide) : 0, whole: words.getBoundingClientRect().width };
+}
 
 const AGENTS = [claudeLeft(100, 100), codexLeft(100), agyLeft(91)];
 const WORKERS = [claudeOnly, bothAgents, threeAgents];
@@ -39,11 +53,16 @@ for (const [index, workers] of WORKERS.entries()) {
       await frames();
       const button = await canvas().findByRole('button', { name: /^剩余额度/ }, LONG);
       const head = button.closest<HTMLElement>('.head')!;
+      await waitFor(() => expect(head.querySelector('.title-project')).not.toBeNull(), LONG);
       const edge = head.getBoundingClientRect();
-      const title = head.querySelector<HTMLElement>('.title-btn > span')!.getBoundingClientRect();
+      const title = head.querySelector<HTMLElement>('.title-name')!.getBoundingClientRect();
       if (button.querySelectorAll('.q').length !== count) wrong.push(`${width} 读数不是 ${count} 个`);
       if (head.scrollWidth > head.clientWidth) wrong.push(`${width} 顶栏溢出 ${head.scrollWidth - head.clientWidth}`);
       if (title.width < 48) wrong.push(`${width} 标题只剩 ${title.width}`);
+      const { shown, whole } = projectShown(head);
+      if (shown > 0 && shown < Math.min(44, whole) - 0.5) wrong.push(`${width} 项目名只露出 ${shown}`);
+      if ((width === 1440 || (width === 390 && count === 2)) && shown < whole - 0.5)
+        wrong.push(`${width} 项目名不完整：${shown} / ${whole}`);
       let end = edge.left;
       for (const item of head.querySelectorAll<HTMLElement>('.title-btn, .rstate, .qt, .head-r > .ib, .mob-icon')) {
         const box = item.getBoundingClientRect();
@@ -72,3 +91,41 @@ for (const [index, workers] of WORKERS.entries()) {
     expect(wrong).toEqual([]);
   });
 }
+
+test('窗口从 1200 缩到 1024：项目名消失以后不再冒出来，一直没有半截的', async () => {
+  await page.viewport(1200, 800);
+  await composeStory({ parameters: { ...meta.parameters, world: quotaWorld() } }, meta).run();
+  await waitFor(() => expect(document.querySelector('.title-project')).not.toBeNull(), LONG);
+  const head = document.querySelector<HTMLElement>('.col.center > .head')!;
+  const wrong: string[] = [];
+  let goneAt: number | null = null;
+  for (let width = 1200; width >= 1024; width -= 8) {
+    await page.viewport(width, 800);
+    await frames();
+    const { shown, whole } = projectShown(head);
+    if (shown > 0 && shown < Math.min(44, whole) - 0.5) wrong.push(`${width} 只露出 ${shown}`);
+    if (shown > 0 && goneAt !== null) wrong.push(`${goneAt} 已经消失，${width} 又出现`);
+    if (shown === 0) goneAt ??= width;
+  }
+  expect(wrong).toEqual([]);
+  expect(goneAt).not.toBeNull();
+});
+
+test('项目列表还没读到时，顶栏和标题菜单都不写项目，也不拿项目 ID 顶上；读到了再写', async () => {
+  await page.viewport(1440, 800);
+  const world = quotaWorld();
+  world.answers = { ...world.answers, listProjects: { holdResponse: true } };
+  await composeStory({ parameters: { ...meta.parameters, world } }, meta).run();
+  await waitFor(() => expect(server.responseHeld('listProjects')).toBe(true), LONG);
+  const button = await waitFor(() => document.querySelector<HTMLElement>('.title-btn')!, LONG);
+  const title = document.querySelector('.title-name')!.textContent!;
+  expect(title).not.toBe('');
+  expect(button).toHaveAccessibleName(title);
+  await userEvent.click(button);
+  const menu = await canvas().findByRole('dialog', { name: 'Coordinator 的菜单' }, LONG);
+  expect(menu.textContent).not.toMatch(/p-vibench|vibench ·/);
+
+  server.releaseResponse('listProjects');
+  await waitFor(() => expect(button).toHaveAccessibleName(`${title} vibench`), LONG);
+  expect(menu.textContent).toContain('vibench ·');
+});

@@ -118,7 +118,7 @@ Vibench 的绝大多数文件集中在安装根目录内——默认是 `~/.vibe
 <!-- 事实：apps/cli/src/admin/{launchd,services,use-app}.ts、deploy/release/install.sh、apps/server/src/http/dispatcher-install.ts -->
 | 位置或项目 | 产生条件与内容 | 彻底卸载处理 |
 |---|---|---|
-| `~/Library/LaunchAgents/com.vibench.server.plist`、`com.vibench.dispatcher.plist`（及临时 `com.vibench.permission-probe.plist`） | 图形登录自启配置。主机通常有两个，独立子设备只有后者；切换应用身份时会临时创建探测任务 | 只停止并删除核实归属当前安装的任务与文件；探测正在运行时会阻塞，异常遗留需核对归属；系统可能保留禁用状态或历史显示 |
+| `~/Library/LaunchAgents/com.vibench.server.plist`、`com.vibench.dispatcher.plist`（及临时 `com.vibench.permission-probe.plist`） | 图形登录自启配置。主机通常有两个，独立子设备只有后者；切换应用身份时会临时创建探测任务。更新时另有一个后台任务 `com.vibench.updater`，配置在安装目录的 `run/` 里，不会登录自启 | 只停止并删除核实归属当前安装的任务与文件；探测正在运行时会阻塞，异常遗留需核对归属；系统可能保留禁用状态或历史显示 |
 | `~/.zprofile`、已存在的 `~/.bash_profile` | 主机安装脚本追加两行：`# Vibench` 与 `export PATH="$HOME/.vibench/bin:$PATH"`（自定义目录时写绝对路径）。独立子设备安装脚本不写此项 | 普通文件只删完整匹配的相邻两行，保留文件和其余内容；不猜测单行、重复块或手工改写过的内容。软链接见上文，单独同意后才改目标且保留软链接本身 |
 | 系统设置中的 Vibench 授权（当前标识 `dev.vibench.host`） | 完全磁盘访问、辅助功能、屏幕录制、控制其他 App 等权限 | 仅限确认的主机 App；单独同意后在删 App 前运行 `tccutil reset All dev.vibench.host`（会影响同标识副本）。旧版按路径记下的授权、终端或其他系统记录需到「系统设置」→「隐私与安全性」核对 |
 

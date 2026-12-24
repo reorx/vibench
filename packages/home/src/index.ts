@@ -5,6 +5,25 @@ import { existsSync, realpathSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { accountHome } from './account.ts';
 
+export { accountHome } from './account.ts';
+export { dispatcherIdOf, dispatcherStateDir, type DispatcherPlace } from './dispatcher.ts';
+export { lockHolder, managementLockHeld } from './lock.ts';
+export { macosRefusal } from './macos.ts';
+export { failureMessage, goneRun, UPDATER_GONE_MS, type Failure } from './update-failure.ts';
+export {
+  begunOnWeb,
+  devicesNamed,
+  parseReadyPackage,
+  parseUpdateFile,
+  programsFor,
+  skippedBetween,
+  updatePaths,
+  updateRunOf,
+  type ReadyPackage,
+  type StoredRun,
+  type UpdatePaths,
+} from './update.ts';
+
 /** Where things live under a Vibench home. Only what P1 uses; later phases add to it. */
 export interface VibenchPaths {
   /** `bin/` */

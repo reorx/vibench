@@ -125,6 +125,11 @@ export interface CoordinatorFlag {
   updatedAt: string;
   /** API 180: as on a Task. */
   checkMute: CoordinatorCheckMute | null;
+  /**
+   * API 199: reported as handled by the user, in that entry; checking: the Coordinator is having it verified. Null
+   * once the Coordinator closed it or asked the user again, or passed it over twice, or the message was cancelled.
+   */
+  reported: { entry: number; at: string; checking: boolean } | null;
 }
 
 export interface CoordinatorQuestionAnswerInput {
@@ -260,7 +265,8 @@ type BuiltinRouterCall = {
   item: number;
 };
 
-export type CoordinatorSessionSwitchReason = 'dead' | 'requested' | 'tokens' | 'cache_expired';
+/** interrupted (API 192): the turn the user stopped did not end, or nobody saw it end. */
+export type CoordinatorSessionSwitchReason = 'dead' | 'requested' | 'tokens' | 'cache_expired' | 'interrupted';
 
 /** API 96: the message_worker calls ('E:seq') refused while this Worker record was on its way (worker_settling), named once. */
 type SettlingRefused = { settlingRefused?: string[] };
@@ -440,12 +446,20 @@ type SystemEvent =
    * version of what the user commented on; plan: from a plan or design Worker, with nothing said about it.
    */
   | { event: 'review_reminder'; files: { id: string; why: 'for_user' | 'revised' | 'plan' }[] }
+  /** API 199: the user reported the Flags in `links` as handled and a turn that read it did nothing with them. */
+  | { event: 'flag_reminder' }
   | { event: 'questions_cancelled'; worker: string; questions: string[] }
   | { event: 'taken_over'; worker: string }
   | { event: 'handed_back'; worker: string; summary?: false }
   | { event: 'worker_reactivated'; worker: string }
   | { event: 'worker_archived'; worker: string }
   | { event: 'interrupt_requested'; worker: string }
+  /**
+   * API 192: the user stopped the Router on this block. Entry numbers: words, what they had said to it there; calls,
+   * the writes that had taken effect; left, the others it had to handle, which it does with this record's block.
+   * Both words and left have those of the blocks stopped just before.
+   */
+  | { event: 'router_interrupted'; batch: number; words: number[]; calls: number[]; left: number[] }
   | { event: 'router_waiting'; reason: Omit<CoordinatorRouterReason, 'entry'> }
   | { event: 'router_stopped'; reason: Omit<CoordinatorRouterReason, 'entry'>; batch?: number; attempt?: number }
   | {
@@ -501,12 +515,35 @@ type SystemEvent =
  * item: on that item (C<n>) of an acceptance page, which that version must have (API 182).
  * file: the quote is from this Markdown file of the version, by its path among `files` (API 187); without it, from
  * the main file.
+ * images: the pictures of a comment (API 193), which of the message's attachments they are, counted from 0; each an
+ * image, in one comment only. With some, the text may be blank.
+ * spot: on what the user marked on it (API 195).
  */
 export type CoordinatorRef =
   | { to: string }
-  | { to: string; quote: string; text: string; file?: string }
-  | { to: string; text: string }
-  | { to: string; item: string; text: string };
+  | { to: string; quote: string; text: string; file?: string; images?: number[] }
+  | { to: string; text: string; images?: number[] }
+  | { to: string; item: string; text: string; images?: number[] }
+  | { to: string; spot: CoordinatorSpot; text: string; images?: number[] };
+
+/** API 195: a place marked on a web page or a picture. */
+export interface CoordinatorSpot {
+  /** On this one of the version's files, by its path among `files`; without it, on the main file. */
+  file?: string;
+  /** On this picture of an acceptance or plan page, which that version must have. */
+  picture?: { item: string; side: 'before' | 'now' | 'after' };
+  /** What of a web page was marked, as the page has it: up to 120 and 300 characters. A picture has none. */
+  element?: { words: string; selector: string };
+  /** On a picture, in shares of it (0–1); on a web page, in CSS pixels from the element's top left corner. */
+  rect: { x: number; y: number; w: number; h: number };
+  /** How wide the web page was, in CSS pixels. */
+  pageWidth?: number;
+  /** The picture taken of it, which of the message's attachments, as `images` are; null: none could be. */
+  shot: number | null;
+}
+
+/** API 195: a spot as it is read, with the picture taken of it. */
+export type CoordinatorShownSpot = Omit<CoordinatorSpot, 'shot'> & { shot: CoordinatorAttachment | null };
 
 /** API 178: what the user did with a file they were asked to review, as the version they looked at (A<n>-<version>). */
 export interface CoordinatorMessageReview {
@@ -524,7 +561,11 @@ export interface CoordinatorArtifactAnnotationsResponse {
     item: string | null;
     /** API 187: the version's file the quote is from, by its path among `files`; null: the main file, or no quote. */
     file: string | null;
+    /** API 195: what was marked; null: none of the marks. */
+    spot: CoordinatorShownSpot | null;
     text: string;
+    /** API 193: the pictures of the comment, in its order. */
+    images: CoordinatorAttachment[];
   }[];
 }
 
@@ -594,7 +635,11 @@ export interface CoordinatorAcceptancePageResponse {
     quote: string | null;
     /** API 188: the file of that version the quote is from, by its path; null: the main file, or no quote. */
     file: string | null;
+    /** API 195: what was marked on that version; one on a picture of an item has that `item`. */
+    spot: CoordinatorShownSpot | null;
     text: string;
+    /** API 193: the pictures of the comment, in its order. */
+    images: CoordinatorAttachment[];
   }[];
   /**
    * Who checked this version last: a Worker with an independent check (the Router went on after its turn, or it
@@ -617,11 +662,18 @@ export interface CoordinatorPageMark {
   kind: 'image' | 'text';
 }
 
+export interface CoordinatorHandledFlag {
+  flag: string;
+  title: string;
+}
+
 interface EntryContent {
   'user.message': {
     refs?: CoordinatorRef[];
     /** API 178. */
     review?: CoordinatorMessageReview[];
+    /** API 199: the Flag they report as handled, with its title. */
+    handled?: CoordinatorHandledFlag;
     recap?: true;
     overview?: true;
     text: string;
@@ -666,7 +718,7 @@ export interface CoordinatorBatchAttempt {
   via: Open<'deliver' | 'replace'>;
   startedAt: string;
   endedAt: string | null;
-  outcome: Open<'replied' | 'failed' | 'uncertain'> | null;
+  outcome: Open<'replied' | 'failed' | 'uncertain' | 'interrupted'> | null;
   sawTurnEnd: boolean;
   reason: string | null;
   error: string | null;
@@ -675,7 +727,8 @@ export interface CoordinatorBatchAttempt {
 export interface CoordinatorBatch {
   n: number;
   createdAt: string;
-  state: Open<'processing' | 'done'>;
+  /** interrupted (API 192): the user stopped it; it is over, and not tried again. */
+  state: Open<'processing' | 'done' | 'interrupted'>;
   entries: number[];
   attempts: CoordinatorBatchAttempt[];
 }
@@ -688,7 +741,9 @@ export interface CoordinatorMessageInput {
    * the file or the request was withdrawn, and for shelving a file that waits no more.
    */
   review?: CoordinatorMessageReview[];
-  /** May be blank when attachments, annotations or review are given. */
+  /** API 199: the Flag the user reports as handled, F13. For the Router only, with text and sendId alone. */
+  handled?: string;
+  /** May be blank when attachments, annotations, review or handled are given. Blank with handled: the default note stands in. */
   text: string;
   /** Upload ids (upl_…) from POST /api/attachments, at most 20, made by the same login, for the addressed Worker or Router. */
   attachments?: string[];
@@ -915,6 +970,10 @@ export interface CoordinatorRouterVNext extends CoordinatorRouter {
   /** Automatic retries of the current block, or zero when no block is processing. */
   autoRetries: number;
   switchRequested: boolean;
+  /** API 192: the user stopped the current block, and it has not ended yet. */
+  interrupting: boolean;
+  /** API 192: stopped, the Router waits until then for the user to speak; whatever else comes queues. */
+  holdUntil: string | null;
   /** All Router registrations, including the current session, in ascending ordinal order. */
   sessions: { n: number; id: string }[];
   authSource: string | null;
@@ -1259,6 +1318,8 @@ export interface CoordinatorSearchHit {
   files: number;
   /** user.message (API 178): the files it gave LGTM or shelved; the other files among its links were commented on. */
   review?: CoordinatorMessageReview[];
+  /** user.message (API 199): the Flag it reports as handled. */
+  handled?: CoordinatorHandledFlag;
   /**
    * The entry's links as the Thread gives them (API 105): the Questions an answer covered, the Task, Question,
    * Decision, Flag, Artifact or Issue a call made or changed, a Worker's name. Empty for 'session.text'.
@@ -1299,6 +1360,11 @@ export interface CoordinatorRetryResponseVNext {
   rev: number;
   summary: CoordinatorSummary;
   router: CoordinatorRouterVNext;
+}
+
+/** API 192: POST /api/coordinators/:id/router/interrupt, answered as the retry is. The block the user saw it on. */
+export interface CoordinatorRouterInterruptInput {
+  batch: number;
 }
 
 /** PATCH /api/coordinators/:id. At least one field is required. */

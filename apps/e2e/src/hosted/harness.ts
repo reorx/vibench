@@ -28,6 +28,7 @@ import {
   type HostedBuild,
   type HostedSite,
   type Pairing,
+  type ReleaseSite,
   buildHostedWeb,
   readPairing,
   serveHostedWeb,
@@ -50,8 +51,6 @@ export const DEVICE_RATE_RAISED = { deviceBurst: 100, devicePerMinute: 6000 };
 export interface HostedOptions {
   /** Another API version for the host than this checkout's (src/hosted/version-hook.ts). */
   hostApiVersion?: number;
-  /** Another API version for the hosted Web than this checkout's. */
-  webApiVersion?: number;
   /** Logins that last this many milliseconds (src/hosted/login-ttl-hook.ts), not days. */
   loginTtlMs?: number;
   /** A passkey login's user verification counts this many milliseconds (src/hosted/verify-window-hook.ts), not five minutes. */
@@ -134,8 +133,10 @@ interface HostedFile {
   ports: HostedPorts;
   dir: string;
   web: HostedBuild;
-  site: HostedSite;
+  site: ReleaseSite;
   sandbox: HostedSite;
+  /** Builds of the same ports with another API version, made when a test first wants one. */
+  releases: Map<number, HostedBuild>;
 }
 
 let hostedFile: Promise<HostedFile> | undefined;
@@ -156,7 +157,7 @@ async function shared(directOrigins: string | undefined): Promise<HostedFile> {
       });
       const site = await serveHostedWeb(web, ports.site).catch(() => undefined);
       const sandbox = site && (await serveSandbox(web, ports.sandbox).catch(() => undefined));
-      if (site && sandbox) return { ports, dir, web, site, sandbox };
+      if (site && sandbox) return { ports, dir, web, site, sandbox, releases: new Map() };
       // Taken since freeSlot looked: the next slot, built again for its ports.
       await site?.close();
       from = index + 1;
@@ -177,7 +178,7 @@ export async function closeHostedFile(): Promise<void> {
   if (!made) return;
   await made.site.close();
   await made.sandbox.close();
-  rmSync(made.dir, { recursive: true, force: true });
+  for (const { dir } of [made, ...made.releases.values()]) rmSync(dir, { recursive: true, force: true });
 }
 
 export class HostedHarness {
@@ -186,11 +187,11 @@ export class HostedHarness {
   /** Where the Server's Web Push goes, with `push`. */
   readonly push?: PushSink;
   web!: HostedBuild;
-  site!: HostedSite;
+  site!: ReleaseSite;
   /** The page sandbox, http://localhost:<another port>: the build's sandbox/ only, with its sandbox CSP. */
   sandbox!: HostedSite;
   private readonly port: number;
-  /** Its own build and sites (another API version for the Web), closed with it; otherwise the file's. */
+  /** Its own build and sites (another checkout's), closed with it; otherwise the file's. */
   private own = false;
   private readonly contexts = new Set<BrowserContext>();
   private readonly pages: Page[] = [];
@@ -223,14 +224,14 @@ export class HostedHarness {
   }
 
   /**
-   * A relay, a Server joined to it and the proxy, with the file's hosted Web (or, for another API version
-   * of the Web, a build of its own on ports of its own). The previous test's harness must be closed:
+   * A relay, a Server joined to it and the proxy, with the file's hosted Web (or, of another checkout,
+   * a build of its own on ports of its own). The previous test's harness must be closed:
    * the ports are the same.
    */
   static async start(options: HostedOptions = {}): Promise<HostedHarness> {
     const push = options.push ? await new PushSink().start() : undefined;
     const directOrigins = options.direct ? LOOPBACK_DIRECT_ORIGINS : undefined;
-    const file = options.webApiVersion || options.checkout ? undefined : await shared(directOrigins);
+    const file = options.checkout ? undefined : await shared(directOrigins);
     const harness = file
       ? new HostedHarness(file.ports.site, options, push, file.ports.proxy)
       : new HostedHarness(await freePort(), options, push);
@@ -238,6 +239,7 @@ export class HostedHarness {
       await harness.tunnel.start();
       if (file) {
         // What the sites were asked is this test's.
+        file.site.reset(file.web);
         file.site.asked.length = 0;
         file.sandbox.asked.length = 0;
         Object.assign(harness, { web: file.web, site: file.site, sandbox: file.sandbox });
@@ -248,7 +250,6 @@ export class HostedHarness {
       harness.web = buildHostedWeb(join(harness.tunnel.run.root, 'web'), {
         origin: harness.origin,
         relayUrl: harness.tunnel.url,
-        apiVersion: options.webApiVersion,
         sandboxOrigin: `http://localhost:${sandboxPort}`,
         directOrigins,
         webDir: options.checkout && join(options.checkout, 'apps', 'web'),
@@ -260,6 +261,21 @@ export class HostedHarness {
       await harness.close().catch(() => {});
       throw error;
     }
+  }
+
+  /** Another release of the file's hosted Web, with this API version; not on the site until `site.publish`. */
+  async release(apiVersion: number): Promise<HostedBuild> {
+    const { web, releases } = await shared(undefined);
+    let release = releases.get(apiVersion);
+    if (!release) {
+      const { origin, relayUrl, sandboxOrigin } = web;
+      const build = `e2e-${apiVersion}`;
+      release = buildHostedWeb(mkdtempSync(join(tmpdir(), 'vibench-hosted-web-')), {
+        origin, relayUrl, sandboxOrigin, build, apiVersion,
+      });
+      releases.set(apiVersion, release);
+    }
+    return release;
   }
 
   setDirect(): Promise<string> {

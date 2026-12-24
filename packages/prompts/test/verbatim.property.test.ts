@@ -69,12 +69,78 @@ it('preserves the body and every annotation exactly once, leaving unpointed word
     fc.property(userText, fc.array(ref, { minLength: 1, maxLength: 50 }), (raw, refs) => {
       expect(composePointedMessage(raw)).toBe(raw);
       expect(composePointedMessage(raw, [])).toBe(raw);
+      const handled = composePointedMessage(raw, [], [], { flag: 'F1', title: 'x' });
+      expect(handled.startsWith(raw)).toBe(true);
+      expect(handled.slice(raw.length)).toMatch(/^(\n\n)?\[System: the user reports F1 “x” as handled\]$/);
       // Distinguish equal and empty inputs from occurrences in the generated headings or quotations.
       const text = ' \n【正文】' + raw + '，！\n ';
       const tagged = refs.map((r, i) => ('text' in r ? { ...r, text: ' 【批注' + i + '】' + r.text + '\n ' } : r));
       const result = composePointedMessage(text, tagged);
       expect(result.split(text)).toHaveLength(2);
       for (const r of tagged) if ('text' in r) expect(result.split(r.text)).toHaveLength(2);
+    }),
+  );
+});
+
+it('writes every picture of a message once, those of a comment right after its words, numbered as they come', () => {
+  const pictures = fc.record({
+    raw: userText,
+    offset: fc.integer({ min: 0, max: 5 }),
+    // Which comment each is in; none: it is the message's own.
+    at: fc.array(fc.option(fc.integer({ min: 0, max: 3 }), { nil: null }), { minLength: 1, maxLength: 20 }),
+    native: fc.array(fc.boolean(), { minLength: 20, maxLength: 20 }),
+    said: fc.array(userText, { minLength: 4, maxLength: 4 }),
+  });
+  fc.assert(
+    fc.property(pictures, ({ raw, offset, at, native, said }) => {
+      const attachments = at.map((_, n) => ({
+        itemId: `cfl_${n}`,
+        name: `${n}.png`,
+        mime: 'image/png',
+        size: 1,
+        path: `/d/${n}!`,
+        native: native[n]!,
+      }));
+      const on = said.map((_, k) => attachments.filter((_, n) => at[n] === k));
+      const { text, images, shown } = composePrompt({
+        description: raw,
+        attachments,
+        imageOffset: offset,
+        shown: on.flat(),
+      });
+      const words = said.map((each, k) => (on[k]!.length ? each : `有字${each}`));
+      // Every other one is on a spot, and its first picture the one taken of it. What the file says of itself is
+      // whatever the file says.
+      const refs = words.map((text, k) => {
+        const its = on[k]!.map(({ itemId }) => shown!.get(itemId)!);
+        const to = `A${k + 1}-1`;
+        if (k % 2 === 0) return { to, text, pictures: its };
+        const [shot = null, ...pictures] = its;
+        const element = { words: said[0]!, selector: said[2]! };
+        return { to, text: text || '有字', pictures, spot: { element, rect: { x: 0, y: 0, w: 1, h: 1 }, shot } };
+      });
+      const head = (ref: (typeof refs)[number]) => {
+        if (!('spot' in ref)) return `[System: comment on ${ref.to} as a whole]`;
+        const [words, selector] = [said[0]!, said[2]!].map((each) => each.replace(/\s+/gu, ' ').trim());
+        const shot = ref.spot!.shot ? `screenshot ${ref.spot!.shot}` : 'no screenshot';
+        return `[System: comment on a spot of ${ref.to}, ${words && `“${words}” `}(${selector}), ${shot}]`;
+      };
+      const result = composePointedMessage(text, refs);
+      expect(result.startsWith(raw)).toBe(true);
+      const written = result.slice(raw.length);
+      for (const { path } of attachments) expect(written.split(`: ${path}]`)).toHaveLength(2);
+      const numbers = [...written.matchAll(/\[Image #(\d+): \/d\/\d+!\]/g)].map((found) => Number(found[1]));
+      expect(numbers).toEqual(images.map((_, n) => offset + n + 1));
+      // Each comment to the letter: its words, then its own pictures and no other's.
+      let from = raw.length;
+      for (const ref of refs) {
+        const { text, pictures } = ref;
+        const block = [head(ref), ...(text ? [text] : []), ...pictures].join('\n');
+        const found = result.indexOf(block, from);
+        expect(found).toBeGreaterThanOrEqual(from);
+        from = found + block.length;
+      }
+      expect(from).toBe(result.length);
     }),
   );
 });

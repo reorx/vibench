@@ -1,17 +1,25 @@
 #!/usr/bin/env bash
-# 把 master 发布到全部线上环境：先检查、构建中转和托管 Web 的包，再按 中转 → live → 托管 Web 的顺序发布。
-# 和线上版本比，没有相关改动的部分跳过（live 只改了文档时也跳过，免得中断正在进行的会话）。
-# 用法：./deploy_all.sh [--dry-run] [-y|--yes] [--detach] [--skip-relay] [--skip-live] [--ref <提交>] [测试选项…]
+# 把 master 上的一个版本先装到本机，再公开给所有用户。先运行 pnpm release prepare，它会打印要运行的命令。
+# 先检查、构建中转和托管 Web 的包，再按 中转 → live → 托管 Web 的顺序发布，live 升级成功后公开同一个包。
+# 和线上版本比，没有相关改动的部分跳过。
+# 加 --local-only 时不公开：live 装版本号带 -local 的包，只改了文档时不升级，免得中断正在进行的会话。
+# 用法：./deploy_all.sh --confirm <树前 12 位> --ref <版本提交> [--dry-run | --detach --yes]
+#       ./deploy_all.sh --local-only [--dry-run | [-y|--yes] [--detach]] [--with-devices] [--skip-relay] [--skip-live] [--ref <提交>] [测试选项…]
 #   --ref         发布 master 上的这个提交，默认 HEAD（HEAD 上有还不想上线的工作时用）
+#   --confirm     公开内容的树的前 12 位，pnpm release prepare 打印的，读过的就是它
+#   --local-only  只升级本机和我们自己的中转、nightly 站，不公开。下面的 --with-devices、--skip-* 都要和它一起用
+#   --with-devices  在本机也编出 Linux 和 Intel Mac 的设备程序，随 live 一起装上。要接这些平台的
+#                 设备来测没公开的版本时用。公开的版本不用，GitHub 在公开后打
 #   --dry-run     只查线上版本、打印要发布什么，不建 worktree、不构建、不发布
 #   -y, --yes     不再询问确认
 #   --detach      独立进程组后台运行，须同时传 --yes。会话里发布 live 必用，先征得用户同意
 #   --skip-relay  不发布中转，即使它的包变了
 #   --skip-live   不查也不发布 live（live 还不是安装版时，只发布中转和托管 Web）
-# 构建前的测试默认全跑，在要发布的提交的临时 worktree 里跑。以下选项可以组合：
+# 构建前的测试默认全跑，在要发布的提交的临时 worktree 里跑，公开时还跑类型检查。以下选项可以组合：
 #   --skip-hosted-e2e  跳过托管 Web 与隧道的端到端测试
 #   --skip-web-build   跳过 Web 构建产物测试
 #   --skip-relay-slow  跳过中转慢测试
+# 同一时间只有一次发布：后一个立刻停下，说明谁在发（deploy/release/lock.ts）。
 # live 是安装版（~/.vibench）：用 pnpm release build 打签名的包，再 vibench upgrade。签名身份取 VIBENCH_CODESIGN_IDENTITY，
 # 没设时用钥匙串里和现在装的 live 同一团队的 Developer ID（正好一个时）。
 # 细节见 kb/docs/deployment.md。升级 live 会结束 live 上所有正在进行的会话。
@@ -27,6 +35,9 @@ DETACH=0
 ARGS=("$@")
 SKIP_RELAY=0
 SKIP_LIVE=0
+LOCAL_ONLY=0
+WITH_DEVICES=0
+CONFIRM=""
 skip_checks=()
 REF=HEAD
 while [ $# -gt 0 ]; do
@@ -36,6 +47,13 @@ while [ $# -gt 0 ]; do
     --detach) DETACH=1 ;;
     --skip-relay) SKIP_RELAY=1 ;;
     --skip-live) SKIP_LIVE=1 ;;
+    --local-only) LOCAL_ONLY=1 ;;
+    --with-devices) WITH_DEVICES=1 ;;
+    --confirm)
+      [ $# -ge 2 ] && [ -n "$2" ] || { echo "--confirm 后面要跟 pnpm release prepare 打印的树的前 12 位" >&2; exit 2; }
+      CONFIRM=$2
+      shift
+      ;;
     --skip-hosted-e2e | --skip-web-build | --skip-relay-slow) skip_checks+=("${1#--skip-}") ;;
     --ref)
       [ $# -ge 2 ] && [ -n "$2" ] || { echo "--ref 后面要跟一个提交（--help 看用法）" >&2; exit 2; }
@@ -47,6 +65,25 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
+
+if [ "$WITH_DEVICES" = 1 ] && [ "$LOCAL_ONLY" != 1 ]; then
+  echo "--with-devices 只和 --local-only 一起用：公开的版本由 GitHub 打其他平台的设备程序" >&2
+  exit 2
+fi
+PUBLIC=1
+if [ "$LOCAL_ONLY" = 1 ]; then
+  PUBLIC=0
+  [ -z "$CONFIRM" ] || { echo "--confirm 是公开时用的，不能和 --local-only 一起用" >&2; exit 2; }
+elif [ "$SKIP_RELAY" = 1 ] || [ "$SKIP_LIVE" = 1 ] || [ ${#skip_checks[@]} -gt 0 ]; then
+  echo "--skip-* 只和 --local-only 一起用：公开之前中转、本机和检查一样都不能少" >&2
+  exit 2
+elif [ -z "$CONFIRM" ]; then
+  {
+    echo "这条命令升级本机后会公开给所有用户。先运行 pnpm release prepare，读完它列的内容，再带上它打印的 --confirm <树前 12 位>。"
+    echo "只升级本机、不公开：加 --local-only。"
+  } >&2
+  exit 2
+fi
 
 # 与 apps/cli/src/admin/commands.ts 的 SESSION_MARKERS 一致，空值也算。
 markers=(VIBENCH_URL VIBENCH_SESSION VIBENCH_SESSION_AUTH VIBENCH_DEVICE_HOME)
@@ -65,7 +102,7 @@ live_cli() (
 if [ "$DETACH" = 1 ]; then
   [ "$YES" = 1 ] || { echo "--detach 必须和 --yes 一起用，请先确认发布计划。" >&2; exit 2; }
 elif [ "$DRY" != 1 ] && [ "$SKIP_LIVE" != 1 ] && in_session; then
-  echo "升级 live 会结束本会话，前台发布会中断。请先征得用户同意，再运行 ./deploy_all.sh --detach --yes（预览用 --dry-run）。" >&2
+  echo "升级 live 会结束本会话，前台发布会中断。请先征得用户同意，再加上 --detach --yes 运行（预览用 --dry-run）。" >&2
   exit 1
 fi
 
@@ -80,13 +117,41 @@ TARGET=$(git rev-parse --verify --quiet "${REF}^{commit}") || {
   echo "--ref ${REF}：解析不出提交（git rev-parse 找不到它）" >&2
   exit 1
 }
-git merge-base --is-ancestor "$TARGET" HEAD || {
-  echo "--ref ${REF}（${TARGET:0:9}）不在 master 上：只发布 master 历史里的提交。" >&2
+# 版本提交可以在 release/X.Y.Z 上：唯一的父提交在 master 上，而且只改了版本提交的两个文件。
+is_version_commit() {
+  local parents other
+  parents=$(git rev-list --parents -n 1 "$TARGET")
+  # shellcheck disable=SC2086
+  set -- $parents
+  [ $# -eq 2 ] && git merge-base --is-ancestor "$2" HEAD || return 1
+  other=$(git diff --name-only "$2" "$TARGET" | grep -vxE 'apps/cli/package\.json|CHANGELOG\.md') || true
+  [ -z "$other" ]
+}
+git merge-base --is-ancestor "$TARGET" HEAD || is_version_commit || {
+  echo "--ref ${REF}（${TARGET:0:9}）不在 master 上：只发布 master 历史里的提交，和直接接在它后面的版本提交。" >&2
   exit 1
 }
+# 要公开的版本号由来源标签决定，公开的内容必须是读过的那棵树。
+VERSION=""
+if [ "$PUBLIC" = 1 ]; then
+  VERSION=$(git tag --points-at "$TARGET" --list 'source/v*' | sed 's,^source/v,,')
+  [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+    echo "${TARGET:0:9} 上没有唯一的 source/vX.Y.Z 标签（找到：${VERSION:-没有}）：先运行 pnpm release prepare，用它打印的版本提交。" >&2
+    exit 1
+  }
+  tree=""
+  for file in "tmp/release/$VERSION/state.json" "tmp/release/$VERSION/snapshot/prepared.json"; do
+    [ -n "$tree" ] || [ ! -f "$file" ] || tree=$(jq -r --arg source "$TARGET" 'select(.source == $source) | .tree // empty' "$file")
+  done
+  [ "${#CONFIRM}" = 12 ] && [ "${tree:0:12}" = "$CONFIRM" ] || {
+    echo "--confirm ${CONFIRM} 不是 ${VERSION} 准备好的内容（${tree:0:12}）：重新运行 pnpm release prepare。" >&2
+    exit 1
+  }
+fi
 # macOS 没有 setsid 命令。Node 的 detached 在 POSIX 上调用 setsid，三个标准流都与会话断开。
 NODE=(node)
 if command -v mise >/dev/null 2>&1; then NODE=(mise exec -- node); fi
+[ "$DRY" = 1 ] || "${NODE[@]}" deploy/release/lock.ts check
 if [ "$DETACH" = 1 ] && [ "${deploy_child:-}" != "$$" ]; then
   mkdir -p tmp/deploy-all
   log=$(mktemp "$PWD/tmp/deploy-all/${TARGET:0:9}.log.XXXXXX")
@@ -106,20 +171,64 @@ if [ "$DETACH" = 1 ] && [ "${deploy_child:-}" != "$$" ]; then
 fi
 git diff --quiet HEAD || echo "提醒：工作区有未提交的改动，它们不会被发布。"
 
+LOCK=""
+WT=""
+stage="准备"
+live_done=0
+public_said=0
+step() { stage="$*"; echo; echo "==> $*"; }
+# 删掉临时 worktree，无论检查成败（也在中断时）。日志在 worktree 的 tmp/test-runs/，先复制出来。
+remove_worktree() {
+  [ -n "$WT" ] || return 0
+  if [ -d "$WT/tmp/test-runs" ]; then
+    mkdir -p tmp/test-runs
+    cp -R "$WT/tmp/test-runs/." tmp/test-runs/
+    echo "托管检查的日志复制到了 tmp/test-runs/：$(ls "$WT/tmp/test-runs" | tr '\n' ' ')"
+  fi
+  git worktree remove --force "$WT" || echo "删不掉临时 worktree ${WT}，请手动 git worktree remove --force ${WT}" >&2
+  WT=""
+}
+# 公开没走到 pnpm release public 就停下时，最后一行说清本机和用户各在哪一版。走到了由它自己说。
+say_not_public() {
+  if [ "$live_done" = 1 ]; then
+    local before
+    before=$(jq -r '.previous // empty' "tmp/release/$VERSION/state.json" 2>/dev/null) || before=""
+    echo "本机已是 ${VERSION}，用户还是${before:+ }${before:-上一版}。停在「${stage}」。接着做：重跑同一条命令，本机不会再升级一次"
+  else
+    echo "没有公开 ${VERSION}：停在「${stage}」，原因见上面"
+  fi
+}
+finish() {
+  local code=$?
+  remove_worktree
+  [ -z "$LOCK" ] || "${NODE[@]}" deploy/release/lock.ts release "$LOCK" || true
+  [ "$PUBLIC" != 1 ] || [ "$code" = 0 ] || [ "$public_said" = 1 ] || say_not_public
+}
+trap finish EXIT
+trap 'exit 130' INT TERM
+if [ "$DRY" != 1 ]; then
+  LOCK=$("${NODE[@]}" deploy/release/lock.ts acquire $$ "$TARGET" "./deploy_all.sh $([ "$PUBLIC" = 1 ] && echo "公开 ${VERSION}" || echo --local-only)")
+  # pnpm release public 在这把锁里运行。
+  export VIBENCH_RELEASE_LOCK=$LOCK
+fi
+
 # 单独取结果，避免进程替换吞掉依赖解析的失败状态。兼容 macOS Bash 3.2。
 web_dirs=$("${NODE[@]}" deploy/hosted/web-paths.ts "$TARGET")
 while IFS= read -r dir; do WEB_PATHS+=("$dir"); done <<<"$web_dirs"
 
 echo "查询线上版本…"
 live_sha=""
+live_version=""
 if [ "$SKIP_LIVE" != 1 ]; then
   [ -x "$VIBENCH" ] || {
-    echo "找不到 ${VIBENCH}：这台 Mac 上的 live 还不是安装版。请先完成安装和 setup；这里加 --skip-live 只发布中转和托管 Web。" >&2
+    echo "找不到 ${VIBENCH}：这台 Mac 上的 live 还不是安装版。请先完成安装和 setup；这里加 --local-only --skip-live 只发布中转和托管 Web。" >&2
     exit 1
   }
-  live_sha=$(live_cli status --json | jq -r '.build // empty') || live_sha=""
+  live_now=$(live_cli status --json) || live_now=""
+  live_sha=$(jq -r '.build // empty' <<<"$live_now") || live_sha=""
+  live_version=$(jq -r '.version // empty' <<<"$live_now") || live_version=""
   [ -n "$live_sha" ] || {
-    echo "读不出 live 的构建号（${VIBENCH} status --json 里没有 build，原因见上面）。请检查安装版的状态和日志；这里加 --skip-live 只发布中转和托管 Web。" >&2
+    echo "读不出 live 的构建号（${VIBENCH} status --json 里没有 build，原因见上面）。请检查安装版的状态和日志；这里加 --local-only --skip-live 只发布中转和托管 Web。" >&2
     exit 1
   }
 fi
@@ -170,7 +279,32 @@ consider() {
   plan+=("$part")
 }
 if [ "$SKIP_RELAY" = 1 ]; then note_relay="（--skip-relay，跳过）"; else consider relay "$relay_sha" relay_changed; fi
-[ "$SKIP_LIVE" = 1 ] || consider live "$live_sha" paths_changed "${LIVE_PATHS[@]}"
+# live 上有要发布的提交里没有的程序改动。版本提交只改版本号，不算。
+live_has_more() {
+  local base
+  base=$(git merge-base "$live_sha" "$TARGET" 2>/dev/null) || return 1
+  ! git diff --quiet "$base" "$live_sha" -- "${LIVE_PATHS[@]}" ':!apps/cli/package.json'
+}
+# 公开时 live 装的必须就是 X.Y.Z 这个包。已经装好了就不再升级一次；live 比它新时不往回装。
+consider_public_live() {
+  if [ "$live_version" = "$VERSION" ] && [ "$live_sha" = "$TARGET" ]; then
+    note_live="（已经是 ${VERSION}，不再升级）"
+    live_done=1
+  elif [ "$live_version" = "$VERSION" ]; then
+    echo "live 已经是 ${VERSION}，但提交是 ${live_sha:0:9}，不是 ${TARGET:0:9}：同一个版本号不能有两份内容。重新运行 pnpm release prepare，换一个版本号。" >&2
+    exit 1
+  elif live_has_more; then
+    echo "live（${live_version}）里有 ${VERSION} 没有的改动：本机不往回装。重新运行 pnpm release prepare，从现在的 master 发。" >&2
+    exit 1
+  else
+    plan+=(live)
+  fi
+}
+if [ "$PUBLIC" = 1 ]; then
+  consider_public_live
+else
+  [ "$SKIP_LIVE" = 1 ] || consider live "$live_sha" paths_changed "${LIVE_PATHS[@]}"
+fi
 consider hosted "$hosted_sha" paths_changed "${WEB_PATHS[@]}"
 
 has() { [[ " ${plan[*]-} " == *" $1 "* ]]; }
@@ -190,9 +324,10 @@ fi
 echo "  中转      $(short "$relay_sha") $(mark relay)"
 echo "  live      ${live_line}"
 echo "  nightly.vibench.dev 托管 Web  $(short "$hosted_sha") $(mark hosted)"
+[ "$PUBLIC" != 1 ] || echo "  公开      ${VERSION}：本机升级成功后，推公开快照 ${CONFIRM}，发 GitHub Release，切换 app 站"
 echo
 
-if [ ${#plan[@]} -eq 0 ]; then echo "都是最新的，没有要发布的。"; exit 0; fi
+if [ ${#plan[@]} -eq 0 ] && [ "$PUBLIC" != 1 ]; then echo "都是最新的，没有要发布的。"; exit 0; fi
 
 # live 的包要用和现在装的同一个团队的 Developer ID 签名：vibench upgrade 拒绝签名团队变了的包（没签名也算），隐私授权
 # 按签名团队记。VIBENCH_CODESIGN_IDENTITY 设了就照用；没设时读现在装的 bin/vibench 的团队，在钥匙串里找这个团队的
@@ -225,11 +360,14 @@ pick_identity() {
   export VIBENCH_CODESIGN_IDENTITY=$sha
   sign_line="${name}（钥匙串里团队 ${team} 唯一的 Developer ID，和现在装的 live 同一团队；证书 ${sha:0:8}…）"
 }
-# 要发布的提交会一起编出哪些平台的设备程序（命令行的 build:<系统>-<芯片> 脚本；早于它们的提交没有）。Intel Mac 的
-# （darwin-x64）打包前先试运行，没通过就不带（deploy/release/intel.ts）。每个平台两个文件，
-# 放在安装包旁边，vibench upgrade --from 一起带到 live。
+# 其他平台（Linux、Intel Mac）的设备程序不在包里：公开的版本由 GitHub 在公开后打，附加到同一个 Release
+# （.github/workflows/devices.yml）。--with-devices 才在本机编：有哪些平台看要发布的提交里命令行的 build:<系统>-<芯片>
+# 脚本，早于它们的提交没有。Intel Mac 的（darwin-x64）打包前先试运行，没通过就不带（deploy/release/try-programs.ts）。
+# 每个平台两个文件，放在安装包旁边，vibench upgrade --from 一起带到 live。
+devices=none
 device_platforms=()
-if has live; then
+if has live && [ "$WITH_DEVICES" = 1 ]; then
+  devices=local
   names=$(git show "$TARGET:apps/cli/package.json" 2>/dev/null |
     jq -r '.scripts // {} | keys[] | select(test("^build:(darwin|linux)-")) | ltrimstr("build:")') || true
   while IFS= read -r name; do [ -z "$name" ] || device_platforms+=("$name"); done <<<"$names"
@@ -250,7 +388,14 @@ fi
 # 运行时，别人可能在里面合入新提交。
 check=""
 check_command=()
-if has relay || has hosted; then
+if [ "$PUBLIC" = 1 ]; then
+  # 这个提交通过一次就够了：公开做到一半重来时不再等一遍。
+  checks_file="tmp/release/$VERSION/checks.json"
+  if [ "$(jq -r .build "$checks_file" 2>/dev/null)" != "$TARGET" ]; then
+    check_command=(pnpm test:hosted)
+    check="pnpm test:hosted 和 pnpm typecheck（全部，约 10 分钟），在 $(short "$TARGET") 的临时 worktree 里跑（tmp/deploy-all/ 下，先装依赖，跑完删掉）"
+  fi
+elif has relay || has hosted; then
   if [ ${#skip_checks[@]} -eq 0 ]; then
     check_command=(pnpm test:hosted)
     check="pnpm test:hosted（hosted-e2e、web-build、relay-slow 全部，约 8 分钟）"
@@ -277,6 +422,14 @@ if [ ${#device_platforms[@]} -gt 0 ]; then
   echo "live 带上的设备程序：${joined#、}（各有 Dispatcher 和命令行，供这些平台的设备下载）"
   [[ " ${device_platforms[*]} " != *" darwin-x64 "* ]] ||
     echo "其中 darwin-x64 打包前先试运行，没通过就不带它，live 照常升级"
+elif has live; then
+  if [ "$WITH_DEVICES" = 1 ]; then
+    echo "这个提交还没有设备程序，--with-devices 不起作用"
+  elif [ "$PUBLIC" = 1 ]; then
+    echo "其他平台（Linux、Intel Mac）的设备程序由 GitHub 在公开后打，打好一个就附加一个"
+  else
+    echo "live 不带 Linux 和 Intel Mac 的设备程序，这些平台的设备装不了、也升不到这一版。要测它们就加 --with-devices"
+  fi
 fi
 [ -z "$check" ] || echo "构建前检查：${check}"
 [ -z "${sign_line}${check}" ] || echo
@@ -288,25 +441,8 @@ if [ "$YES" != 1 ]; then
   [[ "$answer" =~ ^[Yy]$ ]] || { echo "已取消"; exit 1; }
 fi
 
-step() { echo; echo "==> $*"; }
-
 # 托管检查用的环境文件：不进仓库，临时 worktree 里要从主 checkout 复制过去。
 ENV_FILES=(.pc_env apps/web/.env)
-WT=""
-# 删掉临时 worktree，无论检查成败（也在中断时）。日志在 worktree 的 tmp/test-runs/，先复制出来。
-remove_worktree() {
-  [ -n "$WT" ] || return 0
-  if [ -d "$WT/tmp/test-runs" ]; then
-    mkdir -p tmp/test-runs
-    cp -R "$WT/tmp/test-runs/." tmp/test-runs/
-    echo "托管检查的日志复制到了 tmp/test-runs/：$(ls "$WT/tmp/test-runs" | tr '\n' ' ')"
-  fi
-  git worktree remove --force "$WT" || echo "删不掉临时 worktree ${WT}，请手动 git worktree remove --force ${WT}" >&2
-  WT=""
-}
-trap remove_worktree EXIT
-trap 'exit 130' INT TERM
-
 # 在要发布的提交的临时 worktree 里跑选中的检查。
 check_in_worktree() {
   mkdir -p tmp/deploy-all
@@ -316,7 +452,11 @@ check_in_worktree() {
   for f in "${ENV_FILES[@]}"; do
     [ ! -f "$f" ] || cp -p "$f" "$WT/$f"
   done
-  (cd "$WT" && pnpm install --frozen-lockfile && "${check_command[@]}")
+  (cd "$WT" && pnpm install --frozen-lockfile && "${check_command[@]}" && { [ "$PUBLIC" != 1 ] || pnpm typecheck; })
+  if [ "$PUBLIC" = 1 ]; then
+    mkdir -p "$(dirname "$checks_file")"
+    jq -n --arg build "$TARGET" '{$build, by: "deploy_all.sh：pnpm test:hosted 和 pnpm typecheck"}' >"$checks_file"
+  fi
 }
 
 # 先检查、构建，再连着发布：live 和托管 Web 之间 API 版本不一致的时间尽量短。
@@ -337,10 +477,22 @@ if has hosted; then
   echo "包：${hosted_archive}"
 fi
 archive=""
-if has live; then
+# 上次停在升级之前的话，正式版的包已经打好了：同一个版本号不打第二份。
+built_before() {
+  archive="$PWD/tmp/releases/vibench/vibench-${VERSION}-darwin-arm64.tar.gz"
+  [ "$PUBLIC" = 1 ] && [ -f "$archive" ] &&
+    [ "$(jq -r '.channel + " " + .build' "${archive%.tar.gz}.release.json" 2>/dev/null)" = "stable $TARGET" ]
+}
+if has live && built_before; then
+  echo "包：${archive}（上次打好的）"
+  exec 9<"$archive"
+elif has live; then
   # 进度在标准错误，标准输出只有一行结果。升级用这次打出的那个包：tmp/releases/vibench 里还有以前的包。
   step "构建 live 的安装包（pnpm release build，签名）"
-  built=$(pnpm -s release build --ref "$TARGET")
+  build_args=(--ref "$TARGET")
+  [ "$PUBLIC" != 1 ] || build_args+=(--version "$VERSION" --channel stable)
+  build_args+=(--devices "$devices")
+  built=$(pnpm -s release build "${build_args[@]}")
   archive=$(jq -r '.archive // empty' <<<"$built")
   [ -n "$archive" ] || { echo "pnpm release build 没有给出包的路径" >&2; exit 1; }
   echo "包：${archive}"
@@ -368,8 +520,13 @@ if has hosted; then
   step "检查托管 Web 归档"
   pnpm -s hosted deploy "${hosted_deploy[@]}" --check-only
 fi
+# 手机网页和安装演练都在动线上之前做完：升级 live 之后只剩推送、上传和切换。
+if [ "$PUBLIC" = 1 ] && has live; then
+  step "备好公开要用的附件和手机网页，在本机演练"
+  pnpm -s release public "$VERSION" --confirm "$CONFIRM" --before-live --package "$archive"
+fi
 has relay && { step "发布中转"; pnpm relay:release deploy --host "$HOST" --yes; }
-has live && { step "升级 live"; live_cli upgrade --from "$archive" --yes; }
+has live && { step "升级 live"; live_cli upgrade --from "$archive" --yes; live_done=1; }
 has hosted && { step "发布托管 Web"; pnpm hosted deploy "${hosted_deploy[@]}"; }
 
 step "线上版本"
@@ -381,3 +538,8 @@ else
   echo "live      $live_status"
 fi
 echo "托管 Web  $(pnpm -s hosted status --profile nightly --host "$HOST" | jq -c '{current, versions}')"
+if [ "$PUBLIC" = 1 ]; then
+  step "公开 ${VERSION}"
+  public_said=1
+  pnpm -s release public "$VERSION" --confirm "$CONFIRM"
+fi

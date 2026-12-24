@@ -19,7 +19,8 @@ tags:
 
 - Router 空闲，且有 `reply` 或 `act` 的 entry 没送：立刻送一个 batch。不加人为的等待。
 - batch 里是所有没送的 entry，含攒着的 `info`。`info` 自己不触发送达。`worker.call` 不送。
-- Router 在忙：entry 只写进 Thread，等它这个 turn 结束再合成一个 batch。不打断，用户的话也一样。
+- Router 在忙：entry 只写进 Thread，等它这个 turn 结束再合成一个 batch。不自动打断，用户的话也一样；要它停下由用户自己打断。
+- 用户打断了 Router（`08-thread.md`「打断 Router」）：排着用户的话，立刻送下一个 batch。没有就先等用户说话，最多 5 分钟，到时间照平常的规则送。
 - 用户的话在进 batch 之前可以取消（`08-thread.md`「取消还没送出的话」）。取消的不送。剩下的只有 `info` 时不叫醒 Router。
 - 同一时刻只处理一个 batch，Thread 的顺序就是全局的顺序。
 - batch 有条数上限，定得大，只作防御：超过时先送最早的。
@@ -38,7 +39,7 @@ batch 由 Composer 拼。
 读 batch，调工具，最后给一段回复。
 
 - 每次调用记一条 `router.call`。MCP 工具都立刻返回：开 Worker 返回「已启动」，结果以后作为 entry 送来。`in-project` 的 Router 还有内置工具（读文件、Bash），它们的调用同样记进 Thread。
-- `in-project` 的 Router 一个 turn 可能有几分钟。这期间新来的话都排着。
+- `in-project` 的 Router 一个 turn 可能有几分钟。这期间新来的话都排着，用户可以打断它，让排着的立刻送到。
 - 回复记成 `router.turn_end`。batch 里有用户的话时，它是给用户的，发通知；否则是处理说明，不通知，除非这条回复之后事情都停下来了（`prd.md` 5.8，D245）。两种在 Thread 上都清楚地显示。
 - **每个 turn 收尾时把这一轮说清楚。** 一个 batch 里可能有几条消息。Router 在回复里逐件说明：了解到了什么（哪个 Worker 做完了什么、结论是什么），自己做了什么。用户往回翻时只读它的回复就知道发生过什么。这是对 Router 提示词的要求。
 - Worker 用 `propose_questions` 提题，回合结束时随回复交给 Router。Router 用 `ask_user` 放行或 `cancel_question` 取消，没提题时仍能自己写题（见 `10-components.md`）。要用户看文件时，Worker 在 `submit_artifact` 里写 `for_user`，Router 用 `request_review` 请。

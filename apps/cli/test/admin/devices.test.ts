@@ -7,7 +7,8 @@ import { join } from 'node:path';
 import * as release from '../../../../deploy/release/devices.ts';
 import { parseDevices } from '../../src/admin/devices.ts';
 import { listFiles } from '../../src/admin/package.ts';
-import { rollback, upgrade } from '../../src/admin/upgrade.ts';
+import { rollback } from '../../src/admin/upgrade.ts';
+import { upgrade } from '../../src/admin/upgrade-command.ts';
 import type { FakePackage } from './support/fake-package.ts';
 import { healthy, installedHost } from './support/host.ts';
 import { tempDir } from '../support/run.ts';
@@ -47,7 +48,7 @@ describe.concurrent('upgrade --from with device programs next to the package', (
         expect(readFileSync(file)).toEqual(readFileSync(b.devices[path]!));
         expect(statSync(file).mode & 0o777).toBe(0o755);
       }
-      expect(host.io.stdout).toContain('设备程序：darwin-x64、linux-x64、linux-arm64');
+      expect(host.io.stdout).toContain('设备程序：darwin-x64、linux-arm64、linux-x64');
 
       await install(host, host.build({ version: C, devices: true }));
       expect(placed(host)).toEqual([...of(B), ...of(C)]);

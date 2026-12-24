@@ -1,16 +1,16 @@
 // node deploy/release/ci/announce-check.ts X.Y.Z: whether a stable version can be announced (kb/docs/deployment.md
-// 「公布前核对」). What a visitor finds of it has to be this version everywhere: the Release, the README of the public
-// repository, the home page, the app site and the installer. Runs every check, writes them on the run's page and fails
-// when one did. Only reads what is public, so it runs anywhere with `gh`; .github/workflows/site-deploy.yml runs it.
+// 「公布前核对」). What a visitor gets has to be this version everywhere: the Release, the app site and the installer;
+// the README and the home page name no version. Runs every check, writes them on the run's page and fails when one did.
+// Only reads what is public, so it runs anywhere with `gh`; .github/workflows/site-deploy.yml runs it.
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { capacity, get, shareProblems } from '../../../landing-design/publish/ci/site.ts';
+import { capacity, shareProblems } from '../../../landing-design/publish/ci/site.ts';
 import { fetchInstaller } from '../app-site.ts';
 import { archiveName, parseRelease, sha256File } from '../manifest.ts';
 import { runScript, summarize } from '../outputs.ts';
-import { isStable, landing, releaseOf, releases, repository, site, stableVersions } from '../published.ts';
-import { curl, look, run } from '../shell.ts';
+import { isStable, landing, releaseOf, releases, site, stableVersions } from '../published.ts';
+import { curl, run } from '../shell.ts';
 
 interface Check {
   name: string;
@@ -35,23 +35,6 @@ const checks: Check[] = [
       if (!release || release.draft) throw Error('还没有公开');
       if (release.prerelease) throw Error('是预发布，撤回过的版本也是');
       return expect(version, stableVersions(all)[0]) + '，最新的稳定版';
-    },
-  },
-  {
-    name: 'GitHub 仓库首页',
-    run: (version) =>
-      expect(
-        version,
-        /当前稳定版为 (\d+\.\d+\.\d+)/.exec(
-          look('gh', 'api', '-H', 'Accept: application/vnd.github.raw', `repos/${repository}/readme`),
-        )?.[1],
-      ),
-  },
-  {
-    name: '官网首页',
-    async run(version) {
-      const home = await (await get('/')).text();
-      return expect(version, /\/releases">(\d+\.\d+\.\d+)<\/a>/.exec(home)?.[1]);
     },
   },
   {

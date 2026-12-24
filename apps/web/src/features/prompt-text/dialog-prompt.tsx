@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { useUnsavedEdit } from '@/app/use-unsaved-edit.ts';
 import type { PromptSegment } from '@/lib/api/types.ts';
 import { isBlank } from '@/lib/forms.ts';
 import { type PromptDraft, draftFromSegments, draftStatus, draftSummary } from '@/lib/prompt-draft.ts';
@@ -30,6 +31,7 @@ export function useDialogPrompt(preview: { text: string; segments: PromptSegment
   const summary = draftSummary(draft, original);
   const blank = isBlank(draft.text);
   const changed = draft.text !== preview.text;
+  useUnsavedEdit('prompt', changed);
   return {
     draft,
     setDraft,

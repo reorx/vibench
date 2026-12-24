@@ -8,6 +8,7 @@ import { artifactId } from '../components/artifacts.ts';
 import { latestVersion, reviewRequests, shelvedReviews } from '../components/reviews.ts';
 import { appendEntry, pendingForRouter } from '../control/thread.ts';
 import type { Tx } from '../host.ts';
+import { holdsUp } from '../components/flags.ts';
 import { readWorkers } from '../reads.ts';
 import { crdEntries, crdFlags, crdQuestions, crdReminders } from '../schema.ts';
 import { clearQuiet, lastEntrySeq, setQuiet } from '../store.ts';
@@ -159,7 +160,7 @@ export function quietClock(ctx: Ctx, tx: Tx, coordinatorId: string, now: string,
     tx
       .select({ n: crdFlags.n })
       .from(crdFlags)
-      .where(and(eq(crdFlags.coordinatorId, coordinatorId), eq(crdFlags.status, 'open'), eq(crdFlags.blocking, true)))
+      .where(and(eq(crdFlags.coordinatorId, coordinatorId), holdsUp()))
       .limit(1)
       .get() !== undefined;
   const balls = ballOf({

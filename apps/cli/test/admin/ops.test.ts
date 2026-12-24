@@ -5,10 +5,11 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { LABELS, plistPath } from '../../src/admin/launchd.ts';
+import { LABELS, plistContent, plistPath, writePlist } from '../../src/admin/launchd.ts';
 import { relayStatus } from '../../src/admin/node-admin.ts';
 import { REVOKED, opsCommand, relayCommand, serviceCommand, userCommand, logsCommand } from '../../src/admin/ops.ts';
 import { launchdServices, plistPathValue } from '../../src/admin/services.ts';
+import { hostStatus, renderStatus } from '../../src/admin/status.ts';
 import { installedHost } from './support/host.ts';
 import { tempDir } from '../support/run.ts';
 
@@ -25,6 +26,7 @@ async function launchdHost(options: { answers?: string[]; interactive?: boolean 
     osHome: ctx.osHome,
     launchctl: ctx.launchctl,
     path: '/opt/new/bin:/usr/bin:/bin',
+    binary: ctx.runtime.binary,
   });
   const log = () =>
     readFileSync(join(host.launchctlDir, 'launchctl.log'), 'utf8')
@@ -74,6 +76,24 @@ describe.concurrent('vibench service', () => {
     ]);
     await serviceCommand(ctx, 'status', undefined, false);
     expect(host.io.stdout).toContain('server：没有运行\ndispatcher：运行中（pid 4242）\n');
+  }, 30_000);
+
+  test('status does not take the services of another installation for ours, and says how to get the name back', async () => {
+    const host = await launchdHost();
+    const { ctx } = host;
+    const osHome = join(ctx.osHome, '..', 'other-user');
+    const file = plistPath(osHome, LABELS.server);
+    writePlist(file, plistContent({ service: 'server', home: join(osHome, '.vibench'), osHome, path: '/bin' }));
+    ctx.launchctl.bootstrap(file);
+    const line =
+      `server：没有运行。launchd 里的 com.vibench.server 属于另一份安装（${file}），没有动它。` +
+      `确认那一份不用了，先运行 launchctl bootout gui/${process.getuid!()}/com.vibench.server，再启动这一份`;
+    const status = await hostStatus(ctx);
+    expect(status.services.server).toMatchObject({ loaded: false, state: null, pid: null, foreign: file });
+    expect(status.services.dispatcher).toMatchObject({ loaded: false, foreign: null });
+    expect(renderStatus(status)).toContain(`${line}\ndispatcher：没有运行\n`);
+    await serviceCommand(ctx, 'status', undefined, false);
+    expect(host.io.stdout).toContain(`${line}\ndispatcher：没有运行\n`);
   }, 30_000);
 
   test('enable writes the plist with the terminal’s PATH; start keeps the one it has; disable removes it', async () => {

@@ -1,8 +1,18 @@
 import { and, desc, eq } from 'drizzle-orm';
 import { type Ctx, coordinatorRow } from '../context.ts';
 import type { Tx } from '../host.ts';
-import { crdBatchAttempts } from '../schema.ts';
-import { autoRetry, failAttempt, giveUp, processingBatch, retriesUsed, retry } from './delivery.ts';
+import { type AttemptRow, type CoordinatorRow, crdBatchAttempts } from '../schema.ts';
+import { updateCoordinator } from '../store.ts';
+import {
+  autoRetry,
+  closeInterrupted,
+  failAttempt,
+  giveUp,
+  processingBatch,
+  retriesUsed,
+  retry,
+  sendInterrupt,
+} from './delivery.ts';
 import { openAttempt } from './router.ts';
 
 // The Router's clock (kb/plans/coordinator/clocks-and-recovery.md 10a「Router 的故障」「Router 的额度」):
@@ -18,12 +28,15 @@ export function routerClock(ctx: Ctx, tx: Tx, coordinatorId: string, now: string
   const reason = coordinator.routerReason;
   switch (coordinator.routerState) {
     case 'processing': {
-      // A turn over its time: failed as not finished, then retried at once if a retry is left.
       const attempt = openAttempt(tx, coordinatorId);
-      if (!attempt || !ctx.router.overdue(tx, attempt, now)) return;
+      if (!attempt) return;
+      if (coordinator.routerInterrupt?.sentAt) return stopping(ctx, tx, coordinator, attempt, now);
+      sendInterrupt(ctx, tx, coordinator);
+      // A turn over its time: failed as not finished, then retried at once if a retry is left.
+      if (!ctx.router.overdue(tx, attempt, now)) return;
       failAttempt(ctx, tx, attempt, { reason: 'turn_timeout', sawTurnEnd: false });
       const stopped = coordinatorRow(tx, coordinatorId)!;
-      if (!stopped.routerReason?.final) autoRetry(ctx, tx, stopped);
+      if (stopped.routerState === 'stopped' && !stopped.routerReason?.final) autoRetry(ctx, tx, stopped);
       return;
     }
     case 'stopped': {
@@ -53,6 +66,21 @@ export function routerClock(ctx: Ctx, tx: Tx, coordinatorId: string, now: string
       return;
     }
   }
+}
+
+/**
+ * The user's interrupt is out and the turn not over. The time the device cannot be reached does not count; past
+ * the grace the session is given up, and the next batch goes to a new one.
+ */
+function stopping(ctx: Ctx, tx: Tx, coordinator: CoordinatorRow, attempt: AttemptRow, now: string): void {
+  const stop = coordinator.routerInterrupt!;
+  if (!ctx.router.reachable(tx, coordinator.id)) {
+    updateCoordinator(tx, coordinator.id, { routerInterrupt: { ...stop, sentAt: now } });
+    return;
+  }
+  if (at(now) - at(stop.sentAt!) <= ctx.limits.interruptGraceMs || ctx.router.replyOnItsWay(tx, attempt)) return;
+  ctx.router.retire(tx, coordinator.id);
+  closeInterrupted(ctx, tx, attempt, { reason: 'interrupted', sawTurnEnd: false });
 }
 
 /** The last attempt of the batch being processed. */

@@ -13,6 +13,7 @@ import {
   reviewRequestsOf,
   routerRowNeedsUser,
   type AcceptancePage,
+  type AttachmentRow,
   type BatchView,
   type CoordinatorRow,
   type Coordinators,
@@ -23,6 +24,7 @@ import {
 import type {
   CoordinatorAcceptancePage,
   CoordinatorArtifact,
+  CoordinatorAttachment,
   CoordinatorBlockResponse,
   CoordinatorDetailVNext,
   CoordinatorOverviewRead,
@@ -30,6 +32,7 @@ import type {
   CoordinatorParts,
   CoordinatorEntryVNext,
   CoordinatorFlag,
+  CoordinatorHandledFlag,
   CoordinatorMessageReview,
   CoordinatorMeta,
   CoordinatorRouterVNext,
@@ -42,7 +45,7 @@ import type {
 } from '@vibench/http';
 import { pageKind } from '@vibench/prompts';
 import { among, type SessionsApi, type SessionState } from '@vibench/sessions';
-import { and, asc, desc, eq, exists, inArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, exists, inArray, isNull, sql } from 'drizzle-orm';
 import type { Db, Tx } from '../db/client.ts';
 import { coordinatorIssues, issues } from '../db/schema.ts';
 import { contentPreview } from './coordinator-preview.ts';
@@ -198,7 +201,10 @@ type FlagFields = Pick<
 >;
 type OtherAttention = Exclude<CoordinatorSummary['attention'][number], QuestionAttention>;
 
-/** Same grouping and filtering as Home, with the range of the questions still open and no preview limit. */
+/**
+ * Same grouping and filtering as Home, with the range of the questions still open and no preview limit. A Flag the user
+ * reported as handled waits for the Router, not for them.
+ */
 export function attentionByCoordinator(tx: Tx, sources: { id: string; since: string; needsUser: boolean }[]) {
   const ids = sources.map((row) => row.id);
   const questions = Map.groupBy(questionRows(tx, ids), (row) => row.coordinatorId);
@@ -215,7 +221,14 @@ export function attentionByCoordinator(tx: Tx, sources: { id: string; since: str
       statusSince: crdFlags.statusSince,
     })
     .from(crdFlags)
-    .where(and(inArray(crdFlags.coordinatorId, ids), eq(crdFlags.status, 'open'), eq(crdFlags.blocking, true)))
+    .where(
+      and(
+        inArray(crdFlags.coordinatorId, ids),
+        eq(crdFlags.status, 'open'),
+        eq(crdFlags.blocking, true),
+        isNull(crdFlags.reportedEntry),
+      ),
+    )
     .all();
   const byId = Map.groupBy(flags, (flag) => flag.coordinatorId);
   return new Map(
@@ -465,6 +478,8 @@ export function coordinatorRouter(
     needsUser: routerRowNeedsUser(row),
     autoRetries: block?.autoRetries ?? 0,
     switchRequested: row.routerSwitch,
+    interrupting: row.routerInterrupt !== null,
+    holdUntil: row.routerHoldUntil,
     session: current,
     sessions: registrations.map(({ n, id }) => ({ n, id })),
     authSource: observed?.authSource ?? null,
@@ -543,6 +558,25 @@ export function entryView(
   } as CoordinatorEntryVNext;
 }
 
+export const attachmentView = (a: AttachmentRow): CoordinatorAttachment => ({
+  fileId: a.fileId,
+  name: a.name,
+  mime: a.mime,
+  size: a.size,
+  width: a.width,
+  height: a.height,
+  delivered: a.deliveredAt !== null,
+});
+
+type Said = Pick<NonNullable<ReturnType<Coordinators['artifactAnnotations']>>[number], 'images' | 'spot'>;
+
+/** What was said of an Artifact, with its pictures as they are shown: the rows say where each is on the device. */
+export const saidView = <T extends Said>(said: T) => ({
+  ...said,
+  images: said.images.map(attachmentView),
+  spot: said.spot && { ...said.spot, shot: said.spot.shot && attachmentView(said.spot.shot) },
+});
+
 /**
  * Read with the entry, not kept in its content (I3): a user.message's attachments, a worker.turn_end's
  * reply files and whether they have been looked up.
@@ -553,15 +587,7 @@ function entryFiles(
 ): Pick<CoordinatorEntryVNext, 'attachments' | 'replyFiles' | 'replyFilesChecked'> {
   if (withAttachments(row))
     return {
-      attachments: (files.attachments.get(row.seq) ?? []).map((a) => ({
-        fileId: a.fileId,
-        name: a.name,
-        mime: a.mime,
-        size: a.size,
-        width: a.width,
-        height: a.height,
-        delivered: a.deliveredAt !== null,
-      })),
+      attachments: (files.attachments.get(row.seq) ?? []).map(attachmentView),
     };
   if (row.kind !== 'worker.turn_end') return {};
   return {
@@ -624,6 +650,7 @@ export function searchHitView(hit: SearchHit): CoordinatorSearchHit {
     files: kind === 'user.message' && Array.isArray(content.attachments) ? content.attachments.length : 0,
     ...(kind === 'user.message' &&
       Array.isArray(content.review) && { review: content.review as CoordinatorMessageReview[] }),
+    ...(kind === 'user.message' && !!content.handled && { handled: content.handled as CoordinatorHandledFlag }),
     links,
   };
 }

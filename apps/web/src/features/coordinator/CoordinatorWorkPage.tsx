@@ -28,9 +28,9 @@ import type { HomeTarget } from '../../lib/coordinator-home.ts';
 import type { CoordinatorQuota } from '../../lib/coordinator-quota.ts';
 import type { CoordinatorLife, RouterSwitchAnswer } from '../../lib/coordinator-lifecycle.ts';
 import { nextToExpand } from '../../lib/coordinator-answers.ts';
-import { artifactId, namedArtifact, viewGroup } from '../../lib/coordinator-artifacts.ts';
+import { artifactId, namedArtifact } from '../../lib/coordinator-artifacts.ts';
 import { groupWaits, type QuestionGroup, questionGroups, groupCancelled } from '../../lib/coordinator-question.ts';
-import { reviewGroup } from '../../lib/coordinator-reviews.ts';
+import { type ViewerRow, viewerRow } from '../../lib/coordinator-reviews.ts';
 import type { BlockRef, ThreadEntry } from '../../lib/coordinator-thread.ts';
 import type { WorkerView } from '../../lib/coordinator-view.ts';
 import { LeftColumn } from './LeftColumn.tsx';
@@ -53,8 +53,10 @@ import { AnswerPanel, answersOf, type GroupAnswering } from './AnswerPanel.tsx';
 import { type QuestionJump, ThreadColumn, type ThreadReading } from './ThreadColumn.tsx';
 import { WorkersColumn, type WorkerDisplayAction, type WorkerSessionView, type WorkerTalk } from './WorkersColumn.tsx';
 import { CancelMessages, type MessageCancelling } from './CancelMessage.tsx';
+import { InterruptRouter, type RouterInterrupting } from './InterruptRouter.tsx';
 import { useStable, useStableOptional } from './stable.ts';
 import type { ReadMark } from './use-thread-read.ts';
+import { type FlagReporting, Reporting } from './FlagReport.tsx';
 import './coordinator.css';
 import './mobile.css';
 import './deck-work.css';
@@ -73,8 +75,11 @@ export interface CoordinatorWork {
   titleSetBy: string | null;
   /** Open or ended, and since when: the overview's `meta`. */
   life: CoordinatorLife;
-  /** Where it runs, for the title menu and the empty page: project, device, directory. */
-  where: { project: string; device: string; cwd: string };
+  /**
+   * Where it runs, for the head, the title menu and the empty page: project, device, directory.
+   * `project` is null until the projects are read, and for one no longer among them.
+   */
+  where: { project: string | null; device: string; cwd: string };
   router: CoordinatorDetail['router'];
   meta?: CoordinatorDetail['meta'];
   /** What is left of the quota it lives on, in the head; without it no button. */
@@ -135,8 +140,12 @@ export interface CoordinatorActions {
   onSwitchWorker?: (name: string) => Promise<void>;
   /** Shelves a file that waits to be reviewed, as this version. Whether it went; why not is told above the input. */
   onShelve?: (artifact: string) => Promise<boolean>;
+  /** Reports a Flag as handled, with a note. */
+  reporting?: FlagReporting;
   /** Cancels words of the user nobody was given yet. */
   cancelling?: MessageCancelling;
+  /** Stops the turn the Router is on; without it, or while it is on none, nothing is there to press. */
+  interrupting?: RouterInterrupting;
 }
 
 /** What the viewer is open on: a group of Artifacts, or the files of one message, and the one shown. */
@@ -162,12 +171,18 @@ export interface FileView {
   onTurn?: (entry: number) => void;
 }
 
-/** The viewer's group as held: Artifacts by full ID, so a list read again does not shift what is shown. */
+/** The viewer's files as opened: Artifacts by full ID, so a list read again does not shift what is shown. */
 type Viewing =
   | { kind: 'issue'; issueId: string; files: FileRef[]; index: number }
   | { kind: 'draft'; image: LocalImageView }
-  /** `together`: opened to be reviewed, a tab each. */
-  | { kind: 'artifacts'; ids: readonly string[]; index: number; focus?: AnnotationFocus; together: boolean }
+  /** `row`: why these are open together. */
+  | {
+      kind: 'artifacts';
+      ids: readonly string[];
+      index: number;
+      focus?: AnnotationFocus;
+      row: Omit<ViewerRow, 'files'>;
+    }
   | { kind: 'files'; files: readonly CoordinatorAttachment[]; index: number };
 
 export interface CoordinatorWorkPageProps extends CoordinatorActions {
@@ -459,15 +474,15 @@ export function CoordinatorWorkPage({
   };
   const openArtifact: ArtifactAccess['open'] = (opened, among, focus) => {
     const { reviews, artifacts: list } = work;
-    // At what a message said of it, it is read, not reviewed.
-    const asked = ended || focus?.entry !== undefined ? null : reviewGroup(opened, { reviews, list });
-    const group = asked ?? viewGroup(list, opened, among);
+    // At what a message said of it, it is read by itself, not reviewed.
+    const { files, ...row } =
+      focus?.entry === undefined ? viewerRow(opened, { reviews, list, among }) : { files: [opened], together: false };
     showFile({
       kind: 'artifacts',
-      ids: group.map(artifactId),
-      index: group.findIndex(({ path }) => path === opened.path),
+      ids: files.map(artifactId),
+      index: files.findIndex(({ path }) => path === opened.path),
       focus,
-      together: asked !== null,
+      row: { ...row, together: row.together && !ended },
     });
   };
   const visible = mobile && mobile.layer !== 'viewer' && !carried ? null : viewing;
@@ -478,18 +493,10 @@ export function CoordinatorWorkPage({
         ? visible.files
         : [];
   const close = () => (mobile ? mobile.close() : setViewing(null));
-  const firstAsked = canAnswer ? groups.find(groupWaits) : undefined;
   const review: ReviewContext = {
     reviews: work.reviews,
     tasks: work.tasks,
-    questions: firstAsked ? work.questions.filter(({ status }) => status === 'open').length : 0,
-    onAnswer:
-      firstAsked &&
-      (() => {
-        if (!mobile) setViewing(null);
-        choose(firstAsked, 'thread');
-      }),
-    together: visible?.kind === 'artifacts' && visible.together,
+    ...(visible?.kind === 'artifacts' ? visible.row : { together: false }),
   };
   const routerInput = useRef<HTMLTextAreaElement>(null);
   useWrittenTo(draftKey, routerInput);
@@ -571,6 +578,14 @@ export function CoordinatorWorkPage({
   const cancelling = useMemo(
     () => (cancel && pendingCancels ? { pending: pendingCancels, failure, cancel } : null),
     [cancel, pendingCancels, failure],
+  );
+  const toStop = ended ? undefined : actions.interrupting;
+  const interrupt = useStableOptional(toStop?.interrupt);
+  const stopping = work.router.interrupting || toStop?.stopping === true;
+  const atWork = work.router.state === 'processing' || stopping;
+  const interrupting = useMemo(
+    () => (interrupt && atWork ? { stopping, interrupt } : null),
+    [interrupt, atWork, stopping],
   );
   const page = (
     <Sending value={sending}>
@@ -756,7 +771,11 @@ export function CoordinatorWorkPage({
         <OpenIssueDialog value={toIssue ?? null}>
           <RecordLinks value={recordLinks}>
             <GoAsked value={toAsked}>
-              <CancelMessages value={cancelling}>{page}</CancelMessages>
+              <CancelMessages value={cancelling}>
+                <InterruptRouter value={interrupting}>
+                  <Reporting value={ended ? null : (actions.reporting ?? null)}>{page}</Reporting>
+                </InterruptRouter>
+              </CancelMessages>
             </GoAsked>
           </RecordLinks>
         </OpenIssueDialog>

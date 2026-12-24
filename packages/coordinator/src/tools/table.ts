@@ -11,7 +11,7 @@ import { openAttempt } from '../control/router.ts';
 import { appendEntry } from '../control/thread.ts';
 import type { Tx } from '../host.ts';
 import type { CoordinatorRow } from '../schema.ts';
-import { fillCall } from '../store.ts';
+import { fillCall, updateCoordinator } from '../store.ts';
 import type { RouterCallContent } from '../types.ts';
 
 // The tools (K17, kb/plans/coordinator/coordinator-loop.md「工具表」): one table, each tool its name,
@@ -246,6 +246,12 @@ function runCall(
       return { ok: false, reason };
     };
     if (!tool) return rejected(composeToolRejection({ kind: 'no_tool', name }));
+    // The user stopped the batch: it writes nothing more, however long its turn takes to end.
+    const stop = coordinator.routerInterrupt;
+    if (tool.sideEffect && stop && stop.batch === attempt?.batch) {
+      if (!stop.refused) updateCoordinator(tx, coordinator.id, { routerInterrupt: { ...stop, refused: true } });
+      return rejected(composeToolRejection({ kind: 'interrupted' }));
+    }
     const parsed = tool.args.safeParse(args);
     if (!parsed.success) return rejected(composeToolRejection({ kind: 'bad_arguments', issues: issues(parsed.error) }));
     if (tool.prepare && !prepared) throw new Error(`${name} waits for its prepare: call it with callToolAsync`);

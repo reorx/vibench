@@ -110,8 +110,9 @@ export function checkVersion(
   if (channel !== 'stable') return;
   if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error(`a stable --version is X.Y.Z: ${version}`);
   if (commit.testOnly) throw new Error('a stable build cannot have a --test-break');
-  if (!commit.tags.includes('v' + version))
-    throw new Error(`a stable build is made from its public tag: v${version} is not on this commit`);
+  // Built from the public commit, or before there is one from its private source, which `prepare` tagged.
+  if (!commit.tags.includes('v' + version) && !commit.tags.includes('source/v' + version))
+    throw new Error(`a stable build is made from its tag: neither v${version} nor source/v${version} is on this commit`);
 }
 
 /** Checked before any work: a name that is no platform would leave nothing out. */
@@ -301,6 +302,7 @@ export async function packageRelease(options: PackageOptions): Promise<BuildResu
       tunnelVersion: unsigned.tunnelVersion,
       protocolVersion: unsigned.protocolVersion,
       migrations: unsigned.migrations,
+      ...(unsigned.deviceMigrations !== undefined && { deviceMigrations: unsigned.deviceMigrations }),
       signing,
       files,
       ...(unsigned.testOnly ? { testOnly: true as const } : {}),

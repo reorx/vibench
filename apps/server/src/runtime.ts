@@ -43,6 +43,7 @@ import { getRequestListener } from '@hono/node-server';
 import { createServer as createHttpServer } from 'node:http';
 import { createWebEntry, webAddresses } from './http/web-entry.ts';
 import { EntryListener, createDeviceEntry, type ListenerState } from './http/device-entry.ts';
+import { releasedPrograms } from './http/device-release.ts';
 import { endAfterDrain } from './http/end-after-drain.ts';
 import { DISPATCHER_WS_PATH } from '@vibench/protocol';
 import type { SessionsApi } from '@vibench/sessions';
@@ -60,7 +61,11 @@ import { ProjectService } from './domain/projects.ts';
 
 import { QueuePump } from './domain/issue-sessions/queue-pump.ts';
 import { DispatcherGateway } from './gateway/gateway.ts';
-import { startUpdates } from './domain/update-check.ts';
+import { directFiles, installedFiles } from './domain/public-files.ts';
+import { CLOCK, startUpdates, type UpdateCheckIO } from './domain/update-check.ts';
+import { firstSeen, otherDevices } from './domain/update-waiting.ts';
+import { InstalledUpdates, noUpdates, type UpdateIO } from './domain/updates.ts';
+import { HeldDoors } from './held.ts';
 import { createHttpApp } from './http/app.ts';
 import { type Logger, consoleLogger } from './logger.ts';
 import { StallWatch } from './stalls.ts';
@@ -85,6 +90,11 @@ export interface RuntimeOptions {
   usageLimit?: { random?: () => number };
   /** How long after a failed attempt the entrance for the other Macs tries to listen again (10 s). */
   deviceEntryRetryMs?: number;
+  /** The clock and requests of the daily check, and of the installation's update (tests). */
+  updateChecks?: UpdateCheckIO;
+  updateIO?: UpdateIO;
+  /** How often a held Server looks whether it may open (250 ms). */
+  heldPollMs?: number;
   /**
    * The sessions of @vibench/sessions: how often their tick runs (1 s; 0: only when a test calls it) and how
    * long the emergency stop waits for one to end (120 s).
@@ -196,6 +206,7 @@ export function createRuntime(config: Config, options: RuntimeOptions = {}): Run
     ? new HostRelay(config.relayStateDir, serverVersions(config), { directPort: config.directPort, hostedOrigin })
     : undefined;
   let relayStarted: Promise<void> | undefined;
+  const doors = new HeldDoors(config.heldBy, options.heldPollMs);
 
   const migrationsFolder = migrationsDir({ VIBENCH_RESOURCE_DIR: config.resourceDir });
   const db = (
@@ -215,6 +226,7 @@ export function createRuntime(config: Config, options: RuntimeOptions = {}): Run
     hooks: {
       onFrame: (kind) => stalls.begin(() => `frame ${kind()}`),
       authenticateDevice: (token) => pairing.authenticate(token),
+      admits: (id) => !doors.held || (id !== undefined && id === config.localDispatcherId),
       allowDevice: (id, shared) => devices.allowDevice(id, shared),
       beforeCommand: (deviceId, command) => guardCommand(db, deviceId, command),
       onVersionMismatch: (id, version) => devices.recordVersionMismatch(id, version),
@@ -527,7 +539,32 @@ export function createRuntime(config: Config, options: RuntimeOptions = {}): Run
         entry === 'owner' ? 'owner' : protectedDevice ? 'device' : undefined,
       );
     };
-  const updates = startUpdates(config);
+  const publicFiles = config.install
+    ? installedFiles(config.install, logger, { run: options.updateIO?.run })
+    : directFiles(config);
+  const released = releasedPrograms(publicFiles);
+  const updates = startUpdates(config, options.updateChecks ?? { ...CLOCK, release: publicFiles.release }, doors.held, {
+    devices: () => otherDevices(devices.list(), now().getTime()),
+    there: async (version, platform) => (await released(version, platform)).state === 'ready',
+    since: config.install ? firstSeen(config.install.root, Date.now) : Date.now,
+  });
+  /** Of this Mac, by the last sample: what a restart interrupts. */
+  const localSessions = (deviceId: string | null) => {
+    const sessions = { working: 0, waiting: 0 };
+    for (const p of (deviceId && monitor.view(deviceId)?.processes) || [])
+      sessions[p.state === 'working' ? 'working' : 'waiting']++;
+    return sessions;
+  };
+  const installedUpdates =
+    config.install &&
+    new InstalledUpdates({
+      install: config.install,
+      checks: updates,
+      impact: () => ({ ...localSessions(gateway.localDeviceId()), resumes: config.autoResume }),
+      changed: () => bus.publish([{ type: 'update.changed' }]),
+      logger,
+      io: options.updateIO,
+    });
   relay?.setHooks({
     ownerUpgrade: config.claudeApiLoopback ? dispatcherUpgrade('owner') : undefined,
     hostCommand: async (command) => {
@@ -535,10 +572,7 @@ export function createRuntime(config: Config, options: RuntimeOptions = {}): Run
         const local = devices.list().find((d) => d.online && gateway.isLoopback(d.id));
         if (!local) throw Error('dispatcher_offline');
         const report = await devicePermissions.run(local.id);
-        const sessions = { working: 0, waiting: 0 };
-        for (const p of monitor.view(local.id)?.processes ?? [])
-          sessions[p.state === 'working' ? 'working' : 'waiting']++;
-        return { report, sessions };
+        return { report, sessions: localSessions(local.id) };
       }
       if (command.command === 'pair_code' || command.command === 'server_status')
         return runServerCommand(command, {
@@ -570,13 +604,14 @@ export function createRuntime(config: Config, options: RuntimeOptions = {}): Run
     },
   });
   const app = createHttpApp({
+    held: () => doors.held,
     stalls,
     joinRelay: async (code) => {
       await relayStarted;
       if (!relay || !relayStarted) throw Error('state_error');
       await relay.command({ command: 'join', url: DEFAULT_RELAY_URL, invite: code });
     },
-    readUpdate: updates.read,
+    updates: installedUpdates ?? noUpdates(updates.read),
     now,
     cliClients: new CliClientService(db, now),
     localDeviceId: () => gateway.localDeviceId(),
@@ -591,6 +626,7 @@ export function createRuntime(config: Config, options: RuntimeOptions = {}): Run
     storage,
     db,
     config,
+    releasedPrograms: released,
     pairing,
     logger,
     bus,
@@ -655,6 +691,53 @@ export function createRuntime(config: Config, options: RuntimeOptions = {}): Run
   const webServer = browserServer(() => addresses);
   const lanServer = config.webBind ? browserServer(() => lanAddresses) : undefined;
 
+  /** What begins work by itself or deletes files. */
+  const startWork = () => {
+    installedUpdates?.start();
+    const tickMs = options.agentSessions?.tickMs ?? 1_000;
+    if (tickMs > 0 && !agentTicks) {
+      agentTicks = setInterval(() => {
+        try {
+          stalls.run('tick sessions', () => agentSessions.sessions.tick());
+        } catch (error) {
+          logger.error('the sessions tick failed', { error: String(error) });
+        }
+        try {
+          stalls.run('tick work report', () => reportRewriter.tick());
+        } catch (error) {
+          logger.error('work report rewrite tick failed', { error: String(error) });
+        }
+        try {
+          stalls.run('tick coordinators', () => coordinator.coordinators.tick());
+        } catch (error) {
+          logger.error('the Coordinator tick failed', { error: String(error) });
+        }
+        try {
+          stalls.run('tick notices', () => coordinatorNotices.tick());
+        } catch (error) {
+          logger.error('the Coordinator notices tick failed', { error: String(error) });
+        }
+      }, tickMs);
+      agentTicks.unref();
+    }
+    if (config.artifactRetentionDays > 0 && !artifactTicks) {
+      purgeArtifacts();
+      artifactTicks = setInterval(purgeArtifacts, 24 * 60 * 60 * 1000);
+      artifactTicks.unref();
+    }
+    storage.start();
+    monitor.startPurgeTicks((error) => logger.error('could not delete old device samples', { error: String(error) }));
+  };
+  /** Everything listen() left out while the Server was held, in the order it has without. */
+  const openDoors = async () => {
+    logger.info('the new version is confirmed: opening', {});
+    updates.start();
+    await relay?.open();
+    await lanEntry?.start();
+    await deviceEntry?.start();
+    startWork();
+  };
+
   return {
     config,
     db,
@@ -680,7 +763,7 @@ export function createRuntime(config: Config, options: RuntimeOptions = {}): Run
     deviceServer,
     tunnel,
     listen: async () => {
-      relayStarted = relay?.start();
+      relayStarted = relay?.start(doors.held);
       // start() has read the registration before it first waits. The passkey logins of another host
       // identity or web origin (changed while the Server was stopped, e.g. by an offline leave or
       // join) go before any request is served; with the state unreadable the identity is unknown.
@@ -701,55 +784,26 @@ export function createRuntime(config: Config, options: RuntimeOptions = {}): Run
             retryMs: 10_000,
             logger,
           });
-          await lanEntry.start();
+          if (!doors.held) await lanEntry.start();
         }
       }
       // Not awaited for success: a sub-device's entrance that cannot listen yet does not keep this Mac's from starting.
-      await deviceEntry?.start();
+      if (!doors.held) await deviceEntry?.start();
       return new Promise((resolve, reject) => {
         server.once('error', reject);
         server.listen(config.port, config.host, () => {
           stalls.start();
-          const tickMs = options.agentSessions?.tickMs ?? 1_000;
-          if (tickMs > 0 && !agentTicks) {
-            agentTicks = setInterval(() => {
-              try {
-                stalls.run('tick sessions', () => agentSessions.sessions.tick());
-              } catch (error) {
-                logger.error('the sessions tick failed', { error: String(error) });
-              }
-              try {
-                stalls.run('tick work report', () => reportRewriter.tick());
-              } catch (error) {
-                logger.error('work report rewrite tick failed', { error: String(error) });
-              }
-              try {
-                stalls.run('tick coordinators', () => coordinator.coordinators.tick());
-              } catch (error) {
-                logger.error('the Coordinator tick failed', { error: String(error) });
-              }
-              try {
-                stalls.run('tick notices', () => coordinatorNotices.tick());
-              } catch (error) {
-                logger.error('the Coordinator notices tick failed', { error: String(error) });
-              }
-            }, tickMs);
-            agentTicks.unref();
-          }
-          if (config.artifactRetentionDays > 0 && !artifactTicks) {
-            purgeArtifacts();
-            artifactTicks = setInterval(purgeArtifacts, 24 * 60 * 60 * 1000);
-            artifactTicks.unref();
-          }
-          storage.start();
-          monitor.startPurgeTicks((error) =>
-            logger.error('could not delete old device samples', { error: String(error) }),
-          );
+          if (doors.held) {
+            logger.info('held: only this Mac’s Dispatcher gets in until the upgrade is confirmed', { by: config.heldBy });
+            doors.watch(openDoors);
+          } else startWork();
           resolve({ port: (server.address() as AddressInfo).port });
         });
       });
     },
     close: async (options = {}) => {
+      const opening = doors.close();
+      if (opening) await opening;
       stalls.stop();
       clearInterval(artifactTicks);
       artifactTicks = undefined;
@@ -757,6 +811,8 @@ export function createRuntime(config: Config, options: RuntimeOptions = {}): Run
       agentTicks = undefined;
       if (options.crash) coordinatorNotices.halt();
       updates.close();
+      publicFiles.close();
+      installedUpdates?.close();
       coordinatorNotices.close();
       detachCoordinatorPush();
       issueEvents.close();

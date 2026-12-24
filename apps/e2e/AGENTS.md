@@ -20,6 +20,7 @@
 | `VIBENCH_SKIP_CLAUDE_E2E=1 VIBENCH_CODEX_E2E=1 mise exec -- pnpm e2e` | 没有 Claude 额度时：不用 Agent 的检查加纯 Codex 的 C2、C3、C5 和 Codex stack。 |
 | `pnpm stack <子命令>` | 再加上 Web，起一整套环境在浏览器里走查（`kb/docs/stack.md`）。 |
 
+- **`upgrade-walk/`** 不是检查，也不在 `pnpm test` 里：在沙箱里装一台临时主机走查升级，自检是 `upgrade-walk/self-check.sh`。用它或改它之前读 `kb/docs/verification.md`「升级的走查：临时安装的主机」，先征得用户同意才能跑走查。
 - **`pnpm ui-bench`** 不是检查：在 live 库的副本上量页面的快慢，不启动 Agent。用法和读法见 `kb/docs/ui-bench.md`，改 `src/ui-bench/` 之前也读它。
 - **真实 Agent 的命令花用户自己的额度**，一次只跑一组，不叠在别人的测试上。改一个场景时用 `-t` 只跑它。
 - **`VIBENCH_SKIP_CLAUDE_E2E=1`**（只认字面的 `1`）优先于 Claude 的启用开关：共用 Claude 会话的 `m1.e2e.test.ts`、普通 stack 的检查和跨 Agent 的 C1、C4 整组跳过，跳过项照常列在报告里，不拿 Codex 顶替。它不会顺带启用 Codex，也管不到 Dispatcher 包自己的真实驱动测试。这样通过不代表 Claude 的路径通过。
@@ -93,3 +94,4 @@
 | `src/api.ts`、`src/types.ts`、`src/stream.ts` | Server 的 HTTP 接口和推送记录。 |
 | `src/transcript*.ts`、`src/codex-transcript*.ts`、`src/plan-review.ts`、`src/session-note.ts`、`src/answers.ts` | 读 Agent 的原生记录、`check-transcripts`、用 `@vibench/prompts` 算期望。 |
 | `src/tunnel/`、`src/hosted/` | 托管检查的设施：中转、故障代理、参考设备、托管 Web 的构建和浏览器、测试钩子。 |
+| `upgrade-walk/` | 升级的走查：沙箱（`run.sh`、`vibench.sb`）、替身和真实的 `launchctl`（`launchctl.py`、`broker.py`）、打包、场景（`walk.sh`）和自检。 |

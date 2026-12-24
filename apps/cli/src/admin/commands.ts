@@ -7,6 +7,7 @@
 export const ADMIN_COMMANDS = [
   'setup',
   'status',
+  'open',
   'diagnostics',
   'upgrade',
   'rollback',
@@ -27,10 +28,11 @@ export const ADMIN_COMMANDS = [
 export const OPS_COMMANDS = ['import-issues', 'stop-session', 'remove-verification', 'import-dev', 'sync-dev'] as const;
 
 /**
- * The Server's programs inside bin/vibench (src/entries.ts), for service-run, the upgrade and install.sh only: not
- * listed anywhere, refused in a session like service-run (a second Server, the database opened from a session).
+ * The Server's programs inside bin/vibench, what an upgrade asks of the version it starts and the updater (src/entries.ts),
+ * for service-run, the upgrade, the Server, launchd and install.sh only: not listed anywhere, refused in a session like service-run (a second
+ * Server, the database opened from a session).
  */
-export const HIDDEN_ENTRIES = ['__server', '__db-tools', '__server-cli'] as const;
+export const HIDDEN_ENTRIES = ['__server', '__db-tools', '__server-cli', '__service-plist', '__update'] as const;
 
 export function isHiddenEntry(name: string | undefined): boolean {
   return (HIDDEN_ENTRIES as readonly string[]).includes(name ?? '');

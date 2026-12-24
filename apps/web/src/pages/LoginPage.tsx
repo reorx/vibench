@@ -15,6 +15,7 @@ import { useLocation, useNavigate } from 'react-router';
 import { useAuthMethods } from '@/app/queries.ts';
 import { api, hosted, queryClient, sync, webauthn } from '@/app/runtime.ts';
 import { ShellUpdateBanner } from '@/app/ShellUpdateBanner.tsx';
+import { TopBanners } from '@/app/TopBanners.tsx';
 import { VersionBanner } from '@/app/VersionBanner.tsx';
 import { ConnectionSignals } from '@/app/ConnectionSignals.tsx';
 import { logoutNoticeOf } from '@/app/use-logout.ts';
@@ -24,6 +25,9 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Wordmark } from '@/components/wordmark.tsx';
 import { DisconnectSheet } from '@/features/account/DisconnectSheet.tsx';
+import { UpdateScope } from '@/features/update/UpdateScope.tsx';
+import { UpdateStrip } from '@/features/update/UpdateStrip.tsx';
+import { useThroughRestart } from '@/features/update/use-through-restart.ts';
 import { ApiError, OutcomeUnknownError } from '@/lib/api/client.ts';
 import type { User } from '@/lib/api/types.ts';
 import { formatWait, nextPathFrom } from '@/lib/auth-redirect.ts';
@@ -50,6 +54,10 @@ export function LoginPage() {
   useConnectionBack(connection, () => {
     if (methods.isError) void methods.refetch();
   });
+  const waiting = useThroughRestart({
+    failed: methods.isError,
+    read: async () => (await methods.refetch()).isError,
+  });
   return (
     <LoginFrame>
       {loggedOut && (
@@ -60,7 +68,7 @@ export function LoginPage() {
           <p>{loggedOut.body}</p>
         </CautionBox>
       )}
-      {methods.isPending ? (
+      {methods.isPending || waiting ? (
         <RowsSkeleton rows={2} />
       ) : wait ? (
         <WaitLine text={wait} then="连上之后这里会出现登录按钮，不用刷新。" />
@@ -133,8 +141,13 @@ function WaitLine({ text, then }: { text: string; then: string }) {
 function LoginFrame({ children }: { children: ReactNode }) {
   return (
     <ConnectionSignals>
-      <VersionBanner />
-      <ShellUpdateBanner />
+      <UpdateScope reads={false}>
+        <TopBanners>
+          <UpdateStrip />
+          <VersionBanner />
+          <ShellUpdateBanner />
+        </TopBanners>
+      </UpdateScope>
       <main className="mx-auto flex min-h-dvh w-full max-w-sm flex-col justify-center px-5 py-10">
         <div className="mb-10">
           <Wordmark />

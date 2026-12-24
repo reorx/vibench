@@ -91,6 +91,8 @@ export interface Limits {
   quotaAlertEveryMs: number;
   backoffCapMs: number;
   clockEveryMs: number;
+  interruptHoldMs: number;
+  interruptGraceMs: number;
 }
 
 /**
@@ -132,6 +134,8 @@ const SPANS = [
   'muteFlagMaxMs',
   'quotaAlertEveryMs',
   'backoffCapMs',
+  'interruptHoldMs',
+  'interruptGraceMs',
 ] as const;
 
 function checkLimits(limits: Limits): Limits {
@@ -297,6 +301,8 @@ export function makeCtx(host: CoordinatorsHost): Omit<Ctx, 'kick' | 'changed' | 
       quotaAlertEveryMs: host.quotaAlertEveryMs ?? DEFAULTS.quotaAlertEveryMs,
       backoffCapMs: host.backoffCapMs ?? DEFAULTS.backoffCapMs,
       clockEveryMs: host.clockEveryMs ?? DEFAULTS.clockEveryMs,
+      interruptHoldMs: host.interruptHoldMs ?? DEFAULTS.interruptHoldMs,
+      interruptGraceMs: host.interruptGraceMs ?? DEFAULTS.interruptGraceMs,
     }),
     clocksRanAt: null,
     quotaLookedAt: new Map(),

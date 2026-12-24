@@ -58,6 +58,7 @@ import type {
   CoordinatorRenameResponse,
   CoordinatorRetryResponse,
   CoordinatorRouterModelInput,
+  CoordinatorRouterInterruptInput,
   CoordinatorRouterThresholdInput,
   CoordinatorRouterSwitchResponse,
   CoordinatorCancelMessageResponse,
@@ -168,6 +169,8 @@ import type {
   SubmissionList,
   StartResult,
   UpdateSessionInput,
+  UpdateStatus,
+  UpdateVersionInput,
   User,
   CompactResult,
   SendMessageResult,
@@ -414,7 +417,15 @@ export function createApiClient(options: ApiClientOptions = {}) {
       (await post<{ user: User }>('/api/auth/login', { username, password })).user,
     reportPage: (body: import('@vibench/http').UsagePageRequest) => post<void>('/api/usage/pages', body),
     logout: () => post<void>('/api/auth/logout'),
-    getUpdate: () => get<import('@vibench/http').UpdateStatus>('/api/update'),
+    getUpdate: () => get<UpdateStatus>('/api/update'),
+    /** Asks the release list now, up to 15 seconds; that it could not be read is in the status. */
+    checkUpdate: () => post<UpdateStatus>('/api/update/check'),
+    downloadUpdate: (version: string) =>
+      post<UpdateStatus>('/api/update/download', { version } satisfies UpdateVersionInput),
+    restartUpdate: (version: string) =>
+      post<UpdateStatus>('/api/update/restart', { version } satisfies UpdateVersionInput),
+    /** Answers once the download, or the checks before the restart, have stopped. */
+    cancelUpdate: () => post<UpdateStatus>('/api/update/cancel'),
     me: async () => (await get<{ user: User }>('/api/auth/me')).user,
     /** How this entrance logs in: the password here on the Mac, a passkey in a device's tunnel. */
     authMethods: () => get<AuthMethods>('/api/auth/methods'),
@@ -756,9 +767,19 @@ export function createApiClient(options: ApiClientOptions = {}) {
       if (!name || !mime || !Number.isSafeInteger(size) || size < 0) throw new Error('附件信息不完整');
       return { name, mime, size };
     },
+    /** The bytes of one, whole. */
+    readCoordinatorFile: async (id: string, fileId: string): Promise<Blob> => {
+      const response = await send('GET', `${coordinatorPath(id)}/files/${encodeURIComponent(fileId)}`);
+      return response.blob().catch((error: unknown) => {
+        throw bodyFailure(response, error);
+      });
+    },
     /** The same file as a page (`?view=page`), as pageUrl gives an issue's HTML file. */
     coordinatorPageUrl: (id: string, fileId: string): string =>
       withVersionQuery(`${coordinatorPath(id)}/files/${encodeURIComponent(fileId)}?view=page`),
+    /** The page with the script in it that lets the viewer mark a place of it (`?view=mark`). */
+    coordinatorMarkUrl: (id: string, fileId: string): string =>
+      withVersionQuery(`${coordinatorPath(id)}/files/${encodeURIComponent(fileId)}?view=mark`),
     /** The start of a Coordinator's stored text file (an Artifact, an attachment), as readFileText reads an issue's. */
     readCoordinatorFileText: (id: string, fileId: string, limit: number) =>
       readText(`${coordinatorPath(id)}/files/${encodeURIComponent(fileId)}`, limit),
@@ -785,6 +806,9 @@ export function createApiClient(options: ApiClientOptions = {}) {
       post<CoordinatorPreferenceReloadResponse>(`${coordinatorPath(id)}/preference/reload`),
     endCoordinator: (id: string) => post<CoordinatorLifecycleResponse>(`${coordinatorPath(id)}/end`),
     reopenCoordinator: (id: string) => post<CoordinatorLifecycleResponse>(`${coordinatorPath(id)}/reopen`),
+    /** Stops the block the Router is on; 409 coordinator_router_not_processing when it waits or has stopped. */
+    interruptCoordinatorRouter: (id: string, input: CoordinatorRouterInterruptInput) =>
+      post<CoordinatorRetryResponse>(`${coordinatorPath(id)}/router/interrupt`, input),
     retryCoordinatorRouter: (id: string) => post<CoordinatorRetryResponse>(`${coordinatorPath(id)}/router/retry`),
 
     // ---- issues ----

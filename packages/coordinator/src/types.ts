@@ -230,9 +230,10 @@ export interface RoleDefaults {
   [role: string]: AgentChoice;
 }
 
-export type BatchState = 'processing' | 'done';
+/** interrupted: the user stopped it before its turn ended (router_interrupted); not sent again. */
+export type BatchState = 'processing' | 'done' | 'interrupted';
 export type AttemptVia = 'deliver' | 'replace';
-export type AttemptOutcome = 'replied' | 'failed' | 'uncertain';
+export type AttemptOutcome = 'replied' | 'failed' | 'uncertain' | 'interrupted';
 
 /** The content of each kind of entry, as stored (written once, never changed). */
 export interface UserMessageContent {
@@ -248,6 +249,8 @@ export interface UserMessageContent {
   opens?: true;
   /** What they did with the files they were asked to review. */
   review?: MessageReview[];
+  /** The Flag they report as handled, with its title. */
+  handled?: { flag: string; title: string };
   /** The attachments' file ids. */
   attachments?: string[];
 }
@@ -271,6 +274,36 @@ export interface QuestionsCancelledContent {
 export interface InterruptRequestedContent {
   event: 'interrupt_requested';
   worker: string;
+}
+
+/** crd_coordinators.router_interrupt: the user asked to stop the batch being processed, and it is not over yet. */
+export interface RouterInterrupt {
+  batch: number;
+  /** When they asked. */
+  at: string;
+  /**
+   * When the interrupt went out to the session, moved on while the device cannot be reached; null: not yet (the
+   * session is starting).
+   */
+  sentAt: string | null;
+  /** A call of the batch was refused because of it: the turn could not do its work, however it ends. */
+  refused?: true;
+}
+
+/**
+ * The user stopped the Router's batch before its turn ended (kb/plans/2026-12-23-router-interrupt/index.md). For
+ * the Router, with the next batch: to act on when something is left (its links), else for reference. Every number
+ * is an entry's seq.
+ */
+export interface RouterInterruptedContent {
+  event: 'router_interrupted';
+  batch: number;
+  /** The user's words to the Router in it, with those of the batches stopped before it that it carried. */
+  words: number[];
+  /** Its calls that took effect. */
+  calls: number[];
+  /** The other entries it had to act on or reply to, a stopped batch it carried given as what that left. */
+  left: number[];
 }
 
 /** The user handed this Worker back to the Router (D247). The entry points to the summary request input. */
@@ -335,7 +368,7 @@ export interface SessionSwitchedContent {
   event: 'session_switched';
   /** router, or the Worker's name. */
   who: string;
-  reason: SwitchReason | 'recap' | 'overview';
+  reason: SwitchReason | 'recap' | 'overview' | 'interrupted';
   usedTokens?: number;
   /** The numbers of the old session and the new one (crd_router_sessions.n, crd_worker_sessions.n). */
   from: number;

@@ -75,7 +75,7 @@ case $machine in
 哪些机器可以作为设备：$devices" ;;
 esac
 
-# The oldest macOS (T221) is also in apps/cli/src/macos.ts, which lists every place.
+# The oldest macOS (T221) is also in packages/home/src/macos.ts, which lists every place.
 macos=$(sw_vers -productVersion) || macos=
 case ${macos%%.*} in
   '' | *[!0-9]*) die "读不出这台 Mac 的系统版本（sw_vers -productVersion 输出「${macos}」），Vibench 需要 macOS 15 或更新版本" ;;

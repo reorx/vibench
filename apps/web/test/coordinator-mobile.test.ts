@@ -51,6 +51,16 @@ describe('手机待办', () => {
     });
   });
 
+  it('报告过已处理的 Flag 不在待办里，没报告的照旧', () => {
+    const reported = { entry: 9, at: at(1), checking: false };
+    const flags = [
+      flag(1, '报告过', { blocking: true, reported }),
+      flag(2, '正在验证', { blocking: true, reported: { ...reported, checking: true } }),
+      flag(3, '还等着', { blocking: true }),
+    ];
+    expect(fullAttention(detailOf(summaryOf('a'), { flags }))).toMatchObject([{ kind: 'flag', n: 3 }]);
+  });
+
   it('各取一件再轮转，回复最后，已读、结束不再列，取消首题保持同一组', () => {
     const search = summaryOf('a', { attention: [ask, block], attentionCount: 2 });
     const release = summaryOf('b', { attention: [router], attentionCount: 1 });

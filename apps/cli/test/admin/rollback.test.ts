@@ -3,10 +3,11 @@
 // an upgrade that died in a phase is undone by `upgrade --recover` (or rollback), also after the new Server
 // has migrated. Fake packages and the real service-run, as in upgrade.test.ts.
 import { afterAll, describe, expect, test } from 'bun:test';
-import { existsSync, readdirSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { readState } from '../../src/admin/state.ts';
-import { recover, rollback, upgrade } from '../../src/admin/upgrade.ts';
+import { recover, rollback } from '../../src/admin/upgrade.ts';
+import { upgrade } from '../../src/admin/upgrade-command.ts';
 import { fixedSystem } from './support/context.ts';
 import { readDb } from './support/fake-package.ts';
 import { healthy, installedHost } from './support/host.ts';
@@ -154,10 +155,13 @@ describe.concurrent('an upgrade cut short', () => {
       await expect(upgrade(host.ctx, { from: b.archive, yes: true, force: false })).rejects.toThrow(
         'interrupted at starting',
       );
-      // launchd had started the new Server before vibench died: it migrates, without a copy of its own.
+      // launchd had started the new Server before vibench died, which had the lock until then: it migrates, without
+      // a copy of its own.
+      writeFileSync(host.ctx.paths.lock, `${process.pid}\n`);
       await host.services.start('server');
       for (let i = 0; i < 100 && readDb(host.home).migrations !== 3; i++) await Bun.sleep(20);
       expect(readDb(host.home).migrations).toBe(3);
+      rmSync(host.ctx.paths.lock);
       host.ctx.hooks = undefined;
       await rollback(host.ctx, { yes: true });
       const { paths } = host.ctx;

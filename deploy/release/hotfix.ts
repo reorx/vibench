@@ -27,7 +27,7 @@ export function compatibilityAt(sha: string, repo = process.cwd()): Compatibilit
   };
 }
 
-const names: Record<keyof Compatibility, string> = {
+const names = {
   apiVersion: '接口版本',
   tunnelVersion: '隧道版本',
   protocolVersion: '协议版本',
@@ -37,7 +37,7 @@ const names: Record<keyof Compatibility, string> = {
 /** What is not the same at two commits, for a person to read. */
 export function incompatibilities(old: string, commit: string, repo: string): string[] {
   const [before, after] = [old, commit].map((sha) => compatibilityAt(sha, repo));
-  return (Object.keys(names) as (keyof Compatibility)[])
+  return (Object.keys(names) as (keyof typeof names)[])
     .filter((key) => before[key] !== after[key])
     .map((key) => `${names[key]} ${before[key]} → ${after[key]}`);
 }

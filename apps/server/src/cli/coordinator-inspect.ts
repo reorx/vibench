@@ -515,6 +515,8 @@ export function formatSummary(i: Inspection, db?: string, deviceDb?: string): st
   out.push('', `Task：${i.tasks.length} 个`);
   const muted = (row: { checkMutedUntil: string | null; checkMuteReason: string | null }) =>
     row.checkMutedUntil ? `（检查静音到 ${row.checkMutedUntil}：${row.checkMuteReason}）` : '';
+  const reported = (f: FlagRow) =>
+    f.reportedEntry == null ? '' : ` 已报告处理 E:${f.reportedEntry}${f.reportChecking ? '，正在验证' : ''}`;
   for (const t of i.tasks) {
     const who = [...new Set(i.assignments.filter((a) => a.task === t.n).map((a) => a.worker))];
     out.push(
@@ -527,7 +529,7 @@ export function formatSummary(i: Inspection, db?: string, deviceDb?: string): st
     out.push(
       '',
       `Flag：${i.flags.length} 个`,
-      ...i.flags.map((f) => `  F${f.n} ${f.status}${f.blocking ? ' blocking' : ''} ${f.title}${muted(f)}`),
+      ...i.flags.map((f) => `  F${f.n} ${f.status}${f.blocking ? ' blocking' : ''}${reported(f)} ${f.title}${muted(f)}`),
     );
 
   out.push('', '值得看的');
@@ -666,9 +668,10 @@ const markBrief = ({ item, side, kind }: PageMark) =>
   `${item} ${SIDE_NAMES[side]}的${kind === 'image' ? '图' : '原文'}`;
 const SIDE_NAMES = { before: '以前', now: '现在', after: '做完以后' } as const;
 
-/** What a message did with files: LGTM, shelving, comments on the whole of one, an item or a passage of it. */
+/** What a message did with files: LGTM, shelving, comments on the whole of one, an item or a passage of it; or the Flag it reports. */
 function reviewBrief(content: Record<string, unknown>): string[] {
   const review = (content.review ?? []) as MessageReview[];
+  const handled = content.handled as { flag: string } | undefined;
   const refs = (content.refs ?? []) as {
     to: string;
     item?: string;
@@ -677,6 +680,7 @@ function reviewBrief(content: Record<string, unknown>): string[] {
     text?: string;
   }[];
   return [
+    ...(handled ? [`已处理 ${handled.flag}`] : []),
     ...review.map(({ artifact, verdict }) => `${verdict === 'lgtm' ? 'LGTM' : '搁置'} ${artifact}`),
     ...refs.flatMap(({ to, item, file, text }) =>
       text === undefined ? [] : [`对 ${[to, item ?? file].filter(Boolean).join(' 的 ')} 的意见「${text}」`],

@@ -1,4 +1,5 @@
 import { and, eq, gt, min, notInArray, or, type SQL, sql } from 'drizzle-orm';
+import { holdsUp } from '../components/flags.ts';
 import { anyOpenQuestion, sendersOf } from '../components/questions.ts';
 import { lastReviewed, reviewsWaitingSince } from '../components/reviews.ts';
 import { assignmentsOf, namesTask } from '../components/tasks.ts';
@@ -257,7 +258,7 @@ function openBlockers(tx: Tx, coordinatorId: string): Blockers {
   const flags = tx
     .select({ links: crdFlags.links, at: crdFlags.updatedAt })
     .from(crdFlags)
-    .where(and(eq(crdFlags.coordinatorId, coordinatorId), eq(crdFlags.status, 'open'), eq(crdFlags.blocking, true)))
+    .where(and(eq(crdFlags.coordinatorId, coordinatorId), holdsUp()))
     .all();
   const reminders = tx
     .select({ text: crdReminders.text, at: crdReminders.createdAt })
@@ -284,7 +285,7 @@ function settledBlockers(tx: Tx, coordinatorId: string, after: string): Blockers
     .where(
       and(
         eq(crdFlags.coordinatorId, coordinatorId),
-        or(eq(crdFlags.status, 'closed'), eq(crdFlags.blocking, false)),
+        or(eq(crdFlags.status, 'closed'), eq(crdFlags.blocking, false), eq(crdFlags.reportChecking, true)),
         gt(crdFlags.updatedAt, after),
       ),
     )

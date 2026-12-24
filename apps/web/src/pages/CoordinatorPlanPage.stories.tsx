@@ -351,7 +351,8 @@ export const Bundle: Story = {
     await annotate(spec, '附带文件上的');
     await userEvent.click(body.getByRole('button', { name: `到正文里这一处：${main}` }));
     await reading('搜索改版的 plan');
-    await userEvent.click(within(dialog()).getByRole('button', { name: 'Send' }));
+    // The three files of the turn have a tab each.
+    await userEvent.click(within(dialog()).getByRole('button', { name: 'Send 1 份' }));
     await waitFor(() =>
       expect(sent()[0]).toMatchObject({
         refs: [

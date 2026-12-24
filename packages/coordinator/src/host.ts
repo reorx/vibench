@@ -178,6 +178,10 @@ export interface CoordinatorsHost {
   backoffCapMs?: number;
   /** How often the clocks run a round, at most; 0: at every tick (default 5 s). */
   clockEveryMs?: number;
+  /** After the user stopped the Router with nothing said since, how long other entries wait for their words (default 5 minutes). */
+  interruptHoldMs?: number;
+  /** How long the Router's turn may go on after its interrupt before its session is replaced (default 15 s). */
+  interruptGraceMs?: number;
   log?: CoordinatorsLog;
 }
 
@@ -236,6 +240,8 @@ export const DEFAULTS = {
   quotaAlertEveryMs: 60_000,
   backoffCapMs: 24 * 60 * 60 * 1000,
   clockEveryMs: 5_000,
+  interruptHoldMs: 5 * 60 * 1000,
+  interruptGraceMs: 15_000,
 } as const;
 
 /** The owner of every session the package opens (the sessions package hands their events back by it). */
@@ -249,6 +255,7 @@ export const OWNER = 'coordinator';
  * worker_last_implementer (not_allowed): archiving would leave the listed Tasks without an implementer.
  * worker_not_working (not_allowed): the user's interrupt found no turn to interrupt (only background tasks
  * running, not working, archived; the message says which).
+ * router_not_processing (not_allowed): the user's interrupt found the Router waiting or stopped: no turn to interrupt.
  * message_already_sent (not_allowed): the words to cancel are with the Router or in the Worker's session;
  * message_not_sent (not_allowed): they were dropped for another reason; message_not_found (not_found): no
  * such entry, or not the user's words.
@@ -266,9 +273,11 @@ export type CoordinatorsRefusal =
   | 'worker_taken_over'
   | 'nothing_to_hand_back'
   | 'worker_not_working'
+  | 'router_not_processing'
   | 'message_already_sent'
   | 'message_not_sent'
   | 'message_not_found'
+  | 'flag_not_found'
   | 'review_not_open';
 
 /** The package's own error: refused commands. */

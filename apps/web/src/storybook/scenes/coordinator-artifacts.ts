@@ -29,7 +29,7 @@ export const ARTIFACTS_ID = 'crd_artifacts';
 export const DESIGNER = 'search-web';
 const PLANNER = 'search-split';
 
-const DESIGN_A = '首页设计 A';
+export const DESIGN_A = '首页设计 A';
 export const DESIGN_B = '首页设计 B';
 export const LONG_TITLE = '搜索结果页在窄屏、平板和桌面三种宽度下的排版对比，含深色和浅色两套配色的截图说明';
 const ROUTER_REPLY = '两版设计都交上来了，旧稿 A1 已归档；打印对比用 A12 纸就够，A99 不存在。';
@@ -66,7 +66,7 @@ index 1f2e3d4..5a6b7c8 100644
 const page = (name: string) =>
   `<!doctype html><html><head><title>${name}</title></head><body><h1 id="design">${name}</h1></body></html>`;
 
-/** The nine, numbered as submitted. A1, A3 and A7 are one file, from before versions. */
+/** The nine, numbered as submitted, the last three in one turn, A4 and A6 in another. A1, A3 and A7 are one file, from before versions. */
 function submitted(): { list: CoordinatorArtifact[]; texts: Record<string, string> } {
   const html = (n: number, title: string, name: string, when: string, fields: Partial<CoordinatorArtifact> = {}) =>
     artifact(n, title, { name, path: `${DIR}/${name}`, createdAt: when, ...fields });
@@ -79,12 +79,13 @@ function submitted(): { list: CoordinatorArtifact[]; texts: Record<string, strin
       mime: 'text/markdown',
       createdAt: at(2, 20),
     }),
-    html(3, `${DESIGN_A} 第二稿`, 'home-a.html', at(2, 40)),
+    html(3, `${DESIGN_A} 第二稿`, 'home-a.html', at(2, 40), { turn: 2 }),
     artifact(4, '结果页截图', {
       name: 'results.png',
       path: `${DIR}/results.png`,
       mime: 'image/png',
       createdAt: at(3, 5),
+      turn: 3,
     }),
     artifact(5, '索引改动', {
       worker: PLANNER,
@@ -92,6 +93,7 @@ function submitted(): { list: CoordinatorArtifact[]; texts: Record<string, strin
       path: '/Users/me/code/vibench/tmp/index.diff',
       mime: 'text/x-diff',
       createdAt: at(3, 8),
+      turn: 2,
     }),
     artifact(6, '素材包', {
       name: 'assets.zip',
@@ -99,15 +101,16 @@ function submitted(): { list: CoordinatorArtifact[]; texts: Record<string, strin
       mime: 'application/zip',
       size: 3 * 1024 * 1024,
       createdAt: at(3, 12),
+      turn: 3,
     }),
-    html(7, DESIGN_A, 'home-a.html', at(3, 30), { turn: 2, entry: 8 }),
-    html(8, DESIGN_B, 'home-b.html', at(3, 31), { turn: 2, entry: 9 }),
+    html(7, DESIGN_A, 'home-a.html', at(3, 30), { turn: 4, entry: 8 }),
+    html(8, DESIGN_B, 'home-b.html', at(3, 31), { turn: 4, entry: 9 }),
     artifact(9, LONG_TITLE, {
       name: 'layout.md',
       path: `${DIR}/layout.md`,
       mime: 'text/markdown',
       createdAt: at(3, 32),
-      turn: 2,
+      turn: 4,
       entry: 10,
     }),
   ];
@@ -213,7 +216,7 @@ type Submission = Pick<CoordinatorArtifact, 'n' | 'version' | 'title'>;
 
 /**
  * Files in versions: A5 in three, the last by another Worker; a home page that was A1, A3 and A4 before
- * versions and went on as A4-2; A6 in two; A2, A7 and A8 in one. The first turn is kept as it was before
+ * versions and went on as A4-2; A6 in two, the second submitted with A7; A2, A7 and A8 in one. The first turn is kept as it was before
  * versions, with a bare `A1`. `contents`: all there, all cleared with the Coordinator ended, or cleared
  * and then open again with A5-4.
  */
@@ -229,7 +232,9 @@ function versionsCoordinator(contents: 'kept' | 'cleared' | 'reopened' = 'kept')
   const submit = (at: string, by: string, [n, version]: [number, number], title: string, name: string, mime = 'text/markdown') => {
     const entry = add((seq) => workerSubmit(seq, at, by, [artifactId({ n, version })]));
     const path = `/Users/me/code/vibench/${mime === 'text/markdown' ? 'kb/plans/search' : 'design'}/${name}`;
-    list.push(artifact(n, title, { version, worker: by, name, path, mime, entry, createdAt: at, size: 6144 + 1024 * version }));
+    // What a Worker submits within an hour of the clock is of one turn.
+    const turn = 1 + new Set(list.filter((each) => each.worker === by && !each.createdAt.startsWith(at.slice(0, 13))).map((each) => each.turn)).size;
+    list.push(artifact(n, title, { version, worker: by, turn, name, path, mime, entry, createdAt: at, size: 6144 + 1024 * version }));
   };
   const reply = (at: string, by: string, batch: number, words: string, submitted: Submission[], id = artifactId) =>
     add((seq) => {
@@ -259,9 +264,10 @@ function versionsCoordinator(contents: 'kept' | 'cleared' | 'reopened' = 'kept')
   add((seq) => routerReply(seq, day(16, '02:07'), 3, '规划改好了，见 A5-2。和 A5-1 比，改成先建索引。'));
 
   submit(day(16, '03:20'), DESIGNER, [6, 1], '搜索结果页原型', 'results.html', HTML);
-  submit(day(16, '03:21'), DESIGNER, [7, 1], '搜索结果页手机截图', 'results-390.png', 'image/png');
+
   submit(day(16, '05:05'), HOME_DESIGNER, [4, 2], '首页设计（定稿）', 'home.html', HTML);
   submit(day(16, '05:48'), DESIGNER, [6, 2], '搜索结果页原型（加空结果）', 'results.html', HTML);
+  submit(day(16, '05:49'), DESIGNER, [7, 1], '搜索结果页手机截图', 'results-390.png', 'image/png');
   submit(day(16, '06:10'), 'search-review', [8, 1], '搜索接口规划的评审报告', 'review.md');
   submit(day(16, '06:32'), API_WORKER, [5, 3], '搜索接口的规划（已认可）', 'search-api.md');
   const answered = reply(day(16, '06:33'), API_WORKER, 4, '按评审补了回填这一步。', last());

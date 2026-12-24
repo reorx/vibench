@@ -763,6 +763,7 @@ describe('命令的回包', () => {
       { to: 'A3-2', quote: '一次回填完', text: '分批做' },
       { to: 'A4-1', quote: '没读过的版本', text: '好' },
       { to: 'A3-2', quote: '空的 q', text: '返回空列表' },
+      { to: 'A3-2', spot: { rect: { x: 0, y: 0, w: 1, h: 0.5 }, shot: null }, text: '这一半不要' },
     ];
     const words = userPoints(userSays(2, AT, ''), refs);
     const sent = h.coordinators.send(ID, '', [], { refs });
@@ -773,8 +774,9 @@ describe('命令的回包', () => {
     expect(h.queryClient.getQueryData(read)).toEqual({
       annotations: [
         before,
-        { entry: 2, at: AT, quote: '一次回填完', item: null, file: null, text: '分批做' },
-        { entry: 2, at: AT, quote: '空的 q', item: null, file: null, text: '返回空列表' },
+        { entry: 2, at: AT, quote: '一次回填完', item: null, file: null, spot: null, text: '分批做', images: [] },
+        { entry: 2, at: AT, quote: '空的 q', item: null, file: null, spot: null, text: '返回空列表', images: [] },
+        { entry: 2, at: AT, quote: null, item: null, file: null, spot: refs[3]!.spot, text: '这一半不要', images: [] },
       ],
     });
     expect(h.queryClient.getQueryData(other)).toBeUndefined();

@@ -248,8 +248,10 @@ describe('the version after', () => {
         quote: null,
         file: null,
         text: '短一点',
+        images: [],
+        spot: null,
       },
-      { entry: seq, at, artifact: key, item: null, missing: false, quote: null, file: null, text: '整体可以' },
+      { entry: seq, at, artifact: key, item: null, missing: false, quote: null, file: null, spot: null, text: '整体可以', images: [] },
     ]);
   });
 

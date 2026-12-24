@@ -36,7 +36,7 @@ describe('announce-check.ts', { concurrency: 4 }, () => {
     assert.deepEqual(result, { version: '1.1.0' });
     assert.match(readFileSync(f.at('outputs'), 'utf8'), /^version=1\.1\.0$/m, 'the job after it reads this');
     assert.match(summary, /## Vibench 1\.1\.0 可以公布/);
-    assert.equal(summary.match(/\| 通过 \|/g)?.length, 7);
+    assert.equal(summary.match(/\| 通过 \|/g)?.length, 5);
     f.served.capacity = '{"state":"full"}';
     assert.match((await f.check()).summary, /名额已满/);
   });
@@ -47,9 +47,6 @@ describe('announce-check.ts', { concurrency: 4 }, () => {
       (f) => f.edit('releases', (all) => (all.at(-1).prerelease = true)),
       /GitHub Release \| \*\*没通过\*\* \| 是预发布/,
     ],
-    ['an old README', (f) => f.set('readme', '当前稳定版为 1.0.0。'), /GitHub 仓库首页 .*写的是 1\.0\.0，不是 1\.1\.0/],
-    ['an old home page', (f) => writePages(f.served.dist, '1.0.0'), /官网首页 .*写的是 1\.0\.0/],
-    ['a home page without a version', (f) => writePages(f.served.dist, ''), /官网首页 .*没有找到版本号/],
     ['an old app site', (f) => f.edit('site/release.json', (r) => (r.version = '1.0.0')), /app 站 .*写的是 1\.0\.0/],
     ['another page than the package', (f) => f.edit('site/build.json', (b) => (b.build = 'x')), /app 站 .*构建是 x/],
     ['another package', (f) => f.edit('site/release.json', (r) => (r.sha256 = '0'.repeat(64))), /不是 Release 上的/],
@@ -69,7 +66,7 @@ describe('announce-check.ts', { concurrency: 4 }, () => {
       assert.equal(status, 1);
       assert.match(summary, /1\.1\.0 还不能公布/);
       assert.match(summary, reason);
-      assert.equal(summary.match(/^\| .* \| (通过|\*\*没通过\*\*) \|/gm)?.length, 7);
+      assert.equal(summary.match(/^\| .* \| (通过|\*\*没通过\*\*) \|/gm)?.length, 5);
       assert.match(stderr, /公布前核对没有通过\n- /);
       assert.deepEqual(result, {});
     });
@@ -77,9 +74,11 @@ describe('announce-check.ts', { concurrency: 4 }, () => {
   test('looks again before it says that something is wrong', async (t) => {
     const f = await announced(t);
     const { dist } = f.served;
-    writePages(f.at('old'), '1.0.0');
+    writePages(f.at('old'));
+    writeFileSync(join(f.at('old'), 'og.png'), picture(600, 315));
     let asked = 0;
-    Object.defineProperty(f.served, 'dist', { get: () => (asked++ ? dist : f.at('old')) });
+    // The first round of requests: the capacity, the home page and its picture.
+    Object.defineProperty(f.served, 'dist', { get: () => (asked++ > 2 ? dist : f.at('old')) });
     const { status, stderr } = await f.check();
     assert.equal(status, 0, stderr);
   });

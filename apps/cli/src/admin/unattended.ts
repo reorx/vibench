@@ -98,7 +98,7 @@ function lastBoot(ctx: AdminContext, service: ServiceName): BootRecord | null {
 }
 
 export function unattended(ctx: AdminContext): UnattendedReport {
-  const disabled = ctx.system.output(['/bin/launchctl', 'print-disabled', `gui/${process.getuid!()}`]);
+  const disabled = ctx.launchctl.printDisabled();
   const services = Object.fromEntries(
     SERVICES.map((service) => [service, registration(ctx, service, disabled)]),
   ) as Record<ServiceName, ServiceRegistration>;

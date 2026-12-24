@@ -1,9 +1,10 @@
-import type { CoordinatorArtifact, CoordinatorReview } from './api/types.ts';
-import { type AnnotationDraft, commentCount, draftHold, goingNow, isHandled } from './coordinator-annotations.ts';
+import type { CoordinatorArtifact, CoordinatorRef, CoordinatorReview } from './api/types.ts';
+import { type AnnotationDraft, commentCount, commentsLeft, draftHold, goingNow, isHandled } from './coordinator-annotations.ts';
 import { artifactId, namedArtifact, newerThan, parseArtifactId, versionsOf } from './coordinator-artifacts.ts';
 import type { HomeAttention } from './coordinator-home.ts';
 import { asksReview, type ThreadEntry } from './coordinator-thread.ts';
 import { clockOn, dayLabel, formatClock } from './format.ts';
+import { isBlank } from './forms.ts';
 import { askWords } from './review-words.ts';
 
 // Reviewing a Coordinator's files (kb/plans/2026-12-21-worker-questions-and-artifact-loop/artifact-review.md):
@@ -27,7 +28,7 @@ export function reviewOf({ n }: { n: number }, reviews: Reviews): CoordinatorRev
 }
 
 /** Somebody asked the user to look at it, and still stands by it: it can be dealt with, again too. */
-export const isAsked = (review: CoordinatorReview | null): review is CoordinatorReview =>
+const isAsked = (review: CoordinatorReview | null): review is CoordinatorReview =>
   review !== null && review.request !== null && review.state !== 'withdrawn';
 
 function filesIn(state: State, reviews: Reviews, list: Artifacts): ReviewFile[] {
@@ -130,27 +131,99 @@ export function reviewRank(review: CoordinatorReview | null): 0 | 1 | 2 {
 
 // ---- the viewer ----
 
+/** The files of one request to review, as their latest versions; without those withdrawn or asked for again since. */
+const requestedAt = (entry: number, { reviews, list }: Read): CoordinatorArtifact[] =>
+  reviews
+    .filter((each) => isAsked(each) && each.request!.entry === entry)
+    .toSorted((a, b) => a.n - b.n)
+    .flatMap(({ n }) => namedArtifact(`A${n}`, list) ?? []);
+
 /**
- * The files opened together with this one: those of the same request, as their latest versions, dealt with or not,
- * while one of them still waits; without those withdrawn. Null: by itself, for no review, as is an older version.
+ * The files to be reviewed together with this one: those of the same request, dealt with or not, while one of them
+ * still waits. Null: none does, or an older version is opened.
  */
-export function reviewGroup(
-  opened: CoordinatorArtifact,
-  { reviews, list }: { reviews: Reviews; list: Artifacts },
-): CoordinatorArtifact[] | null {
+export function reviewGroup(opened: CoordinatorArtifact, { reviews, list }: Read): CoordinatorArtifact[] | null {
   const review = reviewOf(opened, reviews);
   if (!isAsked(review) || newerThan(opened, list)) return null;
-  const files = reviews.filter((each) => isAsked(each) && each.request!.entry === review.request!.entry);
-  if (!files.some(({ state }) => state === 'waiting')) return null;
-  return files.toSorted((a, b) => a.n - b.n).flatMap(({ n }) => namedArtifact(`A${n}`, list) ?? []);
+  const files = requestedAt(review.request!.entry, { reviews, list });
+  return files.some((each) => reviewOf(each, reviews)!.state === 'waiting') ? files : null;
 }
 
+export interface GroupTitle {
+  /** The ID before the words: `T14`, or a Question's `Q12`. */
+  task: string | null;
+  text: string;
+}
+
+/** What a group of files is called where it is not one Task's. Neither: the user was asked to review them. */
+export interface GroupName {
+  name?: string;
+  /** The Questions they came with, said of one Task's files too. */
+  question?: GroupTitle;
+}
+
+/** Files listed in one place, which one of them is opened from: a turn's, a Question's, a request's. */
+export interface FileGroup extends GroupName {
+  files: Artifacts;
+}
+
+/** The files opened with one, a tab each. `together`: they wait to be reviewed, and are not left before all are. */
+export interface ViewerRow extends GroupName {
+  files: CoordinatorArtifact[];
+  together: boolean;
+}
+
+/** Each file once, as its latest version among these, but the one opened as it was; by number. */
+function rowOf(opened: CoordinatorArtifact, files: Artifacts): CoordinatorArtifact[] {
+  const row = new Map<string, CoordinatorArtifact>();
+  for (const each of files) {
+    const held = row.get(each.path);
+    if (!held || each.entry > held.entry) row.set(each.path, each);
+  }
+  return [...row.set(opened.path, opened).values()].sort((a, b) => a.n - b.n);
+}
+
+/**
+ * What the viewer opens this version with: those to be reviewed with it; else those of the place it was opened from
+ * (`among`); else, opened by itself, those the user was last asked to review with it, or, never asked, those its
+ * Worker submitted in the same turn and nobody asked for either.
+ */
+export function viewerRow(
+  opened: CoordinatorArtifact,
+  { reviews, list, among }: Read & { among?: FileGroup },
+): ViewerRow {
+  const waiting = reviewGroup(opened, { reviews, list });
+  if (waiting) return { files: waiting, together: true };
+  if (among) return { ...among, files: rowOf(opened, among.files), together: false };
+  const review = reviewOf(opened, reviews);
+  if (isAsked(review))
+    return { files: rowOf(opened, requestedAt(review.request!.entry, { reviews, list })), together: false };
+  const { worker, sessionNumber, turn } = opened;
+  const mates = list.filter(
+    (each) =>
+      turn !== null &&
+      each.turn === turn &&
+      each.sessionNumber === sessionNumber &&
+      each.worker === worker &&
+      !isAsked(reviewOf(each, reviews)),
+  );
+  const latest = mates.map((each) => versionsOf(each, list)[0]!);
+  return { files: rowOf(opened, latest), together: false, name: `${worker} 交的文件` };
+}
+
+/** 「Q12 第 7 天要不要再提醒一次」: what the files that came with these Questions are for. */
+export const questionTitle = (questions: readonly { n: number; question: string }[]): GroupTitle =>
+  questions.length === 1
+    ? { task: `Q${questions[0]!.n}`, text: questions[0]!.question }
+    : { task: null, text: `${questions.length} 个问题的参考文件` };
+
 /** What the files opened together are for, which is why they are: the Task, or the words that started the turn. */
-export function groupTitle(files: Artifacts): { task: string | null; text: string } {
+export function groupTitle(files: Artifacts, { name, question }: GroupName = {}): GroupTitle {
+  if (question && files.length > 1) return question;
   const { about, worker } = files[0]!;
   const why = ({ about, worker }: CoordinatorArtifact) => about?.task ?? about?.text ?? worker;
   if (files.some((each) => why(each) !== why(files[0]!)))
-    return { task: null, text: `Coordinator 请你看的 ${files.length} 份文件` };
+    return { task: null, text: name ?? `Coordinator 请你看的 ${files.length} 份文件` };
   if (!about) return { task: null, text: `${worker} 交的文件` };
   return about.task ? { task: about.task, text: about.text } : { task: null, text: aboutWords(files[0]!)! };
 }
@@ -164,6 +237,30 @@ export function requestOpens(entry: number, reviews: Reviews, list: Artifacts): 
   const file = files.find(({ state }) => state === 'waiting') ?? files[0];
   const artifact = file && namedArtifact(`A${file.n}`, list);
   return artifact ? artifactId(artifact) : null;
+}
+
+const TAB_WORDS: Record<State, string> = {
+  waiting: '等你审阅',
+  lgtm: 'LGTM 过',
+  comments: '提过意见',
+  shelved: '已搁置',
+  withdrawn: '撤回了',
+};
+
+/**
+ * Where a file stands, at the end of its tab; shorter than in the left column (`reviewMark`). `shown`: the version the
+ * tab has. Null for one nobody asked for or wrote on.
+ */
+export function tabWords(
+  review: CoordinatorReview | null,
+  shown: CoordinatorArtifact,
+  latest: CoordinatorArtifact,
+): string | null {
+  if (shown.entry < latest.entry) return '旧版';
+  if (!review) return null;
+  const words = TAB_WORDS[review.state];
+  if (review.state === 'waiting' || review.state === 'withdrawn' || review.version >= latest.version) return words;
+  return `旧版${/^\w/.test(words) ? ' ' : ''}${words}`;
 }
 
 /** What can be decided of a version, beside writing on it. */
@@ -221,7 +318,7 @@ export interface ReviewPile {
   left: { artifact: string; sent: number; left: number } | null;
 }
 
-/** Counts what is on the latest version of each file, and the comments on the version shown. */
+/** Counts what is on the latest version of each file, and the comments on the one its tab has. */
 export function reviewPile({
   group,
   shown,
@@ -235,15 +332,18 @@ export function reviewPile({
 } & Read): ReviewPile {
   const versions = group.flatMap((file) => {
     const latest = versionsOf(file, list)[0] ?? file;
-    return shown.n === file.n && shown.version !== latest.version ? [latest, shown] : [latest];
+    const held = shown.n === file.n ? shown : file;
+    return held.version !== latest.version ? [latest, held] : [latest];
   });
   const handled = versions.flatMap((artifact) => {
     const live = liveDraft(draft(artifactId(artifact)), artifact, { reviews, list });
     return isHandled(live) ? [{ artifact, draft: live }] : [];
   });
   const now = goingNow(handled.map(({ artifact, draft }) => ({ ...draft, artifact: artifactId(artifact) })));
+  const goesOf = (each: { artifact: CoordinatorArtifact }) =>
+    now.find(({ artifact }) => artifact === artifactId(each.artifact));
   const files = handled.map((each) => {
-    const goes = now.find(({ artifact }) => artifact === artifactId(each.artifact));
+    const goes = goesOf(each);
     return { ...each, count: goes ? commentCount(goes) : null };
   });
   const going = files.flatMap((each) => (each.count === null ? [] : [{ ...each, count: each.count }]));
@@ -254,7 +354,8 @@ export function reviewPile({
       !handled.some((each) => each.artifact === artifact),
   );
   const held = going.find(({ draft }) => draftHold(draft));
-  const cut = going.find(({ draft, count }) => draft.verdict !== 'shelved' && commentCount(draft) > count);
+  const left = (file: PileFile) => commentsLeft(file.draft, goesOf(file)!);
+  const cut = going.find((file) => left(file) > 0);
   return {
     solo: group.length < 2,
     going,
@@ -262,9 +363,7 @@ export function reviewPile({
     undone,
     done: going.length > 0 && undone.length === 0,
     hold: held ? { artifact: artifactId(held.artifact), words: draftHold(held.draft)! } : null,
-    left: cut
-      ? { artifact: artifactId(cut.artifact), sent: cut.count, left: commentCount(cut.draft) - cut.count }
-      : null,
+    left: cut ? { artifact: artifactId(cut.artifact), sent: cut.count, left: left(cut) } : null,
   };
 }
 
@@ -445,23 +544,22 @@ export function versionNote(review: CoordinatorReview | null, { version }: Coord
   ];
 }
 
-/** What one press just sent. */
+/** What one press just sent, of more than a message takes. */
 export interface Dealt {
   /** The versions, as their IDs. */
   files: readonly string[];
   /** Of a version with more comments than a message takes: how many went, and how many are left. */
   part: ReviewPile['left'];
-  /** How many of the group still wait, not dealt with. */
+  /** How many files of the tabs still wait. */
   undone: number;
-  /** How many there was no room for. */
+  /** How many files there was no room for. */
   later: number;
 }
 
 export function dealtWords({ files, part, undone, later }: Dealt): string {
   if (part) return `${part.artifact} 已发 ${part.sent} 条，还有 ${part.left} 条没发`;
-  const sent = `${files.length === 1 ? `${files[0]} ` : `${files.length} 份`}已发给 Coordinator`;
-  if (later > 0) return `${sent}，还有 ${later} 份这次放不下，再点一次就发`;
-  return undone > 0 ? `${sent}，还有 ${undone} 份没处理` : sent;
+  const sent = files.length === 1 ? `${files[0]} ` : `${files.length} 份`;
+  return `${sent}已发给 Coordinator，还有 ${later > 0 ? `${later} 份这次放不下，再点一次就发` : `${undone} 份没处理`}`;
 }
 
 /** None went, for some of the `count` files sent were withdrawn; `withdrawn` is empty until that is read. */
@@ -656,12 +754,13 @@ export interface FileSaid {
 export function filesSaid(entry: ThreadEntry): FileSaid[] {
   if (entry.kind !== 'user.message') return [];
   const { review = [], refs = [] } = entry.content;
-  const whole = refs.flatMap((ref) => ('text' in ref && !('quote' in ref) && !('item' in ref) ? [ref] : []));
+  const part = (ref: CoordinatorRef) => 'quote' in ref || 'item' in ref || 'spot' in ref;
+  const whole = refs.flatMap((ref) => ('text' in ref && !part(ref) ? [ref] : []));
   const names = new Set([...review.map(({ artifact }) => artifact), ...whole.map(({ to }) => to)]);
   return [...names].map((artifact) => ({
     artifact,
     verdict: review.find((each) => each.artifact === artifact)?.verdict ?? null,
-    words: whole.filter(({ to }) => to === artifact).map(({ text }) => text),
+    words: whole.flatMap(({ to, text }) => (to === artifact && !isBlank(text) ? [text] : [])),
   }));
 }
 

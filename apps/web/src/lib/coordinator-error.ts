@@ -8,6 +8,7 @@ const REFUSALS: Record<string, string> = {
   coordinator_worker_settling: '它上一轮的记录还没到齐，过几秒再发。',
   coordinator_worker_archived: '它已经归档了。到它的会话里说话可以重新启用它。',
   coordinator_worker_not_working: '它现在没有可以打断的回合。',
+  coordinator_router_not_processing: 'Coordinator 现在没有在处理。',
   coordinator_nothing_to_hand_back: '你现在没有接管这个 Worker。',
   coordinator_worker_taken_over: '这个 Worker 已被接管，请确认最新状态。',
   coordinator_takeover_changed: TAKEOVER_CHANGED,
@@ -58,6 +59,13 @@ export function shelveFailure(error: unknown): string {
   return answerLost(error) ? `不确定搁置了没有：${why}。Thread 里没出现再点一次` : `没有搁置：${why}`;
 }
 
+/** Why the report on a Flag did not go; its note stays where it was written. */
+export function reportFailure(error: unknown): string {
+  if (error instanceof CancelledError) return '没发出去：连接换过了，可以再点一次';
+  const why = errorWords(error).replace(/。$/, '');
+  return answerLost(error) ? `不确定送到没有：${why}。Thread 里没出现再点一次` : `没发出去：${why}`;
+}
+
 export type CoordinatorCommand =
   | 'send'
   | 'create'
@@ -101,7 +109,16 @@ const NAMES = {
  * else came after the server answered 2xx, such as a direct connection dropping while the body is read.
  */
 export const answerLost = (error: unknown) =>
-  !(error instanceof ApiError) || ['outcome_unknown', 'network_error'].includes(error.code);
+  !(error instanceof ApiError || error instanceof PictureNotSent) ||
+  (error instanceof ApiError && ['outcome_unknown', 'network_error'].includes(error.code));
+
+/** One of the pictures of the user's comments did not get to the host, so nothing was said (lib/comment-sending.ts). */
+export class PictureNotSent extends Error {
+  constructor(message: string, cause?: unknown) {
+    super(message, { cause });
+    this.name = 'PictureNotSent';
+  }
+}
 
 export function takeoverConflict(error: unknown) {
   if (!(error instanceof ApiError) || error.status !== 409) return null;

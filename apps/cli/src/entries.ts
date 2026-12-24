@@ -6,15 +6,20 @@
 //   __server                      the Server (src/main.ts): what service-run starts
 //   __db-tools <command> …        src/cli/db-tools.ts, any version's (node-admin.ts, install.sh)
 //   __server-cli <script> …       the current version's src/cli/<script>.ts (ops.ts; smoke for deploy/release)
+//   __service-plist <service>     not the Server's: what launchd is to be told about this version's service, printed
+//                                 for the version that starts it (admin/services.ts)
+//   __update <verb> …             the updater: what the Server starts and launchd runs (admin/update-entry.ts)
 //
 // Every import() names its module literally, so that `bun build --compile` bundles them; they load only here, so the
 // read commands do not evaluate them. Each is written `'<module>' as string`: Bun bundles it all the same, while tsc
 // does not follow it into apps/server, whose source is checked against its own types (Node's) by its own tsconfig,
-// not again against this package's (Bun's). Nothing here resolves the Vibench home or reads config.toml: each program
+// not again against this package's (Bun's). But for __update nothing here resolves the Vibench home or reads config.toml: each program
 // gets what it works on from its arguments and environment (an upgrade runs a new package's copy from
 // versions/.incoming-<pid>, private archive: 2026-12-07-rl-p4-bridge.md「__db-tools 约定」).
+import { homedir } from 'node:os';
+import { macosRefusal } from '@vibench/home';
 import { CliError } from './client.ts';
-import { macosRefusal } from './macos.ts';
+import { COMPILED } from './version.ts';
 
 /**
  * Set only by the build: `--define VIBENCH_TEST_BREAK=null` for every package, `"server-start"` for the one
@@ -55,6 +60,24 @@ function refuseOldMacos(): void {
   process.exit(1);
 }
 
+/** The PATH, HOME and VIBENCH_HOME of its environment are the ones to write into it. */
+async function printServicePlist(args: string[]): Promise<void> {
+  const { SERVICES } = await import('./admin/launchd.ts');
+  const { servicePlist } = await import('./admin/services.ts');
+  const service = SERVICES.find((name) => name === args[0]);
+  const { HOME: osHome, PATH: path, VIBENCH_HOME: home } = process.env;
+  if (!service || args.length !== 1 || !osHome || !path || !home)
+    throw new CliError('用法：HOME=… PATH=… VIBENCH_HOME=… vibench __service-plist server|dispatcher', 2);
+  process.stdout.write(servicePlist({ service, home, osHome, path }));
+}
+
+async function runUpdate(args: string[]): Promise<void> {
+  const { keepAwake, updateEntry } = await import('./admin/update-entry.ts');
+  if (args[0] === 'run') keepAwake();
+  const { env, execPath } = process;
+  await updateEntry(args, { env, osHome: homedir(), execPath, compiled: COMPILED });
+}
+
 export async function runEntry(argv: string[]): Promise<void> {
   const [entry, script] = argv;
   if (entry === '__server') {
@@ -74,6 +97,8 @@ export async function runEntry(argv: string[]): Promise<void> {
     await import('@vibench/server/src/cli/db-tools.ts' as string);
     return;
   }
+  if (entry === '__service-plist') return printServicePlist(argv.slice(1));
+  if (entry === '__update') return runUpdate(argv.slice(1));
   if (!SERVER_SCRIPTS.includes(script as (typeof SERVER_SCRIPTS)[number])) throw new CliError(USAGE, 2);
   const args = shift(2);
   switch (script as (typeof SERVER_SCRIPTS)[number]) {

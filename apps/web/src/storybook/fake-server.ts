@@ -41,6 +41,7 @@ import { sideAgentCalls } from './fake-server/side-agent.ts';
 import { sessionCalls } from './fake-server/sessions.ts';
 import { sessionRemovalCalls } from './fake-server/session-removal.ts';
 import { streamCalls } from './fake-server/stream.ts';
+import { updateCalls } from './fake-server/update.ts';
 import { Stage } from './fake-server/stage.ts';
 import { summaryCalls } from './fake-server/summaries.ts';
 import { usageLimitCalls } from './fake-server/usage-limit.ts';
@@ -91,6 +92,8 @@ import { worktreeCalls } from './fake-server/worktrees.ts';
 //   fake-server/session-templates.ts the session templates: the built-in 返工 and the user's own, rendered for an issue
 //   fake-server/new-session.ts adding a session to an issue (the session list's 新建会话)
 //   fake-server/summaries.ts  the summary a session wrote: read again, or looked for by the side agent
+//   fake-server/update.ts     the update of Vibench itself: read, checked, downloaded, restarted into, cancelled; its
+//                             steps after the first answer are the story's
 //   fake-server/version.ts    the server's versions: GET /api/version, the headers of every answer, the
 //                             push channel's ready; the calls through the page's version gate; this tab's
 //                             storage and the reload the page asks for
@@ -143,6 +146,7 @@ export class FakeServer extends Stage {
     ...fileCalls(this),
     ...attachmentCalls(this),
     ...streamCalls(this),
+    ...updateCalls(this),
   };
 
   /** The system's passkey sheet the pages use in the stories (storybook/runtime.ts). */

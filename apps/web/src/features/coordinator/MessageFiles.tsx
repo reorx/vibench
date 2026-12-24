@@ -114,7 +114,8 @@ export function MessageFiles({ files, links: given }: { files: readonly Coordina
   );
 }
 
-function SentTile({ file, links, onOpen }: { file: CoordinatorAttachment; links?: TileLinks; onOpen?: () => void }) {
+/** The thumbnail of a file of the user's words, or the icon of its kind. */
+function SentThumb({ file, links }: { file: CoordinatorAttachment; links?: TileLinks }) {
   const kind = fileKind(file.mime);
   const tunnel = artifacts.access.kind === 'tunnel';
   const url = links?.url(file.fileId);
@@ -124,19 +125,41 @@ function SentTile({ file, links, onOpen }: { file: CoordinatorAttachment; links?
   const plain = <KindIcon kind={kind} />;
   const icon = own ? <Thumb url={own} fallback={plain} /> : plain;
   // Over what the hosted page reads through the tunnel, an image only downloads: no thumbnail to read for.
-  const thumbnail = kind === 'image' && url !== undefined && (!tunnel || hostedPlan(file) !== 'download');
+  if (kind !== 'image' || url === undefined || (tunnel && hostedPlan(file) === 'download')) return icon;
+  if (tunnel) return <PreviewThumb url={url} mime={file.mime} fallback={icon} />;
+  return <Thumb url={url} under={own} fallback={icon} />;
+}
+
+/** The pictures of what these words say of an Artifact, under the box that leads to it. */
+export function SaidPictures({ files }: { files: readonly CoordinatorAttachment[] }) {
+  const links = useContext(FileLinks);
+  const open = useContext(OpenFiles);
+  if (files.length === 0) return null;
+  return (
+    <span className="rb-pics">
+      {files.map((file, index) => (
+        <button
+          key={file.fileId}
+          type="button"
+          aria-label={`看大图：${file.name}`}
+          disabled={!open}
+          onClick={() => open?.(files, index)}
+        >
+          <SentThumb file={file} links={links} />
+        </button>
+      ))}
+    </span>
+  );
+}
+
+function SentTile({ file, links, onOpen }: { file: CoordinatorAttachment; links?: TileLinks; onOpen?: () => void }) {
+  const kind = fileKind(file.mime);
+  const tunnel = artifacts.access.kind === 'tunnel';
+  const url = links?.url(file.fileId);
   const body = (
     <>
       <span className="flex aspect-[4/3] w-full items-center justify-center overflow-hidden border-b border-input bg-secondary text-muted-foreground [&_svg]:size-6">
-        {thumbnail ? (
-          tunnel ? (
-            <PreviewThumb url={url} mime={file.mime} fallback={icon} />
-          ) : (
-            <Thumb url={url} under={own} fallback={icon} />
-          )
-        ) : (
-          icon
-        )}
+        <SentThumb file={file} links={links} />
       </span>
       <Caption file={file} />
     </>

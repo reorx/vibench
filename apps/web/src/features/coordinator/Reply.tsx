@@ -1,6 +1,7 @@
 import { Copy, MessageSquareText, PanelRight, Reply, X } from 'lucide-react';
 import {
   createContext,
+  Fragment,
   type MouseEvent,
   type ReactNode,
   useContext,
@@ -18,6 +19,7 @@ import { isCancelled, type ThreadEntry } from '../../lib/coordinator-thread.ts';
 import { copyText } from '../../lib/copy-text.ts';
 import { useTakenBack } from './Artifacts.tsx';
 import { HoverTip } from './HoverTip.tsx';
+import { SaidPictures } from './MessageFiles.tsx';
 import { Artifacts } from './parts.tsx';
 
 // Replying to a message of the Thread (kb/docs/coordinator/ui/02-work.md「回复一条消息」). On the desktop a ↩ at the
@@ -284,28 +286,31 @@ export function AnnotationBoxes({ entry }: { entry: ThreadEntry }) {
   const { list, open } = useContext(Artifacts);
   const back = useTakenBack([entry]) !== null;
   const dealt = entry.kind === 'user.message' && !!entry.content.review?.length;
-  const boxed = pointedComments(entry).filter(({ parts }) => parts > 0 || !dealt);
-  return boxed.map(({ artifact: id, count }) => {
+  return pointedComments(entry).map(({ artifact: id, count, parts, pictures }) => {
+    const shown = <SaidPictures key={id} files={pictures} />;
+    if (parts === 0 && dealt) return shown;
     const artifact = storedArtifact(id, list);
     const go =
       artifact && open && (back || !isCancelled(entry))
-        ? () => open(artifact, [artifact], back ? {} : { entry: entry.seq })
+        ? () => open(artifact, { files: [artifact] }, back ? {} : { entry: entry.seq })
         : undefined;
     return (
-      <button
-        key={id}
-        type="button"
-        className="refbox"
-        data-tip={go && (back ? '在查看器里看没发的意见' : `在查看器里看这 ${count} 条意见`)}
-        aria-label={annotatedWords({ artifact: id, count }, artifact?.title)}
-        disabled={!go}
-        onClick={go}
-      >
-        <MessageSquareText size={13} aria-hidden />
-        <span className="rb-ex">
-          给 <span className="rb-id">{id}</span> {artifact?.title} 提了 {count} 条意见
-        </span>
-      </button>
+      <Fragment key={id}>
+        <button
+          type="button"
+          className="refbox"
+          data-tip={go && (back ? '在查看器里看没发的意见' : `在查看器里看这 ${count} 条意见`)}
+          aria-label={annotatedWords({ artifact: id, count }, artifact?.title)}
+          disabled={!go}
+          onClick={go}
+        >
+          <MessageSquareText size={13} aria-hidden />
+          <span className="rb-ex">
+            给 <span className="rb-id">{id}</span> {artifact?.title} 提了 {count} 条意见
+          </span>
+        </button>
+        {shown}
+      </Fragment>
     );
   });
 }

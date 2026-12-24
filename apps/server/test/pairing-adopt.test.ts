@@ -201,7 +201,8 @@ describe('owner socket 的 server_status', () => {
     const empty = await owner(dir, { command: 'server_status' });
     expect(empty).toEqual({
       sessions: { working: 0, waiting: 0 },
-      update: (await server.api.get('/api/update')).body,
+      update: { current: '0.16.0-local.202611131200', latest: null, waiting: null, checkedAt: null, error: null },
+      otherDevices: [],
       version: '0.16.0-local.202611131200',
       build: 'abc123',
       migrations: MIGRATIONS,

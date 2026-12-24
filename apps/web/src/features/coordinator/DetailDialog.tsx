@@ -51,6 +51,7 @@ export function DetailDialog({
   opener,
   status,
   children,
+  foot,
   back,
   issue,
   wide,
@@ -63,6 +64,8 @@ export function DetailDialog({
   opener: HTMLElement | null;
   status: ReactNode;
   children: ReactNode;
+  /** Stays under what scrolls, and over the phone's keyboard. */
+  foot?: ReactNode;
   back?: ReactNode;
   issue?: boolean;
   /** Several things in one detail: a little more room. */
@@ -94,8 +97,8 @@ export function DetailDialog({
             if (!drawerEscape(event)) event.preventDefault();
             else onEscape?.(event);
           }}
-          style={issue ? ({ '--keyboard': inset + 'px' } as React.CSSProperties) : undefined}
-          className={`fixed inset-x-0 bottom-0 z-50 mx-auto flex w-full flex-col overflow-hidden rounded-t-2xl bg-white pb-[env(safe-area-inset-bottom)] text-neutral-900 shadow-xl outline-none md:inset-y-0 md:my-auto md:rounded-2xl md:pb-0 dark:bg-neutral-800 dark:text-neutral-100 ${still ? '' : 'max-md:motion-safe:animate-in max-md:motion-safe:slide-in-from-bottom'} ${issue ? 'crd issue-dialog' : `max-h-[88dvh] md:h-fit ${wide ? 'max-w-[600px]' : 'max-w-[540px]'}`}`}
+          style={issue || foot ? ({ '--keyboard': inset + 'px' } as React.CSSProperties) : undefined}
+          className={`fixed inset-x-0 bottom-0 z-50 mx-auto flex w-full flex-col overflow-hidden rounded-t-2xl bg-white pb-[env(safe-area-inset-bottom)] text-neutral-900 shadow-xl outline-none md:inset-y-0 md:my-auto md:rounded-2xl md:pb-0 dark:bg-neutral-800 dark:text-neutral-100 ${still ? '' : 'max-md:motion-safe:animate-in max-md:motion-safe:slide-in-from-bottom'} ${issue ? 'crd issue-dialog' : `max-h-[88dvh] md:h-fit ${wide ? 'max-w-[600px]' : 'max-w-[540px]'} ${foot ? 'max-md:bottom-(--keyboard) max-md:max-h-[min(88dvh,calc(100dvh-var(--keyboard)-2rem))]' : ''}`}`}
         >
           <header className="flex shrink-0 items-center gap-3 border-b border-neutral-200 py-2 pr-3 pl-5 dark:border-neutral-700">
             {back}
@@ -109,6 +112,9 @@ export function DetailDialog({
             </Dialog.Close>
           </header>
           {children}
+          {foot && (
+            <footer className="shrink-0 border-t border-neutral-200 dark:border-neutral-700">{foot}</footer>
+          )}
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

@@ -405,7 +405,10 @@ export class McpRelay {
     }
   }
 
-  /** false: the request never got to the server (the connection was refused), so it can be tried again. */
+  /**
+   * false: the request never got to the server (the connection was refused), or the server turned it away unread while
+   * it is being updated, so it can be tried again.
+   */
   private async send(call: Call, upstream: Upstream): Promise<boolean> {
     call.sent = true;
     const controller = new AbortController();
@@ -437,6 +440,11 @@ export class McpRelay {
       }
       finish(call, rpcError(call, INTERNAL_ERROR, messageOf(outcome.error)));
       return true;
+    }
+    // Not an answer: the outage goes on, and its ten minutes with it.
+    if (updating(outcome)) {
+      call.sent = false;
+      return false;
     }
     if (upstream.downSince !== undefined)
       this.options.log.info('MCP relay: the server is back', {
@@ -471,6 +479,16 @@ export class McpRelay {
       this.upstreams.set(key, upstream);
     }
     return upstream;
+  }
+}
+
+/** The server is up but takes nothing yet (the Server's http/held-gate.ts). Any other 503 is an answer. */
+function updating({ response, content }: { response: Response; content: ArrayBuffer }): boolean {
+  if (response.status !== 503) return false;
+  try {
+    return JSON.parse(new TextDecoder().decode(content))?.error?.code === 'updating';
+  } catch {
+    return false;
   }
 }
 

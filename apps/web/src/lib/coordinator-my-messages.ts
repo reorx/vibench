@@ -1,5 +1,6 @@
 import type { CoordinatorQuestion } from './api/types.ts';
-import { pointedComments } from './coordinator-annotations.ts';
+import { looseFiles, pointedComments } from './coordinator-annotations.ts';
+import { handledWords } from './coordinator-flags.ts';
 import { answerLines, answerRange, questionNumber } from './coordinator-question.ts';
 import { dealtLine } from './coordinator-reviews.ts';
 import { quotedMessages, REPLY_UNREAD, replyLabel, replyTo } from './coordinator-refs.ts';
@@ -24,7 +25,7 @@ export interface MyMessage {
   to: string | null;
   /** What the words replied to, 「回复 search-cli」; null for words that replied to none. */
   reply: string | null;
-  /** What was done with files, 「LGTM A5-1，给 A3-2 提了 3 条意见」; null for nothing. */
+  /** What was done with files or a Flag, 「LGTM A5-1，给 A3-2 提了 3 条意见」, 「已处理 F13 …」; null for nothing. */
   reviewed: string | null;
 }
 
@@ -42,6 +43,11 @@ function answerText(entry: ThreadEntry & { kind: 'user.answer' }, questions: rea
   );
   const note = 'answers' in entry.content ? entry.content.note : undefined;
   return [...lines, ...(note ? [`整组补充 ${note}`] : [])].join('\n');
+}
+
+function dealtWith(entry: ThreadEntry): string | null {
+  const { review = [], handled } = entry.kind === 'user.message' ? entry.content : {};
+  return handled ? handledWords(handled) : dealtLine(review, pointedComments(entry)) || null;
 }
 
 /** The user's messages among `entries`, oldest first. `questions` give an answer's options their letters. */
@@ -69,11 +75,10 @@ export function myMessages(
           ? answerText(entry, questions)
           : (firstMessage(entry)?.text ?? (entry.kind === 'user.message' ? entry.content.text : '')),
         range: answer ? answerRange(entry.links) || null : null,
-        files: entry.attachments?.length ?? 0,
+        files: looseFiles(entry).length,
         to: sentDirectTo(entry),
         reply: replied(entry),
-        reviewed:
-          dealtLine((entry.kind === 'user.message' && entry.content.review) || [], pointedComments(entry)) || null,
+        reviewed: dealtWith(entry),
       };
     });
 }
@@ -81,7 +86,7 @@ export function myMessages(
 /** What a note is made of. A search result knows less of what the words point at than the entry does. */
 type MineNoted = Pick<MyMessage, 'range' | 'files' | 'to'> & Partial<Pick<MyMessage, 'reply' | 'reviewed'>>;
 
-/** What is said under a message: what it answered, replied to or did with files, its attachments, whom it went straight to. */
+/** What is said under a message: what it answered, replied to or did with files or a Flag, its attachments, whom it went straight to. */
 export function mineNote(item: MineNoted): string {
   return [
     item.range ? `回答 ${item.range}` : '',

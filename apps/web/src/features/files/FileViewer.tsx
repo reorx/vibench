@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { Dialog } from 'radix-ui';
 import { useQuery } from '@tanstack/react-query';
+import { withMarks } from '@vibench/connection/mark-document';
 import {
   type ComponentProps,
   createContext,
@@ -27,6 +28,7 @@ import {
   type ReactNode,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -62,6 +64,7 @@ import {
   PreviewThumb,
   usePreview,
 } from './hosted-files.tsx';
+import { fileShown, isMarkablePage, Markable, useMarksOver, usePageMarks } from './markable.ts';
 import { type FileSource, issueSource, type SourceBundle, type ViewedFile } from './source.ts';
 
 /**
@@ -728,18 +731,12 @@ function FileBody({ source }: { source: FileSource }) {
       {body === 'hosted' ? (
         <HostedView file={file} url={url} plan={hostedPlan(file)} bundle={source.bundle} />
       ) : body === 'image' ? (
-        <OwnImage file={file} url={url} />
+        <OwnImage file={file} url={url} bundle={source.bundle} />
       ) : body === 'page' && source.bundle ? (
         <BundlePage source={source} bundle={source.bundle} />
       ) : body === 'page' ? (
-        // An opaque origin: its scripts run, but cannot read this page, its cookie or Vibench's API.
         // A page fragment (the design skill's format) comes with the skeleton the server puts in front.
-        <iframe
-          title={`${file.name} 的页面`}
-          src={source.pageUrl}
-          sandbox="allow-scripts"
-          className="min-h-0 w-full flex-1 bg-white"
-        />
+        <PageFrame name={file.name} src={source.pageUrl} markSrc={source.markUrl} />
       ) : body === 'text' ? (
         <TextBody source={source} />
       ) : (
@@ -765,8 +762,30 @@ function useSourceStanding(source: FileSource) {
   return { standing, state };
 }
 
+/**
+ * A web page. An opaque origin: its scripts run, but cannot read this page, its cookie or Vibench's API. `markSrc`: the
+ * same page with the marking script in it, shown where places of it can be marked.
+ */
+function PageFrame({ name, src, markSrc = src, ...data }: { name: string; src: string; markSrc?: string; 'data-bundle-page'?: true }) {
+  const frame = useRef<HTMLIFrameElement>(null);
+  const marked = useContext(Markable) !== undefined;
+  const shown = usePageMarks(frame);
+  return (
+    <iframe
+      ref={frame}
+      title={`${name} 的页面`}
+      src={marked ? markSrc : src}
+      sandbox="allow-scripts"
+      onLoad={shown}
+      className="min-h-0 w-full flex-1 bg-white"
+      {...data}
+    />
+  );
+}
+
 /** An image on this host's own page, fitted to the window; one that does not load says so, with 再试一次. */
-function OwnImage({ file, url }: { file: ViewedFile; url: string }) {
+function OwnImage({ file, url, bundle }: { file: ViewedFile; url: string; bundle: SourceBundle | undefined }) {
+  const marks = useMarksOver(file.mime, fileShown(bundle));
   const [attempt, setAttempt] = useState(0);
   const [broken, setBroken] = useState(false);
   if (broken)
@@ -786,7 +805,7 @@ function OwnImage({ file, url }: { file: ViewedFile; url: string }) {
       </div>
     );
   return (
-    <div className="flex min-h-0 flex-1 items-center justify-center bg-secondary p-4">
+    <div className="relative flex min-h-0 flex-1 items-center justify-center bg-secondary p-4">
       <img
         key={attempt}
         src={url}
@@ -794,6 +813,7 @@ function OwnImage({ file, url }: { file: ViewedFile; url: string }) {
         onError={() => setBroken(true)}
         className="max-h-full max-w-full rounded-sm border border-input bg-card object-contain"
       />
+      {marks}
     </div>
   );
 }
@@ -967,13 +987,34 @@ function DocumentImage({ src, alt }: ComponentProps<'img'> & ExtraProps) {
   const file = bundle && typeof src === 'string' ? bundleFile(bundle.tree, bundle.at, src) : undefined;
   if (!bundle || !file || fileKind(file.mime) !== 'image') return <>{alt}</>;
   const url = bundle.url(file);
-  if (artifacts.access.kind === 'tunnel') return <TunnelImage url={url} mime={file.mime} alt={alt ?? ''} />;
-  return <img src={url} alt={alt ?? ''} data-bundle-file={file.path} />;
+  if (artifacts.access.kind === 'tunnel') return <TunnelImage url={url} file={file} alt={alt ?? ''} />;
+  return (
+    <InText file={file}>
+      <img src={url} alt={alt ?? ''} data-bundle-file={file.path} />
+    </InText>
+  );
 }
 
-function TunnelImage({ url, mime, alt }: { url: string; mime: string; alt: string }) {
-  const preview = usePreview(url, 'image', mime);
-  if (preview.status === 'ready') return <img src={preview.value} alt={alt} />;
+/** Around a picture of a Markdown file, where places of it can be marked: its marks lie over it. */
+function InText({ file, children }: { file: BundleFile; children: ReactNode }) {
+  const marks = useMarksOver(file.mime, file.path);
+  if (!marks) return children;
+  return (
+    <span className="relative block w-fit max-w-full">
+      {children}
+      {marks}
+    </span>
+  );
+}
+
+function TunnelImage({ url, file, alt }: { url: string; file: BundleFile; alt: string }) {
+  const preview = usePreview(url, 'image', file.mime);
+  if (preview.status === 'ready')
+    return (
+      <InText file={file}>
+        <img src={preview.value} alt={alt} />
+      </InText>
+    );
   if (preview.status === 'loading')
     return <span aria-label="图片读取中" className="inline-block h-24 w-40 animate-pulse rounded-sm bg-muted" />;
   return <>{alt}</>;
@@ -1071,13 +1112,15 @@ function BundlePage({ source, bundle }: { source: FileSource; bundle: SourceBund
       inlinePage(pageDocument(await bytesAt(source.url)), bundle.at, bundle.tree, (file) => bytesAt(bundle.url(file))),
     staleTime: Number.POSITIVE_INFINITY,
   });
+  const marked = useContext(Markable) !== undefined && isMarkablePage(source.file);
+  const html = useMemo(() => (marked && page.data !== undefined ? withMarks(page.data) : page.data), [marked, page.data]);
   const [frameUrl, setFrameUrl] = useState<string>();
   useEffect(() => {
-    if (page.data === undefined) return;
-    const made = URL.createObjectURL(new Blob([page.data], { type: 'text/html;charset=utf-8' }));
+    if (html === undefined) return;
+    const made = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
     setFrameUrl(made);
     return () => URL.revokeObjectURL(made);
-  }, [page.data]);
+  }, [html]);
   if (page.error)
     return (
       <div className="p-4">
@@ -1089,15 +1132,7 @@ function BundlePage({ source, bundle }: { source: FileSource; bundle: SourceBund
       </div>
     );
   if (!frameUrl) return <div aria-label="读取中" className="m-4 h-40 animate-pulse rounded-md bg-muted" />;
-  return (
-    <iframe
-      title={`${source.file.name} 的页面`}
-      src={frameUrl}
-      sandbox="allow-scripts"
-      data-bundle-page
-      className="min-h-0 w-full flex-1 bg-white"
-    />
-  );
+  return <PageFrame name={source.file.name} src={frameUrl} data-bundle-page />;
 }
 
 /**

@@ -29,6 +29,13 @@ if (behaviour.start === 'exit') {
   console.error('fake server: this package does not start');
   process.exit(1);
 }
+/** What the fake Dispatcher wrote when it came online: `ready`, or `unavailable <why>`. */
+const sessionsStore = () => {
+  const online = join(home, 'run', 'fake-dispatcher.online');
+  if (behaviour.reportsStore === false || !existsSync(online)) return {};
+  const [state, ...reason] = readFileSync(online, 'utf8').split(' ');
+  return { sessionsStore: { state, ...(reason.length && { reason: reason.join(' ') }) } };
+};
 const migrations = readdirSync(join(resources, 'drizzle')).filter((name) => !name.startsWith('.')).length;
 mkdirSync(dirname(db), { recursive: true });
 const data = existsSync(db) ? JSON.parse(readFileSync(db, 'utf8')) : { migrations: 0, rows: [] };
@@ -73,7 +80,7 @@ const owner = createServer((req, res) => {
         build: env.VIBENCH_BUILD_ID,
         migrations: data.migrations,
         devices: id
-          ? [{ id, name: 'host', online: existsSync(join(home, 'run', 'fake-dispatcher.online')), loopback: true, version: env.VIBENCH_VERSION, readiness: { state: 'ready', reasons: [] } }]
+          ? [{ id, name: 'host', online: existsSync(join(home, 'run', 'fake-dispatcher.online')), loopback: true, version: env.VIBENCH_VERSION, readiness: { state: 'ready', reasons: [] }, ...sessionsStore() }]
           : [],
         listeners: {
           server: { host: '127.0.0.1', port: Number(env.VIBENCH_PORT), listening: true, error: null },

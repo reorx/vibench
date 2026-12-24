@@ -19,8 +19,10 @@ import {
   releaseOf,
   repository,
   site,
+  SUMS,
   tagCommit,
   trialRepository,
+  unknownAssets,
   type Release,
 } from './published.ts';
 import { curl, look, read, run, save } from './shell.ts';
@@ -102,13 +104,14 @@ function publicRelease(version: string, dir: string): { files: ReleaseFiles; bui
 
 const digestOf = (release: Release, name: string) => release.assets.find((asset) => asset.name === name)?.digest;
 
-const SUMS = 'SHA256SUMS';
-
-/** The files are SHA256SUMS and the ones it lists: the package, what installs it, and a version's device programs. */
+/**
+ * The files are SHA256SUMS and the ones it lists, the package and what installs it, and the device programs that came
+ * later.
+ */
 function checkListed(release: Release, sums: string): void {
   const listed = new Map(sums.split('\n').filter(Boolean).map((line) => [line.slice(66), 'sha256:' + line.slice(0, 64)]));
   const wrong = [...listed].filter(([name, digest]) => digestOf(release, name) !== digest).map(([name]) => name);
-  const extra = release.assets.map(({ name }) => name).filter((name) => name !== SUMS && !listed.has(name));
+  const extra = unknownAssets(release, [SUMS, ...listed.keys()]);
   if (wrong.length || extra.length)
     throw Error(`${release.tag_name} 的附件和 ${SUMS} 里列的不一致：${[...wrong, ...extra].join('、')}`);
 }
@@ -124,7 +127,7 @@ function attachment(release: Release, name: string, dir: string): string {
 
 /** GitHub signs a statement about the files of an immutable Release, and of no other one. */
 function attest(release: Release, files: string[]): void {
-  if (!release.immutable) return console.error(release.tag_name + ' 不是不可变 Release，没有发布证明可验');
+  if (!release.immutable) return console.error(release.tag_name + ' 没有锁定，GitHub 没有发布证明可验，附件只和它记的摘要核对过');
   for (const file of files) look('gh', 'release', 'verify-asset', release.tag_name, file, '--repo', repository);
 }
 

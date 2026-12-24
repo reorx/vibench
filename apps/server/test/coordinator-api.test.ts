@@ -419,6 +419,7 @@ it('keeps Coordinator and actual session reads cookie-only, including historical
       await api.post(`${target}/reopen`),
       await api.get(`${target}/workers/builder/items`),
       await api.post(`${target}/router/retry`),
+      await api.post(`${target}/router/interrupt`, { batch: 1 }),
       await api.get(`${target}/files/cfl_any`),
       await api.get(`${target}/reply-files/1`),
       await api.get(`${target}/reply-files/1/state`),

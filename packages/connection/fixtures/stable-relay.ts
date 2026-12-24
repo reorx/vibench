@@ -1,11 +1,12 @@
 // Frozen client examples of the stable versions and the readers for messages returned to those clients.
 /**
- * The newest stable version this file covers. `pnpm release cut` refuses the next version until it is the previous
- * one: compare that version's src/relay.ts with this file, freeze what is new, then change this line.
+ * The newest stable version this file covers. When src/relay.ts changed between it and the version everybody has,
+ * `pnpm release prepare` refuses the next one: compare that version's src/relay.ts with this file, freeze what is
+ * new, then change this line.
  * 1.0.0 to 1.1.2 speak what was frozen before 1.0; 1.2.3 added the join outcomes below and vb_ codes; 1.2.4 and
- * 1.2.5 added only the optional machine header, which is outside the messages; 1.2.6 changed nothing here.
+ * 1.2.5 added only the optional machine header, which is outside the messages; 1.2.6 and 1.3.1 changed nothing here.
  */
-export const stableVersion = '1.2.6';
+export const stableVersion = '1.3.1';
 export const hostId = `rh_${'a'.repeat(43)}`;
 export const credential = `rc_${'b'.repeat(43)}`;
 export const generation = 'c'.repeat(22);

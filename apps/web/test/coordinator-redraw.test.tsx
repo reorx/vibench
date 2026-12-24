@@ -286,7 +286,8 @@ test('Coordinator 的 Codex 连不上模型：只有正在处理的那一块换�
   // The clock too: it moves only as told.
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
   await opened();
-  const live = () => document.querySelector(`article[data-block="${LAST}"] .th-live`)?.textContent;
+  // The words of the last line, without its button.
+  const live = () => document.querySelector(`article[data-block="${LAST}"] .th-live > span:not(.dots)`)?.textContent;
   const plays = (retrying: { cause: string; since: string } | null) =>
     playCoordinator(server, ID, (demo) => ({
       ...demo,

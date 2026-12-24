@@ -73,8 +73,10 @@ describe('the steps of a stable release', { concurrency: 3 }, () => {
     assert.equal(f.world('site/release.json'), readFileSync(join(f.dir, 'release.json'), 'utf8'));
     const outputs = readFileSync(f.at('outputs'), 'utf8');
     assert.ok(outputs.includes('\nsha256=' + sha256File(join(f.dir, 'web.tar')) + '\n'), 'for the job that switches');
-    const { build, notes, channel, promotedFrom } = JSON.parse(f.world('site/release.json'));
+    const { build, notes, channel, promotedFrom, recent, devices } = JSON.parse(f.world('site/release.json'));
     assert.deepEqual([build, notes, channel, promotedFrom], [f.commit, '- 新的', 'stable', undefined]);
+    assert.deepEqual(recent, [{ version: '1.0.0', notes: '- 旧的' }]);
+    assert.deepEqual(devices, ['darwin-x64', 'linux-x64', 'linux-arm64'], 'nobody waits for what is there already');
   });
 
   test('a step run too early, on changed files or on something else that is public refuses', async (t) => {
@@ -236,6 +238,7 @@ describe('the steps of a stable release', { concurrency: 3 }, () => {
     await refused(/必须高于 1\.2\.0/, f.tar);
     f.set('releases', releases);
 
+    await refused(/deviceMigrations/, other('newer store', { build: { deviceMigrations: 5 } }), '--hotfix');
     const { status, result, stderr } = await f.run('verify', '--package', newer);
     assert.equal(status, 0, stderr);
     assert.equal(result.rollbackNeedsSnapshot, true);

@@ -66,6 +66,23 @@ export function deviceFiles(devices: DevicesManifest | undefined, version: strin
   return devicePrograms(platformsOf(devices)).map((each) => each.released(version));
 }
 
+/** The file with the checksums of one platform's programs that GitHub made (device-release.ts). */
+export const checksumsName = (version: string, platform: DevicePlatform) =>
+  `vibench-devices-${version}-${platform}.json`;
+
+/** What a Release has of one platform: the two programs, and last the file that makes them count. */
+export function attachedFiles(version: string, platform: DevicePlatform): { programs: string[]; checksums: string } {
+  const programs = devicePrograms([platform]).map((each) => each.released(version));
+  return { programs, checksums: checksumsName(version, platform) };
+}
+
+/** Every file that can come to a Release after it is public. */
+export const attachedLater = (version: string): string[] =>
+  DEVICE_PLATFORMS.flatMap((platform) => {
+    const { programs, checksums } = attachedFiles(version, platform);
+    return [...programs, checksums];
+  });
+
 /**
  * What the header of a program begins with, by offset: 64-bit and little-endian. A Mach-O with more than one
  * processor's code (universal) begins with something else.
@@ -105,12 +122,17 @@ function isExecutableOf(file: string, platform: DevicePlatform): boolean {
   );
 }
 
-/** devices.json for the programs in `dir`, which are all there. */
-export function describeDevices(dir: string, platforms: readonly DevicePlatform[]): DevicesManifest {
+/** devices.json for the programs in `dir`, which are all there; `name` is what each is called in it. */
+export function describeDevices(
+  dir: string,
+  platforms: readonly DevicePlatform[],
+  name: (each: DeviceProgram) => string = (each) => each.path,
+): DevicesManifest {
   const devices: DevicesManifest = { schema: 1, platforms: {} };
-  for (const { platform, program, path } of devicePrograms(platforms)) {
-    const file = join(dir, path);
-    if (!isExecutableOf(file, platform)) throw new Error(`${path} is not a program for ${platform}`);
+  for (const each of devicePrograms(platforms)) {
+    const { platform, program } = each;
+    const file = join(dir, name(each));
+    if (!isExecutableOf(file, platform)) throw new Error(`${name(each)} is not a program for ${platform}`);
     const described = { sha256: sha256File(file), size: statSync(file).size };
     devices.platforms[platform] = { ...devices.platforms[platform]!, [program]: described };
   }
@@ -147,20 +169,21 @@ function problems(
   devices: DevicesManifest | undefined,
   dir: string,
   name: (each: DeviceProgram) => string,
+  what = DEVICES_FILE,
 ): string[] {
   return devicePrograms(platformsOf(devices)).flatMap((each) => {
     const file = join(dir, name(each));
     const { sha256, size } = devices!.platforms[each.platform]![each.program];
     if (!existsSync(file)) return [`missing ${name(each)}`];
     if (statSync(file).size !== size || sha256File(file) !== sha256)
-      return [`${name(each)} is not the one in ${DEVICES_FILE}`];
+      return [`${name(each)} is not the one in ${what}`];
     return isExecutableOf(file, each.platform) ? [] : [`${name(each)} is not a program for ${each.platform}`];
   });
 }
 
-/** What is wrong with the programs next to a package of `version`, in its folder. */
-export function releasedProblems(devices: DevicesManifest, dir: string, version: string): string[] {
-  return problems(devices, dir, (each) => each.released(version));
+/** What is wrong with the programs next to a package of `version`, in its folder. `what` lists them. */
+export function releasedProblems(devices: DevicesManifest, dir: string, version: string, what?: string): string[] {
+  return problems(devices, dir, (each) => each.released(version), what);
 }
 
 /** Throws unless the files in `dir` are exactly the programs that were compiled. */

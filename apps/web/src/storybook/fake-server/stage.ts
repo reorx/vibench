@@ -184,6 +184,7 @@ export class Stage {
     text?: string;
     group?: number;
     seq?: number;
+    batch?: number;
     note?: string;
     answers?: { n: number; option?: string; text?: string }[];
     provider?: string;
@@ -198,6 +199,8 @@ export class Stage {
     refs?: CoordinatorRef[];
     /** What they do with files the user was asked to review. */
     review?: CoordinatorMessageReview[];
+    /** The Flag they report as handled. */
+    handled?: string;
   }> = [];
   private readonly heldResponses = new Map<keyof ApiClient, Array<(failure?: Failure) => void>>();
   private readonly sources = new Set<FakeEventSource>();

@@ -31,6 +31,8 @@ export interface SignalInput {
   /** Since when the push channel has been away; undefined while open, or while the page does not ask for it. */
   push: { downSince: number | undefined };
   versions: VersionState['status'];
+  /** Vibench is being restarted for an update: the line across the top says so (lib/update-watch.ts). */
+  updating: boolean;
   /** Since when the browser has said the network is gone. */
   offlineSince: number | undefined;
   /** When the page last came back from a long while away: what was down then gets its grace again. */
@@ -111,7 +113,7 @@ export function connectionSignal(input: SignalInput, memory: SignalMemory): Sign
 
   const problem = problemOf(input);
   if (problem === 'elsewhere') {
-    // A whole page or the version notice says it: nothing is carried over to when it ends.
+    // A whole page, the version notice or the update says it: nothing is carried over to when it ends.
     delete next.shown;
     delete next.dismissed;
     delete next.restoredUntil;
@@ -165,7 +167,8 @@ const HEAVY = new Set([
 
 /** What is wrong now, if anything; `elsewhere`: something else says it, and no notice is due. */
 function problemOf(input: SignalInput): Problem | 'elsewhere' | undefined {
-  const { tunnel, push, versions, offlineSince, now } = input;
+  const { tunnel, push, versions, updating, offlineSince, now } = input;
+  if (updating) return 'elsewhere';
   if (tunnel) {
     if (tunnel.status === 'version_blocked') return 'elsewhere';
     const view = connectionView(tunnel, now);

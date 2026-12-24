@@ -21,9 +21,11 @@ import {
   writeSync,
 } from 'node:fs';
 import { basename, join } from 'node:path';
+import { lockHolder, managementLockHeld } from '@vibench/home';
+import type { DeviceStoreCopy } from './device-store.ts';
 import type { AdminPaths } from './home.ts';
 
-interface HistoryEntry {
+export interface HistoryEntry {
   kind: 'upgrade' | 'rollback';
   from: string;
   to: string;
@@ -35,6 +37,10 @@ interface HistoryEntry {
   snapshot: string | null;
   /** A rollback that put an upgrade's snapshot back: that snapshot. */
   restored?: string | null;
+  /** The device stores as they were before the change: what rollback puts back when `to` had migrated them. */
+  deviceStores?: DeviceStoreCopy[];
+  /** Not a change that went through: it was cut short, and `from` was put back. For status; nothing else reads it. */
+  recovered?: true;
   at: string;
 }
 
@@ -59,7 +65,26 @@ export interface Marker {
   snapshotMigrations: number | null;
   /** versions/<to> was made by this upgrade: a revert removes it. */
   createdVersion: boolean;
+  /** The device stores of this change, once they are copied. Without: from a version that did not copy them. */
+  deviceStores?: DeviceStoreCopy[];
+  /**
+   * A rollback puts, or has put, the older copies in their place: going back has to put back what was there whatever
+   * number of migrations it finds. The version it goes back to may have run on them since, and migrated them.
+   */
+  replaced?: { database: boolean; stores: boolean };
+  /** Whether this Mac's sessions could be used before the change; only then they have to be after it. */
+  sessionsBefore?: 'ready' | 'unavailable';
+  /** Going back after it was cut short (upgrade.ts recover). */
+  recovery?: RecoveryRecord;
   startedAt: string;
+}
+
+export interface RecoveryRecord {
+  /** Begun, the one under way included: one that was killed may be tried again, a few times. */
+  attempts: number;
+  /** It could not be done, or going back from a failed change could not: never tried again unasked. */
+  failedAt?: string;
+  reason?: string;
 }
 
 /** The version a link (`current`, `previous`) points at: versions/<version>. Undefined without the link. */
@@ -118,11 +143,32 @@ export function clearMarker(paths: AdminPaths): void {
   rmSync(paths.upgrade, { force: true });
 }
 
-/** What every management command but the recovering ones says when an upgrade or rollback was cut short. */
-export function interruptedNotice(marker: Marker): string {
-  const what = `${marker.kind === 'upgrade' ? '升级' : '回滚'}（${marker.from} → ${marker.to}）`;
-  return `上次的${what}在「${marker.phase}」阶段中断了（开始于 ${marker.startedAt}）。先运行 vibench upgrade --recover（或 vibench rollback）回到 ${marker.from}`;
+/** What every management command but the recovering ones says while a marker is there; `held`: someone has the lock. */
+export function interruptedNotice(marker: Marker, held: boolean): string {
+  const what = changeOf(marker);
+  if (marker.recovery?.failedAt)
+    return `上次的${what}中断后没能退回 ${marker.from}（${marker.recovery.reason ?? '原因未知'}）。先运行 vibench upgrade --recover，选回到 ${marker.from} 还是留在现在的版本`;
+  if (held)
+    return marker.recovery || marker.phase === 'reverting'
+      ? `上次的${what}没有成功，正在退回 ${marker.from}。等它结束再试`
+      : `${what}正在进行（开始于 ${marker.startedAt}）。等它结束再试`;
+  return `${cutShort(marker)}。先运行 vibench upgrade --recover（或 vibench rollback）回到 ${marker.from}；重新登录这台 Mac 时也会自动退回`;
 }
+
+export function cutShort(marker: Marker): string {
+  return `上次的${changeOf(marker)}在「${marker.phase}」阶段中断了（开始于 ${marker.startedAt}）`;
+}
+
+/** 「升级（A → B）」 */
+export function changeOf({ kind, from, to }: Pick<Marker, 'kind' | 'from' | 'to'>): string {
+  return `${kind === 'upgrade' ? '升级' : '回滚'}（${from} → ${to}）`;
+}
+
+/** Whether a management command is running, by the same rule as withLock. */
+export const lockHeld = (paths: AdminPaths): boolean => managementLockHeld(paths.lock);
+
+/** Another management command is running. */
+export class LockBusy extends Error {}
 
 /**
  * Runs `fn` holding run/vibench.lock: one management command that changes the installation at a time. The
@@ -137,7 +183,7 @@ export async function withLock<T>(paths: AdminPaths, fn: (assertHeld: () => void
     fd = openSync(paths.lock, flags, 0o600);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'EAGAIN')
-      throw new Error('另一个 vibench 管理命令正在运行，等它结束再试');
+      throw new LockBusy('另一个 vibench 管理命令正在运行，等它结束再试');
     throw error;
   }
   const file = fstatSync(fd);
@@ -149,9 +195,9 @@ export async function withLock<T>(paths: AdminPaths, fn: (assertHeld: () => void
   try {
     if (!file.isFile() || file.nlink !== 1 || file.uid !== process.getuid!() || !ownsLock())
       throw new Error('无法确认管理锁归属');
-    const holder = Number(readFileSync(paths.lock, 'utf8').trim());
-    if (Number.isSafeInteger(holder) && holder > 0 && alive(holder))
-      throw new Error(`另一个 vibench 管理命令（pid ${holder}）正在运行，等它结束再试`);
+    const holder = lockHolder(readFileSync(paths.lock, 'utf8'), file.mtimeMs);
+    if (holder !== undefined)
+      throw new LockBusy(`另一个 vibench 管理命令（pid ${holder}）正在运行，等它结束再试`);
     ftruncateSync(fd, 0);
     writeSync(fd, `${process.pid}\n`);
     acquired = true;
@@ -164,15 +210,6 @@ export async function withLock<T>(paths: AdminPaths, fn: (assertHeld: () => void
     } finally {
       closeSync(fd);
     }
-  }
-}
-
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM';
   }
 }
 

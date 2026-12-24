@@ -18,7 +18,7 @@ import {
 import { withLock } from '../../src/admin/state.ts';
 import { scriptedIO } from '../../src/admin/io.ts';
 import { join } from 'node:path';
-import { LABELS, plistPath } from '../../src/admin/launchd.ts';
+import { LABELS, plistPath, UPDATER_LABEL, updaterPlistContent } from '../../src/admin/launchd.ts';
 import { launchdServices } from '../../src/admin/services.ts';
 import { uninstall } from '../../src/admin/uninstall.ts';
 import { testContext } from './support/context.ts';
@@ -39,6 +39,7 @@ async function launchdHost(answers: string[] = [], interactive = true) {
     osHome: ctx.osHome,
     launchctl: ctx.launchctl,
     path: '/usr/bin:/bin',
+    binary: ctx.runtime.binary,
   });
   await ctx.services.start('server');
   await ctx.services.start('dispatcher');
@@ -124,6 +125,38 @@ test('a changed plist or a different loaded executable blocks both services befo
   writeFileSync(file, readFileSync(file, 'utf8').replace('service-run', 'another'));
   await expect(uninstall(ctx, { purgeData: true, yes: true })).rejects.toThrow('归属');
   expect(log()).not.toContain('bootout');
+});
+
+/** What an update leaves: a job that is done and still loaded. */
+function updaterOf(host: Awaited<ReturnType<typeof launchdHost>>, program = [`${host.ctx.paths.versions}/1.3.1/bin/vibench`, '__update']) {
+  const { ctx } = host;
+  const plist = join(ctx.paths.run, 'updater.plist');
+  mkdirSync(ctx.paths.run, { recursive: true });
+  const env = { HOME: ctx.osHome, VIBENCH_HOME: ctx.home };
+  const args = [...program, 'run', 'restart', 'a1'];
+  writeFileSync(plist, updaterPlistContent({ program: args, home: ctx.home, env, log: join(ctx.paths.logs, 'upgrade-a1.log') }));
+  ctx.launchctl.bootstrap(plist);
+  return plist;
+}
+
+test('the updater is stopped before the services it would start again, and leaves nothing', async () => {
+  const host = await launchdHost();
+  const plist = updaterOf(host);
+  await uninstall(host.ctx, { purgeData: false, yes: true });
+  const log = host.log();
+  const stopped = [UPDATER_LABEL, LABELS.dispatcher, LABELS.server].map((label) => log.indexOf(`bootout gui/501/${label}`));
+  expect(stopped).toEqual(stopped.toSorted((a, b) => a - b));
+  expect(stopped[0]).toBeGreaterThan(0);
+  expect(host.ctx.launchctl.print(UPDATER_LABEL)).toBeUndefined();
+  expect(existsSync(plist)).toBe(false);
+});
+
+test('a job of that name that is not our updater stops everything before the first step', async () => {
+  const host = await launchdHost();
+  const other = join(root(), 'versions', '1.3.1', 'bin', 'vibench');
+  updaterOf(host, [other, '__update']);
+  await expect(uninstall(host.ctx, { purgeData: false, yes: true })).rejects.toThrow('归属');
+  expect(host.log()).not.toContain('bootout');
 });
 
 test('timeout leaves the CLI and database intact, late exit alone cannot resume removal', async () => {

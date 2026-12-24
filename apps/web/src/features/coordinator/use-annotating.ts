@@ -1,8 +1,11 @@
 import { useMemo, useState, useSyncExternalStore } from 'react';
 import { useSentAnnotations } from '@/app/coordinator-queries.ts';
-import { annotationDrafts } from '@/app/runtime.ts';
+import { annotationDrafts, draftPictures } from '@/app/runtime.ts';
+import type { DraftPicture } from '@/lib/comment-pictures.ts';
 import {
   type AnnotationDraft,
+  type CommentBody,
+  type DraftMark,
   keepPanelOpen,
   type Placed,
   readPanelOpen,
@@ -38,7 +41,7 @@ export interface Annotating {
   /** Those of an acceptance page, each of which takes comments; null: another file. */
   items: readonly PageItem[] | null;
   draft: AnnotationDraft;
-  /** False when the browser refused to keep the drafts: they are gone with the page. */
+  /** False when the browser refused to keep the drafts, or a picture: they are gone with the page. */
   kept: boolean;
   sent: readonly SentGroup[];
   /** Why what was sent could not be read. */
@@ -53,12 +56,18 @@ export interface Annotating {
   /** Opened for now: to write in it, or for what is in it. */
   showPanel: () => void;
   focus: AnnotationFocus | undefined;
-  add: (passage: Placed, text: string) => void;
-  addItem: (item: string, text: string) => void;
-  /** Of a passage's or an item's. */
-  edit: (id: string, text: string) => void;
+  add: (passage: Placed, body: CommentBody) => void;
+  addItem: (item: string, body: CommentBody) => void;
+  addMark: (mark: DraftMark) => void;
+  changeMark: (mark: DraftMark) => void;
+  /** The picture of a mark is taken, or could not be; the mark may be gone meanwhile. */
+  took: (mark: string, taken: { shot: DraftPicture | null; partial: boolean }) => void;
+  /** Of a passage's, an item's or a mark's. */
+  edit: (id: string, body: CommentBody) => void;
   remove: (id: string) => void;
+  /** The words on the whole file, and the pictures that go with them. */
   write: (words: string) => void;
+  writePictures: (change: (pictures: readonly DraftPicture[]) => readonly DraftPicture[]) => void;
   /** Closes the viewer and goes to a message of the Thread; absent where no Thread is behind it. */
   onThread?: (entry: number) => void;
 }
@@ -85,7 +94,8 @@ export function useAnnotating({
 }): Annotating | undefined {
   const drafts = annotationDrafts;
   const draft = useSyncExternalStore(drafts.subscribe, () => drafts.get(id, artifact ?? ''));
-  const kept = useSyncExternalStore(drafts.subscribe, drafts.kept);
+  const draftsKept = useSyncExternalStore(drafts.subscribe, drafts.kept);
+  const picturesKept = useSyncExternalStore(draftPictures.subscribe, draftPictures.kept);
   const read = useSentAnnotations(id, artifact);
   const sent = useMemo(() => sentGroups(read.data?.annotations ?? []), [read.data]);
   const [panel, setOpen] = useState(() => focus !== undefined || readPanelOpen(window));
@@ -100,7 +110,7 @@ export function useAnnotating({
     passages,
     items,
     draft,
-    kept,
+    kept: draftsKept && picturesKept,
     sent,
     sentError: read.error && !read.data ? errorWords(read.error) : null,
     onReadSent: () => void read.refetch(),
@@ -109,17 +119,30 @@ export function useAnnotating({
     setPanel,
     showPanel: () => setOpen(true),
     focus,
-    add: ({ quote, start, end }, text) => {
-      drafts.add(id, artifact, { id: localId(), quote, start, end, text, ...(file && { file }) });
+    add: ({ quote, start, end }, body) => {
+      drafts.add(id, artifact, { id: localId(), quote, start, end, ...body, ...(file && { file }) });
       setPanel(true);
     },
-    addItem: (item, text) => {
-      drafts.addItem(id, artifact, { id: localId(), item, text });
+    addItem: (item, body) => {
+      drafts.addItem(id, artifact, { id: localId(), item, ...body });
       setPanel(true);
     },
-    edit: (annotation, text) => drafts.edit(id, artifact, annotation, text),
+    addMark: (mark) => {
+      drafts.addMark(id, artifact, mark);
+      setPanel(true);
+    },
+    changeMark: (mark) => drafts.changeMark(id, artifact, mark),
+    took: (mark, { shot, partial }) => {
+      const held = drafts.get(id, artifact).marks.find((each) => each.id === mark);
+      if (held) {
+        const { partial: _, ...rest } = held;
+        drafts.changeMark(id, artifact, { ...rest, shot, ...(partial && { partial }) });
+      } else if (shot) void draftPictures.drop([shot.id]);
+    },
+    edit: (annotation, { text, pictures }) => drafts.edit(id, artifact, annotation, text, pictures),
     remove: (annotation) => drafts.remove(id, artifact, annotation),
     write: (words) => drafts.write(id, artifact, words),
+    writePictures: (change) => drafts.writePictures(id, artifact, change),
     onThread,
   };
 }

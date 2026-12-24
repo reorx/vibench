@@ -304,6 +304,7 @@ async function readArguments(argv: string[]): Promise<Command> {
 const HOST_USAGE = `管理这台 Mac 上的 Vibench：
   vibench setup             第一次设置，或补完没做完的步骤（账号、中转、后台服务）
   vibench status            版本、后台服务和设备是否正常
+  vibench open              在浏览器里打开这台 Mac 的网页，并显示地址（忘了端口时用）
   vibench user [<用户名>]   查看登录网页用的用户名；带上用户名可重设密码或改名
   升级、回滚、卸载、日志、配置等全部命令：vibench help --all
 `;
@@ -328,7 +329,7 @@ async function admin(argv: string[]): Promise<void> {
 }
 
 /**
- * A hidden entry (`__server`, `__db-tools`, `__server-cli`): the Server's programs in this binary, loaded only now.
+ * A hidden entry (commands.ts HIDDEN_ENTRIES): the Server's programs in this binary, mostly, loaded only now.
  * Refused in a session like service-run, --help or not: it would start a second Server or open the database.
  */
 async function entry(argv: string[]): Promise<void> {

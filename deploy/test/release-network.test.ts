@@ -27,6 +27,8 @@ test('no answer is told from an answer that says no', () => {
     'error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com',
     'gh: Server Error (HTTP 502)',
     'gh: too many requests (HTTP 429)',
+    // Uploading to a private repository on 2026-12-24.
+    'HTTP 408: Upload body timed out due to inactivity (https://uploads.github.com/repos/reorx/vibench/releases/1/assets?label=&name=a.tar.gz)',
   ])
     assert.ok(unanswered(text), text);
   for (const text of [
@@ -37,6 +39,7 @@ test('no answer is told from an answer that says no', () => {
     'release not found',
     '  X Failed to log in to github.com account reorx (keyring)\n  - The token in keyring is invalid.',
     'curl: (22) The requested URL returned error: 404',
+    'curl: (56) The requested URL returned error: 404',
     'curl: (47) Maximum (1) redirects followed',
     'curl: (60) SSL certificate problem: certificate has expired',
     "fatal: unable to access 'https://github.com/reorx/vibench.git/': The requested URL returned error: 403",
@@ -46,7 +49,7 @@ test('no answer is told from an answer that says no', () => {
 });
 
 describe('a release while the network or GitHub is slow', { concurrency: 3 }, () => {
-  test('reads are tried again, then the network is the only reason given; a write is tried once', async (t) => {
+  test('reads and uploads are tried again, then the network is the only reason given; another write is tried once', async (t) => {
     const f = publicRelease(t);
     const count = (text: string) => f.calls().filter((call) => call.includes(text)).length;
     assert.equal((await f.step('verify')).status, 0);
@@ -58,17 +61,24 @@ describe('a release while the network or GitHub is slow', { concurrency: 3 }, ()
     assert.match(gone.stderr, /连不上[^\n]*4 次[^\n]*TLS handshake timeout/);
     assert.equal(count('release create'), 0);
 
+    f.set('offline', '1 release create');
+    assert.equal((await f.step('draft')).status, 1);
+    assert.equal(count('release create'), 1, 'nobody knows whether it was made');
+
     f.set('offline', '3 api --paginate');
     const back = await f.step('draft');
     assert.equal(back.status, 0, back.stderr);
-    assert.equal(count('release create'), 1);
+    assert.equal(count('release create'), 2);
 
+    // Nobody is there to start a release again that runs in the background, and what a draft has can be replaced.
     f.set('offline', '99 release upload');
     const upload = await f.step('upload');
     assert.equal(upload.status, 1);
-    assert.equal(count('release upload'), 1, 'nobody knows how far it got');
-    f.set('offline', '');
+    assert.match(upload.stderr, /连不上[^\n]*5 次/);
+    assert.equal(count('release upload'), 5);
+    f.set('offline', '3 release upload');
     assert.equal((await f.step('upload')).status, 0);
+    assert.equal(count('release upload'), 5 + 3 + 10);
 
     f.set('offline', '99 app.vibench.dev/release.json');
     assert.match((await f.step('public')).stderr, /连不上[^\n]*SSL_ERROR_SYSCALL/);

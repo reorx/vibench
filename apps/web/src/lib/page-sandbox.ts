@@ -9,8 +9,9 @@
 // the page once, as a page shows it (with its skeleton); the shell renders it and says rendered. The
 // app reads only the sandbox's origin from the frame it shows, the shell only the app's origin from
 // its parent; a version either does not know is not rendered, and the viewer says the sandbox cannot
-// open. The shell is always the newest release's (an old app offline keeps its own pages): change a
-// message only so that the release before still works. No DOM: the shell imports it too.
+// open. The shell is always the newest release's, the app may be one of the last 90 days (it goes with its
+// Mac's versions, kb/docs/web/hosted.md「网页跟着 Mac 的版本走」): change a message only so that all of those
+// still work. No DOM: the shell imports it too.
 //
 // An embedded preview in a plan (kb/plans/2026-11-14-plan-artifact-links/inline-preview.md) also
 // needs the page's size. The page sent for it ends with PAGE_MEASURE_SCRIPT, which reports to its
@@ -18,8 +19,21 @@
 // reads, four numbers and nothing else; the app reads them the same way again, after rendered only,
 // and keeps them within its own limits (lib/embed-size.ts). A type the release before does not know
 // is ignored by it, so the version stays; an app with an older shell gets no size.
+//
+// A page shown to be marked (kb/plans/2026-12-23-viewer-annotation/index.md) has the marking script in
+// it. After rendered the shell passes on `mark`, what that script says, and to it `marks`, what the
+// viewer says, each read by packages/connection src/page-marks.ts on both sides. An older shell passes
+// on neither: the page never says it can be marked, and cannot be.
 
 import { type PageSize, readPageSize } from '@vibench/connection/artifact-page';
+import {
+  type PageSays,
+  pageSays,
+  readPageSaid,
+  readViewerSaid,
+  type ViewerSays,
+  viewerSays,
+} from '@vibench/connection/page-marks';
 
 /** The messages' version: `v` of every message either side sends. */
 export const SANDBOX_VERSION = 1;
@@ -61,6 +75,12 @@ export interface SizeMessage extends PageSize {
   type: 'size';
 }
 
+/** What the shell passes on after rendered of what the marking script says. */
+export type MarkMessage = { v: typeof SANDBOX_VERSION; type: 'mark' } & ReturnType<typeof pageSays>;
+
+/** What the app says to the marking script. */
+export type MarksMessage = { v: typeof SANDBOX_VERSION; type: 'marks' } & ReturnType<typeof viewerSays>;
+
 export function shellMessage(type: ShellMessage['type']): ShellMessage {
   return { v: SANDBOX_VERSION, type };
 }
@@ -76,9 +96,24 @@ export function sizeMessage({ w, h, vw, vh }: PageSize): SizeMessage {
  * undefined and goes nowhere.
  */
 export function relayedSize(event: { origin: string; source: unknown; data: unknown }, inner: unknown): SizeMessage | undefined {
-  if (inner == null || event.source !== inner || event.origin !== 'null') return undefined;
-  const size = readPageSize(event.data);
+  const size = isInner(event, inner) ? readPageSize(event.data) : undefined;
   return size && sizeMessage(size);
+}
+
+/** The same of what the marking script says, as readPageSaid reads it. */
+export function relayedMarks(event: { origin: string; source: unknown; data: unknown }, inner: unknown): MarkMessage | undefined {
+  const said = isInner(event, inner) ? readPageSaid(event.data) : undefined;
+  return said && { v: SANDBOX_VERSION, type: 'mark', ...pageSays(said) };
+}
+
+const isInner = (event: { origin: string; source: unknown }, inner: unknown) =>
+  inner != null && event.source === inner && event.origin === 'null';
+
+/** The shell's side: what the app has it tell the page it rendered; undefined for anything else. */
+export function toldPage(data: unknown): ReturnType<typeof viewerSays> | undefined {
+  const message = fields(data);
+  const said = message?.v === SANDBOX_VERSION && message.type === 'marks' ? readViewerSaid(data) : undefined;
+  return said && viewerSays(said);
 }
 
 export function renderMessage(html: string): RenderMessage {
@@ -100,7 +135,8 @@ export function renderedHtml(data: unknown): string | undefined {
  * The app's side, for a message already known to be the shell's (its origin and window): ready or
  * rendered of this version, or the four numbers of its size (read as readPageSize reads the page's
  * own report); other_version for a shell of another release, whatever it says; undefined for what
- * is no message of the shell's, a size whose numbers are none too.
+ * is no message of the shell's, a size whose numbers are none too. What it passes on of the marking
+ * script: readShellMark.
  */
 export function readShellMessage(data: unknown): ShellMessage['type'] | 'other_version' | PageSize | undefined {
   const message = fields(data);
@@ -113,6 +149,12 @@ export function readShellMessage(data: unknown): ShellMessage['type'] | 'other_v
   return message.v === SANDBOX_VERSION ? message.type : 'other_version';
 }
 
+/** Of a message already known to be the shell's: what the marking script said, read as the shell read it. */
+export function readShellMark(data: unknown): PageSays | undefined {
+  const message = fields(data);
+  return message?.v === SANDBOX_VERSION && message.type === 'mark' ? readPageSaid(data) : undefined;
+}
+
 /** opening: the shell is not ready yet; ready: it is, the page is sent once it is read; rendered: shown; failed: the sandbox cannot open. */
 export type SandboxStatus = 'opening' | 'ready' | 'rendered' | 'failed';
 
@@ -120,8 +162,8 @@ export interface SandboxViewOptions {
   sandbox: PageSandbox;
   /** The outer frame's window as it is now: only its messages are the shell's. */
   frame: () => unknown;
-  /** Sends the page to the shell, at the sandbox's origin only. */
-  post: (message: RenderMessage) => void;
+  /** Sends the page to the shell, and what is said to the page, at the sandbox's origin only. */
+  post: (message: RenderMessage | MarksMessage) => void;
   changed: (status: SandboxStatus) => void;
   /**
    * Every size the page reports once it is rendered, as the shell passed it on: for an embedded
@@ -129,14 +171,16 @@ export interface SandboxViewOptions {
    * page's word: finite and not negative, nothing more.
    */
   onSize?: (size: PageSize) => void;
+  /** What the marking script in the page says once it is rendered (withMarks), as the shell passed it on. */
+  onPageSaid?: (said: PageSays) => void;
 }
 
 /**
  * One opening of the shell, for one page: from the frame put in to the page rendered, or to failed
  * when the shell does not answer in time or is of another version. The time it takes to read the
  * page is not the shell's: no clock runs between ready and the page being there. A new opening (再试
- * 一次) is a new view. Once rendered, the only thing still read is the page's size, for whoever asked
- * for it (`onSize`).
+ * 一次) is a new view. Once rendered, all that is still read is the page's size and what its marking
+ * script says, for whoever asked for it (`onSize`, `onPageSaid`).
  */
 export class SandboxView {
   status: SandboxStatus = 'opening';
@@ -165,7 +209,11 @@ export class SandboxView {
       if (this.status === 'rendered') this.options.onSize?.(said);
       return;
     }
-    if (this.status === 'rendered') return;
+    if (this.status === 'rendered') {
+      const marked = this.options.onPageSaid && readShellMark(event.data);
+      if (marked) this.options.onPageSaid!(marked);
+      return;
+    }
     if (said === 'other_version') return this.fail();
     if (said === 'ready' && this.status === 'opening') {
       this.stopClock();
@@ -182,6 +230,12 @@ export class SandboxView {
     if (this.closed || this.html !== undefined) return;
     this.html = html;
     this.send();
+  }
+
+  /** To the marking script of the page, once it is rendered. */
+  tell(said: ViewerSays): void {
+    if (this.closed || this.status !== 'rendered') return;
+    this.options.post({ v: SANDBOX_VERSION, type: 'marks', ...viewerSays(said) });
   }
 
   /** Shown no more: no clock, nothing more read or sent. */

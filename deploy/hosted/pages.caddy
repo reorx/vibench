@@ -1,0 +1,18 @@
+    # The pages of the versions before (Vibench's deploy/hosted/remote.py writes them), shared by every kept
+    # release like the assets. A phone's service worker reads pages/<api>-<tunnel>.json and takes the files of
+    # the build it names from pages/<build>/. The records change with every release; the files never do. What is
+    # not there is a plain 404, never index.html: the worker tells its user to update the Mac only on a 404.
+    handle /pages/* {
+        root * /srv/vibench-web
+        @page {
+            file
+            not path /pages/*.json
+        }
+        header @page Cache-Control "public, max-age=31536000, immutable"
+        @page_manifest {
+            path *.webmanifest
+            file
+        }
+        header @page_manifest Content-Type application/manifest+json
+        file_server
+    }

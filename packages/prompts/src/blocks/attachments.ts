@@ -1,5 +1,5 @@
 import type { SessionImage } from '@vibench/protocol';
-import { findPlaceholders } from '@vibench/connection/attachments';
+import { attachmentPlaceholder, findPlaceholders } from '@vibench/connection/attachments';
 
 /** An attachment as it is on the device now. native: it goes to the agent as an image too. */
 export interface Delivered {
@@ -17,12 +17,16 @@ export interface PromptParts {
   imageOffset?: number;
   /** The issue's attachments as delivered to the session's device; a preview has none. */
   attachments?: Delivered[];
+  /** Attachments shown after the description, in the order they come there: not listed at its end. */
+  shown?: readonly Pick<Delivered, 'itemId' | 'name'>[];
 }
 
 export interface ComposedPrompt {
   text: string;
   /** The images that go along natively, in the order of their numbers. */
   images: SessionImage[];
+  /** With `shown`: how each of those is written, by its itemId; one not delivered is its placeholder. */
+  shown?: ReadonlyMap<string, string>;
 }
 
 /** Starts the list of the attachments the description does not refer to. */
@@ -40,8 +44,8 @@ export const UNREFERENCED_ATTACHMENTS = '\n\nAttachments not referenced above:\n
  * nothing to the text; it is a launch flag of the session.
  */
 export function composePrompt(parts: PromptParts): ComposedPrompt {
-  const attachments = parts.attachments ?? [];
-  if (attachments.length === 0) return { text: parts.description, images: [] };
+  const { attachments = [], shown } = parts;
+  if (attachments.length === 0 && !shown) return { text: parts.description, images: [] };
   const byName = new Map(attachments.map((attachment) => [attachment.name, attachment]));
   const numbers = new Map<string, number>();
   const images: SessionImage[] = [];
@@ -67,7 +71,15 @@ export function composePrompt(parts: PromptParts): ComposedPrompt {
     from = placeholder.end;
   }
   text += parts.description.slice(from);
+  for (const { itemId } of shown ?? []) referenced.add(itemId);
   const rest = attachments.filter((attachment) => !referenced.has(attachment.itemId));
   if (rest.length) text += UNREFERENCED_ATTACHMENTS + rest.map(reference).join('\n');
-  return { text, images };
+  if (!shown) return { text, images };
+  // Last, as they stand last: the numbers go up through the whole message.
+  const byId = new Map(attachments.map((attachment) => [attachment.itemId, attachment]));
+  const written = shown.map(({ itemId, name }) => {
+    const attachment = byId.get(itemId);
+    return [itemId, attachment ? reference(attachment) : attachmentPlaceholder(name)] as const;
+  });
+  return { text, images, shown: new Map(written) };
 }

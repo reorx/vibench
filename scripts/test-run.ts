@@ -123,13 +123,14 @@ const GROUPS: Record<string, Group> = {
     limitSeconds: 5 * 60,
     steps: [
       {
-        label: 'node --test deploy/test/{release,install,deploy-all}.test.ts',
+        label: 'node --test deploy/test/{release,install,deploy-all,deploy-all-public}.test.ts',
         command: 'node',
         args: [
           '--test',
           'deploy/test/release.test.ts',
           'deploy/test/install.test.ts',
           'deploy/test/deploy-all.test.ts',
+          'deploy/test/deploy-all-public.test.ts',
         ],
       },
     ],

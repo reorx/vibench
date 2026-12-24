@@ -1,15 +1,26 @@
 import { realpathSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AdminContext } from './context.ts';
-import { LABELS, PROBE_LABEL, plistPath, removePlist, type ServiceName } from './launchd.ts';
+import { LABELS, PROBE_LABEL, plistPath, removePlist, UPDATER_LABEL, type ServiceName } from './launchd.ts';
 import { info, identity, ownedFile, printable } from './uninstall-shared.ts';
 
-type Name = ServiceName | 'probe';
-const labelOf = (name: Name) => (name === 'probe' ? PROBE_LABEL : LABELS[name]);
+type Name = ServiceName | 'probe' | 'updater';
+const labelOf = (name: Name) =>
+  name === 'probe' ? PROBE_LABEL : name === 'updater' ? UPDATER_LABEL : LABELS[name];
+
+/** versions/<version>/bin/vibench __update run … (updater.ts): it stays loaded after it is done. */
+function updates(ctx: AdminContext, args: unknown): boolean {
+  if (!Array.isArray(args) || args.some((arg) => typeof arg !== 'string')) return false;
+  const [program, entry, verb] = args as string[];
+  const [version, ...rest] = program!.startsWith(ctx.paths.versions + '/')
+    ? program!.slice(ctx.paths.versions.length + 1).split('/')
+    : [];
+  return !!version && version !== '..' && rest.join('/') === 'bin/vibench' && entry === '__update' && verb === 'run';
+}
 
 function inspect(ctx: AdminContext, name: Name, host: boolean) {
   const label = labelOf(name);
-  const path = plistPath(ctx.osHome, label);
+  const path = name === 'updater' ? join(ctx.paths.run, 'updater.plist') : plistPath(ctx.osHome, label);
   const printed = ctx.launchctl.print(label);
   const stat = info(path);
   const refuse = () => new Error('无法确认任务归属，请核对 launchctl print 和 ' + path);
@@ -28,7 +39,9 @@ function inspect(ctx: AdminContext, name: Name, host: boolean) {
   const valid =
     name === 'probe'
       ? same([app, 'permission-probe'])
-      : !host
+      : name === 'updater'
+        ? updates(ctx, args)
+        : !host
         ? same([ctx.paths.dispatcherBin])
         : same([ctx.paths.cli, 'service-run', name]) || (name === 'dispatcher' && same([app, 'dispatcher']));
   const env = plist?.EnvironmentVariables;
@@ -55,7 +68,8 @@ function inspect(ctx: AdminContext, name: Name, host: boolean) {
 }
 
 export function inspectJobs(ctx: AdminContext, host: boolean) {
-  const names: Name[] = host ? ['dispatcher', 'server', 'probe'] : ['dispatcher'];
+  // The updater first: it would start the services again.
+  const names: Name[] = host ? ['updater', 'dispatcher', 'server', 'probe'] : ['dispatcher'];
   const jobs = names.map((name) => inspect(ctx, name, host));
   if (!host && !jobs[0]?.key)
     throw new Error('独立子设备缺少安装证据，请检查 ' + plistPath(ctx.osHome, LABELS.dispatcher) + ' 或重新安装');
@@ -74,7 +88,8 @@ export async function stopJobs(ctx: AdminContext, jobs: Jobs, host: boolean) {
     if (!job.loaded || job.name === 'probe') continue;
     verify(ctx, job, host, true);
     ctx.io.out('等待退出　' + labelOf(job.name) + '\n');
-    await ctx.services.stop(job.name);
+    if (job.name !== 'updater') await ctx.services.stop(job.name);
+    else if (!(await ctx.launchctl.stop(UPDATER_LABEL)).gone) throw new Error('更新程序停不下来，请稍后重试');
     verify(ctx, job, host, false);
     ctx.io.out('已停止　' + labelOf(job.name) + '\n');
   }
@@ -85,7 +100,7 @@ export function removeJobs(ctx: AdminContext, jobs: Jobs, host: boolean) {
     verify(ctx, job, host, false);
     if (!job.key) continue;
     // The standalone installer only bootstraps. A persistent disable would break the next install.
-    if (host && job.name !== 'probe') ctx.launchctl.disable(labelOf(job.name));
+    if (host && (job.name === 'server' || job.name === 'dispatcher')) ctx.launchctl.disable(labelOf(job.name));
     verify(ctx, job, host, false);
     removePlist(job.path);
     ctx.io.out('已删除　' + printable(job.path) + '\n');

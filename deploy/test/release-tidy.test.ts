@@ -31,7 +31,7 @@ const list = (dir: string) => readdirSync(dir).sort();
 const all = (...versions: string[]) => versions.flatMap(filesOf).sort();
 
 /** The files of a package of `version` in `dir`, as a build leaves them. */
-function place(dir: string, version: string, channel: Channel = 'local'): void {
+function place(dir: string, version: string, channel: Channel = 'local', createdAt = '2026-12-23T00:00:00.000Z'): void {
   const release: ReleaseManifest = {
     schema: 1,
     version,
@@ -41,7 +41,7 @@ function place(dir: string, version: string, channel: Channel = 'local'): void {
     archive: archiveName(version),
     sha256: 'c'.repeat(64),
     size: 1,
-    createdAt: '2026-12-23T00:00:00.000Z',
+    createdAt,
   };
   for (const name of filesOf(version))
     writeFileSync(join(dir, name), name.endsWith('.json') ? JSON.stringify(release) : name);
@@ -111,12 +111,11 @@ test('a package that cannot be tidied after is still built, with a warning', asy
   const logged: string[] = [];
   const built = await build(repo, dir, { tidy: { keep: 2, home }, log: (line) => logged.push(line) });
   assert.deepEqual(list(dir), [...before, ...filesOf(built.version)].sort());
-  assert.match(logged.at(-1)!, /^warning: .*older local packages.*JSON/);
+  assert.match(logged.at(-1)!, /^warning: .*older packages.*JSON/);
 });
 
-test('published packages, versions someone chose and files of no local package stay, and do not count', (t) => {
+test('nightly packages, versions someone chose and files of no package stay, and do not count', (t) => {
   const { dir, tidy } = world(t);
-  place(dir, '1.3.0', 'stable');
   place(dir, '1.3.0-nightly.20261223.1', 'nightly');
   place(dir, '1.3.0-rc.1');
   // Called like a local build, and not one by its release.json.
@@ -130,6 +129,18 @@ test('published packages, versions someone chose and files of no local package s
 
   tidy();
   assert.deepEqual(list(dir), [...others, ...filesOf(THIRD), ...filesOf(FOURTH)].sort());
+});
+
+test('stable packages count with the local ones, by when they were built; the installed one stays', (t) => {
+  const { dir, tidy, install } = world(t);
+  place(dir, '1.3.1', 'stable', '2026-12-22T00:00:00.000Z');
+  place(dir, '1.4.0', 'stable', '2026-12-23T10:00:00.000Z');
+  tidy();
+  assert.deepEqual(list(dir), all('1.4.0', FOURTH));
+  place(dir, '1.3.2', 'stable', '2026-12-22T00:00:00.000Z');
+  install('1.3.2', []);
+  tidy();
+  assert.deepEqual(list(dir), all('1.3.2', '1.4.0', FOURTH));
 });
 
 test('the package just built stays, however old its version says it is', (t) => {

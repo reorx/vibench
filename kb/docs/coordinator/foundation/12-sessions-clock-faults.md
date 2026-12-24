@@ -107,7 +107,7 @@ Router 定期靠简报换 session 是有意的：长对话后期路由和调度�
 - 有 Worker 在 `working`
 - 有 Worker 在 `waiting_system`
 - 有 `open` 的 Question，或等用户审阅的文件（球在用户手里）。搁置的文件不算
-- 有 `open` 且 `blocking` 的 Flag。若在等外部事件，Router 仍需另设提醒
+- 有 `open` 且 `blocking` 的 Flag，正在验证的（`10-components.md`「Flag」）不算。若在等外部事件，Router 仍需另设提醒
 - 有 Worker 在 `waiting_user`：用户已接管，球也在用户手里
 - Router 给自己留了还没到点的提醒
 - Router 用 `mute_check` 静音了一个没做完的 Task，还没到期
@@ -129,9 +129,9 @@ Router 定期靠简报换 session 是有意的：长对话后期路由和调度�
 - 下面任意一条成立，这个 Task 就不提：
   - 它依赖的 Task 或它的下级还没做完，该查的是那一个。下级自己又依赖上级的例外，照查上级。
   - 分派到它的 Worker 有一个在工作：在回合中、在等后台任务、被用户接管、回复还在路上、有输入在排队，或者看不见（设备离线、等额度）。等待检查从第一次没应起满 15 分钟、Worker 还没开回合的，不算在工作。
-  - 有关联了它的、挡住工作的 Flag；有关联了它或它的 Worker 的待答 Question；它的 Worker 交的文件在等用户审阅；有正文写了它编号的、没到点的提醒。
+  - 有关联了它的、挡住工作的 Flag，正在验证的不算；有关联了它或它的 Worker 的待答 Question；它的 Worker 交的文件在等用户审阅；有正文写了它编号的、没到点的提醒。
   - Router 用 `mute_check` 静音了它。
-- 时间从最后一次有人管它算起，取最晚的：换状态，分派，Worker 停下或归档，依赖或下级做完，关联它的 Flag 关闭或更新，Question 和审阅了结，提醒到点或取消，用户交回，静音到期，Coordinator 重新打开。
+- 时间从最后一次有人管它算起，取最晚的：换状态，分派，Worker 停下或归档，依赖或下级做完，关联它的 Flag 关闭、更新或标明正在验证，Question 和审阅了结，提醒到点或取消，用户交回，静音到期，Coordinator 重新打开。
 - 提过之后什么都没变，间隔加倍再提（40、80 分钟，最长 24 小时）。有了变化从头算。
 - 20 分钟在 `coordinator.yaml` 的 `checks.task_after` 里改。Router 不能改：被检查的一方不放宽自己的检查。
 - **静音**：Router 认为等着是正常的，用 `mute_check` 写明多久和原因，最长 24 小时（`checks.mute_task_max`），页面的 Task 详情里看得到。换了状态或它的 Worker 又开了回合，静音提前失效。Flag 也能静音，最长 7 天（`checks.mute_flag_max`），被更新或关闭就失效。

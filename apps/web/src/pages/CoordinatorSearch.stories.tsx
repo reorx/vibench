@@ -194,7 +194,7 @@ export const Phone: Story = {
   globals: { viewport: { value: 'phone', isRotated: false } },
   play: async () => {
     const menu = async () => {
-      await click('文档站和全文搜索');
+      await click(/^文档站和全文搜索/);
       await click('搜索消息');
     };
     await menu();

@@ -14,11 +14,15 @@
     "./attachments": "./src/attachments.ts",
     "./issue-ref": "./src/issue-ref.ts",
     "./artifact-page": "./src/artifact-page.ts",
+    "./page-marks": "./src/page-marks.ts",
+    "./mark-document": "./src/mark-document.ts",
+    "./strokes": "./src/strokes.ts",
     "./fixtures/push": "./fixtures/push.ts"
   },
   "scripts": {
     "test": "mise exec -- node ../../scripts/test-lock.ts vitest run ::: bun test --isolate --",
-    "typecheck": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json && tsc -p page/tsconfig.json",
+    "gen:page-marks": "mise exec -- env -u BUN_OPTIONS bun scripts/gen-page-marks.ts",
     "gen:schema": "mise exec -- bun scripts/gen-relay-schema.ts && mise exec -- bun scripts/gen-tunnel-schema.ts",
     "tunnel:contract": "mise exec -- bun scripts/tunnel-contract.ts"
   },

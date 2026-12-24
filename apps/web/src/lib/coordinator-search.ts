@@ -6,6 +6,7 @@ import type {
   CoordinatorSearchScope,
 } from './api/types.ts';
 import { mineNote, myMessages } from './coordinator-my-messages.ts';
+import { handledWords } from './coordinator-flags.ts';
 import { verdictWords } from './coordinator-reviews.ts';
 import { answerRange } from './coordinator-question.ts';
 import { isCancelled, TAGGED_CALLS, type ThreadEntry, type ThreadItem } from './coordinator-thread.ts';
@@ -282,14 +283,19 @@ function whatItIs(hit: CoordinatorSearchHit): string {
 
 /**
  * What the user's words point at, as far as a result tells: its links name the message replied to and the versions
- * it says something of, not who said it or how many comments; `review` those it gave LGTM or shelved.
+ * it says something of, not who said it or how many comments; `review` those it gave LGTM or shelved, `handled` the
+ * Flag it reports.
  */
 export function pointedAt(hit: CoordinatorSearchHit): { reply: string | null; reviewed: string | null } {
   const links = hit.kind === 'user.message' ? hit.links : [];
   const review = hit.review ?? [];
   const dealt = new Set(review.map(({ artifact }) => artifact));
   const commented = links.filter((link) => /^A\d+-\d+$/.test(link) && !dealt.has(link));
-  const words = [...review.map(verdictWords), ...(commented.length > 0 ? [`给 ${commented.join('、')} 提了意见`] : [])];
+  const words = [
+    ...(hit.handled ? [handledWords(hit.handled)] : []),
+    ...review.map(verdictWords),
+    ...(commented.length > 0 ? [`给 ${commented.join('、')} 提了意见`] : []),
+  ];
   return {
     reply: links.some((link) => /^E:\d+$/.test(link)) ? '回复一条消息' : null,
     reviewed: words.join('，') || null,

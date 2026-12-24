@@ -1,5 +1,6 @@
 import type { CoordinatorDetail, CoordinatorFlag, CoordinatorSummary } from './api/types.ts';
 import { type HomeAttention, type InboxTarget, inboxItem } from './coordinator-home.ts';
+import { flagWaits } from './coordinator-flags.ts';
 import { groupWaiting, openGroups } from './coordinator-question.ts';
 import { reviewAttention } from './coordinator-reviews.ts';
 import { askWords } from './review-words.ts';
@@ -34,7 +35,7 @@ export function fullAttention(detail: CoordinatorDetail): HomeAttention[] {
   }
   items.push(...reviewAttention(detail.reviews, detail.artifacts));
   for (const flag of detail.flags) {
-    if (flag.status === 'open' && flag.blocking) {
+    if (flagWaits(flag)) {
       items.push({
         kind: 'flag',
         n: flag.n,

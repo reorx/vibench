@@ -84,6 +84,8 @@ export function startFirstReads(page: FirstPage, { queryClient, api, sync, strea
     // The overview and the Thread's latest page.
     const { id } = page;
     void queryClient.prefetchQuery({ queryKey: queryKeys.coordinator(id), queryFn: () => coordinators.loadDetail(id) });
+    // The head says the project's name, which the overview does not have.
+    void queryClient.prefetchQuery({ queryKey: queryKeys.projects, queryFn: api.listProjects });
   } else {
     const { scope } = page;
     void queryClient.prefetchQuery(deck.read.projects());

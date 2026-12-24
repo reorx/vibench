@@ -10,6 +10,8 @@ import {
   symlinkSync,
   rmSync,
   realpathSync,
+  statSync,
+  utimesSync,
 } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -56,6 +58,9 @@ const CSP = roles ? roleVariable('vibench_web_csp') : "default-src 'none'";
 const SANDBOX_CSP = roles
   ? roleVariable('vibench_web_sandbox_csp')
   : "default-src 'none'; frame-ancestors https://app.vibench.dev";
+// What the kept pages need of a site (kb/plans/2026-12-24-continuous-release/phone-page.md). The role gets the same
+// block; one that has it not yet is tested with it put in.
+const PAGES_RULE = readFileSync('deploy/hosted/pages.caddy', 'utf8');
 const NIGHTLY = 'https://nightly.vibench.dev';
 const NIGHTLY_SANDBOX = 'https://artifact-nightly.vibench.dev';
 const SANDBOX_ORIGIN = 'https://artifact.vibench.dev';
@@ -70,6 +75,7 @@ function fixture(
   csp: string | null = CSP,
   sandboxCsp: string | null = SANDBOX_CSP,
   nightly = false,
+  apiVersion = 1,
 ) {
   const dir = join(base, build);
   mkdirSync(dir, { recursive: true });
@@ -90,7 +96,7 @@ function fixture(
     JSON.stringify({
       build,
       mode: 'hosted',
-      apiVersion: 1,
+      apiVersion,
       tunnelVersion: 1,
       origin: nightly ? NIGHTLY : 'https://app.vibench.dev',
       relayUrl: 'wss://relay.vibench.dev/ws',
@@ -257,7 +263,7 @@ async function caddy(
   if (nightly) assert.ok(split >= 0, 'missing nightly vhosts');
   const template = nightly ? sites.slice(split) : split < 0 ? sites : sites.slice(0, split);
   const suffix = nightly ? '-nightly' : '';
-  const config = (before ? beforeSandbox(template) : template)
+  const config = withPages(before ? beforeSandbox(template) : template, suffix)
     .replace('{{ ansible_managed }}', 'test')
     .replace('{{ vibench_web_csp }}', before ? CSP_BEFORE_SANDBOX : CSP)
     .replace('{{ vibench_web_sandbox_csp }}', SANDBOX_CSP)
@@ -269,8 +275,58 @@ async function caddy(
     .replace('/var/log/caddy/vibench-web' + suffix + '.log', join(base, 'access.log'))
     .replace('/var/log/caddy/vibench-artifact' + suffix + '.log', join(base, 'artifact-access.log'));
   assert.ok(!config.includes('{{'), 'every role variable of the vhost is filled in');
+  const url = `http://127.0.0.1:${port}`;
+  await startCaddy(t, base, change(config), url);
+  return { url, sandboxUrl: `http://127.0.0.1:${sandboxPort}` };
+}
+
+/** The app's site with the rule for the kept pages, before its fallback to index.html. */
+function withPages(site: string, suffix = '') {
+  if (site.includes('handle /pages/*')) return site;
+  const fallback = `    handle {\n        root * /srv/vibench-web${suffix}/current\n`;
+  assert.ok(site.includes(fallback), 'the vhost falls back to index.html in a block of its own');
+  return site.replace(fallback, PAGES_RULE.replaceAll('/srv/vibench-web', '/srv/vibench-web' + suffix) + fallback);
+}
+
+/** The app's site alone in a real Caddy, without the deploy repo: the rules a release is probed for. */
+async function plainSite(t: any, base: string, root: string, change = withPages): Promise<string> {
+  const port = await freePort();
+  const site = `http://127.0.0.1:${port} {
+    header {
+        Content-Security-Policy "${CSP}"
+        X-Content-Type-Options nosniff
+        Cache-Control no-cache
+    }
+    @private path /api /api/* /dispatcher /dispatcher/* /agent /agent/* /cli /cli/* /__download /__download/* /sandbox /sandbox/*
+    handle @private {
+        respond 404
+    }
+    handle /assets/* {
+        root * /srv/vibench-web
+        @asset file
+        header @asset Cache-Control "public, max-age=31536000, immutable"
+        file_server
+    }
+    handle {
+        root * /srv/vibench-web/current
+        @manifest {
+            path *.webmanifest
+            file
+        }
+        header @manifest Content-Type application/manifest+json
+        try_files {path} /index.html
+        file_server
+    }
+}
+`;
+  const url = `http://127.0.0.1:${port}`;
+  await startCaddy(t, base, change(site).replaceAll('/srv/vibench-web', root), url);
+  return url;
+}
+
+async function startCaddy(t: any, base: string, sites: string, url: string) {
   const configFile = join(base, 'Caddyfile');
-  writeFileSync(configFile, '{\n admin off\n auto_https off\n}\n' + change(config));
+  writeFileSync(configFile, '{\n admin off\n auto_https off\n}\n' + sites);
   const { spawn } = await import('node:child_process');
   const server = spawn('mise', ['exec', '--', 'caddy', 'run', '--config', configFile], {
     stdio: ['ignore', 'ignore', 'pipe'],
@@ -278,7 +334,6 @@ async function caddy(
   let errors = '';
   server.stderr.on('data', (data) => (errors += data));
   t.after(() => server.kill('SIGTERM'));
-  const url = `http://127.0.0.1:${port}`;
   for (let attempt = 0; attempt < 100; attempt++) {
     if (server.exitCode !== null) assert.fail(errors);
     if (
@@ -290,7 +345,6 @@ async function caddy(
       break;
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
-  return { url, sandboxUrl: `http://127.0.0.1:${sandboxPort}` };
 }
 
 roleTest(
@@ -345,6 +399,8 @@ roleTest(
       '/sandbox/',
       '/sandbox/frame.html',
       '/sandbox/frame.js',
+      '/pages/9-9.json',
+      `/pages/${'9'.repeat(40)}/index.html`,
     ]) {
       const response = await fetch(url + path);
       assert.equal(response.status, 404, path);
@@ -682,6 +738,15 @@ test('CLI builds only a named commit and rehearses only inside tmp/releases', ()
   const sandbox = cli('hosted', 'status', '--host', 'vibench-hosted', '--sandbox-probe-url', 'http://127.0.0.1:9');
   assert.notEqual(sandbox.status, 0);
   assert.match(sandbox.stderr, /--sandbox-probe-url/);
+  for (const [flags, why] of [
+    [['prune', '--host', 'vibench-hosted', '--keep-days', '0'], /--keep-days takes a number of days/],
+    [['status', '--host', 'vibench-hosted', '--keep-days', '9'], /--keep-days takes a number of days, on prune/],
+    [['prune', '--host', 'elsewhere'], /wrong host/],
+  ] as const) {
+    const refused = cli('hosted', ...flags);
+    assert.notEqual(refused.status, 0);
+    assert.match(refused.stderr, why);
+  }
 });
 
 test('relay production hooks back up SQLite and restore only relay on failed probe', () => {
@@ -951,5 +1016,302 @@ test('each hosted profile forwards its own production root and probe origins', (
     ], { encoding: 'utf8', env: { ...process.env, PATH: base } });
     assert.equal(result.status, 0, result.stderr);
     for (const arg of [profile, root, site, sandbox]) assert.ok(result.stdout.includes("'" + arg + "'"), result.stdout);
+  }
+  // prune only says what it would remove, unless told --yes.
+  const prune = (...flags: string[]) =>
+    spawnSync(
+      process.execPath,
+      ['deploy/hosted/cli.ts', 'hosted', 'prune', '--profile', 'app', '--host', 'vibench-hosted', ...flags],
+      { encoding: 'utf8', env: { ...process.env, PATH: base } },
+    ).stdout;
+  assert.match(prune('--keep-days', '60'), /'prune'.*'--keep-days' '60'/);
+  assert.doesNotMatch(prune(), /--apply/);
+  assert.match(prune('--yes'), /'--apply'/);
+});
+
+// The pages kept for Macs that are not at the newest versions (kb/plans/2026-12-24-continuous-release/phone-page.md).
+
+const DAY = 86_400;
+const id = (n: number) => n.toString(16).padStart(40, '0');
+const pagesOf = (root: string) => JSON.parse(run(root, 'status').stdout).pages as Record<string, string>;
+const record = (root: string, pair: string) => JSON.parse(readFileSync(join(root, 'pages', pair + '.json'), 'utf8'));
+/** A release of the API version, deployed; what the command printed. */
+function release(base: string, root: string, build: string, apiVersion: number, extra: Record<string, string> = {}) {
+  const { archive } = fixture(base, build, extra, CSP, SANDBOX_CSP, false, apiVersion);
+  const result = run(root, 'deploy', archive);
+  assert.equal(result.status, 0, result.stderr);
+  return JSON.parse(result.stdout);
+}
+/** The release was unpacked, or its pair left, this many days ago. */
+function aged(path: string, days: number) {
+  const then = Date.now() / 1000 - days * DAY;
+  utimesSync(path, then, then);
+}
+
+test('a release keeps its page for the phones: the record the service worker reads, its own files, no others', async (t) => {
+  const { base, root } = setup(t);
+  release(base, root, first, 191, { 'icons/icon-192.png': 'png', 'install.sh': '#!/bin/sh\n', 'third-party-licenses.md': 'MIT' });
+  const web = await import('../../apps/web/build/web-build.ts');
+  const { readPageRecord } = await import('../../apps/web/src/lib/shell-protocol.ts');
+
+  const kept = record(root, '191-1');
+  assert.deepEqual(readPageRecord(kept), kept);
+  assert.equal(kept.csp, CSP);
+  // The very cache the build's own worker fills: apps/web names it when it builds, the publisher here.
+  const { cache, files } = web.shellManifest(join(root, 'releases', first), first);
+  assert.deepEqual({ cache: kept.cache, files: kept.files }, { cache, files });
+  assert.deepEqual(Object.keys(files), [`assets/main-${first}.js`, 'icons/icon-192.png', 'index.html', 'manifest.webmanifest']);
+  assert.deepEqual(readdirSync(join(root, 'pages', first)).sort(), ['icons', 'index.html', 'manifest.webmanifest']);
+  assert.equal(readFileSync(join(root, 'pages', first, 'icons/icon-192.png'), 'utf8'), 'png');
+});
+
+test('each pair of versions has its last build; a rollback points its pair at the build in use again', (t) => {
+  const { base, root } = setup(t);
+  const [x, y, z] = [id(1), id(2), id(3)];
+  release(base, root, x, 191);
+  release(base, root, y, 191);
+  assert.deepEqual(pagesOf(root), { '191-1': y });
+  release(base, root, z, 197);
+  assert.deepEqual(pagesOf(root), { '191-1': y, '197-1': z });
+
+  assert.equal(run(root, 'rollback', x).status, 0);
+
+  // A Mac that is at 197 already still has its page.
+  assert.deepEqual(pagesOf(root), { '191-1': x, '197-1': z });
+  assert.equal(record(root, '191-1').files['index.html'], sha(x));
+});
+
+test('a release that fails its probe leaves the record of its pair as it was, its time too', (t) => {
+  const { base, root } = setup(t);
+  release(base, root, first, 191);
+  const path = join(root, 'pages/191-1.json');
+  aged(path, 3);
+  const before = [readFileSync(path, 'utf8'), Math.round(statSync(path).mtimeMs / 1000)];
+
+  assert.notEqual(run(root, 'deploy', fixture(base, second, {}, CSP, SANDBOX_CSP, false, 191).archive, 'health').status, 0);
+  assert.deepEqual([readFileSync(path, 'utf8'), Math.round(statSync(path).mtimeMs / 1000)], before);
+
+  const third = fixture(base, id(3), {}, CSP, SANDBOX_CSP, false, 197).archive;
+  assert.notEqual(run(root, 'deploy', third, 'health').status, 0);
+  assert.deepEqual(pagesOf(root), { '191-1': first });
+});
+
+test('the first release with kept pages takes those of the last ninety days from the releases still there', (t) => {
+  const { base, root } = setup(t);
+  // Pair 1 left 100 days ago; pair 2 left 80 days ago, though it came 100 days ago; pair 3 twice.
+  const before: [string, number, number][] = [[id(1), 1, 200], [id(2), 2, 100], [id(3), 3, 80], [id(4), 3, 10], [id(5), 4, 5]];
+  for (const [build, api] of before) release(base, root, build, api);
+  for (const [build, , days] of before) aged(join(root, 'releases', build), days);
+  // As the publisher before left it: no pages. One release was damaged since.
+  rmSync(join(root, 'pages'), { recursive: true });
+  writeFileSync(join(root, 'releases', id(5), 'index.html'), 'damaged');
+
+  const said = release(base, root, id(6), 6);
+
+  assert.deepEqual(pagesOf(root), { '2-1': id(2), '3-1': id(4), '6-1': id(6) });
+  assert.match(said.skipped.join(), new RegExp(`${id(5)}: checksum mismatch`));
+  const days = (Date.now() - statSync(join(root, 'pages/2-1.json')).mtimeMs) / 1000 / DAY;
+  assert.ok(Math.abs(days - 80) < 0.1, `pair 2 was left ${days} days ago`);
+});
+
+test('a page taken off the site by hand stays off; a new build of its pair brings the pair back', (t) => {
+  const { base, root } = setup(t);
+  release(base, root, id(1), 191);
+  release(base, root, id(2), 197);
+  rmSync(join(root, 'pages/191-1.json'));
+
+  release(base, root, id(3), 198);
+  assert.deepEqual(pagesOf(root), { '197-1': id(2), '198-1': id(3) });
+
+  release(base, root, id(4), 191);
+  assert.equal(pagesOf(root)['191-1'], id(4));
+});
+
+/** A small generator with a seed (mulberry32): the same trees every time. */
+function seeded(seed: number) {
+  return () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function prune(root: string, ...flags: string[]) {
+  const site = ['--profile', 'app', '--site', 'https://app.vibench.dev', '--sandbox-site', SANDBOX_ORIGIN];
+  const result = spawnSync(
+    'uv',
+    ['run', '--no-project', 'python', worker, 'prune', '--kind', 'hosted', ...site, '--root', root, '--local-test', ...flags],
+    { encoding: 'utf8' },
+  );
+  assert.equal(result.status, 0, result.stderr);
+  return JSON.parse(result.stdout);
+}
+const everyFile = (root: string) =>
+  readdirSync(root, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile() && !entry.name.startsWith('.'))
+    .map((entry) => join(entry.parentPath, entry.name).slice(root.length + 1))
+    // The link to one of releases/.
+    .filter((path) => !path.startsWith('current/'))
+    .sort();
+
+test('prune, whatever the releases and their ages: removes nothing a kept page or build uses, and leaves nothing unused', async (t) => {
+  const base = mkdtempSync(join(tmpdir(), 'hpr-prune-'));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  for (let seed = 1; seed <= 12; seed++) {
+    const random = seeded(seed);
+    const pick = (n: number) => Math.floor(random() * n);
+    const root = join(base, `${seed}`);
+    // Written as the publisher leaves them: releases one after another, some with assets of the ones before.
+    const count = 3 + pick(14);
+    let [days, api] = [40 + pick(260), 100];
+    const releases: { build: string; api: number; days: number; files: Record<string, string> }[] = [];
+    for (let n = 1; n <= count; n++) {
+      if (n > 1 && random() < 0.5) api += 1;
+      const files: Record<string, string> = { 'index.html': `page ${n}`, [`assets/own-${id(n).slice(-8)}.js`]: `own ${n}` };
+      for (const shared of [1, 2, 3, 4]) if (random() < 0.3) files[`assets/shared-0000000${shared}.js`] = `shared ${shared}`;
+      releases.push({ build: id(n), api, days, files });
+      days = Math.max(0, days - pick(60));
+    }
+    const current = releases.at(-1)!;
+    for (const { build, api, files } of releases) {
+      const manifest = { build, apiVersion: api, tunnelVersion: 1, csp: CSP, files: {} as Record<string, string> };
+      for (const [name, body] of Object.entries(files)) {
+        manifest.files[name] = sha(body);
+        for (const path of [`releases/${build}/${name}`, name.startsWith('assets/') ? name : `pages/${build}/${name}`]) {
+          mkdirSync(join(root, path, '..'), { recursive: true });
+          writeFileSync(join(root, path), body);
+        }
+      }
+      writeFileSync(join(root, 'releases', build, 'build.json'), JSON.stringify(manifest));
+      writeFileSync(join(root, `pages/${api}-1.json`), JSON.stringify({ schema: 1, build, cache: 'c', files: manifest.files, csp: CSP }));
+    }
+    symlinkSync('releases/' + current.build, join(root, 'current'));
+    // When each pair was left: when the first build of the next one came.
+    const left = new Map(releases.map(({ api }) => [api, releases.find((next) => next.api > api)?.days ?? 0]));
+    for (const [pair, ago] of left) aged(join(root, `pages/${pair}-1.json`), ago);
+    for (const { build, days } of releases) aged(join(root, 'releases', build), days);
+    writeFileSync(join(root, 'assets/leftover-00000000.js'), 'of no release');
+    // One was removed by hand: a pair that names it still needs its assets.
+    const gone = releases[pick(count - 1)]!;
+    rmSync(join(root, 'releases', gone.build), { recursive: true });
+    const there = releases.filter((release) => release !== gone);
+
+    const all = everyFile(root);
+    const would = prune(root).wouldRemove;
+    assert.deepEqual(everyFile(root), all, 'without --apply nothing is removed');
+    const { removed } = prune(root, '--apply');
+    assert.deepEqual(removed, would);
+
+    const kept = everyFile(root);
+    const name = `seed ${seed}`;
+    // Every pair the site left within ninety days, and the current one: whole.
+    const records = kept.filter((path) => /^pages\/[^/]+\.json$/.test(path));
+    assert.deepEqual(
+      records,
+      [...left].filter(([pair, ago]) => ago < 90 || pair === current.api).map(([pair]) => `pages/${pair}-1.json`).sort(),
+      name,
+    );
+    const uses = new Set<string>(records);
+    for (const path of records) {
+      const { build, files } = JSON.parse(readFileSync(join(root, path), 'utf8'));
+      for (const [file, expected] of Object.entries(files)) {
+        const at = file.startsWith('assets/') ? file : `pages/${build}/${file}`;
+        assert.equal(sha(readFileSync(join(root, at), 'utf8')), expected, `${name}: ${at}`);
+      }
+    }
+    const builds = readdirSync(join(root, 'releases'));
+    for (const { build } of there.slice(-5)) assert.ok(builds.includes(build), `${name}: one of the last five`);
+    for (const { build, days } of there) if (days < 90) assert.ok(builds.includes(build), `${name}: ${days} days old`);
+    // Nothing is left that none of them uses.
+    const named = records.map((path) => JSON.parse(readFileSync(join(root, path), 'utf8')).build);
+    for (const { build, files } of releases.filter(({ build }) => builds.includes(build) || named.includes(build)))
+      for (const file of [...Object.keys(files), 'build.json']) {
+        uses.add(`releases/${build}/${file}`);
+        uses.add(file.startsWith('assets/') ? file : `pages/${build}/${file}`);
+      }
+    assert.deepEqual(kept.filter((path) => !uses.has(path)), [], name);
+  }
+});
+
+test('after a release: the pair left behind starts its ninety days, the build before stays, what is old goes', (t) => {
+  const { base, root } = setup(t);
+  for (let n = 1; n <= 7; n++) release(base, root, id(n), n);
+  // Rolled back to the first long ago: the seventh is newer than it, and the first is what the next release replaces.
+  assert.equal(run(root, 'rollback', id(1)).status, 0);
+  for (let n = 1; n <= 7; n++) {
+    aged(join(root, 'releases', id(n)), 200 - n);
+    aged(join(root, `pages/${n}-1.json`), 120);
+  }
+
+  const { tidied } = release(base, root, id(8), 8);
+
+  assert.deepEqual(tidied.removed.releases, [id(2), id(3)]);
+  assert.deepEqual(Object.keys(pagesOf(root)), ['1-1', '8-1']);
+  // A release later the first pair is not the one before any more: its days go by when it was left, not when it came.
+  release(base, root, id(9), 9);
+  assert.deepEqual(Object.keys(pagesOf(root)), ['1-1', '8-1', '9-1']);
+  assert.equal(run(root, 'rollback', id(1)).status, 0);
+  aged(join(root, 'releases', id(1)), 200);
+
+  // Its pair now names the new build: the one before is kept for a rollback all the same.
+  release(base, root, id(10), 1);
+  assert.equal(pagesOf(root)['1-1'], id(10));
+  assert.equal(run(root, 'rollback', id(1)).status, 0);
+});
+
+test('real Caddy with deploy/hosted/pages.caddy: a phone gets the page of its Mac; what is not there is a 404', async (t) => {
+  const { base, root } = setup(t);
+  mkdirSync(join(root, 'assets'), { recursive: true });
+  const url = await plainSite(t, base, root);
+  const before = (build: string, api: number) => fixture(base, build, { 'icons/a.svg': '<svg/>' }, CSP, null, false, api).archive;
+  assert.equal(run(root, 'deploy', before(first, 191), undefined, url).status, 0);
+  const lost = join(root, 'assets', `main-${first}.js`);
+  const kept = readFileSync(lost);
+  // Of a release before, and asked for then: the probe goes by what this release writes.
+  writeFileSync(lost, 'changed on the server');
+  assert.equal(run(root, 'deploy', before(second, 197), undefined, url).status, 0);
+  writeFileSync(lost, kept);
+
+  const get = async (path: string) => {
+    const response = await fetch(url + path);
+    return { status: response.status, body: await response.text(), cache: response.headers.get('cache-control'), type: response.headers.get('content-type') };
+  };
+  const answer = await get('/pages/191-1.json');
+  assert.deepEqual([answer.status, answer.cache], [200, 'no-cache']);
+  const { build, files } = JSON.parse(answer.body);
+  assert.equal(build, first);
+  for (const [name, expected] of Object.entries(files)) {
+    const file = await get(name.startsWith('assets/') ? '/' + name : `/pages/${build}/${name}`);
+    assert.deepEqual([file.status, sha(file.body), file.cache], [200, expected, 'public, max-age=31536000, immutable'], name);
+  }
+  assert.equal((await get(`/pages/${first}/manifest.webmanifest`)).type, 'application/manifest+json');
+  for (const path of ['/pages/1-1.json', `/pages/${'9'.repeat(40)}/index.html`, '/pages/', `/pages/${first}/nothing.js`]) {
+    const { status, body, cache } = await get(path);
+    assert.deepEqual([status, cache], [404, 'no-cache'], path);
+    assert.ok(!body.includes(second), path);
+  }
+});
+
+test('a site whose rule for the kept pages is missing or wrong: the release is switched back', async (t) => {
+  const { base, root } = setup(t);
+  mkdirSync(join(root, 'assets'), { recursive: true });
+  assert.equal(run(root, 'deploy', fixture(base, first, {}, CSP, null).archive).status, 0);
+  const cases: [(site: string) => string, RegExp][] = [
+    [(site) => site, /private\/missing route must return 404: \/pages\/0-0\.json/],
+    // A record a phone keeps for a year: it would never hear of the next build of its pair.
+    [
+      (site) => withPages(site).replace('            not path /pages/*.json\n', ''),
+      /Cache-Control must be no-cache: \/pages\/2-1\.json/,
+    ],
+  ];
+  for (const [index, [change, why]] of cases.entries()) {
+    const url = await plainSite(t, base, root, change);
+    const { archive } = fixture(base, id(index + 1), {}, CSP, null, false, 2);
+    const result = run(root, 'deploy', archive, undefined, url);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, why);
+    assert.equal(JSON.parse(run(root, 'status').stdout).current, first);
+    assert.deepEqual(pagesOf(root), { '1-1': first });
   }
 });

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import { type Blocker, useBlocker } from 'react-router';
+import { unsavedEdits } from '@/app/runtime.ts';
+import { useUnsavedEdit } from '@/app/use-unsaved-edit.ts';
 
 // Leaving a prompt's or a template's page with changes not saved (prompts-pages spec, 一个提示词的页面):
 // the page asks first, in place. Each editor on the page says whether it holds a change not saved
@@ -37,12 +39,16 @@ export function useLeaveGuard(): {
       [],
     ),
   );
+  useUnsavedEdit('prompt', dirty);
   useEffect(() => {
     if (!dirty && blocker.state === 'blocked') blocker.reset();
   }, [dirty, blocker]);
   useEffect(() => {
     if (!dirty) return;
-    const ask = (event: BeforeUnloadEvent) => event.preventDefault();
+    // Not once the user was told what a reload loses, and reloads (lib/unsaved-edits.ts).
+    const ask = (event: BeforeUnloadEvent) => {
+      if (!unsavedEdits.letGo) event.preventDefault();
+    };
     window.addEventListener('beforeunload', ask);
     return () => window.removeEventListener('beforeunload', ask);
   }, [dirty]);

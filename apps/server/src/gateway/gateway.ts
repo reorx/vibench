@@ -34,6 +34,8 @@ interface GatewayHooks {
   /** A frame has come in; what is returned is called when it is dealt with. kind() is 'invalid' until it is parsed. */
   onFrame?(kind: () => string): () => void;
   authenticateDevice?(token: string): string | undefined;
+  /** Whether the dispatcher that says hello is taken now; asked before versions are compared. */
+  admits?(dispatcherId: unknown): boolean;
   allowDevice?(deviceId: string, shared: boolean): boolean;
   beforeCommand?(deviceId: string, command: Command): { code: string; message: string } | undefined;
   /** Returns what the welcome says about the sessions that run on the device (v26). */
@@ -103,6 +105,8 @@ interface Connection {
 }
 
 const GOING_AWAY = 1001;
+/** Not in CLOSE_CODES: dispatchers of every version connect again after a code they do not know. */
+const TRY_AGAIN_LATER = 1013;
 
 /** The server's end of the protocol described in kb/docs/dispatcher-protocol.md. */
 export class DispatcherGateway {
@@ -327,6 +331,9 @@ export class DispatcherGateway {
       const frame: unknown = JSON.parse(data.toString());
       // Older hello shapes must be able to reach the upgrade path before current zod validation.
       const raw = frame as { kind?: unknown; protocolVersion?: unknown; dispatcher?: { id?: unknown; version?: unknown } } | null;
+      // Before the versions: a sub-device told that they differ replaces its own program, and this Server may go back.
+      if (raw?.kind === 'hello' && this.options.hooks.admits?.(raw.dispatcher?.id) === false)
+        return this.drop(connection, TRY_AGAIN_LATER, 'the server is being updated');
       if (raw?.kind === 'hello' && Number.isInteger(raw.protocolVersion) && raw.protocolVersion !== PROTOCOL_VERSION) {
         if (connection.deviceId !== undefined) throw new Error('hello sent twice');
         const id = raw.dispatcher?.id;

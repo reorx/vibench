@@ -54,7 +54,7 @@ Coordinator 里的每个对象都有一个短 ID，每种各自从 1 数。它�
 | `worker.turn_end` | 最后一条回复；context 占用；git 的事实；这一回合动过的 Task；这一回合交的 Artifact；还在跑的后台任务数（有的话） | Worker、Task、引起这个回合的那条 entry | 正常结束的叫醒；被打断的是 `info`；记录时处于接管且输入全是会话发话的不送（`11-main-loop.md`「在 session 里和 Worker 直接谈」） |
 | `worker.message` | 中途通知或互发消息 | Worker | 通知 `act`（历史为 `info`），互发 `info` |
 | `worker.call` | Worker 的写操作：工具、参数、返回。现在有建 Task、标 `dropped`、交 Artifact、在 Issue 上留评论、建 Issue、改 Issue 状态。给 Task 加 note 不记（D293，`09-task.md`「notes」），读 Issue 不记 | Worker、动到的 Task 或 Issue（`#N`） | 不送 |
-| `system.event` | 启动失败、恢复、context 过阈值、提醒到点、Worker 停滞、空闲的提醒、全局静默、有文件没请用户看（`review_reminder`）、Question 没等到回答、用户打断、接管、交回或重新启用了一个 Worker、程序取消了 Question、换了 session、重新读取了配置、end 和 reopen | 涉及的对象 | 要处理的叫醒，其余是 `info` |
+| `system.event` | 启动失败、恢复、context 过阈值、提醒到点、Worker 停滞、空闲的提醒、全局静默、有文件没请用户看（`review_reminder`）、用户报告已处理的 Flag 没人管（`flag_reminder`）、Question 没等到回答、用户打断、接管、交回或重新启用了一个 Worker、用户打断了 Router（`router_interrupted`）、程序取消了 Question、换了 session、重新读取了配置、end 和 reopen | 涉及的对象 | 要处理的叫醒，其余是 `info` |
 | `router.call` | Router 的一次调用。MCP 工具：工具、参数、返回。内置工具（`in-project` 时）：工具名和关键参数（路径、命令），不存返回 | 动到的 Worker、Task、Issue（`#N`） | Router 自己产生的 |
 | `router.turn_end` | Router 的返回，也就是它对用户说的话 | 它回应的那个 batch 里的 entry | Router 自己产生的 |
 
@@ -116,6 +116,17 @@ Worker 忘了交 Artifact 时的底线（D272）：它在回复里写了一个�
 - 取消后 entry 留在 Thread 里，记成不会再送，原因是 `cancelled`。Router 和 Worker 完全看不到它：不进 batch、会话输入和简报，按 E 编号也读不到。因为别的原因没送出的话不隐藏。
 - 说那句话时已经发生的事不撤销：重新启用的 Worker、因此取消的 Question、接管状态都照旧。接管后只说过一句、又取消了，算没谈过。
 - 排在它后面的话照原来的顺序接着送。重复取消同一条不报错，时间不变。
+
+## 打断 Router
+
+用户能停下 Router 正在做的那一批（2026-12-23，`kb/plans/2026-12-23-router-interrupt/index.md`）。界面上的「打断」和「立刻发送」是同一个命令。
+
+- **打断是一批的第三种结局**：批记 `interrupted`，不重试，不算停下，不通知。请求之后会话丢了、出错、撞额度或结果不明，都按被打断收尾。抢在打断前面做完的照常是回复。
+- **请求记下的那一刻起，这一批的写调用全部拒绝**，读取照常。不靠设备多快停下。之前生效的不撤回，已经发给 Worker 的话也不收回。被拒绝过写调用的一批，即使自己正常结束，也按被打断收尾。
+- **命令带批号。** 那一批已经结束时什么都不改，不会停掉下一批。会话还在启动或设备够不着时先记着，能打断了再发。发出后 15 秒（只算设备够得着的时间）没停下，换一条会话，带着简报接着走。
+- 停下时写一条 `router_interrupted`：`words` 是被打断的用户的话，`calls` 是这一批里已经生效的写调用，`left` 是这一批里还没处理的别的 entry。`left` 不为空时是 `act`，否则是 `info`。这一批的 entry 不放回队列，由这条记录告诉 Router 接着处理。连着打断两次，前一条的 `words` 和 `left` 并进后一条。
+- **之后等不等用户**：排着用户给 Router 的话或回答，马上建下一批，排着的一起送。没有就等 5 分钟，这期间别的 entry 都排着。用户说话、回答 Question 就结束等待；只搁置文件、`@名字` 和会话内的话不算。
+- 界面不给这条记录单独画一行，也不算进「还排着 N 条」：被打断的那一块末尾写「你打断了这一轮」，后面接已经发给谁的话不会收回、还有几条会接着处理。
 
 ## 存和送
 
