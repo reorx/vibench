@@ -51,6 +51,8 @@ const open = async (id: string) => {
 const item = (page: HTMLElement, id: string) => page.querySelector<HTMLElement>(`[data-item="${id}"]`)!;
 const order = (page: HTMLElement) => [...page.querySelectorAll<HTMLElement>('[data-item]')].map(({ dataset }) => dataset.item);
 /** What can be done with the page shown. */
+/** The numbers the user sees, in the same order. */
+const numbers = (page: HTMLElement) => [...page.querySelectorAll('[data-item] > .head .id')].map(({ textContent }) => textContent);
 const acts = (page: HTMLElement) => [...page.querySelectorAll('.rv-dec button')].map(({ textContent }) => textContent);
 const layouts = (page: HTMLElement) => [...page.querySelectorAll('.show')].map(({ className }) => className.replace('show ', ''));
 const asks = () => body.findByRole('group', { name: '需要你审阅' }, LONG);
@@ -78,6 +80,7 @@ export const Quiet: Story = {
     expect(page).not.toHaveTextContent('没人请你审阅');
     expect(page).not.toHaveTextContent('没有列出没做到或没验到的');
     expect(order(page)).toEqual(['C4', 'C1', 'C2', 'C3']);
+    expect(numbers(page)).toEqual(order(page));
     expect(acts(page)).toEqual(['写意见']);
     await userEvent.click(within(item(page, 'C3')).getByRole('button', { name: /看对比/ }));
     // Side by side, and one under the other for what is too wide for half of the page.
@@ -161,7 +164,7 @@ export const Returned: Story = {
     const quotes = [...page.querySelectorAll('.ap-main > .ap-quote')].map(({ textContent }) => textContent);
     expect(quotes).toEqual([
       '你上次说：先把手机上做好，电脑上现在这样就行。',
-      '你上次说：复制用不上，去掉吧。说的是「按住标题能复制全名」。这一版没有写到它。',
+      '你上次说：复制用不上，去掉吧。说的是 C3「按住标题能复制全名」。这一版没有写到它。',
     ]);
     await userEvent.click(within(page).getByRole('button', { name: '关闭' }));
     await noViewer();
@@ -208,7 +211,9 @@ export const PhoneAsk: Story = {
   globals: phone,
   parameters: { url: paths.coordinatorArtifact(PAGES_ID, REVISED) },
   play: async () => {
-    const strip = (await viewer(REVISED)).querySelector<HTMLElement>('.rv-ask')!;
+    const page = await viewer(REVISED);
+    expect(numbers(page)).toEqual(order(page));
+    const strip = page.querySelector<HTMLElement>('.rv-ask')!;
     expect(strip).toHaveTextContent('要你看 2 项点一下看得到全名，再点收起 · 放不下的字换成「…」，字号不变');
     const line = parseFloat(getComputedStyle(strip).lineHeight);
     expect(strip.querySelector('dl')!.clientHeight).toBeGreaterThan(line * 1.5);

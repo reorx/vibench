@@ -118,6 +118,7 @@ export function toProjectView(row: ProjectRow): ProjectView {
     git: row.git,
     currentBranch: row.currentBranch,
     createdAt: row.createdAt,
+    deletedAt: row.deletedAt,
   };
 }
 

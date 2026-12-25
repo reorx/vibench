@@ -17,6 +17,7 @@ import { claudeEnvironment } from './agents/claude/proxy.ts';
 import { agentEnvironment } from './agents/environment.ts';
 import { accessSync, constants as fsConstants, mkdirSync, statSync } from 'node:fs';
 
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DeviceSessions } from './device-sessions.ts';
 import { DEVICE_STORE_FILE, openDeviceStore } from './session-store.ts';
@@ -36,8 +37,16 @@ import { VERSION } from './version.ts';
 import type { AgentDriver } from './agents/interface.ts';
 import { attachmentStat, attachmentWrite } from './commands/attachments.ts';
 import { fsCreate, fsRead, fsReadBytes, fsStat } from './commands/fs.ts';
+import { FolderDialog, type FolderDialogOptions } from './commands/dialog.ts';
+import { Folders } from './commands/folders.ts';
 import { repoValidate, repoChanges, repoCommits, repoStatus } from './commands/repo.ts';
-import { worktreeCreate, worktreeFastForward, worktreeRemove, worktreeStatus } from './commands/worktree.ts';
+import {
+  worktreeCreate,
+  worktreeFastForward,
+  worktreeRemove,
+  worktreeRepair,
+  worktreeStatus,
+} from './commands/worktree.ts';
 import { resolveClaudePath, type Config } from './config.ts';
 import { selfUpdate } from './self-update.ts';
 import { Connection, DEFAULT_TIMING, type Timing } from './connection.ts';
@@ -79,9 +88,14 @@ export interface DispatcherDeps {
   record?: RecordProcess;
   /** Tests: the system this runs on. */
   platform?: NodeJS.Platform;
+  /** Tests: what stands in for the system's folder window. */
+  dialog?: Pick<FolderDialogOptions, 'command'>;
   /** Tests: the monitor's interval, process table and machine figures. */
   monitor?: Pick<ProcessMonitorOptions, 'timing' | 'processTable' | 'machine'>;
 }
+
+/** Where the system puts temporary folders, also under the names its links lead to. */
+const TEMPORARY = ['/tmp', '/private/tmp', '/var/folders', '/private/var/folders'];
 
 /** Throws when state_dir is not a directory this process can write. */
 function usableStateDir(dir: string): void {
@@ -111,6 +125,8 @@ export class Dispatcher {
   private readonly privacy: PrivacyOptions;
   private readonly deadlines: AgentDeadlines;
   private readonly record: RecordProcess;
+  private readonly folders: Folders;
+  private readonly dialog: FolderDialog;
   private readonly storage: StorageMeter;
   private readonly monitor: ProcessMonitor;
   /** The sessions this dispatcher runs itself (as_…, the device store): made in run(), before connecting. */
@@ -131,6 +147,14 @@ export class Dispatcher {
     this.timing = deps.timing ?? DEFAULT_TIMING;
     this.privacy = deps.privacy ?? defaultPrivacy(config.home, agentEnvironment());
     this.deadlines = deps.deadlines ?? DEFAULT_DEADLINES;
+    const system = { home: config.home, platform: deps.platform ?? process.platform };
+    this.folders = new Folders({
+      ...system,
+      privacy: this.privacy,
+      volumes: '/Volumes',
+      leaveOut: [...TEMPORARY, tmpdir(), config.vibenchHome, config.worktreeRoot],
+    });
+    this.dialog = new FolderDialog({ ...system, ...deps.dialog });
     this.drivers = new DriverRegistry([deps.driver, ...(deps.additionalDrivers ?? [])]);
     this.record = deps.record ?? processRecorder(config.stateDir, deps.log);
     this.mcpRelay = new McpRelay({ log: deps.log, stateDir: config.stateDir });
@@ -155,6 +179,8 @@ export class Dispatcher {
                 throw new Error('self-update requires the compiled dispatcher');
               // Stop owned agents and flush their transport records before replacing and exiting.
               this.stopping = true;
+              this.folders.stop();
+              this.dialog.stop();
               this.storage.stop();
               await this.stopHerdr();
               await this.endAgentCommands();
@@ -185,6 +211,7 @@ export class Dispatcher {
               this.log.warn('could not close herdr controls after disconnect', { error: String(error) }),
             );
           this.device?.disconnect();
+          this.dialog.stop();
           for (const controller of this.inspections.keys()) controller.abort();
         },
       },
@@ -254,6 +281,8 @@ export class Dispatcher {
    */
   async shutdown(): Promise<void> {
     this.stopping = true;
+    this.folders.stop();
+    this.dialog.stop();
     await this.probes.stop();
     this.storage.stop();
     await this.stopHerdr();
@@ -422,7 +451,7 @@ export class Dispatcher {
       throw new CommandError('capability_unavailable', 'privacy permissions exist on macOS only');
     // git, statSync and a new file behind a waiting privacy prompt would hang; say so in seconds instead.
     const touched = touchedPaths(command);
-    if (touched.length) await assertReachable(touched, this.privacy);
+    if (touched.length) await assertReachable(touched, this.privacy, (target) => this.folders.probe.ask(target));
     switch (command.name) {
       case 'herdr.terminal.open':
         await this.herdr!.open(command.payload);
@@ -478,6 +507,18 @@ export class Dispatcher {
         return fsStat(command.payload);
       case 'fs.readBytes':
         return fsReadBytes(command.payload);
+      case 'fs.places':
+        return this.folders.places();
+      case 'fs.folders':
+        return this.folders.list(command.payload);
+      case 'fs.recentFolders':
+        return this.folders.recent();
+      case 'fs.createFolder':
+        return this.folders.create(command.payload);
+      case 'dialog.chooseFolder':
+        return this.dialog.choose(command.payload);
+      case 'dialog.close':
+        return this.dialog.close(command.payload);
       case 'attachment.stat':
         return attachmentStat(command.payload, this.config.attachmentRoot);
       case 'attachment.write':
@@ -490,6 +531,8 @@ export class Dispatcher {
         return worktreeRemove(command.payload);
       case 'worktree.fast_forward':
         return worktreeFastForward(command.payload);
+      case 'worktree.repair':
+        return worktreeRepair(command.payload);
       // Not behind the Claude guard: they only write the intent into the store, the package's gates hold the rest.
       case 'sessions.open':
       case 'sessions.send':
@@ -657,6 +700,10 @@ function touchedPaths(command: Command): string[] {
       return [command.payload.path];
     case 'fs.create':
       return [dirname(command.payload.path)];
+    case 'fs.createFolder':
+      return [command.payload.parent];
+    case 'worktree.repair':
+      return [command.payload.repoPath];
     case 'worktree.create':
       return [command.payload.repoPath, ...(command.payload.path ? [command.payload.path] : [])];
     case 'worktree.status':

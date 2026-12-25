@@ -2712,6 +2712,38 @@ describe('拆分 Issue 的迁移', () => {
   });
 });
 
+it('_push_gone_at only adds: the devices that get notifications keep their values, none of them gone', () => {
+  const names = readdirSync(ALL_MIGRATIONS)
+    .filter((n) => /^\d{14}_/.test(n))
+    .sort();
+  const file = join(tempDir(), 'push-gone.sqlite');
+  const client = new DatabaseSync(file);
+  const own = names.findIndex((name) => name.endsWith('_push_gone_at'));
+  migrate(drizzle({ client }), { migrationsFolder: migrationsFolder(names.slice(0, own)) });
+  insert(client, 'users', { id: 'usr_1', username: 'dev', passwordHash: 'x', createdAt: T0, updatedAt: T0 });
+  insert(client, 'push_subscriptions', {
+    id: 'psub_1',
+    userId: 'usr_1',
+    endpoint: 'https://web.push.apple.com/one',
+    p256dh: 'p',
+    auth: 'a',
+    name: 'iPhone',
+    createdAt: T0,
+    updatedAt: T0,
+    lastSuccessAt: T1,
+    deliveryScope: 'local',
+    authorizationRevision: 1,
+  });
+  const before = rowsOf(client, 'push_subscriptions');
+  client.close();
+  const db = openDatabase(file, { migrationsFolder: ALL_MIGRATIONS });
+  try {
+    expect(rowsOf(db.$client, 'push_subscriptions')).toEqual(before.map((row) => ({ ...row, goneAt: null })));
+  } finally {
+    db.$client.close();
+  }
+});
+
 it('backfills takeover only for active Workers whose latest input was in their session', () => {
   const names = readdirSync(ALL_MIGRATIONS)
     .filter((n) => /^\d{14}_/.test(n))

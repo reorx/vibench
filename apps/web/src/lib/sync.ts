@@ -8,7 +8,7 @@ import type {
   AgentVersion,
   AgentId,
   Appearance,
-  AppearanceSettings,
+  NotificationPreferences,
   HostRelayStatus,
   Device,
   DeviceDetail,
@@ -40,10 +40,11 @@ import type {
 } from './api/types.ts';
 import { tabOf } from './workbench.ts';
 import type { Review } from './plan-review.ts';
+import type { Samples } from './sound-edit.ts';
 import { tabQuestionDrafts } from './question-draft.ts';
 import { isPushMaintained, queryKeys } from './query-keys.ts';
-import { optimisticAppearance } from './signal-scheme.ts';
 import { type Timeline, oldestItemId, prependOlder, timelineFromPage, upsertItems } from './timeline.ts';
+import { WholeSetting } from './whole-save.ts';
 
 export interface ItemsReader {
   listItems(sessionId: string, query?: ItemsQuery): Promise<ItemPage>;
@@ -122,14 +123,14 @@ export class ServerSync {
    * version, for a page whose address has the number (the version itself is gone from the cache).
    */
   private readonly deletedNumbers = new Set<string>();
-  /** This page's saves of the appearance on their way (one after another: lib/appearance-save.ts). */
-  private appearanceSaves = 0;
-  /** What the server last said of the appearance while those saves were on their way: a failed one goes back to it. */
-  private appearanceHeard: Appearance | undefined;
+  readonly appearance: WholeSetting<Appearance>;
+  readonly notificationSettings: WholeSetting<NotificationPreferences>;
 
   constructor(queryClient: QueryClient, api: ItemsReader & Partial<CoordinatorApi>) {
     this.queryClient = queryClient;
     this.api = api;
+    this.appearance = new WholeSetting(queryClient, queryKeys.appearance);
+    this.notificationSettings = new WholeSetting(queryClient, queryKeys.notificationSettings);
     // Only the Coordinator pages call these; a test of the rest may give the item reads alone.
     this.coordinators = new CoordinatorSync(queryClient, api as CoordinatorApi, (sessionId) =>
       this.refreshTimeline(sessionId),
@@ -210,12 +211,32 @@ export class ServerSync {
         void this.queryClient.invalidateQueries({ queryKey: queryKeys.push });
         return;
       case 'appearance.updated':
-        if (isAppearance(event.appearance)) this.storeAppearance(event.appearance);
+        if (hasSettings(event.appearance)) this.appearance.store(event.appearance);
+        return;
+      case 'notification_settings.updated':
+        if (hasSettings(event.preferences)) this.storeNotificationPreferences(event.preferences);
         return;
       case 'update.changed':
         void this.queryClient.invalidateQueries({ queryKey: queryKeys.update });
         return;
     }
+  }
+
+  /**
+   * The account's notification settings and recorded sounds, pushed or as the answer to a write of a sound; what this
+   * page holds of a sound that is gone goes with it.
+   */
+  storeNotificationPreferences(preferences: NotificationPreferences): void {
+    this.notificationSettings.store(preferences);
+    const kept = new Set(preferences.sounds.map(({ id }) => id));
+    this.queryClient.removeQueries({
+      predicate: ({ queryKey: [kind, id] }) => kind === queryKeys.notificationSound('')[0] && !kept.has(String(id)),
+    });
+  }
+
+  /** A sound as it was recorded here: it need not be fetched back. */
+  storeNotificationSound(id: string, samples: Samples): void {
+    this.queryClient.setQueryData<Samples>(queryKeys.notificationSound(id), samples);
   }
 
   storeRelayStatus(status: HostRelayStatus): void {
@@ -242,51 +263,6 @@ export class ServerSync {
   refreshSetupGuide(): void {
     const held = this.queryClient.getQueryData<SetupGuide>(queryKeys.setupGuide);
     if (held && !held.completedAt) void this.queryClient.invalidateQueries({ queryKey: queryKeys.setupGuide });
-  }
-
-  /**
-   * The appearance as the server says it now, from a read or a push (this device's save or another's;
-   * the later one wins, updatedAt is not compared: back to the default has none). While this page's
-   * own saves are on their way it is kept to go back to, not shown: the page keeps showing what it is
-   * saving, and the last save's answer settles it. Returns what the cache is to hold (a read's result).
-   */
-  heardAppearance(appearance: Appearance): Appearance {
-    if (this.appearanceSaves === 0) return appearance;
-    this.appearanceHeard = appearance;
-    return this.queryClient.getQueryData<Appearance>(queryKeys.appearance) ?? appearance;
-  }
-
-  storeAppearance(appearance: Appearance): void {
-    this.queryClient.setQueryData<Appearance>(queryKeys.appearance, this.heardAppearance(appearance));
-  }
-
-  /** A save of the appearance leaves: the page shows `settings` at once (null: the default). */
-  startAppearanceSave(settings: AppearanceSettings | null): void {
-    const held = this.queryClient.getQueryData<Appearance>(queryKeys.appearance);
-    if (this.appearanceSaves === 0) this.appearanceHeard = held;
-    this.appearanceSaves += 1;
-    this.queryClient.setQueryData<Appearance>(queryKeys.appearance, optimisticAppearance(settings, held));
-  }
-
-  /** A save came back with what the server holds now: shown once it is the last of this page's saves. */
-  appearanceSaved(appearance: Appearance): void {
-    // A save from before dispose: another server, another cache.
-    if (this.appearanceSaves === 0) return;
-    this.appearanceSaves -= 1;
-    this.appearanceHeard = appearance;
-    if (this.appearanceSaves === 0) this.queryClient.setQueryData<Appearance>(queryKeys.appearance, appearance);
-  }
-
-  /**
-   * A save failed: back to what the server last said (`rollBack`; not when the outcome is unknown,
-   * which a read settles), and read again, which is what holds.
-   */
-  appearanceNotSaved(rollBack: boolean): void {
-    if (this.appearanceSaves === 0) return;
-    this.appearanceSaves -= 1;
-    if (rollBack && this.appearanceHeard)
-      this.queryClient.setQueryData<Appearance>(queryKeys.appearance, this.appearanceHeard);
-    void this.queryClient.invalidateQueries({ queryKey: queryKeys.appearance, exact: true });
   }
 
   /** Whole device views, from reads and pushes, merged by revision through this one cache entry. */
@@ -886,8 +862,8 @@ export class ServerSync {
     this.deletedVersions.clear();
     this.deletedNumbers.clear();
     this.removedHerdrDevices.clear();
-    this.appearanceSaves = 0;
-    this.appearanceHeard = undefined;
+    this.appearance.forget();
+    this.notificationSettings.forget();
   }
 
   /** A project's issues that were just read, each merged with the one in the cached list. */
@@ -1408,7 +1384,7 @@ function withVersion(list: IssueItem[], version: IssueItemVersion): IssueItem[] 
   );
 }
 
-function isAppearance(value: unknown): value is Appearance {
+function hasSettings(value: unknown): boolean {
   const settings = typeof value === 'object' && value !== null ? (value as { settings?: unknown }).settings : undefined;
   return typeof settings === 'object' && settings !== null;
 }

@@ -8,4 +8,6 @@ export const mutationKeys = {
   sessionAnswer: (sessionId: string | null | undefined) => ['session-answer', sessionId] as const,
   /** Every save of the account's appearance (lib/appearance-save.ts), from whichever part of the page. */
   appearance: ['appearance'] as const,
+  /** Every save of which notices the account wants and with what sound (通知类型). */
+  notificationSettings: ['notification-settings'] as const,
 };

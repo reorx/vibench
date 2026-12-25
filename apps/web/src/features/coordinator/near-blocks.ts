@@ -75,16 +75,17 @@ export function watchNear(scroll: HTMLElement, onNear: () => void, onResize: () 
 
 /**
  * The marked elements (`data-anchor`) in the blocks near `scroll`'s view (`view`: its box), in order. A block drawn
- * since the observer last said is measured itself. Not watched: every marked element in the column.
+ * since the observer last said is measured itself, and every block when the column was just taken elsewhere (`jumped`):
+ * what the observer said is of the old view until the next frame. Not watched: every marked element in the column.
  */
-export function marksNear(scroll: HTMLElement, view: { top: number; bottom: number }): HTMLElement[] {
+export function marksNear(scroll: HTMLElement, view: { top: number; bottom: number }, jumped = false): HTMLElement[] {
   const column = columns.get(scroll);
   const content = scroll.firstElementChild;
   if (!column || !content) return [...scroll.querySelectorAll<HTMLElement>('[data-anchor]')];
   const margin = (view.bottom - view.top) * NEAR;
   const marks: HTMLElement[] = [];
   for (const block of content.children) {
-    if (column.told.has(block)) {
+    if (!jumped && column.told.has(block)) {
       if (!column.near.has(block)) continue;
     } else {
       const { top, bottom } = block.getBoundingClientRect();

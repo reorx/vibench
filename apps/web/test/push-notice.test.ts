@@ -15,7 +15,9 @@ import {
   GENERIC_TEXT,
   type NoticeOwner,
   noticeBelongs,
+  notificationOptions,
   OTHER_HOST_TEXT,
+  pageNotice,
   pushDisplay,
 } from '../src/lib/push-notice.ts';
 
@@ -97,7 +99,7 @@ describe('当前版本、属于这个页面的推送：照卡片的说法显示'
   it.each([
     ['托管', pushEnvelopes.hostedEnabled, HOSTED],
     ['本机', pushEnvelopes.localEnabled, LOCAL],
-  ])('%s的「通知已开启」：没有 tag，点开到账号页', (_name, envelope, owner) => {
+  ])('%s的「通知已开启」：没有 tag，点开到「通知」页', (_name, envelope, owner) => {
     const shown = pushDisplay(text(envelope), owner, NOW);
     expect(shown.title).toBe('通知已开启');
     expect(shown.body).toBe('有 Issue 等你处理时，这台设备会收到通知。');
@@ -106,7 +108,7 @@ describe('当前版本、属于这个页面的推送：照卡片的说法显示'
       kind: 'vibench-notice',
       hostId: envelope.hostId,
       apiVersion: API_VERSION,
-      path: '/account',
+      path: '/notifications',
     });
   });
 
@@ -115,7 +117,7 @@ describe('当前版本、属于这个页面的推送：照卡片的说法显示'
     ['本机', pushEnvelopes.localTest, LOCAL],
   ])('%s的测试通知', (_name, envelope, owner) => {
     const shown = pushDisplay(text(envelope), owner, NOW);
-    expect(shown).toMatchObject({ title: 'Vibench', body: '这是一条测试通知。', data: { path: '/account' } });
+    expect(shown).toMatchObject({ title: 'Vibench', body: '这是一条测试通知。', data: { path: '/notifications' } });
     expect(shown.tag).toBeUndefined();
   });
 });
@@ -510,5 +512,31 @@ describe('Question 的再通知', () => {
     expect(show({ ...reminder, ref: 'F2' })).toMatchObject(GENERIC_TEXT);
     // A file waited longest, and none is counted.
     expect(show({ ...reminder, ref: 'E:70' })).toMatchObject(GENERIC_TEXT);
+  });
+});
+
+// An open page shows a Coordinator's notice itself (kb/plans/2026-12-25-notification-sound/page-alerts.md, A1): what it
+// shows must be what the push would have been, or the two would read as two things.
+describe('页面自己弹的', () => {
+  const owners = [
+    ['托管', HOSTED, PUSH_FIXTURE_HOST_ID],
+    ['本机', LOCAL, null],
+  ] as const;
+  for (const [name, owner, hostId] of owners)
+    it.each(Object.entries(coordinatorNotices))(`${name}的 %s：和同一条的 Web Push 一字不差`, (_name, notice) => {
+      const pushed = pushDisplay(text({ apiVersion: API_VERSION, hostId, notice }), owner, NOW);
+      expect(pageNotice(notice, hostId, NOW)).toEqual(pushed);
+      expect(pushed).not.toMatchObject(GENERIC_TEXT);
+    });
+
+  it('读不懂的：不弹，留给 Web Push 说', () => {
+    expect(pageNotice({ ...coordinatorNotices.question, ref: 'x' }, null, NOW)).toBeNull();
+  });
+
+  it('交给浏览器的参数：没有 tag 时不带 renotify（浏览器会拒绝）', () => {
+    const shown = pageNotice(coordinatorNotices.question, null, NOW)!;
+    expect(notificationOptions(shown)).toMatchObject({ body: shown.body, tag: shown.tag, renotify: true, data: shown.data });
+    const enabled = pushDisplay(text(pushEnvelopes.localEnabled), LOCAL, NOW);
+    expect(notificationOptions({ ...enabled, renotify: true })).not.toHaveProperty('renotify');
   });
 });

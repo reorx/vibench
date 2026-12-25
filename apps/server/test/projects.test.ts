@@ -1,5 +1,5 @@
 import fc from 'fast-check';
-import * as projectRules from '../src/domain/projects.ts';
+import * as projectRules from '../src/domain/project-folder.ts';
 import { startedBy } from './support/engine.ts';
 import { describe, expect, it } from '@vibench/test-kit';
 import { sessions } from '../src/db/schema.ts';

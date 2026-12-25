@@ -15,6 +15,8 @@
 }
 .fb::backdrop { background: rgb(20 24 30 / 38%); }
 .fb-panel { display: flex; flex-direction: column; max-height: calc(100dvh - 32px); }
+/* 报问题的两个标签高度一样，切换时标签和底部的按钮不跳。别的几页跟着内容走 */
+.fb:is([data-tab=public], [data-tab=mail]) .fb-panel { height: min(744px, calc(100dvh - 32px)); }
 .fb header { padding: 14px var(--pad) 0; }
 .fb-row, .fb-actions, .fb-tabs { display: flex; align-items: center; gap: 10px; }
 .fb-row { min-height: 36px; }
@@ -33,12 +35,22 @@
 .fb button:disabled { opacity: .55; cursor: default; }
 .fb :is(button,a):hover { text-decoration: underline; text-underline-offset: 3px; }
 .fb svg { flex: none; width: 16px; height: 16px; }
+.fb .fb-back { margin-left: -4px; }
 .fb [aria-label="关闭反馈"] { width: 36px; margin-right: -8px; }
 .fb [aria-label="关闭反馈"] svg { width: 20px; height: 20px; }
 .fb-tabs { background: var(--secondary); border-radius: 10px; padding: 3px; margin: 10px 0 14px; gap: 3px; }
 .fb-tabs button { flex: 1; min-height: 36px; font-size: 14px; color: var(--muted-foreground); }
 .fb-tabs button[aria-pressed=true] { background: var(--card); color: var(--foreground); border-radius: 8px; font-weight: 600; box-shadow: 0 1px 4px #0002; }
-.fb-body { padding: 0 var(--pad) 12px; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.fb-body { flex: 1; padding: 0 var(--pad) 12px; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.fb[data-tab=idea] .fb-body { padding-top: 8px; }
+/* 第一步：先问要反馈什么 */
+.fb-ask { padding-top: 6px; }
+.fb-ask p { color: var(--muted-foreground); margin-bottom: 10px; }
+.fb .fb-ask button { display: flex; width: 100%; justify-content: flex-start; gap: 13px; text-align: left; padding: 14px; margin-bottom: 10px; border: 1px solid var(--panel-edge); border-radius: 11px; font-size: 15px; line-height: 1.45; }
+.fb .fb-ask button:hover { background: var(--secondary); text-decoration: none; }
+.fb .fb-ask button span { flex: 1; font-weight: 600; }
+.fb .fb-ask button small { font-weight: 400; }
+.fb .fb-ask button svg { width: 19px; height: 19px; color: var(--muted-foreground); }
 .fb small, .fb-to { display: block; color: var(--muted-foreground); font-size: 13px; line-height: 1.55; }
 .fb .fb-to { display: flex; flex-wrap: wrap; gap: 7px; }
 .fb-to strong { user-select: all; -webkit-user-select: all; font-size: 14px; color: var(--foreground); font-weight: 550; margin-right: auto; }
@@ -61,6 +73,8 @@
 @media (max-width: 600px) {
   .fb { --pad: 16px; margin: auto 0 0; width: 100%; border-radius: 16px 16px 0 0; }
   .fb-panel { max-height: calc(100dvh - max(18px, env(safe-area-inset-top))); }
+  .fb:is([data-tab=public], [data-tab=mail]) .fb-panel { height: min(772px, calc(100dvh - max(18px, env(safe-area-inset-top)))); }
+  .fb-ask { padding-bottom: max(14px, env(safe-area-inset-bottom)); }
   .fb footer { padding-bottom: max(14px, env(safe-area-inset-bottom)); }
   .fb-actions :is(a,button) { font-size: 13px; min-height: 44px; }
   .fb-actions :last-child:is(a,button) { flex: 1; }

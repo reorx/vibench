@@ -1,0 +1,24 @@
+{
+  "kind": "result",
+  "id": "cmd_folder",
+  "name": "fs.folders",
+  "ok": true,
+  "payload": {
+    "path": "/Users/me",
+    "folders": [
+      {
+        "name": "Code",
+        "git": false
+      },
+      {
+        "name": "Documents",
+        "git": null
+      },
+      {
+        "name": "dotfiles",
+        "git": true
+      }
+    ],
+    "truncated": false
+  }
+}

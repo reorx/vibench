@@ -1,6 +1,6 @@
 ---
 created: 2026-11-15
-updated: 2026-12-22
+updated: 2026-12-25
 tags:
   - server
   - implementation
@@ -198,7 +198,7 @@ Reporter 与回报（Agent 的写入统一经过 Reporter 回报）：
 | `devices.ts`、`device-checks.ts`、`device-access.ts`、`pairing.ts` | 设备和它的 Vibench 根目录；检查清单；设备访问授权（改动串行执行）；Dispatcher 的配对码。 |
 | `herdr.ts`、`herdr-status.ts`、`herdr-terminals.ts` | herdr 的 Agent 目录和通知、连接状态、终端。 |
 | `monitor.ts` | 设备的进程与资源，见下面「设备的进程监控」。 |
-| `push.ts` | Web Push，见下面「Web Push」。 |
+| `push.ts`、`page-alerts.ts`、`notification-settings.ts`、`notification-sounds.ts` | Web Push；开着的页面自己弹的通知；哪些类型要、用哪个提示音；用户录的提示音。见下面「Web Push」。 |
 | `removal-references.ts` | 删除时的引用盘点，见下面「会话删除」。 |
 
 ### `src/http/`
@@ -358,6 +358,8 @@ Reporter 与回报（Agent 的写入统一经过 Reporter 回报）：
 - 每次发送（首次、测试、重试）只带订阅 id 和授权版本，发送前重读这一行，核对 hosted 的主机 ID 和钥匙仍是当前的；结果只写同一授权版本的行。
 - 删通行密钥在 `auth/passkeys.ts` 的同一事务里删它开的订阅，`Revocation.pushSubscriptionIds` 让 runtime 取消重试；leave、join 经 `hostChanged` 删旧主机 ID 的订阅。
 - 测试用 `RuntimeOptions.pushSender` 替换出站请求，`runtime.push` 是同一个服务。`test/push-hosted.test.ts` 是归属、撤权竞态和信封。
-- **Coordinator 通知的调度**（`domain/coordinator-notices.ts`，11b）：包的 `onChange` 之后和每次 `tick` 扫一遍没了结的 `crd_notices`。每条先问包的 `notices.check`（还成立没有、过没过时效），不成立就了结。提问和回复还看同一 Coordinator 的工作页操作、发言和回答。通知后的动作使通知按 `seen` 了结，停止后续重试。`hold` 时先不建投递行，下一轮再看，已有投递行则照常重试。开始投递时按 `push.targets()` 给当时的每个订阅建一行 `coordinator_notice_deliveries`，一个都没有就 `no_targets`。到点的行先认领（`claimed_until` 写成一分钟后，只认领没人认领或认领已过期的），再交给 `push.sendCoordinator`；发送不在扫的时候等，所以一次卡住的发送不挡别的行，认领过期后别的扫可以再认领它。结果只记在 `claimed_until` 还是自己写的那个值的行上：认领过期后才回来的结果什么都不改。`sendCoordinator` 发之前重读订阅（行没了、授权版本变了、不是当前的：`skipped`），结果是 `sent`、`skipped`、`rejected`（别的 4xx）或 `retryable`（没有回答、429、5xx、Server 正在关）。所有行都不是 `pending` 时了结：有一个 `sent` 就是 `delivered`，否则 `no_targets`。`tick` 每 10 分钟删一次了结满一周的通知和它们的投递行：两张表在同一个事务里删（包的 `notices.purge` 收一个回调，Server 在里面删投递行），中途停下两边都不删；每个 Coordinator 编号最大的那条通知不删，包按「最大编号加一」给新通知编号，所以一个编号不会再用第二次，旧的投递行和推送里的 `noticeId` 不会被新通知认成自己的。投递行按写入的先后读（`rowid`），发送的先后就是订阅建立的先后。
+- **Coordinator 通知的调度**（`domain/coordinator-notices.ts`，11b）：包的 `onChange` 之后和每次 `tick` 扫一遍没了结的 `crd_notices`。每条先问包的 `notices.check`（还成立没有、过没过时效），不成立就了结。提问和回复还看同一 Coordinator 的工作页操作、发言和回答。通知后的动作使通知按 `seen` 了结，停止后续重试。`hold` 时先不建投递行，下一轮再看，已经开始投递的照常重试。开始投递时先问 `NotificationSettingsService.wantedBy(event)` 哪些账号开着这一类，一个都没有就了结成 `off`；有的话按 `push.targets(账号)` 给它们当时的每个订阅建一行 `coordinator_notice_deliveries`，同时向它们开着的页面发 `notice` 事件。到点的行先认领（`claimed_until` 写成一分钟后，只认领没人认领或认领已过期的），再交给 `push.sendCoordinator`；发送不在扫的时候等，所以一次卡住的发送不挡别的行，认领过期后别的扫可以再认领它。结果只记在 `claimed_until` 还是自己写的那个值的行上：认领过期后才回来的结果什么都不改。`sendCoordinator` 发之前重读订阅（行没了、授权版本变了、不是当前的：`skipped`），结果是 `sent`、`skipped`、`rejected`（别的 4xx）或 `retryable`（没有回答、429、5xx、Server 正在关）。所有行都不是 `pending` 时了结：有一个 `sent` 或被页面弹过就是 `delivered`，否则 `no_targets`。`retryable` 只在 30 秒后再试一次，第二次还是就记成 `rejected`；到点 2 分钟后还没发的行记成 `skipped`。`tick` 每 10 分钟删一次了结满一周的通知和它们的投递行：两张表在同一个事务里删（包的 `notices.purge` 收一个回调，Server 在里面删投递行），中途停下两边都不删；每个 Coordinator 编号最大的那条通知不删，包按「最大编号加一」给新通知编号，所以一个编号不会再用第二次，旧的投递行和推送里的 `noticeId` 不会被新通知认成自己的。投递行按写入的先后读（`rowid`），发送的先后就是订阅建立的先后。
+- **开着的页面**（`domain/page-alerts.ts`，规则见 server-api「页面提醒」）：`PageAlerts` 只在内存里记三样：哪条推送连接背后的页面负责提醒、每条通知什么时候发的事件、它被哪个订阅的浏览器认领了。`covers` 的订阅建行时 `nextAttemptAt` 晚 3 秒，每秒的 `tick` 到点再扫，不另挂定时器。扫的时候先把不用发的行记账（页面弹过：`sent`；晚了：`skipped`），再发剩下的。认领成功就 `kick`，通知马上了结。连接断开时 `StreamRegistry` 的清理调 `drop`。
+- 失效的订阅留在表里（`goneAt`），`current(row)` 对它返回 false。读 `push_subscriptions` 的地方不能把「有这一行」当成「能发」，要经 `push.targets(账号)` 或 `PushSubscriptionView.requiresReenable`。
 - 截短在 `push.ts` 的 `fitCoordinatorNotice`：对着托管的信封量 UTF-8 字节，标题截到 80 个码点，再二分找 `text` 能留下的最多码点（`test/push-coordinator.property.test.ts` 是固定种子的 property test）。
 - 测试：`test/coordinator-notices.test.ts` 用真的 `PushService`、受控的发送函数（能扣住一次发送）和假时钟；`runtime.coordinatorNotices.idle()` 等到没有在途的发送，`halt()` / `resume()` 停下和恢复扫描。崩溃用 harness 的 `crash()`：停定时器、关 HTTP 和库、不等在途的发送、从清理里摘掉，`runtime.close({ crash: true })` 让在途发送的结果不再记账。

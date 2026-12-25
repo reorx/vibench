@@ -219,6 +219,7 @@ describe('worktree (v8)', () => {
       'worktree.status',
       'worktree.remove',
       'worktree.fast_forward',
+      'worktree.repair',
     ]);
   });
 });
@@ -294,8 +295,8 @@ describe.each(['agent.inspect'])('%s claudeAuth (v25)', (name) => {
 });
 
 describe('connection constants', () => {
-  it('is at protocol version 52: the welcome says after how many days the input and output of old steps go', () => {
-    expect(PROTOCOL_VERSION).toBe(52);
+  it('is at protocol version 53: a folder of the device can be chosen', () => {
+    expect(PROTOCOL_VERSION).toBe(53);
     expect(ERROR_CODES).toContain('mcp_not_connected');
     expect(fixture('hello').protocolVersion).toBe(PROTOCOL_VERSION);
     expect(fixture('welcome').protocolVersion).toBe(PROTOCOL_VERSION);

@@ -2,6 +2,7 @@ import { ROUTER_AGENTS } from '@vibench/coordinator';
 import type { DevicePermissionReport, SetupGuide, SetupGuideAction } from '@vibench/http';
 import type { AgentId } from '@vibench/protocol';
 import { and, count, eq } from 'drizzle-orm';
+import { liveProjects } from '../live-projects.ts';
 import type { WebEventBus } from '../../bus.ts';
 import type { Db } from '../../db/client.ts';
 import { passkeys, projects, setupGuide } from '../../db/schema.ts';
@@ -186,7 +187,7 @@ export class SetupGuideService {
       preferenceFile,
       phoneLinked: this.phoneLinked(),
       projects: deviceId
-        ? db.select({ n: count() }).from(projects).where(eq(projects.deviceId, deviceId)).get()!.n
+        ? db.select({ n: count() }).from(projects).where(and(liveProjects, eq(projects.deviceId, deviceId))).get()!.n
         : 0,
       firstRunDelivered: row.firstCoordinatorId !== null && firstRunDelivered(db, row.firstCoordinatorId),
     };

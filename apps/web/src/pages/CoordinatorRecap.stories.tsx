@@ -5,10 +5,11 @@ import { replyAdvance } from '@/storybook/coordinator/work-demo.ts';
 import { playCoordinator } from '@/storybook/fake-server/coordinators.ts';
 import { storyRouter } from '@/storybook/route.ts';
 import { server } from '@/storybook/runtime.ts';
+import { PANEL_ID, panelWorld } from '@/storybook/scenes/coordinator-panel.ts';
 import { AGY, RECAP_ID, recapWorld } from '@/storybook/scenes/coordinator-recap.ts';
 import { CoordinatorsPage } from './CoordinatorsPage.tsx';
 
-// Recap（kb/docs/coordinator/ui/02-work.md「Recap」）：点按钮先确认从哪里开始、在输入框打 `/`、消息线上的
+// Recap（kb/docs/coordinator/ui/02-work.md「Recap」）：点按钮先确认从哪里开始、以前的那几张、在输入框打 `/`、消息线上的
 // 卡片。场景照 kb/plans/2026-12-16-recap.html「界面」里的那段记录。
 
 const meta = {
@@ -59,7 +60,24 @@ const fromMenu = async () => {
   await userEvent.click(await body().findByRole('menuitem', { name: /Recap/ }));
 };
 
-export const Work: Story = { name: '自己走一遍 · 点 Recap，或在输入框打 /' };
+const panel = { url: paths.coordinator(PANEL_ID), world: panelWorld() };
+const past = () => body().findByRole('dialog', { name: 'Recap 历史' });
+const rows = async () =>
+  (await within(await past()).findAllByRole('listitem')).map((row) => within(row).getByRole('button'));
+/** The card the reader was taken to: open, lit, in view, with the way back to the end. */
+const landed = async (words: string) => {
+  const card = (await body().findByText(words, { selector: '.rc-head' })).closest<HTMLElement>('.recap')!;
+  await waitFor(() => expect(card).toHaveFocus());
+  expect(card).toHaveAttribute('data-lit');
+  expect(card).not.toHaveClass('old');
+  const { top } = card.getBoundingClientRect();
+  expect(top).toBeGreaterThanOrEqual(0);
+  expect(top).toBeLessThan(window.innerHeight / 2);
+  await button(/回到最新/);
+  return card;
+};
+
+export const Work: Story = { name: '自己走一遍 · 点 Recap 或 Overview，看历史，或在输入框打 /', parameters: panel };
 
 export const Start: Story = {
   name: '点按钮：默认从你上一条消息开始，回车就发；输入框里写了一半的话不动',
@@ -83,6 +101,38 @@ export const Start: Story = {
     playCoordinator(server, RECAP_ID, (demo) => replyAdvance(demo));
     await body().findByText('演示：这段时间的事都在这里。');
     expect((await cards()).map((card) => card.classList.contains('old'))).toEqual([true, false]);
+  },
+};
+
+export const History: Story = {
+  name: '面板里查看历史：返回时写的字还在；点一条跳到那张卡片，自动展开，也能收起',
+  parameters: panel,
+  play: async () => {
+    await userEvent.type(await input(), '写了一半');
+    await click('Recap');
+    await asking();
+    await userEvent.type(await own(), '从昨天开始');
+    await click(/查看历史\s*5 条/);
+    expect((await rows()).map((row) => row.textContent)).toEqual([
+      expect.stringMatching(/^14:06落地页的十二条建议/),
+      expect.stringMatching(/^08:52nightly 双站/),
+      expect.stringMatching(/^昨天 13:10落地页和调查页/),
+      expect.stringMatching(/21:48向导的页面设计/),
+      expect.stringMatching(/09:05六件审计的清理/),
+    ]);
+    fits();
+    await waitFor(async () => expect(await button('返回')).toHaveFocus());
+    await userEvent.keyboard('{Enter}');
+    expect(await own()).toHaveValue('从昨天开始');
+    expect(going(await asking())).toBe('/recap 从昨天开始');
+    await click(/查看历史/);
+    await userEvent.click((await rows())[4]!);
+    const card = await landed('六件审计的清理都做完了；落地页的第一版等你看，看完才能写文案。');
+    expect(body().queryByRole('dialog', { name: 'Recap 历史' })).toBeNull();
+    expect(await input()).toHaveValue('写了一半');
+    expect(sends()).toEqual([]);
+    await userEvent.click(within(card).getByRole('button', { expanded: true }));
+    expect((await cards())[0]).toHaveClass('old');
   },
 };
 
@@ -293,16 +343,25 @@ export const PhoneLongQuote: Story = {
   },
 };
 
-export const PhoneWriting: Story = {
-  name: '手机：正在整理',
-  parameters: { world: recapWorld('writing') },
+export const PhoneHistory: Story = {
+  name: '手机：历史在同一个弹框里，后退一次回到第一层，再后退回到消息；点一条跳到那张卡片',
+  parameters: panel,
   globals: phone(),
-};
-
-export const PhoneFailed: Story = {
-  name: '手机：没写成',
-  parameters: { world: recapWorld('failed') },
-  globals: phone(),
+  play: async () => {
+    await fromMenu();
+    await click(/查看历史\s*5 条/);
+    await rows();
+    fits();
+    await storyRouter.current!.navigate(-1);
+    await asking();
+    await storyRouter.current!.navigate(-1);
+    await waitFor(() => expect(asked()).toBeNull());
+    await fromMenu();
+    await click(/查看历史/);
+    await userEvent.click((await rows())[3]!);
+    await landed('向导的页面设计已经合入；分发定了先做安装脚本，Homebrew 放到 1.0.0 之后。');
+    expect(body().queryByRole('dialog')).toBeNull();
+  },
 };
 
 export const PhoneDark: Story = {

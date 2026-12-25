@@ -43,6 +43,20 @@ Dispatcher 主动连接 Server 的 WebSocket 地址 `/dispatcher/ws`。消息是
 线上没有 `session.*` 命令、`event` 和 `ack`：它们在 B10 删了（见「协议 v29」）。设备自己的 runner 调 Agent 驱动用的 `session.start` 一族和驱动产生的 `session.*` 事件还在，是设备内部的调用和事件，见「设备本地的调用和事件」。
 
 
+## 协议 v53：选文件夹
+
+七条新命令，给网页上选文件夹的窗口和「换文件夹」用。设备只说磁盘上有什么，哪个文件夹是 Project、删除过没有、范围是不是太大，都由 Server 判断。
+
+- **`fs.places`** 给起点：家目录，桌面、文稿、下载（家目录里有这个名字才给），macOS 上再加 `/Volumes` 里的外接磁盘。只看名字，不打开它们，所以不会引出授权框。
+- **`fs.folders`** 列一个文件夹里的文件夹，也列指向文件夹的符号链接，按名字排，最多 2000 个，多了 `truncated` 为 true。macOS 上不列 `.app` 这类包。`hidden` 不给时，点开头的和系统标了隐藏的不列。`git` 说里面有没有 `.git`；下一级本身在受保护的位置时不去看，给 null（那里的符号链接照列）。
+- **`fs.recentFolders`** 是用户用 Claude Code、Codex 开过的文件夹，读两家自己的记录，读不出来就当没有。归到仓库根目录、去重，不在了的、worktree、临时目录、Vibench 自己的目录和家目录不列。在受保护位置里的照列，不去看它还在不在。最近的在前，最多 50 个。
+- **`fs.createFolder`** 在 `parent` 下新建一个。已经有东西是 `file_exists`。
+- **`dialog.chooseFolder`** 在这台设备的屏幕上打开系统自己的选择窗口，**用户选完才答复**：选了是路径，取消、被 `dialog.close` 关掉、满 10 分钟都是 `path: null`。一台设备同时只开一个，再开是 `dialog_open`（新错误码）。连接断开时窗口跟着关。只有 macOS 有，别的系统是 `capability_unavailable`。
+- **`dialog.close`** 按 `id` 关掉窗口，已经关了的也算成功。
+- **`worktree.repair`** 在主仓库挪了地方以后运行 `git worktree repair`。`paths` 是跟着它一起挪走的 worktree 现在的位置，仓库里没有记录它们去了哪，要由 Server 给。
+
+`fs.folders`、`fs.createFolder`、`repo.validate` 和 `worktree.repair` 落在受保护的位置时，先看能不能打开，等着人回答是 `privacy_pending`，被拒是 `privacy_denied`（「隐私授权的错误码」）。用户一边看网页一边去点「允许」，网页会每几秒再问一次，所以这里的探针不会到期就结束，再问时接着等同一个，授权框只弹一次。
+
 ## 协议 v52：旧步骤的输入和输出到期清理
 
 `welcome.sessionsConfig` 多一个 `stepDetailDays`：会话停下满这么多天，设备就清掉它每一步的完整输入和输出，0 表示不清。值来自 Server 的 `VIBENCH_STEP_DETAIL_RETENTION_DAYS`（默认 7）。设备存进 `as_meta`（键 `step_detail_days`），没连上时沿用上一次的，从来没收到过就不清。
@@ -770,12 +784,19 @@ Codex 会话默认隐藏 `herdr` 和 `herdr-coordinator`，避免模型按全局
 | `fs.create` | 新建一个文本文件，已有的不动（v40）。 | 无。 |
 | `fs.stat` | 读取普通文件的元数据，可选算 SHA-256。 | 路径、大小、修改时间，可选哈希。 |
 | `fs.readBytes` | 从 offset 开始读最多 4 MiB 字节。 | 路径、offset、大小、修改时间、base64、eof。 |
+| `fs.places` | 选文件夹从哪开始（v53）。 | 家目录、桌面、文稿、下载、外接磁盘。 |
+| `fs.folders` | 列一个文件夹里的文件夹（v53）。 | 名字、是不是 git 仓库、有没有列全。 |
+| `fs.recentFolders` | 用 Claude Code、Codex 开过的文件夹（v53）。 | 路径、哪一家、最近一次的时间。 |
+| `fs.createFolder` | 新建一个文件夹，已有的不动（v53）。 | 路径。 |
+| `dialog.chooseFolder` | 在设备的屏幕上打开系统的选择窗口，选完才答复（v53）。 | 选中的路径，取消是 null。 |
+| `dialog.close` | 关掉那个窗口（v53）。 | 无。 |
 | `attachment.stat` | 查看附件副本是否已在设备上（v12）。 | 路径、是否已在且相同。 |
 | `attachment.write` | 分块写入附件副本，最后一块校验后改名（v12）。 | 路径、是否已写完。 |
 | `worktree.create` | 创建或在原路径重建 worktree 和任务分支。 | 路径、分支、目标分支、起点提交、是否新建了分支。 |
 | `worktree.status` | 用 git 查看 worktree 和任务分支。 | 目录和分支在不在、最后一次提交、领先/落后、未提交改动、会不会冲突、是否已并入。 |
 | `worktree.remove` | 复制 `tmp/` 后删除 worktree 目录，已并入的分支一并删除。 | 分支是否已不存在、`tmp/` 复制到了哪里。 |
 | `worktree.fast_forward` | 把没有自己提交、没有未提交改动的任务分支快进到目标分支（v19）。 | 快进前后的提交。 |
+| `worktree.repair` | 主仓库挪了地方以后，让它和它的 worktree 重新对上（v53）。 | 无。 |
 
 `session.start`、`session.send` 等七个调用不在这张表里：B10 起它们不上线，是设备本地 runner 的调用，见「设备本地的调用和事件」。
 

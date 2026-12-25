@@ -9,7 +9,9 @@ import { guideOf } from '@/storybook/fake-server/setup-guide.ts';
 import { tellUpdate } from '@/storybook/fake-server/update.ts';
 import { agentDirectory, agentPresets, ago, issue, project, session, world } from '@/storybook/fixtures.ts';
 import { storyRouter } from '@/storybook/route.ts';
+import { DECK_COORDINATORS_KEY } from '@/lib/deck-coordinators.ts';
 import { DECK_WAITS_KEY } from '@/lib/deck-waits.ts';
+import { ideaTemplate, ideaUrl } from '@/lib/feature-request.ts';
 import { readsAndEditsMarkdown, showsAttachmentsInPlace, withAttachments } from '@/storybook/issue-markdown.ts';
 import { server } from '@/storybook/runtime.ts';
 import { shortcut } from '@/storybook/shortcut.ts';
@@ -292,19 +294,21 @@ reading.demo.work.flags = [
 ];
 const waitsWorld = { ...populated, coordinators: [...populated.coordinators!, reading] };
 
-/** 「等你处理」: its rows by their label or title, and its groups by all their names say. */
-function waitParts(section: HTMLElement) {
+/** A list of the middle column: its rows by their label or title, and its groups by all their names say. */
+function listParts(section: HTMLElement, by: '按 Coordinator 分组' | '按 Project 分组') {
   const list = within(section);
   const text = (selector: string, within: Element = section) =>
     [...within.querySelectorAll(selector)].map((each) => each.textContent);
   return {
     rows: () => text('.row .t1'),
-    groups: () => text('.dk-wait-fold > :is(.nm, .n, .pj)'),
-    group: () => list.getByRole('button', { name: '按 Coordinator 分组' }),
+    groups: () => text('.dk-group-name > :is(.nm, .n, .pj)'),
+    group: () => list.getByRole('button', { name: by }),
     order: () => list.getByRole('button', { name: /^换成/ }),
     fold: (name: RegExp) => list.getByRole('button', { name }),
   };
 }
+
+const waitParts = (section: HTMLElement) => listParts(section, '按 Coordinator 分组');
 
 export const Waits: Story = {
   name: '等你处理：按 Coordinator 分组、换先后，去工作页再后退都还在',
@@ -364,6 +368,73 @@ export const WaitsOfProject: Story = {
   play: async ({ canvasElement }) => {
     const waits = waitParts(await within(canvasElement).findByRole('region', { name: '等你处理' }));
     await waitFor(() => expect(waits.groups()).toEqual(['Dispatcher 进程登记重构', 'Issue 全文搜索']));
+  },
+};
+
+export const Coordinators: Story = {
+  name: '进行中的 Coordinator：按 Project 分组、换先后，「等你处理」不跟着变；「全部」里收起的 Project 单独看时是打开的，在那里收起不影响「全部」',
+  parameters: { world: waitsWorld },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const find = async () =>
+      listParts(await canvas.findByRole('region', { name: '进行中的 Coordinator' }), '按 Project 分组');
+    let list = await find();
+    const waits = waitParts(await canvas.findByRole('region', { name: '等你处理' }));
+    await waitFor(() => expect(list.rows()).toHaveLength(4));
+    await waitFor(() => expect(waits.rows()).not.toHaveLength(0));
+    const newest = list.rows();
+    const waiting = waits.rows();
+    const projects = () => [...canvasElement.querySelectorAll('[aria-label="进行中的 Coordinator"] .tm > span')];
+    await expect(newest.at(-1)).toBe('目录跟随阅读进度');
+    await expect(projects()).toHaveLength(4);
+
+    await userEvent.hover(list.order());
+    const hint = await waitFor(() => {
+      const shown = document.querySelector('.crd.tip');
+      expect(shown).toHaveTextContent('换成最久没动的在上');
+      return shown!;
+    });
+    await expect(hint.getBoundingClientRect().bottom).toBeLessThanOrEqual(list.order().getBoundingClientRect().top);
+    await userEvent.click(list.order());
+    await expect(list.rows()).toEqual(newest.toReversed());
+    await expect(list.order()).toHaveAccessibleName('换成最近活动的在上');
+    await expect(list.order()).toHaveFocus();
+
+    // The projects go with their Coordinators: they do not stand by name.
+    await userEvent.click(list.group());
+    await expect(list.group()).toHaveAttribute('aria-pressed', 'true');
+    await expect(list.groups()).toEqual(['notes-site', 'vibench']);
+    await userEvent.click(list.order());
+    await expect(list.groups()).toEqual(['vibench', 'notes-site']);
+    await expect(list.rows()).toEqual(newest);
+    await expect(projects()).toHaveLength(0);
+    await userEvent.click(list.fold(/^vibench/));
+    await expect(list.groups()).toEqual(['vibench', '· 3', 'notes-site']);
+    await expect(list.rows()).toEqual(['目录跟随阅读进度']);
+    await expect(waits.rows()).toEqual(waiting);
+    await expect(waits.group()).toHaveAttribute('aria-pressed', 'false');
+    await expect(waits.order()).toHaveAccessibleName('换成从新到旧');
+
+    const choose = async (name: RegExp, groups: string[]) => {
+      await userEvent.click(within(canvas.getByRole('navigation', { name: 'Project' })).getByRole('link', { name }));
+      await waitFor(async () => {
+        list = await find();
+        expect(list.groups()).toEqual(groups);
+      });
+    };
+    await choose(/^vibench/, ['vibench']);
+    await waitFor(() => expect(list.rows()).toEqual(newest.slice(0, 3)));
+    await choose(/^notes-site/, ['notes-site']);
+    await userEvent.click(list.fold(/^notes-site/));
+    await expect(list.groups()).toEqual(['notes-site', '· 1']);
+    await choose(/^全部/, ['vibench', '· 3', 'notes-site']);
+    await expect(list.rows()).toEqual(['目录跟随阅读进度']);
+    await choose(/^notes-site/, ['notes-site']);
+    await expect(JSON.parse(localStorage.getItem(DECK_COORDINATORS_KEY)!)).toEqual({
+      group: true,
+      order: 'new',
+      folded: [selected],
+    });
   },
 };
 
@@ -761,7 +832,20 @@ export const Menu: Story = {
     const community = canvas.getByRole('menuitem', { name: /^Discord 社区/ });
     await expect(community).toHaveAttribute('href', COMMUNITY_URL);
     await expect(community).toHaveAttribute('target', '_blank');
-    await expect(items.indexOf(community)).toBe(items.indexOf(canvas.getByRole('menuitem', { name: '反馈问题' })) - 1);
+    const entry = canvas.getByRole('menuitem', { name: '反馈与建议' });
+    await expect(items.indexOf(community)).toBe(items.indexOf(entry) - 1);
+
+    await userEvent.click(entry);
+    const page = within(document.body);
+    await userEvent.click(await page.findByRole('button', { name: /^提功能建议/ }));
+    const idea = within(await page.findByRole('dialog', { name: '提功能建议' }));
+    await expect(idea.getByRole('link', { name: '去 GitHub 填写' })).toHaveAttribute('href', ideaUrl);
+    await expect(idea.getByLabelText('复制范围').textContent).toBe(ideaTemplate);
+    await userEvent.click(idea.getByRole('button', { name: '‹ 返回' }));
+    await userEvent.click(await page.findByRole('button', { name: /^反馈问题或提问/ }));
+    const problem = within(await page.findByRole('dialog', { name: '反馈问题' }));
+    await expect(problem.getByRole('button', { name: 'GitHub 公开反馈' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(problem.getByRole('button', { name: '邮件私下排查' })).toBeVisible();
   },
 };
 
@@ -833,10 +917,10 @@ export const CmdBar: Story = {
 };
 
 /** One nobody works on, and one that only looks so: it waits for a reminder. */
-const quiet = (id: string, title: string, minutes: number) => {
+const quiet = (id: string, title: string, minutes: number, projectId = selected) => {
   const row = freshCoordinator(
     id,
-    selected,
+    projectId,
     'dev_local',
     { project: 'vibench', device: 'Atlas', cwd: '~/code/vibench' },
     new Date(fromSearch(minutes)),
@@ -908,6 +992,34 @@ export const EndRow: Story = {
     await waitFor(() => expect(canvas.queryByRole('dialog')).toBeNull());
     await expect(titles()).toEqual(before);
     await expect(ends()).toEqual(['c-docs']);
+  },
+};
+
+export const EndGrouped: Story = {
+  name: '按 Project 分组时结束一个：它是这组里唯一的，组和别的行都留在原处',
+  parameters: {
+    url: paths.deck(),
+    // Between two of vibench's, so that its group is not the last.
+    world: {
+      ...populated,
+      coordinators: [...populated.coordinators!, quiet('c-font', '换正文字体', 200, 'p-notes'), quiet('c-old', '更新依赖', -900, 'blog')],
+    },
+  },
+  beforeEach: () => localStorage.setItem(DECK_COORDINATORS_KEY, '{"group":true,"order":"new","folded":[]}'),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const section = await canvas.findByRole('region', { name: '进行中的 Coordinator' });
+    const list = listParts(section, '按 Project 分组');
+    await waitFor(() => expect(list.groups()).toEqual(['notes-site', 'vibench', 'blog']));
+    const before = list.rows();
+    (await within(section).findByRole('button', { name: '「换正文字体」的操作' })).focus();
+    await userEvent.keyboard('{Enter}');
+    await waitFor(() => expect(canvas.getByRole('menuitem', { name: '结束' })).toHaveFocus());
+    await userEvent.keyboard('{Enter}');
+    await waitFor(() => expect(within(section).getByRole('button', { name: '重新打开' })).toHaveFocus());
+    await expect(within(section).getByRole('group', { name: 'notes-site' })).toHaveTextContent('刚刚结束');
+    await expect(list.groups()).toEqual(['notes-site', 'vibench', 'blog']);
+    await expect(list.rows()).toEqual(before);
   },
 };
 

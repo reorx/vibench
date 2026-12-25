@@ -172,8 +172,8 @@ export const Switching: Story = {
     const page = parts(canvasElement);
     // The list is there, and usable, before the Coordinator beside it is read.
     await page.row('站点的第 12 件事');
-    const reading = page.canvas.getByText('正在读 Coordinator');
-    await expect(reading.getBoundingClientRect().left).toBeGreaterThan(281);
+    const reading = page.canvas.getByRole('main', { name: 'Issue 全文搜索' });
+    await expect(reading.getBoundingClientRect().left).toBeGreaterThanOrEqual(281);
     await waitFor(() => expect(server.responseHeld('getCoordinator')).toBe(true), LONG);
     delete server.world.answers.getCoordinator;
     while (server.responseHeld('getCoordinator')) server.releaseResponse('getCoordinator');
@@ -206,6 +206,41 @@ export const Switching: Story = {
     await userEvent.click(page.inList().getByRole('button', { name: 'Home' }));
     await page.canvas.findByRole('region', { name: '进行中的 Coordinator' }, LONG);
     await expect(address()).toBe(paths.deck());
+  },
+};
+
+export const Slow: Story = {
+  name: '换过去要等很久：先换成它的标题和灰色占位，列表还在，满 2 秒说一句',
+  beforeEach: openAlready,
+  play: async ({ canvasElement }) => {
+    const page = parts(canvasElement);
+    await page.thread();
+    const row = await page.row('站点的第 3 件事');
+    server.world.answers.getCoordinator = { delayMs: 60_000 };
+    await userEvent.click(row);
+    const reading = await page.canvas.findByRole('main', { name: '站点的第 3 件事' }, LONG);
+    await expect(within(reading).getByRole('heading', { name: '站点的第 3 件事 notes-site' })).toBeVisible();
+    await expect(row).toHaveAttribute('aria-current', 'true');
+    await expect(await within(reading).findByText('还在读「站点的第 3 件事」的内容…', undefined, LONG)).toBeVisible();
+    await expect(page.list()).toBeVisible();
+  },
+};
+
+export const Unreadable: Story = {
+  name: '换过去读不到：标题和列表都在，说原因，能再读一次',
+  beforeEach: openAlready,
+  play: async ({ canvasElement }) => {
+    const page = parts(canvasElement);
+    await page.thread();
+    server.world.answers.getCoordinator = {
+      fail: { status: 500, code: 'internal_error', message: '服务器出错' },
+    };
+    await userEvent.click(await page.row('站点的第 3 件事'));
+    const reading = await page.canvas.findByRole('main', { name: '站点的第 3 件事' }, LONG);
+    await expect(await within(reading).findByText('读不到「站点的第 3 件事」', undefined, LONG)).toBeVisible();
+    await expect(within(reading).getByRole('alert')).toHaveTextContent('服务器出错');
+    await expect(within(reading).getByRole('button', { name: '再读一次' })).toBeVisible();
+    await expect(page.list()).toBeVisible();
   },
 };
 
@@ -284,6 +319,32 @@ export const Grouped: Story = {
     await expect(address()).toBe(paths.coordinator('c-proc', { target: { kind: 'flag', n: 2 } }));
     await flagOpen();
     await expect(page.left().querySelector('[data-flag=F2]')).toBeVisible();
+  },
+};
+
+export const Projects: Story = {
+  name: '进行中的 Coordinator 按 Project 分组：行里不写 Project，行高不变；换一个 Coordinator，收起的 Project 还收着',
+  beforeEach: openAlready,
+  play: async ({ canvasElement }) => {
+    const page = parts(canvasElement);
+    await page.thread();
+    const name = /^(?!Q2).*Issue 全文搜索/;
+    const { height } = (await page.row(name)).getBoundingClientRect();
+    await expect(await page.row(name)).toHaveTextContent('vibench');
+    await userEvent.click(page.inList().getByRole('button', { name: '按 Project 分组' }));
+    const row = await page.row(name);
+    await expect(row).not.toHaveTextContent('vibench');
+    await expect(row).toHaveAttribute('title', expect.stringContaining('vibench'));
+    await expect(row.getBoundingClientRect().height).toBe(height);
+
+    await userEvent.click(page.inList().getByRole('button', { name: /^notes-site/ }));
+    await expect(page.inList().queryByRole('link', { name: /站点的第/ })).toBeNull();
+    await userEvent.click(await page.row(/^(?!F2|Coordinator).*Dispatcher 进程登记重构/));
+    await waitFor(() => expect(address()).toBe(paths.coordinator('c-proc')));
+    await page.thread();
+    const fold = page.inList().getByRole('button', { name: /^notes-site/ });
+    await expect(fold).toHaveAttribute('aria-expanded', 'false');
+    await expect(fold).toHaveTextContent('· 12');
   },
 };
 
@@ -480,6 +541,11 @@ export const Shortcuts: Story = {
     await closed();
     await expect(storyRouter.current!.state.location.state).toMatchObject({ deck: { projectId: 'p-vibench' } });
 
+    // The address is there a moment before the page: the one before has a Thread and an input as well.
+    await waitFor(
+      () => expect(canvasElement.querySelector('.center .title-name')).not.toHaveTextContent('Issue 全文搜索'),
+      LONG,
+    );
     const thread = await page.thread();
     const input = await within(thread).findByRole('textbox', undefined, LONG);
     await waitFor(() => expect(input).toHaveFocus());

@@ -1,7 +1,7 @@
-import { test, type TestContext } from 'node:test';
+import { describe, test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 
@@ -38,8 +38,8 @@ function fixture(t: TestContext) {
   return { cwd, git, write };
 }
 
-function run(cwd: string, host = '') {
-  const child = spawn(process.execPath, [resolve('scripts/remote-test.ts'), 'unit', '--changed'], {
+function run(cwd: string, host = '', group = ['unit', '--changed']) {
+  const child = spawn(process.execPath, [resolve('scripts/remote-test.ts'), ...group], {
     cwd,
     env: {
       ...process.env,
@@ -73,7 +73,7 @@ function run(cwd: string, host = '') {
   return { child, done, until, output: () => output };
 }
 
-function transport(t: TestContext) {
+function transport(t: TestContext, time = '1200') {
   const f = fixture(t);
   f.git('config', 'vibench.remoteTestHost', 'tester@local.invalid');
   f.write(
@@ -81,15 +81,22 @@ function transport(t: TestContext) {
     `#!/bin/bash
 case "$*" in *tester@local.invalid*) ;; *) echo 'unexpected host' >&2; exit 255;; esac
 cd "$HOME"
-export VRT_TEST_CLOCK=1200
+export VRT_TEST_CLOCK="$HOME/clock"
 exec bash -c "\${!#}"
 `,
   );
+  const clock = (now: string) => {
+    f.write('ignored/clock.new', now);
+    renameSync(join(f.cwd, 'ignored/clock.new'), join(f.cwd, 'ignored/clock'));
+  };
+  clock(time);
   for (const cmd of ['mise', 'uv']) f.write('ignored/' + cmd, '#!/bin/sh\nexit 0');
   f.write(
     'ignored/pnpm',
     `#!/bin/sh
-[ "$1" = test ] || exit 0
+case "$1" in test|test:*) ;; *) exit 0;; esac
+echo "start $1" >> "$HOME/order"
+trap 'echo "end $1" >> "$HOME/order"' EXIT
 git status --porcelain
 echo "other lane $VIBENCH_TEST_OTHER_LANE"
 test "$(git rev-list --count HEAD)" = 1 || exit 19
@@ -103,7 +110,17 @@ if test -f hold; then
 fi
 exit 37`,
   );
-  return f;
+  /** Starts a group. A held one keeps running until it is stopped. */
+  const start = (group: string, hold = false) => {
+    if (hold) f.write('hold', '');
+    else rmSync(join(f.cwd, 'hold'), { force: true });
+    const job = run(f.cwd, '', [group]);
+    t.after(() => {
+      job.child.kill();
+    });
+    return job;
+  };
+  return { ...f, clock, start };
 }
 
 test('offline has no result', async (t) => {
@@ -152,3 +169,61 @@ test(
     assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
   },
 );
+
+// From 19:00 to 24:00 someone else uses the test machine.
+describe('one job at a time from 19:00 to 24:00', { concurrency: true, timeout: 30000 }, () => {
+  test('a group for the free lane waits, and says why', async (t) => {
+    const { start } = transport(t, '1900');
+    const unit = start('unit', true);
+    await unit.until(/holding/);
+    const stories = start('stories');
+    await stories.until(/排队 .*等待 \S+ unit.*19:00–24:00 一次只跑一组/);
+    unit.child.kill('SIGINT');
+    assert.equal(await stories.done, 37, stories.output());
+    // The other lane is taken by the job itself, which must not count as another job.
+    assert.match(stories.output(), /^other lane \/.*\/vibench-remote\/none$/m);
+  });
+
+  test('before 19:00 the two lanes run side by side', async (t) => {
+    const { start } = transport(t, '1859');
+    await start('unit', true).until(/holding/);
+    const stories = start('stories');
+    assert.equal(await stories.done, 37, stories.output());
+    assert.doesNotMatch(stories.output(), /排队/);
+  });
+
+  test('a job still waiting at 19:00 also waits for the other lane', async (t) => {
+    const { start, clock } = transport(t, '1859');
+    const unit = start('unit', true);
+    await unit.until(/holding/);
+    const stories = start('stories', true);
+    await stories.until(/holding/);
+    const next = start('unit');
+    await next.until(/等待 \S+ unit/);
+    clock('1900');
+    unit.child.kill('SIGINT');
+    await next.until(/等待 \S+ stories/);
+    stories.child.kill('SIGINT');
+    assert.equal(await next.done, 37, next.output());
+  });
+
+  test('a job still waiting at 24:00 needs only its own lane again', async (t) => {
+    const { start, clock } = transport(t, '1859');
+    await start('stories', true).until(/holding/);
+    clock('2359');
+    const unit = start('unit');
+    await unit.until(/等待 \S+ stories/);
+    clock('0000');
+    assert.equal(await unit.done, 37, unit.output());
+  });
+
+  test('all runs its groups one after another', async (t) => {
+    const { cwd, start } = transport(t, '2359');
+    const all = start('all');
+    assert.equal(await all.done, 37, all.output());
+    assert.deepEqual(
+      readFileSync(join(cwd, 'ignored/order'), 'utf8').trim().split('\n'),
+      ['test', 'test:stories', 'test:deploy', 'test:hosted'].flatMap((name) => ['start ' + name, 'end ' + name]),
+    );
+  });
+});

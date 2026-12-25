@@ -1,0 +1,9 @@
+{
+  "kind": "result",
+  "id": "cmd_folder",
+  "name": "fs.createFolder",
+  "ok": true,
+  "payload": {
+    "path": "/Users/me/Code/新项目"
+  }
+}

@@ -8,7 +8,9 @@ import {
   classifyPaste,
   descriptionParts,
   insertPlaceholders,
+  longPaste,
   MESSAGE_PLACE,
+  pastedFile,
   pickedAttachments,
   planAdditions,
   removePlaceholders,
@@ -306,5 +308,71 @@ describe('上传失败时附件上写什么', () => {
     expect(uploadFailure(new ApiError(413, 'request_too_large', '请求体太大'))).toBe('请求体太大');
     expect(uploadFailure(new Error('连不上 Server'))).toBe('连不上 Server');
     expect(uploadFailure('boom')).toBe('boom');
+  });
+});
+
+// kb/plans/2026-12-25-long-paste/index.md「什么时候问」: 1000 characters (code points) or 20 lines.
+describe('粘贴长文字：什么时候问，存成什么文件', () => {
+  const text = (value: string) => ({ getData: (type: string) => (type === 'text/plain' ? value : '<b>rich</b>') });
+  const asked = (value: string, held = 0) => longPaste(text(value), held);
+  const lines = (count: number) => Array.from({ length: count }, (_, n) => `${n}`).join('\n');
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('满 1000 字或满 20 行才问，末尾的空行不算行，字数按码点数', () => {
+    expect(asked('')).toBeNull();
+    expect(asked('字'.repeat(999))).toBeNull();
+    expect(asked('字'.repeat(1000))).toEqual({ text: '字'.repeat(1000), lines: 1, chars: 1000 });
+    expect(asked('🦊'.repeat(999))).toBeNull();
+    expect(asked('🦊'.repeat(1000))).toMatchObject({ chars: 1000 });
+    expect(asked(lines(19))).toBeNull();
+    expect(asked(`${lines(19)}\n\n \n`)).toBeNull();
+    expect(asked(`${lines(20)}\n\n`)).toMatchObject({ lines: 20 });
+  });
+
+  it('换行和输入框里的一样；带格式的内容按其中的纯文字算', () => {
+    expect(asked(lines(20).replaceAll('\n', '\r\n'))).toEqual({ text: lines(20), lines: 20, chars: lines(20).length });
+    expect(asked(lines(20).replaceAll('\n', '\r'))).toMatchObject({ text: lines(20) });
+    expect(asked('短')).toBeNull();
+  });
+
+  it('附件放不下时不问：已经满了，或者这段文字比一个附件能有的还大', () => {
+    const long = lines(20);
+    expect(asked(long, ATTACHMENTS_PER_ISSUE - 1)).not.toBeNull();
+    expect(asked(long, ATTACHMENTS_PER_ISSUE)).toBeNull();
+    expect(asked('a'.repeat(ATTACHMENT_MAX_BYTES))).not.toBeNull();
+    expect(asked('a'.repeat(ATTACHMENT_MAX_BYTES + 1))).toBeNull();
+    expect(asked('字'.repeat(ATTACHMENT_MAX_BYTES / 3 + 1))).toBeNull();
+  });
+
+  it('存成 txt，名字是粘贴的时间，同一秒的加序号，和截图各数各的', () => {
+    vi.useFakeTimers({ now: new Date(2026, 11, 25, 17, 33, 8) });
+    const names = [pastedFile('a'), pastedFile('b')].map((f) => f.name);
+    const shot = classifyPaste(paste(['Files'], ['image.png']));
+    vi.advanceTimersByTime(1000);
+    const later = pastedFile('c');
+    expect([...names, shot[0]!.name, later.name]).toEqual([
+      'paste-20261225-173308.txt',
+      'paste-20261225-173308-2.txt',
+      'image-20261225-173308.png',
+      'paste-20261225-173309.txt',
+    ]);
+    expect(later.type).toBe('text/plain');
+  });
+
+  it('文件里的文字和粘贴的一字不差，只有换行统一成 \\n', async () => {
+    const piece = fc.constantFrom('字', '🦊', 'e\u0301', '\r\n', '\r', '\n', '\t', ' ', '\u2028', '![[a.png]]', '$&');
+    await fc.assert(
+      fc.asyncProperty(fc.array(piece, { minLength: 1, maxLength: 30 }), async (pieces) => {
+        const pasted = pieces.join('').repeat(40) + '尾'.repeat(1000);
+        const held = longPaste(text(pasted), 0)!;
+        expect(held.text).toBe(pasted.replace(/\r\n/g, '\n').replace(/\r/g, '\n'));
+        expect(held.chars).toBe([...held.text].length);
+        expect(await pastedFile(held.text).text()).toBe(held.text);
+      }),
+      { seed: 122501, numRuns: 100 },
+    );
   });
 });

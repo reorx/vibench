@@ -21,7 +21,7 @@ import type { DraftStore } from '../../lib/coordinator-draft.ts';
 import type { Outbox } from '../../lib/coordinator-outbox.ts';
 import { Sending } from './PendingSaid.tsx';
 import type { AskSearch } from '../../lib/coordinator-search.ts';
-import { LocalImage, type LocalImageView, OpenLocalImage } from '../attachments/AttachmentStrip.tsx';
+import { LocalFile, type LocalFileView, OpenLocalFile } from '../attachments/AttachmentStrip.tsx';
 import { FileLinks, type MessageFileLinks, OpenFiles } from './MessageFiles.tsx';
 import { SentMessages } from './SentMessage.tsx';
 import type { HomeTarget } from '../../lib/coordinator-home.ts';
@@ -61,7 +61,7 @@ import {
 } from './parts.tsx';
 import type { AnnotationFocus } from './use-annotating.ts';
 import type { ReviewContext } from './use-reviewing.ts';
-import type { RecapSending } from './RecapStart.tsx';
+import type { CommandSend } from './CommandPanel.tsx';
 import { useRecordDetails } from './RecordDetail.tsx';
 import { AnswerPanel, type GroupAnswering } from './AnswerPanel.tsx';
 import type { DeputySeen } from './DeputyDecided.tsx';
@@ -191,7 +191,7 @@ export interface FileView {
 /** The viewer's files as opened: Artifacts by full ID, so a list read again does not shift what is shown. */
 type Viewing =
   | { kind: 'issue'; issueId: string; files: FileRef[]; index: number }
-  | { kind: 'draft'; image: LocalImageView }
+  | { kind: 'draft'; file: LocalFileView }
   /** `row`: why these are open together. */
   | {
       kind: 'artifacts';
@@ -251,8 +251,8 @@ export interface CoordinatorWorkPageProps extends CoordinatorActions {
    * end of each conversation. Held where the drafts are.
    */
   outbox: Outbox;
-  /** Sends a command (`/recap`, `/overview`) past the draft (RecapStart.tsx); without it no buttons. */
-  onCommand?: RecapSending['send'];
+  /** Sends a command (`/recap`, `/overview`) past the draft (CommandPanel.tsx); without it no buttons. */
+  onCommand?: CommandSend;
   /** The Worker the last words from the Router's input went straight to, until the user types or sends again. */
   sentTo?: string | null;
   /** Talking with Workers in their sessions; without it they are read only. Not offered once ended. */
@@ -631,8 +631,8 @@ export function CoordinatorWorkPage({
       ? (sent: readonly CoordinatorAttachment[], index: number) => showFile({ kind: 'files', files: sent, index })
       : undefined,
   );
-  const openImage = useStableOptional(
-    mobile ? (image: LocalImageView) => showFile({ kind: 'draft', image }) : undefined,
+  const openLocal = useStableOptional(
+    mobile ? (file: LocalFileView) => showFile({ kind: 'draft', file }) : undefined,
   );
   const toIssue = useStableOptional(openIssue ?? undefined);
   const recordOpen = useStable((id: string) => records.links.open(id));
@@ -801,7 +801,7 @@ export function CoordinatorWorkPage({
               onClose={close}
             />
           )}
-          {visible?.kind === 'draft' && <LocalImage {...visible.image} onClose={close} />}
+          {visible?.kind === 'draft' && <LocalFile view={visible.file} onClose={close} />}
           {viewer && visible && visible.kind !== 'draft' && viewed.length > 0
             ? viewer({
                 files: viewed,
@@ -841,7 +841,7 @@ export function CoordinatorWorkPage({
     </Sending>
   );
   return (
-    <OpenLocalImage value={openImage ?? null}>
+    <OpenLocalFile value={openLocal ?? null}>
       <IssueProject.Provider value={work.projectId}>
         <OpenIssueDialog value={toIssue ?? null}>
           <RecordLinks value={recordLinks}>
@@ -855,6 +855,6 @@ export function CoordinatorWorkPage({
           </RecordLinks>
         </OpenIssueDialog>
       </IssueProject.Provider>
-    </OpenLocalImage>
+    </OpenLocalFile>
   );
 }

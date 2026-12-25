@@ -35,6 +35,17 @@ export function dayLabel(date: Date, now: Date = new Date()): string {
   return date.getFullYear() === now.getFullYear() ? day : `${date.getFullYear()}年${day}`;
 }
 
+/** The day and the clock: 「今天 14:32」, 「昨天 14:32」, 「12月19日 14:32」. */
+export function momentLabel(iso: string, now: Date = new Date()): string {
+  return `${dayLabel(new Date(iso), now)} ${formatClock(iso)}`;
+}
+
+/** The day alone, with its year: 「2026年11月2日」. */
+export function dayOf(iso: string): string {
+  const date = new Date(iso);
+  return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日`;
+}
+
 /** Clock time of an entry in the register. */
 export function formatClock(iso: string): string {
   const date = new Date(iso);

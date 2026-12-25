@@ -1,19 +1,30 @@
-import { createECDH, randomBytes } from 'node:crypto';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { asc, eq, sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { expect, it } from '@vibench/test-kit';
 import { API_VERSION } from '@vibench/connection/version';
 import { crdCoordinators, crdNotices, crdRouterSessions } from '@vibench/coordinator';
-import type { PushNotice } from '@vibench/http';
 import { claude, type NativeEvent } from '@vibench/sessions/testing';
-import { coordinatorNoticeDeliveries, pushSubscriptions } from '../src/db/schema.ts';
-import { type PushSender, pushTopic } from '../src/domain/push.ts';
-import { coordinatorProject, started } from './support/coordinator.ts';
+import { pushSubscriptions } from '../src/db/schema.ts';
+import { pushTopic } from '../src/domain/push.ts';
+import { coordinatorProject } from './support/coordinator.ts';
 import type { FakeDispatcher } from './support/fake-dispatcher.ts';
 import { reviewing } from './support/reviews.ts';
-import { removeAfter, startFileTestServer, startTestServer, type TestServer } from './support/harness.ts';
+import { removeAfter, startFileTestServer, startTestServer } from './support/harness.ts';
+import {
+  asking,
+  deliveries,
+  flush,
+  LAPTOP,
+  notices,
+  PHONE,
+  pushService,
+  question,
+  settle,
+  subscribe,
+  tick,
+} from './support/notices.ts';
 
 // 11b of kb/plans/coordinator/http-and-push.md「通知」: a Coordinator's notices delivered to every Web Push
 // subscription, each one accounted for apart (criterion 5). The PushService is the real one; the sender is
@@ -23,77 +34,8 @@ import { removeAfter, startFileTestServer, startTestServer, type TestServer } fr
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 const options = { agentSessions: { tickMs: 0 } };
-const question = (text: string) => ({
-  question: text,
-  impact: 'The schema waits.',
-  options: [{ name: 'sqlite' }, { name: 'postgres' }],
-  recommend: 'sqlite',
-});
-
-type Answer = 'ok' | 'hold' | 'none' | number;
-interface Sent {
-  endpoint: string;
-  envelope: PushNotice;
-  topic: string | undefined;
-  release(answer: Exclude<Answer, 'hold'>): void;
-}
-
-/** The test's push service: every Coordinator push is kept; each answers as `answer` says for its endpoint. */
-function pushService() {
-  const sent: Sent[] = [];
-  const answers = new Map<string, Answer>();
-  const sender: PushSender = (subscription, payload, opts) => {
-    const envelope = JSON.parse(payload) as PushNotice;
-    if (envelope.notice.kind !== 'coordinator') return Promise.resolve();
-    return new Promise((resolve, reject) => {
-      const release = (answer: Exclude<Answer, 'hold'>) =>
-        answer === 'ok'
-          ? resolve(undefined)
-          : reject(answer === 'none' ? new Error('socket hang up') : { statusCode: answer });
-      sent.push({ endpoint: subscription.endpoint, envelope, topic: opts.topic, release });
-      const answer = answers.get(subscription.endpoint) ?? 'ok';
-      if (answer !== 'hold') release(answer);
-    });
-  };
-  return { sent, answers, sender, notices: () => sent.map((s) => s.envelope.notice) };
-}
-
-const PHONE = 'https://web.push.apple.com/phone';
-const LAPTOP = 'https://fcm.googleapis.com/fcm/send/laptop';
 const NEW_PHONE = 'https://web.push.apple.com/new-phone';
 const NOTICES_MIGRATION = '20261214050234_coordinator_notice_deliveries';
-
-async function subscribe(server: TestServer, endpoint: string) {
-  const ec = createECDH('prime256v1');
-  ec.generateKeys();
-  const body = {
-    endpoint,
-    name: endpoint,
-    keys: { p256dh: ec.getPublicKey().toString('base64url'), auth: randomBytes(16).toString('base64url') },
-  };
-  const response = await server.api.post('/api/push/subscriptions', body);
-  expect(response.status).toBe(200);
-  // The next one is made a millisecond later: subscriptions are sent to in the order they were made.
-  server.clock.advance(1);
-  return response.body.subscription.id as string;
-}
-
-/** A Coordinator whose Router is in its first turn, and a way to ask the user from it. */
-async function asking(server: TestServer, recent = false) {
-  server.clock.freeze();
-  // Delivery-only scenarios start with an old user message and no grace period.
-  if (!recent) server.clock.advance(-MIN - 1);
-  const { dispatcher, project, host, user, coordinators } = await coordinatorProject(server);
-  const id = await host.create(project.id, user);
-  expect((await server.api.post(`/api/coordinators/${id}/messages`, { text: 'Start' })).status).toBe(201);
-  const router = (await dispatcher.waitForCommand('session.start')).payload.sessionId as string;
-  await started(dispatcher, router);
-  const input = (await dispatcher.waitForCommand('session.send')).payload;
-  if (!recent) server.clock.advance(MIN + 1);
-  const call = (tool: string, args: unknown) =>
-    coordinators.callTool({ coordinatorId: id, sessionId: router }, tool, args);
-  return { id, call, coordinators, dispatcher, router, input };
-}
 
 /** The Router's session on the fake device says these, and the Server has them. */
 async function emit(dispatcher: FakeDispatcher, sessionId: string, events: NativeEvent[]) {
@@ -103,23 +45,6 @@ async function emit(dispatcher: FakeDispatcher, sessionId: string, events: Nativ
     last = dispatcher.emit(fixture, { sessionId, name: event.name, payload: event.payload } as never).seq;
   }
   await dispatcher.waitForAck(sessionId, last);
-}
-
-const deliveries = (server: TestServer) =>
-  server.runtime.db
-    .select()
-    .from(coordinatorNoticeDeliveries)
-    .orderBy(asc(coordinatorNoticeDeliveries.noticeId), asc(coordinatorNoticeDeliveries.attempts))
-    .all();
-const notices = (server: TestServer, id: string) =>
-  server.runtime.db.select().from(crdNotices).where(eq(crdNotices.coordinatorId, id)).orderBy(asc(crdNotices.id)).all();
-const settle = (server: TestServer) => server.runtime.coordinatorNotices.idle();
-/** Every microtask queued so far has run: what a commit leads to, without waiting on a send held open. */
-const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
-async function tick(server: TestServer, ms = 0) {
-  server.clock.advance(ms);
-  server.runtime.coordinatorNotices.tick();
-  await settle(server);
 }
 
 async function presenceCase(recent: boolean) {
@@ -167,19 +92,22 @@ it('settles seen without creating a delivery', async () => {
   expect(push.sent).toHaveLength(0);
 });
 
-it('a late pre-notice input cannot delay a retry, a later action can still stop it', async () => {
-  const { server, push, id, active } = await presenceCase(false);
-  push.answers.set(PHONE, 503);
-  await tick(server, 5000);
-  expect(deliveries(server)[0]).toMatchObject({ state: 'pending', attempts: 1 });
-  active(6000);
-  await tick(server, 30000);
-  expect(push.sent).toHaveLength(2);
-  active();
-  await tick(server, 120000);
-  expect(push.sent).toHaveLength(2);
-  expect(notices(server, id)[0]!.settledAs).toBe('seen');
-});
+it.each([false, true])(
+  'a late pre-notice input cannot delay the retry, a later action can still stop it (later action %s)',
+  async (acts) => {
+    const { server, push, id, active } = await presenceCase(false);
+    push.answers.set(PHONE, 503);
+    await tick(server, 5000);
+    expect(deliveries(server)[0]).toMatchObject({ state: 'pending', attempts: 1 });
+    active(6000);
+    await tick(server, 29_999);
+    expect(push.sent).toHaveLength(1);
+    if (acts) active();
+    await tick(server, 1);
+    expect(push.sent).toHaveLength(acts ? 1 : 2);
+    expect(notices(server, id)[0]!.settledAs).toBe(acts ? 'seen' : 'no_targets');
+  },
+);
 
 const immediate = { coordinatorLimits: { noticeGraceMs: 0 } };
 
@@ -361,7 +289,7 @@ it('the Router asks and replies in the same turn: only the Question is pushed; i
   ]);
 });
 
-it('one subscription sent, the other failing for now: only the failing one is tried again, on the backoff', async () => {
+it('one subscription sent, the other failing for now: only the failing one is tried again, once, after 30 seconds', async () => {
   const push = pushService();
   const server = await startTestServer(immediate, undefined, { ...options, pushSender: push.sender });
   await subscribe(server, PHONE);
@@ -375,17 +303,54 @@ it('one subscription sent, the other failing for now: only the failing one is tr
   expect(push.sent).toHaveLength(2);
   await tick(server, 1);
   expect(push.sent.map((s) => s.endpoint)).toEqual([PHONE, LAPTOP, LAPTOP]);
-  // 2 minutes after the second failure, then 10.
-  await tick(server, 2 * MIN);
-  push.answers.set(LAPTOP, 'ok');
-  await tick(server, 10 * MIN);
-  expect(push.sent.map((s) => s.endpoint)).toEqual([PHONE, LAPTOP, LAPTOP, LAPTOP, LAPTOP]);
   expect(new Set(push.sent.map((s) => (s.envelope.notice as { noticeId: string }).noticeId)).size).toBe(1);
   expect(deliveries(server).map((d) => [d.state, d.attempts, d.lastStatus])).toEqual([
     ['sent', 1, null],
-    ['sent', 4, null],
+    ['rejected', 2, 503],
   ]);
   expect(notices(server, id)[0]).toMatchObject({ settledAs: 'delivered' });
+  push.answers.set(LAPTOP, 'ok');
+  await tick(server, HOUR);
+  expect(push.sent).toHaveLength(3);
+  // The push service keeps none of them for a device not connected now.
+  expect(push.sent.map((s) => s.ttl)).toEqual([0, 0, 0]);
+});
+
+it('no answer from the push service at all: tried twice, then the notice is done with', async () => {
+  const push = pushService();
+  const server = await startTestServer(immediate, undefined, { ...options, pushSender: push.sender });
+  await subscribe(server, PHONE);
+  push.answers.set(PHONE, 'none');
+  const { id, call } = await asking(server);
+  expect(call('ask_user', { questions: [question('Which database?')] }).ok).toBe(true);
+  await settle(server);
+  for (let n = 0; n < 10; n++) await tick(server, 30_000);
+  expect(push.sent).toHaveLength(2);
+  expect(deliveries(server).map((d) => [d.state, d.attempts, d.lastStatus])).toEqual([['rejected', 2, null]]);
+  expect(notices(server, id)[0]).toMatchObject({ settledAs: 'no_targets' });
+});
+
+it('the clock jumps 8 hours (the Mac slept): what was not sent by then never is, what is asked after it is', async () => {
+  const push = pushService();
+  const server = await startTestServer(immediate, undefined, { ...options, pushSender: push.sender });
+  await subscribe(server, PHONE);
+  push.answers.set(PHONE, 503);
+  const { id, call } = await asking(server);
+  // One waits for its retry, one was recorded and not seen to yet.
+  expect(call('ask_user', { questions: [question('Which database?')] }).ok).toBe(true);
+  await settle(server);
+  server.runtime.coordinatorNotices.halt();
+  expect(call('ask_user', { questions: [question('Which cache?')] }).ok).toBe(true);
+  await flush();
+  server.runtime.coordinatorNotices.resume();
+  push.answers.set(PHONE, 'ok');
+  await tick(server, 8 * HOUR);
+  expect(push.sent).toHaveLength(1);
+  expect(notices(server, id).map((n) => n.settledAs)).toEqual(['no_targets', 'expired']);
+  expect(deliveries(server).map((d) => [d.state, d.attempts])).toEqual([['skipped', 1]]);
+  expect(call('ask_user', { questions: [question('Which queue?')] }).ok).toBe(true);
+  await settle(server);
+  expect(push.sent.map((s) => (s.envelope.notice as { ref: string }).ref)).toEqual(['Q1', 'Q3']);
 });
 
 it('sent to the subscriptions in the order they were made, whatever their IDs', async () => {
@@ -522,6 +487,7 @@ it('a refusal (403) settles that delivery rejected; nothing is sent to it again'
   push.answers.set(PHONE, 403);
   const { id, call } = await asking(server);
   expect(call('ask_user', { questions: [question('Which database?')] }).ok).toBe(true);
+  await settle(server);
   await tick(server, HOUR);
   expect(push.sent).toHaveLength(1);
   expect(deliveries(server).map((d) => [d.state, d.lastStatus])).toEqual([['rejected', 403]]);
@@ -573,7 +539,10 @@ it('the push service took it, the Server stopped before it was booked: sent agai
   expect(deliveries(again).map((d) => [d.state, d.attempts])).toEqual([['sent', 2]]);
 });
 
-it('down for over an hour with the Router still stopped: told; a notice over a day old: not', async () => {
+it.each([
+  { down: MIN, told: true },
+  { down: 2 * MIN + 1000, told: false },
+])('down for $down ms with the Router still stopped: told only within 2 minutes ($told)', async ({ down, told }) => {
   const push = pushService();
   const { server, dbPath } = await fileServer(push);
   await subscribe(server, PHONE);
@@ -593,21 +562,29 @@ it('down for over an hour with the Router still stopped: told; a notice over a d
       })
       .run();
   };
-  // One a day and a minute ago, whose stop is the Router's no more; one now, still holding.
-  stop(1, new Date(server.clock.now().getTime() - 24 * HOUR - MIN));
-  stop(2, server.clock.now());
+  // Recorded as the Server went down, so due at its next start: one whose stop is the Router's no more, one still holding.
+  const downSince = server.clock.now().getTime() - down;
+  stop(1, new Date(downSince - 1));
+  stop(2, new Date(downSince));
   expect(coordinators.get(id)).toMatchObject({ routerState: 'stopped', routerReason: { entry: 2, final: true } });
   await server.crash();
   const { server: again } = await fileServer(push, dbPath);
-  again.clock.freeze();
-  again.clock.advance(2 * HOUR);
   await tick(again);
-  expect(push.sent.map((s) => s.envelope.notice)).toEqual([
-    expect.objectContaining({ event: 'router_stopped', ref: 'E:2', text: 'API Error: 500', router: { code: 'turn_error', waiting: false } }),
-  ]);
+  expect(push.sent.map((s) => s.envelope.notice)).toEqual(
+    told
+      ? [
+          expect.objectContaining({
+            event: 'router_stopped',
+            ref: 'E:2',
+            text: 'API Error: 500',
+            router: { code: 'turn_error', waiting: false },
+          }),
+        ]
+      : [],
+  );
   expect(notices(again, id).map((n) => [n.ref, n.settledAs])).toEqual([
     ['E:1', 'obsolete'],
-    ['E:2', 'delivered'],
+    ['E:2', told ? 'delivered' : 'expired'],
   ]);
 });
 
@@ -645,9 +622,9 @@ it('rows recorded before notices were delivered: settled by the same rules the f
   expect(call('ask_user', { questions: [question('Old and answered?')] }).ok).toBe(true);
   coordinators.answerGroup(id, coordinators.questions(id)[0]!.askedEntry, [{ n: 1, option: 'sqlite' }], 'user');
   expect(call('ask_user', { questions: [question('Still open?')] }).ok).toBe(true);
-  server.clock.advance(23 * HOUR);
+  server.clock.advance(2 * MIN);
   expect(call('ask_user', { questions: [question('Asked lately?')] }).ok).toBe(true);
-  server.clock.advance(2 * HOUR);
+  server.clock.advance(MIN);
   server.runtime.coordinatorNotices.resume();
   await tick(server);
   expect(notices(server, id).map((n) => [n.ref, n.settledAs])).toEqual([
@@ -662,7 +639,7 @@ it('upgraded from before notices were delivered, with rows waiting: each settled
   const push = pushService();
   const { server, dbPath } = await fileServer(push);
   await subscribe(server, PHONE);
-  // The story happens a day and more before the upgrade, which is now (the new Server's clock is the real one).
+  // The story ends half a minute before the upgrade, which is now (the new Server's clock is the real one).
   server.clock.advance(-26 * HOUR);
   const { id, call, coordinators } = await asking(server);
   // What the Server before 20261214050234 left: question notices nobody read.
@@ -670,7 +647,7 @@ it('upgraded from before notices were delivered, with rows waiting: each settled
   expect(call('ask_user', { questions: [question('Old and answered?')] }).ok).toBe(true);
   coordinators.answerGroup(id, coordinators.questions(id)[0]!.askedEntry, [{ n: 1, option: 'sqlite' }], 'user');
   expect(call('ask_user', { questions: [question('Still open, long ago?')] }).ok).toBe(true);
-  server.clock.advance(23 * HOUR);
+  server.clock.advance(26 * HOUR - MIN / 2);
   expect(call('ask_user', { questions: [question('Asked lately?')] }).ok).toBe(true);
   await flush();
   // Back to the shape before the migration: no delivery table, no settled columns, the migration not applied

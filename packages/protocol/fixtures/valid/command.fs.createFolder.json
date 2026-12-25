@@ -1,0 +1,9 @@
+{
+  "kind": "command",
+  "id": "cmd_folder",
+  "name": "fs.createFolder",
+  "payload": {
+    "parent": "/Users/me/Code",
+    "name": "新项目"
+  }
+}

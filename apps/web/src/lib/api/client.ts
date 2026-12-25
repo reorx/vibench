@@ -56,6 +56,8 @@ import type {
   CoordinatorQuestionGroupAnswerInput,
   CoordinatorQuestionGroupAnswerResponse,
   CoordinatorQuestionGroupDetail,
+  CoordinatorCardKind,
+  CoordinatorCardsResponse,
   CoordinatorGuidelinesInput,
   CoordinatorRenameResponse,
   CoordinatorRetryResponse,
@@ -133,6 +135,19 @@ import type {
   PlanReview,
   Project,
   AddProjectResponse,
+  DeleteProjectInput,
+  DeleteProjectResponse,
+  CreateFolderInput,
+  CreateFolderResponse,
+  FolderCheckResponse,
+  FolderDialogResponse,
+  FolderPlacesResponse,
+  FoldersResponse,
+  OpenFolderDialogInput,
+  OpenFolderDialogResponse,
+  ProjectDetailsResponse,
+  ProjectListResponse,
+  ProjectUse,
   ProjectSummary,
   PromptList,
   PromptPreview,
@@ -152,6 +167,9 @@ import type {
   TestClaudeApiCredentialsResult,
   SaveAppearanceInput,
   Appearance,
+  NotificationPreferences,
+  RenameNotificationSoundInput,
+  SaveNotificationSettingsInput,
   AgentId,
   SetupGuide,
   SetupGuideAction,
@@ -176,6 +194,8 @@ import type {
   User,
   CompactResult,
   SendMessageResult,
+  StreamAlertClaim,
+  StreamAlertsInput,
   StreamSessionsResponse,
   WebAuthnJSON,
 } from './types.ts';
@@ -193,6 +213,8 @@ export class ApiError extends Error {
    */
   readonly userId: string | undefined;
   readonly issues: MainBranchBusyError['issues'] | undefined;
+  /** What runs in the Project now (409 project_in_use): not what the user agreed to stop. */
+  readonly use: ProjectUse | undefined;
 
   constructor(
     status: number,
@@ -202,6 +224,7 @@ export class ApiError extends Error {
     retryAfterSeconds?: number,
     userId?: string,
     issues?: MainBranchBusyError['issues'],
+    use?: ProjectUse,
   ) {
     super(message);
     this.name = 'ApiError';
@@ -211,6 +234,7 @@ export class ApiError extends Error {
     this.retryAfterSeconds = retryAfterSeconds;
     this.userId = userId;
     this.issues = issues;
+    this.use = use;
   }
 }
 
@@ -413,6 +437,12 @@ export function createApiClient(options: ApiClientOptions = {}) {
     // ---- the push channel: what one open connection pushes the timelines of ----
     changeStreamSessions: (streamId: string, sessionIds: string[]) =>
       request<StreamSessionsResponse>('PUT', `/api/stream/${encodeURIComponent(streamId)}/sessions`, { sessionIds }),
+    /** The page behind the connection shows a Coordinator's notices by itself from now on. */
+    declareAlerts: (streamId: string, input: StreamAlertsInput) =>
+      request<void>('PUT', `/api/stream/${encodeURIComponent(streamId)}/alerts`, input),
+    /** Before it shows one, or plays its sound: only when the answer says so. */
+    claimAlert: (streamId: string, key: string) =>
+      post<StreamAlertClaim>(`/api/stream/${encodeURIComponent(streamId)}/alerts/claim`, { key }),
 
     // ---- login ----
     login: async (username: string, password: string) =>
@@ -610,9 +640,43 @@ export function createApiClient(options: ApiClientOptions = {}) {
       (await get<{ project: Project }>(`/api/projects/${projectId}${options?.refreshGit ? '?refreshGit=1' : ''}`))
         .project,
     addProject: async (input: { path: string; name?: string; deviceId?: string }) => {
-      const { project, dir } = await post<AddProjectResponse>('/api/projects', input);
-      return { ...project, dir };
+      const { project, dir, restored } = await post<AddProjectResponse>('/api/projects', input);
+      return { ...project, dir, restored };
     },
+    /** Project 管理: every Project with the latest activity first, and the deleted ones that can be restored. */
+    getProjectList: (signal?: AbortSignal) => get<ProjectListResponse>('/api/deck/project-list', signal),
+    getProjectDetails: (projectId: string, signal?: AbortSignal) =>
+      get<ProjectDetailsResponse>(`${projectPath(projectId)}/details`, signal),
+    // ---- choosing a folder of a device (features/folder-picker/) ----
+    getFolderPlaces: (deviceId: string, signal?: AbortSignal) =>
+      get<FolderPlacesResponse>(foldersPath(deviceId, '/places'), signal),
+    /** hidden: also the names that begin with a dot. */
+    listFolders: (deviceId: string, path: string, { hidden }: { hidden: boolean }, signal?: AbortSignal) =>
+      get<FoldersResponse>(foldersPath(deviceId, '', { path, ...(hidden && { hidden: '1' }) }), signal),
+    checkFolder: (deviceId: string, path: string, signal?: AbortSignal) =>
+      get<FolderCheckResponse>(foldersPath(deviceId, '/check', { path }), signal),
+    createFolder: (deviceId: string, input: CreateFolderInput) =>
+      post<CreateFolderResponse>(foldersPath(deviceId), input),
+    /** 403 system_dialog_unavailable: this page is not on the Mac it would open on. */
+    openFolderDialog: (deviceId: string, input: OpenFolderDialogInput) =>
+      post<OpenFolderDialogResponse>(foldersPath(deviceId, '/dialog'), input),
+    getFolderDialog: (deviceId: string, id: string, signal?: AbortSignal) =>
+      get<FolderDialogResponse>(foldersPath(deviceId, `/dialog/${encodeURIComponent(id)}`), signal),
+    closeFolderDialog: (deviceId: string, id: string) =>
+      request<void>('DELETE', foldersPath(deviceId, `/dialog/${encodeURIComponent(id)}`)),
+    /** Its folder is somewhere else now. 409 project_in_use while a Coordinator or a session is at work in it. */
+    moveProject: async (projectId: string, path: string) =>
+      (await request<{ project: Project }>('PATCH', projectPath(projectId), { path })).project,
+
+    /** The name only: the folder keeps its own. */
+    renameProject: async (projectId: string, name: string) =>
+      (await request<{ project: Project }>('PATCH', projectPath(projectId), { name })).project,
+    /** Ends what the input names, then deletes; 409 project_in_use with what runs now when that is something else. */
+    deleteProject: (projectId: string, input: DeleteProjectInput) =>
+      request<DeleteProjectResponse>('DELETE', projectPath(projectId), input),
+    /** 409 device_removed: its device is no longer connected to this Vibench. */
+    restoreProject: async (projectId: string) =>
+      (await post<{ project: Project }>(`${projectPath(projectId)}/restore`)).project,
 
     listCategories: async (projectId: string) =>
       (await get<{ categories: Category[] }>(`/api/projects/${projectId}/categories`)).categories,
@@ -671,6 +735,9 @@ export function createApiClient(options: ApiClientOptions = {}) {
     /** `group`: the Questions' `askedEntry`. */
     getCoordinatorQuestionGroup: (id: string, group: number) =>
       get<CoordinatorQuestionGroupDetail>(`${coordinatorPath(id)}/question-groups/${group}`),
+    /** Every Recap, or every Overview, written in it, the latest on top. */
+    listCoordinatorCards: (id: string, kind: CoordinatorCardKind) =>
+      get<CoordinatorCardsResponse>(`${coordinatorPath(id)}/cards${queryString({ kind })}`),
     markCoordinatorActive: (id: string, input: CoordinatorPresenceInput) =>
       request<Record<string, never>>('PUT', `${coordinatorPath(id)}/presence`, input),
     markCoordinatorRead: (id: string, input: CoordinatorReadInput) =>
@@ -1004,6 +1071,35 @@ export function createApiClient(options: ApiClientOptions = {}) {
     decideSetupGuide: (input: SetupGuideAction) => post<SetupGuide>('/api/setup-guide', input),
     saveAppearance: (input: SaveAppearanceInput) => request<Appearance>('PUT', '/api/appearance', input),
 
+    // ---- which of a Coordinator's notices the account wants, and with what sound (通知类型) ----
+    /** The defaults (updatedAt null) until the user saves. */
+    getNotificationSettings: () => get<NotificationPreferences>('/api/notification-settings'),
+    /** The whole settings, replacing what was saved. Pushed to the account's pages as notification_settings.updated. */
+    saveNotificationSettings: (input: SaveNotificationSettingsInput) =>
+      request<NotificationPreferences>('PUT', '/api/notification-settings', input),
+    /**
+     * A sound the user recorded, as the WAV file `encodeWav` makes; the answer has it last. 409 sound_limit_reached
+     * with twelve of them, 400 sound_invalid for any other file.
+     */
+    addNotificationSound: (name: string, wav: Uint8Array<ArrayBuffer>) =>
+      post<NotificationPreferences>(
+        `/api/notification-sounds?${new URLSearchParams({ name })}`,
+        new Blob([wav], { type: 'audio/wav' }),
+      ),
+    /** Its file, whole: the same bytes always. */
+    readNotificationSound: async (id: string): Promise<ArrayBuffer> => {
+      const response = await send('GET', notificationSoundPath(id));
+      return response.arrayBuffer().catch((error: unknown) => {
+        throw bodyFailure(response, error);
+      });
+    },
+    renameNotificationSound: (id: string, name: string) =>
+      request<NotificationPreferences>('PATCH', notificationSoundPath(id), {
+        name,
+      } satisfies RenameNotificationSoundInput),
+    /** The types that have it are back to their defaults in the answer. */
+    removeNotificationSound: (id: string) => request<NotificationPreferences>('DELETE', notificationSoundPath(id)),
+
     // ---- session templates, which draft the first message of a new session ----
     /** The built-in 返工 first (the rework prompt), then the user's own in the order they were made. */
     listSessionTemplates: async () => (await get<SessionTemplateList>('/api/session-templates')).templates,
@@ -1136,6 +1232,12 @@ function terminalPath(viewer: string, suffix = ''): string {
   return `/api/herdr/terminal/${encodeURIComponent(viewer)}${suffix}`;
 }
 
+const foldersPath = (deviceId: string, more = '', query: Record<string, string> = {}) => {
+  const params = new URLSearchParams(query).toString();
+  return `/api/devices/${encodeURIComponent(deviceId)}/folders${more}${params && `?${params}`}`;
+};
+const projectPath = (projectId: string) => `/api/projects/${encodeURIComponent(projectId)}`;
+
 function agentsPath(deviceId: string, projectId: string | undefined, refresh: boolean, agent?: AgentId): string {
   const params = new URLSearchParams();
   if (projectId !== undefined) params.set('projectId', projectId);
@@ -1170,6 +1272,8 @@ function joined(chunks: Uint8Array[], length: number): Uint8Array {
   }
   return bytes;
 }
+
+const notificationSoundPath = (id: string) => `/api/notification-sounds/${encodeURIComponent(id)}`;
 
 function promptPath(key: string): string {
   return `/api/prompts/${encodeURIComponent(key)}`;
@@ -1222,11 +1326,19 @@ async function readError(response: Response): Promise<ApiError> {
             queued: item.queued === true,
           }))
       : undefined,
+    error?.code === 'project_in_use' ? error.use : undefined,
   );
 }
 
 interface ErrorBody {
-  error: { code: string; message: string; detail?: string; userId?: unknown; issues?: MainBranchBusyError['issues'] };
+  error: {
+    code: string;
+    message: string;
+    detail?: string;
+    userId?: unknown;
+    issues?: MainBranchBusyError['issues'];
+    use?: ProjectUse;
+  };
 }
 
 function isErrorBody(body: unknown): body is ErrorBody {
@@ -1247,6 +1359,7 @@ function queryString(
     | ItemsQuery
     | CoordinatorThreadQuery
     | { have?: string }
+    | { kind: CoordinatorCardKind }
     | { before?: string; after?: string; around?: string; cursor?: number }
     | CoordinatorWorkerItemsQuery,
 ): string {

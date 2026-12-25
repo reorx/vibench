@@ -10,6 +10,8 @@ import type { HerdrDeviceView } from './herdr.ts';
 import type { IssueActivity } from './activities.ts';
 import type { Issue } from './issues.ts';
 import type { IssueItem } from './items.ts';
+import type { NotificationPreferences } from './notifications.ts';
+import type { CoordinatorPushNotice } from './push.ts';
 import type { Item, Session } from './sessions.ts';
 
 export type PushEvent =
@@ -21,6 +23,8 @@ export type PushEvent =
   | { type: 'herdr.updated'; device: HerdrDeviceView }
   /** The account's whole appearance settings, after every save (also back to the default). */
   | { type: 'appearance.updated'; appearance: Appearance }
+  /** Which notices the account wants and with what sound, after every save; only to this account's connections. */
+  | { type: 'notification_settings.updated'; preferences: NotificationPreferences }
   | { type: 'claude_api.updated'; credentials: ClaudeApiCredentialsView }
   /** Something 设置向导 depends on changed: GET /api/setup-guide again. */
   | { type: 'setup_guide.updated' }
@@ -45,6 +49,12 @@ export type PushEvent =
   | { type: 'issue.activity.updated'; issueId: string; activity: IssueActivity }
   | { type: 'session.updated'; session: Session }
   | CoordinatorUpdatedEvent
+  /**
+   * A Coordinator's notice is due now: what its Web Push says, word for word. Sent once, on every connection of the
+   * accounts that have this type on. A page that alerts by itself claims it first (POST
+   * /api/stream/:streamId/alerts/claim). `key` is notice.noticeId.
+   */
+  | { type: 'notice'; key: string; notice: CoordinatorPushNotice }
   | DeckChangedEvent
   /** Removed records; sent before the resulting issue and item updates. */
   | { type: 'session.deleted'; issueId: string; sessionIds: string[] }
@@ -63,6 +73,27 @@ export interface StreamSessionsInput {
 /** The sessions the Server now holds for the connection, without duplicates. */
 export interface StreamSessionsResponse {
   sessionIds: string[];
+}
+
+/**
+ * PUT /api/stream/:streamId/alerts: the page behind the connection alerts for its browser from now on, until the
+ * connection ends. 404 `stream_not_found` when this login has no such connection.
+ */
+export interface StreamAlertsInput {
+  /** It can show a system notification; false: it only plays a sound. */
+  notifies: boolean;
+  /** The push subscription this browser holds, which then gets no push of what the page shows; null: none. */
+  endpoint: string | null;
+}
+
+/** POST /api/stream/:streamId/alerts/claim: before the page shows a `notice`, or plays its sound. */
+export interface StreamAlertClaimInput {
+  key: string;
+}
+
+/** show false: nothing is shown or played. Too old, not known, or this browser's push is on its way already. */
+export interface StreamAlertClaim {
+  show: boolean;
 }
 
 /** Coarse refresh for all authenticated streams, even if only details or Thread placement changed. */

@@ -29,6 +29,8 @@ Vibench 在你自己的 Mac 上把 Claude Code、Codex、Antigravity 编成一�
 
 <!-- 意图：不在上手路径上、需要时再查的文章，各一句说明。 -->
 - [远程访问](remote-access.md)：从手机或另一台电脑连回 Mac，怎么选中转或 Tailscale 直连。
+- [通知和提示音](notifications.md)：怎么开启、关掉某一类、换提示音、自己录一段。
+- [管理 Project](projects.md)：怎么选文件夹添加，挪走了怎么办，怎么删除和恢复。
 - [隐私与数据](privacy.md)：什么存在你的 Mac 上、什么会离开、Agent 能做什么。
 - [升级](upgrade.md)：怎么知道有新版、升级时正在做的事会怎样、升坏了怎么退回。
 - [术语表](glossary.md)：界面上看到的词是什么意思。

@@ -1,0 +1,41 @@
+/* 「正在工作」: the ring of who is at work (.si-working, 16px) and of a step that runs (10px).
+   Two versions are kept, A and B. B is in use; to change to A, everywhere at once, write var(--ring-a) for
+   var(--ring-b) at the one 「background」 below. How each looks and why: kb/docs/coordinator/ui/00-layout.md「状态图标」.
+   The ring itself never turns: it is a still mask, and only the ink on it goes round, so its middle stays where it is
+   and its edge is not drawn anew at every angle. lib/ring-pace.ts keeps the rings of a page together. */
+@property --crd-ring-angle { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
+@keyframes crd-ring { to { --crd-ring-angle: 360deg; } }
+
+/* .si.si-working: over what every .si::before has, whichever file comes first. */
+.crd .si.si-working::before {
+  --ring-r: 5.5px; --ring-time: 1.6s;
+  inset: 0; width: 100%; height: 100%; border: none;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='5.5' fill='none' stroke='black' stroke-width='1.5'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+.crd [data-state=running] > .step-mark::before {
+  --ring-r: 4.25px; --ring-time: 1.2s;
+  width: 10px; height: 10px; color: var(--text-2);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Ccircle cx='5' cy='5' r='4.25' fill='none' stroke='black' stroke-width='1.5'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+.crd .si.si-working::before, .crd [data-state=running] > .step-mark::before {
+  /* A: a faint whole ring, a short arc with two round ends running on it. */
+  --a-end: calc(var(--crd-ring-angle) + 95deg);
+  --ring-a:
+    radial-gradient(circle at calc(50% + var(--ring-r) * sin(var(--crd-ring-angle))) calc(50% - var(--ring-r) * cos(var(--crd-ring-angle))), currentColor 0.5px, transparent 0.95px),
+    radial-gradient(circle at calc(50% + var(--ring-r) * sin(var(--a-end))) calc(50% - var(--ring-r) * cos(var(--a-end))), currentColor 0.5px, transparent 0.95px),
+    conic-gradient(from var(--crd-ring-angle), currentColor 95deg, transparent 0) color-mix(in srgb, currentColor 26%, transparent);
+  /* B: an open arc, its head round and darkest, its tail thinning out into the gap. */
+  --b-head: calc(var(--crd-ring-angle) + 318deg);
+  --ring-b:
+    radial-gradient(circle at calc(50% + var(--ring-r) * sin(var(--b-head))) calc(50% - var(--ring-r) * cos(var(--b-head))), currentColor 0.5px, transparent 0.95px),
+    conic-gradient(from var(--crd-ring-angle), transparent 0deg, color-mix(in srgb, currentColor 22%, transparent) 50deg, color-mix(in srgb, currentColor 58%, transparent) 140deg, currentColor 235deg 318deg, transparent 0);
+
+  background: var(--ring-b);
+  border-radius: 0;
+  animation: crd-ring var(--ring-time) linear infinite;
+}
+/* Less motion: slower, as the update's (update.css). Stopped, it would look stuck. */
+@media (prefers-reduced-motion: reduce) {
+  .crd .si.si-working::before, .crd [data-state=running] > .step-mark::before { --ring-time: 4s; }
+}

@@ -25,6 +25,8 @@ import { savedOverride } from './claude-runtime.ts';
 import { providerFailure } from './claude-api.ts';
 import { directoryEntries } from './agent-directory.ts';
 import { recheckAgents } from './coordinators.ts';
+import { check } from './folders.ts';
+import { restoreProject } from './project-management.ts';
 import { setStep } from './setup-guide.ts';
 import { providerOf } from '@/lib/claude-provider.ts';
 import { ended, record } from './activities.ts';
@@ -132,7 +134,7 @@ export function projectCalls(
       );
     },
     listProjects: () =>
-      stage.answer('listProjects', () => stage.world.projects.map((project) => summary(stage, project))),
+      stage.answer('listProjects', () => stage.liveProjects().map((project) => summary(stage, project))),
     getProject: (projectId) => stage.answer('getProject', () => stage.project(projectId)),
     addProject: (input) => {
       const snapshot = structuredClone(input);
@@ -254,26 +256,26 @@ function addProject(stage: Stage, input: Parameters<ApiClient['addProject']>[0])
   const device = input.deviceId === undefined ? devices[0] : devices.find((device) => device.id === input.deviceId);
   if (!device) throw notFound();
   if (!device.online) throw apiError({ status: 503, code: 'dispatcher_offline', message: '所选 Dispatcher 不在线' });
-  const selected = stage.world.projectDirectory;
-  const dir = selected?.dir ?? input.path.replace(/\/+$/, '');
-  const path = selected?.gitRoot ?? dir;
-  if (stage.world.projects.some((project) => project.deviceId === device.id && project.path === path)) {
-    throw apiError({ status: 409, code: 'project_exists', message: '这个仓库已经添加过了' });
-  }
+  const { path: dir, root: path, git, branch, tooBroad } = check(stage, device.id, input.path);
+  if (tooBroad) throw apiError({ status: 400, code: 'path_too_broad', message: '不能把整个个人文件夹作为项目' });
+  const held = stage.world.projects.find((project) => project.deviceId === device.id && project.path === path);
+  if (held?.deletedAt) return { ...restoreProject(stage, held.id), dir, restored: true };
+  if (held) throw apiError({ status: 409, code: 'project_exists', message: '这个仓库已经添加过了' });
   const project: Project = {
     id: `prj_${stage.newId()}`,
     deviceId: device.id,
     name: input.name ?? path.split('/').at(-1) ?? path,
     path,
-    git: selected?.gitRoot !== null,
-    currentBranch: selected?.gitRoot === null ? null : 'main',
+    git,
+    currentBranch: branch,
     createdAt: stage.now(),
+    deletedAt: null,
   };
   stage.world.projects.push(project);
   stage.world.categories.push(...defaultCategories(project.id));
   if (stage.world.setupGuide) stage.world.setupGuide = setStep(stage.world.setupGuide, 'project', 'done');
   stage.push({ type: 'deck.changed', projectId: project.id });
-  return { ...project, dir };
+  return { ...project, dir, restored: false };
 }
 
 /**

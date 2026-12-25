@@ -33,7 +33,7 @@ export interface ViewerHeadProps {
   review: CoordinatorReview | null;
   wide: boolean;
   now: Date;
-  /** The viewer's own address; absent where it is a page already, or there is nothing left to show. */
+  /** The viewer's own address; absent in the window 「在新窗口打开」 opened, or where nothing is left to show. */
   address?: string;
   /** What a screen reader is told as the file changes. */
   said: string;

@@ -5,6 +5,7 @@ import { COMMUNITY_URL } from '@/components/community.tsx';
 import { PermissionRow } from '@/features/devices/PermissionRows.tsx';
 import type { PermissionId, PermissionState } from '@/lib/permissions.ts';
 import type { World } from '@/storybook/fake-server.ts';
+import { demoDisk } from '@/storybook/fake-server/folders.ts';
 import { storyRouter } from '@/storybook/route.ts';
 import { server } from '@/storybook/runtime.ts';
 import {
@@ -52,6 +53,11 @@ const where = () => {
 const oneBlack = () =>
   expect(document.querySelectorAll('.sg-btn.go:enabled, .dk-start-go:enabled').length).toBeLessThanOrEqual(1);
 const next = (name: string) => body().findByRole('button', { name });
+/** The window's button, once the folder was looked at. */
+const takeIt = async (button: HTMLElement) => {
+  await waitFor(() => expect(button).toBeEnabled());
+  await userEvent.click(button);
+};
 
 // ---- 第 1 步 ----
 
@@ -544,45 +550,42 @@ export const PhoneJoinChecking: Story = {
 // ---- 第 5 步 ----
 
 export const ProjectStep: Story = {
-  name: '第 5 步 · 仓库里的文件夹，项目建在根目录',
-  parameters: at('project', { projectDirectory: { dir: '/Users/me/code/recipe-box/src', gitRoot: '/Users/me/code/recipe-box' } }),
+  name: '第 5 步 · 最近用过的点一下就添加，再换一个',
+  parameters: at('project'),
   play: async () => {
-    await userEvent.type(await body().findByRole('textbox', { name: /文件夹/ }), '~/code/recipe-box/src');
-    await userEvent.click(await next('添加'));
-    await body().findByText(/项目建在仓库的根目录/);
-    await body().findByText('/Users/me/code/recipe-box');
+    await body().findByText('来自 Claude Code 和 Codex');
+    oneBlack();
+    await userEvent.click(await next('添加 周报'));
+    await body().findByText('Atlas · ~/Documents/周报');
+    await body().findByText(/^不是 git 仓库：可以开 Coordinator/);
     await waitFor(async () => expect(await next('继续')).toBeEnabled());
     oneBlack();
+    await userEvent.click(await next('换一个'));
+    const picker = within(await body().findByRole('dialog', { name: /^添加 Project/ }));
+    await expect(picker.queryByText('设备')).toBeNull();
+    await userEvent.click(await picker.findByRole('option', { name: /^landing-page/ }));
+    await takeIt(picker.getByRole('button', { name: '添加' }));
+    await body().findByText('Atlas · ~/Code/landing-page');
+    // The first one stays in the list; choosing it again goes back to it, though it was added earlier.
+    await userEvent.click(await next('换一个'));
+    const again = within(await body().findByRole('dialog', { name: /^添加 Project/ }));
+    await userEvent.click(await again.findByRole('button', { name: '文稿' }));
+    await userEvent.click(await again.findByRole('option', { name: /^周报/ }));
+    await userEvent.click(await again.findByRole('button', { name: '打开它' }));
+    await body().findByText('Atlas · ~/Documents/周报');
   },
 };
 
-export const ProjectNotGit: Story = {
-  name: '第 5 步 · 普通文件夹添加成功，显示改动和恢复限制',
-  parameters: at('project', { projectDirectory: { dir: '/Users/me/Documents/周报', gitRoot: null } }),
+export const ProjectChoose: Story = {
+  name: '第 5 步 · 没用过 Claude Code 和 Codex：直接选文件夹',
+  parameters: at('project', { disks: { dev_local: demoDisk({ recent: [] }) } }),
   play: async () => {
-    await userEvent.type(await body().findByRole('textbox', { name: /文件夹/ }), '~/Documents/周报');
-    await userEvent.click(await next('添加'));
-    await body().findByText(/改坏了 Vibench 没法帮你恢复/);
-    expect(await next('继续')).toBeEnabled();
-  },
-};
-
-const tooBroad = '不能把整个个人文件夹作为项目：Agent 会有权限改动里面所有的文件。选里面一个具体的文件夹，例如 ~/Documents/周报。';
-export const ProjectTooBroad: Story = {
-  name: '第 5 步 · 位置太大，改选具体文件夹后重试',
-  parameters: at('project', { answers: { addProject: fail(400, 'path_too_broad', tooBroad) } }),
-  play: async () => {
-    const field = await body().findByRole('textbox', { name: /文件夹/ });
-    await userEvent.type(field, '/Users/me');
-    await userEvent.click(await next('添加'));
-    await body().findByText(tooBroad);
-    expect(field).toHaveValue('/Users/me');
-    server.world.answers = {};
-    await userEvent.type(field, '/code/recipe-box');
-    await userEvent.click(await next('再试一次'));
-    await body().findByText('recipe-box');
-    expect(body().queryByText(/项目建在仓库的根目录/)).toBeNull();
-    oneBlack();
+    await userEvent.click(await next('选文件夹…'));
+    const picker = within(await body().findByRole('dialog', { name: /^添加 Project/ }));
+    await userEvent.click(await picker.findByRole('option', { name: 'Code' }));
+    await userEvent.click(await picker.findByRole('option', { name: 'landing-page' }));
+    await takeIt(picker.getByRole('button', { name: '添加' }));
+    await body().findByText('Atlas · ~/Code/landing-page');
   },
 };
 

@@ -5,12 +5,18 @@ import type { SetupStepId } from '@vibench/http';
 export const paths = {
   home: () => '/',
   deck: (id?: string | null) => (id == null ? '/' : `/projects/${encodeURIComponent(id)}`),
+  /** Project 管理: every Project. `deleted`: come to restore this one, with the deleted ones shown. */
+  projects: ({ deleted }: { deleted?: string } = {}) =>
+    deleted === undefined ? '/projects' : `/projects?${new URLSearchParams({ deleted })}`,
+  /** One Project's settings: over the list on a desktop, a page on a phone. */
   projectSettings: (id: string) => `/projects/${encodeURIComponent(id)}/settings`,
   addProject: () => '/?add=1',
   newCoordinator: () => '/?new=1',
   login: () => '/login',
-  /** The account: its passkeys and the devices that get notifications. */
+  /** The account: its passkeys and the command-line clients. */
   account: () => '/account',
+  /** 通知: this device's notifications and sounds, and every device that gets notifications. */
+  notifications: () => '/notifications',
   /**
    * Approving a command-line client's login by the code its terminal printed (kb/docs/server-api.md
    * 「命令行客户端」): the server's links name this address. Without a code, the user types it in. Under
@@ -69,6 +75,7 @@ export const v1 = {
   projects: () => '/v1/projects',
   addProject: () => '/v1/projects?add=1',
   account: () => '/v1/account',
+  notifications: () => '/v1/notifications',
   connection: () => '/v1/connection',
   cliAuthorize: (code?: string) => '/v1' + paths.cliAuthorize(code),
   herdr: (selection?: { device: string; pane: string }) =>

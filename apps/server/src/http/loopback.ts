@@ -9,6 +9,12 @@ export function fromThisMachine(request: IncomingMessage): boolean {
   return isLoopbackAddress(request.socket.remoteAddress) && isLoopbackName(request.headers.host) && forwarded.every(isLoopbackAddress);
 }
 
+/** Of the env Hono gives a handler. What comes through a tunnel has no node request: it is from somewhere else. */
+export function isLocalRequest(env: unknown): boolean {
+  const incoming = (env as { incoming?: IncomingMessage } | undefined)?.incoming;
+  return !!incoming && fromThisMachine(incoming);
+}
+
 function isLoopbackAddress(address: string | undefined): boolean {
   const ip = address?.replace(/^::ffff:/i, '');
   return ip === '::1' || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(ip ?? '');

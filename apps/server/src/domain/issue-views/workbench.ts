@@ -10,6 +10,7 @@ import { itemTable, itemTablesOf } from '../issue-sessions/items.ts';
 import { planTitle } from '../issue-sessions/activities.ts';
 import { versionViews } from '../issue-sessions/issue-items.ts';
 import { attachmentsOf } from '../issues/attachments.ts';
+import { liveProjects } from '../live-projects.ts';
 import { findRequest, worktreesOf } from '../queries.ts';
 import { queueEntries } from '../issue-sessions/queue.ts';
 import { latestSubmissionsOf } from '../issue-sessions/submissions.ts';
@@ -19,8 +20,9 @@ import { isBlockingRequest, waitingForSessions } from '../waiting.ts';
 /** All cards in one snapshot; clients assign tabs and sort within projects. */
 export function listWorkbench(tx: Tx, now: Date, only?: { issueIds: string[] }): WorkbenchList {
   const cutoff = new Date(now.getTime() - 14 * 86400000).toISOString();
-  const rows = recentRuns(tx, cutoff, only?.issueIds);
-  const projectViews = tx.select().from(projects).orderBy(asc(projects.createdAt), asc(sql`rowid`)).all().map(toProjectView);
+  const projectViews = tx.select().from(projects).where(liveProjects).orderBy(asc(projects.createdAt), asc(sql`rowid`)).all().map(toProjectView);
+  const shown = new Set(projectViews.map((p) => p.id));
+  const rows = recentRuns(tx, cutoff, only?.issueIds).filter((row) => shown.has(row.projectId));
   if (!rows.length) return { projects: projectViews, cards: [] };
   const ids = rows.map(r => r.id);
   const byIssue = new Map<string, SessionRow[]>();

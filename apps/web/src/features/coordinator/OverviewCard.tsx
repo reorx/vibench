@@ -63,7 +63,7 @@ export function OverviewCard({ n, card }: { n: number; card: BlockRecap }) {
   const { cards, latest, onAgain } = useContext(Overviews);
   const state = cards.get(n);
   const newest = n === latest;
-  const { open, toggle } = useCardOpen(state, newest);
+  const { open, toggle } = useCardOpen(state, newest, card.written?.seq);
   if (!state) return null;
   const anchor = card.written ? { 'data-anchor': card.written.seq } : {};
   const unwritten = state === 'failed' ? overviewFailed : state === 'interrupted' ? overviewInterrupted : null;

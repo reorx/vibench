@@ -1,4 +1,4 @@
-import type { DeckIssueGroup, Session, RequestItem } from '@/lib/api/types.ts';
+import type { DeckIssueGroup, NotificationPreferences, Session, RequestItem } from '@/lib/api/types.ts';
 import type { DeckHandover, DraftKind } from '@/lib/deck-draft.ts';
 import type { DeckScope } from '@/lib/deck-queries.ts';
 import { useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query';
@@ -7,6 +7,10 @@ import { TEXT_LIMIT } from '@/lib/files.ts';
 import { findVersion } from '@/lib/plan-versions.ts';
 import { firstMessageOf } from '@/lib/session-card.ts';
 import { appearanceSaveOptions } from '@/lib/appearance-save.ts';
+import { notificationSettingsQuery, notificationSettingsSaveOptions } from '@/lib/notification-settings.ts';
+import { encodeWav } from '@vibench/connection/notification-sounds';
+import type { Take } from '@/lib/sound-edit.ts';
+import { customSoundQuery } from './custom-sounds.ts';
 import { sanitizeAppearance } from '@/lib/signal-scheme.ts';
 import { queryKeys } from '@/lib/query-keys.ts';
 import { pendingQuestion, type Timeline } from '@/lib/timeline.ts';
@@ -23,6 +27,7 @@ import type {
   DevicePermissionRequestMode,
   FileRef,
   MonitorRange,
+  Project,
   SaveClaudeRuntimeSettingsInput,
   SaveFollowUpAgentSettingsInput,
   Submission,
@@ -32,6 +37,8 @@ import { activeHerdrViews } from '@/features/herdr/group.ts';
 import { api, drafts, permissionAsks, queryClient, stream, sync } from './runtime.ts';
 
 export const useDeckProjects = () => useQuery(sync.deck.read.projects());
+export const useProjectList = () => useQuery(sync.deck.read.projectList());
+export const useProjectDetails = (id: string) => useQuery(sync.deck.read.projectDetails(id));
 export const useDeckStats = (scope: DeckScope) => useQuery(sync.deck.read.stats(scope));
 export const useDeckCoordinators = (scope: DeckScope) => useQuery(sync.deck.read.coordinators(scope));
 export const useDeckAttention = (scope: DeckScope) => useQuery(sync.deck.read.attention(scope));
@@ -431,7 +438,7 @@ export function saveClaudeRuntimeSettings(input: SaveClaudeRuntimeSettingsInput)
 export function useAppearance(enabled = true) {
   return useQuery({
     queryKey: queryKeys.appearance,
-    queryFn: async () => sync.heardAppearance(await api.getAppearance()),
+    queryFn: async () => sync.appearance.heard(await api.getAppearance()),
     staleTime: Number.POSITIVE_INFINITY,
     select: usableAppearance,
     enabled,
@@ -449,7 +456,39 @@ function usableAppearance(appearance: Appearance): Appearance {
  * page: its `error` is the last save's.
  */
 export function useSaveAppearance() {
-  return useMutation(appearanceSaveOptions(api.saveAppearance, sync));
+  return useMutation(appearanceSaveOptions(api.saveAppearance, sync.appearance));
+}
+
+/** Which of a Coordinator's notices the account wants, and with what sound (通知类型). Pushed after every save. */
+export function useNotificationSettings() {
+  return useQuery(notificationSettingsQuery(api.getNotificationSettings, sync.notificationSettings));
+}
+
+/**
+ * Saves them: `mutate(settings)` with the whole new settings (lib/notification-settings.ts), shown at once, back to
+ * what the server last said when it fails (lib/whole-save.ts). One per row: its `error` is that row's last save's.
+ */
+export function useSaveNotificationSettings() {
+  return useMutation(notificationSettingsSaveOptions(api.saveNotificationSettings, sync.notificationSettings));
+}
+
+/** A sound the user recorded, as samples: fetched once, however many places draw it (app/custom-sounds.ts). */
+export function useRecordedSound(id: string) {
+  return useQuery(customSoundQuery(id, api.readNotificationSound));
+}
+
+/** Saves a recording as one of the account's sounds: the last of them in what `saved` gets, on the page or not. */
+export function useSaveRecording(saved: (preferences: NotificationPreferences) => void) {
+  return useMutation({
+    mutationFn: ({ name, take }: { name: string; take: Take }) =>
+      api.addNotificationSound(name, encodeWav(take.samples, take.sampleRate)),
+    retry: false,
+    onSuccess: (preferences, { take: { samples, sampleRate } }) => {
+      sync.storeNotificationPreferences(preferences);
+      sync.storeNotificationSound(preferences.sounds.at(-1)!.id, { samples, sampleRate });
+      saved(preferences);
+    },
+  });
 }
 
 /**
@@ -506,6 +545,17 @@ export function useProject(projectId: string | undefined) {
     },
     enabled: projectId !== undefined,
   });
+}
+
+/**
+ * The Project when it was deleted: what an old link leads to is read only, and says so. The list of Projects is
+ * without it; only then is it read by its id.
+ */
+export function useDeletedProject(projectId: string | undefined): Project | undefined {
+  const projects = useProjects().data;
+  const gone = projects !== undefined && !projects.some((project) => project.id === projectId);
+  const project = useProject(gone ? projectId : undefined).data;
+  return gone && project?.deletedAt ? project : undefined;
 }
 
 export function useCategories(projectId: string) {

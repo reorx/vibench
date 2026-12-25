@@ -1,6 +1,6 @@
 ---
 created: 2026-12-10
-updated: 2026-12-22
+updated: 2026-12-25
 tags:
   - coordinator
   - ui
@@ -44,7 +44,7 @@ https://claude.ai/artifact/HJNSKBmby4aRzcRc8xZ4Dk （Design 类型）。源文�
 | 层级 | 例子 | 样子 |
 |---|---|---|
 | 栏标题 | Issue、等你处理、进行中的 Coordinator、工作量、抽屉里的「动态」 | 14px，加粗，中灰（#707070）。字大、颜色退一步，和下面的组名分开 |
-| 组名 | 正在进行、准备做、其余；「等你处理」分组后的 Coordinator 名字 | 12.5px，加粗，墨色 |
+| 组名 | 正在进行、准备做、其余；「等你处理」分组后的 Coordinator 名字，「进行中的 Coordinator」分组后的 Project 名字 | 12.5px，加粗，墨色 |
 | 条目 | 每个 Issue、每条等你处理的事、每个 Coordinator | 14px，常规，深灰（#3d3d3d），悬停和选中变墨色 |
 | 元信息 | 时间、Project 名、第二行 | 12 到 12.5px，中灰（#707070） |
 
@@ -101,6 +101,7 @@ https://claude.ai/artifact/HJNSKBmby4aRzcRc8xZ4Dk （Design 类型）。源文�
 - 占位文字：没选 Project 时「写一句话，回车开一个 Coordinator（先选 Project）」，选了时「写一句话，回车开一个 Coordinator」，带着 Issue 时「补一句话，或者直接回车开工」。
 - 带着的 Issue 是框里第一行的标签：灰的编号加标题，右边一个 ×。
 - 底部一行：没选 Project 时最左边「选 Project ⌄」，点了往下浮出一个菜单（「开在哪个 Project 里」，每个 Project 一行，右边灰字写设备和目录），不选发不出去；然后是附件（只有图标）、「选项」；右边是「记成 Issue ⌘↵」和黑底的「开工 ↵」，两个键都写在按钮上。
+- 粘贴长文字先问作为附件还是文字插入（`02-work.md`「输入框」）：没选以前两个按钮都是灰的。「选项」展开时，询问贴着按钮那一行，盖住选项。
 - 「记成 Issue」：第一行是标题，其余是描述，记下之后留在这一页，左栏「其余」最上面多一行。
 - 「开工」：建好 Coordinator，把这句话交给 Router，进到它的工作页（画框里只出提示）。
 - 输入框下面一行提示，没有就不占地方：带着的 Issue 正在哪里被做（「#236 正在「Issue 全文搜索」「搜索的性能基线」里做。照样能再开一个。」）；发不出去的原因用红字（没选 Project、Project 所在的设备离线了，写的话和带着的 Issue 都还在）。画框里选 tinyhost 开工能看到离线的那一种。
@@ -120,8 +121,8 @@ https://claude.ai/artifact/HJNSKBmby4aRzcRc8xZ4Dk （Design 类型）。源文�
 
 ### 进行中的 Coordinator
 
-- 一行一个，最近有活动的在上，不写排序的说明。和「等你处理」之间的空白和输入框到「等你处理」一样（约 40）。
-- 一行：左边 state 图标；第一行 `title`，后面灰字是它带着的 Issue 的编号；第二行「N 个在工作」，后面接「等你 N」（琥珀色）或「Router 停下了」（红色），再后面是灰字「deputy 定了 4 题」「autopilot」（同首页，`01-home.md`）；右边上面是最近一次活动的时间，下面是 Project（「全部」时才有，D402）。
+- 一行一个，默认最近有活动的在上，不写排序的说明。标题右边有和「等你处理」一样的两个图标按钮（2026-12-25，画布没画，原型见 `kb/plans/2026-12-25-coordinator-list-sort/index.md`）：按 Project 分组，换成最久没动的在上。规则见[中栏的等待和工作页](../../web/home-and-projects.md#中栏的等待和工作页)。和「等你处理」之间的空白和输入框到「等你处理」一样（约 40）。
+- 一行：左边 state 图标；第一行 `title`，后面灰字是它带着的 Issue 的编号；第二行「N 个在工作」，后面接「等你 N」（琥珀色）或「Router 停下了」（红色），再后面是灰字「deputy 定了 4 题」「autopilot」（同首页，`01-home.md`）；右边上面是最近一次活动的时间，下面是 Project（「全部」时才有，D402；分组时写在组名上，这里空着）。
 - 点一行进到它的工作页。
 - 悬停出 ⋯，在时间下面，盖住 Project 名，时间一直看得到。点开是「结束」；配置文件里写了额度提醒的规则时，上面多一项「关闭额度提醒」，关着时写「打开额度提醒」，只管这一个 Coordinator，没成功的原因写在行下面。会打断事情的先确认，确认浮在 ⋯ 下面。结束的留在原处变灰，⋯ 换成「重新打开」。原型在 `kb/plans/2026-12-22-deck-end-coordinator/mockups/end-coordinator.html`，规则见 `kb/docs/web/home-and-projects.md`。
 - 下面折起「最近结束的 · N」，展开后 `title` 是灰的，第二行写哪天 end 的，悬停出「重新打开」，和 ⋯ 同一个位置。
@@ -134,7 +135,7 @@ https://claude.ai/artifact/HJNSKBmby4aRzcRc8xZ4Dk （Design 类型）。源文�
   - 标题和描述，直接点了就能改；没有描述时一行灰字「没有描述，点这里写」。
   - 一排按钮：黑底的「开工」、「标上（去掉）「准备做」」、「关掉 ⌄」（菜单里两项：「做完了 · 标成 done」「不做了 · 标成 dropped，误建的也这样关」）；关掉了的只有「重新打开」。最右边「原来的 Issue 页 ↗」，在那里能看会话、直接启动会话（D365、D377）。
   - 在做的时候一节「在做（开工时记下的，不保证它此刻还在碰这个 Issue）」，每个 Coordinator 一个小块：state 图标、名字、它此刻的状态（等你、在工作），点了去它的工作页。
-  - 来源（你记的，或哪个 Coordinator 建的）、附件（「加附件」）、依赖（「加依赖」）。
+  - 来源（你记的，或哪个 Coordinator 建的）、附件（「加附件」；描述里粘贴长文字先问作为附件还是文字插入，没选以前不能保存）、依赖（「加依赖」）。
   - 「动态」：记下、哪个 Coordinator 开始对它工作、评论（你写的、Coordinator 写的）、关掉和重新打开，各带时间。评论超过六行先收起，点「展开全文」看完后可以收起。工作页的 Issue 弹窗共用这份动态。
   - 最下面写评论的框，回车发出。
 
@@ -165,7 +166,7 @@ https://claude.ai/artifact/HJNSKBmby4aRzcRc8xZ4Dk （Design 类型）。源文�
 | Issue 一行的右边 | 日期 | Project |
 | 中间栏头部 | 名字 · 设备和目录 | 全部 · N 个 Project |
 | 输入框 | 直接写 | 多一个「选 Project ⌄」，不选发不出去 |
-| 等你处理、Coordinator 的右边 | 只有时间 | 时间下面写 Project |
+| 等你处理、Coordinator 的右边 | 只有时间 | 时间下面写 Project，分组时不写 |
 | 统计 | 这个 Project 的四个数 | 四个数加每个 Project 一行的表 |
 
 ## 空的时候

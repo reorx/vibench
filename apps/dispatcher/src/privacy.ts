@@ -171,23 +171,14 @@ export function protectedTargets(entries: string[], locations: ProtectedLocation
 
 export type Access = 'ok' | 'pending' | 'denied' | 'missing' | 'failed';
 
-/** Opens the target in a child process. One that has not answered in time is killed, not waited for. */
-export async function probeAccess(
-  target: string,
-  options: Pick<PrivacyOptions, 'probeMs' | 'command'>,
-): Promise<Access> {
+type ProbeOptions = Pick<PrivacyOptions, 'probeMs' | 'command'>;
+
+function startProbe(target: string, options: ProbeOptions) {
   const child = Bun.spawn(options.command(target), {
     env: { PATH: '/usr/bin:/bin', LC_ALL: 'C' },
     stdin: 'ignore',
     stdout: 'ignore',
     stderr: 'pipe',
-  });
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<'pending'>((settle) => {
-    timer = setTimeout(() => {
-      child.kill('SIGKILL');
-      settle('pending');
-    }, options.probeMs);
   });
   const answered = Promise.all([new Response(child.stderr).text(), child.exited]).then(([stderr, code]): Access => {
     if (code === 0) return 'ok';
@@ -195,9 +186,61 @@ export async function probeAccess(
     if (stderr.includes('No such file or directory')) return 'missing';
     return 'failed';
   });
+  return { answered, kill: () => child.kill('SIGKILL') };
+}
+
+async function answerWithin(answered: Promise<Access>, ms: number): Promise<Access> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<'pending'>((settle) => (timer = setTimeout(settle, ms, 'pending')));
   const access = await Promise.race([answered, late]);
   clearTimeout(timer);
   return access;
+}
+
+/** Opens the target in a child process. One that has not answered in time is killed, not waited for. */
+export async function probeAccess(target: string, options: ProbeOptions): Promise<Access> {
+  const { answered, kill } = startProbe(target, options);
+  const access = await answerWithin(answered, options.probeMs);
+  if (access === 'pending') kill();
+  return access;
+}
+
+/** A probe that waits for a prompt is given up when nobody has asked about it for this long. */
+const FORGOTTEN_MS = 20_000;
+
+/**
+ * For a user who looks at folders and answers the prompt meanwhile. The probe that waits is left waiting, and asking
+ * again joins it: one prompt to answer, not a new one every few seconds.
+ */
+export class PatientProbe {
+  private readonly waiting = new Map<string, { answered: Promise<Access>; kill: () => void; forget?: Timer }>();
+  constructor(private readonly options: ProbeOptions) {}
+
+  async ask(target: string): Promise<Access> {
+    let probe = this.waiting.get(target);
+    if (!probe) {
+      probe = startProbe(target, this.options);
+      this.waiting.set(target, probe);
+    }
+    clearTimeout(probe.forget);
+    const access = await answerWithin(probe.answered, this.options.probeMs);
+    clearTimeout(probe.forget);
+    if (access !== 'pending') this.waiting.delete(target);
+    else probe.forget = setTimeout(() => this.drop(target), FORGOTTEN_MS);
+    return access;
+  }
+
+  private drop(target: string): void {
+    this.waiting.get(target)?.kill();
+    this.waiting.delete(target);
+  }
+
+  stop(): void {
+    for (const [target, { forget }] of this.waiting) {
+      clearTimeout(forget);
+      this.drop(target);
+    }
+  }
 }
 
 const STATES = { pending: 'waiting for permission', denied: 'denied' } as const;
@@ -206,11 +249,13 @@ const STATES = { pending: 'waiting for permission', denied: 'denied' } as const;
  * privacy_pending when one of the entries lands in a protected location that does not open in time,
  * privacy_denied when macOS refuses one, undefined otherwise (nothing protected: no probe at all).
  */
-export async function privacyFailure(entries: string[], options: PrivacyOptions): Promise<CommandError | undefined> {
+export async function privacyFailure(
+  entries: string[],
+  options: PrivacyOptions,
+  probe = (target: string) => probeAccess(target, options),
+): Promise<CommandError | undefined> {
   const reached = protectedTargets(entries, options.locations);
-  const probed = await Promise.all(
-    reached.map(async (item) => ({ ...item, access: await probeAccess(item.target, options) })),
-  );
+  const probed = await Promise.all(reached.map(async (item) => ({ ...item, access: await probe(item.target) })));
   const blocked = probed.flatMap((item) =>
     item.access === 'pending' || item.access === 'denied' ? [{ ...item, access: item.access }] : [],
   );
@@ -236,8 +281,12 @@ export async function privacyFailure(entries: string[], options: PrivacyOptions)
  * Before the dispatcher itself touches paths (stat, git): fails when one lands in a protected location that
  * does not open, so that a waiting prompt is reported in seconds and never blocks the main thread.
  */
-export async function assertReachable(paths: string[], options: PrivacyOptions): Promise<void> {
-  const failure = await privacyFailure(paths, options);
+export async function assertReachable(
+  paths: string[],
+  options: PrivacyOptions,
+  probe?: (target: string) => Promise<Access>,
+): Promise<void> {
+  const failure = await privacyFailure(paths, options, probe);
   if (failure) throw failure;
 }
 

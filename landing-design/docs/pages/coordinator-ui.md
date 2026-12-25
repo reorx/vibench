@@ -30,6 +30,9 @@ group: 上手
 <!-- 事实：apps/web/src/features/deck/CoordinatorRows.tsx 列表每行的 ⋯ →「结束」，会打断工作时才先确认，结束后原处变成「重新打开」；首页和左栏用同一个列表，触屏上没有 -->
 不用打开也能结束一个 Coordinator：把鼠标移到列表里对应那一行，点 `⋯` →「结束」。结束后同一个位置会变成「重新打开」。首页「进行中的 Coordinator」里也可以这样做。
 
+<!-- 事实：features/deck/ListGroup.tsx、lib/deck-coordinators.ts：按 Project 分组、最久没动的在上；首页和左栏共用，记在这个浏览器 -->
+Coordinator 多的时候，列表标题右边有两个按钮：一个按 Project 分组，一个把最久没动的排到上面。首页和左栏一起变。
+
 <!-- 事实：LeftColumn.tsx 左栏的可折叠分区，Status 在最前，Decisions 在最后；有未关闭 Flag 时 Flags 排第二，空时移到 Artifacts 后、Decisions 前；Questions 在 Tasks 前，一道题都没有时不出现（QuestionSection.tsx）；底部是 ViewSettings -->
 下面依次是各个记录面板，每个面板点标题行都可以收起或展开（定位到某个 Task 或 Flag 行时，折叠中的对应面板会自动展开）。排列顺序按关注优先级变化：`Status` 在最前，`Decisions` 始终在最后；有未关闭的 Flag 时 `Flags` 排在第二（`Status`、`Flags`、`Questions`、`Tasks`、`Artifacts`、`Decisions`），没有未关闭的 Flag 时 `Flags` 会移到 `Artifacts` 之后、`Decisions` 之前（`Status`、`Questions`、`Tasks`、`Artifacts`、`Flags`、`Decisions`）。还没有提问时，`Questions` 不出现。
 
@@ -81,7 +84,7 @@ group: 上手
 - 超过 1 个文件时，标题栏右侧可以切换「按时间」「按类型」或「按 Worker」分组；「按时间」下超过 6 个默认先列前 6 个，点「显示其余 N 个」展开全部，「按类型」和「按 Worker」下全部列出。
 - 请你审阅的文件会写明处理到哪了：「等你审阅」「LGTM」「提过意见」「已搁置」。等你审阅的排在最前面。
 - 每行显示文件类型图标、编号、标题、提交的 Worker 名，以及有多版时的「共 N 版」；Coordinator 结束（`End`）后超过保留期，文件正文会被清理并标「内容已清理」（全部清理时顶部会提示「内容都已清理，只留下编号和记录」）。
-- 点开任意一项进入**文件查看器**：显示的是提交当时存下来的快照，即使本地原文件之后改动或设备离线也照常打得开。顶栏标明编号、标题、提交人（点名字可直接跳到该 Worker 会话）和对应的 Task；提交时间、原来的位置和大小收在「文件信息」里。有多版的文件，点编号可以切换版本（如 `A3-1`、`A3-2`），看旧版时会提示已有新版并提供「看最新版」按钮；一次交上来或请你审阅的几个文件，用上面的一排标签切换。想边看文件边和 Coordinator 说话，点「在新窗口打开」，手机上在「文件信息」里。想对文件提意见，见[审阅文件](#审阅文件)。
+- 点开任意一项进入**文件查看器**：显示的是提交当时存下来的快照，即使本地原文件之后改动或设备离线也照常打得开。顶栏标明编号、标题、提交人和对应的 Task，点提交人名字可直接跳到该 Worker 会话。提交时间、原来的位置和大小收在「文件信息」里。有多版的文件，点 `A3-1`、`A3-2` 这样的编号可以切换版本，看旧版时会提示已有新版并提供「看最新版」按钮。一次交上来或请你审阅的几个文件，用上面的一排标签切换。想边看文件边和 Coordinator 说话，点「在新窗口打开」，手机上在「文件信息」里。看完按 `Esc` 关掉。想对文件提意见，见[审阅文件](#审阅文件)。
 
 ### Decisions（决定）
 
@@ -110,7 +113,7 @@ group: 上手
 - **收起/展开调用细节**（桌面端）：额度按钮旁边的一键开关，和左栏「界面设置」里的「显示调用细节」同步。
 - **定时提醒栏**：如果 Coordinator 给自己留了还没到点的提醒，顶栏正下方会出现带时钟图标的一栏，列出最近到点的时间和内容（多条或文字被截断时可展开）；Coordinator 结束后提醒仍保留，重新打开后按点生效。
 
-<!-- 事实：TitleMenu.tsx:160-360 标题菜单四块：位置与复制 ID、工作报告/改名/End/Reopen（开启 Debug 后显示 Inspect context ↗ 与「反馈问题」文字按钮，关闭 Debug 后隐藏且清除专属预览）、当前会话（换个模型、换一条会话、SwitchThreshold 拖动/精确调整本条会话自动换会话阈值与恢复默认）、OwnGuidelines（只在这个 Coordinator 的 Guidelines，1.4.0 起）、PreferenceSection（只读配置与「重新读取」） -->
+<!-- 事实：TitleMenu.tsx:160-360 标题菜单四块：位置与复制 ID、工作报告/改名/End/Reopen（开启 Debug 后显示 Inspect context ↗ 与「反馈问题」文字按钮，关闭 Debug 后隐藏且清除专属预览）、当前会话（换个模型、换一条会话、SwitchThreshold 拖动/精确调整本条会话自动换会话阈值与恢复默认）、OwnGuidelines（只在这个 Coordinator 的 Guidelines，1.5.0 起）、PreferenceSection（只读配置与「重新读取」） -->
 <!-- 事实：OwnGuidelines.tsx 加一条、点文字改、去掉；存在库里不进配置文件，重新读取、换会话、End 再 Reopen 都留着，冲突时以它为准，没说清范围时 Coordinator 先问（kb/plans/2026-12-24-autopilot/guidelines.md；packages/prompts/src/coordinator/own-guidelines.ts、preference.ts） -->
 点开**标题菜单**，里面分四块：
 
@@ -175,7 +178,7 @@ group: 上手
 ### 验收页
 
 <!-- 事实：packages/prompts/src/coordinator/acceptance-page.ts 什么时候交、每项的结果；apps/web/src/lib/acceptance-page.ts 界面上的「没做到」「没验到」「要你看」；AcceptancePage.tsx 每项都能提意见；请用户批准方案时的 plan 页是同一个组件 -->
-做完一件你能看到效果的 Task 后，Worker 会交一份验收页，用截图、改前改后的对比或界面原文，说明现在有什么不同。没做到的、没验到的会单独标出来；需要你判断的标着「要你看」。每一项下面都能提意见，发送的方式和上面一样。可以从 Task 详情或左栏的 `Artifacts` 里打开它。
+做完一件你能看到效果的 Task 后，Worker 会交一份验收页，用截图、改前改后的对比或界面原文，说明现在有什么不同。没做到的、没验到的会单独标出来；需要你判断的标着「要你看」。每一项前面有编号，比如 `C2`，跟 Coordinator 说话时可以直接提它。每一项下面都能提意见，发送的方式和上面一样。可以从 Task 详情或左栏的 `Artifacts` 里打开它。
 
 请你批准方案时，看到的也可能是这样一页：现在是什么样、做完以后是什么样、哪些要你看。点最下面的「打开完整的 plan」可以看全文。
 
@@ -190,7 +193,10 @@ group: 上手
 - 桌面端按 `Enter` 发送、`Shift+Enter` 换行；支持拖拽或点击添加文件附件（带上附件后右侧会出现「发送」按钮）。
 - 在消息开头输入 `@` 会弹出活跃 Worker 列表，选中后把 `@名字` 补入输入框，发送后直达那个 Worker。
 - 在消息开头输入 `/` 会弹出可用命令（如 `/recap`、`/overview`）。
-- 桌面端输入框下方一排提供 `Recap`（可选起点）、`Overview`（点了直接发出；窄宽度下两者收进「命令」菜单）、「搜索消息」和附件按钮。
+- 桌面端输入框下方一排提供 `Recap`、`Overview`（窄宽度下两者收进「命令」菜单）、「搜索消息」和附件按钮。
+    <!-- 事实：RecapStart.tsx、OverviewStart.tsx，历史在同一个面板（T172） -->
+    - **Recap 和 Overview** 点开是一个面板。Recap 先选从什么时候看起，Overview 点「开始进行 Overview」才发出。面板最下面的「查看历史」列出以前写过的，点一条就跳到时间线里的那一张。
+- **粘贴长内容**：一次粘贴满 1000 字或 20 行，会先问怎么放进来。选「作为附件插入」会存成 txt 文件，点开能看全文，Coordinator 也读得到；选「作为文字插入」就直接进输入框。
 - **搜索消息**（手机端在标题菜单里）会搜这个 Coordinator 的全部历史。可以选范围：「我的消息」「发给我的」或「全部消息」（连提问、Task、Decision 和 Worker 在会话里写的文字一起搜）。点一条结果，会跳到时间线里的原位置，或打开对应的 Worker 会话。Coordinator 结束以后也能搜。
 
 如果这个 Coordinator 已经 `End`，底部输入框会换成「已经 end，只能看」和 `Reopen` 按钮。

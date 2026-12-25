@@ -109,6 +109,7 @@ export function project(overrides: Partial<Project> = {}): Project {
     git: true,
     currentBranch: 'main',
     createdAt: ago(86_400),
+    deletedAt: null,
     ...overrides,
   };
 }

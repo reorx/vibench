@@ -1,6 +1,6 @@
 import type { SetupGuide, SetupStep, SetupStepId, SetupStepStatus } from '@vibench/http';
 import type { AgentEntry } from './api/types.ts';
-import { deviceErrorWords, isPrivacyCode, privacyFault } from './device-error.ts';
+import { deviceErrorWords, isPrivacyCode } from './device-error.ts';
 import { AGENT_NAMES, accountText } from './devices.ts';
 
 // What 设置向导 says and which step it stops at (kb/plans/2026-12-17-onboarding/setup-guide.md). Whether a step is
@@ -156,34 +156,21 @@ export const RECHECK_AFTER_MS = 10_000;
 
 // ---- 第 5 步：第一个 Project ----
 
-export interface ProjectFault {
-  text: string;
-}
+/** What this tab keeps of the step: the Project chosen in it, by its id. */
+export const PROJECT_KEPT = 'project-id';
 
-/** The project the first Coordinator starts in: the one added last on the guide's device. */
-export function guideProject<P extends { deviceId: string; createdAt: string }>(
+/**
+ * The project the first Coordinator starts in: the one chosen here, which may have been added long ago; else the one
+ * added last on the guide's device.
+ */
+export function guideProject<P extends { id: string; deviceId: string; createdAt: string }>(
   projects: readonly P[] | undefined,
   deviceId: string | undefined,
+  chosen: string,
 ): P | undefined {
-  return projects
-    ?.filter((project) => project.deviceId === deviceId)
-    .reduce<P | undefined>((last, project) => (last && last.createdAt > project.createdAt ? last : project), undefined);
-}
-
-/** A path the Server takes: whole, or from the home directory. */
-export const wholePath = (path: string) => /^~?\//.test(path);
-
-/** Why the folder could not be added. */
-export function projectFault(
-  error: { code?: string; message: string; detail?: string | null },
-  device: string | undefined,
-): ProjectFault {
-  if (error.code === 'path_too_broad') return { text: error.message };
-  if (error.code === 'path_not_found')
-    return { text: `「${device ?? '这台 Mac'}」上没有这个文件夹。看看路径有没有写错，再试一次。` };
-  const privacy = privacyFault({ ...error, code: error.code ?? '' }, device, '试一次');
-  if (privacy) return { text: `${privacy.title}。${privacy.hint}` };
-  return { text: error.message };
+  const here = projects?.filter((project) => project.deviceId === deviceId);
+  const latest = (last: P | undefined, project: P) => (last && last.createdAt > project.createdAt ? last : project);
+  return here?.find(({ id }) => id === chosen) ?? here?.reduce<P | undefined>(latest, undefined);
 }
 
 // ---- 第 6 步 ----

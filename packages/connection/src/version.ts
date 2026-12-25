@@ -1,6 +1,6 @@
 import type { VersionInfo } from '@vibench/http';
 
-export const API_VERSION = 204;
+export const API_VERSION = 210;
 export const TUNNEL_VERSION = 1;
 export const API_VERSION_HEADER = 'X-Vibench-Api-Version';
 export const TUNNEL_VERSION_HEADER = 'X-Vibench-Tunnel-Version';

@@ -72,7 +72,7 @@ export type PageSays =
   | { type: 'opened'; id: string; box: Box }
   /** Where the open place is now, null when it is not on the page, and the marks that are not. */
   | { type: 'moved'; box: Box | null; away: readonly string[] }
-  /** Escape was pressed in the page. */
+  /** Escape was pressed in the page: while marking, or when the page had no use for it itself. */
   | { type: 'escaped' }
   /** png null: it could not be drawn. partial: a style or a picture of the page could not be read. */
   | { type: 'shot'; request: string; png: ArrayBuffer | null; width: number; height: number; partial: boolean };

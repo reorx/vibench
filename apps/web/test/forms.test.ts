@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { IssueInput } from '../src/lib/api/types.ts';
-import { checkIssue, checkIssueComment, checkMessage, checkRequirements, checkNewSession, checkProject, checkSessionGoal, checkSessionTitle, issueRequest } from '../src/lib/forms.ts';
+import { checkIssue, checkIssueComment, checkMessage, checkRequirements, checkNewSession, checkSessionGoal, checkSessionTitle, issueRequest } from '../src/lib/forms.ts';
 
 // The same rule as the server (kb/docs/server-api.md): text the user fills in needs at least one
 // character that is not whitespace. The forms only judge; what is sent is exactly what was typed.
@@ -142,30 +142,6 @@ describe('发消息：只有空白时不能发', () => {
 
   it('首尾带空白但有内容的可以发', () => {
     expect(checkMessage('  继续\n')).toEqual({ ok: true, invalid: [], hint: undefined });
-  });
-});
-
-describe('添加项目：名称填了就不能只有空白', () => {
-  const path = '/Users/me/Code/demo';
-
-  it('名称不填可以添加', () => {
-    expect(checkProject({ path, name: '' })).toEqual({ ok: true, invalid: [], hint: undefined });
-  });
-
-  it.each(BLANKS)('名称只有空白（%j）时不能添加，标出名称并说明', (blank) => {
-    expect(checkProject({ path, name: blank })).toEqual({
-      ok: false,
-      invalid: ['name'],
-      hint: '名称不能只有空白，不填就清空。',
-    });
-  });
-
-  it('路径没填时不能添加，和以前一样不提示', () => {
-    expect(checkProject({ path: '', name: '' })).toEqual({ ok: false, invalid: [], hint: undefined });
-  });
-
-  it('有名称的可以添加', () => {
-    expect(checkProject({ path, name: ' 演示 ' }).ok).toBe(true);
   });
 });
 

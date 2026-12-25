@@ -1,0 +1,20 @@
+ObjC.import('AppKit');
+
+// Shows the system's own window to choose one folder and prints { "path": … }, null when it was cancelled.
+// argv: what the window says, then the folder it opens at ('' for the last one).
+function run([message, start]) {
+  const app = $.NSApplication.sharedApplication;
+  app.setActivationPolicy($.NSApplicationActivationPolicyAccessory);
+  const panel = $.NSOpenPanel.openPanel;
+  panel.canChooseFiles = false;
+  panel.canChooseDirectories = true;
+  panel.allowsMultipleSelection = false;
+  panel.canCreateDirectories = true;
+  panel.message = message;
+  if (start) panel.directoryURL = $.NSURL.fileURLWithPathIsDirectory(start, true);
+  // A program in the background: without these the window opens behind the browser.
+  panel.level = $.NSModalPanelWindowLevel;
+  app.activateIgnoringOtherApps(true);
+  const chosen = panel.runModal == $.NSModalResponseOK;
+  return JSON.stringify({ path: chosen ? ObjC.unwrap(panel.URL.path) : null });
+}

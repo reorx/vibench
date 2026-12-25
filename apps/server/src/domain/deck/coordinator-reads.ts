@@ -16,6 +16,7 @@ import type { Tx } from '../../db/client.ts';
 import { coordinatorIssues as links, issues, projects } from '../../db/schema.ts';
 import { attentionByCoordinator, routerSummary } from '../coordinator-views.ts';
 import { runnableSessionFacts } from '../issue-sessions/replica-work.ts';
+import { liveProjects } from '../live-projects.ts';
 
 function sources(tx: Tx, where?: SQL) {
   return tx
@@ -66,7 +67,10 @@ function attention(tx: Tx, rows: Source[]) {
 }
 
 export function attentionRows(tx: Tx, projectId?: string): DeckAttentionRow[] {
-  const open = sources(tx, and(eq(c.status, 'open'), projectId === undefined ? undefined : eq(c.hostTag, projectId)));
+  const open = sources(
+    tx,
+    and(liveProjects, eq(c.status, 'open'), projectId === undefined ? undefined : eq(c.hostTag, projectId)),
+  );
   const events = attention(tx, open);
   return open
     .flatMap((row) =>
@@ -238,6 +242,7 @@ export function coordinatorRows(
   const selected = sources(
     tx,
     and(
+      liveProjects,
       projectId === undefined ? undefined : eq(c.hostTag, projectId),
       or(
         eq(c.status, 'open'),

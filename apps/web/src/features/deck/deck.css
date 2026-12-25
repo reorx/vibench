@@ -102,6 +102,7 @@
   background: var(--text-1);
   color: var(--bg);
 }
+.dk .dk-zero a + a { margin-left: 8px; }
 
 /* Project cells */
 .dk .dk-cells { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-inline: -6px; }
@@ -230,4 +231,10 @@
   .dk .dk-menu small, .dk .dk-menu .dk-theme-label { font-size: 13px; }
   .dk .dk-theme [role=menuitemradio] { height: 44px; font-size: 14px; }
   .dk .dk-theme svg { width: 16px; height: 16px; }
+}
+
+/* A Coordinator was pressed on and is still being read: the page gives way to it (coordinator/waiting.css). */
+.crd.dk[data-leaving] :is(.dk-panel > .dk-scroll, .dk-content > .dk-scroll, .dk-content > .dk-head > :is(h1, .dk-location)) { opacity: 0.32; }
+@media (prefers-reduced-motion: no-preference) {
+  .crd.dk[data-leaving] :is(.dk-panel > .dk-scroll, .dk-content > .dk-scroll, .dk-content > .dk-head > :is(h1, .dk-location)) { transition: opacity 160ms ease-out; }
 }

@@ -1,0 +1,10 @@
+{
+  "kind": "result",
+  "id": "cmd_folder",
+  "name": "dialog.chooseFolder",
+  "ok": false,
+  "error": {
+    "code": "dialog_open",
+    "message": "another folder window is open on this device"
+  }
+}

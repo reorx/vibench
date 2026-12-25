@@ -145,6 +145,8 @@ export interface AddProjectResponse {
   project: Project;
   /** Real path of the selected directory before resolving to a repository root. */
   dir: string;
+  /** The folder was that of a deleted Project, which is back with its name and records (200, not 201). */
+  restored: boolean;
 }
 
 export interface Project {
@@ -158,6 +160,11 @@ export interface Project {
   /** The branch when added, or null outside git or with detached HEAD. */
   currentBranch: string | null;
   createdAt: string;
+  /**
+   * Deleted in Project 管理, its records kept. No list has it; its Issues and Coordinators can still be read by
+   * their address, and take no message, start or change (409 project_deleted) until it is restored.
+   */
+  deletedAt: string | null;
 }
 
 /** The fixed kinds of an issue category. Behavior goes by these, never by a category's name. */

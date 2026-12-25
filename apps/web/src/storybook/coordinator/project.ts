@@ -5,6 +5,8 @@ import type {
   CoordinatorParts,
   CoordinatorPart,
   CoordinatorOverviewRead,
+  CoordinatorCard,
+  CoordinatorCardKind,
   CoordinatorEntryVNext,
   CoordinatorQuestionGroupDetail,
   CoordinatorSummary,
@@ -22,6 +24,8 @@ import { flagWaits } from '../../lib/coordinator-flags.ts';
 import { deputyDecided, groupWaiting, openGroups, replySeq } from '../../lib/coordinator-question.ts';
 import type { CoordinatorWork } from '../../features/coordinator/CoordinatorWorkPage.tsx';
 import { isCancelled, talkedInSession } from '../../lib/coordinator-thread.ts';
+import { writtenOverview } from '../../lib/coordinator-overview-card.ts';
+import { writtenRecap } from '../../lib/coordinator-recap.ts';
 import { taskPages } from './acceptance-pages.ts';
 import { checksInForce } from './checks.ts';
 import type { DemoCoordinator } from './home-demo.ts';
@@ -381,6 +385,35 @@ export function questionGroupDetail(record: DemoCoordinator, group: number): Coo
     askedAt: sent ? (entries.find((e) => e.seq === group)?.at ?? null) : null,
     answer: answer ? { seq: answer.seq, note: note ?? null } : null,
   };
+}
+
+/** Mirror writtenCards (packages/coordinator/src/components/cards.ts). */
+export function cardsView(record: DemoCoordinator, kind: CoordinatorCardKind): CoordinatorCard[] {
+  const entries = sorted(record);
+  const wrote = entries.filter(
+    ({ kind: of, content, rejected }) =>
+      of === 'router.call' && !rejected && 'tool' in content && content.tool === `write_${kind}` && kind in content,
+  );
+  const last = wrote.filter(
+    ({ placement: { byBatch } }, at) => wrote.findLastIndex((other) => other.placement.byBatch === byBatch) === at,
+  );
+  const cards = last.flatMap((entry): CoordinatorCard[] => {
+    const { seq, at, placement } = entry;
+    if (kind === 'recap') {
+      const asked = entries.findLast(
+        (other) =>
+          other.kind === 'user.message' && other.content.recap && other.placement.inBatch === placement.byBatch,
+      );
+      return [{ seq, at: asked?.at ?? at, headline: writtenRecap(entry)!.headline }];
+    }
+    const { highlight, lines, raw, returned } = writtenOverview(entry)!;
+    const block = record.demo.work.blocks.find(({ n }) => n === placement.byBatch);
+    if (returned && block?.state === 'processing') return [];
+    const names = lines.flatMap(({ name }) => name || []);
+    const begins = raw?.split('\n').find((line) => line.trim());
+    return [{ seq, at, headline: highlight?.text || names.join('、') || (begins?.trim() ?? '') }];
+  });
+  return cards.reverse();
 }
 
 /** The starts a Recap can be asked from, as packages/coordinator src/components/recap.ts recapChoices reads them. */

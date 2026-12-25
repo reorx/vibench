@@ -1,7 +1,19 @@
-import { ChevronDown, Copy, ExternalLink, FileText, Info, Mail, RefreshCw, X } from 'lucide-react';
+import {
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  ExternalLink,
+  FileText,
+  Info,
+  Lightbulb,
+  Mail,
+  RefreshCw,
+  X,
+} from 'lucide-react';
 import { createContext, type ReactNode, useCallback, useContext, useLayoutEffect, useRef, useState } from 'react';
 import { copyText } from '@/lib/copy-text.ts';
 import { incidents, privateSummary, type Snapshot } from '@/lib/diagnostics.ts';
+import { ideaTemplate, ideaTitle, ideaUrl } from '@/lib/feature-request.ts';
 import './feedback.css';
 
 const address = 'vibench-support@intake.llc';
@@ -10,18 +22,20 @@ const policy = 'https://github.com/reorx/vibench/security/policy';
 const external = { target: '_blank', rel: 'noreferrer noopener', referrerPolicy: 'no-referrer' } as const;
 const defaults = { base: true, work: false, events: false };
 type Read = () => Snapshot;
-type Open = (read: Read) => () => void;
+/** `ask`: choose the kind of feedback first. Where something already went wrong, go straight to the problem. */
+type Open = (read: Read, options?: { ask: boolean }) => () => void;
+type Step = 'ask' | 'problem' | 'idea';
 const Feedback = createContext<Open>(() => () => {});
 export const useFeedback = () => useContext(Feedback);
 
 // Above the router and connection gates, so automatic recovery doesn't discard the preview.
 export function FeedbackProvider({ children }: { children: ReactNode }) {
-  const [current, set] = useState<{ initial: Snapshot; read: Read; token: symbol }>();
+  const [current, set] = useState<{ initial: Snapshot; read: Read; ask: boolean; token: symbol }>();
   const close = useCallback(() => set(undefined), []);
   useLayoutEffect(() => incidents.onReset(close), [close]);
-  const open = useCallback((read: Read) => {
+  const open = useCallback<Open>((read, { ask } = { ask: false }) => {
     const token = Symbol();
-    set({ initial: read(), read, token });
+    set({ initial: read(), read, ask, token });
     return () => set((active) => (active?.token === token ? undefined : active));
   }, []);
   return (
@@ -58,18 +72,20 @@ function select(node: HTMLElement | null) {
 // Remember the risk across dismissals, never the text or the contents of the clipboard.
 let privateCopy = false;
 
-function Preview({ initial, read, close }: { initial: Snapshot; read: Read; close: () => void }) {
+function Preview({ initial, read, ask, close }: { initial: Snapshot; read: Read; ask: boolean; close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const payload = useRef<HTMLPreElement>(null);
   const recipient = useRef<HTMLElement>(null);
   const [snapshot, freeze] = useState(initial);
+  const [step, go] = useState<Step>(ask ? 'ask' : 'problem');
+  // Both only within `problem`: leaving it resets them.
   const [mail, setMail] = useState(false);
   const [special, show] = useState<'security' | 'relay'>();
   const [selected, choose] = useState(defaults);
   const [message, say] = useState('');
   const [copying, busy] = useState(false);
-  const text = mail ? privateSummary(snapshot, selected) : snapshot.issue;
+  const text = step === 'idea' ? ideaTemplate : mail ? privateSummary(snapshot, selected) : snapshot.issue;
   const options = (key: keyof typeof defaults, label: string, hint: string, disabled = false) => (
     <label>
       <input
@@ -97,7 +113,7 @@ function Preview({ initial, read, close }: { initial: Snapshot; read: Read; clos
     body.current!.scrollTop = 0;
     dialog.current!.focus({ preventScroll: true });
     say('');
-  }, [mail, special]);
+  }, [step, mail, special]);
 
   async function copy(to: 'address' | 'text') {
     const dest = to === 'address' ? recipient.current : payload.current;
@@ -116,7 +132,7 @@ function Preview({ initial, read, close }: { initial: Snapshot; read: Read; clos
   }
 
   const count = snapshot.events.length;
-  const warning = !special && !mail && privateCopy;
+  const warning = step === 'problem' && !special && !mail && privateCopy;
   const hint = warning
     ? '剪贴板里可能还有私下摘要。请先复制公开模板，粘贴后再检查。'
     : mail || special
@@ -137,12 +153,31 @@ function Preview({ initial, read, close }: { initial: Snapshot; read: Read; clos
       打开空白邮件
     </a>
   );
-  const title = special === 'security' ? '报告安全漏洞' : special === 'relay' ? '核对中转资格' : '反馈问题';
+  const title =
+    special === 'security'
+      ? '报告安全漏洞'
+      : special === 'relay'
+        ? '核对中转资格'
+        : { ask: '反馈与建议', problem: '反馈问题', idea: '提功能建议' }[step];
+  const tab = special || step === 'ask' ? undefined : step === 'idea' ? 'idea' : mail ? 'mail' : 'public';
+  const template = (
+    <pre
+      tabIndex={0}
+      ref={payload}
+      aria-label="复制范围"
+      onCopy={() => {
+        if (mail) privateCopy = true;
+      }}
+    >
+      {text}
+    </pre>
+  );
   return (
     <dialog
       className="fb"
       ref={dialog}
       aria-label={title}
+      data-tab={tab}
       tabIndex={-1}
       onCancel={close}
       onClick={(event) => {
@@ -152,6 +187,19 @@ function Preview({ initial, read, close }: { initial: Snapshot; read: Read; clos
       <div className="fb-panel">
         <header>
           <div className="fb-row">
+            {ask && step !== 'ask' && !special && (
+              <button
+                className="fb-back"
+                disabled={copying}
+                onClick={() => {
+                  setMail(false);
+                  choose(defaults);
+                  go('ask');
+                }}
+              >
+                ‹ 返回
+              </button>
+            )}
             <h2>{title}</h2>
             {!special && mail && (
               <button
@@ -171,7 +219,7 @@ function Preview({ initial, read, close }: { initial: Snapshot; read: Read; clos
               <X size={19} />
             </button>
           </div>
-          {!special && (
+          {step === 'problem' && !special && (
             <div className="fb-tabs">
               <button
                 disabled={copying}
@@ -191,8 +239,42 @@ function Preview({ initial, read, close }: { initial: Snapshot; read: Read; clos
             </div>
           )}
         </header>
-        <div className="fb-body" ref={body}>
-          {special ? (
+        <div className={'fb-body' + (step === 'ask' ? ' fb-ask' : '')} ref={body}>
+          {step === 'ask' ? (
+            <>
+              <p>你想反馈什么？</p>
+              <button onClick={() => go('problem')}>
+                <FileText />
+                <span>
+                  反馈问题或提问
+                  <small>哪里出错了，或不知道怎么用</small>
+                </span>
+                <ChevronRight />
+              </button>
+              <button onClick={() => go('idea')}>
+                <Lightbulb />
+                <span>
+                  提功能建议
+                  <small>想要新功能，或希望哪里改得更好用</small>
+                </span>
+                <ChevronRight />
+              </button>
+            </>
+          ) : step === 'idea' ? (
+            <>
+              <p>
+                点「去 GitHub 填写」，新建 Issue 的页面会带上这份模板，标题以「{ideaTitle}」开头。在那边写完，提交就行。
+              </p>
+              <div className="fb-sheet">
+                <div className="fb-row">
+                  <Lightbulb />
+                  <span>建议模板 · 到 GitHub 上填</span>
+                </div>
+                {template}
+              </div>
+              <p className="fb-warn">请隐去项目名和真实消息，不要贴未遮挡的截图。</p>
+            </>
+          ) : special ? (
             <>
               <button disabled={copying} onClick={() => show(undefined)}>
                 ‹ 返回反馈问题
@@ -247,7 +329,9 @@ function Preview({ initial, read, close }: { initial: Snapshot; read: Read; clos
                   </div>
                 </>
               ) : (
-                <p>复制模板，到 GitHub 新建 Issue，粘贴后补上复现步骤。不方便公开，或要提供诊断信息，请选邮件。</p>
+                <p>
+                  复制模板，到 GitHub 新建 Issue，粘贴后补上复现步骤。只是有疑问，不用模板，直接写。不方便公开，或要提供诊断信息，请选邮件。
+                </p>
               )}
               <div className="fb-sheet">
                 <div className="fb-row">
@@ -258,16 +342,7 @@ function Preview({ initial, read, close }: { initial: Snapshot; read: Read; clos
                   </button>
                   <button onClick={() => select(payload.current)}>全选</button>
                 </div>
-                <pre
-                  tabIndex={0}
-                  ref={payload}
-                  aria-label="复制范围"
-                  onCopy={() => {
-                    if (mail) privateCopy = true;
-                  }}
-                >
-                  {text}
-                </pre>
+                {template}
               </div>
               {mail ? (
                 <>
@@ -294,35 +369,48 @@ function Preview({ initial, read, close }: { initial: Snapshot; read: Read; clos
             </>
           )}
         </div>
-        <footer>
-          <small role="status" className={warning ? 'fb-risk' : ''}>
-            <Info />
-            {message || hint}
-          </small>
-          <div className="fb-actions">
-            {special ? (
-              <>
-                <button onClick={close}>返回原页面</button>
-                {blank}
-              </>
-            ) : (
-              <>
-                {mail ? (
-                  blank
-                ) : (
-                  <a {...external} href={issues}>
+        {step !== 'ask' && (
+          <footer>
+            <small role="status" className={warning ? 'fb-risk' : ''}>
+              <Info />
+              {message || hint}
+            </small>
+            <div className="fb-actions">
+              {step === 'idea' ? (
+                <>
+                  <button disabled={copying} onClick={() => void copy('text')}>
+                    <Copy />
+                    复制模板
+                  </button>
+                  <a {...external} href={ideaUrl}>
                     <ExternalLink />
-                    打开 GitHub Issues
+                    去 GitHub 填写
                   </a>
-                )}
-                <button disabled={copying} onClick={() => void copy('text')}>
-                  <Copy />
-                  {mail ? '复制诊断摘要' : '复制公开模板'}
-                </button>
-              </>
-            )}
-          </div>
-        </footer>
+                </>
+              ) : special ? (
+                <>
+                  <button onClick={close}>返回原页面</button>
+                  {blank}
+                </>
+              ) : (
+                <>
+                  {mail ? (
+                    blank
+                  ) : (
+                    <a {...external} href={issues}>
+                      <ExternalLink />
+                      打开 GitHub Issues
+                    </a>
+                  )}
+                  <button disabled={copying} onClick={() => void copy('text')}>
+                    <Copy />
+                    {mail ? '复制诊断摘要' : '复制公开模板'}
+                  </button>
+                </>
+              )}
+            </div>
+          </footer>
+        )}
       </div>
     </dialog>
   );

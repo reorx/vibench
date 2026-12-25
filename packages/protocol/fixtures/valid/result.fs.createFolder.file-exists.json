@@ -1,0 +1,10 @@
+{
+  "kind": "result",
+  "id": "cmd_folder",
+  "name": "fs.createFolder",
+  "ok": false,
+  "error": {
+    "code": "file_exists",
+    "message": "something is there already: /Users/me/Code/新项目"
+  }
+}

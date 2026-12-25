@@ -45,8 +45,10 @@ const LONG = { timeout: 60_000 };
 
 const GENERIC = 'Vibench 有新的待处理事项。';
 const OTHER_HOST = '这条通知来自之前的主机。';
-const ENABLE = '在这台设备上接收通知';
-const ON = '本机已开启';
+/** The harness gives every page the permission, so what is left to turn on is the push. */
+const SUBSCRIBE = '开启推送';
+const ENABLE = '开启系统通知';
+const ON = '会收到通知';
 
 const loginPage = (page: Page, options = LONG) => page.getByRole('button', { name: '用通行密钥登录' }).waitFor(options);
 const unpaired = (page: Page) => page.getByRole('heading', { name: '连接你的 Mac' }).waitFor(SHORT);
@@ -78,11 +80,11 @@ async function pairedBrowser(
   return { ...opened, authenticator };
 }
 
-/** The account page's 在这台设备上接收通知, until it says 本机已开启. */
+/** The notifications page's 开启推送, until it says 会收到通知. */
 async function enableNotifications(page: Page): Promise<void> {
-  await goInApp(page, '/account');
-  await page.getByRole('button', { name: ENABLE }).click();
-  await page.getByText(ON, { exact: true }).waitFor(SHORT);
+  await goInApp(page, '/notifications');
+  await page.getByRole('button', { name: SUBSCRIBE }).click();
+  await page.getByRole('heading', { name: ON }).waitFor(SHORT);
 }
 
 type Subscription = {
@@ -181,10 +183,7 @@ describe('push spec 1 · turning notifications on in the hosted page', () => {
     });
     for (const secret of ['passkeyId', 'keys', 'p256dh', 'auth', 'authorizationRevision'])
       expect(row).not.toHaveProperty(secret);
-    await page
-      .getByText(/托管网页 · 开启于/)
-      .first()
-      .waitFor(SHORT);
+    await page.getByRole('listitem').filter({ hasText: '这台' }).getByText('正常').waitFor(SHORT);
     const stored = await h.stored(page);
     expect(await noticeRecord(page)).toEqual({
       schema: 1,
@@ -198,7 +197,7 @@ describe('push spec 1 · turning notifications on in the hosted page', () => {
     const enabled = await h.push!.next(held.endpoint, 1, 'the enabled push');
     expect(enabled.envelope).toEqual({ apiVersion: API_VERSION, hostId: h.tunnel.hostId, notice: { kind: 'enabled' } });
     expect(enabled.keys).toEqual(held.keys);
-    expect(enabled).toMatchObject({ topic: null, TTL: 86400, urgency: 'high', contentEncoding: 'aes128gcm' });
+    expect(enabled).toMatchObject({ topic: null, TTL: 0, urgency: 'high', contentEncoding: 'aes128gcm' });
     expect(enabled.bytes).toBeLessThanOrEqual(3000);
     // It reaches the hosted build's worker as it is, and is shown with the fixed data.
     const worker = await serviceWorker(context);
@@ -207,7 +206,7 @@ describe('push spec 1 · turning notifications on in the hosted page', () => {
       title: '通知已开启',
       body: '有 Issue 等你处理时，这台设备会收到通知。',
       tag: '',
-      data: { kind: 'vibench-notice', hostId: h.tunnel.hostId, apiVersion: API_VERSION, path: '/account' },
+      data: { kind: 'vibench-notice', hostId: h.tunnel.hostId, apiVersion: API_VERSION, path: '/notifications' },
     });
 
     await page.getByRole('button', { name: '发一条测试通知' }).click();
@@ -333,7 +332,7 @@ describe('push spec 3, 4 · what the service worker shows', () => {
     expect(seen.join('\n')).not.toContain('别的主机的 Issue');
 
     // Turned off here (same host): only the generic one.
-    await page.getByRole('button', { name: '在本机关闭' }).click();
+    await page.getByRole('button', { name: '在这台设备上关闭' }).click();
     await page.getByRole('button', { name: ENABLE }).waitFor(SHORT);
     expect(await noticeRecord(page)).toMatchObject({ activeHostId: h.tunnel.hostId, notificationEnabled: false });
     expect((await show(attentionFrom(h, issueId, '推送的 Issue'))).body).toBe(GENERIC);
@@ -383,7 +382,7 @@ describe('push spec 3 · where a click goes', () => {
     await page.goto(`${h.site.url}/notification?host=${PUSH_FIXTURE_HOST_ID}&version=${API_VERSION}&issue=${issueId}`);
     await page.getByRole('heading', { name: '这条通知来自之前的主机' }).waitFor(SHORT);
     await page.getByRole('link', { name: '回到首页', exact: true }).last().waitFor(SHORT);
-    await page.getByRole('link', { name: '去账号页' }).waitFor(SHORT);
+    await page.getByRole('link', { name: '去「通知」页' }).waitFor(SHORT);
     expect(await page.getByText('点开的 Issue').count()).toBe(0);
     // Another version, a path of its own, a path, a backslash or an address for an Issue: home.
     // Inside the app (the entry page reads the address the same way), so no new tunnel each time.
@@ -394,7 +393,7 @@ describe('push spec 3 · where a click goes', () => {
       `/notification?host=${h.tunnel.hostId}&version=${API_VERSION}&issue=%5C%5Cevil.test%5Cx`,
       `/notification?host=${h.tunnel.hostId}&version=${API_VERSION}&issue=https%3A%2F%2Fevil.test%2F`,
     ]) {
-      await goInApp(page, '/account');
+      await goInApp(page, '/notifications');
       await page.getByRole('heading', { name: '通知' }).first().waitFor(SHORT);
       await goInApp(page, odd);
       await page.waitForURL((url) => url.pathname === '/', SHORT);
@@ -515,15 +514,15 @@ describe('push spec 1, 2 · revocation and the subscription lifecycle', () => {
     expect(h.push!.to(held.endpoint)).toHaveLength(2);
   });
 
-  it('a subscription the Server no longer has: opening the account page drops it from the browser', async () => {
+  it('a subscription the Server no longer has: opening the notifications page drops it from the browser', async () => {
     const h = await start();
     const { page, context } = await pairedBrowser(h);
     await enableNotifications(page);
     const [row] = await subscriptions(h);
     expect((await h.tunnel.localApi('DELETE', `/api/push/subscriptions/${row!.id}`)).status).toBe(204);
-    // Opening the account page later (a page load: the list the page holds is fresh for 10 seconds).
-    await page.goto(`${h.site.url}/account`);
-    await page.getByRole('button', { name: ENABLE }).waitFor(SHORT);
+    // Opening the notifications page later (a page load: the list the page holds is fresh for 10 seconds).
+    await page.goto(`${h.site.url}/notifications`);
+    await page.getByRole('button', { name: SUBSCRIBE }).waitFor(SHORT);
     await waitFor('the browser to drop it', () => h.browserPush(context).current() === null, {
       timeoutMs: 10_000,
       everyMs: 100,

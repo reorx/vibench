@@ -492,6 +492,8 @@ export function MobileSurfaces({
       layer === 'settings' ||
       layer === 'record' ||
       layer === 'recap' ||
+      layer === 'overview' ||
+      layer === 'history' ||
       layer === 'commands' ||
       layer === 'decided' ||
       layer === 'issue'

@@ -12,7 +12,8 @@ import { askWords, reviewTitle } from './review-words.ts';
 // entrance's carry hostId null, a hosted page's the host it is paired with, while they are on) and
 // its version is this page's; then the card's own attentionLabel and waitingDetail say it, so a
 // notification and the card never differ. Anything else still shows one, with nothing of the
-// business in it. Runs in the service worker: nothing here may touch the DOM.
+// business in it. An open page shows a Coordinator's notice by itself in the same words (pageNotice).
+// Runs in the service worker: nothing here may touch the DOM.
 
 /**
  * Whose notifications this page shows now, as the service worker reads it: the local page's are
@@ -37,7 +38,7 @@ export interface NoticeData {
   /** The envelope's host, when its shell could be read: the click checks it against the owner again. */
   hostId: string | null;
   apiVersion: number | null;
-  /** Where it is about: an Issue, a herdr Agent, the account page, or the home page for anything not read. */
+  /** Where it is about: an Issue, a herdr Agent, the notifications page, or the home page for anything not read. */
   path: string;
 }
 
@@ -48,6 +49,18 @@ export interface NoticeDisplay {
   tag?: string;
   renotify?: boolean;
   data: NoticeData;
+}
+
+export const NOTICE_ICON = '/icons/icon-192.png';
+
+/** A notification as `showNotification` takes it, beside its title. */
+export function notificationOptions(shown: NoticeDisplay): NotificationOptions & { renotify?: boolean } {
+  return {
+    body: shown.body,
+    ...(shown.tag === undefined ? {} : { tag: shown.tag, ...(shown.renotify ? { renotify: true } : {}) }),
+    icon: NOTICE_ICON,
+    data: shown.data,
+  };
 }
 
 /** The words of a notice that belongs here, before the click's data is added. */
@@ -90,6 +103,14 @@ export function pushDisplay(
   return { ...shown, data: noticeData(hostId, envelope.apiVersion, path) };
 }
 
+/** The notification an open page shows itself for a notice of its own host (null: the local page): the push's, word for word. */
+export function pageNotice(notice: PushNoticeContent, hostId: string | null, now: number): NoticeDisplay | null {
+  const content = contentDisplay(notice, hostId ?? 'local', now);
+  if (!content) return null;
+  const { path, ...shown } = content;
+  return { ...shown, data: noticeData(hostId, API_VERSION, path) };
+}
+
 /**
  * Whether a push from `hostId` (null: the local entrance) belongs to this page's notifications now:
  * the local page takes only null, a hosted page only its paired host's; `off` is its own host with
@@ -109,9 +130,9 @@ export function contentDisplay(notice: unknown, scope: string, now: number): Con
   if (!isRecord(notice)) return null;
   switch (notice.kind) {
     case 'enabled':
-      return { title: '通知已开启', body: '有 Issue 等你处理时，这台设备会收到通知。', path: paths.account() };
+      return { title: '通知已开启', body: '有 Issue 等你处理时，这台设备会收到通知。', path: paths.notifications() };
     case 'test':
-      return { title: 'Vibench', body: '这是一条测试通知。', path: paths.account() };
+      return { title: 'Vibench', body: '这是一条测试通知。', path: paths.notifications() };
     case 'herdr':
       return isHerdrNotice(notice) ? herdrDisplay(notice, scope) : null;
     case 'attention':

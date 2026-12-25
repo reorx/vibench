@@ -1,0 +1,117 @@
+/* The window that chooses a folder, after kb/plans/2026-12-25-project-management/mockups/project-management.html. It
+   stands over any page: the colours come from .crd.dk, the buttons and the field from projects.css. */
+.crd.dk.fp:not(.home) {
+  container: none;
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  z-index: 51;
+  translate: -50% -50%;
+  display: grid;
+  grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
+  width: min(900px, calc(100vw - 48px));
+  height: min(580px, calc(100dvh - 48px));
+  overflow: hidden;
+  border-radius: 16px;
+  background: var(--bg);
+  color: var(--text-1);
+  box-shadow: 0 24px 70px rgb(0 0 0 / 28%);
+  outline: none;
+}
+[data-theme='dark'] .crd.dk.fp { --bg: #242424; --row-hover: #2f2f2f; --fill: #303030; --fill-hover: #3a3a3a; }
+.fp > header { display: flex; align-items: center; gap: 12px; height: 56px; padding: 0 12px 0 20px; border-bottom: 1px solid var(--line); }
+.fp > header h2 { min-width: 0; font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fp .pm-find { display: flex; align-items: center; gap: 7px; flex: 0 1 260px; min-width: 150px; height: 34px; margin-left: auto; padding: 0 10px; border-radius: 9px; background: var(--fill); color: var(--dk-muted); }
+.fp .pm-find input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; font: inherit; font-size: 13.5px; color: var(--text-1); }
+.fp .pm-find input::placeholder { color: var(--dk-muted); }
+.fp .pm-find:focus-within { box-shadow: inset 0 0 0 1.5px var(--text-2); }
+.fp .fp-device { position: relative; flex: none; display: inline-flex; align-items: center; gap: 8px; max-width: 45%; margin-left: 10px; font-size: 13.5px; white-space: nowrap; }
+.fp .fp-device > span { color: var(--dk-muted); }
+.fp .fp-device select { appearance: none; min-width: 0; height: 32px; padding: 0 28px 0 11px; border: 1px solid var(--conn); border-radius: 8px; background: var(--bg); color: var(--text-1); font: inherit; font-weight: 500; cursor: pointer; text-overflow: ellipsis; }
+.fp .fp-device svg { position: absolute; right: 9px; pointer-events: none; color: var(--dk-muted); }
+
+.fp .fp-body { display: grid; grid-template-columns: 178px minmax(0, 1fr); min-height: 0; }
+.fp .fp-places { display: flex; flex-direction: column; padding: 12px 10px; overflow: auto; border-right: 1px solid var(--line); background: color-mix(in srgb, var(--fill) 45%, var(--bg)); }
+.fp .fp-places h3 { margin: 14px 8px 4px; font-size: 12px; line-height: 18px; font-weight: 600; color: var(--dk-muted); }
+.fp .fp-places h3:first-child { margin-top: 2px; }
+.fp .fp-place { display: flex; flex: none; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0 8px; border-radius: 7px; font-size: 13.5px; color: var(--dk-item); }
+.fp .fp-place svg { flex: none; color: var(--dk-muted); }
+.fp .fp-place:hover { background: var(--fill); }
+.fp .fp-place[aria-current] { background: var(--fill-hover); color: var(--text-1); font-weight: 500; }
+.fp .fp-place:disabled { background: none; color: var(--dk-muted); cursor: default; }
+.fp .fp-native { margin-top: auto; padding: 0 8px; font-size: 13px; }
+.fp .fp-cut { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.fp .fp-columns { display: flex; min-width: 0; min-height: 0; overflow: auto hidden; }
+.fp .fp-column { flex: none; width: 232px; padding: 8px; overflow-y: auto; border-right: 1px solid var(--line); }
+.fp .fp-column.fp-recent { width: 420px; }
+.fp .fp-row { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 0 8px; border-radius: 7px; font-size: 13.5px; text-align: left; }
+.fp .fp-recent .fp-row { min-height: 50px; }
+.fp .fp-row svg { flex: none; color: var(--dk-muted); }
+.fp .fp-row > svg:first-child { color: #7a8ca5; }
+.fp .fp-row[data-git] > svg:first-child { color: var(--text-1); }
+.fp .fp-row:hover { background: var(--row-hover); }
+.fp .fp-row[aria-selected=true] { background: var(--fill-hover); }
+.fp .fp-row[aria-selected=true][data-last] { background: var(--text-1); color: var(--bg); }
+.fp .fp-row[data-last] :is(svg, small, .fp-sub), .fp .fp-row[data-last] > svg:first-child { color: inherit; opacity: .82; }
+.fp .fp-row small { margin-left: auto; padding-left: 6px; font-size: 12px; color: var(--dk-muted); white-space: nowrap; }
+.fp .fp-row .fp-into { margin-left: auto; }
+.fp .fp-row small + .fp-into { margin-left: 0; }
+.fp .fp-two { flex: 1; min-width: 0; display: grid; }
+.fp .fp-sub { font-size: 12px; line-height: 17px; color: var(--dk-muted); }
+.fp .fp-none { padding: 8px; font-size: 13px; line-height: 20px; color: var(--dk-muted); text-wrap: pretty; }
+/* Most folders are there before it would be read. */
+.fp .fp-late { animation: fp-late .2s .4s both; }
+@keyframes fp-late { from { opacity: 0; } }
+
+.fp .fp-leaf { flex: 1; min-width: 232px; display: grid; align-content: center; justify-items: center; gap: 4px; padding: 24px; text-align: center; font-size: 13px; line-height: 20px; color: var(--text-2); }
+.fp .fp-leaf svg { margin-bottom: 8px; color: var(--text-1); }
+.fp .fp-leaf b { font-size: 15px; line-height: 22px; font-weight: 600; color: var(--text-1); overflow-wrap: anywhere; }
+
+.fp .fp-ask { flex: 1; min-width: 232px; max-width: 380px; margin: auto; padding: 24px; font-size: 13.5px; line-height: 21px; text-align: center; text-wrap: balance; overflow-wrap: anywhere; }
+.fp .fp-ask.fp-top { margin-top: 0; }
+.fp .fp-ask p + p { margin-top: 6px; font-size: 13px; color: var(--text-2); }
+.fp .fp-ask .pm-button { margin-top: 12px; }
+.fp .fp-spin { width: 18px; height: 18px; margin: 0 auto 12px; border: 2px solid var(--conn); border-top-color: var(--text-1); border-radius: 50%; animation: fp-spin .9s linear infinite; }
+@keyframes fp-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .fp .fp-spin { animation-duration: 4s; } }
+
+.fp .fp-new { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 3px 4px 6px 8px; }
+.fp .fp-new svg { flex: none; color: var(--dk-muted); }
+.fp .fp-new input { flex: 1; min-width: 0; height: 28px; padding: 0 7px; border: 1.5px solid var(--text-1); border-radius: 6px; outline: 0; background: var(--bg); font: inherit; font-size: 13.5px; }
+.fp .fp-new .pm-button { height: 28px; padding: 0 9px; border-radius: 6px; font-size: 13px; }
+.fp .fp-new p { flex-basis: 100%; font-size: 12.5px; line-height: 18px; color: var(--red); overflow-wrap: anywhere; }
+
+.fp > footer { display: flex; align-items: center; gap: 10px; min-height: 68px; padding: 12px 16px; border-top: 1px solid var(--line); }
+.fp .fp-said { flex: 1; min-width: 0; font-size: 13px; line-height: 19px; color: var(--text-2); text-wrap: pretty; overflow-wrap: anywhere; }
+.fp .fp-said b { display: block; font-size: 13.5px; font-weight: 500; color: var(--text-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fp .fp-said [data-bad] { color: var(--red); }
+/* Most folders are looked at before the button would be seen to go dim. */
+.fp > footer .go { transition: background .1s, color .1s; }
+.fp > footer .go[aria-busy=true] { transition-delay: .15s; }
+
+@media (width < 768px) {
+  .crd.dk.fp:not(.home) { inset: var(--top-banners-height, 0px) 0 0; translate: none; width: auto; height: auto; border-radius: 0; padding-top: env(safe-area-inset-top, 0px); }
+  .fp > header { flex-wrap: wrap; gap: 6px; height: auto; padding: 8px 8px 10px 16px; }
+  .fp > header h2 { flex: 1 1 0; font-size: 16px; line-height: 40px; }
+  .fp .fp-device { margin: 0; }
+  .fp .fp-device > span { display: none; }
+  /* 16px, or iOS zooms into it. */
+  .fp .fp-device select { height: 34px; padding: 0 26px 0 10px; font-size: 16px; }
+  .fp > header .pm-icon { width: 40px; height: 40px; }
+  .fp .pm-find { order: 3; flex: 1 1 calc(100% - 8px); height: 40px; margin: 0 8px 0 0; }
+  .fp .pm-find input { font-size: 16px; }
+  .fp .fp-body { grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); }
+  .fp .fp-places { flex-direction: row; gap: 6px; padding: 9px 12px; border-right: 0; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; background: none; }
+  .fp .fp-places h3, .fp .fp-place svg { display: none; }
+  .fp .fp-place { width: auto; height: 34px; padding: 0 13px; border-radius: 17px; background: var(--fill); font-size: 14px; }
+  .fp .fp-place[aria-current] { background: var(--text-1); color: var(--bg); }
+  .fp .fp-columns { overflow-y: auto; overscroll-behavior: contain; }
+  .fp .fp-column, .fp .fp-column.fp-recent { flex: 1; width: 100%; height: max-content; padding: 6px 8px; border: 0; overflow: visible; }
+  .fp .fp-row { min-height: 48px; gap: 11px; padding: 0 10px; font-size: 15.5px; }
+  .fp .fp-recent .fp-row { min-height: 58px; }
+  .fp .fp-sub { font-size: 13px; line-height: 19px; }
+  .fp > footer { flex-wrap: wrap; padding: 12px 16px calc(18px + env(safe-area-inset-bottom, 0px)); }
+  .fp .fp-said { flex-basis: 100%; }
+  .fp > footer .pm-button { flex: 1; height: 44px; font-size: 15px; }
+}

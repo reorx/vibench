@@ -56,6 +56,7 @@ export function deckExample(projectId = 'prj_a', id = 'iss_12', coordinatorId = 
     git: true,
     currentBranch: 'main',
     createdAt: asOf,
+    deletedAt: null,
   };
   const label = { projectId, projectName: project.name };
   const ref = { id, number: 12, title: '整理记录' };

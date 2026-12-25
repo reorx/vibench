@@ -36,9 +36,17 @@ if mode=='clean':
             print('保留可能共用的缓存',path)
     sys.exit(0)
 
+def clock():
+    test = os.getenv('VRT_TEST_CLOCK')
+    return Path(test).read_text() if test else time.strftime('%H%M')
+
 def awake():
-    if '0110' <= os.getenv('VRT_TEST_CLOCK',time.strftime('%H%M')) < '0600':
+    if '0110' <= clock() < '0600':
         sys.exit('临近或处于休眠时间（01:30–06:00），暂停接单')
+
+def evening():
+    # Someone else uses the machine from 19:00 to 24:00.
+    return clock() >= '1900'
 
 awake()
 if mode=='prepare':
@@ -67,7 +75,7 @@ def check_connection(timeout):
     if 0 in ready and not os.read(0,1):
         sys.exit(130)
 
-def acquire(name):
+def acquire(name,alone=None):
     lock = (root/name).open('a+')
     next_report = 0
     while True:
@@ -78,18 +86,34 @@ def acquire(name):
         except BlockingIOError:
             lock.seek(0)
             msg = f'{job} {group} 排队 {int(time.monotonic()-started)} 秒，等待 {lock.read()}'
+            if alone:
+                msg += '（19:00–24:00 一次只跑一组）'
             ticket.write_text(msg)
             if time.monotonic() >= next_report:
                 print(msg)
                 next_report = time.monotonic()+10
             check_connection(0.25)
             awake()
+            if alone not in (None,evening()):
+                return
     lock.seek(0)
     lock.truncate()
     lock.write(job+' '+group)
     lock.flush()
     locks.append(lock)
     return lock
+
+def reserve():
+    # In the evening a job takes both lanes, always in this order, so that nothing runs next to it. That holds for
+    # jobs from checkouts with an older copy of this script too: they take their own lane.
+    alone = None
+    while alone != evening():
+        alone = evening()
+        while locks:
+            locks.pop().close()
+        for lane in [1,2] if alone else lanes:
+            acquire(str(lane)+'.lane',alone)
+    return alone
 
 def launch(args,cwd):
     child = subprocess.Popen(args,cwd=cwd,stdin=subprocess.DEVNULL,start_new_session=True)
@@ -165,8 +189,7 @@ def collect(slot):
             shutil.copytree(path,logs/slot.name/folder,symlinks=True)
 
 def run():
-    for lane in lanes:
-        acquire(str(lane)+'.lane')
+    alone = reserve()
     ticket.write_text(job+' '+group+' 运行中')
     launch(['/usr/bin/caffeinate','-i','-w',str(os.getpid())],root)
     setup = acquire('setup')
@@ -176,13 +199,14 @@ def run():
     awake()
     ticket.write_text(job+' '+group+' 运行中')
     def test(slot,name):
-        # test-lock.ts says in the summary what ran in the other lane and outside both.
-        os.environ['VIBENCH_TEST_OTHER_LANE'] = str(root/f'{3-int(slot.name)}.lane')
+        # test-lock.ts says in the summary what ran in the other lane and outside both. A job that runs alone holds
+        # the other lane itself: the file that is not there says that nothing runs in it.
+        os.environ['VIBENCH_TEST_OTHER_LANE'] = str(root/('none' if alone else f'{3-int(slot.name)}.lane'))
         return launch(['pnpm','test' if name=='unit' else 'test:'+name]+(['--changed',base] if base else []),slot)
     if group=='all':
-        hosted = test(slots[1],'hosted')
+        hosted = None if alone else test(slots[1],'hosted')
         codes = [wait(test(slots[0],name)) for name in ('unit','stories','deploy')]
-        codes.append(wait(hosted))
+        codes.append(wait(hosted or test(slots[1],'hosted')))
     else:
         codes = [wait(test(slots[0],group))]
     for slot in slots:

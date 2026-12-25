@@ -61,7 +61,7 @@ tags:
 
 ## 账号页
 
-账号页是顶层页面，从新版菜单的「登录与通知」或 Signal Box 菜单里的用户名进入。从上到下是通行密钥、命令行客户端、通知（`kb/docs/web/notifications.md`）。
+账号页是顶层页面，从新版菜单的「登录」或 Signal Box 菜单里的用户名进入。从上到下是通行密钥、命令行客户端，末尾一行指向「通知」页（`kb/docs/web/notifications.md`）。
 
 ### 通行密钥
 

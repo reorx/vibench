@@ -63,7 +63,10 @@
 .crd .sg-row > .wide { grid-column: 2 / -1; }
 .crd .sg-row > p.wide { max-width: 560px; }
 .crd .sg-row p { font-size: 13.5px; line-height: 21px; color: var(--text-2); text-wrap: pretty; }
-.crd .sg-row.done { padding-block: 11px; }
+.crd .sg-row.done, .crd .sg-row.sg-recent { padding-block: 11px; }
+.crd .sg-row.sg-recent p { font-size: 12.5px; line-height: 18px; color: var(--text-3); }
+.crd .sg-choose { margin-top: 20px; }
+.crd .sg-choose .sg-btn { min-height: 38px; padding-inline: 18px; font-size: 14px; }
 .crd .mark.on { color: var(--green) !important; }
 .crd .mark.wait { color: var(--amber) !important; }
 .crd .mark.bad { color: var(--red) !important; }
@@ -186,8 +189,8 @@
 .crd .sg-plan li:not(:last-child)::before { content: ''; position: absolute; left: 10.5px; top: 22px; bottom: 0; width: 1.5px; background: var(--conn); }
 
 /* 第 6 步：真的工作页上面多的一条。在跑是灰底一行，跑通了是一条黑的，出错是红底 */
-.crd .col.center:has(> .sg-strip) { grid-template-rows: 52px auto minmax(0, 1fr) auto; }
-.crd .col.center:has(> .sg-strip):has(> .rmd) { grid-template-rows: 52px auto auto minmax(0, 1fr) auto; }
+.crd .col.center:has(> :is(.sg-strip, .deleted-project)) { grid-template-rows: 52px auto minmax(0, 1fr) auto; }
+.crd .col.center:has(> :is(.sg-strip, .deleted-project)):has(> .rmd) { grid-template-rows: 52px auto auto minmax(0, 1fr) auto; }
 .crd .sg-strip { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 1px 10px; align-items: center; padding: 10px 14px 11px 20px; border-bottom: 1px solid var(--line); background: var(--fill); font-size: 13px; line-height: 20px; }
 .crd .sg-strip b { font-size: 13.5px; font-weight: 600; }
 .crd .sg-strip p { grid-column: 2; color: var(--text-2); }

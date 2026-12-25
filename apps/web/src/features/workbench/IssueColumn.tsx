@@ -1,4 +1,5 @@
 import { NotGitNotice } from '@/features/issue/NotGitNotice.tsx';
+import { DeletedProjectNotice } from '@/features/projects/DeletedProjectNotice.tsx';
 import { IssueNumber } from '@/components/issue-number.tsx';
 import {
   Archive,
@@ -128,6 +129,7 @@ export function IssueColumn({ issue }: { issue: Issue }) {
         onComment={() => commentEntry.current?.open()}
         onJump={jump}
       />
+      <DeletedProjectNotice projectId={issue.projectId} />
       <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto w-full max-w-3xl space-y-6 px-5 pt-4 pb-12">
           {desk.notGit && editableDraft(issue) && <NotGitNotice projectId={issue.projectId} />}

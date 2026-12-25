@@ -60,7 +60,6 @@
 
 /* ── The viewer, and what opens over it: the Coordinator's font ── */
 .rv-viewer { --rv-x: 20px; font-size: 14px; line-height: 20px; }
-.rv-viewer:not(.page) { box-shadow: var(--rv-shadow); }
 .rv-viewer, .rv-pop, .an-sheet { font-family: var(--crd-font); }
 .rv-pop, .an-sheet, .rv-leave { --on: var(--card); background: var(--card); color: var(--foreground); }
 .rv-pop { display: block; width: auto; max-width: calc(100vw - 16px); padding: 0; border: 1px solid var(--rule); border-radius: 12px; font-size: 14px; line-height: 20px; box-shadow: var(--rv-shadow); animation: rv-drop 0.12s ease-out; }
@@ -189,8 +188,27 @@
 .rv-ask + .rv-body { border-top: 0; }
 .rv-body > .file { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
 .rv-body .md { padding: 20px var(--rv-x) 48px; }
-/* Alone in its window a text is still no wider than in the dialog; a page, a picture or a diff takes all there is. */
-.rv-viewer.page .md { padding-inline: max(var(--rv-x), calc((100% - 1152px) / 2 + var(--rv-x))); }
+/* Room for a text and what is wide in it, in the middle; a page, a picture or a diff takes all there is. */
+.rv-viewer .md { padding-inline: max(var(--rv-x), calc((100% - 1152px) / 2 + var(--rv-x))); }
+
+/* ── A Markdown document, an Artifact's or an attachment's: a line of 44 characters in the middle, and levels of heading
+      told apart by their size and the room over them. A table, a picture or code that is wider takes the room there is.
+      Its blocks stand in the stretch that scrolls, or in `.an-doc` where it can be commented on (AnnotatedText.tsx) ── */
+[data-palette='coordinator'] .md[data-text-as] { --measure: min(660px, 100%); }
+[data-palette='coordinator'] :is(.md[data-text-as], .an-doc) > :where(:not(.rv-lead, .an-text, .r6o-span-highlight-layer)) { max-width: var(--measure); margin-inline: auto; }
+[data-palette='coordinator'] :is(.md[data-text-as], .an-doc) > :is(table, pre, p:has(img)) { width: fit-content; min-width: var(--measure); max-width: 100%; }
+[data-palette='coordinator'] .md[data-text-as] :is(h1, h2, h3, h4, strong, th) { font-weight: 600; }
+[data-palette='coordinator'] .md[data-text-as] h1 { font-size: 22px; }
+[data-palette='coordinator'] .md[data-text-as] h2 { margin-top: 40px; font-size: 18px; }
+[data-palette='coordinator'] .md[data-text-as] h3 { margin-top: 28px; font-size: 16px; }
+[data-palette='coordinator'] .md[data-text-as] h4 { margin-top: 20px; font-size: 15px; }
+[data-palette='coordinator'] :is(.md[data-text-as], .an-doc) > h1 + * { margin-top: 14px; }
+[data-palette='coordinator'] :is(.md[data-text-as], .an-doc) > :is(h2, h3, h4) + * { margin-top: 6px; }
+[data-palette='coordinator'] :is(.md[data-text-as], .an-doc) > :is(h2 + h3, h3 + h4) { margin-top: 14px; }
+[data-palette='coordinator'] :is(.md[data-text-as], .an-doc) > :first-child:not(.rv-lead) { margin-top: 0; }
+@media (min-width: 640px) {
+  [data-palette='coordinator'] .md[data-text-as] { padding-top: 36px; }
+}
 .rv-back { flex: none; padding: 8px var(--rv-x) 0; }
 .rv-back .rv-q { height: 28px; font-size: 13px; }
 
@@ -350,9 +368,6 @@
   .rv-bar .rv-ic { display: none; }
   .rv-bar .end { width: 90px; }
   .rv-bar :is(.rv-dec .d, .end) { font-size: 14px; }
-}
-@media (min-width: 640px) {
-  .rv-viewer:not(.page) { border: 0; border-radius: 14px; }
 }
 
 /* ── Motion: only what has just changed, and short ── */

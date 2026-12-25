@@ -829,6 +829,7 @@ const SWITCH_WORDS: Record<CoordinatorSessionSwitchReason, string> = {
   tokens: '上下文用得多了',
   cache_expired: '隔得久了，缓存已过期',
   dead: '原来那条会话不能用了',
+  moved: 'Project 换了文件夹',
   interrupted: '你打断的那一轮没能停下',
 };
 

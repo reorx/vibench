@@ -10,11 +10,10 @@ import {
   firstStep,
   folded,
   type GuideAgent,
-  projectFault,
+  guideProject,
   firstAsk,
   STEP_IDS,
   stepIcon,
-  wholePath,
 } from '../src/lib/setup-guide.ts';
 
 const steps = (...statuses: SetupStepStatus[]): SetupStep[] =>
@@ -120,22 +119,14 @@ describe('第 2 步的底部', () => {
 });
 
 describe('第 5 步', () => {
-  it('位置太大时原样显示 Server 给出的原因，不提供初始化命令', () => {
-    const message = '不能把整个个人文件夹作为项目。\n请选择具体文件夹。';
-    expect(projectFault({ code: 'path_too_broad', message }, 'Atlas')).toEqual({ text: message });
-    expect(projectFault({ code: 'not_a_git_repo', message: 'raw' }, 'Atlas')).toEqual({ text: 'raw' });
-  });
-  it('其他失败：没有这个文件夹、在等授权，别的用 Server 的原文', () => {
-    expect(projectFault({ code: 'path_not_found', message: 'raw' }, 'Atlas').text).toContain('「Atlas」上没有');
-    const privacy = { code: 'privacy_pending', message: 'raw', detail: '/x: waiting for permission' };
-    expect(projectFault(privacy, 'Atlas').text).toContain('允许');
-    expect(projectFault({ code: 'project_exists', message: '已经添加过了' }, 'Atlas')).toEqual({
-      text: '已经添加过了',
-    });
-  });
-  it('只收完整路径和 ~/ 开头的', () => {
-    expect(['/a', '~/a'].every(wholePath)).toBe(true);
-    expect(['a/b', '~a', '', './a'].some(wholePath)).toBe(false);
+  const at = (id: string, createdAt: string, deviceId = 'dev_a') => ({ id, createdAt, deviceId });
+  const projects = [at('old', '2026-01-01'), at('new', '2026-12-01'), at('away', '2026-12-02', 'dev_b')];
+  it('用在这里选的那个，哪怕是早就添加过的；没选过就用这台上最后添加的', () => {
+    expect(guideProject(projects, 'dev_a', 'old')?.id).toBe('old');
+    expect(guideProject(projects, 'dev_a', '')?.id).toBe('new');
+    expect(guideProject(projects, 'dev_a', 'gone')?.id).toBe('new');
+    expect(guideProject(projects, 'dev_a', 'away')?.id).toBe('new');
+    expect(guideProject([], 'dev_a', '')).toBeUndefined();
   });
 });
 

@@ -7,7 +7,7 @@ import { expect, it, vi } from '@vibench/test-kit';
 import { API_VERSION } from '@vibench/connection/version';
 import type { Issue, PushNotice } from '@vibench/http';
 import { loadConfig } from '../src/config.ts';
-import { issues, issueRuns } from '../src/db/schema.ts';
+import { issues, issueRuns, users } from '../src/db/schema.ts';
 import { PushService, type PushSender } from '../src/domain/push.ts';
 import { listWorkbench } from '../src/domain/issue-views/workbench.ts';
 import { startSession, startTestServer, type TestServer } from './support/harness.ts';
@@ -34,8 +34,8 @@ it('无公网 origin 也可开启；只暴露公钥和设备视图；同 endpoin
   const body = input(); const first = await s.api.post(`${root}/subscriptions`, body);
   expect(first.status).toBe(200); const sub = first.body.subscription;
   expect(sub.name).toBe(body.name); expect(sub.lastSuccessAt).toBeTruthy();
-  expect(Object.keys(sub).sort()).toEqual(['id','name','endpoint','createdAt','lastSuccessAt','lastFailureAt','lastFailure','deliveryScope','hostId','requiresReenable'].sort());
-  expect(sub).toMatchObject({deliveryScope:'local',hostId:null,requiresReenable:false});
+  expect(Object.keys(sub).sort()).toEqual(['id','name','endpoint','createdAt','lastSuccessAt','lastFailureAt','lastFailure','deliveryScope','hostId','requiresReenable','goneAt'].sort());
+  expect(sub).toMatchObject({deliveryScope:'local',hostId:null,requiresReenable:false,goneAt:null});
   expect(sender).toHaveBeenCalledTimes(1);
   expect(sender.mock.calls[0]![1]).toBe(JSON.stringify({apiVersion:API_VERSION,hostId:null,notice:{kind:'enabled'}}));
   expect(sender.mock.calls[0]![2].vapidDetails.subject).toBe('mailto:vibench@example.com');
@@ -64,13 +64,39 @@ it('拒绝空白名字、坏密钥；所有写接口都需登录；不存在和�
   expect((await s.api.patch(`${root}/subscriptions/no`,{name:'a'})).body.error.code).toBe('push_subscription_not_found');
   expect((await s.api.delete(`${root}/subscriptions/no`)).status).toBe(204);
 });
-it.each([404,410])('服务返回 %s 自动删除，测试接口返回 push_gone', async statusCode => {
+it.each([404,410])('服务返回 %s：测试接口返回 push_gone，订阅留着、标上失效时间、不再发；同一个 endpoint 再订阅就恢复', async statusCode => {
   const sender=recorder(); const s=await startTestServer({},undefined,{pushSender:sender});
-  const sub=(await s.api.post(`${root}/subscriptions`,input())).body.subscription;
+  s.clock.freeze();
+  const body=input();
+  const sub=(await s.api.post(`${root}/subscriptions`,body)).body.subscription;
   sender.mockRejectedValue({statusCode});
   const result=await s.api.post(`${root}/subscriptions/${sub.id}/test`);
   expect(result.status).toBe(410); expect(result.body.error.code).toBe('push_gone');
-  expect((await s.api.get(root)).body.subscriptions).toEqual([]);
+  const [gone]=(await s.api.get(root)).body.subscriptions;
+  expect(gone).toMatchObject({id:sub.id,name:sub.name,goneAt:s.clock.now().toISOString(),requiresReenable:true});
+  sender.mockReset(); sender.mockResolvedValue(undefined);
+  const {id:userId}=s.runtime.db.select().from(users).get()!;
+  expect(s.runtime.push.targets([userId])).toEqual([]);
+  expect((await s.api.post(`${root}/subscriptions/${sub.id}/test`)).status).toBeGreaterThanOrEqual(400);
+  expect(sender).not.toHaveBeenCalled();
+  const again=await s.api.post(`${root}/subscriptions`,body);
+  expect(again.body.subscription).toMatchObject({id:sub.id,goneAt:null,requiresReenable:false});
+  expect(s.runtime.push.targets([userId]).map(target=>target.id)).toEqual([sub.id]);
+});
+it('失效的订阅留 30 天，之后从列表和库里删掉；没失效的不动', async () => {
+  const sender=recorder(); const s=await startTestServer({},undefined,{pushSender:sender});
+  s.clock.freeze();
+  const kept=(await s.api.post(`${root}/subscriptions`,input())).body.subscription;
+  const gone=(await s.api.post(`${root}/subscriptions`,input('https://web.push.apple.com/gone'))).body.subscription;
+  sender.mockRejectedValueOnce({statusCode:410});
+  await s.api.post(`${root}/subscriptions/${gone.id}/test`);
+  const userId=String(s.runtime.db.$client.prepare('SELECT id FROM users').get()!.id);
+  const ids=()=>s.runtime.push.settings(userId).subscriptions.map(view=>view.id).sort();
+  s.clock.advance(30*24*3600_000);
+  expect(ids()).toEqual([kept.id,gone.id].sort());
+  s.clock.advance(1);
+  expect(ids()).toEqual([kept.id]);
+  expect(s.runtime.db.$client.prepare('SELECT count(*) n FROM push_subscriptions').get()?.n).toBe(1);
 });
 it('新建通知失败不影响订阅；403 不重试，失败说明不泄露 endpoint token', async () => {
   const sender=recorder().mockRejectedValue({statusCode:403, message:'secret-token'});
@@ -93,7 +119,7 @@ it('提问在提交后发送，重复事件和新 service 不重发；新一次�
   const notice=envelope.notice;
   expect(target.endpoint).toBe(sub.endpoint);
   expect(notice).toMatchObject({kind:'attention',projectName:project.name,issue:{id:issue.id,attention:{reason:'question'}},glance:{question:{count:4}}});
-  expect(options).toMatchObject({TTL:86400,urgency:'high',timeout:10000,topic:createHash('sha256').update(`vibench-push-topic-v1\0local\0local\0${issue.id}`).digest('base64url').slice(0,32),proxy:'http://127.0.0.1:7897',vapidDetails:{subject:'https://i.vibench.dev'}});
+  expect(options).toMatchObject({TTL:0,urgency:'high',timeout:10000,topic:createHash('sha256').update(`vibench-push-topic-v1\0local\0local\0${issue.id}`).digest('base64url').slice(0,32),proxy:'http://127.0.0.1:7897',vapidDetails:{subject:'https://i.vibench.dev'}});
   const current=await publish(s,issue.id); await publish(s,issue.id); expect(sender).toHaveBeenCalledTimes(1);
   const fresh=new PushService(s.runtime.db,s.runtime.config,s.clock.now,{info(){},warn(){},error(){}},sender,()=>null);
   fresh.attach(s.runtime.bus); await publish(s,issue.id); expect(sender).toHaveBeenCalledTimes(1);

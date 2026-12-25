@@ -115,6 +115,15 @@ export const API_FLAG_HANDLED = {
   reminder: 'system.event flag_reminder, expects act, links the Flags; once a report',
 } as const;
 
+/** API 205 (kb/plans/2026-12-25-recap-overview-panel/index.md). Every Recap or Overview written in a Coordinator. */
+export const API_COORDINATOR_CARDS = {
+  read: 'GET /api/coordinators/:id/cards?kind=recap|overview returns CoordinatorCardsResponse, all at once, the latest on top; an ended Coordinator is read too. 404 not_found; 400 invalid_request for another kind or none',
+  seq: 'the successful write_recap or write_overview entry, of one batch the last; an Overview sent back for more is not there while its turn goes on',
+  at: 'Recap: the last /recap message of the batch, else when it was written; Overview: when it was written',
+  headline:
+    'Markdown as written: args.headline of the Recap; overview.highlight.text, else the names of overview.lines joined by 、, else the first line of overview.raw',
+} as const;
+
 /** API 203 (kb/plans/2026-12-25-db-growth/index.md). The full input and output of old steps are cleared. */
 export const API_STEP_DETAIL = {
   item: 'GET /api/sessions/:sessionId/items/:itemId detail { cleared: true } alone once the session ended detailKeepDays days ago; the item is as before, updatedAt too, and nothing is pushed',
@@ -336,7 +345,50 @@ export const API_SETUP_GUIDE = {
     add: "POST /api/projects accepts directories, expanding ~/ with the device's home. Saves gitRoot ?? dir. 400 path_too_broad",
     response:
       'API 150: POST returns AddProjectResponse with selected real dir and saved project. GET /api/projects/:projectId?refreshGit=1 checks the device and updates git.',
+    again:
+      'API 206: the folder of a deleted Project restores it: 200, restored true, its old name; 201 and false otherwise. 409 project_exists has error.projectId',
     git: 'Project.git is the last observation. Issue start and new session recheck and return 409 project_not_git outside a repository root.',
+  },
+} as const;
+
+/** API 206 (kb/plans/2026-12-25-project-management/index.md). Project 管理, for a web login only. */
+export const API_PROJECT_MANAGEMENT = {
+  list: 'GET /api/deck/project-list ProjectListResponse. folder null: not looked at. Reading looks in the background, except where macOS guards the place, and a change is pushed as deck.changed',
+  details: 'GET /api/projects/:projectId/details ProjectDetailsResponse; looks at a guarded folder too',
+  rename: 'PATCH { name } not blank, saved as written; the folder keeps its name',
+  move: {
+    request: 'API 207: PATCH { path } alone: where its folder is now; the whole repository the path is in, as adding does',
+    refused:
+      '409 project_in_use with error.use while a Coordinator is open or the session of an Issue runs; 409 project_exists with error.projectId; 409 project_deleted_there; 400 path_too_broad; the codes of the device for a folder that cannot be read',
+    does: 'the Project, its Coordinators, their Workers in the folder and its git worktrees go along; git worktree repair is run there. A session that ran in the old folder is switched for a new one at the next input, session_switched reason moved',
+  },
+  remove: {
+    request: 'DELETE { coordinatorIds, issueIds }: exactly the ids of the ProjectUse the user agreed to stop',
+    refused: '409 project_in_use with error.use, the ProjectUse now: nothing was done, ask again',
+    does: 'ends the Coordinators, stops the sessions of the Issues and marks deletedAt in one transaction; the folder is not touched. restorable false: it had no Issue and no Coordinator and nothing is kept',
+  },
+  restore: 'POST restore { project }; what was ended stays ended; the same answer when it is not deleted; 409 device_removed',
+  deleted: {
+    lists: 'no list, count or push has it. Lists asked for by its projectId: 404 project_deleted. GET /api/storage has （已删除） after its name',
+    reads: 'GET /api/projects/:projectId (deletedAt), its Issues and Coordinators by their address as before',
+    writes: '409 project_deleted for whatever starts, sends, reopens or changes one of them',
+  },
+} as const;
+
+/**
+ * API 207 (kb/plans/2026-12-25-project-management/index.md). Choosing a folder on a device, for a web login only. What the
+ * device refuses comes with its own code; 409 privacy_pending: macOS is asking on the device, ask again until it is not.
+ */
+export const API_DEVICE_FOLDERS = {
+  places:
+    'GET /api/devices/:id/folders/places FolderPlacesResponse: parent first, at most two; recent without what is a Project already and what is too broad, [] when it cannot be read. Never makes macOS ask',
+  list: 'GET /api/devices/:id/folders?path=&hidden=1 FoldersResponse; path is absolute, ~ or ~/…; at most 2000',
+  check: 'GET /api/devices/:id/folders/check?path= FolderCheckResponse: nothing is refused, tooBroad and project say it',
+  create: 'POST /api/devices/:id/folders { parent, name } 201; 422 file_exists',
+  dialog: {
+    offered: 'systemDialog of places: the page was opened at a local address of the Server, whose own device this is, a Mac',
+    open: 'POST /api/devices/:id/folders/dialog 202 { id }, one still open there is closed first; 403 system_dialog_unavailable',
+    read: 'GET …/dialog/:dialogId once a second; a page that stops for 90 seconds has it closed, and so has DELETE 204; then 404',
   },
 } as const;
 
@@ -1355,6 +1407,7 @@ export const API_ROUTES = [
     requests: ['parse(deckProjectsQuery, c.req.query())', 'c.req.query()'],
     statuses: ['200'],
   },
+  { method: 'GET', path: '/api/deck/project-list', requests: [], statuses: ['200'] },
   {
     method: 'POST',
     path: '/api/deck/start',
@@ -1427,6 +1480,12 @@ export const API_ROUTES = [
     method: 'GET',
     path: '/api/coordinators/:id/question-groups/:group',
     requests: ["parse(coordinatorQuestionGroupParam, c.req.param('group'))", "c.req.param('group')", "c.req.param('id')"],
+    statuses: ['200'],
+  },
+  {
+    method: 'GET',
+    path: '/api/coordinators/:id/cards',
+    requests: ['parse(coordinatorCardsQuery, c.req.query())', 'c.req.query()', "c.req.param('id')"],
     statuses: ['200'],
   },
   {
@@ -1814,6 +1873,48 @@ export const API_ROUTES = [
   { method: 'DELETE', path: '/api/devices/:id', requests: ["c.req.param('id')"], statuses: ['204'] },
   { method: 'GET', path: '/api/devices/:id', requests: ["c.req.param('id')"], statuses: ['200'] },
   {
+    method: 'GET',
+    path: '/api/devices/:id/folders/places',
+    requests: ["c.req.param('id')"],
+    statuses: ['200'],
+  },
+  {
+    method: 'GET',
+    path: '/api/devices/:id/folders',
+    requests: ['parse(foldersQuery, c.req.query())', 'c.req.query()', "c.req.param('id')"],
+    statuses: ['200'],
+  },
+  {
+    method: 'GET',
+    path: '/api/devices/:id/folders/check',
+    requests: ['parse(foldersQuery, c.req.query())', 'c.req.query()', "c.req.param('id')"],
+    statuses: ['200'],
+  },
+  {
+    method: 'POST',
+    path: '/api/devices/:id/folders',
+    requests: ["c.req.param('id')", 'readBody(c, createFolderBody)'],
+    statuses: ['201'],
+  },
+  {
+    method: 'POST',
+    path: '/api/devices/:id/folders/dialog',
+    requests: ['readBody(c, openFolderDialogBody)', "c.req.param('id')"],
+    statuses: ['202'],
+  },
+  {
+    method: 'GET',
+    path: '/api/devices/:id/folders/dialog/:dialogId',
+    requests: ["c.req.param('id')", "c.req.param('dialogId')"],
+    statuses: ['200'],
+  },
+  {
+    method: 'DELETE',
+    path: '/api/devices/:id/folders/dialog/:dialogId',
+    requests: ["c.req.param('id')", "c.req.param('dialogId')"],
+    statuses: ['204'],
+  },
+  {
     method: 'PATCH',
     path: '/api/devices/:id',
     requests: ['readBody(c, z.object({ sshTarget: z.string().max(300).nullable() }))', "c.req.param('id')"],
@@ -2087,6 +2188,27 @@ export const API_ROUTES = [
   },
   { method: 'GET', path: '/api/issue-choices', requests: [], statuses: ['200'] },
   { method: 'POST', path: '/api/issues/preview', requests: ['readBody(c, previewBody)'], statuses: ['200'] },
+  { method: 'GET', path: '/api/notification-settings', requests: [], statuses: ['200'] },
+  {
+    method: 'PUT',
+    path: '/api/notification-settings',
+    requests: ['readBody(c, saveNotificationSettingsBody)'],
+    statuses: ['200'],
+  },
+  {
+    method: 'POST',
+    path: '/api/notification-sounds',
+    requests: ["parse(notificationSoundName, c.req.query('name'))", "c.req.query('name')"],
+    statuses: ['201'],
+  },
+  { method: 'DELETE', path: '/api/notification-sounds/:id', requests: ["c.req.param('id')"], statuses: ['200'] },
+  { method: 'GET', path: '/api/notification-sounds/:id', requests: ["c.req.param('id')"], statuses: ['200'] },
+  {
+    method: 'PATCH',
+    path: '/api/notification-sounds/:id',
+    requests: ['readBody(c, renameNotificationSoundBody)', "c.req.param('id')"],
+    statuses: ['200'],
+  },
   { method: 'POST', path: '/api/passkey-links', requests: [], statuses: ['200'] },
   { method: 'GET', path: '/api/passkeys', requests: [], statuses: ['200'] },
   { method: 'DELETE', path: '/api/passkeys/:id', requests: ["c.req.param('id')"], statuses: ['204'] },
@@ -2097,7 +2219,31 @@ export const API_ROUTES = [
     statuses: ['200'],
   },
   { method: 'GET', path: '/api/projects', requests: [], statuses: ['200'] },
-  { method: 'POST', path: '/api/projects', requests: ['readBody(c, projectBody)'], statuses: ['201'] },
+  { method: 'POST', path: '/api/projects', requests: ['readBody(c, projectBody)'], statuses: ['200', '201'] },
+  {
+    method: 'PATCH',
+    path: '/api/projects/:projectId',
+    requests: ['readBody(c, updateProjectBody)', "c.req.param('projectId')"],
+    statuses: ['200'],
+  },
+  {
+    method: 'DELETE',
+    path: '/api/projects/:projectId',
+    requests: ['readBody(c, deleteProjectBody)', "c.req.param('projectId')"],
+    statuses: ['200'],
+  },
+  {
+    method: 'GET',
+    path: '/api/projects/:projectId/details',
+    requests: ["c.req.param('projectId')"],
+    statuses: ['200'],
+  },
+  {
+    method: 'POST',
+    path: '/api/projects/:projectId/restore',
+    requests: ["c.req.param('projectId')"],
+    statuses: ['200'],
+  },
   {
     method: 'GET',
     path: '/api/projects/:projectId',
@@ -2285,6 +2431,18 @@ export const API_ROUTES = [
     method: 'PUT',
     path: '/api/stream/:streamId/sessions',
     requests: ['readBody(c, streamSessionsBody)', "c.req.param('streamId')"],
+    statuses: ['200'],
+  },
+  {
+    method: 'PUT',
+    path: '/api/stream/:streamId/alerts',
+    requests: ['readBody(c, streamAlertsBody)', "c.req.param('streamId')"],
+    statuses: ['204'],
+  },
+  {
+    method: 'POST',
+    path: '/api/stream/:streamId/alerts/claim',
+    requests: ['readBody(c, streamAlertClaimBody)', "c.req.param('streamId')"],
     statuses: ['200'],
   },
   { method: 'GET', path: '/api/workbench', requests: [], statuses: ['200'] },
@@ -2889,6 +3047,81 @@ export const API_STREAM_SESSIONS = {
   ready: ['versions', 'streamId'],
   maxSessions: 32,
   errors: { stream_not_found: 404, invalid_request: 400 },
+} as const;
+
+/**
+ * API 208 (kb/plans/2026-12-25-notification-sound/page-alerts.md): an open page shows a Coordinator's notices by
+ * itself. The push channel sends each notice once, when it is due; a page registered on its connection claims it
+ * before showing it, within 10 seconds, and its browser then gets no Web Push of it. Without a claim within 3
+ * seconds that push is sent, and a later claim is refused. A subscription gone at the push service stays on the list
+ * with goneAt for 30 days, sent nothing. Web Push goes out with TTL 0, tried again once after 30 seconds.
+ */
+export const API_PAGE_ALERTS = {
+  event: { type: 'notice', fields: ['key', 'notice'] },
+  register: { route: 'PUT /api/stream/:streamId/alerts', body: ['notifies', 'endpoint'] },
+  claim: { route: 'POST /api/stream/:streamId/alerts/claim', body: ['key'], response: ['show'], withinMs: 10_000 },
+  pushWaitsMs: 3_000,
+  errors: { stream_not_found: 404, invalid_request: 400 },
+  subscription: { goneAt: 'nullable', keptDays: 30 },
+  webPush: { ttl: 0, retriesMs: [30_000] },
+} as const;
+
+/**
+ * API 209 (kb/plans/2026-12-25-notification-sound/notice-types.md): which of a Coordinator's six types of notice the
+ * account wants, and the sound of each, one set for all its devices, saved whole. A type turned off sends the
+ * account no `notice` event and no Web Push; turned on again, what came meanwhile is not sent. The sound is the
+ * page's to play: one it does not know is the type's default. Since API 210 a sound may be one the account recorded,
+ * and the answer lists them (API_NOTIFICATION_SOUNDS).
+ */
+export const API_NOTIFICATION_SETTINGS = {
+  routes: ['GET /api/notification-settings', 'PUT /api/notification-settings'],
+  response: ['settings', 'sounds', 'updatedAt'],
+  neverSaved: { updatedAt: null, settings: 'every type on with its default sound' },
+  events: ['question', 'review', 'flag', 'router_stopped', 'reply', 'question_reminder'],
+  sounds: {
+    kinds: ['none', 'builtin', 'custom'],
+    builtin: ['rise', 'page', 'warn', 'fall', 'tap', 'knock', 'drop', 'bell'],
+    custom: 'an ID of the sounds in the answer',
+  },
+  defaults: {
+    question: 'rise',
+    review: 'page',
+    flag: 'warn',
+    router_stopped: 'fall',
+    reply: 'tap',
+    question_reminder: 'knock',
+  },
+  request: { settings: 'NotificationSettings', everyEvent: true, strict: true },
+  push: { type: 'notification_settings.updated', fields: ['preferences'], onEverySave: true, to: 'own connections' },
+  errors: { missingEvent: 400, unknownSound: 400, extraField: 400, sound_not_found: 404 },
+} as const;
+
+/**
+ * API 210 (kb/plans/2026-12-25-notification-sound/custom-sounds.md): the sounds the account recorded, for all its
+ * devices. The page makes the file; the Server looks at its header and its length only. The bytes behind an ID never
+ * change. Every write answers with the preferences and sends them, as saving the settings does; removing a sound
+ * puts the types that have it back to their defaults in the same transaction. Another account's is not found.
+ */
+export const API_NOTIFICATION_SOUNDS = {
+  add: { route: 'POST /api/notification-sounds', query: ['name'], body: 'audio/wav', status: 201 },
+  read: {
+    route: 'GET /api/notification-sounds/:id',
+    contentType: 'audio/wav',
+    cacheControl: 'private, max-age=31536000, immutable',
+  },
+  rename: { route: 'PATCH /api/notification-sounds/:id', body: ['name'] },
+  remove: { route: 'DELETE /api/notification-sounds/:id', puts: 'the types that have it back to their defaults' },
+  sound: { fields: ['id', 'name', 'durationMs', 'createdAt'], order: 'as recorded' },
+  file: 'RIFF/WAVE, PCM, mono, 16-bit, 24 kHz, a header of 44 bytes',
+  limits: { count: 12, minMs: 200, maxMs: 5000, nameMax: 20, maxBytes: 260_000 },
+  push: { type: 'notification_settings.updated', onEveryWrite: true },
+  errors: {
+    invalid_request: 400,
+    sound_invalid: 400,
+    sound_not_found: 404,
+    sound_limit_reached: 409,
+    request_too_large: 413,
+  },
 } as const;
 
 /**

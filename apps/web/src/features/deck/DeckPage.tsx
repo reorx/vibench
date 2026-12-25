@@ -1,14 +1,14 @@
 import { Plus } from 'lucide-react';
 import { useRef, useState } from 'react';
-import { Link, useParams, useSearchParams } from 'react-router';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useEntryScroll } from '@/app/entry-memory.ts';
 import { paths } from '@/app/paths.ts';
 import { useDeckProjects, useDeckStats } from '@/app/queries.ts';
 import { sync } from '@/app/runtime.ts';
 import { underDialog, useShortcut } from '@/app/shortcuts.tsx';
+import { FolderPicker } from '@/features/folder-picker/FolderPicker.tsx';
 import { ApiError } from '@/lib/api/client.ts';
 import { deckScope } from '@/lib/deck-shell.ts';
-import { AddProject } from './AddProject.tsx';
 import { AttentionGroups } from './AttentionGroups.tsx';
 import { CoordinatorRows } from './CoordinatorRows.tsx';
 import { DeckHeader } from './DeckHeader.tsx';
@@ -37,14 +37,16 @@ function Deck({ scope }: ScopeProps) {
     notFound: stats.error instanceof ApiError && stats.error.status === 404,
   });
   const missing = state === 'missing';
+  const deleted = missing && stats.error instanceof ApiError && stats.error.code === 'project_deleted';
   const active = !missing && state !== 'empty';
-  const name = scope === null ? '全部' : missing ? '找不到 Project' : (project?.name ?? 'Project');
+  const name = scope === null ? '全部' : deleted ? 'Project 已删除' : missing ? '找不到 Project' : (project?.name ?? 'Project');
   const detail =
     scope === null
       ? rows && `${rows.length} 个 Project`
       : !missing && project
         ? `${project.deviceName} · ${project.path}`
         : undefined;
+  const navigate = useNavigate();
   const [search, setSearch] = useSearchParams();
   const [adding, setAdding] = useState(false);
   const add = () => setAdding(true);
@@ -152,7 +154,8 @@ function Deck({ scope }: ScopeProps) {
         <div className="dk-scroll" ref={scroll}>
           {missing ? (
             <div className="dk-zero">
-              <h2>找不到这个 Project</h2>
+              <h2>{deleted ? '这个 Project 已经删除' : '找不到这个 Project'}</h2>
+              {deleted && scope !== null && <Link to={paths.projects({ deleted: scope })}>去恢复</Link>}
               <Link to={paths.deck()}>回到全部</Link>
             </div>
           ) : state === 'empty' ? (
@@ -174,7 +177,16 @@ function Deck({ scope }: ScopeProps) {
           )}
         </div>
       </DeckLayout>
-      {(adding || search.get('add') === '1') && <AddProject close={closeAdd} />}
+      {(adding || search.get('add') === '1') && (
+        <FolderPicker
+          purpose={{ kind: 'add' }}
+          onClose={closeAdd}
+          onDone={(id) => {
+            setAdding(false);
+            void navigate(paths.deck(id));
+          }}
+        />
+      )}
     </>
   );
 }

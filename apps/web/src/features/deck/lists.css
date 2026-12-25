@@ -7,7 +7,6 @@
   text-decoration: none;
 }
 .dk .dk-list .row:is(:hover, :focus-visible) { background: var(--row-hover); }
-.dk .dk-list .row .ico { padding: 0; height: 20px; display: flex; align-items: center; }
 .dk .dk-list .row .t1 { color: var(--dk-item); }
 .dk .dk-list .row:is(:hover, :focus-visible) .t1 { color: var(--text-1); }
 .dk .dk-list .row .id { color: inherit; }
@@ -22,16 +21,16 @@
   color: var(--dk-muted);
   line-height: 18px;
 }
-/* 等你处理: the two buttons at the end of its title. The icons' right edge is in line with the times under them. */
+/* The two buttons at the end of a list's title. The icons' right edge is in line with the times under them. */
 .dk .dk-order { display: flex; gap: 2px; margin: 0 -5px 0 auto; }
 .dk .dk-order button { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 7px; color: var(--dk-muted); }
 .dk .dk-order button:hover { background: var(--row-hover); color: var(--text-1); }
 .dk .dk-order button[aria-pressed='true'] { background: var(--fill); color: var(--text-1); }
 
-/* A group: the Coordinator's name, its project at the right. The name stays at the top while its rows scroll:
-   they no longer say whose they are. */
-.dk .dk-wait-group + .dk-wait-group { margin-top: 12px; }
-.dk .dk-wait-fold {
+/* A group: a Coordinator's name with its project at the right, or a project's. The name stays at the top while its
+   rows scroll: they no longer say whose they are. */
+.dk .dk-group + .dk-group { margin-top: 12px; }
+.dk .dk-group-name {
   position: sticky;
   top: 0;
   z-index: 1;
@@ -46,11 +45,11 @@
   line-height: 18px;
   color: var(--text-1);
 }
-.dk .dk-wait-fold .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dk .dk-wait-fold svg { flex: none; color: var(--dk-muted); }
-.dk .dk-wait-fold[aria-expanded='true'] svg { transform: rotate(90deg); }
-.dk .dk-wait-fold :is(.n, .pj) { flex: none; font-size: 12px; font-weight: 400; color: var(--dk-muted); }
-.dk .dk-wait-fold .pj { max-width: 40%; margin-left: auto; padding-left: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dk .dk-group-name .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dk .dk-group-name svg { flex: none; color: var(--dk-muted); }
+.dk .dk-group-name[aria-expanded='true'] svg { transform: rotate(90deg); }
+.dk .dk-group-name :is(.n, .pj) { flex: none; font-size: 12px; font-weight: 400; color: var(--dk-muted); }
+.dk .dk-group-name .pj { max-width: 40%; margin-left: auto; padding-left: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dk .dk-list-fold {
   display: flex;
   align-items: center;
@@ -63,6 +62,8 @@
   color: var(--dk-muted);
 }
 .dk .dk-list-fold[aria-expanded=true] svg { transform: rotate(90deg); }
+/* 最近结束的 is not of the project above it. */
+.dk .dk-group + .dk-list-fold { margin-top: 12px; }
 /* A row that can be ended: the link, and a button in the cell under the time (⋯, or 重新打开). It covers the
    project's name there; the time stays, since it says which one has not moved for days. */
 .dk .dk-act-row { position: relative; }

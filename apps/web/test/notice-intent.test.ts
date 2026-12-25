@@ -44,7 +44,13 @@ describe('通知入口的地址', () => {
     ).toBe(`/notification?host=${PUSH_FIXTURE_HOST_ID}&version=${API_VERSION}&issue=${ISSUE}`);
   });
 
-  it('账号页（开启、测试的通知）：page=account', () => {
+  it('「通知」页（开启、测试的通知）：page=notifications', () => {
+    expect(noticeEntryUrl({ host: 'local', version: 4, target: { kind: 'notifications' } })).toBe(
+      '/notification?host=local&version=4&page=notifications',
+    );
+  });
+
+  it('账号页（「通知」页之前的开启、测试通知）：page=account', () => {
     expect(noticeEntryUrl({ host: 'local', version: 4, target: { kind: 'account' } })).toBe(
       '/notification?host=local&version=4&page=account',
     );
@@ -60,6 +66,7 @@ describe('通知入口的地址', () => {
       { host: PUSH_FIXTURE_HOST_ID, version: 4, target: { kind: 'issue', issueId: ISSUE } },
     ],
     ['?host=local&version=4&page=account', { host: 'local', version: 4, target: { kind: 'account' } }],
+    ['?host=local&version=4&page=notifications', { host: 'local', version: 4, target: { kind: 'notifications' } }],
     [`?host=${OTHER_HOST}`, { host: OTHER_HOST }],
     ['?host=local&version=12', { host: 'local', version: 12 }],
   ])('读回 %s', (search, entry) => {
@@ -102,7 +109,17 @@ describe('点开通知时去哪（service worker 再读一次归属）', () => {
     );
   });
 
-  it('开启、测试的通知：账号页的入口', () => {
+  it('开启、测试的通知：「通知」页的入口；页面还是没有这一页的旧版本时去账号页', () => {
+    const shown = (apiVersion: number) => data({ path: '/notifications', apiVersion });
+    expect(clickEntry(shown(API_VERSION), HOSTED)).toBe(
+      noticeEntryUrl({ host: PUSH_FIXTURE_HOST_ID, version: API_VERSION, target: { kind: 'notifications' } }),
+    );
+    expect(clickEntry(shown(207), HOSTED, 207)).toBe(
+      noticeEntryUrl({ host: PUSH_FIXTURE_HOST_ID, version: 207, target: { kind: 'account' } }),
+    );
+  });
+
+  it('带着账号页的旧通知：账号页的入口', () => {
     expect(clickEntry(data({ path: '/account' }), HOSTED)).toBe(
       noticeEntryUrl({ host: PUSH_FIXTURE_HOST_ID, version: API_VERSION, target: { kind: 'account' } }),
     );
@@ -224,6 +241,13 @@ describe('入口页（登录之后）', () => {
     ).toEqual({
       kind: 'go',
       to: `/v1/issues/${ISSUE}`,
+    });
+  });
+
+  it('「通知」页', () => {
+    expect(noticeRoute(`?host=local&version=${API_VERSION}&page=notifications`, 'local')).toEqual({
+      kind: 'go',
+      to: '/notifications',
     });
   });
 

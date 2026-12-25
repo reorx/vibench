@@ -1,5 +1,6 @@
 import type { SessionImage } from '@vibench/protocol';
 import { attachmentPlaceholder, findPlaceholders } from '@vibench/connection/attachments';
+import { bytes, headAndTail } from '../fold.ts';
 
 /** An attachment as it is on the device now. native: it goes to the agent as an image too. */
 export interface Delivered {
@@ -82,4 +83,32 @@ export function composePrompt(parts: PromptParts): ComposedPrompt {
     return [itemId, attachment ? reference(attachment) : attachmentPlaceholder(name)] as const;
   });
   return { text, images, shown: new Map(written) };
+}
+
+const KB = 1024;
+/** The text files of a message are given whole up to this much together; past it, the two ends of each. */
+const TEXTS_WHOLE = 16 * KB;
+/** The end of a log says the most. */
+const TEXT_HEAD = 2 * KB;
+const TEXT_TAIL = 6 * KB;
+
+/**
+ * What the text files of a message say, to go after the whole of it, for an agent that cannot open files: its message
+ * has their paths as any other's. Each stands as written between two lines that name it; '' without any.
+ */
+export function attachedTexts(files: readonly { name: string; text: string }[]): string {
+  const whole = files.reduce((sum, { text }) => sum + bytes(text), 0) <= TEXTS_WHOLE;
+  return files
+    .map(({ name, text }) => {
+      const said = whole ? text : endsOf(text);
+      const end = said.endsWith('\n') ? '' : '\n';
+      return `[System: text of ${name}, included because you cannot open files]\n${said}${end}[System: end of ${name}]`;
+    })
+    .join('\n\n');
+}
+
+function endsOf(text: string): string {
+  const ends = headAndTail(text, TEXT_HEAD, TEXT_TAIL);
+  if (!ends) return text;
+  return `${ends.head}\n[… ${ends.omitted} chars omitted, a Worker can read the whole file at its path …]\n${ends.tail}`;
 }

@@ -46,9 +46,11 @@ import {
 } from '@/components/ui/dropdown-menu.tsx';
 import { ExternalLink as OutLink } from '@/features/timeline/parts.tsx';
 import { type BundleFile, bundleFile, inlinePage } from '@/lib/artifact-bundle.ts';
+import { LAST_LINES } from '@/lib/coordinator-markdown.ts';
 import { diffLines } from '@/lib/diff-lines.ts';
 import { bodyOf } from '@/lib/file-view.ts';
 import { fileCleared, fileDeleted, fileKind, fileStanding, formatSize, TEXT_LIMIT } from '@/lib/files.ts';
+import { drawerEscape } from '@/lib/deck-issues.ts';
 import { dayLabel } from '@/lib/format.ts';
 import type { FileRef } from '@/lib/api/types.ts';
 import { queryKeys } from '@/lib/query-keys.ts';
@@ -372,12 +374,11 @@ export function Caption({
 /**
  * One image, text or page of the grid, large, over the page: the image fitted to the window, the
  * text in mono up to its first megabyte (a longer file says so, with its download), the page in its
- * frame. The arrows, and the arrow keys, step to the grid's other images, texts and pages. On a phone
- * (below 640px) it fills the screen, no margin, rim or corners, the safe areas above and below kept
- * clear, and its head is one row of the name and icon buttons (the arrows, 新标签页打开, 下载, 关闭):
- * the size, the type and 第 N 个 are only for screen readers, and a download's progress takes a row
- * under the head while it shows. From 640px a panel over the page, its head as it always was: the
- * name over its line, then the buttons with their names. A file that is a version of an artifact
+ * frame. The arrows, and the arrow keys, step to the grid's other images, texts and pages. It fills the
+ * window. On a phone (below 640px) its head is one row of the name and icon buttons (the arrows,
+ * 新标签页打开, 下载, 关闭): the size, the type and 第 N 个 are only for screen readers, and a download's
+ * progress takes a row under the head while it shows. From 640px the name stands over its line, then
+ * the buttons with their names. A file that is a version of an artifact
  * says which beside its name (第 N 版), at every width; `notice` is a line of the caller's under the head.
  */
 export function FileDialog({
@@ -430,9 +431,22 @@ export interface HeadParts {
   bundle: ReactNode;
 }
 
+/** A file is looked at in the whole window, whatever it was opened from: no margin, rim or corners, clear of the safe areas. */
+export const VIEWER_FRAME =
+  'fixed inset-0 z-50 flex flex-col overflow-hidden bg-card pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-card-foreground outline-none';
+
+/** Escape in a field only leaves it: what is in it stays, and so does the viewer. Whether it was in one. */
+function leftField(viewer: HTMLElement | null): boolean {
+  const { activeElement: field } = document;
+  if (!(field instanceof HTMLElement) || !(field.matches('input, textarea') || field.isContentEditable)) return false;
+  viewer?.focus({ preventScroll: true });
+  return true;
+}
+
 /**
- * The viewer over files from anywhere (source.ts): an issue's (FileDialog) or a Coordinator's.
- * `head`, `page`, `bar`, `markdown`, `body`, `trail`, `frame`, `onEscape`: what a Coordinator's Artifact is reviewed with
+ * The viewer over files from anywhere (source.ts): an issue's (FileDialog) or a Coordinator's. Escape closes it, once
+ * nothing in it is left that takes the key.
+ * `head`, `bar`, `markdown`, `body`, `trail`, `frame`, `onEscape`: what a Coordinator's Artifact is reviewed with
  * (features/coordinator/CoordinatorFileViewer.tsx). A file whose content was cleared says so, reads nothing and has no
  * buttons for what is gone.
  */
@@ -444,7 +458,6 @@ export function SourceDialog({
   notice,
   bar,
   head,
-  page = false,
   markdown,
   body,
   trail: given,
@@ -463,8 +476,6 @@ export function SourceDialog({
    * it. Undefined, or given back by it: the file's name, size and type, with the arrows and the buttons.
    */
   head?: (parts: HeadParts) => ReactNode | undefined;
-  /** It is a page by itself, not a dialog over one: it fills the window, and Esc does not close it. */
-  page?: boolean;
   /** Draws a typeset Markdown file, also one an Artifact brought, in a frame of the caller's. */
   markdown?: MarkdownFrame;
   /**
@@ -534,9 +545,6 @@ export function SourceDialog({
   return (
     <Dialog.Root open onOpenChange={(open) => !open && onClose()}>
       <Dialog.Portal>
-        {page ? null : (
-          <Dialog.Overlay className="fixed inset-0 z-50 bg-[oklch(0.15_0.02_220/0.6)] data-[state=open]:animate-in data-[state=open]:fade-in-0" />
-        )}
         <Dialog.Content
           ref={panel}
           tabIndex={-1}
@@ -551,15 +559,9 @@ export function SourceDialog({
           }}
           onKeyDown={keys}
           onEscapeKeyDown={(event) => {
-            if (event.isComposing || onEscape?.() || page) event.preventDefault();
+            if (!drawerEscape(event) || onEscape?.() || leftField(panel.current)) event.preventDefault();
           }}
-          className={cn(
-            'fixed inset-0 z-50 flex flex-col overflow-hidden bg-card pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-card-foreground outline-none',
-            !page &&
-              'mx-auto max-w-6xl data-[state=open]:animate-in data-[state=open]:fade-in-0 sm:inset-4 sm:rounded-lg sm:border sm:border-panel-edge sm:py-0 md:inset-8',
-            drawnHead && 'rv-viewer',
-            page && 'page',
-          )}
+          className={cn(VIEWER_FRAME, drawnHead && 'rv-viewer')}
         >
           {drawnHead ?? (
           <div
@@ -910,14 +912,15 @@ function TextBody({ source }: { source: FileSource }) {
       tabIndex={0}
       aria-label={`${file.name} 的内容`}
       data-text-as="markdown"
-      className="md min-h-0 flex-1 overflow-auto px-6 py-4 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+      // No wider than 72rem, in the middle: a longer line is hard to read.
+      className="md min-h-0 flex-1 overflow-auto px-[max(1.5rem,calc((100%-72rem)/2+1.5rem))] py-4 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
     >
       {content}
     </div>
   );
   const typeset = source.rich && type === 'text/markdown' && (
     <InBundle.Provider value={source.bundle}>
-      <Markdown text={text.data.text} components={DOCUMENT} />
+      <Markdown text={text.data.text} rehypePlugins={LAST_LINES} components={DOCUMENT} />
     </InBundle.Provider>
   );
   return (

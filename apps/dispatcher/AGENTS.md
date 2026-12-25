@@ -42,7 +42,7 @@
 | `src/agents/claude/` | `sdk-driver.ts` 是唯一引用 Agent SDK 的模块；`process.ts`、`guard.ts`、`proxy.ts` 管进程组、halt 门禁和代理；`runtime.ts` 翻译 `claudeRuntime`；`inspect.ts` 是 `agent.inspect`；`transcript.ts` 算会话记录的位置。 |
 | `src/agents/codex/` | `driver.ts`、`inspect.ts`、`handshake.ts`、`contracts.ts`、`transport.ts`，见下面「Codex」。 |
 | `src/agents/agy/` | `driver.ts`、`handshake.ts`、`process.ts`、`turns.ts`、`updates.ts`、`models.ts`、`inspect.ts`，见下面「agy」。 |
-| `src/commands/` | `repo.*`、`fs.*`、`attachment.*`、`worktree.*`、`access.*`、`device.check`、`process.end`。运行 git 一律经 `src/git.ts`。 |
+| `src/commands/` | `repo.*`、`fs.*`（列文件夹的在 `folders.ts`）、`dialog.*`、`attachment.*`、`worktree.*`、`access.*`、`device.check`、`process.end`。运行 git 一律经 `src/git.ts`。 |
 | `src/pair.ts`、`identity.ts`、`service.ts`、`systemd.ts`、`self-update.ts`、`download.ts`、`ssh-gate.ts` | 配对、设备身份（SSH 密钥）、`service install`（launchd，Linux 上是 `systemd.ts`）、自动升级、下载校验、SSH 访问闸门。 |
 | `src/herdr/` | herdr 桥（`socket.ts`、`normalize.ts`、`bridge.ts`）和 control 终端（`terminal.ts`、`pane-size.ts`）。 |
 | `test/support/` | 假 Server（读协议的示例消息）、假驱动、假 SDK、假 codex、假 agy、假 herdr。 |
@@ -83,7 +83,7 @@
 - **进程登记与结束（v18）**：发信号只对本 `state_dir` 里登记过、pid 和启动时间都对得上的进程组，不按命令行找、不扫全机；组长不在的还要用登记的 `seenAt` 证明是原来那一组，证明不了就不动。新加启动 Agent 进程的地方（探测进程也算）要经 `RecordProcess` 登记。读登记一律先列记录、后取进程表。哪个进程不属于会话由 Server 判断，Dispatcher 只报 `sessionId` 和 `held`。测试的替身进程组用 `detached` 的 `sleep`，登记目录用临时目录。（「进程登记与监控（v18）」）
 - **会话里的 `pkill`、`killall`**：会话的 `PATH` 最前面是守卫脚本，匹配到不是本会话启动的进程就一个都不停。Codex 的命令另外要在 thread 的配置里设 `PATH`，值只能用 app-server 自己答的，否则 `apply_patch` 会找不到。拿不准的一律拦下，不放行；测试和试验的匹配模式只用自己临时目录里的标记。（「会话里按名字结束进程的守卫」）
 - **设备自己运行的会话（v27，`sessions.*`）**：所有会话（`as_` 开头，Issue 的和 Coordinator 的）在这里用会话包跑在设备库 `<state_dir>/sessions.sqlite` 上，库是它们唯一的事件日志（`EventLog` 只编号、不存）；没有别的路径：协议里没有 `session.*` 命令、`event`、`ack`。库打不开、迁移失败、触发器不全或运行中写库失败时（D22）Dispatcher 照常运行，只是不带会话包（`sessions.*` 回 `store_unavailable`、hello 报 `unavailable`），不要让它变成整个进程起不来；库损坏时只把 `sessions.sqlite`、`-wal`、`-shm` 三个文件各自改名加 `.corrupt-<UTC>`，不用通配符、不删。开库后在别的写入之前先 `markBoot`；启动的顺序固定（清孤儿 → 开库 → 会话包和同步 → 补 `as_runs` 的 `session.ended` → `attachLocal` → tick → 连 Server），补 `session.ended` 必须在整理之前，否则正在送的输入会变成 `input_unknown`。关库一律 `close(true)`。设备库、备份和坏库的权限都是 0600，MCP 凭据（`as_secrets`）、Claude API Key 不进日志；不要在 Dispatcher 里写认识 Issue、Coordinator 的代码，设备库里的表名 `as_` 只是会话包的前缀。**设备侧会话包对 Server 可见的行为变了，就把 `PROTOCOL_VERSION` 加 1**（D26）：子设备只在协议版本不一致时自动升级。（「设备自己运行的会话（v27）」）
-- **只做机械动作的命令**：停后台任务（v16）不检查 task id，停哪条由 Server 决定；附件（v12）只按命令写副本，不记录、不清理、不判断该给 Agent 哪些；`fs.*`（v10）只读文件，不判断产物业务；`device.check` 只读状态，不安装或修改配置；`repo.status/prepare` 只做 git 读取和目录准备。
+- **只做机械动作的命令**：停后台任务（v16）不检查 task id，停哪条由 Server 决定；附件（v12）只按命令写副本，不记录、不清理、不判断该给 Agent 哪些；`fs.*`（v10、v53）只读文件、列文件夹，不判断产物业务，也不判断哪个是 Project；`device.check` 只读状态，不安装或修改配置；`repo.status/prepare` 只做 git 读取和目录准备。
 - **worktree（v8）**：只调用 git，不依赖 Worktrunk，不存任何 worktree 状态。比较路径一律先 `realpathSync`（macOS 的临时目录在符号链接 `/var` 下，git 报告的是 `/private/var`），返回给 Server 的 `path` 不做 realpath。`git worktree remove` 不加 `--force` 也会删掉被忽略的文件，所以 `tmp/` 必须在删除之前复制。（「worktree 与子设备目录」）
 - **配对、安装与自动升级**：`pair` 不覆盖其他 Server 的或不完整的配置，`--replace` 只换四个身份键、其余每一行原样保留。`service install` 仅由编译二进制执行；bootout 成功不代表 job 已消失，要等 `launchctl print` 退出码 113 再 bootstrap。自升级先换二进制再写 `.version`，源码模式拒绝自替换。（「配对、设备身份与自动升级」「安装（service install）」）
 - **SSH 访问闸门**：`access.*` 先写临时文件再替换，只修改带精确 `vibench:<id>` 标记的 authorized_keys 行。闸门里 Git 与 `/usr/bin/rsync` 按绝对路径执行，不依赖 sshd 的 PATH，不经 shell 解释 `SSH_ORIGINAL_COMMAND`；`ssh-gate` 不过根目录守卫。真实 ssh 的验证先备份真实 authorized_keys，不绕过用户授权。（「设备检查与 SSH 访问闸门」）

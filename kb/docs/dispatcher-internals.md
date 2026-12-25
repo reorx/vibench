@@ -199,6 +199,16 @@ macOS 的隐私授权框没人点时，在 iCloud 云盘、桌面、文稿、下
 - **测试**：`test/privacy.test.ts`（模块：临时目录里的链接、注入的位置、会挂住或报 EPERM 的假探针）、`test/privacy-commands.test.ts`（命令层：inspect、本地 runner 的启动、工作目录、repo.validate）、`test/agent-inspect.test.ts`（Claude 取消）、`test/git-query.test.ts`、`test/dispatcher.test.ts` 的「errors a user can act on」（不带堆栈）。真实的 TCC（launchd 下、没授权）没有自动测试，真机实测排在[隐私授权 plan](../plans/2026-11-16-privacy-consent-prompts.md)的 T0。
 - **假阳性**：iCloud 里被移出本地的文件（只剩占位）打开时要先下载，3 秒内没下完也会报 `privacy_pending`。
 
+## 选文件夹（v53）
+
+改 `src/commands/{folders,dialog}.ts`、`choose-folder.jxa` 之前读。命令的语义见[协议文档](dispatcher-protocol.md)「协议 v53：选文件夹」。
+
+- **列目录都在子进程里做**：`find` 列名字，`xargs` 起的 `sh` 看哪些是文件夹、里面有没有 `.git`，到期连同它的进程组一起结束。主线程不碰，外接磁盘掉线、授权框没人点时都不会卡住别的会话。没看成 `.git` 时照样给出名字，`git` 是 null。
+- **`PatientProbe`**（`privacy.ts`）：和 `probeAccess` 不同，3 秒没答复时先报 `privacy_pending`，探针留着，再问同一个位置就接着等它。20 秒没人问才结束。照 `probeAccess` 那样每次结束再起一个，macOS 会每几秒弹一次框。带路径的命令共用一个，所以点一次「允许」全都接着走。
+- **最近用过**：Claude Code 读 `.claude.json` 的 `projects`，时间取 `projects/` 下对应目录的修改时间；Codex 读 `config.toml` 的 `[projects]`，时间从 `state_*.sqlite` 的 `threads` 只读取。两家的格式都可能变，读不出就当没有，时间读不出就排在后面。
+- **系统选择器**：`osascript -l JavaScript` 运行一小段脚本（编译时打进二进制，作为参数传进去），用 `NSOpenPanel`。它是后台程序，所以先激活自己、把窗口放到模态层再显示。只结束自己起的这一个子进程。
+- **测试**：`test/folders.test.ts`（临时目录、注入的受保护位置、会挂住的替身）、`test/folder-dialog.test.ts`（用替身命令，不弹真的窗口）。
+
 ## Codex
 
 - **隔离选项（v39）**。`handshake.ts` 在启动与恢复时用 `baseInstructions` 替换提示并清空开发者说明。严格 MCP 模式下，`config/read` 列出的其他服务器逐个关闭，会话指定的命名空间直接可调。禁用设置时个人 `~/.codex/AGENTS.md` 仍保留。`none` 关闭执行环境、搜索和子 Agent 等功能。即使 `exec` 的工具说明里列了 `apply_patch`，实际调用也会因没有执行环境失败。`read_bash` 允许命令、项目说明和补丁，靠提示约束只读。
@@ -377,6 +387,7 @@ Claude 认证的临时目录由本次启动持有。会话停止时拒绝未确�
 - macOS 的临时目录在符号链接 `/var` 下，git 报告的是 `/private/var`。比较路径一律先 `realpathSync`，返回给 Server 的 `path` 不做 realpath。
 - `worktree.fast_forward`（v19）只在 worktree 里跑 `git merge --ff-only <目标分支的提交>`（改仓库，用不限时的 `git`），之前的检查（目录、检出的 ref、`statusEntries`、`merge-base --is-ancestor`）都是 `gitQuery`。检出的分支用 `symbolic-ref HEAD` 的完整 ref 比，不用 `--short`（`heads/x` 和 `x` 会混）。`worktree.status` 的 `mergeBase` 是 `git merge-base`：退出 1 且没有输出就是没有共同历史，给 null；merge-tree 加了 `--allow-unrelated-histories`，这种分支不再报 `git_failed`。
 - `git worktree remove` 不加 `--force` 也会删掉被忽略的文件（`tmp/`、`node_modules/`），所以 `tmp/` 必须在删除之前复制。
+- `worktree.repair`（v53）是 `git worktree repair -- <paths>`。worktree 没挪、只有主仓库挪了时 `paths` 为空也能修好；放在仓库里面、跟着一起挪走的必须写出新位置，否则 git 找不到它们。
 - 测试在 `test/worktree.test.ts`，在系统临时目录里用真实 git 建仓库；`worktree_root` 也是临时目录。
 - `repo.status` 只读取仓库状态和指定分支的提交信息，见 `test/repo-status.test.ts`。
 

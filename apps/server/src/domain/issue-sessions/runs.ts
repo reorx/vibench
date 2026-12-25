@@ -6,6 +6,7 @@ import { issueDependencies, issueRevisions, issueRuns, issues, projects, type Is
 import { requireIssue } from '../issues/core.ts';
 import { issueChanged } from '../issues/changes.ts';
 import { notFound } from '../../errors.ts';
+import { liveProjects } from '../live-projects.ts';
 import { dequeue } from './queue.ts';
 
 // A missing execution is a draft in legacy views. Never consult the viewer's preferences.
@@ -89,6 +90,7 @@ export function waitingForUserRuns(tx: Tx, projectId?: string) {
     reason: issueRuns.attentionReason, since: issueRuns.attentionSince,
   }).from(issueRuns).innerJoin(issues, eq(issues.id, issueRuns.issueId))
     .innerJoin(projects, eq(projects.id, issues.projectId)).where(and(
+      liveProjects,
       projectId === undefined ? undefined : eq(issues.projectId, projectId),
       notInArray(displayStatus(), ['draft', 'done', 'cancelled']),
       isNotNull(issueRuns.attentionReason), isNotNull(issueRuns.attentionSince),

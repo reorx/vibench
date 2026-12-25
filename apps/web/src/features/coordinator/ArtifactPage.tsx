@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router';
+import { headedElsewhere } from '@/app/coordinator-switch.ts';
 import { paths } from '@/app/paths.ts';
 import type { CoordinatorArtifact, CoordinatorDetail } from '@/lib/api/types.ts';
 import { artifactId, namedArtifact } from '@/lib/coordinator-artifacts.ts';
 import { requestOpens, viewerRow } from '@/lib/coordinator-reviews.ts';
 import { CoordinatorFileViewer } from './CoordinatorFileViewer.tsx';
-import { isViewerWindow, leaveViewerWindow } from './window.ts';
+import { closeViewer, leaveViewerWindow } from './window.ts';
 
 /**
  * The viewer on a page of its own (`?artifact=A3-2`), where the Deck, the phone's list and a notification
@@ -50,7 +51,7 @@ export function RequestPage({ entry, detail, fresh }: { entry: number; detail: C
   const { id } = detail.summary;
   const { state } = useLocation();
   const artifact = requestOpens(entry, detail.reviews, detail.artifacts);
-  if (artifact === null && !fresh) return <NoFile id={id} words={READING} />;
+  if ((artifact === null && !fresh) || headedElsewhere(id)) return <NoFile id={id} words={READING} />;
   const to = artifact === null ? paths.coordinator(id) : paths.coordinatorArtifact(id, artifact);
   return <Navigate to={to} replace state={state} />;
 }
@@ -80,17 +81,15 @@ function Shown({
   const files = row.map((each) =>
     each.n === file.n ? file : (namedArtifact(`A${each.n}`, artifacts) ?? each),
   );
-  const to = (where: string) => void navigate(where, { replace: true, state });
+  const to = (where: string) => {
+    if (!headedElsewhere(id)) void navigate(where, { replace: true, state });
+  };
   const show = (artifact: string) => to(paths.coordinatorArtifact(id, artifact));
   const leave = (where: string) => {
     leaveViewerWindow();
     to(where);
   };
-  const close = () => {
-    if (isViewerWindow()) window.close();
-    // Where the browser keeps it open, it is the Coordinator's.
-    if (!window.closed) leave(paths.coordinator(id));
-  };
+  const close = () => closeViewer(() => to(paths.coordinator(id)));
   const title = `${artifactId(file)} ${file.title}`;
   useEffect(() => {
     const original = document.title;
@@ -105,7 +104,6 @@ function Shown({
       files={files}
       list={artifacts}
       ended={ended}
-      page
       index={Math.max(
         files.findIndex(({ n }) => n === file.n),
         0,

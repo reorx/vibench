@@ -3,6 +3,7 @@ import { AlertDialog } from 'radix-ui';
 import { type ReactNode, useState } from 'react';
 import { useAcceptancePage } from '@/app/coordinator-queries.ts';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover.tsx';
+import { itemName } from '@/lib/acceptance-page.ts';
 import type { CoordinatorArtifact } from '@/lib/api/types.ts';
 import {
   type AnnotationDraft,
@@ -240,11 +241,15 @@ function Said({ coordinatorId, artifact, draft }: { coordinatorId: string; artif
   const onItems = items.length > 0 || marks.some(({ spot }) => spot.picture);
   const page = useAcceptancePage(coordinatorId, onItems ? artifact : undefined);
   const itemOf = (item: string | undefined) => page.data?.page.items.find(({ id }) => id === item);
+  const named = (item: string) => {
+    const its = itemOf(item);
+    return its ? itemName(its) : item;
+  };
   const said: (CommentBody & { id: string; file?: string; quote: string | null })[] =
     verdict === 'shelved'
       ? [{ id: 'why', quote: null, text: why, pictures: [] }]
       : [
-          ...items.map((said) => ({ id: said.id, quote: itemOf(said.item)?.title ?? said.item, ...bodyOf(said) })),
+          ...items.map((said) => ({ id: said.id, quote: named(said.item), ...bodyOf(said) })),
           ...marks.map((said) => ({
             id: said.id,
             quote: markPlace(said.spot, itemOf(said.spot.picture?.item)),

@@ -59,7 +59,9 @@ export interface DeskActions {
  * (availableActions).
  */
 export function useDeskActions(issue: Issue, session: Session | null): DeskActions {
-  const blocked = useClaudeBlocked(issue.projectId, session?.agent ?? issue.run.agent);
+  const project = useProject(issue.projectId).data;
+  const claudeBlocked = useClaudeBlocked(issue.projectId, session?.agent ?? issue.run.agent);
+  const blocked = claudeBlocked || Boolean(project?.deletedAt);
   const available = availableActions(issue, session);
   // The process is gone (暂停连接 or not): a message is sent by resuming the session with it.
   const resumes = session !== null && !isAlive(session);
@@ -69,7 +71,6 @@ export function useDeskActions(issue: Issue, session: Session | null): DeskActio
   const [notice, setNotice] = useState<Notice | 'compact_offer' | undefined>();
   const message = checkMessage(text);
 
-  const project = useProject(issue.projectId).data;
   const devices = useDevices().data;
   const target = project?.deviceId;
   const deviceName = (deviceId: string | undefined) => devices?.find((device) => device.id === deviceId)?.name;

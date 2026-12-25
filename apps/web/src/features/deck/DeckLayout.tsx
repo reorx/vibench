@@ -1,6 +1,7 @@
 import { House, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen } from 'lucide-react';
 import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
+import { useGoingTo } from '@/app/coordinator-switch.ts';
 import { useEntryScroll, useEntryState } from '@/app/entry-memory.ts';
 import { paths } from '@/app/paths.ts';
 import { useWidth } from '@/components/use-width.ts';
@@ -28,6 +29,7 @@ export function DeckLayout({ scope, left, right, children, drawer, overlay, onOv
   const columns = deckColumns(width, folded);
   const raised = overlay && columns[overlay] === rail ? overlay : null;
   const close = () => onOverlay(null);
+  const leaving = useGoingTo() !== undefined;
   useLayoutEffect(() => {
     if (overlay && !raised) onOverlay(null);
   }, [overlay, raised, onOverlay]);
@@ -37,6 +39,8 @@ export function DeckLayout({ scope, left, right, children, drawer, overlay, onOv
       <div
         ref={setRoot}
         className="crd dk"
+        data-leaving={leaving ? '' : undefined}
+        inert={leaving}
         style={{ gridTemplateColumns: `${columns.left}px 1px minmax(0, 1fr) 1px ${columns.right}px` }}
         onKeyDown={(event) => {
           if (raised && event.key === 'Escape' && !event.defaultPrevented) {

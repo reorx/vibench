@@ -341,6 +341,8 @@ function switchFeedback(worker: WorkerView) {
       return { notice: '', request: `已要求换会话。${busy}下一条消息会带着简报进入新会话。` };
     case 'dead':
       return { notice: '原会话不能用了，下一条消息会进入新会话。', request: '' };
+    case 'moved':
+      return { notice: 'Project 换了文件夹，下一条消息会进入新会话。', request: '' };
     case 'cache_expired':
       return { notice: '缓存已过期，下一条消息会进入新会话。', request: '' };
     case 'tokens':
@@ -411,8 +413,6 @@ export function workerSessionOption(session: WorkerView['sessions'][number], cur
 export interface TaskRow {
   task: CoordinatorTaskVNext;
   depth: number;
-  /** The last child under its parent: the connector line stops here. */
-  last: boolean;
 }
 
 /** Tasks not over as a tree by `parent`; done and dropped ones folded away in 「已完成 N」. */
@@ -421,13 +421,12 @@ export function taskRows(tasks: readonly CoordinatorTaskVNext[]): { open: TaskRo
   const open = tasks.filter((task) => !over(task));
   const ids = new Set(open.map((task) => task.n));
   const rows: TaskRow[] = [];
-  const add = (task: CoordinatorTaskVNext, depth: number, last: boolean) => {
-    rows.push({ task, depth, last });
-    const children = open.filter((child) => child.parent === task.n);
-    children.forEach((child, index) => add(child, depth + 1, index === children.length - 1));
+  const add = (task: CoordinatorTaskVNext, depth: number) => {
+    rows.push({ task, depth });
+    for (const child of open) if (child.parent === task.n) add(child, depth + 1);
   };
-  for (const task of open.filter((task) => task.parent === null || !ids.has(task.parent))) add(task, 0, false);
-  return { open: rows, finished: tasks.filter(over).map((task) => ({ task, depth: 0, last: false })) };
+  for (const task of open.filter((task) => task.parent === null || !ids.has(task.parent))) add(task, 0);
+  return { open: rows, finished: tasks.filter(over).map((task) => ({ task, depth: 0 })) };
 }
 
 /** A Task's second line in the left column: the blocking Flag that names it, its latest note, whom it is given to. */

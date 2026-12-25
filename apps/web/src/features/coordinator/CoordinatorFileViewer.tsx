@@ -25,6 +25,7 @@ import { type AnnotatedPassages, useAnnotating } from './use-annotating.ts';
 import { useMarking } from './use-marking.ts';
 import { useReviewing } from './use-reviewing.ts';
 import { ViewerHead } from './ViewerHead.tsx';
+import { isViewerWindow } from './window.ts';
 
 /**
  * The viewer of a Coordinator's stored files (kb/docs/coordinator/ui/02-work.md「看文件：查看器」): the one
@@ -35,8 +36,8 @@ import { ViewerHead } from './ViewerHead.tsx';
  * the files are for, the one shown and sending (ViewerHead.tsx, ReviewSend.tsx); a tab each, when there is more than
  * one; what to check and what can be done with it (ReviewViewer.tsx). On a phone all that is pressed is at the
  * bottom. What the user says of it stands beside it (意见, AnnotationPanel.tsx), and what of it they mark lies over it
- * (Marking.tsx). An acceptance page and a plan page are drawn as such (AcceptancePage.tsx). `page`: it is a page by itself
- * (ArtifactPage.tsx) and fills the window. Reads
+ * (Marking.tsx). An acceptance page and a plan page are drawn as such (AcceptancePage.tsx). It fills the window, over the
+ * work page as on a page by itself (ArtifactPage.tsx). Reads
  * through the runtime's `api`, so the page that holds the data gives it to the work page (pages/CoordinatorPage.tsx).
  */
 export function CoordinatorFileViewer({
@@ -52,7 +53,6 @@ export function CoordinatorFileViewer({
   onThread,
   onTurn = onThread,
   ended,
-  page: alone = false,
   member: first,
   onMember,
   review: context,
@@ -64,7 +64,6 @@ export function CoordinatorFileViewer({
   onMember?: (path: string | undefined) => void;
   /** Nothing more can be said to it: its files are read only. */
   ended: boolean;
-  page?: boolean;
 }) {
   const wide = useMediaQuery(WIDE_SCREEN);
   const now = new Date(useNow());
@@ -113,6 +112,7 @@ export function CoordinatorFileViewer({
     area,
     keep,
     onFile: (path) => toBrought({ index, paths: path === undefined ? [] : [...brought, path] }),
+    onEscape: () => leave(),
   });
   /** Goes on once the pictures of the places marked are taken: showing something else would end that. */
   const settled = marking?.settled ?? ((run: () => void) => run());
@@ -136,6 +136,8 @@ export function CoordinatorFileViewer({
     },
     onClose: close,
   });
+  /** What × does, and Escape. */
+  const leave = reviewing ? reviewing.leave : close;
   const [text, setText] = useState<AnnotatedPassages | null>(null);
   /** The comment gone to from the list, while the file it is on is not drawn yet. */
   const wanted = useRef<{ id: string; file: string | undefined } | null>(null);
@@ -261,8 +263,7 @@ export function CoordinatorFileViewer({
         sources={files.map((each) => coordinatorSource(coordinatorId, each))}
         index={index}
         onIndex={reviewing ? reviewing.go : onIndex}
-        onClose={reviewing ? reviewing.leave : close}
-        page={alone}
+        onClose={leave}
         markdown={annotated}
         body={drawn ? { name: shown.page!.kind === 'plan' ? 'plan 页' : '验收页', drawn } : undefined}
         trail={[
@@ -284,7 +285,7 @@ export function CoordinatorFileViewer({
               wide={wide}
               now={now}
               address={
-                alone || shown.clearedAt
+                isViewerWindow() || shown.clearedAt
                   ? undefined
                   : paths.coordinatorArtifact(coordinatorId, artifactId(shown), member?.path)
               }

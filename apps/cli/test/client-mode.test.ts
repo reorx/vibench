@@ -7,7 +7,7 @@ import { fakeServer } from './support/fake-server.ts';
 import { run, sessionEnv, tempDir } from './support/run.ts';
 import { CREDENTIAL, planTwo, worktreeIssue } from './support/fixtures.ts';
 
-const project = (id: string, name: string, path: string): Project => ({ id, name, path, deviceId: 'device', createdAt: '', git: true, currentBranch: null });
+const project = (id: string, name: string, path: string): Project => ({ id, name, path, deviceId: 'device', createdAt: '', git: true, currentBranch: null, deletedAt: null });
 const projects = [project('abc', 'App', '/repos/app'), project('def', 'Nested', '/repos/app/lib'), project('ghi', 'APP', '/other')];
 
 test('按 id、名字或最长目录边界匹配，无法唯一确定时列出候选项目 id', () => {

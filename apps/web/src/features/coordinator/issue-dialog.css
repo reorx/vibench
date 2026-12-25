@@ -2,7 +2,6 @@
 .crd.issue-dialog {
   --dk-muted: #666;
   --side: #fafafa;
-  --text-2: var(--dk-muted);
   position: fixed;
   display: flex;
   min-width: 0;

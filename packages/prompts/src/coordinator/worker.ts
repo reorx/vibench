@@ -341,7 +341,7 @@ const NEXT_MESSAGE_SWITCHES = 'Your next message to this Worker starts a new ses
 export interface SessionSwitched {
   /** router, or the Worker's name. */
   who: string;
-  reason: 'dead' | 'requested' | 'tokens' | 'cache_expired' | 'interrupted';
+  reason: 'dead' | 'moved' | 'requested' | 'tokens' | 'cache_expired' | 'interrupted';
   from: number;
   to: number;
   error?: unknown;
@@ -351,6 +351,7 @@ export interface SessionSwitched {
 
 const switchedWhy = {
   dead: 'its session could not come back',
+  moved: 'the project directory was moved',
   requested: 'the user asked for a new session',
   tokens: 'its context grew large',
   cache_expired: 'its prompt cache expired',

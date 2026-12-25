@@ -167,6 +167,8 @@ Server CLI 可加入自建或官方中转、开关或放弃资格，运行中经
 | 409 | `process_not_unattributed` | 结束进程时它已经不在未归属的进程里（会话活着、进程没了，或 Server 还没收到采样），或者它的 Dispatcher 说自己还握着它。见「设备的进程与资源」。 |
 | 409 | `issue_not_ended` | 回收 worktree 只用于已结束的 Issue。 |
 | 409 | `project_exists`、`no_device` | 仓库已添加过；还没有 Dispatcher 连接过。 |
+| 409 | `project_in_use`、`project_deleted_there` | 有进行中的 Coordinator 或会话，不能删除、换文件夹；新的文件夹是删除过的 Project 的（API 207）。见「Project 管理」「换文件夹」。 |
+| 403 | `system_dialog_unavailable` | 系统选择器只能在那台 Mac 上、用本机地址打开网页时用（API 207）。见「选文件夹」。 |
 | 409 | `template_title_taken` | 会话模板的名字和自己的另一个模板（含五个内置标题）相同。见"提示词"里的"会话模板"。 |
 | 409 | `template_builtin` | 内置的「返工」「验证」「Code Review」模板不能通过模板接口修改或删除：内容在 `/api/prompts/:key` 修改和恢复默认。 |
 | 409 | `nothing_to_check` | 渲染验证 / Code Review 模板时 Issue 没有主会话：「Issue 还没有会话，没有可以验证的工作」。 |
@@ -216,7 +218,7 @@ Server 按本机日期、入口、来源在 `usage_daily` 累加次数。入口�
 | `DELETE /api/push/subscriptions/:id` | — | 204；已不存在也成功 |
 | `POST /api/push/subscriptions/:id/test` | — | `200 { subscription }` |
 
-设备视图 `PushSubscriptionView` 是 `id, name, endpoint, createdAt, lastSuccessAt, lastFailureAt, lastFailure, deliveryScope, hostId, requiresReenable`；`last*` 初始为 null，不返回加密 keys、VAPID 私钥、订阅用的通行密钥和授权版本。GET 首次生成并持久保存 VAPID 密钥，重启公钥不变，两种入口用同一把。列表是当前账号的全部订阅（两种入口看到的一样），按创建时间及 id 排序。名字不能为空或只有空白，最多 60 个 Unicode 字符，校验后原样保存。
+设备视图 `PushSubscriptionView` 是 `id, name, endpoint, createdAt, lastSuccessAt, lastFailureAt, lastFailure, deliveryScope, hostId, requiresReenable, goneAt`；`last*` 初始为 null，`goneAt`（API 208）是推送服务说它不存在了的时间，非空时 `requiresReenable` 为 true，不返回加密 keys、VAPID 私钥、订阅用的通行密钥和授权版本。GET 首次生成并持久保存 VAPID 密钥，重启公钥不变，两种入口用同一把。列表是当前账号的全部订阅（两种入口看到的一样），按创建时间及 id 排序。名字不能为空或只有空白，最多 60 个 Unicode 字符，校验后原样保存。
 
 endpoint 只接受无凭据、无 fragment、默认端口的 HTTPS URL，主机须为 `*.push.apple.com`（包含 `web.push.apple.com`）、`fcm.googleapis.com`、`updates.push.services.mozilla.com` 或 `*.notify.windows.com`。不允许为 400 `push_endpoint_not_allowed`。keys 必须是 base64url，p256dh 为 65 字节非压缩公钥格式，auth 为 16 字节；格式错误为 400 `invalid_request`。
 
@@ -233,7 +235,7 @@ endpoint 只接受无凭据、无 fragment、默认端口的 HTTPS URL，主机�
 
 登录在读正文之前核对过；写订阅的事务里再复查一次那把钥匙：还在、钥匙的主机 ID 等于这次的主机 ID、而且仍是当前 RP 和主机 ID 的，否则 401 `unauthorized`，什么都不写。这样读正文期间在线换了身份时，不会写出一条 hostId 是新的、钥匙是旧的、永远发不出去而 `hostChanged` 也删不掉的订阅（安全审阅 P-1）。
 
-按 endpoint upsert：同一账号、同一 `deliveryScope`、同一 `hostId`、同一把通行密钥时，keys 没变就原样返回，keys 变了就换 keys 并把授权版本（`authorizationRevision`，不输出）加一；都保留 id、名字和送达历史，不发 enabled。授权不同（本机和托管之间、换了一把钥匙、换了主机 ID）返回 409 `push_subscription_scope_mismatch`，原订阅不变：这台浏览器要先退订（换 endpoint）再在当前登录下开启，不会把旧订阅悄悄改到别的钥匙或主机名下。跨账号同 endpoint 返回 409 `push_subscription_exists`。新建（主机上没有这个 endpoint）时，通行密钥登录要 5 分钟内做过用户验证，否则 403 `passkey_verification_required`，在事务里、写之前判断，什么都不写（API 7）；上面的原样返回和换 keys 不要求。新建时发送 enabled，等首次发送有结果再返回设备，最多等待 10 秒，失败不撤销新建；若服务返回 404/410，仍返回 200 的失败设备快照（`requiresReenable: true`），但设备已经移除，下一次 GET 不再列出它。
+按 endpoint upsert：同一账号、同一 `deliveryScope`、同一 `hostId`、同一把通行密钥时，keys 没变就原样返回，keys 变了就换 keys 并把授权版本（`authorizationRevision`，不输出）加一；已失效的（`goneAt` 非空）按换 keys 处理，清掉 `goneAt`，恢复发送；都保留 id、名字和送达历史，不发 enabled。授权不同（本机和托管之间、换了一把钥匙、换了主机 ID）返回 409 `push_subscription_scope_mismatch`，原订阅不变：这台浏览器要先退订（换 endpoint）再在当前登录下开启，不会把旧订阅悄悄改到别的钥匙或主机名下。跨账号同 endpoint 返回 409 `push_subscription_exists`。新建（主机上没有这个 endpoint）时，通行密钥登录要 5 分钟内做过用户验证，否则 403 `passkey_verification_required`，在事务里、写之前判断，什么都不写（API 7）；上面的原样返回和换 keys 不要求。新建时发送 enabled，等首次发送有结果再返回设备，最多等待 10 秒，失败不撤销新建；若服务返回 404/410，仍返回 200，设备已经标成失效（`goneAt`）。
 
 两种入口都能改名、测试、删除账号的任何一条订阅；没有接口能改订阅的 `deliveryScope`、`hostId` 或钥匙。
 
@@ -246,16 +248,17 @@ endpoint 只接受无凭据、无 fragment、默认端口的 HTTPS URL，主机�
 | Server 停着时换了主机身份、`VIBENCH_WEB_ORIGIN` 改了 | hosted 订阅留在列表里，`requiresReenable: true`，不发 |
 | 退出、登录到期、改密码 | 不变，照常发；点开通知后先登录 |
 | `relay off`、中转连不上、资格被撤销（主机 ID 没变） | 不变，照常由主机直接发 |
+| 推送服务回 404/410 | 留在列表里，`goneAt` 记下时间，不再发，待重试的取消；同一个 endpoint 再订阅就恢复，满 30 天在下一次读列表时删掉（API 208，之前是立即删除） |
 
-**每次发送都重新核对**：首次、测试和 30 秒后的重试都只带订阅 id 和授权版本，发送前重新读这一行，版本不同、行不在了或上面的条件不满足就不发。发送结果（成功时间、失败、404/410 删除）只写同一 id、同一授权版本的行，所以换 keys 之前发出的那次晚到 410 不会删掉新的订阅，已删除的订阅也不会被晚到的结果写回来。已经交给推送服务的那一次撤不回。
+**每次发送都重新核对**：首次、测试和 30 秒后的重试都只带订阅 id 和授权版本，发送前重新读这一行，版本不同、行不在了或上面的条件不满足就不发。发送结果（成功时间、失败、404/410 标成失效）只写同一 id、同一授权版本的行，所以换 keys 之前发出的那次晚到 410 不会把新的订阅标成失效，已删除的订阅也不会被晚到的结果写回来。已经交给推送服务的那一次撤不回。
 
-改名或测试不存在/其他账号的设备返回 404 `push_subscription_not_found`。测试通知：404/410 删除订阅并返回 410 `push_gone`；其余失败返回 502 `push_failed`，message 为 `HTTP <状态码>` 或通用连接失败说明，不暴露端点 token。网络错误、429、5xx 会在 30 秒后后台再试一次，首次接口响应不会等待这次重试；关闭 Server、移除订阅、删钥匙、leave 都清理重试，换 keys 后旧授权版本的重试不发。设备状态按 `lastFailureAt` 是否晚于 `lastSuccessAt` 判断；成功不清掉旧失败历史。
+改名或测试不存在/其他账号的设备返回 404 `push_subscription_not_found`。测试通知：404/410 把订阅标成失效并返回 410 `push_gone`；其余失败返回 502 `push_failed`，message 为 `HTTP <状态码>` 或通用连接失败说明，不暴露端点 token。网络错误、429、5xx 会在 30 秒后后台再试一次，首次接口响应不会等待这次重试；关闭 Server、移除订阅、删钥匙、leave 都清理重试，换 keys 后旧授权版本的重试不发。设备状态按 `lastFailureAt` 是否晚于 `lastSuccessAt` 判断；成功不清掉旧失败历史。
 
 **旧数据**：第 5 期之前的订阅分不出是本机还是远程、用哪把钥匙开的，而且从未发布到 live（决定 16）；迁移 `push_scopes` 删掉了全部旧订阅，VAPID 密钥和 Issue 的去重标记留着，设备重新开启通知即可。
 
 ### 通知的内容
 
-Issue 的新一次关注在事务提交后触发，持久化 `attentionPushedSince` 去重，同一次关注的原因升级不重复通知；`interrupted`、`reopened`、`merge_ready` 不发送也不标记，随后升级到其他原因可以发送。draft/done/cancelled 和过时事件跳过。重启保留标记，不补发历史等待。每条该发的订阅各发一条，TTL 为一天、urgency 为 high、`aes128gcm`、沿用推送代理。
+Issue 的新一次关注在事务提交后触发，持久化 `attentionPushedSince` 去重，同一次关注的原因升级不重复通知；`interrupted`、`reopened`、`merge_ready` 不发送也不标记，随后升级到其他原因可以发送。draft/done/cancelled 和过时事件跳过。重启保留标记，不补发历史等待。每条该发的订阅各发一条，TTL 为 0（API 208 起，所有推送都一样：推送服务只送给此刻连着的设备，不替离线的存着，D26）、urgency 为 high、`aes128gcm`、沿用推送代理。
 
 每条推送的正文是固定信封 `PushNotice`：
 
@@ -275,7 +278,7 @@ herdr 复用现有的有效订阅、授权复查、代理、失败重试和发�
 
 #### Coordinator 的通知（API 111、144、145）
 
-Coordinator 包在让一件事成立的那个事务里记下一条通知（`crd_notices`，`event` 见术语表「要告诉用户的事」），Server 到投递时再把它发给账号当时的每个有效订阅。notice 是：
+Coordinator 包在让一件事成立的那个事务里记下一条通知（`crd_notices`，`event` 见术语表「要告诉用户的事」），Server 到投递时先告诉开着的页面（见「页面提醒」），再把它发给账号当时的每个有效订阅。notice 是：
 
 ```json
 { "kind": "coordinator", "noticeId": "crd_…:3", "coordinator": { "id": "crd_…", "title": "结账页改版" },
@@ -291,8 +294,61 @@ Coordinator 包在让一件事成立的那个事务里记下一条通知（`crd_
 - 截短：对着托管的信封（最长的外壳）算，标题先截到 80 个字符，再把 `text` 截到放得下的最多整字符；ID 和 `ref` 不截，连空的 `text` 都放不下就不发。
 - topic 用同一个哈希算法，最后一项是 `crd:<Coordinator ID>:<event>:<ref>`：同一件事的推送互相替换，不同的事各占一条。只有再通知省去 `ref`，用 `crd:<Coordinator ID>:question_reminder`，不替换各组首次推送。
 - **何时发**（API 145）。只有 `question`、`review` 和 `reply` 先等 5 秒。通知前 60 秒内有动作的，等到通知后 60 秒。只要投递前发现通知之后有动作，就按 `seen` 了结。动作包括这个 Coordinator 工作页的实际输入、未取消的发言和答题，取所有用户中最近一次。仅打开页面或推进已读位置不算。再通知的计时会因工作页操作顺延，已经记下的再通知、阻塞 Flag 和 Router 停下仍直接投递。
-- **发几次**：开始投递时给当时的每个订阅各建一行投递（`coordinator_notice_deliveries`），之后新加的订阅收不到这一条；开始后不再等待在场确认，后来发现已看到就停止重试，不撤回已发的通知。发出之前那件事不成立了（答了、取消了、文件处理了或撤回了、Flag 不挡了或已报告处理、Router 又动了、Coordinator end 了）就不发；回复过一小时、别的过一天还没发出的也不发。暂时失败（网络错误、超时、429、5xx）按 30 秒、2 分钟、10 分钟，之后每 30 分钟再试，直到发成或不再成立；被拒（别的 4xx）不再试；404/410 照旧删订阅。Server 在发出之后、记下结果之前停了，重启后会再发一次，内容、topic 和 tag 都一样，所以手机上还是一条。
-- 了结的原因（`delivered`、`seen`、`obsolete`、`expired`、`no_targets`）见术语表「通知了结」；了结一周后连同投递行删掉，每个 Coordinator 最新的那条留着，所以 `noticeId` 不会重复出现。升级前已经攒在表里的通知，第一次扫到时按同样的规则了结或发出。
+- **发几次**：开始投递时给当时的每个订阅各建一行投递（`coordinator_notice_deliveries`），之后新加的订阅收不到这一条；开始后不再等待在场确认，后来发现已看到就停止重试，不撤回已发的通知。发出之前那件事不成立了（答了、取消了、文件处理了或撤回了、Flag 不挡了或已报告处理、Router 又动了、Coordinator end 了）就不发；回复过一小时、别的过一天还没发出的也不发。暂时失败（网络错误、超时、429、5xx）30 秒后再试一次，还不成就算了；被拒（别的 4xx）不再试；404/410 把订阅标成失效。**错过的不补**（D26，API 208）：该投递的那一刻过去 2 分钟还没发的那一行不发了（主机睡过去、网络断了一阵），通知在记下 2 分钟之后才第一次轮到投递的直接按 `expired` 了结，等代答的时间不算在内。2 分钟容得下一次升级重启。Server 在发出之后、记下结果之前停了，重启后会再发一次，内容、topic 和 tag 都一样，所以手机上还是一条。
+- **发给谁**（API 209）：只发给开着这一类的账号，页面事件和订阅都是，见「通知类型和提示音」。没有账号开着就按 `off` 了结，之后再打开也不补发。
+- 了结的原因（`delivered`、`seen`、`obsolete`、`expired`、`no_targets`、`off`）见术语表「通知了结」；了结一周后连同投递行删掉，每个 Coordinator 最新的那条留着，所以 `noticeId` 不会重复出现。升级前已经攒在表里的通知，第一次扫到时按同样的规则了结或发出。
+
+#### 页面提醒（API 208）
+
+开着的页面自己弹 Coordinator 的通知、播放提示音，不经过推送服务。Server 只负责不让同一台设备收到两次：
+
+| 接口 | 请求 | 成功响应 |
+|---|---|---|
+| `PUT /api/stream/:streamId/alerts` | `StreamAlertsInput { notifies, endpoint }` | 204。这条推送连接背后的页面负责提醒：`notifies` 是它弹得了系统通知，`endpoint` 是这个浏览器持有的推送订阅，没有就是 null。再说一次就替换，连接断了登记就没了 |
+| `POST /api/stream/:streamId/alerts/claim` | `StreamAlertClaimInput { key }` | `200 StreamAlertClaim { show }`。页面弹或响之前问，`show` 为 false 就什么都不做 |
+
+- 两条都只认建立这条连接的登录，连接不在或不是它建的返回 404 `stream_not_found`；命令行客户端和会话凭据不能调用。`endpoint` 只在本账号的订阅里找，找不到当没有。
+- 通知第一次投递时，开着这一类的账号的每条 `GET /api/stream` 连接收到一次 `{ type: "notice", key, notice }`：`notice` 就是 Web Push 里的那一份，`key` 是 `noticeId`。重试不再发。
+- 登记过而且 `notifies` 为真的浏览器，它的订阅等 3 秒再发；这期间被认领了，那一行记成 `sent`，不调推送服务。没登记的订阅立刻发，不受别的页面影响。
+- `show` 为 true 要同时满足：这条通知是这个 Server 进程发出的事件、到现在不超过 10 秒，这个浏览器的订阅还没开始发、也没有别的页面认领过。`notifies` 为 false 的页面（只响不弹）也要认领，但不算弹过，Web Push 照发。
+- 一个订阅都没有时，有能弹的页面就等 3 秒：认领了了结成 `delivered`，没有就是 `no_targets`。
+- 登记和认领只在内存里。Server 重启后页面重连、重新登记；重启之前发出的事件认领不了，还没了结的通知由新进程重新发一次事件，页面按 `key` 去重。
+
+#### 通知类型和提示音（API 209）
+
+Coordinator 的六类通知（`question`、`review`、`flag`、`router_stopped`、`reply`、`question_reminder`）哪些要、各用哪个提示音，账号级，所有设备共用。类型在 `packages/http/src/notifications.ts`。
+
+| 接口 | 请求 | 响应 |
+|---|---|---|
+| `GET /api/notification-settings` | — | `NotificationPreferences { settings, sounds, updatedAt }` |
+| `PUT /api/notification-settings` | `NotificationSettings { events }`，strict | 同上 |
+
+- `events` 的键是六类，每类 `{ notify, sound }`。`sound` 是 `{ kind: 'none' }`（照样通知，只是不响）或 `{ kind: 'builtin', id }`，`id` 是 `BUILTIN_SOUND_IDS`（`@vibench/connection/notification-sounds`）八个之一，或 `{ kind: 'custom', id }`，`id` 是 `sounds` 里的一个（API 210，见下面「录的提示音」）。
+- 没保存过：六类都开、各用 `DEFAULT_SOUNDS` 里的音，`updatedAt` 为 null。PUT 是整体替换，恢复默认就是把默认值存一遍。
+- **错误**：少一类、多一类、不认识的内置音、多余的字段都是 400 `invalid_request`；`custom` 的 `id` 不是这个账号的，404 `sound_not_found`。都不保存。未登录 401。
+- **关掉一类**（`notify` 为 false）：这个账号的页面收不到这一类的 `notice` 事件，它的订阅不建投递行。
+- **提示音由页面选**：Server 只存，`notice` 事件里不带。
+- **推送**：每次 PUT 成功都发 `notification_settings.updated`，只给这个账号的连接，见「推送」。
+- 表是 `notification_settings`（`userId` 主键，`settings` JSON，`updatedAt`），服务是 `apps/server/src/domain/notification-settings.ts` 的 `NotificationSettingsService`。
+
+#### 录的提示音（API 210）
+
+用户自己录的提示音，账号级，最多 12 个。声音在网页里录、去掉首尾静音、调好音量、编码，Server 只存。
+
+| 接口 | 请求 | 响应 |
+|---|---|---|
+| `POST /api/notification-sounds?name=…` | 正文是 WAV 的原始字节 | 201 `NotificationPreferences`，新的在 `sounds` 最后 |
+| `GET /api/notification-sounds/:id` | — | WAV 的字节，`audio/wav`，`Cache-Control: private, max-age=31536000, immutable`：同一个 `id` 的内容不会变 |
+| `PATCH /api/notification-sounds/:id` | `{ name }`，strict | 200 `NotificationPreferences` |
+| `DELETE /api/notification-sounds/:id` | — | 200 `NotificationPreferences` |
+
+- `sounds` 是 `{ id, name, durationMs, createdAt }[]`，按录的先后排，不带字节。
+- **只收一种文件**：`encodeWav`（`@vibench/connection/notification-sounds`）写得出的那种，44 字节的头、PCM、单声道、16 位，采样率 24000，时长 0.2 到 5 秒，不超过 260,000 字节。Server 只核对头和长度，不解码；头里任何一个字节不对都拒绝。上限和 `encodeWav`、`readWavHeader` 两边用同一份。
+- `name` 去掉空白后不能为空，最多 20 个字（按字符数，不按 UTF-16 码元），原样保存，可以重名。
+- **删除**时，设置里用到它的类型在同一个事务里改回各自的默认音，开关不变。
+- **错误**：名字不合要求 400 `invalid_request`；文件不合要求 400 `sound_invalid`，`detail` 写哪里不对；太大 413 `request_too_large`；已有 12 个 409 `sound_limit_reached`；不存在、已删除或是别的账号的 404 `sound_not_found`。
+- **推送**：三种写都发 `notification_settings.updated`。
+- 表是 `notification_sounds`（`wav` 是 BLOB，不走文件层，跟着库一起备份），随账号删除。服务是 `apps/server/src/domain/notification-sounds.ts` 的 `NotificationSoundsService`。
 
 ## 稳定版更新（API 134，从网页更新 API 197，跳过的版本和等设备程序 API 198）
 
@@ -774,8 +830,13 @@ Server 始终带 cols / rows 打开 control。原尺寸仅来自 Dispatcher 快�
 | 接口 | 请求 | 响应 |
 |---|---|---|
 | `GET /api/projects` | — | `{ projects: ProjectSummary[] }`，按添加的先后 |
-| `POST /api/projects` | `{ path, name?, deviceId? }` | `201 { project, dir }`。`dir` 是所选文件夹的真实路径（API 150），可与 `project.path` 比较。`name` 填了就不能只有空白 |
+| `POST /api/projects` | `{ path, name?, deviceId? }` | `201 { project, dir, restored }`。这个文件夹以前删除过时等于恢复，回 200 和 `restored: true`（API 206）。`dir` 是所选文件夹的真实路径（API 150），可与 `project.path` 比较。`name` 填了就不能只有空白 |
 | `GET /api/projects/:id` | 可选 `refreshGit=1`（API 150） | `{ project }`。默认读库，指定刷新时让设备重新检查并更新 `git`，设备离线时刷新会失败 |
+| `GET /api/deck/project-list`（API 206） | — | `ProjectListResponse`：`projects` 按最近活动排，`deleted` 按删除时间，见「Project 管理」 |
+| `GET /api/projects/:id/details`（API 206） | — | `ProjectDetailsResponse`：设置页的内容和删除时会停下什么（`use`） |
+| `PATCH /api/projects/:id`（API 206） | `{ name }`，不能只有空白；或 `{ path }`（API 207），见「换文件夹」。一次一个 | `{ project }` |
+| `DELETE /api/projects/:id`（API 206） | `{ coordinatorIds, issueIds }` | `{ restorable }` |
+| `POST /api/projects/:id/restore`（API 206） | — | `{ project }`，没有删除的照样回 200 |
 | `GET /api/projects/:id/categories` | — | `{ categories: [{ id, projectId, name, type, description, position }] }`，按 position 排序 |
 
 ```ts
@@ -787,10 +848,48 @@ interface Project {
   git: boolean;                  // 最近一次观测，仅供界面展示
   currentBranch: string | null;  // 添加时的分支，非 git 或 HEAD 分离时为 null
   createdAt: string;
+  deletedAt: string | null;      // 删除过，记录留着（API 206）
 }
 ```
 
 添加项目时 `path` 是绝对路径，或者以 `~/` 开头，按设备的家目录补全（API 136）。API 149 起可选普通文件夹，保存真实路径。在 git 仓库里时保存仓库根目录。若最终路径是设备家目录（含仓库根目录是家目录的情况）、`/`、第一级目录、`/Users/<用户名>` 或 `/Volumes/<盘名>`，返回 `400 path_too_broad`。只有一台设备时 `deviceId` 不用填。
+
+### Project 管理
+
+API 206 起。结构在 `packages/http/src/projects.ts`，实现在 `domain/project-management.ts`，只有网页登录能用这几个接口。
+
+- **删除是一个标记**（`projects.deletedAt`）。同一个事务里核对清单、结束进行中的 Coordinator、写标记，提交后停下旧版 Issue 的会话和排队。电脑上的文件夹、worktree 都不动。一个 Issue 和 Coordinator 都没有的直接删掉那一行，`restorable` 为 false。
+- **清单要完全相等**：请求里的 ID 和现在进行中的不一样（多了、少了都算），回 `409 project_in_use`，现状在 `error.use`，什么都没发生。
+- **删除过的不在任何列表、计数和推送里**。按项目 ID 读列表的回 `404 project_deleted`；`GET /api/projects/:id` 和按地址读它的 Issue、Coordinator 照旧；新建、开工、发送、重新打开、修改都是 `409 project_deleted`。`GET /api/storage` 照旧算它的占用，名字后加「（已删除）」。新加的读取接口要用 `domain/live-projects.ts` 排除，`test/project-removal.test.ts` 会逐个请求契约里的接口查有没有漏。
+- **恢复**：去掉标记，被结束的不会重新开始。设备已经移除时回 `409 device_removed`。
+- `folder` 是文件夹最近一次看的结果：`ok`、`missing`，或 null（设备离线，或在 macOS 保护的位置，列表不去看）。放内存，不存库。
+
+### 换文件夹
+
+`PATCH /api/projects/:id` 带 `{ path }`（API 207）：用户已经在电脑上把文件夹挪走或改名了，告诉 Vibench 它现在在哪。Vibench 不搬文件。规则和添加一样：在 git 仓库里就取根目录，太大的不行。
+
+- 还有进行中的 Coordinator 或在跑的 Issue 会话时是 `409 project_in_use`，现状在 `error.use`：进程的工作目录就是旧路径。
+- 新的文件夹已经是别的 Project 是 `409 project_exists`，是删除过的 Project 的是 `409 project_deleted_there`。
+- 同一个事务里改项目的路径、它的 Coordinator 和 Worker 的工作目录、按仓库路径记的 worktree。旧的文件夹里面的 worktree 当作一起挪走了。提交后让设备运行 `worktree.repair`，失败只记日志，worktree 自己会显示问题。
+- **会话不改**：它在哪里跑过是当时的事实，Claude Code 也按目录存对话，换了目录续不上。之后第一条输入会换一条新会话接着做，`reason` 是 `moved`。在 worktree 里、目录没变的会话照旧。
+
+### 选文件夹
+
+API 207 起。结构在 `packages/http/src/folders.ts`，实现在 `domain/device-folders.ts`，都是现问设备，不存库。只有网页登录能用。
+
+| 接口 | 请求 | 响应 |
+|---|---|---|
+| `GET /api/devices/:id/folders/places` | — | `{ places, recent, systemDialog }`。`places` 最前面是 `parent`：已有 Project 最多的上级文件夹，最多两个。`recent` 去掉已经添加的，删除过的标 `deleted` |
+| `GET /api/devices/:id/folders` | `path`、可选 `hidden=1` | `{ path, folders, truncated }`，每个带 `git` 和它是哪个 Project |
+| `GET /api/devices/:id/folders/check` | `path`，可以 `~/` 开头 | 添加它会怎样：`{ path, root, git, branch, tooBroad, project }`。`root` 是真正会添加的。什么都不拒绝，由页面说明 |
+| `POST /api/devices/:id/folders` | `{ parent, name }` | `201 { path }` |
+| `POST /api/devices/:id/folders/dialog` | `{ projectId?, start? }` | `202 { id }`，在那台 Mac 上打开系统选择器。那台上还开着的先关掉 |
+| `GET /api/devices/:id/folders/dialog/:dialogId` | — | `{ state, path, error? }`，`state` 是 `open`、`chosen`、`cancelled`、`failed`。网页每秒问一次，90 秒没人问就关掉窗口 |
+| `DELETE /api/devices/:id/folders/dialog/:dialogId` | — | 204 |
+
+- **系统选择器只给坐在那台 Mac 前的人**：请求来自这台机器（`http/loopback.ts`，经隧道的不算），设备也是它，系统是 macOS。`systemDialog` 说的就是这个，不符合时打开是 `403 system_dialog_unavailable`。
+- `409 privacy_pending` 是 macOS 在那台设备上弹框，过几秒再问同一个地址。
+- 一个设备的窗口状态放在内存里，Server 重启后旧的 `dialogId` 是 404。
 
 ### 项目列表的统计
 
@@ -2984,6 +3083,8 @@ API 187 新增 plan 页和附带文件上的批注（[规划](../plans/2026-12-2
 
 API 186：验收页的读取 `GET /api/coordinators/:id/artifacts/:key/page` 增加 `unmatched: { item, side, kind }[]`，是程序没核对上的地方：`item` 是那一项的编号，`side` 是 `"before"` 或 `"now"`，`kind` 是 `"image"`（图最后一次改动之后没有打开看过）或 `"text"`（原文没有在工具的结果里出现过）。按页上的顺序。都对得上、没把握、交它的回合还没结束，或是核对上线之前交的，都是空数组。规则见 [foundation/10](coordinator/foundation/10-components.md#验收页)。
 
+API 205 增加 `GET /api/coordinators/:id/cards`，列出一个 Coordinator 写成了的全部 Recap 或 Overview，给输入框下两个面板的历史用（[规划](../plans/2026-12-25-recap-overview-panel/index.md)），见下表。
+
 API 183 让页面能回看问过的每一题（[规划](../plans/2026-12-22-question-history/index.md)）：全貌里每题带 `about`，另有按组的读取 `GET /api/coordinators/:id/question-groups/:group`。
 
 - **`questions[].about`**：问的是哪项工作，`{ worker, task }`，按提问那时算，Worker 之后换了工作不跟着变。`worker` 是 `forWorker`；Coordinator 自己问的，取提问那一批里唯一一个有回复的 Worker，没有或不止一个是 `null`。`task` 是那个 Worker 当时手上的 Task，如 `T6`，算法和 Artifact 的 `about` 相同；没有是 `null`。Worker 提的题按提出的那一刻算。
@@ -3129,6 +3230,7 @@ worktrees:
 | `GET /api/coordinators/:id/thread` | 200，`{ rev, entries, blocks, hasBefore, hasAfter, lastSeq, stableSeq }`。互斥的 `after`、`before` 按 `seq` 排他翻页，`after=0` 从头读。默认取最新 50 条，`limit` 可在 1–200 之间，页内升序。块摘要包含页中所有引用的块与最近十次尝试。 |
 | `GET /api/coordinators/:id/thread/:seq` | 200，`{ rev, entry, blocks }`。取全文和相关块。分页预览的 JSON 正文超过 64 KiB 时会裁短并标 `truncated: true`。 |
 | `POST /api/coordinators/:id/search`，正文 `{ query, scope, before?, limit? }`（API 169） | 200，`{ hits, totals, before }`，没有 `rev`。在整个 Thread 和它的 Worker 会话里找，见下面「搜索 Thread」。只读，不推送，已结束也能搜。不存在返回 404 `not_found`。`query` 超过 256 个字符、`scope` 不认识、`limit` 不在 1–100、`before` 不是上一页给的游标，返回 400 `invalid_request`。 |
+| `GET /api/coordinators/:id/cards?kind=recap\|overview`（API 205） | 200，`{ cards: [{ seq, at, headline }] }`，最新的在前，不分页，和 Thread 读到哪里无关，结束后也能读。`seq` 是写成它的那次调用，和 Thread 上卡片的位置相同。同一批写了两次只给后一次；被拒的、没写成的、被退回还在补写的 Overview 不给。`at` 对 Recap 是那一批最后一条 `/recap` 发出的时间，对 Overview 是写成的时间，和各自卡片上写的一致。`headline` 是 Markdown：Recap 的总结，Overview 最值得注意的那句，没有就是几条线的名字，再没有是原文第一行。缺 `kind`、值不对或多了别的参数返回 400。 |
 | `GET /api/coordinators/:id/blocks/:n` | 200，`{ rev, block, attempts }`。最外层的 `attempts` 给出全部尝试。 |
 | `GET /api/coordinators/:id/workers/:name/items` | 200，`ItemPage` 加实际 `sessionId`。省略 `session` 查当前登记，指定登记序号可查历史。 |
 | `GET /api/sessions/:sessionId/items`、`…/items/:itemId` | 支持实际 `as_` 会话 ID。校验会话包的 owner 和 Coordinator 的登记，按实际会话读 `ItemPage`（含 `turnsBefore`）或 `{ item: ItemWithDetail }`。其余通用会话路由仍由 Issue 会话服务处理。 |
@@ -3177,7 +3279,7 @@ API 165 起，Thread 的 `system.event` 增加 `models_changed`：设备的模�
 
 API 163 起，Worker 登记含 `archivedAt`：最近一次归档的时间（ISO），活跃的 Worker 为 null，重新启用时清空。Web 的「已归档」组按它由近到远排列。
 
-`workerStates[].nextInputSwitch` 预测现在 Router 派活或用户在 Router 栏 `@名字` 时会因何换会话，取 `dead`、`requested`、`cache_expired`、`tokens` 或 `null`。API 114 起，在 Worker 会话里直接说话和交回时的总结忽略 `tokens`，页面用 `contextUsage` 提示用量。缓存过期和用量同时满足换会话条件时返回 `cache_expired`，直聊也会换。
+`workerStates[].nextInputSwitch` 预测现在 Router 派活或用户在 Router 栏 `@名字` 时会因何换会话，取 `dead`、`moved`（API 207，Project 换了文件夹）、`requested`、`cache_expired`、`tokens` 或 `null`。API 114 起，在 Worker 会话里直接说话和交回时的总结忽略 `tokens`，页面用 `contextUsage` 提示用量。缓存过期和用量同时满足换会话条件时返回 `cache_expired`，直聊也会换。
 
 `workerStates[].takeover` 是 `{ since, talked }` 或 `null`。`since` 为接管时间，`talked` 表示此后用户在会话里说过话。`takeoverAsked` 在首次成功发话或接管时置真。`interruptible` 表示用户现在能否请求打断。归档时 `takeover` 为空，`interruptible` 为假。空闲的已接管 Worker 是 `waiting_user` / `conversation`，其他等待回答的是 `waiting_user` / `question`。
 
@@ -3209,7 +3311,7 @@ API 132 起，`worker.turn_end` 和 `worker_stalled` 可带 `backgroundTaskDetai
 
 走查和调阈值可在 Server 启动时设置 `VIBENCH_COORDINATOR_LIMITS`。它接受一个 JSON 对象，Router 与 advisor 共用的主机阈值键为 `contextLimit`，advisor 的缓存阈值键为 `advisorCacheContextLimit`（默认 30,000，必须小于主机阈值）。不指定主机阈值时 advisor 默认 400,000。其他键见[选项表](../plans/coordinator/clocks-and-recovery.md#方案)、等待检查的 `waitCheckMs`（默认 1200000）和 `waitRepeatMs`（默认 1800000，要短于会话缓存的寿命）、Task 检查的 `taskCheckMs`（默认 1200000）、`muteTaskMaxMs`（默认 86400000）和 `muteFlagMaxMs`（默认 604800000，配置文件写了 `checks` 的以文件为准）、worktree 没人用多久算到期的 `worktreeRecycleMs`（默认 604800000，配置文件写了 `worktrees` 的以文件为准）和同一个多久看一次的 `worktreeLookMs`（默认 3600000）、隔多久看一次额度的 `quotaAlertEveryMs`（默认 60000）、deputy 多久没判断就算没看成的 `deputyJudgeMs`（默认 300000）、打断 Router 之后等用户说话的 `interruptHoldMs`（默认 300000）和停不下来多久换会话的 `interruptGraceMs`（默认 15000），以及通知的 `noticeGraceMs`（默认 5000，可为 0）、`noticePresenceMs`（默认 60000）、`noticeConfirmMs`（默认 60000），值为数，时间以毫秒计。省略的键采用 Coordinator 包的默认值。未知键、非数字或不满足包校验的值会使启动失败，错误会指出相应选项。live 保持未设置。
 
-Thread 的 `router_stopped` 可带 `batch`、`attempt`。`session_switched` 带 `who`、`reason`、旧、新会话编号 `from`、`to`，可带旧会话的 `error`。API 126 起，Router 换会话时有实测用量就带 `usedTokens`，旧会话缺少回顾工具而换时 `reason` 为 `recap`。API 192 起，用户打断的回合没能停下而换时 `reason` 为 `interrupted`。`switch_requested`（API 113）带 `who`（只会是 `router`）：用户要求换 Router 会话、要等下一批才生效时记的，`from: 'system'`、`expects` 为空，只给用户看（不送 Router、不进简报、不推送、不算等你处理），Agent 用工具读到的是一句英文；`now`、`none` 和 advisor 的换会话不记。还没生效时页面在这一行后面接「· 下一批话生效」，看的是 `router.switchRequested`。内置工具的 `router.call` 带 `builtin: true`、`tool`、关键参数 `args`、原始调用时间 `at` 和会话条目编号 `item`。API 96 起，`worker.turn_end`、Worker 会话的系统记录和 `session_switched` 可带 `settlingRefused`（`E:seq` 列表）：这条会话的记录还在路上时被拒（`worker_settling`）的 `message_worker` 调用，只在之后第一条要 Router 处理或回复的记录上出现一次；带它的 `session_switched` 的 `expects` 是 `act`。Worker 换会话后，含简报的第一条输入在会话条目上带 `origin: 'coordinator_brief'`。Router 回合超时的原因码是 `turn_timeout`。
+Thread 的 `router_stopped` 可带 `batch`、`attempt`。`session_switched` 带 `who`、`reason`、旧、新会话编号 `from`、`to`，可带旧会话的 `error`。API 126 起，Router 换会话时有实测用量就带 `usedTokens`，旧会话缺少回顾工具而换时 `reason` 为 `recap`。API 192 起，用户打断的回合没能停下而换时 `reason` 为 `interrupted`。API 207 起，Project 换了文件夹而换时 `reason` 为 `moved`。`switch_requested`（API 113）带 `who`（只会是 `router`）：用户要求换 Router 会话、要等下一批才生效时记的，`from: 'system'`、`expects` 为空，只给用户看（不送 Router、不进简报、不推送、不算等你处理），Agent 用工具读到的是一句英文；`now`、`none` 和 advisor 的换会话不记。还没生效时页面在这一行后面接「· 下一批话生效」，看的是 `router.switchRequested`。内置工具的 `router.call` 带 `builtin: true`、`tool`、关键参数 `args`、原始调用时间 `at` 和会话条目编号 `item`。API 96 起，`worker.turn_end`、Worker 会话的系统记录和 `session_switched` 可带 `settlingRefused`（`E:seq` 列表）：这条会话的记录还在路上时被拒（`worker_settling`）的 `message_worker` 调用，只在之后第一条要 Router 处理或回复的记录上出现一次；带它的 `session_switched` 的 `expects` 是 `act`。Worker 换会话后，含简报的第一条输入在会话条目上带 `origin: 'coordinator_brief'`。Router 回合超时的原因码是 `turn_timeout`。
 
 `router.reason.errorCode` 在底层提供错误码时返回，Thread 对应系统条目的 `content.reason` 也带此字段。恢复已有 API Worker 时如果凭证缺失或连接不受保护，本次输入失败，`workerStates[].state.reason.kind` 为 `recovery_failed`，`returnsOnMessage` 为 `true`。重复遇到同一个前置错误时，Thread 仍记录失败和输入引用，条目的 `expects` 为 `null`，避免再次唤醒 Router。前置条件恢复后，Router 再调用 `message_worker` 可以继续同一原生会话。错误种类变化或恢复成功后再遇到前置错误，会照常唤醒 Router。
 
@@ -3354,6 +3456,8 @@ Deck 同时订阅 `deck.changed`、`issue.updated`、`issue.activity.updated` �
 | `update.changed` | `{}` | 更新的状态变了，重新 `GET /api/update`（API 197，见「稳定版更新」）。 |
 | `setup_guide.updated` | `{}` | 设置向导依据的东西变了，重新 `GET /api/setup-guide`（API 136，见「设置向导」）。 |
 | `appearance.updated` | `{ appearance }` | 外观设置保存了（包括恢复默认）。`appearance` 与 `GET /api/appearance` 的响应相同，是整份设置；发给所有连接。页面重连时重新读取，补上离线期间的改动。 |
+| `notification_settings.updated` | `{ preferences }` | 通知类型和提示音保存了（API 209），或者录的提示音加了、改名了、删了（API 210）。`preferences` 与 `GET /api/notification-settings` 的响应相同，是整份设置；只发给这个账号的连接。页面重连时重新读取。 |
+| `notice` | `{ key, notice }` | Coordinator 的一条通知到了该投递的时候（API 208，见「页面提醒」），每条只发一次，只给开着这一类的账号（API 209）。`notice` 是 `CoordinatorPushNotice`。重连不补发。 |
 | `issue.updated` | `{ issue }` | 推送完整的 Issue 视图，包含 `run`、`board` 和 `revision`。执行、看板或队列位置变化也可能触发推送。 |
 | `issue.item.updated` | `{ issueId, item }` | Issue 的 item 变了：新建、多了一版、草稿保存、发送或执行（以及执行失败后改回）、某一版的请求状态变了，回报生效时交了产物（每个产物一条），交它的会话被删（版本的 `sessionId` 置空）。`item` 是整个 item 连同它的全部版本，不带 `content`。 |
 | `issue.item.deleted` | `{ issueId, itemId }` | item 整个没了：用户删掉了整份 plan（或它的最后一版），或者删了一批产物之后这个产物没有版本了。先于同事务其他事件发出；客户端从 items 里去掉它，并记墓碑。 |

@@ -10,6 +10,7 @@ import { readFileSync, statSync } from 'node:fs';
 import { createServer, type Server, type ServerResponse } from 'node:http';
 import { join, extname, resolve, sep } from 'node:path';
 import { E2E_DIR } from '../run.ts';
+import { listenOn } from './ports.ts';
 
 /**
  * The apps/web to build. VIBENCH_E2E_WEB_DIR points at another copy, e.g. `git archive HEAD apps/web`
@@ -254,7 +255,7 @@ export async function serveHostedWeb(build: HostedBuild, port: number, seed?: ()
     if (isFile(file)) return send(response, file, false);
     return send(response, join(root, 'index.html'), false);
   });
-  await new Promise<void>((done) => server.listen(port, '127.0.0.1', done));
+  await listenOn(server, port);
   return {
     url: `http://localhost:${port}`,
     port,
@@ -303,7 +304,7 @@ export async function serveSandbox(build: HostedBuild, port: number): Promise<Ho
     response.setHeader('Content-Type', TYPES[extname(pathname)]!);
     response.end(readFileSync(join(root, pathname)));
   });
-  await new Promise<void>((done) => server.listen(port, '127.0.0.1', done));
+  await listenOn(server, port);
   return {
     url,
     port,

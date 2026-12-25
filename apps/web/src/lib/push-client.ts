@@ -1,4 +1,5 @@
 import { type NoticeMessage, readNoticeMessage } from './notice-intent.ts';
+import { type NoticeDisplay, notificationOptions } from './push-notice.ts';
 import { bytesBase64url } from './tunnel/keys.ts';
 import {
   applicationServerKey,
@@ -22,15 +23,20 @@ export interface PushClient {
   /** This browser's subscription for the site, with the server key it was made for, or null. */
   current(): Promise<HeldSubscription | null>;
   /**
+   * Asks for the permission to show notifications, within the user's press (Safari asks only there); answered at
+   * once when it was given or refused before. `default`: the question was closed without an answer.
+   */
+  requestPermission(): Promise<NotificationPermission>;
+  /**
    * Subscribes with the server's VAPID key, after dropping one this browser holds for another key
-   * (push-support.ts's subscribeWith: PushReplaceError when it cannot). Called within the user's
-   * press: it is what asks for the permission, and Safari asks only there. Rejects when the
-   * permission is not given (the environment's `permission` then says whether it was refused or the
-   * prompt just closed).
+   * (push-support.ts's subscribeWith: PushReplaceError when it cannot). It may never settle where the browser's
+   * push service cannot be reached.
    */
   subscribe(publicKey: string): Promise<PushSubscriptionJSON>;
   /** Drops this browser's subscription, if there is one; rejects when the browser keeps it. */
   unsubscribe(): Promise<void>;
+  /** Shows a system notification from the open page, through the service worker, which a click then goes to. */
+  show(shown: NoticeDisplay): Promise<void>;
   /**
    * A notification was clicked while a page was open: the service worker tells it the entry and
    * the generation it read (or `old`: a worker before this one's message, whose path is not followed).
@@ -88,8 +94,13 @@ export function createPushClient(): PushClient {
       await navigator.serviceWorker.register('/sw.js', { scope: '/' });
     },
     current: browser.held,
+    requestPermission: () => Notification.requestPermission(),
     subscribe: (publicKey) => subscribeWith(browser, publicKey),
     unsubscribe,
+    show: async (shown) => {
+      const ready = await navigator.serviceWorker.ready;
+      await ready.showNotification(shown.title, notificationOptions(shown));
+    },
     onNotice: (listener) => {
       navigator.serviceWorker.addEventListener('message', (event: MessageEvent<unknown>) => {
         const message = readNoticeMessage(event.data);

@@ -17,11 +17,11 @@ export function openCoordinatorWindow(
 /** How a window opened for the viewer alone knows itself, whatever it shows since: its opener is gone. */
 const VIEWER = 'artifact-';
 
-/** The viewer in a window of its own, as large as the screen lets one be; false when the browser refused it. */
+/** The viewer in a window of its own, as large as this one, where the browser puts it; false when it refused. */
 export const openViewerWindow = (path: string) =>
   openCoordinatorWindow(path, {
     name: VIEWER + localId(),
-    size: { width: window.screen.availWidth, height: window.screen.availHeight },
+    size: { width: window.outerWidth, height: window.outerHeight },
   });
 
 export const isViewerWindow = () => window.name.startsWith(VIEWER);
@@ -30,6 +30,14 @@ export const isViewerWindow = () => window.name.startsWith(VIEWER);
 export const leaveViewerWindow = () => {
   if (isViewerWindow()) window.name = '';
 };
+
+/** Closes the window the viewer was opened in alone; where that is not one, or the browser keeps it, `leave`. */
+export function closeViewer(leave: () => void) {
+  if (isViewerWindow()) window.close();
+  if (window.closed) return;
+  leaveViewerWindow();
+  leave();
+}
 
 export function middleLink(event: MouseEvent<HTMLAnchorElement>) {
   if (event.button !== 1 || event.defaultPrevented) return;

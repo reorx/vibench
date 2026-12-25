@@ -1,10 +1,11 @@
 import { ArrowLeft } from 'lucide-react';
 import { type RefObject, useCallback, useRef, useState } from 'react';
-import { useIssueRefs } from '@/app/queries.ts';
+import { useDeletedProject, useIssueRefs } from '@/app/queries.ts';
 import { IssueContent, useIssueHistory } from '@/features/deck/IssueDrawer.tsx';
 import { MoreIssues } from '@/features/deck/IssueAction.tsx';
 import { CommentBox, IssueHistory } from '@/features/deck/IssueHistory.tsx';
 import { ReadNotice } from '@/features/deck/ReadNotice.tsx';
+import { DeletedProjectNotice } from '@/features/projects/DeletedProjectNotice.tsx';
 import type { VisitIssue } from '@/features/deck/sections.ts';
 import type { FileRef } from '@/lib/api/types.ts';
 import { findIssueComment, stateName } from '@/lib/deck-issues.ts';
@@ -38,6 +39,7 @@ export function IssueDialog({
   const [scrolled, setScrolled] = useState(false);
   const menu = useRef<(() => void) | null>(null);
   const toComposer = useRef(false);
+  const deleted = useDeletedProject(projectId) !== undefined;
   const list = useIssueRefs(projectId);
   const id = list.data?.find((row) => row.number === n)?.id;
   const wanted = comment && { ...comment, coordinatorId: navigation.coordinatorId };
@@ -109,6 +111,7 @@ export function IssueDialog({
         )
       }
     >
+      <DeletedProjectNotice projectId={projectId} />
       <div
         ref={scroll}
         className="dk issue-scroll"
@@ -162,7 +165,7 @@ export function IssueDialog({
           </div>
         )}
       </div>
-      {issue && (
+      {issue && !deleted && (
         <footer className="dk issue-foot">
           <div>
             <CommentBox key={issue.id} id={issue.id} />

@@ -1,5 +1,6 @@
 import { reviewStateText } from '@vibench/prompts';
 import { allArtifacts, artifactId, parseArtifactId } from './artifacts.ts';
+import { wroteCard } from './cards.ts';
 import { reviewRows } from './reviews.ts';
 import { and, asc, desc, eq, lt, isNull, sql } from 'drizzle-orm';
 import { visibleToRouter } from '../entries.ts';
@@ -41,15 +42,7 @@ export function latestRecap(tx: Tx, id: string) {
   const row = tx
     .select()
     .from(e)
-    .where(
-      and(
-        eq(e.coordinatorId, id),
-        eq(e.kind, 'router.call'),
-        eq(e.rejected, false),
-        visibleToRouter(),
-        sql`json_extract(${e.content},'$.tool')='write_recap' and json_extract(${e.content},'$.recap') is not null`,
-      ),
-    )
+    .where(and(wroteCard(id, 'recap'), visibleToRouter()))
     .orderBy(desc(e.seq))
     .limit(1)
     .get();

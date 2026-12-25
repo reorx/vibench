@@ -17,7 +17,7 @@ import {
 } from 'react';
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover';
 import { ArrowDown, ArrowUp, PanelsTopLeft, X } from 'lucide-react';
-import type { MobileWork } from './use-mobile-work.ts';
+import { commandLayer, type MobileWork } from './use-mobile-work.ts';
 import { MobileActions, Progress } from './MobileWork.tsx';
 import { useLastReadMark, useMobileReading } from './use-mobile-reading.ts';
 import { useDesktopReading } from './use-desktop-reading.ts';
@@ -136,6 +136,7 @@ import {
 import { MessageRail } from './MessageRail.tsx';
 import { PendingNote, PendingSaid, Sending, showPending, useOutgoing, useOwnPictures } from './PendingSaid.tsx';
 import { entryPlace, FoundAt, useFound } from './FoundAt.tsx';
+import { ThreadWaiting, useThreadComesUp } from './CoordinatorWaiting.tsx';
 import { SearchBack, SearchButton, type Searching, SearchSheet } from './SearchMessages.tsx';
 import {
   Artifacts,
@@ -160,7 +161,9 @@ import { ProposalTag } from './ProposedQuestions.tsx';
 import { QuotaButton, QuotaLayer } from './QuotaButton.tsx';
 import { OverviewCard, Overviews } from './OverviewCard.tsx';
 import { RecapCard, Recaps } from './RecapCard.tsx';
-import { type CommandItem, CommandMenu, type RecapSending, RecapStart } from './RecapStart.tsx';
+import { CommandMenu, type CommandSend, type PanelPlace } from './CommandPanel.tsx';
+import { type OverviewSending, OverviewStart } from './OverviewStart.tsx';
+import { type RecapSending, RecapStart } from './RecapStart.tsx';
 import { ToolName, useDebug } from './DebugCalls.tsx';
 import { Link, useParams } from 'react-router';
 import { paths } from '@/app/paths.ts';
@@ -191,6 +194,10 @@ const NO_WORKERS: readonly WorkerView[] = [];
 function cardsOf(each: readonly { n: number; state: RecapState | null }[]): ReadonlyMap<number, RecapState> {
   return new Map(each.flatMap(({ n, state }) => (state ? [[n, state] as const] : [])));
 }
+
+/** The block of the newest card that is written. */
+const newestWritten = (each: readonly { n: number; state: RecapState | null }[]): number | null =>
+  each.findLast(({ state }) => state === 'written')?.n ?? null;
 
 /** What of the Thread is not drawn: still being read, failed, or there to be asked for. */
 export interface ThreadReading {
@@ -243,7 +250,7 @@ interface Props extends CoordinatorActions {
   onCompose: () => () => void;
   onSend: () => void;
   /** Sends a command (`/recap`, `/overview`) past the draft; without it none can be asked. */
-  onCommand?: RecapSending['send'];
+  onCommand?: CommandSend;
   /** Takes the reader to an entry of the Thread; `center`: to the middle of what is in view. */
   onEntry?: (seq: number, center?: boolean) => void;
   readEntry?: (seq: number) => Promise<ThreadEntry>;
@@ -623,10 +630,10 @@ export function ThreadColumn({
     askingOverview || queuedFor('overview') || overviewStates.some(({ state }) => state === 'writing');
   const askOverview =
     askCommand && !ended
-      ? () => {
-          if (overviewBusy) return;
+      ? async (open?: () => boolean) => {
+          if (overviewBusy) return null;
           setAskingOverview(true);
-          void askCommand('/overview').finally(() => setAskingOverview(false));
+          return askCommand('/overview', open).finally(() => setAskingOverview(false));
         }
       : undefined;
   const worker = useStable(onWorker);
@@ -723,12 +730,14 @@ export function ThreadColumn({
   });
   const read = useStableOptional(readEntry);
   const command = useStableOptional(askCommand);
-  const askNow = useStableOptional(askOverview);
+  const askNow = useStableOptional(askOverview && (() => void askOverview()));
   const onToggled = useCallback(() => setToggled((times) => times + 1), []);
   const recapLatest = latestRecap(states, {
     beyond: historyOnly && (work.recap?.previous?.seq ?? 0) > (last?.seq ?? 0),
   });
   const recapAgain = ended || again ? undefined : command;
+  // A card the reader is taken to opens there.
+  const pointed = useMemo(() => (jump && 'entry' in jump ? { seq: jump.entry, token: jump.token } : null), [jump]);
   const recaps = useMemo(
     () => ({
       cards: recapCards,
@@ -741,8 +750,9 @@ export function ThreadColumn({
       onEntry: toEntry,
       onAgain: recapAgain,
       onToggled,
+      pointed,
     }),
-    [recapCards, recapLatest, now, entries, workers, worker, read, toEntry, recapAgain, onToggled],
+    [recapCards, recapLatest, now, entries, workers, worker, read, toEntry, recapAgain, onToggled, pointed],
   );
   const overviewLatest = latestRecap(overviewStates, {
     beyond: historyOnly && (work.overviewCard?.previous?.seq ?? 0) > (last?.seq ?? 0),
@@ -796,6 +806,7 @@ export function ThreadColumn({
       />
     );
   };
+  useThreadComesUp(scroll, !!reading.pending);
   return (
     <FileLinks.Provider value={files}>
       <ThreadToday.Provider value={today}>
@@ -919,11 +930,7 @@ export function ThreadColumn({
                     </button>
                   </div>
                 ) : null}
-                {reading.pending ? (
-                  <p className="empty" role="status">
-                    正在读 Thread
-                  </p>
-                ) : items.length === 0 && pending.length === 0 ? (
+                {reading.pending ? null : items.length === 0 && pending.length === 0 ? (
                   <div className="th-empty">
                     <p className="h">对 Coordinator 说要做的事</p>
                     <p className="p">它把事情拆成 Task，开 Worker 去做；要你定的会问你。你不在时它接着推进。</p>
@@ -982,6 +989,7 @@ export function ThreadColumn({
                 {panel ? <div className="apn-space" aria-hidden="true" /> : null}
               </div>
             </div>
+            {reading.pending ? <ThreadWaiting title={title} /> : null}
             <ThreadTips root={scroll} />
             {mobile ? null : (
               <MessageRail
@@ -1100,9 +1108,11 @@ export function ThreadColumn({
                     mobile={mobile}
                     recap={work.recap?.last && askCommand ? { choices: work.recap, send: askCommand } : undefined}
                     overview={askOverview ? { busy: overviewBusy, ask: askOverview } : undefined}
+                    newestCards={{ recap: newestWritten(states), overview: newestWritten(overviewStates) }}
+                    onCard={onEntry}
                     entries={entries}
                     now={now}
-                    empty={items.length === 0 && pending.length === 0}
+                    empty={!reading.pending && items.length === 0 && pending.length === 0}
                     drafts={drafts}
                     draftKey={draftKey}
                     onDraft={onDraft}
@@ -2297,6 +2307,8 @@ function Composer({
   mobile,
   recap,
   overview,
+  newestCards,
+  onCard,
   entries,
   now,
   empty,
@@ -2316,8 +2328,12 @@ function Composer({
   mobile?: MobileWork;
   /** Without it there is nothing to ask a Recap of, or no one to ask. */
   recap?: RecapSending;
-  /** Sends `/overview` as it is; without it no one to ask. `busy`: one is asked for already. */
-  overview?: { busy: boolean; ask: () => void };
+  /** Without it no one to ask. */
+  overview?: OverviewSending;
+  /** The block of the newest Recap and of the newest Overview written. */
+  newestCards: Record<CommandKey, number | null>;
+  /** Takes the reader to a card of theirs, by its entry. */
+  onCard?: (seq: number) => void;
   entries: readonly ThreadEntry[];
   now: Date;
   empty: boolean;
@@ -2350,7 +2366,7 @@ function Composer({
     draft,
     onDraft,
     attachments ? draftFiles(drafts, draftKey, draft, outbox) : undefined,
-    { row: phone, onCaret: setCaret },
+    { draftKey, row: phone, onCaret: setCaret },
   );
   const composition = useComposition(onCompose);
   const { lastSelection } = files;
@@ -2368,29 +2384,46 @@ function Composer({
   ]);
   const commands = query === null ? slashCandidates(draft.text, caret, offered) : [];
   // The 「命令」 menu: the phone's always, the desktop's where the line under the input has no room.
-  const menuItems: CommandItem[] = COMMANDS.filter(({ key }) => offered.has(key)).map((command) => ({
-    command,
-    ...(command.key === 'overview' && overview?.busy ? { unavailable: '已经要了一张，写好了会出现在消息里' } : {}),
-  }));
+  const menuItems = COMMANDS.filter(({ key }) => offered.has(key));
   const [menuOpen, setMenuOpen] = useState(false);
-  const recapOpened = useState(false);
+  // The command whose window is open on the desktop: one at a time. The phone's is a layer.
+  const [shown, setShown] = useState<CommandKey | null>(null);
   const pick = (key: CommandKey) => {
-    if (mobile) {
-      if (key === 'recap') return mobile.open('recap', undefined, true);
-      mobile.close();
-    } else {
-      setMenuOpen(false);
-      if (key === 'recap') return recapOpened[1](true);
-    }
-    overview?.ask();
+    if (mobile) return mobile.open(key, undefined, true);
+    setMenuOpen(false);
+    setShown(key);
   };
+  // The card picked in a window's history. The phone goes there once the browser is back from the window.
+  const [card, setCard] = useState<number | null>(null);
+  const inWindow = !!mobile && commandLayer(mobile.layers) !== null;
+  useEffect(() => {
+    if (card === null || inWindow) return;
+    setCard(null);
+    onCard?.(card);
+  }, [card, inWindow, onCard]);
+  const { coordinatorId = '' } = useParams();
+  const place = (key: CommandKey): PanelPlace => ({
+    mobile,
+    box,
+    field,
+    opened: shown === key,
+    onOpened: (open) => setShown((held) => (open ? key : held === key ? null : held)),
+    cards: { coordinatorId, now, newest: newestCards, onPick: setCard },
+  });
+  const windows = (
+    <>
+      {recap ? <RecapStart recap={recap} now={now} entries={entries} {...place('recap')} /> : null}
+      {overview ? <OverviewStart overview={overview} {...place('overview')} /> : null}
+    </>
+  );
   const candidates =
     dismissed === draft.text
       ? []
       : query === null
         ? commands.map(({ name, about }) => ({ name, about, head: name }))
         : mentionCandidates(workers, query).map(({ name, role }) => ({ name, about: role, head: `@${name}` }));
-  const listing = candidates.length > 0;
+  // One over the input at a time: what is asked about a pasted text goes first.
+  const listing = candidates.length > 0 && !files.asking;
   const typed = query ?? draft.text;
   const [picked, setPicked] = useState({ typed, index: 0 });
   // Other words, the first one again.
@@ -2464,9 +2497,7 @@ function Composer({
             {!phone && strip}
             {phone && files.strip}
             {phone && files.iconPicker}
-            {mobile && recap ? (
-              <RecapStart recap={recap} now={now} entries={entries} mobile={mobile} box={box} field={field} />
-            ) : null}
+            {phone && windows}
             {mobile && menuItems.length > 0 && draft.text === '' ? (
               <CommandMenu
                 items={menuItems}
@@ -2510,7 +2541,7 @@ function Composer({
                 type="button"
                 className="mob-send"
                 aria-label="发送消息"
-                disabled={!canSend(draft)}
+                disabled={!canSend(draft) || files.asking}
                 onClick={() => {
                   files.sent();
                   onSend();
@@ -2551,6 +2582,7 @@ function Composer({
           </div>
         </PopoverContent>
       </Popover>
+      {files.ask}
       {sentTo ? (
         <p className="sent-to" role="status">
           {sentDirectNote(sentTo)}
@@ -2562,17 +2594,7 @@ function Composer({
             <span className="tr" />
             Autopilot
           </span>
-          {recap ? (
-            <RecapStart recap={recap} now={now} entries={entries} box={box} field={field} opened={recapOpened} />
-          ) : null}
-          {overview ? (
-            <HoverTip tip="看所有工作现在各到哪了、在等谁。点了直接发出">
-              <button type="button" className="rc-btn" disabled={overview.busy} onClick={overview.ask}>
-                <Ic name="overview" />
-                Overview
-              </button>
-            </HoverTip>
-          ) : null}
+          {windows}
           {menuItems.length > 0 ? (
             <CommandMenu
               items={menuItems}
@@ -2590,7 +2612,7 @@ function Composer({
               type="button"
               className="send-b ml-2.5"
               aria-label="发送消息"
-              disabled={button.disabled}
+              disabled={button.disabled || files.asking}
               onClick={() => {
                 files.sent();
                 onSend();

@@ -4,6 +4,8 @@ export const usagePages = [
   '/v1',
   '/v1/account',
   '/account',
+  '/v1/notifications',
+  '/notifications',
   '/v1/account/cli/authorize',
   '/account/cli/authorize',
   '/v1/connection',

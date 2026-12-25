@@ -10,6 +10,9 @@ import { VersionControl } from '@/lib/connection/version-control.ts';
 import { VersionGate } from '@/lib/connection/version-gate.ts';
 import type { WebAuthn } from '@/lib/passkey.ts';
 import { followNotice, type NoticeMessage } from '@/lib/notice-intent.ts';
+import { createDevicePush, onReturn } from '@/lib/device-push.ts';
+import { notificationSettingsQuery } from '@/lib/notification-settings.ts';
+import { createAlertPrefs } from '@/lib/page-alerts.ts';
 import { createPushClient, type NoticeMarks } from '@/lib/push-client.ts';
 import { createPictureStore } from '@/lib/comment-pictures.ts';
 import { createCommentSender } from '@/lib/comment-sending.ts';
@@ -24,6 +27,10 @@ import { type DisconnectResult, disconnectHost, pushCleaned, pushCleanupPending 
 import { offerFromHost } from './direct-path.ts';
 import { appInstall } from './install-prompt.ts';
 import { createPageOutbox } from './outbox.ts';
+import { PageAlerts } from './page-alerts.ts';
+import { customSoundQuery } from './custom-sounds.ts';
+import { browserMicrophone } from './recorder.ts';
+import { createSoundPlayer } from './sound-player.ts';
 import { browserWebAuthn } from './webauthn.ts';
 import { queryKeys } from '@/lib/query-keys.ts';
 import { createPagePresence, followPage } from '@/lib/page-presence.ts';
@@ -204,6 +211,19 @@ export const webauthn: WebAuthn = browserWebAuthn;
 /** This browser's Web Push: the service worker, its subscription and the permission. */
 export const push = createPushClient();
 
+/** What the browser allows and holds of it now, one answer for the whole page. */
+export const devicePush = createDevicePush(push, onReturn);
+
+/** How this browser alerts: its sound and volume, whether the notifications were turned off here. */
+export const alertPrefs = createAlertPrefs(localStorageOf);
+
+export const soundPlayer = createSoundPlayer();
+export const microphone = browserMicrophone();
+
+/** A sound the user recorded, fetched the first time it is needed. */
+export const recordedSound = ({ id }: { id: string }) =>
+  queryClient.fetchQuery(customSoundQuery(id, api.readNotificationSound));
+
 /** Installing this page as an App; the entries started listening before this module loaded (install-prompt.ts). */
 export { appInstall };
 
@@ -230,7 +250,7 @@ export const stream = new PushStream({
     return transport.createEventSource(url);
   },
   gate: version,
-  onEvent: (event) => sync.applyPush(event),
+  onEvent: (event) => (event.type === 'notice' ? tellPage(event) : sync.applyPush(event)),
   onInterruption: () => incidents.push(false),
   onMessage: (data) => recorder.message(data),
   changeSessions: (streamId, sessionIds) => api.changeStreamSessions(streamId, sessionIds),
@@ -246,6 +266,28 @@ export const stream = new PushStream({
   // The stream cannot tell a lost login from a server that is down; asking /me can.
   onGaveUp: () => void api.me().catch(() => undefined),
 });
+
+/** This page showing a Coordinator's notices by itself, with their sound (app/page-alerts.ts). */
+export const pageAlerts = new PageAlerts({
+  locks: typeof navigator === 'undefined' ? undefined : navigator.locks,
+  stream,
+  api,
+  device: devicePush,
+  prefs: alertPrefs,
+  player: soundPlayer,
+  settings: () =>
+    queryClient.fetchQuery(notificationSettingsQuery(api.getNotificationSettings, sync.notificationSettings)),
+  recorded: recordedSound,
+  show: (shown) => push.show(shown),
+  mark: () =>
+    noticeMarks.enabled(true).catch((error: unknown) => console.warn('could not mark notifications on', error)),
+  hostId: () => hosted.connection?.hostId ?? null,
+  now: () => Date.now(),
+});
+
+function tellPage(event: Parameters<PageAlerts['told']>[0]): void {
+  pageAlerts.told(event).catch((error: unknown) => console.warn('could not show a notice', error));
+}
 
 /** The messages on their way to a Coordinator or a Worker: they outlive the pages, and a reload. */
 export const coordinatorOutbox = createPageOutbox({
@@ -341,6 +383,7 @@ export function startRuntime(mode: RuntimeMode = { kind: 'local' }): void {
   annotationDrafts.start(mode.kind === 'hosted' ? `host:${mode.hostId}` : 'local');
   coordinatorOutbox.start(mode.kind === 'hosted' ? `host:${mode.hostId}` : 'local');
   window.addEventListener('storage', updateMarks.follow);
+  window.addEventListener('storage', alertPrefs.follow);
   const connection = mode.kind === 'hosted' ? mode.connection : undefined;
   if (mode.kind === 'hosted') {
     transport = mode.connection;
@@ -400,6 +443,8 @@ export function startRuntime(mode: RuntimeMode = { kind: 'local' }): void {
     // Back after the tunnel was down: what changed meanwhile, and what a write with an unknown outcome did, is read again.
     onBack: () => void queryClient.invalidateQueries(),
   });
+  soundPlayer.start(window);
+  pageAlerts.start();
   // Reloaded by hand (⌘R) rather than with the notice's button while the versions differ: the
   // drafts are written down all the same.
   window.addEventListener('pagehide', () => {

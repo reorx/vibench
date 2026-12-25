@@ -309,10 +309,10 @@ for (const width of [390, 1440]) {
     ];
     for (const [from, pathname] of [
       ...legacy.map((path) => [path, '/v1' + path] as const),
-      ['/home', '/v1'], ['/projects', '/'], ['/coordinators', '/'],
+      ['/home', '/v1'], ['/coordinators', '/'],
       ['/projects/p/deck', '/projects/p'], ['/projects/p', '/v1/projects/p'],
     ] as const) {
-      const search = from === '/projects/p' ? '?state=all' : from === '/projects' ? '?add=1' : '?new=1&q=%23';
+      const search = from === '/projects/p' ? '?state=all' : '?new=1&q=%23';
       const state = { from };
       // A desktop session or an exited herdr pane may immediately replace the converted URL again.
       const replacements: unknown[] = [];
@@ -347,14 +347,16 @@ async function menuLinks(phone: boolean, old: boolean) {
   if (old) {
     expect(urls).toEqual([
       v1.connection(), ...(urls.includes(v1.herdr()) ? [v1.herdr()] : []), paths.home(),
-      ...(phone ? [v1.projects()] : []), v1.prompts(), v1.agents(), v1.devices(), v1.appearance(), v1.account(),
+      ...(phone ? [v1.projects()] : []), v1.prompts(), v1.agents(), v1.devices(), v1.appearance(), v1.notifications(), v1.account(),
     ]);
   } else {
     expect(urls).toEqual([
-      ...[paths.account(), paths.devices(), paths.models(), paths.storage(), paths.connection()],
+      ...[paths.projects(), paths.account(), paths.notifications(), paths.devices(), paths.models(), paths.storage()],
+      paths.connection(),
       v1.home(),
     ]);
-    expect(within(menu).getByRole('menuitem', { name: '登录与通知' })).toHaveAttribute('href', paths.account());
+    expect(within(menu).getByRole('menuitem', { name: '登录' })).toHaveAttribute('href', paths.account());
+    expect(within(menu).getByRole('menuitem', { name: /^通知/ })).toHaveAttribute('href', paths.notifications());
     expect(within(menu).getByRole('menuitem', { name: /连接方式.*本机访问/ })).toHaveAttribute(
       'href',
       paths.connection(),
@@ -380,7 +382,7 @@ for (const width of [390, 1440]) {
       const old = side === v1;
       if (!old) {
         await router!.navigate(paths.projectSettings('p-notes'));
-        await body().findByText('目录', undefined, LONG);
+        await body().findByRole('textbox', { name: '名字' }, LONG);
         checkContent(false);
         await router!.navigate(paths.coordinator('c-search'));
         await thread();
@@ -390,10 +392,11 @@ for (const width of [390, 1440]) {
           await body().findByRole('textbox', { name: '筛选 Issue' }, LONG);
           checkContent(false);
         }
-        await router!.navigate(paths.projectSettings('p-notes'));
-        await body().findByText('目录', undefined, LONG);
+        await router!.navigate(paths.projects());
+        await body().findByRole('searchbox', { name: '按名字或路径找 Project' }, LONG);
+        checkContent(false);
       }
-      for (const [path, title] of [[side.account(), '账号'], [side.connection(), '连接']] as const) {
+      for (const [path, title] of [[side.account(), '账号'], [side.notifications(), '通知'], [side.connection(), '连接']] as const) {
         const menu = await menuLinks(phone, old);
         await userEvent.click(menu.querySelector('a[href="' + path + '"]')!);
         await body().findByRole('heading', { name: title, level: 1 }, LONG);

@@ -1,13 +1,14 @@
 import { lazy, Suspense, useState, type ComponentType, type ReactNode } from 'react';
 import { PageLoading, type PageLoadingWidth } from './PageLoading.tsx';
 import { Navigate, type RouteObject, useLocation } from 'react-router';
-import { usePhone } from '@/features/coordinator/CoordinatorFrame.tsx';
+import { CoordinatorFrame, usePhone } from '@/features/coordinator/CoordinatorFrame.tsx';
 import { deckEntry } from '@/lib/deck-shell.ts';
 import { LoginPage } from '@/pages/LoginPage.tsx';
 import { NotFoundPage } from '@/pages/NotFoundPage.tsx';
 import { ProjectsPage } from '@/pages/ProjectsPage.tsx';
 import { legacyRoutes, signalBox } from './legacy-routes.ts';
 import { AppLayout, CoordinatorLayout, SignalBoxLayout } from './AppLayout.tsx';
+import { coordinatorLoader, shouldRevalidate } from './coordinator-switch.ts';
 import { coordinatorCode, deckCode, pageCode, type PageCode } from './first-reads.ts';
 import { paths } from './paths.ts';
 import { CoordinatorLoading } from '@/features/coordinator/CoordinatorLoading.tsx';
@@ -18,9 +19,10 @@ const HomePage = lazyPage(
   'wide',
 );
 const DeckPage = lazyPages(deckCode, <CoordinatorLoading />)('DeckPage');
-const ProjectSettingsPage = lazyPage(() =>
-  import('@/features/deck/ProjectSettingsPage.tsx').then((module) => ({ default: module.ProjectSettingsPage })),
-);
+const ProjectManagementPage = lazyPages(
+  () => import('@/features/projects/ProjectManagementPage.tsx'),
+  <CoordinatorLoading />,
+)('ProjectManagementPage');
 const IssueFormPage = lazyPage(() =>
   import('@/pages/IssueFormPage.tsx').then((module) => ({ default: module.IssueFormPage })),
 );
@@ -93,6 +95,9 @@ const SetupGuidePage = lazyPages(
   <CoordinatorLoading />,
 )('SetupGuidePage');
 const ModelsPage = lazyPages(() => import('@/pages/ModelsPage.tsx'), <CoordinatorLoading />)('ModelsPage');
+const NotificationsPage = lazyPages(() => import('@/pages/NotificationsPage.tsx'), <CoordinatorLoading />)(
+  'NotificationsPage',
+);
 const StoragePage = lazyPages(() => import('@/pages/StoragePage.tsx'), <CoordinatorLoading />)('StoragePage');
 const WorkReportPage = lazyPages(() => import('@/pages/WorkReportPage.tsx'), <CoordinatorLoading />)('WorkReportPage');
 const WorkReportPublishPage = lazyPages(
@@ -132,6 +137,7 @@ function ProjectEntry() {
 const shared = [
   { path: 'account', Component: AccountPage },
   { path: 'account/cli/authorize', Component: CliAuthorizePage },
+  { path: 'notifications', Component: NotificationsPage },
   { path: 'connection', Component: ConnectionPage },
   { path: 'devices', Component: DevicesPage },
   { path: 'devices/:deviceId', Component: DevicePage },
@@ -183,10 +189,19 @@ export const routes: RouteObject[] = [
         children: [
           ...shared,
           { index: true, Component: Entry },
+          // One page for both: the settings lie over the list.
+          { path: 'projects', Component: ProjectManagementPage },
+          { path: 'projects/:projectId/settings', Component: ProjectManagementPage },
           { path: 'projects/:projectId', Component: ProjectEntry },
-          { path: 'projects/:projectId/settings', Component: ProjectSettingsPage },
           { path: 'coordinators/:coordinatorId/context', Component: ContextPage },
-          { path: 'coordinators/:coordinatorId', Component: CoordinatorPage },
+          {
+            path: 'coordinators/:coordinatorId',
+            Component: CoordinatorPage,
+            loader: coordinatorLoader,
+            shouldRevalidate,
+            // The first page of all: its loader does not wait, so this is there for no longer than the router takes.
+            HydrateFallback: () => <CoordinatorFrame>{null}</CoordinatorFrame>,
+          },
           { path: 'coordinators/:coordinatorId/report', Component: WorkReportPage },
           { path: 'coordinators/:coordinatorId/report/publish', Component: WorkReportPublishPage },
           { path: 'welcome', Component: SetupGuidePage },

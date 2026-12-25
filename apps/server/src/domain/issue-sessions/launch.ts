@@ -24,7 +24,7 @@ import { assertClaudeAllowed } from '../claude-guard.ts';
 import { designSkillsOn, newSessionClaudeRuntime, withDesignSkills } from '../claude-runtime.ts';
 import { updateVersion } from './issue-items.ts';
 import { executeInput, initialInput, systemInput } from '../prompt-inputs.ts';
-import { findSessionOfIssue, requireProject, requireSession, sessionsOfIssue } from '../queries.ts';
+import { findSessionOfIssue, requireLiveIssue, requireLiveProject, requireSession, sessionsOfIssue } from '../queries.ts';
 import { dequeue, stillPending } from './queue.ts';
 import type { MessageOrigin } from '@vibench/http';
 import { type AutoName, nextName } from '../session-names.ts';
@@ -319,7 +319,7 @@ export function startOnDevice(
 ): DeviceLaunch {
   const { issueId, userId, timestamp, selection, placement } = input;
   const issue = runOf(tx, issueId);
-  const project = requireProject(tx, issue.projectId);
+  const project = requireLiveProject(tx, issue.projectId);
   if (findSessionOfIssue(tx, issueId)) throw new AppError(409, 'issue_not_startable', '会话已经在运行');
   const deviceId = placement?.deviceId ?? project.deviceId;
   const cwd = placement?.cwd ?? project.path;
@@ -620,6 +620,7 @@ export function appendOnDevice(
   quiet: boolean,
 ): DeviceLaunch {
   const { selection, placement } = append;
+  requireLiveIssue(tx, previous.issueId);
   if (!append.whilePaused) assertClaudeAllowed(tx, placement.deviceId, selection.agent);
   const main = findSessionOfIssue(tx, previous.issueId)!;
   for (const id of new Set([previous.id, main.id]))

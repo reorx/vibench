@@ -91,7 +91,10 @@ function counts(tx: Tx, now: Date, { projectId, withActivity }: DeckScopeQuery &
     .groupBy(issues.projectId)
     .all();
   for (const row of own) {
-    byId.get(row.projectId)!.openIssueCount = row.open;
+    const count = byId.get(row.projectId);
+    // A deleted Project's.
+    if (!count) continue;
+    count.openIssueCount = row.open;
     totals.plannedCount += row.planned;
     totals.doneThisWeekCount += row.done;
   }

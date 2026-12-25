@@ -10,12 +10,14 @@ import { VIEW_SETTINGS_KEY } from '../src/features/coordinator/ViewSettings.tsx'
 import { CMD_BAR_KEY } from '../src/lib/cmd-bar.ts';
 import { ANNOTATION_PANEL_KEY } from '../src/lib/coordinator-annotations.ts';
 import { COORDINATOR_LIST_KEY } from '../src/lib/coordinator-list.ts';
+import { DECK_COORDINATORS_KEY } from '../src/lib/deck-coordinators.ts';
 import { DECK_WAITS_KEY } from '../src/lib/deck-waits.ts';
 import { NEXT_DISMISSED_KEY } from '../src/lib/next-dismissal.ts';
 import { DONE_CLOSED_KEY } from '../src/lib/setup-guide.ts';
 import { forgetEmbedSizes } from '../src/lib/embed-size.ts';
 import { SIGNALS_KEY, SIGNALS_STYLE_ID } from '../src/lib/signal-cache.ts';
 import { THEME_KEY, type ThemeChoice } from '../src/lib/theme.ts';
+import { ALERT_PREFS_KEY } from '../src/lib/page-alerts.ts';
 import { UPDATE_MARKS_KEY } from '../src/lib/update-marks.ts';
 import { RESTART_KEY } from '../src/lib/update-watch.ts';
 import { LAYOUT_KEY } from '../src/lib/workbench-layout.ts';
@@ -135,6 +137,7 @@ const preview: Preview = {
     window.localStorage.removeItem(COORDINATOR_LIST_KEY);
     window.localStorage.removeItem(CMD_BAR_KEY);
     window.localStorage.removeItem(DECK_WAITS_KEY);
+    window.localStorage.removeItem(DECK_COORDINATORS_KEY);
     // And the next-item line a story before closed on a Coordinator for an hour.
     window.localStorage.removeItem(NEXT_DISMISSED_KEY);
     // And the theme a story before picked in the menu.
@@ -147,6 +150,8 @@ const preview: Preview = {
     window.localStorage.removeItem(SIGNALS_KEY);
     // And what it answered and saw of an update of Vibench, and the restart it went through.
     window.localStorage.removeItem(UPDATE_MARKS_KEY);
+    // And how this browser alerts: its sound, and the marks not wanted any more.
+    window.localStorage.removeItem(ALERT_PREFS_KEY);
     window.localStorage.removeItem(`${RESTART_KEY}:local`);
     updateMarks.reset();
     updateClock.reset();

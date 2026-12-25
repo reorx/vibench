@@ -34,6 +34,7 @@ tags:
 | Worker（`advisor` role） | 空闲时接到 Router 的话或 `@名字` 且用量过线。会话死了、用户手动要求、缓存过期的规则对所有输入生效 |
 | deputy | 和 `advisor` 一样按用量换，模型照配置里现在的重选，一个能用的都没有时不换，在看的题留给用户。换了不记 `session_switched`：它的会话不关 Router 的事，Thread 上只有它的回合 |
 | Worker | 只在 session 坏了、恢复不了时。context 满了由 harness 自己压缩 |
+| Router、Worker | Project 换了文件夹，而这条 session 在旧目录里跑过：工作目录改不了，对话也按目录存。所有输入都生效。在 worktree 里的、`isolated` 的 Router 目录没变，不换 |
 
 程序自动换，不问 Agent，也不让旧的那条写交接。换了之后 Thread 上记一条 `system.event`。Router 换 session 时沿用原来的模式。
 

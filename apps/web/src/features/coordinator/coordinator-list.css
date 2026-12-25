@@ -72,13 +72,13 @@
 .crd.clist-body .dk-waits .t2 { grid-area: 2 / 2; }
 .crd.clist-body .dk-waits .tm { grid-area: 2 / 3; margin-top: 2px; line-height: 18px; }
 /* In a group there is no second line: the time is at the end of the title's first, which runs round it. */
-.crd.clist-body .dk-wait-fold { padding-inline: 8px; }
-.crd.clist-body .dk-wait-group .t1 > span { display: block; } /* The float goes in here: straight in the -webkit-box, WebKit gives it a line of its own. */
-.crd.clist-body .dk-wait-group .t1 > span::before { content: ''; float: right; width: 50px; height: 20px; }
-.crd.clist-body .dk-wait-group .tm { grid-area: 1 / 3; margin-top: 0; line-height: 20px; }
-/* The project gives way first: 「等你 1」 and 「Coordinator 停下了」 are always whole. */
+.crd.clist-body .dk-group-name { padding-inline: 8px; }
+.crd.clist-body .dk-waits .dk-group .t1 > span { display: block; } /* The float goes in here: straight in the -webkit-box, WebKit gives it a line of its own. */
+.crd.clist-body .dk-waits .dk-group .t1 > span::before { content: ''; float: right; width: 50px; height: 20px; }
+.crd.clist-body .dk-waits .dk-group .tm { grid-area: 1 / 3; margin-top: 0; line-height: 20px; }
+/* The project, or without it in a group what is at work, gives way first: 「等你 1」 and 「Coordinator 停下了」 are always whole. */
 .crd.clist-body .dk-list .t2 > * { flex: none; }
-.crd.clist-body .dk-list .t2 > .pj { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.crd.clist-body .dk-list .t2 > :is(.pj, .line) { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .crd.clist-body .dk-list .row[aria-current] { background: var(--fill); cursor: default; }
 .crd.clist-body .dk-list .row[aria-current] .t1 { color: var(--text-1); }
 .crd.clist-body .dk-list-fold { padding-inline: 8px; }

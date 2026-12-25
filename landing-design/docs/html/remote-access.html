@@ -32,6 +32,8 @@
 <a href="/docs/phone">在手机上用</a>
 <strong>查阅</strong>
 <a href="/docs/remote-access" aria-current="page">远程访问</a>
+<a href="/docs/notifications">通知和提示音</a>
+<a href="/docs/projects">管理 Project</a>
 <a href="/docs/privacy">隐私与数据</a>
 <a href="/docs/upgrade">升级</a>
 <a href="/docs/troubleshooting">出问题怎么办</a>
@@ -50,7 +52,7 @@
 <th>在哪用</th>
 <th>需要什么</th>
 <th>数据怎么传</th>
-<th>手机通知和 App</th>
+<th>通知和 App</th>
 </tr>
 </thead>
 <tbody>
@@ -73,7 +75,7 @@
 <td>运行 Vibench 的 Mac</td>
 <td>登录密码</td>
 <td>只在本机传输</td>
-<td>能<a href="/docs/setup#第-7-步安装-app">在这台 Mac 上安装 App</a>，没有手机通知</td>
+<td>能<a href="/docs/setup#第-7-步安装-app">在这台 Mac 上安装 App</a>，<a href="/docs/notifications">通知</a>只到这台 Mac</td>
 </tr>
 </tbody>
 </table>
@@ -120,7 +122,7 @@ vibench direct on
 <p>网页入口默认只监听本机。没有开启局域网入口时，即使连着同一个 Wi-Fi，也不能把 <code>localhost</code> 换成 Mac 的局域网 IP 来访问。</p>
 <p>用局域网 IP 通过明文 HTTP 访问，能监听这段网络流量的人就能看到密码、登录 cookie 和页面内容。检查请求里的主机名也挡不住拿到密码的人。</p>
 <p>拿到登录凭证的人可以让 Agent 在你的 Mac 上运行命令，还可以配对新设备、保存 Claude API Key。Agent 能访问哪些系统资源，取决于你给 Vibench 的<a href="/docs/privacy#agent-在你的-mac-上能做什么">系统授权</a>。</p>
-<p>浏览器不把 <code>http://192.168.1.10</code> 这样的地址当作安全上下文，无法接收推送通知、安装主屏幕 App，复制内容也可能要手动操作。需要这些功能，建议用托管网页。</p>
+<p>浏览器不把 <code>http://192.168.1.10</code> 这样的地址当作安全上下文，无法接收通知、录提示音、安装主屏幕 App，复制内容也可能要手动操作。需要这些功能，建议用托管网页。</p>
 <h3 id="仍然要用时怎么开启">仍然要用时怎么开启</h3>
 <p>只在你信任的网络里开启。先在 Mac 的「系统设置 → 网络」里选正在用的 Wi-Fi 或以太网，点「详细信息…」查看 IP 地址。把下面的 <code>192.168.1.20</code> 换成这个地址，在终端依次运行：</p>
 <pre><code class="language-sh">vibench config set server.web_bind 192.168.1.20
@@ -150,7 +152,7 @@ vibench service restart server
 <p>我们在两台 Mac 之间用 Chrome 测过，没有测 Windows 和 Linux。</p>
     </article>
     <footer><nav aria-label="翻页"><a rel="prev" href="/docs/phone"><small>上一篇</small>在手机上用</a>
-<a rel="next" href="/docs/privacy"><small>下一篇</small>隐私与数据</a></nav></footer>
+<a rel="next" href="/docs/notifications"><small>下一篇</small>通知和提示音</a></nav></footer>
   </main>
   <aside class="toc" aria-label="本页目录">
   <button type="button" class="toc-toggle" aria-expanded="false" aria-controls="page-toc"><span class="toc-label">本页目录</span><span class="toc-current"></span></button>

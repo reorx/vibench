@@ -307,8 +307,17 @@ type BuiltinRouterCall = {
   item: number;
 };
 
-/** interrupted (API 192): the turn the user stopped did not end, or nobody saw it end. */
-export type CoordinatorSessionSwitchReason = 'dead' | 'requested' | 'tokens' | 'cache_expired' | 'interrupted';
+/**
+ * interrupted (API 192): the turn the user stopped did not end, or nobody saw it end. moved (API 207): the folder of the
+ * Project was moved.
+ */
+export type CoordinatorSessionSwitchReason =
+  | 'dead'
+  | 'moved'
+  | 'requested'
+  | 'tokens'
+  | 'cache_expired'
+  | 'interrupted';
 
 /** API 96: the message_worker calls ('E:seq') refused while this Worker record was on its way (worker_settling), named once. */
 type SettlingRefused = { settlingRefused?: string[] };
@@ -1266,6 +1275,20 @@ export interface CoordinatorRecap {
   done?: CoordinatorRecapItem[];
   decided?: CoordinatorRecapItem[];
   running?: CoordinatorRecapItem[];
+}
+/** API 205: which cards GET /coordinators/:id/cards lists. */
+export type CoordinatorCardKind = 'recap' | 'overview';
+export interface CoordinatorCard {
+  /** The Thread entry of the call that wrote it: where its card stands. */
+  seq: number;
+  /** When the user asked for the Recap; when the Overview was written. */
+  at: string;
+  /** Markdown of the Router's. The Recap's headline; what is most worth noticing in the Overview, else its lines by name. */
+  headline: string;
+}
+/** API 205: every one written, the latest on top. */
+export interface CoordinatorCardsResponse {
+  cards: CoordinatorCard[];
 }
 type RecapMessage = { seq: number; at: string; text: string };
 export interface CoordinatorTaskVNext extends Omit<CoordinatorTaskDetail, 'content' | 'notes'> {

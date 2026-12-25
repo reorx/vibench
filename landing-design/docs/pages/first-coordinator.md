@@ -47,7 +47,7 @@ Coordinator 不会一上来就改代码。需求还没定清楚的事，它会�
 <!-- 事实：要你定的事攒成一组题。首页「等你处理」里出现；时间线上是「Coordinator 问了 {N} 个问题」+「去回答」；输入框上方写「等你回答」（facts: U-deck-3、U-answer） -->
 <!-- 事实：答题面板：方案、设计稿摆在题目旁边；选了不会马上发出；按钮「跳过这题」「核对答案」「提交」；还有题没答就提交，Coordinator 会看到「没回答」（facts: U-answer） -->
 <!-- 事实：手机上会收到通知，点开就能答（链到 phone.md；facts: U-phone-1） -->
-需要你定夺的事会攒成一组题一起发过来。你会在这三个地方看到：首页的「等你处理」、时间线上的「Coordinator 问了 N 个问题」（带「去回答」按钮），以及输入框上方的提问条（Coordinator 自己提问时显示「Coordinator 问：」或「Coordinator 问了 N 个问题：」加第一题；代某个 Worker 提问时，开头显示的是那个 Worker 的名字）；在手机上配对并在「登录与通知」页点「在这台设备上接收通知」打开通知后（iPhone 需使用主屏幕 App），手机也会收到通知（见[在手机上用](phone.md)）。
+需要你定夺的事会攒成一组题一起发过来。你会在这三个地方看到：首页的「等你处理」、时间线上的「Coordinator 问了 N 个问题」（带「去回答」按钮），以及输入框上方的提问条。提问条在 Coordinator 自己提问时显示「Coordinator 问：」或「Coordinator 问了 N 个问题：」加第一题；代某个 Worker 提问时，开头显示那个 Worker 的名字。在手机上配对并在「通知」页点「开启系统通知」后，手机也会收到通知；iPhone 需使用主屏幕 App，见[在手机上用](phone.md)。Mac 上只要开着 Vibench 的页面，也会弹通知、响一声，见[通知和提示音](notifications.md)。
 
 点「去回答」打开答题面板：相关的方案和设计稿就摆在题目旁边，边看边想。选中选项不会马上发出，可以逐题答完，拿不准的可以先点「跳过这题」（提交后 Coordinator 会看到「没回答」）。选完或跳过最后一题会自动进入核对页并出现「提交」，中途想提前看核对页也可以点「核对答案」，核对无误后点「提交」。如果有整段补充意见，也可以直接在输入框里说。
 
@@ -87,7 +87,7 @@ Coordinator 不会一上来就改代码。需求还没定清楚的事，它会�
 <!-- 事实：内置配置里 Coordinator 默认用 Claude（facts: G2-default） -->
 每个角色用什么模型写在 `~/.agents/coordinator.yaml` 里；如果项目里有 `.agents/coordinator.yaml`，会整份替换它。想换某个角色的模型，或者改文件里写的规矩（Guidelines），不用自己编辑文件，直接跟 Coordinator 说，它会派 Worker 去改。模型在会话开始时定下，改完只影响之后新开的会话。
 
-<!-- 事实：只管一个 Coordinator 的规矩由它自己记下，不改文件，1.4.0 起（kb/plans/2026-12-24-autopilot/guidelines.md） -->
+<!-- 事实：只管一个 Coordinator 的规矩由它自己记下，不改文件，1.5.0 起（kb/plans/2026-12-24-autopilot/guidelines.md） -->
 只想给眼前这个 Coordinator 定规矩，也直接说，比如「以后这个 Coordinator 里，界面改动先给我看截图」。它会记下来照着做，不改配置文件，别的 Coordinator 不受影响。记下的几条可以在[标题菜单](coordinator-ui.md#顶栏与标题菜单)里查看、修改和去掉。
 
 内置配置里 Coordinator 默认用 Claude；如果你想把 Coordinator 自己换到别家，记得先看[为什么 Coordinator 优先用 Claude](how-it-works.md#为什么-coordinator-优先用-claude)。

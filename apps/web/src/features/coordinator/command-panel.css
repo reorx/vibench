@@ -1,0 +1,44 @@
+/* The windows of the commands by the input (kb/plans/2026-12-25-recap-overview-panel/index.md). The window itself and
+   Recap's first level are in recap.css, the buttons and the 「命令」 menu in overview-card.css. No colour of its own. */
+
+/* The last row of the first level: the way to what was made before. It keeps its height with none. */
+.crd .cp-more { display: flex; align-items: center; gap: 8px; width: calc(100% + 24px); height: 45px; margin: 12px -12px -12px; padding: 0 20px 0 24px; border-top: 1px solid var(--line); font-size: 14px; line-height: 20px; font-weight: 550; color: var(--text-1); text-align: left; }
+.crd .cp-more .n, .crd .cp-head .n { margin-left: auto; font-size: 13px; font-weight: 400; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.crd .cp-more .ic { width: 16px; height: 16px; -webkit-mask-size: 16px 16px; mask-size: 16px 16px; color: var(--text-2); }
+.crd .cp-more > .ic:only-child { margin-left: auto; }
+.crd .cp-more:hover:not(:disabled) { background: var(--row-hover); }
+.crd .cp-more:disabled { font-weight: 400; color: var(--text-2); cursor: default; }
+
+/* Overview's first level: one button the width of the window. */
+.crd .cp-go { display: block; width: calc(100% - 24px); height: 40px; margin: 12px 12px 4px; border-radius: 10px; background: var(--text-1); color: var(--bg); font-size: 14.5px; line-height: 20px; font-weight: 600; text-align: center; }
+.crd .cp-go:hover:not(:disabled) { opacity: 0.86; }
+.crd .cp-go:disabled { background: var(--fill); color: var(--text-2); font-weight: 400; cursor: default; }
+.crd :is(.cp-go, .cp-more, .cp-row, .cp-back):focus-visible { outline: 2px solid var(--text-1); outline-offset: -2px; }
+
+/* The second level: what was made, the latest on top. The head stays, the list scrolls. */
+.crd.rc-pop.cp-list { display: flex; flex-direction: column; overflow: hidden; padding: 0; }
+.crd .cp-head { flex: none; display: flex; align-items: center; gap: 4px; height: 49px; padding: 0 24px 0 12px; border-bottom: 1px solid var(--line); font-size: 15px; line-height: 24px; font-weight: 600; }
+.crd .cp-back { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 8px; }
+.crd .cp-back .ic { transform: rotate(180deg); }
+.crd .cp-back:hover { background: var(--fill); }
+/* One column of times for all rows: a card of another year has a longer one. */
+.crd .cp-rows { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(118px, max-content) minmax(0, 1fr); align-content: start; column-gap: 12px; margin: 0; padding: 6px; overflow-y: auto; overscroll-behavior: contain; list-style: none; }
+.crd .cp-rows > li, .crd .cp-row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; }
+.crd .cp-row { padding: 9px 12px 9px 18px; border-radius: 9px; text-align: left; font-size: 14px; line-height: 21px; }
+.crd .cp-row:hover { background: var(--row-hover); }
+.crd .cp-row time { font-size: 13px; color: var(--text-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.crd .cp-row .h { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: var(--text-1); overflow-wrap: anywhere; }
+.crd .cp-none { padding: 15px 24px 18px; font-size: 14px; line-height: 22px; color: var(--text-2); overflow-wrap: anywhere; }
+
+/* The phone's: a finger's worth, the time over the words. The last row reaches the screen's edge, its words stay
+   above the home indicator. */
+.crd.sheet .cp-more { --edge: env(safe-area-inset-bottom, 0px); width: calc(100% + 20px); height: calc(52px + var(--edge)); margin: 14px -10px calc(-1 * max(14px, var(--edge))); padding: 0 18px var(--edge) 22px; font-size: 16px; }
+.crd.sheet .cp-more .n, .crd.sheet .cp-head .n { font-size: 14px; }
+.crd.sheet .cp-go { height: 46px; font-size: 16px; }
+.crd.rc-pop.sheet.cp-list { max-height: calc(100dvh - 44px); padding: 0; }
+.crd.sheet .cp-head { height: 56px; padding: 0 22px 0 8px; font-size: 16px; }
+.crd.sheet .cp-back { width: 40px; height: 40px; }
+.crd.sheet .cp-rows { display: block; padding: 6px 6px max(14px, env(safe-area-inset-bottom, 0px)); }
+.crd.sheet .cp-rows > li { display: block; }
+.crd.sheet .cp-row { width: 100%; grid-template-columns: minmax(0, 1fr); gap: 2px; padding: 11px 16px; font-size: 15px; line-height: 23px; }
+.crd.sheet .cp-none { padding: 18px 22px max(24px, env(safe-area-inset-bottom, 0px)); font-size: 15px; line-height: 23px; }

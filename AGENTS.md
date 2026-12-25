@@ -43,6 +43,7 @@ Web ──HTTP / SSE──> Server <──WS（Dispatcher 主动外连）── 
 - **结束进程只对登记过的进程组**：同一台 Mac 上有 dev、live 两个 Dispatcher 和用户自己开的 claude、codex。Dispatcher 只对自己登记过、pid 和启动时间都对得上的进程组发信号，不按命令行找、不扫全机。会话里结束进程只按自己启动并核对过的进程号。测试只结束自己起的替身进程，不对 dev 或 live 的 `state_dir` 清理。见 `kb/docs/dispatcher-internals.md`「进程登记与监控（v18）」。
 - **worktree 以 git 为准**：领先、改动、冲突、是否已合并都是 Dispatcher 每次查 git 的观测，Server 不维护状态机。合并由合并会话里的 Agent 做，成败看 git，不看它怎么说。见 `kb/docs/server-api.md`「worktree Issue 的 worktree」。
 - **用户写的内容原样发送**：发给 Agent 的文字不改写、不裁剪首尾空白。Server 自己拼的只有固定几处，文字都在 `packages/prompts`；代发的消息在时间线上标 `origin`。新增或改动任何一处之前读 `kb/docs/agent-messages.md`。
+- **Worker 不常用的功能优先做成命令行加技能，不再加内置工具**：查询、导出、诊断等长尾能力走 `vibench` CLI 加按需技能，不往 Worker 的 MCP 工具表里添；只有必须经 Server 事务、审计或权限拦截的能力才做内置工具。
 - **HTTP 结构只在 `packages/http` 声明**：Server 的输出映射、Web 的 API client、Storybook 的 FakeServer 都引用它，不另声明。
 - **改了 Web 与 Server 之间的接口就加 `API_VERSION`**：HTTP 请求、响应、错误，推送事件，Web Push 内容，加改字段或含义都算。同时更新 `apps/server/src/http/api-contract.ts`，在根目录运行 `pnpm api:contract --record --base HEAD`（只追加指纹，见 `packages/connection/AGENTS.md`）。版本不一致时 Web 停用，不做向后兼容。
 - **改协议先改示例消息**：`fixtures/` 和测试 → zod 定义 → `pnpm gen:schema`。Server 和 Dispatcher 都引用 `@vibench/protocol`，不各自定义消息类型。
@@ -59,7 +60,7 @@ Web ──HTTP / SSE──> Server <──WS（Dispatcher 主动外连）── 
 
 ## 测试
 
-- **按代码的形状选测试，不求多**（规则写 property test、两份实现写对照测试、和时间有关用假时钟，选法见 `kb/docs/testing.md`，写测试前读）。界面只测核心页面（`kb/docs/storybook.md`）。新功能先写测试再实现，修 bug 先写复现；**新写的测试要见过它失败一次**。
+- **按代码的形状选测试，不求多**（选法见 `kb/docs/testing.md`，写测试前读）。界面只测核心页面（`kb/docs/storybook.md`）。新功能先写测试再实现，修 bug 先写复现；**新写的测试要见过它失败一次**。
 - 开发时在本机包目录跑 `pnpm test test/<文件>`（1–3 个相关文件）。收尾按下表跑，类型检查在本机根目录跑 `pnpm typecheck`，逐项核对命令提示。**总结固定三行**：验证（命令和结果）、核对（命中项和结果）、没验证（内容和原因），没有写「无」。
 - 同一失败改三轮还不过，停下报告。偶发失败不 skip、不加 sleep、不放宽时限、不加重试、不靠连跑，见 `kb/docs/testing.md`「修偶发失败」。
 - **同一任务的连跑和全量命令一次只跑一组**。未改文件的失败只报告，偶发的记进 `kb/flaky-tests.md`。验证复用同一份代码的结果。
@@ -68,9 +69,11 @@ Web ──HTTP / SSE──> Server <──WS（Dispatcher 主动外连）── 
 |---|---|
 | `pnpm test:remote unit --changed` | 每次收尾。查术语、改动包及依赖它们的包。只改文档只查术语，根配置改动跑全部。平时保留 `--changed` |
 | `pnpm test:remote stories` | 改核心页面或相关交互 |
-| `pnpm test:remote hosted --changed` | 仅当改动涉及托管专属代码时跑，见 `kb/docs/testing.md`「托管检查什么时候跑」 |
+| `pnpm test:remote hosted --changed` | 仅当改动涉及托管专属代码，见 `kb/docs/testing.md` |
 | `pnpm test:deploy` | 改 `deploy/` 或 `deploy_all.sh`，单独在本机跑 |
 | `pnpm test:remote all` | 只在分期工作的最终验证跑 |
+
+**19:00–24:00 照常放到测试机**：这些测试都在后台跑，不弹窗口。那时一次只跑一组，排队就等，不回本机。
 
 退出 75 表示没有结果，按提示回本机排队。**all 等测试机恢复，急用先问用户**。失败读末尾的本机日志，只补跑失败文件。排队、日志和本机命令见 `kb/docs/testing.md`。
 

@@ -117,7 +117,8 @@ describe('the hosted parts pick the checks that test them', () => {
     expect(picked('packages/connection/src/push.ts')).toEqual(['hosted-push', 'web-build']);
     expect(picked('apps/web/sw/handlers.ts')).toEqual([...BROWSER, 'web-build']);
     expect(picked('apps/web/src/lib/push-client.ts')).toEqual(['hosted-push']);
-    expect(picked('apps/web/src/features/account/NotificationSection.tsx')).toEqual(['hosted-push']);
+    expect(picked('apps/web/src/features/notifications/DeviceCard.tsx')).toEqual(['hosted-push']);
+    expect(picked('apps/web/src/features/notifications/DeviceSound.tsx')).toEqual([]);
   });
 
   it('the page sandbox: its check and the Web build', () => {

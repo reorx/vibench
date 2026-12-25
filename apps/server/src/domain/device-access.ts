@@ -1,4 +1,5 @@
 import { and, eq, or } from 'drizzle-orm';
+import { liveProjects } from './live-projects.ts';
 import type { DeviceAccess } from '@vibench/http';
 import type { Db } from '../db/client.ts';
 import { deviceAccess, devices, projects } from '../db/schema.ts';
@@ -20,7 +21,7 @@ export class DeviceAccessService {
     const task=this.tail.then(action);this.tail=task.catch(()=>{});return task;
   }
   private rows(){return this.db.select().from(deviceAccess).all();}
-  private roots(masterId:string){return this.db.select().from(projects).where(eq(projects.deviceId,masterId)).all().map(p=>p.path);}
+  private roots(masterId:string){return this.db.select().from(projects).where(and(liveProjects,eq(projects.deviceId,masterId))).all().map(p=>p.path);}
   private pair(subId:string,masterId:string){return and(eq(deviceAccess.subDeviceId,subId),eq(deviceAccess.masterDeviceId,masterId));}
   authorize(subId:string,masterId:string){return this.serial(async()=>{
     if(subId===masterId)throw invalidRequest('不能授权设备访问自己');
@@ -93,7 +94,7 @@ export class DeviceAccessService {
   }
   detail(deviceId:string):DeviceAccess {
     const sub=this.devices.pick(deviceId),rows=this.rows();
-    const masters=[...new Set(this.db.select().from(projects).all().map(p=>p.deviceId))].filter(id=>id!==deviceId);
+    const masters=[...new Set(this.db.select().from(projects).where(liveProjects).all().map(p=>p.deviceId))].filter(id=>id!==deviceId);
     return {
       subDevices:rows.filter(r=>r.masterDeviceId===deviceId).map(r=>({deviceId:r.subDeviceId,name:this.db.select().from(devices).where(eq(devices.id,r.subDeviceId)).get()!.name,state:r.state,authorizedAt:r.authorizedAt})),
       masters:masters.map(id=>{

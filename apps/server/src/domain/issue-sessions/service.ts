@@ -60,6 +60,7 @@ import {
   findSessionOfIssue,
   isSuperseded,
   ownerUserId,
+  requireLiveIssue,
   requireProject,
   requireSession,
   requireUserSession,
@@ -127,6 +128,7 @@ import {
   startOutcome,
 } from './launch.ts';
 import { enterToMerge, finishIssueEnd, reopenIssue } from './lifecycle.ts';
+import { leaveProject, returnToProject } from './project-leave.ts';
 import { removalBlocker, removeOnDevice } from './removal.ts';
 import { type Timers, settleWithin } from './wait.ts';
 import { reactionOn } from './events.ts';
@@ -1281,6 +1283,7 @@ export class IssueSessionService {
   ): Promise<IssueView> {
     return this.inFlight.run({ kind: 'lifecycle', issueId }, async () => {
       if (comment !== undefined) checkComment(comment);
+      requireLiveIssue(this.db, issueId);
       this.inFlight.requireFree({ kind: 'start', issueId });
       if (this.issueCommands.has(issueId))
         throw new AppError(409, 'issue_lifecycle_busy', 'Issue 有命令正在提交，请稍后');
@@ -1385,6 +1388,7 @@ export class IssueSessionService {
 
   async reopenIssue(issueId: string): Promise<IssueView> {
     return this.inFlight.run({ kind: 'lifecycle', issueId }, async () => {
+      requireLiveIssue(this.db, issueId);
       this.inFlight.requireFree({ kind: 'start', issueId });
       const reopenRun = isEnded(runOf(this.db, issueId));
       const events = this.db.transaction((tx) =>
@@ -1394,6 +1398,29 @@ export class IssueSessionService {
       if (reopenRun && this.options.worktrees.has(issueId)) void this.options.worktrees.queueReopened(issueId);
       return this.options.issueView(this.db, issueId);
     });
+  }
+
+  /**
+   * The Project is deleted, in the caller's transaction (project-leave.ts). settle is for after the commit: the
+   * Reporters are called off, and until the sessions have ended their events add history only.
+   */
+  leaveProject(tx: Tx, projectId: string, timestamp: string): { events: WebEvent[]; settle: () => void } {
+    const { events, stopped, sessionIds } = leaveProject(tx, this.options.sessions, projectId, timestamp);
+    const settle = () => {
+      for (const id of sessionIds) this.options.reporter.cancel(id);
+      for (const { id, issueId } of stopped) void this.untilEnded(id, issueId);
+    };
+    return { events, settle };
+  }
+
+  private async untilEnded(sessionId: string, issueId: string): Promise<void> {
+    this.ending.add(issueId);
+    await this.sessionEnds(sessionId).finally(() => this.ending.delete(issueId));
+  }
+
+  /** The Project is back, in the caller's transaction. */
+  returnToProject(tx: Tx, projectId: string): void {
+    returnToProject(tx, this.options.sessions, projectId, this.options.backgroundTimeoutMs);
   }
 
   /** Stops one session from the host's command line (pnpm session:stop): as the old stopSession. */
@@ -1942,20 +1969,25 @@ export class IssueSessionService {
     if (!isAlive(session) || session.readOnly !== null || !onDevice(this.db, session.id)) return;
     if (!this.gateway.isOnline(session.deviceId)) throw commandFailed(OFFLINE);
     this.db.transaction((tx) => this.options.sessions.stop(tx, session.id));
-    const ended = await settleWithin(
+    if (!(await this.sessionEnds(session.id))) throw new AppError(409, 'issue_busy', notStopped);
+  }
+
+  /** Told to stop: undefined when it has not ended after STOP_WAIT_MS. */
+  private sessionEnds(sessionId: string): Promise<true | undefined> {
+    return settleWithin(
       this.options.sessions,
-      session.id,
-      () => (isAlive(withFacts(this.db, requireSession(this.db, session.id))) ? undefined : true),
+      sessionId,
+      () => (isAlive(withFacts(this.db, requireSession(this.db, sessionId))) ? undefined : true),
       {
         timeoutMs: this.options.stopWaitMs ?? STOP_WAIT_MS,
         ...(this.options.timers ? { timers: this.options.timers } : {}),
       },
     );
-    if (!ended) throw new AppError(409, 'issue_busy', notStopped);
   }
 
   private async withIssueCommand<T>(issueId: string, work: () => Promise<T>): Promise<T> {
     requireUnended(this.db, issueId);
+    requireLiveIssue(this.db, issueId);
     this.inFlight.requireFree({ kind: 'lifecycle', issueId });
     this.issueCommands.set(issueId, (this.issueCommands.get(issueId) ?? 0) + 1);
     try {

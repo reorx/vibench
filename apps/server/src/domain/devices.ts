@@ -3,6 +3,7 @@ import { presentQuota } from './agent-quota.ts';
 import type { Hello, AgentId, AgentInspection, HerdrStatus } from '@vibench/protocol';
 import type { DeviceReadiness, DeviceAgent, DeviceProcessSummary } from '@vibench/http';
 import { and, eq, isNull } from 'drizzle-orm';
+import { liveProjects } from './live-projects.ts';
 import type { WebEventBus } from '../bus.ts';
 import type { Db } from '../db/client.ts';
 import { devices, sessions, projects, deviceAgents } from '../db/schema.ts';
@@ -86,7 +87,7 @@ export class DeviceService {
 
   remove(deviceId: string): void | Promise<void> {
     this.pick(deviceId);
-    if (this.db.select().from(projects).where(eq(projects.deviceId, deviceId)).get())
+    if (this.db.select().from(projects).where(and(liveProjects, eq(projects.deviceId, deviceId))).get())
       throw new AppError(409, 'device_is_master', '此设备仍是项目的主设备，不能移除');
     const finish = () => {
     this.db
@@ -205,7 +206,7 @@ export class DeviceService {
       masterOf: this.db
         .select({ id: projects.id })
         .from(projects)
-        .where(eq(projects.deviceId, row.id))
+        .where(and(liveProjects, eq(projects.deviceId, row.id)))
         .all()
         .map((p) => p.id),
       runningSessions: this.agentSessionsRunning?.(row.id) ?? 0,

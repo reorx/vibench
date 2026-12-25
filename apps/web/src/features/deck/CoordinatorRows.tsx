@@ -1,7 +1,7 @@
 import { useMutation } from '@tanstack/react-query';
 import { Ellipsis } from 'lucide-react';
 import { DropdownMenu as Drop, Popover } from 'radix-ui';
-import { type MouseEvent, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type MouseEvent, type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { useContentShown } from '@/app/content-shown.ts';
 import { useEntryState } from '@/app/entry-memory.ts';
@@ -14,11 +14,14 @@ import type { DeckCoordinatorRow } from '@/lib/api/types.ts';
 import { commandFailure } from '@/lib/coordinator-error.ts';
 import { endConfirm } from '@/lib/coordinator-lifecycle.ts';
 import { quotaAlertsAct } from '@/lib/coordinator-quota.ts';
+import { type CoordinatorView, orderCoordinators, projectGroups } from '@/lib/deck-coordinators.ts';
 import { caughtUp, coordinatorLine, coordinatorLists, type KeptRows, mayRelease } from '@/lib/deck-work.ts';
 import { deckCoordinatorLink } from './coordinator-link.ts';
 import { Fold, RowContent } from './DeckList.tsx';
+import { ListGroup, ListOrder } from './ListGroup.tsx';
 import { ReadNotice } from './ReadNotice.tsx';
 import type { ExecutionListProps } from './sections.ts';
+import { useCoordinatorView } from './use-list-view.ts';
 
 export function CoordinatorRows({ scope, narrow }: ExecutionListProps) {
   const query = useDeckCoordinators(scope);
@@ -30,19 +33,34 @@ export function CoordinatorRows({ scope, narrow }: ExecutionListProps) {
   const [showEnded, setEnded] = narrow ? own : remembered;
   const section = useRef<HTMLElement>(null);
   const { open, ended, keep } = useKeptRows(query.data?.rows, section);
+  const [view, setView] = useCoordinatorView();
   const shared = { now, scope, narrow, prefetch: useCoordinatorPrefetch() };
+  const openRow = (row: DeckCoordinatorRow, grouped?: boolean) => (
+    <CoordinatorRow key={row.id} row={row} grouped={grouped} keep={(state) => keep(row.id, state)} {...shared} />
+  );
   return (
     <section ref={section} className="dk-list" aria-label="进行中的 Coordinator">
-      <h2 className="dk-h">进行中的 Coordinator{!narrow && <KeyCap k="l" />}</h2>
+      <div className="dk-h">
+        <h2>进行中的 Coordinator</h2>
+        {!narrow && <KeyCap k="l" />}
+        {open.length > 0 && (
+          <ListOrder
+            view={view}
+            change={setView}
+            by="按 Project 分组"
+            turn={{ old: '换成最久没动的在上', new: '换成最近活动的在上' }}
+          />
+        )}
+      </div>
       <ReadNotice query={query} name="Coordinator 列表" />
       {query.data && open.length === 0 && !query.error && !query.isPaused && (
         <p className="dk-empty">没有进行中的 Coordinator{!narrow && '。在上面的输入框里写一句话就能开始。'}</p>
       )}
-      <div className="rows">
-        {open.map((row) => (
-          <CoordinatorRow key={row.id} row={row} keep={(state) => keep(row.id, state)} {...shared} />
-        ))}
-      </div>
+      {view.group ? (
+        <ProjectGroups rows={open} scope={scope} view={view} change={setView} draw={openRow} />
+      ) : (
+        <div className="rows">{orderCoordinators(open, view.order).map((row) => openRow(row))}</div>
+      )}
       {ended.length > 0 && (
         <>
           <Fold open={showEnded} toggle={() => setEnded(!showEnded)}>
@@ -59,6 +77,44 @@ export function CoordinatorRows({ scope, narrow }: ExecutionListProps) {
       )}
     </section>
   );
+}
+
+/**
+ * A project folded in the list of all of them stays folded in this browser: what waits for the user is above,
+ * under 等你处理. On the page of one project its group is open at first, folded there or not, and folding it is of
+ * that page alone: DeckPage starts anew with each project.
+ */
+function ProjectGroups({
+  rows,
+  scope,
+  view,
+  change,
+  draw,
+}: {
+  rows: DeckCoordinatorRow[];
+  scope: string | null;
+  view: CoordinatorView;
+  change: (next: CoordinatorView) => void;
+  draw: (row: DeckCoordinatorRow, grouped: boolean) => ReactNode;
+}) {
+  const [own, setOwn] = useState<readonly string[]>([]);
+  const folded = scope === null ? view.folded : own;
+  const toggle = (id: string) => {
+    const next = folded.includes(id) ? folded.filter((each) => each !== id) : [...folded, id];
+    if (scope === null) change({ ...view, folded: next });
+    else setOwn(next);
+  };
+  return projectGroups(rows, view.order).map((group) => (
+    <ListGroup
+      key={group.id}
+      name={group.name}
+      count={group.rows.length}
+      open={!folded.includes(group.id)}
+      toggle={() => toggle(group.id)}
+    >
+      {group.rows.map((row) => draw(row, true))}
+    </ListGroup>
+  ));
 }
 
 /**
@@ -98,11 +154,13 @@ interface RowProps extends ExecutionListProps {
   row: DeckCoordinatorRow;
   now: Date;
   prefetch: ReturnType<typeof useCoordinatorPrefetch>;
+  /** The group says already which project it is in. */
+  grouped?: boolean;
   /** Holds the row in its place, in the state a command here made of it. Without it the row is under 最近结束的. */
   keep?: (state: KeptRows['state'][string]) => void;
 }
 
-function CoordinatorLink({ row, scope, narrow, now, keep, prefetch }: RowProps) {
+function CoordinatorLink({ row, scope, narrow, now, keep, grouped, prefetch }: RowProps) {
   const { title, tags, icon, line, wait, marks, ago } = coordinatorLine(row, now, !!keep);
   return (
     <Link
@@ -118,7 +176,7 @@ function CoordinatorLink({ row, scope, narrow, now, keep, prefetch }: RowProps) 
       <RowContent
         icon={icon}
         time={narrow && row.state === 'ended' && !keep ? '' : ago}
-        project={scope === null && !narrow ? row.projectName : null}
+        project={scope === null && !narrow && !grouped ? row.projectName : null}
         title={
           <>
             {title}
@@ -127,8 +185,8 @@ function CoordinatorLink({ row, scope, narrow, now, keep, prefetch }: RowProps) 
         }
         detail={
           <>
-            {narrow && <span className="pj">{row.projectName}</span>}
-            {narrow ? <span className="sep-dot">{line}</span> : line}
+            {narrow && !grouped && <span className="pj">{row.projectName}</span>}
+            {narrow ? <span className={grouped ? 'line' : 'sep-dot'}>{line}</span> : line}
             {wait && <span className={'sep-dot ' + wait.tone}>{wait.text}</span>}
             {marks.map((mark) => (
               <span key={mark} className="sep-dot whitespace-nowrap">

@@ -66,8 +66,6 @@ export interface Command {
   about: string;
   /** What may follow it, said after `about` in the list of a `/`. */
   more: string;
-  /** Pressed: `choose` asks something first, `send` sends the command as it is. */
-  pressed: 'choose' | 'send';
 }
 
 export const COMMANDS: readonly Command[] = [
@@ -78,7 +76,6 @@ export const COMMANDS: readonly Command[] = [
     icon: 'recap',
     about: '总结你上次发消息之后的事',
     more: '后面可以写从什么时候开始',
-    pressed: 'choose',
   },
   {
     key: 'overview',
@@ -87,7 +84,6 @@ export const COMMANDS: readonly Command[] = [
     icon: 'overview',
     about: '看所有工作现在各到哪了、在等谁',
     more: '后面可以写侧重看什么',
-    pressed: 'send',
   },
 ];
 

@@ -48,7 +48,7 @@ export function ConnectPage({
       {fromNotice && (
         <CautionBox className="mt-5">
           <p className="font-semibold">这条通知来自之前的主机</p>
-          <p>这台设备已经和它断开，所以没有打开通知说的内容。配对之后，到账号页开启通知就能收到新主机的。</p>
+          <p>这台设备已经和它断开，所以没有打开通知说的内容。配对之后，到「通知」页开启就能收到新主机的。</p>
         </CautionBox>
       )}
       {asksForHomeScreen(device) && <HomeScreenFirst />}

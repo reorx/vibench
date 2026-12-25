@@ -148,8 +148,9 @@ const gzipRoutes = [
   /^\/api\/coordinators(?:\/crd_[^/]+(?:\/(?:thread(?:\/\d+)?|blocks\/\d+|tasks\/\d+|workers\/[^/]+\/items))?)?$/,
   /^\/api\/sessions\/(?:as|ses)_[^/]+(?:\/(?:reports|items(?:\/[^/]+)?|requests\/[^/]+))?$/,
   /^\/api\/issues\/iss_[^/]+(?:\/(?:activities|submissions|items(?:\/[^/]+\/versions\/\d+)?|preview|(?:merge|rebase)\/preview))?$/,
-  /^\/api\/projects(?:\/prj_[^/]+(?:\/(?:categories|devices|issues(?:\/refs)?))?)?$/,
-  /^\/api\/deck\/(?:projects|issues(?:\/[^/]+)?|coordinators|attention|issue-events|stats|preference)$/,
+  /^\/api\/devices\/dsp_[^/]+\/folders(?:\/places)?$/,
+  /^\/api\/projects(?:\/prj_[^/]+(?:\/(?:categories|details|devices|issues(?:\/refs)?))?)?$/,
+  /^\/api\/deck\/(?:projects|project-list|issues(?:\/[^/]+)?|coordinators|attention|issue-events|stats|preference)$/,
 ];
 
 async function readJsonBody(body: ReadableStream<Uint8Array>, signal: AbortSignal) {

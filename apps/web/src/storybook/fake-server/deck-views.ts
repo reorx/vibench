@@ -57,7 +57,9 @@ function coordinator(record: DemoCoordinator) {
 }
 function scoped(stage: Stage, { projectId }: DeckScopeQuery = {}) {
   const scope = projectId === undefined ? null : projectOf(stage, stage.project(projectId));
-  const matches = (i: { projectId: string }) => !scope || i.projectId === scope.id;
+  if (scope?.deletedAt) throw apiError({ status: 404, code: 'project_deleted', message: '这个 Project 已经删除' });
+  const live = new Set(stage.liveProjects().map((p) => p.id));
+  const matches = (i: { projectId: string }) => (scope ? i.projectId === scope.id : live.has(i.projectId));
   const issues = stage.world.issues.filter(matches);
   const coordinators = coordinatorsOf(stage).filter(matches).map(coordinator);
   return { base: { scope, asOf: stage.now() }, issues, coordinators };
@@ -312,7 +314,8 @@ function counts({ issues, coordinators }: Scope): DeckCounts {
 export function projectList(stage: Stage) {
   const all = scoped(stage);
   const comments = history(stage).filter((a) => a.kind === 'comment');
-  const rows = stage.world.projects
+  const rows = stage
+    .liveProjects()
     .map((p) => {
       const scope = scoped(stage, { projectId: p.id });
       const { issues, coordinators } = scope;
@@ -365,7 +368,7 @@ export function stats(stage: Stage, q?: DeckScopeQuery): DeckStatsResponse {
   ).length;
   const rows = base.scope
     ? []
-    : stage.world.projects.map((p) => ({ ...label(stage, p.id), ...counts(scoped(stage, { projectId: p.id })) }));
+    : stage.liveProjects().map((p) => ({ ...label(stage, p.id), ...counts(scoped(stage, { projectId: p.id })) }));
   return {
     ...base,
     rows,

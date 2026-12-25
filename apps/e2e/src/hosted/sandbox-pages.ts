@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import type { Page } from 'playwright';
 import { E2E_DIR } from '../run.ts';
 import { freePort } from '../server.ts';
+import { listenOn } from './ports.ts';
 
 /** A version of lodash on cdnjs, whose `_.VERSION` the design page reports. */
 export const LODASH = { url: 'https://cdnjs.cloudflare.com/ajax/libs/lodash.js/4.17.21/lodash.min.js', version: '4.17.21' };
@@ -279,7 +280,7 @@ export async function startOutside(): Promise<Outside> {
     socket.destroy();
   });
   const port = await freePort();
-  await new Promise<void>((done) => server.listen(port, '127.0.0.1', done));
+  await listenOn(server, port);
   return {
     url: `http://127.0.0.1:${port}`,
     hits,

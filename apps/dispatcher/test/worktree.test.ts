@@ -9,12 +9,19 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
-import { worktreeCreate, worktreeFastForward, worktreeRemove, worktreeStatus } from '../src/commands/worktree.ts';
+import {
+  worktreeCreate,
+  worktreeFastForward,
+  worktreeRemove,
+  worktreeRepair,
+  worktreeStatus,
+} from '../src/commands/worktree.ts';
 import { CommandError } from '../src/errors.ts';
 
 // Not resolved on purpose: on macOS this is under /var, a symlink to /private/var, as the real worktree_root may be.
@@ -442,6 +449,31 @@ describe.concurrent('worktree.status', () => {
     await git(path, 'branch', '-f', BRANCH, 'unrelated');
     await git(path, 'checkout', '-q', BRANCH);
     expect(await status()).toMatchObject({ mergeBase: null, wouldConflict: expect.any(Boolean) });
+  });
+});
+
+describe.concurrent('worktree.repair', () => {
+  it('主仓库移走以后，在新位置修一次，原来的 worktree 又能用', async () => {
+    const repo = makeRepo();
+    const tree = await worktreeCreate({ repoPath: repo, branch: 'vibench/moved', mode: 'new' }, worktreeRoot);
+    await worktreeCreate({ repoPath: repo, branch: 'inside', mode: 'new', path: `${repo}/.worktrees/in side` }, worktreeRoot);
+    const moved = `${repo}-moved`;
+    const inside = `${moved}/.worktrees/in side`;
+    renameSync(repo, moved);
+    // git() above says which command failed; git's own words come in the machine's language.
+    await expect(git(tree.path, 'status')).rejects.toThrow('git status: ');
+    await worktreeRepair({ repoPath: moved, paths: [inside] });
+    expect(await git(tree.path, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('vibench/moved');
+    expect(await git(inside, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('inside');
+    expect(await git(moved, 'worktree', 'list', '--porcelain')).toContain(`worktree ${realpathSync(inside)}\n`);
+    const { path, branch } = tree;
+    expect((await worktreeStatus({ repoPath: moved, path, branch, target: 'main' })).exists).toBe(true);
+  });
+
+  it('不是仓库的，说明 git 的原因', async () => {
+    const plain = join(root, 'plain-folder');
+    mkdirSync(plain);
+    expect((await rejection(worktreeRepair({ repoPath: plain, paths: [] }))).code).toBe('git_failed');
   });
 });
 

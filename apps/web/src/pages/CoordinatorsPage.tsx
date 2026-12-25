@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { AddProject } from '@/features/deck/AddProject.tsx';
+import { FolderPicker } from '@/features/folder-picker/FolderPicker.tsx';
 import { UpdateCard } from '@/features/update/UpdateCard.tsx';
 import { SetupCard } from '@/features/setup-guide/SetupCard.tsx';
 import { CoordinatorMenu } from '@/features/deck/DeckHeader.tsx';
@@ -21,6 +21,8 @@ import type { CreateCoordinatorInput } from '@/lib/api/types.ts';
 
 /** The Coordinator home page (`/`), with the server's list and the registered projects. */
 export function CoordinatorsPage() {
+  const navigate = useNavigate();
+  const phone = usePhone();
   const [search, setSearch] = useSearchParams();
   const [adding, setAdding] = useState(false);
   function close() {
@@ -34,7 +36,17 @@ export function CoordinatorsPage() {
   return (
     <CoordinatorFrame>
       <Home add={() => setAdding(true)} />
-      {(adding || search.get('add') === '1') && <AddProject close={close} />}
+      {(adding || search.get('add') === '1') && (
+        <FolderPicker
+          purpose={{ kind: 'add' }}
+          onClose={close}
+          onDone={(id) => {
+            setAdding(false);
+            // The phone's home page is of every Project: there it is seen in the list.
+            void navigate(phone ? paths.projects() : paths.deck(id));
+          }}
+        />
+      )}
     </CoordinatorFrame>
   );
 }

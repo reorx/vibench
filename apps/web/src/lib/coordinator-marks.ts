@@ -1,6 +1,6 @@
 import { type Anchor, PICK_MARGIN, type PagePlace } from '@vibench/connection/page-marks';
 import type { Stroke } from '@vibench/connection/strokes';
-import { type PageItem, sidesOf } from './acceptance-page.ts';
+import { itemName, type PageItem, sidesOf } from './acceptance-page.ts';
 import type { CoordinatorAttachment, CoordinatorSpot } from './api/types.ts';
 import type { DraftPicture } from './comment-pictures.ts';
 import type { AnnotationDraft, DraftMark, SentGroup } from './coordinator-annotations.ts';
@@ -84,4 +84,4 @@ export function spotLabel({ element, picture, file, rect }: Spot, item?: PageIte
 
 /** The same with what it is on, for a list: the item, or the file that came along. */
 export const markPlace = (spot: Spot, item?: PageItem): string =>
-  [item?.title, spot.element && spot.file, spotLabel(spot, item)].filter(Boolean).join('：');
+  [item && itemName(item), spot.element && spot.file, spotLabel(spot, item)].filter(Boolean).join('：');

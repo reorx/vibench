@@ -48,9 +48,9 @@ it('保留旧库里每个 Issue 的显示、动态顺序、项目统计和 Workb
   expect(legacyKinds).toEqual(new Set(ACTIVITY_KINDS.filter((kind) => !deckKinds.includes(kind))));
 
   // API 149 adds a required observation: every legacy project migrated as a git repository. API 176 adds one to
-  // every session: none of these tries the model again.
+  // every session: none of these tries the model again. API 206 adds one to every project: none is deleted.
   const since = (value: any) => {
-    if (value?.currentBranch !== undefined) return { ...value, git: true };
+    if (value?.currentBranch !== undefined) return { ...value, git: true, deletedAt: null };
     return value?.promptCacheExpiresAt === undefined ? value : { ...value, retrying: null };
   };
   const json = (folder: string, name: string) =>

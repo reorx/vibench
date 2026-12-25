@@ -10,6 +10,8 @@ import { ChallengeStore } from './auth/challenges.ts';
 import { PasskeyService } from './auth/passkeys.ts';
 import { FollowUpAgentSettingsService } from './domain/follow-up-agent-settings.ts';
 import { AppearanceSettingsService } from './domain/appearance.ts';
+import { NotificationSettingsService } from './domain/notification-settings.ts';
+import { NotificationSoundsService } from './domain/notification-sounds.ts';
 import { SetupGuideService } from './domain/setup-guide/service.ts';
 import { ClaudeRuntimeSettingsService } from './domain/claude-runtime.ts';
 import { AnthropicHttp, type AnthropicFetch } from './domain/anthropic-http.ts';
@@ -35,6 +37,7 @@ import { attachCoordinatorPush, type CoordinatorPushSchedule } from './domain/co
 import { CoordinatorService } from './domain/coordinators.ts';
 import { purgeExpiredArtifacts } from './domain/coordinator-files.ts';
 import { CoordinatorNotices } from './domain/coordinator-notices.ts';
+import { PageAlerts } from './domain/page-alerts.ts';
 import { AgentPresets } from './domain/agent-presets.ts';
 import type { IncomingMessage, Server } from 'node:http';
 import type { Duplex } from 'node:stream';
@@ -57,6 +60,8 @@ import { HerdrDirectory } from './domain/herdr.ts';
 import { MonitorDirectory } from './domain/monitor.ts';
 import { DeviceService } from './domain/devices.ts';
 import { IssueService } from './domain/issue-service.ts';
+import { DeviceFolders } from './domain/device-folders.ts';
+import { ProjectManagement } from './domain/project-management.ts';
 import { ProjectService } from './domain/projects.ts';
 
 import { QueuePump } from './domain/issue-sessions/queue-pump.ts';
@@ -140,6 +145,7 @@ export interface Runtime {
   coordinator: CoordinatorService;
   /** A Coordinator's notices delivered by Web Push (11b). */
   coordinatorNotices: CoordinatorNotices;
+  pageAlerts: PageAlerts;
   queuePump: QueuePump;
   reporter: Reporter;
   reportRewriter: ReportRewriter;
@@ -415,7 +421,18 @@ export function createRuntime(config: Config, options: RuntimeOptions = {}): Run
     options.coordinatorPushSchedule,
   );
   monitor.agentProcessOwners = { sessions: agentSessions.sessions, coordinators: coordinator.coordinators };
-  const coordinatorNotices = new CoordinatorNotices(db, coordinator.coordinators, push, now, logger);
+  const pageAlerts = new PageAlerts(now);
+  const notificationSettings = new NotificationSettingsService(db, now, bus);
+  const coordinatorNotices = new CoordinatorNotices(
+    db,
+    coordinator.coordinators,
+    push,
+    bus,
+    pageAlerts,
+    notificationSettings,
+    now,
+    logger,
+  );
   coordinatorNotices.attach();
   const devicePermissions = new DevicePermissions(db, gateway, devices, now);
   const deviceChecks = new DeviceChecks(db, gateway, devices, agentDirectory, now);
@@ -474,6 +491,19 @@ export function createRuntime(config: Config, options: RuntimeOptions = {}): Run
     logger,
   );
   issueEvents.start();
+  const projectManagement = new ProjectManagement({
+    db,
+    bus,
+    gateway,
+    devices,
+    coordinators: coordinator,
+    sessions: issueSessions,
+    syncRoots: (id) => deviceAccess.syncRoots(id),
+    now,
+    logger,
+  });
+  projects.restore = (id) => projectManagement.restore(id);
+  const deviceFolders = new DeviceFolders({ db, gateway, devices, logger });
   const stopIssuePush = pushIssueSessions(
     db,
     agentSessions.sessions,
@@ -622,6 +652,8 @@ export function createRuntime(config: Config, options: RuntimeOptions = {}): Run
     hostPairing,
     passkeys,
     push,
+    pageAlerts,
+    coordinatorNotices,
     herdr,
     herdrTerminals,
     monitor,
@@ -635,6 +667,8 @@ export function createRuntime(config: Config, options: RuntimeOptions = {}): Run
     auth,
     devices,
     projects,
+    projectManagement,
+    deviceFolders,
     issues,
     issueSessions,
     worktrees,
@@ -647,6 +681,8 @@ export function createRuntime(config: Config, options: RuntimeOptions = {}): Run
     claudeRuntimeSettings: new ClaudeRuntimeSettingsService(db, now),
     claudeApiCredentials,
     appearanceSettings: new AppearanceSettingsService(db, now, bus),
+    notificationSettings,
+    notificationSounds: new NotificationSoundsService(db, now, notificationSettings),
     setupGuide,
     agentDirectory,
     agentVersions,
@@ -751,6 +787,7 @@ export function createRuntime(config: Config, options: RuntimeOptions = {}): Run
     agentSessions,
     coordinator,
     coordinatorNotices,
+    pageAlerts,
     queuePump,
     reporter,
     reportRewriter,
@@ -827,6 +864,7 @@ export function createRuntime(config: Config, options: RuntimeOptions = {}): Run
       herdrTerminals.close();
       storage.close();
       monitor.close();
+      deviceFolders.close();
       deviceEntry?.close();
       lanEntry?.close();
       queuePump.close();

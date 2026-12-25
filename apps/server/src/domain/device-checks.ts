@@ -1,4 +1,5 @@
 import { and, eq, isNull, ne } from 'drizzle-orm';
+import { liveProjects } from './live-projects.ts';
 import type { AgentId, DeviceCheckItem } from '@vibench/protocol';
 import type { DeviceCheck, DeviceDetail, DeviceReadiness } from '@vibench/http';
 import type { Db } from '../db/client.ts';
@@ -98,7 +99,7 @@ export class DeviceChecks {
 
   /** Other devices that own projects; the sub device may only probe the ones that authorized it. */
   private masterIds(deviceId: string): string[] {
-    return [...new Set(this.db.select().from(projects).all().map((p) => p.deviceId))].filter((id) => id !== deviceId);
+    return [...new Set(this.db.select().from(projects).where(liveProjects).all().map((p) => p.deviceId))].filter((id) => id !== deviceId);
   }
 
   /** The sub device's access to each master; a master without a row is unauthorized. */
@@ -122,7 +123,7 @@ export class DeviceChecks {
         repos: this.db
           .select()
           .from(projects)
-          .where(eq(projects.deviceId, id))
+          .where(and(liveProjects, eq(projects.deviceId, id)))
           .all()
           .map((p) => p.path),
       }));
@@ -165,7 +166,7 @@ export class DeviceChecks {
     for (const found of raw.values())
       if (found.id.startsWith('master:') && access.get(found.id.split(':')[1]!) === 'authorized')
         items.push(item(found, report!.checkedAt, stale));
-    const isMaster = Boolean(this.db.select().from(projects).where(eq(projects.deviceId, deviceId)).get());
+    const isMaster = Boolean(this.db.select().from(projects).where(and(liveProjects, eq(projects.deviceId, deviceId))).get());
     const hasOther = Boolean(
       this.db
         .select()
@@ -229,7 +230,7 @@ export class DeviceChecks {
 
   readiness(deviceId: string, agent?: AgentId): DeviceReadiness {
     const row = this.devices.pick(deviceId);
-    const master = Boolean(this.db.select().from(projects).where(eq(projects.deviceId, deviceId)).get());
+    const master = Boolean(this.db.select().from(projects).where(and(liveProjects, eq(projects.deviceId, deviceId))).get());
     const reasons: DeviceReadiness['reasons'] = [];
     const add = (id: string, message: string) => reasons.push({ id, message });
     if (!this.gateway.isOnline(deviceId)) add('offline', '设备离线');

@@ -26,6 +26,11 @@ import type { ShellUpdates } from '@/lib/shell-update.ts';
 import type { ConnectionControl } from '@/lib/tunnel/connection.ts';
 import { offerFromHost } from '@/app/direct-path.ts';
 import { createPageOutbox } from '@/app/outbox.ts';
+import { PageAlerts } from '@/app/page-alerts.ts';
+import { createDevicePush, onReturn } from '@/lib/device-push.ts';
+import { customSoundQuery } from '@/app/custom-sounds.ts';
+import { notificationSettingsQuery } from '@/lib/notification-settings.ts';
+import { createAlertPrefs } from '@/lib/page-alerts.ts';
 import { FakeServer } from './fake-server.ts';
 import { followLogin } from '@/app/feedback-session.ts';
 import type { DisconnectResult } from '@/lib/tunnel/disconnect.ts';
@@ -148,6 +153,18 @@ export const appInstall = server.install;
 /** This browser's Web Push, doing what the story's world says (`world.push`). */
 export const push = server.pushClient;
 
+export const devicePush = createDevicePush(push, onReturn);
+
+export const alertPrefs = createAlertPrefs(() => window.localStorage);
+
+/** Plays nothing: what it would is kept (`server.sounds`), and `world.sound` says whether the browser lets it. */
+export const soundPlayer = server.soundPlayer;
+/** Nobody's voice, made up (`world.microphone`). */
+export const microphone = server.microphone;
+
+export const recordedSound = ({ id }: { id: string }) =>
+  queryClient.fetchQuery(customSoundQuery(id, api.readNotificationSound));
+
 /** What the page tells the service worker of this device's notifications, recorded (`server.noticeMarks`). */
 export const noticeMarks = server.noticeMarkers;
 
@@ -157,7 +174,7 @@ export const recorder = new TrafficRecorder();
 export const stream = new PushStream({
   createEventSource: server.createEventSource,
   gate: version,
-  onEvent: (event) => sync.applyPush(event),
+  onEvent: (event) => (event.type === 'notice' ? void pageAlerts.told(event) : sync.applyPush(event)),
   changeSessions: (streamId, sessionIds) => api.changeStreamSessions(streamId, sessionIds),
   onReady: (sessionIds) => {
     sync.afterReady(sessionIds).catch((error: unknown) => console.warn('could not catch up after reconnecting', error));
@@ -167,6 +184,23 @@ export const stream = new PushStream({
       .afterSubscribed(sessionIds)
       .catch((error: unknown) => console.warn('could not catch up after subscribing', error));
   },
+});
+
+/** As the app's runtime has it; it alerts only in a story that starts it. */
+export const pageAlerts = new PageAlerts({
+  locks: undefined,
+  stream,
+  api,
+  device: devicePush,
+  prefs: alertPrefs,
+  player: soundPlayer,
+  settings: () =>
+    queryClient.fetchQuery(notificationSettingsQuery(api.getNotificationSettings, sync.notificationSettings)),
+  recorded: recordedSound,
+  show: (shown) => push.show(shown),
+  mark: () => noticeMarks.enabled(true),
+  hostId: () => null,
+  now: () => Date.now(),
 });
 
 /** The messages on their way, as the app's runtime holds them: this host's own page, so a failed request may have arrived. */
@@ -189,6 +223,9 @@ export function openVersions(): void {
   versionControl.reset(server.world.connection ?? { kind: 'local' }, undefined);
   updateWatch.stop();
   updateWatch.start();
+  alertPrefs.reset();
+  devicePush.reset();
+  pageAlerts.closeHint();
 }
 
 /** The hosted page's connection and offline shell: neither on the Mac's own page. */

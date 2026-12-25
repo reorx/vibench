@@ -1,6 +1,6 @@
 import { type ReactNode, type RefObject, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { matchPath, useLocation, useNavigate } from 'react-router';
+import { matchPath, useLocation, useNavigate, useNavigation } from 'react-router';
 import { pageCode } from '@/app/first-reads.ts';
 import { ShortcutScope, useShortcut } from '@/app/shortcuts.tsx';
 import { AccountMenuContext } from '@/components/app-header.tsx';
@@ -33,7 +33,9 @@ function focusAgain(node: HTMLElement | null): void {
 export function PageShell({ children }: { children: ReactNode }) {
   const phone = usePhone();
   const navigate = useNavigate();
-  const { pathname } = useLocation();
+  const here = useLocation().pathname;
+  // On the way to a Coordinator the page before is still there (app/coordinator-switch.ts): the keys are the next one's.
+  const pathname = useNavigation().location?.pathname ?? here;
   const on = !phone && !matchPath('/welcome', pathname);
   const menu = useContext(AccountMenuContext);
 

@@ -32,6 +32,7 @@
 .dk .dk-issue-none { color: var(--dk-muted); }
 /* The button that edits it lies under the words (IssueDrawer.tsx), which stay selectable. */
 .dk div.dk-issue-description { position: relative; isolation: isolate; cursor: pointer; }
+.dk div.dk-issue-description[data-read-only] { cursor: auto; box-shadow: none; background: none; }
 .dk .dk-issue-rewrite { position: absolute; inset: 0; z-index: -1; }
 /* A disabled checkbox takes the click and tells no one. */
 .dk .dk-issue-description input { pointer-events: none; }
@@ -77,6 +78,7 @@
 .dk .dk-issue-description [data-attachment] > :not(.dk-issue-picture):hover { color: var(--text-1); }
 .dk :is(button.dk-issue-title, .dk-issue-words > .dk-issue-description):hover { background: var(--row-hover); box-shadow: 0 0 0 6px var(--row-hover); }
 
+.dk .dk-issue-buttons[hidden] { display: none; }
 .dk .dk-issue-buttons { position: relative; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 16px; }
 .dk .dk-issue-buttons > button, .dk .dk-issue-close > button {
   min-height: 30px;

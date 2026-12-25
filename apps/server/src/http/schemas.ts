@@ -1,3 +1,4 @@
+import { BUILTIN_SOUND_IDS, CUSTOM_SOUND_LIMITS } from '@vibench/connection/notification-sounds';
 import { relayInviteSchema } from '@vibench/connection/relay';
 import { usagePages } from '@vibench/connection/usage';
 import type { RelayJoinRequest, UsagePageRequest } from '@vibench/http';
@@ -8,6 +9,9 @@ import type {
   AppearancePreset,
   AppearanceSettings,
   AppearanceSlot,
+  NoticeEvent,
+  NotificationSettings,
+  RenameNotificationSoundInput,
   SetupGuideAction,
 } from '@vibench/http';
 import {
@@ -16,6 +20,7 @@ import {
   CLAUDE_SKILL_NAME_PATTERN,
   absolutePathSchema,
   claudeRuntimeSchema,
+  fsCreateFolderPayload,
   permissionId,
 } from '@vibench/protocol';
 import { z } from 'zod';
@@ -65,12 +70,26 @@ export const loginBody = z.object({
   password: z.string().min(1),
 });
 
+/** Whole, or from the device's home directory (~/…). */
+const projectPath = z.union([absolutePathSchema, z.string().startsWith('~/')]);
 export const projectBody = z.object({
-  /** Whole, or from the device's home directory (~/…). */
-  path: z.union([absolutePathSchema, z.string().startsWith('~/')]),
+  path: projectPath,
   name: filled('项目名称').optional(),
   deviceId: id.optional(),
 });
+
+export const updateProjectBody = z.union([
+  z.strictObject({ name: filled('项目名称') }),
+  z.strictObject({ path: projectPath }),
+]);
+export const foldersQuery = z.object({
+  path: z.union([projectPath, z.literal('~')]),
+  hidden: z.enum(['1', '0']).optional(),
+});
+export const createFolderBody = fsCreateFolderPayload.strict();
+export const openFolderDialogBody = z.strictObject({ projectId: id.optional(), start: absolutePathSchema.optional() });
+/** What the user saw running when they said yes (ProjectUse). */
+export const deleteProjectBody = z.strictObject({ coordinatorIds: z.array(id).max(1000), issueIds: z.array(id).max(1000) });
 
 export const switchToWorktreeBody = z.object({ acknowledgeDirty: z.boolean().optional() }).strict();
 export const executeBody = z
@@ -336,6 +355,33 @@ const appearanceSettings = z
 /** PUT /api/appearance. null: back to the default. */
 export const saveAppearanceBody = z.object({ settings: appearanceSettings.nullable() }).strict();
 
+const NOTICE_EVENTS = [
+  'question',
+  'review',
+  'flag',
+  'router_stopped',
+  'reply',
+  'question_reminder',
+] as const satisfies readonly NoticeEvent[];
+const soundChoice = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('none') }),
+  z.strictObject({ kind: z.literal('builtin'), id: z.enum(BUILTIN_SOUND_IDS) }),
+  // The service checks that the account has it (domain/notification-settings.ts).
+  z.strictObject({ kind: z.literal('custom'), id }),
+]);
+/** PUT /api/notification-settings: every type, with its switch and its sound. */
+export const saveNotificationSettingsBody = z.strictObject({
+  events: z.record(z.enum(NOTICE_EVENTS), z.strictObject({ notify: z.boolean(), sound: soundChoice })),
+}) satisfies z.ZodType<NotificationSettings>;
+/** The name of a sound the user recorded: of POST /api/notification-sounds, in the query, and of PATCH. */
+export const notificationSoundName = filled('提示音的名字').refine(
+  (name) => [...name].length <= CUSTOM_SOUND_LIMITS.nameMax,
+  `提示音的名字不能超过 ${CUSTOM_SOUND_LIMITS.nameMax} 个字`,
+);
+export const renameNotificationSoundBody = z.strictObject({
+  name: notificationSoundName,
+}) satisfies z.ZodType<RenameNotificationSoundInput>;
+
 /** POST /api/setup-guide: one decision of the user in 设置向导. */
 export const setupGuideBody = z.discriminatedUnion('action', [
   z.object({ action: z.enum(['skip', 'unskip']), step: z.enum(['permissions', 'phone', 'app']) }).strict(),
@@ -532,6 +578,7 @@ export const coordinatorQuestionGroupParam = z
   .string()
   .regex(/^[1-9]\d*$/)
   .pipe(z.coerce.number<string>().int().positive());
+export const coordinatorCardsQuery = z.strictObject({ kind: z.enum(['recap', 'overview']) });
 export const coordinatorPresenceBody = z.object({ idleMs: z.number().int().min(0).max(600_000) }).strict();
 const thresholdTokens = z.number().int().positive().multipleOf(1_000).nullable();
 export const coordinatorRouterThresholdBody = z.strictObject({
@@ -837,3 +884,7 @@ export const requestDevicePermissionBody = z.object({ mode: z.enum(['ask', 'sett
 export const streamSessionsBody = z
   .object({ sessionIds: z.array(z.string().min(1).max(200)).max(STREAM_SESSIONS) })
   .strict();
+export const streamAlertsBody = z
+  .object({ notifies: z.boolean(), endpoint: z.string().min(1).max(4096).nullable() })
+  .strict();
+export const streamAlertClaimBody = z.object({ key: z.string().min(1).max(200) }).strict();

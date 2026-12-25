@@ -11,7 +11,7 @@ import { clearAttention, raiseAttention } from './attention.ts';
 import { runOf, runStatus, setRunStatus } from './runs.ts';
 import { versionView } from './issue-items.ts';
 import type { Place } from './main-branch.ts';
-import { requireProject, findSessionOfIssue, isSuperseded, requireUserSession, sessionsOfIssue } from '../queries.ts';
+import { requireLiveProject, findSessionOfIssue, isSuperseded, requireUserSession, sessionsOfIssue } from '../queries.ts';
 import { dequeue, enqueue } from './queue.ts';
 import { type IssueRow, type SessionRow, isAlive } from '../views.ts';
 import { type SessionFacts, withFacts } from './facts.ts';
@@ -29,7 +29,7 @@ export const ISSUE_DEVICE_LOCKED = {
 } as const;
 
 export function requireMainDevice(tx: Tx, session: Pick<SessionRow, 'issueId' | 'deviceId'>) {
-  if (session.deviceId !== requireProject(tx, runOf(tx, session.issueId).projectId).deviceId)
+  if (session.deviceId !== requireLiveProject(tx, runOf(tx, session.issueId).projectId).deviceId)
     throw new AppError(409, ISSUE_DEVICE_LOCKED.code, ISSUE_DEVICE_LOCKED.message);
 }
 

@@ -37,6 +37,10 @@ export class StreamRegistry {
     this.watch();
     return () => { this.entries.delete(entry); };
   }
+  /** Whether this login has the open channel `id`. */
+  has(id:string,loginHash:string):boolean {
+    return [...this.entries].some(({identity,channel})=>channel?.id===id && identity.loginHash===loginHash);
+  }
   /** The sessions the open channel `id` now holds; undefined when this login has no such channel. */
   replaceSessions(id:string,loginHash:string,sessionIds:string[]):string[]|undefined {
     for (const {identity,channel} of this.entries)

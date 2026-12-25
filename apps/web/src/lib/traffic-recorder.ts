@@ -50,9 +50,13 @@ export const ROUTE_WORDS: ReadonlySet<string> = new Set([
   'page',
   'pages',
   ...['update', 'download', 'restart'],
+  ...['project-list', 'details'],
+  ...['folders', 'places', 'dialog'],
   'coordinator-preference',
   'guidelines',
   'deputy-seen',
+  'cards',
+  ...['alerts', 'claim', 'notifications', 'notification-settings', 'notification-sounds'],
   ...['api', 'version', 'accept', 'access', 'activities', 'agent-presets', 'agents', 'answer', 'appearance'],
   ...['approve', 'attachments', 'auth', 'authorizations', 'auto-continue', 'blocks', 'cancel', 'categories'],
   ...['check', 'claude-api-credentials', 'claude-runtime-settings', 'cli', 'clients', 'comments', 'compact'],
@@ -149,7 +153,7 @@ export const QUERY_NAMES: ReadonlySet<string> = new Set([
 
 /** The prefixes of the server's ids (apps/server/src/ids.ts), kept so a pattern tells kinds apart. */
 const ID_PREFIXES = new Set(
-  'hv ht psub pk pkl pair dsp cli usr prj crd iss ses cmd ii iiv cat act stp sub upl rpt fil as rh'.split(' '),
+  'hv ht psub nsnd pk pkl pair dsp cli usr prj crd iss ses cmd ii iiv cat act stp sub upl rpt fil as rh'.split(' '),
 );
 
 /**

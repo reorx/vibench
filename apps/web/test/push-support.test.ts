@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { PushSettings, PushSubscriptionView } from '../src/lib/api/types.ts';
 import {
   applicationServerKey,
@@ -6,16 +6,21 @@ import {
   type HeldSubscription,
   type PushEnvironment,
   PushReplaceError,
+  PushServiceError,
   pushAvailability,
   pushDeviceName,
   reconcile,
+  SUBSCRIBE_LIMIT_MS,
   sameKey,
   subscribeWith,
   subscriptionInput,
+  type TurningOn,
+  turnOn,
 } from '../src/lib/push-support.ts';
 
 // Whether this device can get notifications, and what it is called in the list
-// (kb/plans/2026-10-28-public-access/web-push.md, 账号页的「通知」一段). An iPhone gets them only from the
+// (kb/plans/2026-10-28-public-access/web-push.md; the notifications page and turning it on in two steps:
+// kb/plans/2026-12-25-notification-sound/page-alerts.md). An iPhone gets them only from the
 // home screen; a browser without the APIs never; a permission refused once is the system's to give back.
 
 const IPHONE =
@@ -204,8 +209,8 @@ describe('换了 VAPID 公钥（之前配对的主机）', () => {
 });
 
 // The server's list is what counts (kb/plans/2026-10-29-hosted-pwa-relay/hosted-push.md「开启、断开与主屏幕」):
-// opened, the account page checks this browser's subscription against the list read since.
-describe('账号页打开时和 Server 的列表对账', () => {
+// opened, the notifications page checks this browser's subscription against the list read since.
+describe('「通知」页打开时和 Server 的列表对账', () => {
   const KEY = 'BAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
   const OTHER_KEY = 'BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB';
   const ENDPOINT = 'https://web.push.apple.com/here';
@@ -220,6 +225,7 @@ describe('账号页打开时和 Server 的列表对账', () => {
     deliveryScope: 'hosted',
     hostId: `rh_${'a'.repeat(43)}`,
     requiresReenable: false,
+    goneAt: null,
     ...parts,
   });
   const settings = (...subscriptions: PushSubscriptionView[]): PushSettings => ({ publicKey: KEY, subscriptions });
@@ -241,9 +247,17 @@ describe('账号页打开时和 Server 的列表对账', () => {
     expect(reconcile(held(), settings())).toEqual({ kind: 'drop' });
   });
 
-  it('列表里有但要重新开启（主机换了中转身份、钥匙不是现在的）：先退订，再在现在的登录下重新开启', () => {
-    const stale = device({ requiresReenable: true });
-    expect(reconcile(held(), settings(stale))).toEqual({ kind: 'reenable', device: stale });
+  it('列表里有但不再给它发（推送服务说没了、主机换了中转身份）：留着，等用户点「重新开启」', () => {
+    const goneAt = '2026-12-24T06:32:00.000Z';
+    expect(reconcile(held(), settings(device({ requiresReenable: true, goneAt })))).toEqual({ kind: 'stopped' });
+    expect(reconcile(held(), settings(device({ requiresReenable: true })))).toEqual({ kind: 'stopped' });
+  });
+
+  it('在这台设备上关闭过，但没有告诉到 Server：接着关完，失效的也一样', () => {
+    for (const one of [device(), device({ requiresReenable: true })])
+      expect(reconcile(held(), settings(one), false)).toEqual({ kind: 'close', device: one });
+    expect(reconcile(held(), settings(), false)).toEqual({ kind: 'drop' });
+    expect(reconcile(null, settings(device()), false)).toEqual({ kind: 'none' });
   });
 
   it('浏览器的订阅是别的公钥做的：本机退订，不管列表', () => {
@@ -252,5 +266,91 @@ describe('账号页打开时和 Server 的列表对账', () => {
 
   it('浏览器说不出公钥：只看列表', () => {
     expect(reconcile(held(null), settings(device()))).toEqual({ kind: 'keep', device: device() });
+  });
+});
+
+// The permission first, then the subscription, which a browser that cannot reach its push service never gets and
+// never says so (kb/plans/2026-12-25-notification-sound/page-alerts.md, A9).
+describe('开启系统通知', () => {
+  const json: PushSubscriptionJSON = { endpoint: 'https://web.push.apple.com/new', keys: { p256dh: 'p', auth: 'a' } };
+  const row = { id: 'psub_new' } as PushSubscriptionView;
+
+  function steps(parts: Partial<TurningOn> = {}) {
+    const calls: string[] = [];
+    const step =
+      <T>(name: string, run: () => Promise<T>) =>
+      (): Promise<T> => {
+        calls.push(name);
+        return run();
+      };
+    const turning: TurningOn = {
+      ask: step<NotificationPermission>('ask', parts.ask ?? (async () => 'granted')),
+      allowed: () => void calls.push('allowed'),
+      subscribe: step('subscribe', parts.subscribe ?? (async () => json)),
+      handIn: step('handIn', () => (parts.handIn ?? (async () => row))(json)),
+      replace: step('replace', parts.replace ?? (async () => {})),
+      belongsElsewhere: parts.belongsElsewhere ?? (() => false),
+    };
+    return { turning, calls };
+  }
+
+  it('先问权限，允许以后页面马上就能弹，再去订阅', async () => {
+    const { turning, calls } = steps();
+    expect(await turnOn(turning)).toEqual({ kind: 'on', json, subscription: row });
+    expect(calls).toEqual(['ask', 'allowed', 'subscribe', 'handIn']);
+  });
+
+  it.each(['denied', 'default'] as const)('没有允许（%s）：不去订阅', async (permission) => {
+    const { turning, calls } = steps({ ask: async () => permission });
+    expect(await turnOn(turning)).toEqual({ kind: 'refused', permission });
+    expect(calls).toEqual(['ask']);
+  });
+
+  it('推送服务一直不回答：到 10 秒停在「允许了，但没有推送」，之前一直等着', async () => {
+    vi.useFakeTimers();
+    try {
+      const { turning, calls } = steps({ subscribe: () => new Promise(() => {}) });
+      const done = vi.fn();
+      const result = turnOn(turning).finally(done);
+      await vi.advanceTimersByTimeAsync(SUBSCRIBE_LIMIT_MS - 1);
+      expect(done).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await result).toEqual({ kind: 'no_push', error: new PushServiceError() });
+      expect(calls).toEqual(['ask', 'allowed', 'subscribe']);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('推送服务直接报错：算连不上推送服务；之前主机的订阅退不掉是另一回事', async () => {
+    const refused = await turnOn(steps({ subscribe: () => Promise.reject(new DOMException('no', 'AbortError')) }).turning);
+    expect(refused).toMatchObject({ kind: 'no_push', error: { name: 'PushServiceError' } });
+    const kept = await turnOn(steps({ subscribe: () => Promise.reject(new PushReplaceError()) }).turning);
+    expect(kept).toMatchObject({ kind: 'no_push', error: { name: 'PushReplaceError' } });
+  });
+
+  it('订阅成了、没能交给 Server（例如补验通行密钥时取消了）：也停在没有推送，原因原样交回', async () => {
+    const error = new Error('cancelled');
+    const { turning, calls } = steps({ handIn: () => Promise.reject(error) });
+    expect(await turnOn(turning)).toEqual({ kind: 'no_push', error });
+    expect(calls).toEqual(['ask', 'allowed', 'subscribe', 'handIn']);
+  });
+
+  it('这个订阅是别的登录或别的主机的：退掉，订一个新的，只换一次', async () => {
+    const taken = new Error('conflict');
+    let tries = 0;
+    const { turning, calls } = steps({
+      handIn: async () => {
+        if (++tries === 1) throw taken;
+        return row;
+      },
+      belongsElsewhere: (error) => error === taken,
+    });
+    expect(await turnOn(turning)).toMatchObject({ kind: 'on' });
+    expect(calls).toEqual(['ask', 'allowed', 'subscribe', 'handIn', 'replace', 'subscribe', 'handIn']);
+    const always = steps({ handIn: () => Promise.reject(taken), belongsElsewhere: () => true });
+    expect(await turnOn(always.turning)).toEqual({ kind: 'no_push', error: taken });
+    expect(always.calls.filter((call) => call === 'replace')).toHaveLength(1);
   });
 });

@@ -1,13 +1,14 @@
 import { cn } from 'cn';
 import { File as FileIcon, FileCode, FileText, FileType2, Plus, RotateCw, TextCursorInput, X } from 'lucide-react';
 import { Dialog } from 'radix-ui';
-import { createContext, type ReactNode, useContext, useRef, useState } from 'react';
+import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from 'react';
 import { api, artifacts } from '@/app/runtime.ts';
 import { FaultBox } from '@/components/panel.tsx';
 import { Button } from '@/components/ui/button';
-import { FileDialog, Caption, opensInViewer, TILE, TileName } from '@/features/files/FileViewer.tsx';
+import { FileDialog, Caption, opensInViewer, TILE, TileName, VIEWER_FRAME } from '@/features/files/FileViewer.tsx';
 import { PreviewThumb } from '@/features/files/hosted-files.tsx';
-import { fileKind, formatSize } from '@/lib/files.ts';
+import { fileKind, formatSize, TEXT_LIMIT } from '@/lib/files.ts';
+import { textOpening } from '@/lib/text-opening.ts';
 import {
   type AttachmentPlace,
   attachmentCount,
@@ -18,14 +19,17 @@ import {
 } from '@/lib/attachments.ts';
 import type { AttachmentDraft, DraftAttachment } from './use-attachment-draft.ts';
 
-export interface LocalImageView {
-  name: string;
-  url: string;
-  what: string;
-}
+/** A file added on this page: an image, by its address in the page, or a text. */
+export type LocalFileView = { name: string; size: number; what: string } & ({ url: string } | { file: File });
 
-/** A page with its own viewer history can take over previews of unsent images. */
-export const OpenLocalImage = createContext<((image: LocalImageView) => void) | null>(null);
+/** A page with its own viewer history can take over previews of files not sent yet. */
+export const OpenLocalFile = createContext<((file: LocalFileView) => void) | null>(null);
+
+/** How a file added on this page can be looked at here; undefined: it cannot. A reload keeps none of its content. */
+function localView({ name, size, mime, url, file }: DraftAttachment, what: string): LocalFileView | undefined {
+  if (url) return { name, size, what, url };
+  return file && fileKind(mime) === 'text' ? { name, size, what, file } : undefined;
+}
 
 /**
  * The attachments of the issue form, under the description (kb/plans/2026-11-04-issue-attachments.md
@@ -34,7 +38,7 @@ export const OpenLocalImage = createContext<((image: LocalImageView) => void) | 
  * icon, name and size. × takes one out, with its placeholders (on a device with a mouse it shows on
  * hovering the tile, else always). A tile says when it is uploading, when its upload failed (重试),
  * and when the description does not refer to it (插入到描述). Pressing one opens it: the issue's own
- * in the artifact viewer, an image added here large. The input of a Coordinator uses it for the files
+ * in the artifact viewer, an image or a text added here large. The input of a Coordinator uses it for the files
  * of the user's words, with their words (`place`) and smaller tiles (`compact`); on a phone the tiles
  * stand in one line above its input (`row`), small, the line scrolling sideways.
  */
@@ -76,7 +80,12 @@ export function AttachmentStrip({
 }) {
   const input = useRef<HTMLInputElement>(null);
   const [opened, setOpened] = useState<DraftAttachment>();
-  const openImage = useContext(OpenLocalImage);
+  const openLocal = useContext(OpenLocalFile);
+  const open = (item: DraftAttachment) => {
+    const view = localView(item, place.unsaved);
+    if (view && openLocal) openLocal(view);
+    else setOpened(item);
+  };
   const loose = new Set(
     unreferenced(
       description,
@@ -86,6 +95,7 @@ export function AttachmentStrip({
   const saved = draft.items.flatMap((item) => (item.saved ? [attachmentRef(item.saved)] : []));
   const viewable = saved.filter(opensInViewer);
   const openedSaved = opened?.saved ? viewable.findIndex((ref) => ref.id === opened.saved!.fileId) : -1;
+  const openedLocal = opened && localView(opened, place.unsaved);
   const count = attachmentCount(draft.items.length);
   return (
     <section aria-label="附件" className={row ? 'space-y-1' : 'space-y-2'}>
@@ -127,10 +137,7 @@ export function AttachmentStrip({
               loose={loose.has(item.name)}
               place={place}
               disabled={disabled}
-              onOpen={() => {
-                if (item.url && openImage) openImage({ name: item.name, url: item.url, what: place.unsaved });
-                else setOpened(item);
-              }}
+              onOpen={() => open(item)}
               onRemove={() => onRemove(item.key)}
               onRetry={() => draft.retry(item.key)}
               onInsert={() => onInsert(item.name)}
@@ -154,10 +161,7 @@ export function AttachmentStrip({
                 item={item}
                 loose={loose.has(item.name)}
                 place={place}
-                onOpen={() => {
-                  if (item.url && openImage) openImage({ name: item.name, url: item.url, what: place.unsaved });
-                  else setOpened(item);
-                }}
+                onOpen={() => open(item)}
               />
               <button
                 type="button"
@@ -204,9 +208,7 @@ export function AttachmentStrip({
           onClose={() => setOpened(undefined)}
         />
       )}
-      {opened?.url && (
-        <LocalImage name={opened.name} url={opened.url} what={place.unsaved} onClose={() => setOpened(undefined)} />
-      )}
+      {openedLocal && <LocalFile view={openedLocal} onClose={() => setOpened(undefined)} />}
     </section>
   );
 }
@@ -278,7 +280,7 @@ function Tile({
   onOpen: () => void;
 }) {
   const note = tileNote(item, loose, place);
-  const opens = tileOpens(item, issueId);
+  const opens = tileOpens(item, issueId, place);
   const face = (
     <>
       <span
@@ -324,8 +326,9 @@ function tileNote(item: DraftAttachment, loose: boolean, place: AttachmentPlace)
 }
 
 /** Whether pressing a tile can show its file here. */
-function tileOpens(item: DraftAttachment, issueId: string | undefined): boolean {
-  return item.saved ? opensInViewer(attachmentRef(item.saved)) && issueId !== undefined : item.url !== undefined;
+function tileOpens(item: DraftAttachment, issueId: string | undefined, place: AttachmentPlace): boolean {
+  if (item.saved) return opensInViewer(attachmentRef(item.saved)) && issueId !== undefined;
+  return localView(item, place.unsaved) !== undefined;
 }
 
 /**
@@ -387,7 +390,7 @@ function RowTile({
         failed && 'border-danger-ink',
       )}
     >
-      {tileOpens(item, issueId) ? (
+      {tileOpens(item, issueId, place) ? (
         <button
           type="button"
           onClick={onOpen}
@@ -476,31 +479,84 @@ function TileAction({
   );
 }
 
-/** An image added on this page, large, from the page's own copy of it. */
-export function LocalImage({ name, url, what, onClose }: LocalImageView & { onClose: () => void }) {
+/** A file added on this page, large, from the page's own copy of it: it fills the window, as the files sent do. */
+export function LocalFile({ view, onClose }: { view: LocalFileView; onClose: () => void }) {
+  const { name, size, what } = view;
   return (
     <Dialog.Root open onOpenChange={(open) => !open && onClose()}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-[oklch(0.15_0.02_220/0.6)]" />
-        <Dialog.Content className="fixed inset-4 z-50 mx-auto flex max-w-6xl flex-col overflow-hidden rounded-lg border border-panel-edge bg-card text-card-foreground outline-none md:inset-8">
+        <Dialog.Content className={VIEWER_FRAME}>
           <div className="flex shrink-0 items-center gap-3 border-b border-panel-edge py-1.5 pr-1.5 pl-4">
-            <Dialog.Title className="min-w-0 flex-1 truncate font-mono text-sm font-bold">{name}</Dialog.Title>
-            <Dialog.Description className="sr-only">{what}</Dialog.Description>
+            <div className="min-w-0 flex-1">
+              <Dialog.Title className="truncate font-mono text-sm font-bold">{name}</Dialog.Title>
+              {'file' in view && (
+                <p className="font-mono text-xs text-muted-foreground tabular">{formatSize(size)}</p>
+              )}
+              <Dialog.Description className="sr-only">{what}</Dialog.Description>
+            </div>
             <Dialog.Close asChild>
               <Button variant="ghost" size="icon" aria-label="关闭">
                 <X />
               </Button>
             </Dialog.Close>
           </div>
-          <div className="flex min-h-0 flex-1 items-center justify-center bg-secondary p-4">
-            <img
-              src={url}
-              alt={name}
-              className="max-h-full max-w-full rounded-sm border border-input bg-card object-contain"
-            />
-          </div>
+          {'file' in view ? (
+            <LocalText name={name} file={view.file} />
+          ) : (
+            <div className="flex min-h-0 flex-1 items-center justify-center bg-secondary p-4">
+              <img
+                src={view.url}
+                alt={name}
+                className="max-h-full max-w-full rounded-sm border border-input bg-card object-contain"
+              />
+            </div>
+          )}
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
+  );
+}
+
+/** A text as the viewer shows one that was sent (FileViewer.tsx TextBody): its first megabyte. */
+function LocalText({ name, file }: { name: string; file: File }) {
+  const [read, setRead] = useState<{ text: string; cut: boolean } | { error: string }>();
+  useEffect(() => {
+    let gone = false;
+    const done = (value: typeof read) => !gone && setRead(value);
+    file
+      .slice(0, TEXT_LIMIT + 1)
+      .arrayBuffer()
+      .then(
+        (bytes) => done(textOpening(new Uint8Array(bytes), TEXT_LIMIT)),
+        // The file it was picked from is gone or changed since.
+        (error: unknown) => done({ error: error instanceof Error ? error.message : String(error) }),
+      );
+    return () => {
+      gone = true;
+    };
+  }, [file]);
+  if (!read) return <div aria-label="读取中" className="m-4 h-40 animate-pulse rounded-md bg-muted" />;
+  if ('error' in read)
+    return (
+      <div className="p-4">
+        <FaultBox title="读不到这个文件" detail={read.error} />
+      </div>
+    );
+  return (
+    <>
+      {read.cut && (
+        <p className="shrink-0 border-b border-rule bg-secondary px-4 py-2 text-[0.8125rem]">
+          文件有 <span className="font-mono tabular">{formatSize(file.size)}</span>，这里只显示开头{' '}
+          {formatSize(TEXT_LIMIT)}。
+        </p>
+      )}
+      <pre
+        tabIndex={0}
+        aria-label={`${name} 的内容`}
+        className="min-h-0 flex-1 overflow-auto px-4 py-3 font-mono text-xs leading-relaxed break-words whitespace-pre-wrap outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+      >
+        {read.text}
+      </pre>
+    </>
   );
 }

@@ -52,6 +52,7 @@ import {
   workTools,
 } from './tools/work-tools.ts';
 import { artifactTool } from './tools/artifact-tool.ts';
+import { type ProjectMove, projectMoved } from './worktrees/moved.ts';
 import { restoreWorkerWorktree, restoreWorktrees } from './worktrees/restore.ts';
 import { createWorktreeTool, removeWorktreeTool, useWorktreeTool } from './tools/worktree-tools.ts';
 import { scheduleDeliveries } from './control/attachments.ts';
@@ -159,6 +160,7 @@ import { overviewCard } from './components/overview-card.ts';
 import { workReport } from './components/work-report.ts';
 import { recapTools } from './tools/recap-tools.ts';
 import { recapChoices } from './components/recap.ts';
+import { type CardKind, writtenCards } from './components/cards.ts';
 import {
   callTool,
   callToolAsync,
@@ -318,6 +320,11 @@ export interface Coordinators {
   /** Before reopen: the worktrees that the sessions of its Workers run in and that were recycled, brought back. Never rejects. */
   restoreWorktrees(id: string): Promise<void>;
   /**
+   * The folder of a Project whose Coordinators have all ended is somewhere else now: what is kept by its path goes along, in
+   * the caller's transaction. Answers the worktrees that are inside it, where they are now.
+   */
+  projectMoved(tx: Tx, move: ProjectMove): string[];
+  /**
    * Before say with reactivate: the worktree of the archived Worker, when it was recycled. say refuses the Worker
    * (worktree_unavailable) when it did not come back. Never rejects.
    */
@@ -329,6 +336,8 @@ export interface Coordinators {
   overviewCard(id: string): ReturnType<typeof overviewCard>;
   workReport(id: string): ReturnType<typeof workReport>;
   recap(id: string): ReturnType<typeof recapChoices>;
+  /** Every Recap, or every Overview, there is a card of, the latest on top. */
+  cards(id: string, kind: CardKind): ReturnType<typeof writtenCards>;
   threadState(id: string): ReturnType<typeof threadState>;
   threadPage(id: string, page?: ThreadPage): ReturnType<typeof readThreadPage>;
   /**
@@ -595,6 +604,7 @@ export function createCoordinators(host: CoordinatorsHost, options: Coordinators
     end: (id, cause, scope) => end(ctx, id, cause, scope),
     reopen: (id, scope) => reopen(ctx, id, scope),
     restoreWorktrees: (id) => restoreWorktrees(ctx, id),
+    projectMoved,
     restoreWorkerWorktree: (id, name) => restoreWorkerWorktree(ctx, id, name),
     blocks: (id, ns) => readBlocks(ctx.db, id, ns),
     tasksWithNotes: (id) => tasksWithNotes(ctx.db, id, ctx.now()),
@@ -603,6 +613,7 @@ export function createCoordinators(host: CoordinatorsHost, options: Coordinators
     overviewCard: (id) => overviewCard(ctx.db, id),
     workReport: (id) => workReport(ctx.db, id, ctx.now()),
     recap: (id) => recapChoices(ctx.db, id),
+    cards: (id, kind) => writtenCards(ctx.db, id, kind),
     threadState: (id) => threadState(ctx.db, id),
     threadPage: (id, page) => readThreadPage(ctx.db, id, page),
     search: (id, input, viewer, start) =>

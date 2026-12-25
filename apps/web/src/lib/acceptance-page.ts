@@ -71,6 +71,9 @@ const PAGES: Record<
   },
 };
 
+/** An item in one line, by the number the Coordinator and the messages call it by. */
+export const itemName = ({ id, title }: Pick<PageItem, 'id' | 'title'>) => `${id} ${title}`;
+
 /** The items that stand together. */
 export interface PageGroup {
   at: Place | 'main';
@@ -83,7 +86,7 @@ export interface PageGroup {
 export interface PageSections {
   /** What the user said of the whole page the last time, and of items it no longer has. */
   whole: Said[];
-  gone: ({ title: string } & Pick<Said, 'text' | 'images'>)[];
+  gone: ({ id: string; title: string } & Pick<Said, 'text' | 'images'>)[];
   /** The items the user commented on, or marked a picture of, with what they said. */
   returned: { item: PageItem; said: Pick<Said, 'text' | 'images'>[] }[];
   /** Under the summary: that the Worker listed nothing as not done or not checked. */
@@ -126,7 +129,9 @@ export function pageSections(
   });
   return {
     whole: said.filter(({ item }) => !item),
-    gone: said.flatMap(({ item, missing, text, images }) => (item && missing ? [{ title: item.title, text, images }] : [])),
+    gone: said.flatMap(({ item, missing, text, images }) =>
+      item && missing ? [{ id: item.id, title: item.title, text, images }] : [],
+    ),
     returned: items.flatMap((item) => {
       const its = words.get(item.id);
       return its ? [{ item, said: its.map(({ text, images }) => ({ text, images })) }] : [];

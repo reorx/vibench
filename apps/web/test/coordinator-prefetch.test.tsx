@@ -154,12 +154,12 @@ it('预读还没回来就点开：同一份详情和 Thread 都只请求一次�
   expect(sync.coordinators.detail('c-search')).toBeUndefined();
 
   row.click();
-  for (let tries = 0; tries < 60 && router!.state.location.pathname !== '/coordinators/c-search'; tries += 1)
-    await frames();
-  for (let tries = 0; tries < 60 && sync.coordinators.detail('c-search') === undefined; tries += 1) {
+  // The page before stays until this read is back (app/coordinator-switch.ts), which takes the clock.
+  for (let tries = 0; tries < 60 && router!.state.location.pathname !== '/coordinators/c-search'; tries += 1) {
     await frames();
     await pass(10);
   }
+  expect(sync.coordinators.detail('c-search')).toBeDefined();
   await frames();
   expect(asked()).toEqual(['c-search']);
   expect(calls.getCoordinatorThread).toHaveBeenCalledTimes(1);

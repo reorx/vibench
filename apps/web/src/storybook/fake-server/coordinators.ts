@@ -47,6 +47,7 @@ import { type DemoCoordinator, freshCoordinator } from '../coordinator/home-demo
 import {
   blocksFor,
   blockView,
+  cardsView,
   defaultsHeld,
   detailView,
   overviewView,
@@ -95,6 +96,7 @@ type Calls = Pick<
   | 'getCoordinator'
   | 'getCoordinatorTask'
   | 'getCoordinatorQuestionGroup'
+  | 'listCoordinatorCards'
   | 'markCoordinatorActive'
   | 'markCoordinatorRead'
   | 'markCoordinatorDeputySeen'
@@ -783,6 +785,8 @@ export function coordinatorCalls(stage: Stage): Calls {
         if (!found) throw notFound();
         return found;
       }),
+    listCoordinatorCards: (id, kind) =>
+      stage.answer('listCoordinatorCards', () => ({ cards: cardsView(coordinatorOf(stage, id), kind) })),
     markCoordinatorActive: (id, { idleMs }) =>
       stage.answer('markCoordinatorActive', () => {
         coordinatorOf(stage, id);

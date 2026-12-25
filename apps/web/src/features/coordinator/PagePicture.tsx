@@ -1,8 +1,18 @@
-import { X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { Dialog } from 'radix-ui';
-import { type KeyboardEvent, type MouseEvent, type ReactNode, useLayoutEffect, useRef, useState } from 'react';
+import {
+  type KeyboardEvent,
+  type MouseEvent,
+  type PointerEvent,
+  type ReactNode,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import { artifacts } from '@/app/runtime.ts';
+import { useMediaQuery, WIDE_SCREEN } from '@/components/use-media-query.ts';
 import { ONLY_DOWNLOAD, usePreview } from '@/features/files/hosted-files.tsx';
+import { laid, type Place, sameScale, type Size, slidBy, stepTo } from '@/lib/large-picture.ts';
 import './acceptance-page.css';
 
 // A picture of an acceptance page (AcceptancePage.tsx): in its item, and large over the viewer. On the hosted page
@@ -17,10 +27,7 @@ export interface PictureSource {
   own?: boolean;
 }
 
-export interface Size {
-  width: number;
-  height: number;
-}
+export type { Size };
 
 type PictureProps = PictureSource & {
   /** Its own size, once it is read. */
@@ -110,14 +117,21 @@ function Unread({ why, onRetry }: { why?: string; onRetry: () => void }) {
   );
 }
 
-/** One of the pictures an item shows. */
+/** One of the pictures shown in turn. */
 export interface LargePicture {
-  /** 「以前」 or 「现在」; null when it is the only one. */
+  /** 「以前」 or 「现在」; null when it is not one of such a pair. */
   name: string | null;
-  source: PictureSource;
+  /** What it is called, for one without such a name. */
+  title?: string;
+  /** Undefined while it is looked for, null when it is not there. */
+  source: PictureSource | null | undefined;
 }
 
-/** The pictures of an item, one at a time over the viewer: fitted to the window, or at their own size once pressed. */
+/**
+ * Pictures that belong together, one at a time over the viewer: fitted to the window, or at their own size once
+ * pressed. The others are a press away at the sides, with the arrow keys, or with a finger. A press on the shadow round
+ * the picture closes the layer, and only the layer. `title`: for pictures that have none of their own.
+ */
 export function PictureLayer({
   title,
   pictures,
@@ -125,17 +139,19 @@ export function PictureLayer({
   onAt,
   onClose,
 }: {
-  title: string;
+  title?: string;
   pictures: readonly LargePicture[];
   at: number;
   onAt: (at: number) => void;
   onClose: () => void;
 }) {
-  const several = pictures.length > 1;
+  const count = pictures.length;
+  const names = pictures.flatMap(({ name }) => (name === null ? [] : [name]));
+  const step = (by: number) => onAt(stepTo(at, by, count));
   const keys = (event: KeyboardEvent) => {
-    if (!several || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return;
+    if (count < 2 || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return;
     event.preventDefault();
-    onAt(event.key === 'ArrowLeft' ? 0 : pictures.length - 1);
+    step(event.key === 'ArrowLeft' ? -1 : 1);
   };
   return (
     <Dialog.Root open onOpenChange={(open) => !open && onClose()}>
@@ -143,44 +159,253 @@ export function PictureLayer({
         <Dialog.Overlay className="fixed inset-0 z-[60] bg-[oklch(0.15_0.02_220/0.75)]" />
         <Dialog.Content data-annotation-ui aria-describedby={undefined} className="ap-large" onKeyDown={keys}>
           <div className="ap-large-head">
-            <Dialog.Title>{title}</Dialog.Title>
-            {several ? <Switch names={pictures.map(({ name }) => name!)} at={at} onAt={onAt} /> : null}
+            <Dialog.Title>{pictures[at]!.title ?? title}</Dialog.Title>
+            {count < 2 ? null : names.length === count ? (
+              <Switch names={names} at={at} onAt={onAt} />
+            ) : (
+              <span className="ap-large-count">
+                {at + 1} / {count}
+              </span>
+            )}
             <Dialog.Close className="ap-large-shut" aria-label="关闭大图">
               <X aria-hidden />
             </Dialog.Close>
           </div>
-          <Zoomed key={at} source={pictures[at]!.source} />
+          <Turning pictures={pictures} at={at} onStep={step} onClose={onClose} />
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
   );
 }
 
-function Zoomed({ source }: { source: PictureSource }) {
+/** How far the pointer may slip between a press and its release for it to be no drag, in pixels. */
+const SLIP = 10;
+/** How near to a side the mouse brings up its button, in pixels. */
+const REACH = 200;
+
+type Point = { x: number; y: number };
+const pointOf = ({ clientX: x, clientY: y }: MouseEvent): Point => ({ x, y });
+
+function Turning({
+  pictures,
+  at,
+  onStep,
+  onClose,
+}: {
+  pictures: readonly LargePicture[];
+  at: number;
+  onStep: (by: number) => void;
+  onClose: () => void;
+}) {
+  const wide = useMediaQuery(WIDE_SCREEN);
+  const several = pictures.length > 1;
+  const view = useRef<HTMLDivElement>(null);
   const area = useRef<HTMLDivElement>(null);
-  const [size, setSize] = useState<Size | null>(null);
-  /** Where it was pressed, as a share of the picture; null while it is fitted. */
-  const [spot, setSpot] = useState<{ x: number; y: number } | null>(null);
+  const box = useRef<HTMLDivElement>(null);
+  /** What there is for a picture in the area. */
+  const [room, setRoom] = useState<Size | null>(null);
+  const [sizes, setSizes] = useState<Readonly<Record<number, Size | undefined>>>({});
+  /** Where the picture was pressed, as a share of it; null while it is fitted. */
+  const [spot, setSpot] = useState<Point | null>(null);
+  const [near, setNear] = useState<'prev' | 'next' | null>(null);
+  /** Where the last press began on the shadow; null when it began on the picture or a control. */
+  const shadow = useRef<Point | null>(null);
+  /** Where the finger on the picture came down; null when there is none, or it moves the picture. */
+  const finger = useRef<Point | null>(null);
+  /** The finger slid to another picture: the click that may come of it is none. */
+  const slid = useRef(false);
+
+  const full = spot !== null;
+  const both = pictures.map((_, each) => sizes[each]);
+  /** The old and the new of the same thing: one stands exactly where the other does. */
+  const pair = pictures.every(({ name }) => name !== null) && sameScale(both);
+  const [last, setLast] = useState(at);
+  if (last !== at) {
+    setLast(at);
+    if (!pair) setSpot(null);
+  }
+  const placeOf = (each: number, full: boolean): Place | undefined => {
+    const size = sizes[each];
+    if (!room || !size) return undefined;
+    return pair ? laid(both as Size[], room, full)[each] : laid([size], room, full)[0];
+  };
+  const [fitted, most] = [placeOf(at, false), placeOf(at, true)];
+  /** Fitted it is as large as it gets. */
+  const whole = !!fitted && !!most && fitted.width >= most.width;
+  const reach = full ? (pair ? [0, 1] : [at]).flatMap((each) => placeOf(each, true) ?? []) : [];
+
   useLayoutEffect(() => {
-    const { current } = area;
-    if (!spot || !current) return;
-    current.scrollLeft = spot.x * current.scrollWidth - current.clientWidth / 2;
-    current.scrollTop = spot.y * current.scrollHeight - current.clientHeight / 2;
+    const inside = area.current!;
+    const measure = () => {
+      const pad = getComputedStyle(inside);
+      const [across, down] = [pad.paddingLeft, pad.paddingTop].map((side) => 2 * Number.parseFloat(side));
+      setRoom({ width: inside.clientWidth - across!, height: inside.clientHeight - down! });
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(inside);
+    return () => observer.disconnect();
+  }, []);
+  useLayoutEffect(() => {
+    const shown = box.current!.querySelector<HTMLElement>('.ap-large-one:not([aria-hidden])');
+    if (!spot || !shown) return;
+    const { clientWidth, clientHeight } = area.current!;
+    const { offsetLeft, offsetTop } = box.current!;
+    area.current!.scrollLeft = offsetLeft + shown.offsetLeft + spot.x * shown.offsetWidth - clientWidth / 2;
+    area.current!.scrollTop = offsetTop + shown.offsetTop + spot.y * shown.offsetHeight - clientHeight / 2;
   }, [spot]);
+  // A scroll bar that takes room is not to be under the button.
+  useLayoutEffect(() => {
+    const { offsetWidth, clientWidth } = area.current!;
+    view.current!.style.setProperty('--bar', `${offsetWidth - clientWidth}px`);
+  });
+
+  const look = (event: PointerEvent) => {
+    if (event.pointerType !== 'mouse') return;
+    const { left, right } = view.current!.getBoundingClientRect();
+    const reach = Math.min(REACH, (right - left) / 4);
+    setNear(event.clientX - left < reach ? 'prev' : right - event.clientX < reach ? 'next' : null);
+  };
+  const down = (event: PointerEvent) => {
+    shadow.current = event.target === event.currentTarget ? pointOf(event) : null;
+    slid.current = false;
+    const slides = several && !full && event.pointerType !== 'mouse' && event.isPrimary;
+    finger.current = slides ? pointOf(event) : null;
+  };
+  const up = (event: PointerEvent) => {
+    const from = finger.current;
+    finger.current = null;
+    // Pinched larger by the browser, the finger moves what is seen of the page.
+    if (!from || (window.visualViewport?.scale ?? 1) > 1.01) return;
+    const by = slidBy(from, pointOf(event));
+    if (by === 0) return;
+    slid.current = true;
+    onStep(by);
+  };
   const press = (event: MouseEvent) => {
-    const picture = area.current?.querySelector('img')?.getBoundingClientRect();
-    if (spot) return setSpot(null);
-    // As large as it gets already.
-    if (!picture || !size || picture.width >= size.width) return;
-    setSpot({
-      x: (event.clientX - picture.left) / picture.width,
-      y: (event.clientY - picture.top) / picture.height,
-    });
+    if (slid.current) {
+      slid.current = false;
+      return;
+    }
+    // The shadow is the area itself. A drag that ends elsewhere than it began is a click on the area too.
+    if (event.target === event.currentTarget) {
+      const from = shadow.current;
+      if (from && Math.hypot(event.clientX - from.x, event.clientY - from.y) <= SLIP) onClose();
+      return;
+    }
+    if (full) return setSpot(null);
+    if (!(event.target instanceof HTMLImageElement) || !fitted || whole) return;
+    const { left, top, width, height } = event.target.getBoundingClientRect();
+    setSpot({ x: (event.clientX - left) / width, y: (event.clientY - top) / height });
+  };
+  const sizeOf = (each: number, size: Size | undefined) => setSizes((held) => ({ ...held, [each]: size }));
+  /** The one shown, and those a press away, which are read before it. */
+  const drawn = new Set([at, stepTo(at, -1, pictures.length), stepTo(at, 1, pictures.length)]);
+  const button = (side: 'prev' | 'next') => {
+    const by = side === 'prev' ? -1 : 1;
+    const { name, title } = pictures[stepTo(at, by, pictures.length)]!;
+    return (
+      <StepButton
+        side={side}
+        to={name ?? title ?? ''}
+        onPress={() => onStep(by)}
+        onScroll={(x, y) => area.current!.scrollBy(x, y)}
+      />
+    );
   };
   return (
-    <div ref={area} className={`ap-large-area${spot ? ' full' : ''}`} onClick={press}>
-      <Picture {...source} onSize={setSize} />
+    <div
+      ref={view}
+      className="ap-large-view"
+      data-near={near ?? undefined}
+      onPointerMove={look}
+      onPointerLeave={() => setNear(null)}
+    >
+      <div
+        ref={area}
+        className={`ap-large-area${full ? ' full' : ''}`}
+        onPointerDown={down}
+        onPointerUp={up}
+        onPointerCancel={() => {
+          finger.current = null;
+        }}
+        onClick={press}
+      >
+        <div
+          ref={box}
+          className="ap-large-box"
+          style={{
+            minWidth: Math.max(0, ...reach.map(({ left, width }) => left + width)),
+            minHeight: Math.max(0, ...reach.map(({ top, height }) => top + height)),
+          }}
+        >
+          {pictures.map(({ source }, each) => {
+            if (!drawn.has(each)) return null;
+            const place = placeOf(each, full && (pair || each === at));
+            return (
+              <div
+                key={each}
+                className={`ap-large-one${place ? ' laid' : ''}${whole ? ' whole' : ''}`}
+                style={place}
+                aria-hidden={each !== at || undefined}
+              >
+                {source ? (
+                  <Picture
+                    {...source}
+                    onSize={(size) => sizeOf(each, size)}
+                    onFail={() => sizeOf(each, undefined)}
+                  />
+                ) : source === null ? (
+                  <span className="ap-lost">图不在了</span>
+                ) : (
+                  <span aria-label="图片读取中" className="ap-reading" />
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+      {several && wide ? (
+        <>
+          {button('prev')}
+          {button('next')}
+        </>
+      ) : null}
     </div>
+  );
+}
+
+/** At a side of the picture: the way to the one before or the next, and what that is. */
+function StepButton({
+  side,
+  to,
+  onPress,
+  onScroll,
+}: {
+  side: 'prev' | 'next';
+  to: string;
+  onPress: () => void;
+  /** It lies over what scrolls. */
+  onScroll: (x: number, y: number) => void;
+}) {
+  const [Arrow, words] = side === 'prev' ? [ChevronLeft, '上一张'] : [ChevronRight, '下一张'];
+  return (
+    <button
+      type="button"
+      className={`ap-large-step ${side}`}
+      aria-label={`${words}：${to}`}
+      // Pressed with the mouse it does not take the focus, which would keep it in sight once the mouse is gone.
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={onPress}
+      onWheel={({ deltaX, deltaY }) => onScroll(deltaX, deltaY)}
+    >
+      <span className="sign">
+        <Arrow aria-hidden />
+      </span>
+      <span className="to">
+        <span>{to}</span>
+      </span>
+    </button>
   );
 }
 

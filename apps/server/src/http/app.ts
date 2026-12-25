@@ -4,8 +4,11 @@ import { heldGate } from './held-gate.ts';
 import { serverVersions, versionGate } from './version.ts';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { CHALLENGE_TTL_MS } from '../auth/challenges.ts';
+import type { CoordinatorNotices } from '../domain/coordinator-notices.ts';
+import type { PageAlerts } from '../domain/page-alerts.ts';
 import type { PushOwner, PushService } from '../domain/push.ts';
 import { pushRenameBody, pushSubscribeBody } from './schemas.ts';
+import { CUSTOM_SOUND_LIMITS } from '@vibench/connection/notification-sounds';
 import type { CliClientService } from '../auth/cli-clients.ts';
 import { cliApproveBody, cliPollBody, cliRequestBody, cliUpdateBody } from './schemas.ts';
 import { authenticateAgentSession, authenticateSession, clientAuthor, codingAuthor } from '../domain/agent-access.ts';
@@ -38,12 +41,17 @@ import type { HostPairingState } from '../relay/host.ts';
 import { passkeyLinkBody, passkeyRegisterBody, passkeyRenameBody, webAuthnBody } from './schemas.ts';
 import type { FollowUpAgentSettingsService } from '../domain/follow-up-agent-settings.ts';
 import type { AppearanceSettingsService } from '../domain/appearance.ts';
+import type { NotificationSettingsService } from '../domain/notification-settings.ts';
+import type { NotificationSoundsService } from '../domain/notification-sounds.ts';
 import type { SetupGuideService } from '../domain/setup-guide/service.ts';
 import type { ClaudeRuntimeSettingsService } from '../domain/claude-runtime.ts';
 import type { ClaudeApiCredentialsService } from '../domain/claude-api-credentials.ts';
 import { saveClaudeApiCredentialsBody, testClaudeApiCredentialsBody } from './schemas.ts';
 import {
   saveAppearanceBody,
+  saveNotificationSettingsBody,
+  notificationSoundName,
+  renameNotificationSoundBody,
   saveClaudeRuntimeSettingsBody,
   saveFollowUpAgentSettingsBody,
   setupGuideBody,
@@ -85,7 +93,7 @@ import {
 import { getConnInfo } from '@hono/node-server/conninfo';
 import type { IncomingMessage } from 'node:http';
 import { isLanWebAddress } from './web-entry.ts';
-import { fromThisMachine } from './loopback.ts';
+import { isLocalRequest } from './loopback.ts';
 import type { PairingService } from '../domain/pairing.ts';
 import {
   createSessionBody,
@@ -112,11 +120,14 @@ import type {
   DevicePermissionRequestMode,
   PushEvent,
   RequestDevicePermissionResponse,
+  StreamAlertClaim,
   StreamSessionsResponse,
 } from '@vibench/http';
 import {
   devicePermissionParam,
   requestDevicePermissionBody,
+  streamAlertClaimBody,
+  streamAlertsBody,
   streamQuerySessionIds,
   streamSessionsBody,
 } from './schemas.ts';
@@ -163,6 +174,8 @@ import type { DeviceChecks } from '../domain/device-checks.ts';
 import type { DevicePermissions } from '../domain/device-permissions.ts';
 import type { VersionAddress } from '../domain/issue-sessions/issue-items.ts';
 import type { IssueService } from '../domain/issue-service.ts';
+import type { DeviceFolders } from '../domain/device-folders.ts';
+import type { ProjectManagement } from '../domain/project-management.ts';
 import type { ProjectService } from '../domain/projects.ts';
 import type { IssueSessionService } from '../domain/issue-sessions/service.ts';
 import { requireWritable } from '../domain/issue-sessions/guards.ts';
@@ -183,6 +196,7 @@ import {
   coordinatorMessageBody,
   coordinatorHandBackBody,
   coordinatorWorkerDisplayBody,
+  coordinatorCardsQuery,
   coordinatorQuestionGroupParam,
   coordinatorGroupAnswerBody,
   coordinatorPresenceBody,
@@ -205,7 +219,12 @@ import {
   compactBody,
   moveIssueBody,
   previewBody,
+  deleteProjectBody,
   projectBody,
+  updateProjectBody,
+  foldersQuery,
+  createFolderBody,
+  openFolderDialogBody,
   resumeBody,
   continueBody,
   reviewBody,
@@ -237,6 +256,8 @@ export interface HttpDeps {
   localDeviceId: () => string | null;
   passkeys: PasskeyService;
   push: PushService;
+  pageAlerts: PageAlerts;
+  coordinatorNotices: CoordinatorNotices;
   devices: DeviceService;
   herdr: HerdrDirectory;
   herdrTerminals: TerminalHub;
@@ -250,6 +271,8 @@ export interface HttpDeps {
   coordinator: CoordinatorService;
   agentSessions: SessionsApi;
   projects: ProjectService;
+  projectManagement: ProjectManagement;
+  deviceFolders: DeviceFolders;
   issues: IssueService;
   /** The entries for the user's commands on the Issues' sessions (issue-on-sessions.md 6BC). */
   issueSessions: IssueSessionService;
@@ -263,6 +286,8 @@ export interface HttpDeps {
   claudeRuntimeSettings: ClaudeRuntimeSettingsService;
   claudeApiCredentials: ClaudeApiCredentialsService;
   appearanceSettings: AppearanceSettingsService;
+  notificationSettings: NotificationSettingsService;
+  notificationSounds: NotificationSoundsService;
   setupGuide: SetupGuideService;
 }
 
@@ -357,10 +382,7 @@ export function createHttpApp(deps: HttpDeps): Hono<Env> {
       }),
     );
     // A dispatcher on this Mac (the installed host's own) is told the loopback address: tunnels have no node request.
-    const incoming = (c.env as { incoming?: IncomingMessage } | undefined)?.incoming;
-    return c.json(
-      deps.pairing.redeem(body, getConnInfo(c).remote.address ?? 'unknown', !!incoming && fromThisMachine(incoming)),
-    );
+    return c.json(deps.pairing.redeem(body, getConnInfo(c).remote.address ?? 'unknown', isLocalRequest(c.env)));
   });
 
   // Hono answers a HEAD with the GET route's headers; the method lets a download skip its body.
@@ -695,6 +717,31 @@ export function createHttpApp(deps: HttpDeps): Hono<Env> {
     const version = deps.agentVersions.start(c.req.param('id'), agent, c.get('user').id);
     return c.json({ version } satisfies AgentUpdateResponse, 202);
   });
+  app.get('/api/devices/:id/folders/places', async (c) =>
+    c.json(await deps.deviceFolders.places(c.req.param('id'), isLocalRequest(c.env))),
+  );
+  app.get('/api/devices/:id/folders', async (c) => {
+    const { path, hidden } = parse(foldersQuery, c.req.query());
+    return c.json(await deps.deviceFolders.list(c.req.param('id'), path, hidden === '1'));
+  });
+  app.get('/api/devices/:id/folders/check', async (c) => {
+    const { path } = parse(foldersQuery, c.req.query());
+    return c.json(await deps.deviceFolders.check(c.req.param('id'), path));
+  });
+  app.post('/api/devices/:id/folders', async (c) =>
+    c.json(await deps.deviceFolders.create(c.req.param('id'), await readBody(c, createFolderBody)), 201),
+  );
+  app.post('/api/devices/:id/folders/dialog', async (c) => {
+    const input = await readBody(c, openFolderDialogBody);
+    return c.json(await deps.deviceFolders.openDialog(c.req.param('id'), input, isLocalRequest(c.env)), 202);
+  });
+  app.get('/api/devices/:id/folders/dialog/:dialogId', (c) =>
+    c.json(deps.deviceFolders.dialog(c.req.param('id'), c.req.param('dialogId'))),
+  );
+  app.delete('/api/devices/:id/folders/dialog/:dialogId', async (c) => {
+    await deps.deviceFolders.closeDialog(c.req.param('id'), c.req.param('dialogId'));
+    return c.body(null, 204);
+  });
   app.get('/api/devices/pairings/:id', (c) => c.json(deps.pairing.status(c.req.param('id'))));
   app.post('/api/devices/pairings', async (c) => {
     verified(c, auth);
@@ -832,6 +879,7 @@ export function createHttpApp(deps: HttpDeps): Hono<Env> {
   app.get('/api/deck/issues/:id', (c) =>
     c.json(deckIssue(deps.db, c.req.param('id'), parse(deckIssueQuery, c.req.query()), deps.now(), failureCap)),
   );
+  app.get('/api/deck/project-list', (c) => c.json(deps.projectManagement.list()));
   app.get('/api/deck/coordinators', (c) => {
     const query = parse(deckScopeQuery, c.req.query());
     return c.json(deckCoordinators(deps.db, query, deps.now(), failureCap, c.get('user').id));
@@ -936,6 +984,10 @@ export function createHttpApp(deps: HttpDeps): Hono<Env> {
   app.get('/api/coordinators/:id/question-groups/:group', (c) => {
     const group = parse(coordinatorQuestionGroupParam, c.req.param('group'));
     return c.json(deps.coordinator.questionGroup(c.req.param('id'), group));
+  });
+  app.get('/api/coordinators/:id/cards', (c) => {
+    const { kind } = parse(coordinatorCardsQuery, c.req.query());
+    return c.json(deps.coordinator.cards(c.req.param('id'), kind));
   });
   app.patch('/api/coordinators/:id', async (c) => {
     const input = await readBody(c, coordinatorSettingsBody);
@@ -1135,10 +1187,32 @@ export function createHttpApp(deps: HttpDeps): Hono<Env> {
   app.get('/api/projects', (c) => c.json({ projects: projects.listSummaries() }));
 
   app.post('/api/projects', async (c) => {
-    const { project, dir } = await projects.add(await readBody(c, projectBody));
-    deps.bus.publish([{ type: 'deck.changed', projectId: project.id }]);
-    return c.json({ project, dir }, 201);
+    const added = await projects.add(await readBody(c, projectBody));
+    deps.bus.publish([{ type: 'deck.changed', projectId: added.project.id }]);
+    return added.restored ? c.json(added, 200) : c.json(added, 201);
   });
+
+  app.get('/api/projects/:projectId/details', (c) =>
+    c.json(deps.projectManagement.details(c.req.param('projectId'))),
+  );
+
+  app.patch('/api/projects/:projectId', async (c) => {
+    const body = await readBody(c, updateProjectBody);
+    const id = c.req.param('projectId');
+    const { projectManagement } = deps;
+    return c.json({
+      project: 'name' in body ? projectManagement.rename(id, body.name) : await projectManagement.move(id, body.path),
+    });
+  });
+
+  app.delete('/api/projects/:projectId', async (c) => {
+    const seen = await readBody(c, deleteProjectBody);
+    return c.json(deps.projectManagement.remove(c.req.param('projectId'), seen));
+  });
+
+  app.post('/api/projects/:projectId/restore', (c) =>
+    c.json({ project: deps.projectManagement.restore(c.req.param('projectId')) }),
+  );
 
   app.get('/api/projects/:projectId', async (c) => {
     const id = c.req.param('projectId');
@@ -1349,6 +1423,31 @@ export function createHttpApp(deps: HttpDeps): Hono<Env> {
     const { settings } = await readBody(c, saveAppearanceBody);
     return c.json(deps.appearanceSettings.save(c.get('user').id, settings));
   });
+  // Which types of a Coordinator's notices the account wants, and their sounds (通知类型).
+  app.get('/api/notification-settings', (c) => c.json(deps.notificationSettings.get(c.get('user').id)));
+  app.put('/api/notification-settings', async (c) => {
+    const settings = await readBody(c, saveNotificationSettingsBody);
+    return c.json(deps.notificationSettings.save(c.get('user').id, settings));
+  });
+  // The sounds the account recorded (我的提示音): the file as the body, its name in the query, as an attachment's.
+  app.post('/api/notification-sounds', async (c) => {
+    const name = parse(notificationSoundName, c.req.query('name'));
+    const wav = await readBodyBytes(c.req.raw, CUSTOM_SOUND_LIMITS.maxBytes);
+    return c.json(deps.notificationSounds.add(c.get('user').id, name, wav), 201);
+  });
+  app.get('/api/notification-sounds/:id', (c) => {
+    const wav = deps.notificationSounds.bytes(c.get('user').id, c.req.param('id'));
+    // The bytes behind an ID never change.
+    const headers = { 'Content-Type': 'audio/wav', 'Cache-Control': 'private, max-age=31536000, immutable' };
+    return c.body(new Uint8Array(wav), 200, { ...headers, 'Content-Length': String(wav.length) });
+  });
+  app.patch('/api/notification-sounds/:id', async (c) => {
+    const { name } = await readBody(c, renameNotificationSoundBody);
+    return c.json(deps.notificationSounds.rename(c.get('user').id, c.req.param('id'), name));
+  });
+  app.delete('/api/notification-sounds/:id', (c) =>
+    c.json(deps.notificationSounds.remove(c.get('user').id, c.req.param('id'))),
+  );
   // 设置向导: which of the six steps are done, and the user's decisions in it.
   app.get('/api/setup-guide', async (c) => c.json(await deps.setupGuide.get(c.get('user').id)));
   app.post('/api/setup-guide', async (c) =>
@@ -1567,10 +1666,15 @@ export function createHttpApp(deps: HttpDeps): Hono<Env> {
       registry: streams,
       budget: tunnelContextOf(c.req.raw)?.budget,
       identity: c.get('authenticated'),
-      subscribe: (send) =>
-        deps.bus.subscribe((event) => {
+      subscribe: (send) => {
+        const unsubscribe = deps.bus.subscribe((event) => {
           if (wanted(event)) send(event);
-        }, c.get('user').id),
+        }, c.get('user').id);
+        return () => {
+          unsubscribe();
+          deps.pageAlerts.drop(streamId);
+        };
+      },
     });
     return new Response(body, {
       headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' },
@@ -1581,12 +1685,30 @@ export function createHttpApp(deps: HttpDeps): Hono<Env> {
     const { sessionIds } = await readBody(c, streamSessionsBody);
     const { loginHash } = c.get('authenticated');
     const held = streams.replaceSessions(c.req.param('streamId'), loginHash, sessionIds);
-    if (!held) throw new AppError(404, 'stream_not_found', '这条推送连接已经不在了');
+    if (!held) throw streamNotFound();
     return c.json({ sessionIds: held } satisfies StreamSessionsResponse);
+  });
+
+  app.put('/api/stream/:streamId/alerts', async (c) => {
+    const { notifies, endpoint } = await readBody(c, streamAlertsBody);
+    const streamId = c.req.param('streamId');
+    if (!streams.has(streamId, c.get('authenticated').loginHash)) throw streamNotFound();
+    const subscriptionId = endpoint === null ? null : deps.push.idOf(c.get('user').id, endpoint);
+    deps.pageAlerts.declare(streamId, { notifies, subscriptionId });
+    return c.body(null, 204);
+  });
+
+  app.post('/api/stream/:streamId/alerts/claim', async (c) => {
+    const { key } = await readBody(c, streamAlertClaimBody);
+    const streamId = c.req.param('streamId');
+    if (!streams.has(streamId, c.get('authenticated').loginHash)) throw streamNotFound();
+    return c.json({ show: deps.coordinatorNotices.claim(streamId, key) } satisfies StreamAlertClaim);
   });
 
   return app;
 }
+
+const streamNotFound = () => new AppError(404, 'stream_not_found', '这条推送连接已经不在了');
 
 /** A version is addressed by its number within its item. */
 function versionAddress(c: Ctx): VersionAddress {

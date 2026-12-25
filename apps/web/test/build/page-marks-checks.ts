@@ -32,6 +32,7 @@ const TABS = `<!doctype html><html lang="zh"><head><style>
 export const checkPageMarks = (engine: BrowserType) => {
   let browser: Browser;
   let page: Page;
+  let turns = 0;
   beforeAll(async () => {
     browser = await engine.launch();
   }, 60_000);
@@ -72,6 +73,12 @@ export const checkPageMarks = (engine: BrowserType) => {
       [type, count] as const,
     );
     return (await all(type)).at(-1)!;
+  }
+  /** Once what a key has the script say, after the page had its turn, was heard: a word of the page's own comes behind it. */
+  async function turned(frame: Frame): Promise<void> {
+    const word = `turned ${++turns}`;
+    await frame.evaluate((word) => setTimeout(() => parent.postMessage({ vibenchMark: { type: word } }, '*')), word);
+    await heard(word as PageSays['type']);
   }
   const clicks = (frame: Frame) => frame.evaluate(() => (window as unknown as { clicks: number }).clicks);
   const middle = (frame: Frame, selector: string) =>
@@ -339,5 +346,57 @@ export const checkPageMarks = (engine: BrowserType) => {
     await touch('pointerdown', 3, x, y);
     await touch('pointerup', 3, x, y);
     expect((await heard('picked')).place.words).toBe('读者');
+  });
+
+  // A page seldom says that it had a use for Escape (preventDefault): that it changed shows it.
+  const LAYERS = `<!doctype html><body><p id="text">正文</p><input id="field" value="写了一半">
+    <div id="layer">自己的弹层</div><dialog id="native">浏览器的弹窗</dialog><script>
+      addEventListener('keydown', (event) => { if (event.key === 'Escape') layer.hidden = true });
+      native.addEventListener('keydown', (event) => event.stopPropagation());
+      text.onclick = () => native.showModal();
+      layer.onclick = () => addEventListener('keydown', (event) => event.preventDefault());
+    </script>`;
+
+  it('没在标注时按 Esc：页面自己先用，关掉它自己的弹层；没有可关的了，才告诉查看器', async () => {
+    const frame = await opened(LAYERS);
+    const escaped = async () => {
+      await page.keyboard.press('Escape');
+      await turned(frame);
+      return (await all('escaped')).length;
+    };
+    await frame.locator('#field').click();
+    expect(await escaped()).toBe(0);
+    expect(await frame.locator('#layer').isVisible()).toBe(false);
+    // In a field it only leaves the field.
+    expect(await frame.evaluate(() => document.activeElement?.id)).toBe('field');
+    expect(await escaped()).toBe(0);
+    expect(await frame.evaluate(() => document.activeElement?.id)).toBe('');
+    expect(await frame.locator('#field').inputValue()).toBe('写了一半');
+    expect(await escaped()).toBe(1);
+
+    await frame.locator('#text').click();
+    expect(await frame.locator('#native').isVisible()).toBe(true);
+    expect(await escaped()).toBe(1);
+    expect(await frame.locator('#native').isVisible()).toBe(false);
+    expect(await escaped()).toBe(2);
+
+    await frame.evaluate(() => {
+      const layer = document.querySelector<HTMLElement>('#layer')!;
+      layer.hidden = false;
+    });
+    await frame.locator('#layer').click();
+    expect(await escaped()).toBe(2);
+    expect(await escaped()).toBe(2);
+  });
+
+  it('标注时按 Esc：页面收不到，只告诉查看器一次', async () => {
+    const frame = await opened(LAYERS);
+    await frame.locator('#field').click();
+    await aim();
+    await heard('ready', 2);
+    await page.keyboard.press('Escape');
+    await turned(frame);
+    expect(await all('escaped')).toHaveLength(1);
+    expect(await frame.locator('#layer').isVisible()).toBe(true);
   });
 };

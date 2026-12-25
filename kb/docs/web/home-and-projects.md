@@ -1,6 +1,6 @@
 ---
 created: 2026-11-04
-updated: 2026-12-23
+updated: 2026-12-25
 tags:
   - web
   - navigation
@@ -29,13 +29,13 @@ tags:
 | `/v1`、`/v1/projects` | Signal Box [首页](#首页)、[项目列表](#项目列表) | 同左 |
 | `/v1/projects/:projectId`、`/v1/projects/:projectId/board` | 项目内的 Issue 列表、看板 | 同左 |
 
-旧书签替换当前历史项，保留查询、锚点和来源状态。`/home` 转到 `/v1`，`/projects` 和 `/coordinators` 转到 `/`，项目地址去掉结尾的 `/deck`。项目地址带 `state` 时去旧版列表。其他旧页面按 `app/legacy-routes.ts` 逐条加 `/v1`。
+旧书签替换当前历史项，保留查询、锚点和来源状态。`/home` 转到 `/v1`，`/coordinators` 转到 `/`，项目地址去掉结尾的 `/deck`。项目地址带 `state` 时去旧版列表。其他旧页面按 `app/legacy-routes.ts` 逐条加 `/v1`。
 
 点左栏格子或右栏项目行切换范围，浏览器后退、前进也切换三栏。在项目 Deck 临时缩窄窗口，地址保留，显示 Coordinator 列表，拉宽回到原范围。找不到项目时可以「回到全部」。
 
 「全部」后面先列最近有活动的五个项目，其余点「另外 N 个」展开。选中的项目在前五名以外时，列表自动展开。Issue 的创建、更新、评论和 Coordinator 的创建、Thread 新条目都算活动。圆点表示项目有新活动，首次不标，在本机按主机和用户分别记。格子里的等待数就是下文「等你处理」的条数，不含 Signal Box 里等你的 Issue。另有进行中的 Coordinator 数和 `open` 的 Issue 数。
 
-左栏的 ＋ 随时能添加 Project。没有项目时中栏也给添加入口。选定项目后，齿轮打开 `/projects/:projectId/settings`，可查看名称、设备和目录。管理设备、看板，以及按状态筛选、排序 Issue，都在 Signal Box 里。
+左栏的 ＋ 随时能添加 Project。没有项目时中栏也给添加入口。同一行的「Project 管理」打开 [Project 管理](#project-管理)，选定项目后，齿轮打开它的设置。管理设备、看板，以及按状态筛选、排序 Issue，都在 Signal Box 里。
 
 ### 同一个输入框，开工或记事
 
@@ -72,19 +72,27 @@ tags:
 
 两个选择记在这个浏览器里（`vibench.deck.waits.v1`），首页和工作页的左栏共用，别的标签页跟着变。存储不可用时只在当前页面有效。规则在 `lib/deck-waits.ts`。按钮的提示在上方，不盖住列表；组名没有提示。手机的「等你处理」（`MobileInbox.tsx`）另有自己的先后，没有这两个按钮。
 
-「进行中的 Coordinator」按最近活动排序，带出关联的 Issue 编号。「最近结束的」收近 7 天的记录，展开可重开。从这里、等待列表、开工框或抽屉进入[工作页](../coordinator/ui/02-work.md)，点 Home 或成功执行 End 后回到来时的范围。直接打开工作页时回到这个 Coordinator 的项目。窄屏下 End 成功后回到 Coordinator 待办首页。End 失败时留在工作页显示原因，其他窗口结束的 Coordinator 仍可在原地只读查看。工作页的左栏也能切成「全部」的这两个列表，并用同一份稿子[新建](../coordinator/ui/02-work.md#所有-coordinator)，改它们的行或输入框时两处都看。
+「进行中的 Coordinator」默认最近活动的在上，带出关联的 Issue 编号。标题右边是同样的两个按钮，没有进行中的时不出现：
+
+- **按 Project 分组**。一个 Project 一组，行里不再写 Project。组跟着各组最上面那一个：最近有活动的 Project 在上，换成最久没动的在上时也跟着换，不按名字排。
+- **换先后**。最久没动的在上是把 Server 给的次序整个倒过来，组和组里一起换。
+- **收起的 Project 一直收着**，刷新和换 Coordinator 都还在，因为等你的事都列在上面的「等你处理」里。只看一个 Project 时，它的组每次都先打开，在那里收起不影响「全部」。
+
+这两个选择和收起的 Project 记在 `vibench.deck.coordinators.v1`，首页和左栏共用，和「等你处理」互不影响。规则在 `lib/deck-coordinators.ts`，按钮和组的样子两个列表共用 `features/deck/ListGroup.tsx`。
+
+「最近结束的」收近 7 天的记录，展开可重开，不分组，也不跟着换先后。从这里、等待列表、开工框或抽屉进入[工作页](../coordinator/ui/02-work.md)，点 Home 或成功执行 End 后回到来时的范围。直接打开工作页时回到这个 Coordinator 的项目。窄屏下 End 成功后回到 Coordinator 待办首页。End 失败时留在工作页显示原因，其他窗口结束的 Coordinator 仍可在原地只读查看。工作页的左栏也能切成「全部」的这两个列表，并用同一份稿子[新建](../coordinator/ui/02-work.md#所有-coordinator)，改它们的行或输入框时两处都看。
 
 「进行中的 Coordinator」的行能直接结束，两个列表一样：鼠标或键盘移到一行，时间下面出现 ⋯，里面是「结束」。配置文件里写了额度提醒的规则时，「结束」上面还有「关闭额度提醒」或「打开额度提醒」，不用确认，和工作页标题菜单里的是同一个开关（`sync.deck.setQuotaAlerts`）。
 
 - **先读再决定要不要确认**。点了先读一次它此刻的详情。没有正在做的事直接结束。有 Worker 在工作、Coordinator 正在处理或有排着的话、定了没到点的提醒，先确认，写明会停下什么（`endConfirm`，和标题菜单共用）。没回答的问题不用确认。读不到就不结束，原因写在行下面。
-- **结束后留在原处**。这一行变灰，写「刚刚结束」，⋯ 换成「重新打开」，别的行不动。至少过 3 秒、鼠标和键盘都离开列表、没有开着的菜单或在途的请求，才收进「最近结束的」（`lib/deck-work.ts` 的 `coordinatorLists`、`mayRelease`）。读到的状态跟上之后按读到的画，在别处重新打开的会跟着变。
+- **结束后留在原处**。这一行变灰，写「刚刚结束」，⋯ 换成「重新打开」，别的行不动。分组时也留在它的 Project 里，哪怕是这组的最后一个。至少过 3 秒、鼠标和键盘都离开列表、没有开着的菜单或在途的请求，才收进「最近结束的」（`lib/deck-work.ts` 的 `coordinatorLists`、`mayRelease`）。读到的状态跟上之后按读到的画，在别处重新打开的会跟着变。
 - **不能悬停的设备没有 ⋯**，从工作页的标题菜单结束、关掉或打开额度提醒。手机的 Coordinator 列表也没有。
 
 ### 右栏和总菜单
 
 工作量列出 `open` 的 Issue 数、其中标了「准备做」的数、进行中的 Coordinator 数和这周做完的 Issue 数。标记计数包含正在进行的，所以可能比左栏同名组多。本周从主机当地周一零时起算，只数这段时间关掉且现在仍为 `done` 的 Issue。「全部」下方另有每个项目的等待（和格子同一个数）、打开的 Issue 和进行中的 Coordinator 数。
 
-新版菜单从「登录与通知」（账号页）、设备、存储和连接开始。外观下面依次是设置向导（未完成时）、更新这一行、快捷键（手机上没有）和 Signal Box（旧版）。Signal Box 旁的「N 件等你」是所有项目的合计，和旧版「轮到你」同一批 Issue，搁置的不算，没有就只写「旧版」。底部是「Discord 社区」（在新标签页打开 `vibench.dev/discord`）、「反馈问题」和「退出登录」，托管页面在这三项上方另有「断开这台主机」。手机没有项目时可直接添加 Project。
+新版菜单从「Project 管理」、「登录」（账号页）、「通知」、设备、存储和连接开始。外观下面依次是设置向导（未完成时）、更新这一行、快捷键（手机上没有）和 Signal Box（旧版）。Signal Box 旁的「N 件等你」是所有项目的合计，和旧版「轮到你」同一批 Issue，搁置的不算，没有就只写「旧版」。底部是「Discord 社区」（在新标签页打开 `vibench.dev/discord`）、「反馈与建议」（先问想反馈什么，见 [hosted.md](hosted.md#反馈问题)）和「退出登录」，托管页面在这三项上方另有「断开这台主机」。手机没有项目时可直接添加 Project。
 
 ### 更新 Vibench 的几处提示
 
@@ -118,7 +126,7 @@ tags:
 - **从 ⌘L 进到一个 Coordinator，光标就在中间的输入框里**，接在没发出的稿子后面，可以直接打字。选「当前」那个也一样，除非页面上还开着弹窗。已经结束的没有输入框。由 `page-shell.ts` 的 `useWrittenTo` 接光标。
 - **选了某个 Project 或某一类，名字作为标签写在输入框最前面**，和 tab 始终一致，「全部」没有标签。光标在最前面时按一次退格，或者点标签上的 ×，回到「全部」。按住退格删字，删完就停，不带走标签。记住的那一类空了时给一个按钮，看「全部」里的几个。
 - **上次的 tab 记在这个浏览器**：⌘L 记 Project，⌘K 记类型，一换就记，去掉标签也算换。记住的优先于现在所在的 Project。记住的 Project 眼下没有 Coordinator 时显示「全部」，记着的不清掉。列表还没读到时不换也不记，否则记着的 Project 会变成「全部」。
-- **⌘K 的排序和分组也记在这个浏览器**，和上次的 tab 同在 `vibench.cmd-bar.v1`，默认不分组、从新到旧。和首页、左栏的那两个按钮各记各的，互不影响。分组的次序三处一样：先按 Project 的名字，都用 `lib/deck-waits.ts` 的 `waitGroups`。
+- **⌘K 的排序和分组也记在这个浏览器**，和上次的 tab 同在 `vibench.cmd-bar.v1`，默认不分组、从新到旧。和首页、左栏的那两个按钮各记各的，互不影响。「等你处理」分组的次序三处一样：先按 Project 的名字，都用 `lib/deck-waits.ts` 的 `waitGroups`。
 - **Mac 上只认 ⌘**，Ctrl+K、Ctrl+F 是文本框自带的编辑键。别的系统用 Ctrl，那里上下移动只用 ↑↓。输入法拼字时都不响应。
 - **焦点在 HTML 预览里面时按键不起作用**：预览在隔离的 iframe 里，点一下外面就恢复。
 
@@ -134,6 +142,31 @@ tags:
 - **Agent 自己的会话记录**单独一块，不进合计。
 - **占用最多的列表**：Coordinator 打开工作页，Issue 打开 Signal Box 的 Issue 页。
 
+## Project 管理
+
+`/projects`，从首页左栏的「Project 管理」和新版菜单第一项进。方案和取舍见 `kb/plans/2026-12-25-project-management/index.md`。
+
+- **列表**：全部没删除的 Project，按最近活动排，没有活动的按添加时间。一行写等你处理、进行中的 Coordinator、open 的 Issue 和最近活动；第二行是设备（只有一台又在线时不写）、路径（家目录写成 `~`）和分支。「找不到文件夹」只在设备在线、文件夹又不在 macOS 保护的位置时才查，查不到的不写，免得一打开列表就弹授权框。
+- **设置**（`/projects/:projectId/settings`）：电脑从右边盖在列表上，手机是单独一页。两个地址是同一个组件，开关设置时列表的筛选、展开和滚动都留着；从列表点进来的，关上等于后退。能改名（只改显示的名字）、换文件夹、在首页打开、删除。
+- **换文件夹**：文件夹在电脑上挪走或改名以后用，打开的是[选文件夹](#选文件夹)的窗口，Vibench 不搬文件。有进行中的 Coordinator、在跑的 Issue 会话或设备离线时点不了，旁边写明原因。「找不到文件夹」时顶上一条红的，按钮是「重新选…」。记录都接着用，之后第一句话会换一条新会话接着做，因为原来的对话存在旧目录下。
+- **删除**：先读一次现状再问，列出会被结束的 Coordinator 和会停下的 Issue 会话，确认一次就一起结束。点确认时把看到的清单带给 Server，对不上就不删，换成现在的清单，要再点一次。电脑上的文件夹不动。
+- **已删除的**：列表最下面折叠着，删除后自动展开。Issue 和 Coordinator 的记录都留着，「恢复」后名字和记录都回来，被结束的不会自己接着跑。设备已经移除的不能恢复，写明原因。没有任何记录的 Project 删除后不留。用同一个文件夹再添加一次，也等于恢复。
+- **旧链接**：删除过的 Project，它的 Coordinator 和 Issue 按地址仍能打开看。顶上写「这个 Project 已经删除，这里只能看」，带「去恢复」（`/projects?deleted=<ID>`，展开并标出那一个），输入、重新打开和开工都停用。判断在 `app/queries.ts` 的 `useDeletedProject`，新加能打开单个 Issue 或 Coordinator 的页面时也要用它。
+
+## 选文件夹
+
+首页的 ＋（`/?add=1`）、Project 管理、设置向导第 5 步、旧版的项目列表和「换文件夹…」打开的是同一个窗口（`features/folder-picker/`）。
+
+- **不用打路径**。左边是「最近用过」和几个起点（已有 Project 的上级文件夹、个人、桌面、文稿、下载、外接磁盘），右边一层一栏往里点，手机一次显示一栏。git 仓库整个取，点了不再往里展开。最近用过一个都没有时从「个人」开始；换文件夹时从原来的上级开始，不列最近用过。
+- **筛选，或粘贴路径**。打字筛选最后一栏，以 `.` 开头才列隐藏的文件夹。以 `/` 或 `~` 开头是路径，一路打开到那里；它在仓库里面时选中的是整个仓库。↑↓←→ 走动，回车添加，中文输入法组字时不算。
+- **底下说清楚会怎样**，文字都在 `lib/folder-picker.ts` 的 `verdict`：git 仓库和分支、不是 git 仓库的后果、已经添加过（按钮变成「打开它」）、删除过的（「加回来」）、范围太大（点不了）。
+- **设备**一直写在顶上，不止一台时能换，离线的不能选。先选上次在这个浏览器里添加时用的，没有就是运行 Vibench 的那台。换文件夹时不能换设备，设置向导里不写。
+- **macOS 在问**：点进桌面、文稿这类位置而没给过权限时，窗口里写明去哪台 Mac 上点「允许」，每 3 秒再问一次，点了自己接着显示。打开窗口、列出「个人」都不会引出授权框。
+- **系统选择器**只在坐在那台 Mac 前、用本机地址打开网页时有。选完回到窗口里，和粘贴了那个路径一样，焦点在「添加」上。点「不用了，在这里选」、关上窗口、刷新页面都会关掉系统的窗口。
+- 加完以后：首页进这个 Project，Project 管理留在列表，手机首页去 Project 管理，旧版进它的 Issue 列表，设置向导留在第 5 步，可以「换一个」。
+
+规则都从状态推出来：框里是路径时，看的是哪一层由设备的回答算出，不另存。新加入口时只传用途和设备。
+
 ## 页面之间怎么走
 
 - **顶栏默认铺满窗口**：使用通用顶栏的页面，面包屑从窗口左边开始。Deck、Coordinator 和 Workbench 各有自己的导航。构建时设 `VIBENCH_TOP_BAR=column`，顶栏就回到跟着页面宽度走（试用期的 flag，`apps/web/src/lib/feature-flags.ts`，写法在 `apps/web/.env.example`；托管 Web 只读发布时的进程环境）。项目列表、提示词、Agents、设备和旧版首页共用宽度设置。
@@ -146,7 +179,7 @@ tags:
 - **Deck 和 Coordinator** 加载时都用自己的外框，300 毫秒后淡入「正在加载…」。Coordinator 列表与工作页共用一份页面代码，Deck 单独加载。
 - **滚动位置**：进一个新地址从页面顶上开始，地址带着 `#…` 且那个元素已经在时滚到它；浏览器后退回到离开时的位置。页面打开时自己要滚到哪（比如会话页停在记录末尾）在这之后做，是最后一下。Workbench、Issue 页和会话页滚的是各栏自己的容器，`ScrollRestoration` 管不到。其中 **Issue 栏**（Workbench、桌面和手机的 Issue 页）的滚动位置和展开项按历史记录项记住（`app/entry-memory.ts`，key 是 `useLocation().key`）：后退、前进回到这个记录项时恢复，新打开（push）的记录项从顶上、全部折起开始。记录只留最近写过的 50 个记录项，存在这个标签页的 sessionStorage 里（`pagehide`、变成 hidden 时写回），所以 iOS 在后台回收页面、重新加载后再后退也能恢复；存储不给用就只放内存。内容还不够高时（文件正文、时间线还在读）先滚到能到的最远处，内容长高了再接着滚，用户先动手（点、滑、滚轮、按键）或过了 1.5 秒就停。会话页、会话栏不在内，打开时仍停在记录末尾；钉住的 Issue 窗口（dock）不参与（它一直挂着，状态本来就不丢）。
 - **主题**有自动、浅色、深色三种，偏好存在这个浏览器里；浏览器不给存时是自动，切换只在这次打开期间有效。自动跟着系统，系统切换时页面跟着变。第一帧之前就按偏好设好，打开时不闪。
-- **两版的配色按界面分**：Signal Box（`/v1` 和指去那里的旧书签）是搪瓷色；别的页面都是 Coordinator 的黑白灰，新旧共用的账号、连接、设备页在新版下也是灰的，浏览器的标题栏（`theme-color`）和页面拉过头露出的底色一起变。认哪一版看 `<html data-palette>`：首帧由 `index.html` 按地址猜（和 `lib/theme.ts` 的 `paletteAt` 同一个模式），之后由两个布局（`CoordinatorLayout`、`SignalBoxLayout`）设定；新版下的灰是 `index.css` 里 `[data-palette=coordinator]` 那组变量，信号色不变。新页面挂在哪个布局下就是哪一版的颜色，不用自己声明。托管页面在脚本到之前的加载提示（`build/web-build.ts` 的 `BOOT_NOTICE`）也默认是 Coordinator 的底色，首帧脚本标了 `signal-box` 才是搪瓷色。
+- **两版的配色和字体按界面分**：Signal Box（`/v1` 和指去那里的旧书签）是搪瓷色、Overpass；别的页面都是 Coordinator 的黑白灰、系统字体，新旧共用的账号、连接、设备页和登录页在新版下也是这样，浏览器的标题栏（`theme-color`）和页面拉过头露出的底色一起变。认哪一版看 `<html data-palette>`：首帧由 `index.html` 按地址猜（和 `lib/theme.ts` 的 `paletteAt` 同一个模式），之后由两个布局（`CoordinatorLayout`、`SignalBoxLayout`）设定；新版下的灰是 `index.css` 里 `[data-palette=coordinator]` 那组变量，信号色不变。新页面挂在哪个布局下就是哪一版的颜色，不用自己声明。托管页面在脚本到之前的加载提示（`build/web-build.ts` 的 `BOOT_NOTICE`）也默认是 Coordinator 的底色，首帧脚本标了 `signal-box` 才是搪瓷色。
 - **信号色和待你处理的分类归属存在账号上**（外观设置，`GET/PUT /api/appearance`）：存的是方案和在方案上改过的颜色、改过归属的原因，手机和电脑共用。明暗不进账号，仍按设备存。
   - 登录后的页面（`AppLayout`）读到设置，按 Web 自己认识的方案、项、颜色、原因过滤一遍，合成每一项的颜色，生成一段覆盖分配层的 CSS 放进 `<style id="vibench-signals">`；默认配色时是空的。分类归属经 `useCategoryOf()` 交给待你处理的筛选、计数和框。
   - 任何一台设备存了，Server 推 `appearance.updated`，开着的页面不刷新就变；离线期间存的，重新连上时重读补上。
@@ -201,7 +234,7 @@ Signal Box 的首页在 `/v1`，两种宽度都显示「旧版首页」。
 
 ## 项目列表
 
-新版和旧版共用添加表单。选 git 仓库根目录时添加后直接关闭，选子目录时说明项目建在仓库根目录。普通文件夹也可以添加，结果页会说明改动记录和恢复限制。后两种情况点「好的」关闭。普通文件夹在列表的分支位置显示「不是 git 仓库」。
+「添加项目」打开和新版一样的[选文件夹](#选文件夹)的窗口。普通文件夹在列表的分支位置显示「不是 git 仓库」。
 
 以下是 Signal Box 的 `/v1/projects`。新版桌面按 [Deck 的项目格子](#按地址选项目) 选择项目。
 
@@ -250,6 +283,8 @@ Signal Box 的首页在 `/v1`，两种宽度都显示「旧版首页」。
 - 顶栏和面包屑：`apps/web/src/components/panel.tsx`、`apps/web/src/components/app-header.tsx`；路由 `apps/web/src/app/routes.tsx`、`apps/web/src/app/paths.ts`；滚动在 `apps/web/src/app/AppLayout.tsx`；主题 `apps/web/src/lib/theme.ts`、`apps/web/src/app/theme.tsx` 和 `apps/web/index.html` 的首帧脚本；账号的配色 `apps/web/src/lib/signal-scheme.ts`（方案、过滤、合成、生成 CSS）、`apps/web/src/lib/signal-cache.ts`（首帧缓存）、`apps/web/src/app/signal-scheme.ts`（`useAppliedSignals`、`useCategoryOf`），外观页 `apps/web/src/pages/AppearancePage.tsx`、`apps/web/src/features/appearance/`、`apps/web/src/lib/appearance-page.ts`（分组、色板的标注、要问的话、保存失败怎么说），规格 `kb/plans/2026-11-10-theme-settings/appearance-settings.md`。
 - 桌面首页见 [路由分流](../../../apps/web/src/lib/deck-shell.ts)、[Deck 页面](../../../apps/web/src/features/deck/DeckPage.tsx)、[整页故事](../../../apps/web/src/features/deck/DeckPage.stories.tsx) 和 [Deck 规格](../../plans/2026-12-09-deck/deck.md)。
 - 快捷键和 cmd bar：`apps/web/src/app/shortcuts.tsx`、`apps/web/src/features/cmd-bar/`，按键的判断在 `apps/web/src/lib/shortcuts.ts`，列表的规则在 `apps/web/src/lib/cmd-bar.ts`。新建 Coordinator 的弹窗也由那里的 `PageShell.tsx` 打开。
+- Project 管理：`apps/web/src/features/projects/`，文字的规则在 `apps/web/src/lib/project-management.ts`，假 Server 在 `storybook/fake-server/project-management.ts`。
+- 选文件夹：`apps/web/src/features/folder-picker/`，规则在 `apps/web/src/lib/folder-picker.ts`，假 Server 的磁盘在 `storybook/fake-server/folders.ts`。
 - 存储页：`apps/web/src/pages/StoragePage.tsx`、`apps/web/src/features/storage/`，数字和文字的规则在 `apps/web/src/lib/storage.ts`。规格 `kb/plans/2026-12-16-artifact-versions-and-storage/storage-page.md`，接口见 `kb/docs/server-api.md`。
 - 旧版首页：`apps/web/src/pages/HomePage.tsx`、`apps/web/src/features/home/`，从卡片算的部分在 `apps/web/src/lib/home.ts`。
 - 项目列表和看板：`apps/web/src/pages/ProjectsPage.tsx`、`apps/web/src/pages/ProjectPage.tsx`、`apps/web/src/pages/BoardPage.tsx`；统计的重读在 `apps/web/src/lib/sync.ts`。

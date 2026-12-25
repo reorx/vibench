@@ -177,6 +177,8 @@ export const Viewer: Story = {
     const text = plan.closest<HTMLElement>('[data-text-as="markdown"]')!;
     await expect(text).toHaveTextContent('结构图');
     await expect(text.querySelector('img')).toBeNull();
+    // A line of a document is 44 characters, however wide the viewer.
+    await expect(plan.getBoundingClientRect().width).toBeCloseTo(660);
     await waitFor(() => expect(within(text).getByRole('table')).toBeVisible());
     await userEvent.keyboard('{Escape}');
     await noViewer();
@@ -300,7 +302,7 @@ const opened = async (id: string) => {
 };
 
 export const VersionAddress: Story = {
-  name: '自己的地址打开指定旧版：占满窗口，没有「在新窗口打开」；标签页写着是哪一版，换版后跟着变；Esc 不关，点 × 回到 Coordinator',
+  name: '自己的地址打开指定旧版：占满窗口，也有「在新窗口打开」，点了这一页回到 Coordinator；标签页写着是哪一版，换版后跟着变',
   parameters: { ...VERSIONS, url: paths.coordinator(VERSIONS_ID) + '?artifact=A5-1' },
   play: async () => {
     const dialog = await opened('A5-1');
@@ -308,21 +310,24 @@ export const VersionAddress: Story = {
     const { left, top, width, height } = dialog.getBoundingClientRect();
     await expect([left, top, width, height]).toEqual([0, 0, innerWidth, innerHeight]);
     await expect(getComputedStyle(dialog).borderRadius).toBe('0px');
-    await expect(within(dialog).queryByRole('link', { name: '在新窗口打开' })).toBeNull();
     await expect(document.title).toBe('A5-1 搜索接口的规划（待审阅）');
     await choose(dialog, 'A5-3');
     await waitFor(() => expect(storyRouter.current!.state.location.search).toBe('?artifact=A5-3'));
     await waitFor(() => expect(document.title).toBe('A5-3 搜索接口的规划（已认可）'));
-    await userEvent.keyboard('{Escape}');
-    await expect(head(dialog)).toBeVisible();
-    await userEvent.click(within(dialog).getByRole('button', { name: '关闭' }));
-    await noViewer();
+    const open = spyOn(window, 'open').mockReturnValue({ opener: window } as unknown as Window);
+    try {
+      await userEvent.click(within(dialog).getByRole('link', { name: '在新窗口打开' }));
+      await noViewer();
+      await expect(open.mock.lastCall![0]).toBe(paths.coordinatorArtifact(VERSIONS_ID, 'A5-3'));
+    } finally {
+      open.mockRestore();
+    }
     await expect(storyRouter.current!.state.location.search).toBe('');
   },
 };
 
 export const NewWindow: Story = {
-  name: '「在新窗口打开」：窗口和屏幕可用的地方一样大，开的是正在看的那一版，这里的查看器不问就关上，写的还在；浏览器拦下时交给链接，查看器不关',
+  name: '「在新窗口打开」：窗口和现在的一样大，开的是正在看的那一版，这里的查看器不问就关上，写的还在；浏览器拦下时交给链接，查看器不关',
   parameters: VERSIONS,
   play: async ({ canvasElement }) => {
     const page = await workPage(canvasElement);
@@ -352,7 +357,7 @@ export const NewWindow: Story = {
       await expect(open).toHaveBeenLastCalledWith(
         paths.coordinatorArtifact(VERSIONS_ID, 'A5-2'),
         expect.stringMatching(/^artifact-./),
-        `popup,width=${screen.availWidth},height=${screen.availHeight}`,
+        `popup,width=${outerWidth},height=${outerHeight}`,
       );
       await expect(within(document.body).queryByRole('alertdialog')).toBeNull();
       await expect(page.row('A5')).toHaveTextContent('A5-2 上 1 条意见没发');

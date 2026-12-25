@@ -1,47 +1,45 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query';
-import type { FormEvent } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { useState } from 'react';
 import { useProjects } from '@/app/queries.ts';
-import { api, sync } from '@/app/runtime.ts';
-import { ApiError } from '@/lib/api/client.ts';
-import type { ProjectSummary } from '@/lib/api/types.ts';
-import { queryKeys } from '@/lib/query-keys.ts';
-import { guideProject, projectFault, wholePath } from '@/lib/setup-guide.ts';
-import { ProjectAddedNotice } from '@/pages/ProjectsPage.tsx';
+import { sync } from '@/app/runtime.ts';
+import { FolderPicker } from '@/features/folder-picker/FolderPicker.tsx';
+import { useFolderPlaces } from '@/features/folder-picker/use-folders.ts';
+import { dayLabel } from '@/lib/format.ts';
+import { folderFailure, lastName, NOT_GIT_WARNING } from '@/lib/folder-picker.ts';
+import { shortPath } from '@/lib/project-management.ts';
+import { guideProject, PROJECT_KEPT } from '@/lib/setup-guide.ts';
 import { Ic } from '../coordinator/parts.tsx';
-import { Btn, Group, Note, StepPage, useDeviceWords, useGuide, useOffline } from './parts.tsx';
+import { Btn, Group, LinkButton, Note, StepPage, useDeviceWords, useGuide, useOffline } from './parts.tsx';
 import { useKept } from './use-kept.ts';
+
+/** How many of the folders used lately are offered at once. */
+const OFFERED = 3;
 
 /** 第 5 步: one question, which folder. Its name comes from the folder and the device is this one. */
 export function ProjectStep() {
   const { guide, go } = useGuide();
   const device = useDeviceWords();
   const offline = useOffline();
+  const deviceId = guide.device?.id;
+  const [kept, keep] = useKept(PROJECT_KEPT, '');
   const projects = useProjects();
-  const added = guideProject(projects.data, guide.device?.id);
-  const client = useQueryClient();
-  const [path, setPath] = useKept('project-path', '');
-  const add = useMutation({
-    mutationFn: () => api.addProject({ path: path.trim(), deviceId: guide.device!.id }),
-    retry: false,
-    onSuccess: ({ dir: _dir, ...project }) => {
-      sync.deck.refresh();
-      const summary: ProjectSummary = { ...project, categoryCounts: [], lastActivityAt: null, lastIssueCreatedAt: null };
-      client.setQueryData<ProjectSummary[]>(queryKeys.projects, (list) =>
-        list && !list.some(({ id }) => id === project.id) ? [...list, summary] : list,
-      );
-      client.setQueryData(queryKeys.project(project.id), project);
-      void client.invalidateQueries({ queryKey: queryKeys.projects });
-      sync.refreshSetupGuide();
-    },
-  });
-  const whole = wholePath(path.trim());
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    if (whole && !offline && !add.isPending) add.mutate();
+  const added = guideProject(projects.data, deviceId, kept);
+  const [choosing, setChoosing] = useState(false);
+  const places = useFolderPlaces(deviceId ?? null, !offline && !projects.isPending && !added);
+  const recent = places.data?.recent.slice(0, OFFERED) ?? [];
+  const take = (id: string) => {
+    keep(id);
+    setChoosing(false);
+    sync.refreshSetupGuide();
   };
-  const fault =
-    add.error &&
-    projectFault(add.error instanceof ApiError ? add.error : { message: String(add.error) }, device);
+  const add = useMutation({
+    mutationFn: (path: string) => sync.deck.addProject({ path, deviceId: deviceId! }),
+    retry: false,
+    onSuccess: ({ id }) => take(id),
+  });
+  const now = new Date();
+  // What was used lately is still being asked for: the button would move down under the pointer.
+  const ready = !projects.isPending && (offline || !places.isPending);
   return (
     <StepPage
       title="选一个你熟悉的 Project"
@@ -65,52 +63,65 @@ export function ProjectStep() {
             <div className="name">
               {added.name} {added.currentBranch && <small>{added.currentBranch}</small>}
             </div>
-            <div className="act" />
+            <div className="act">
+              <LinkButton disabled={offline} onClick={() => setChoosing(true)}>
+                换一个
+              </LinkButton>
+            </div>
             <p className="wide break-words">
-              {device} · {added.path}
+              {device} · {shortPath(added.path)}
             </p>
-            {(!added.git || (add.data?.id === added.id && add.data.dir !== added.path)) && (
-              <div className="wide mt-2 break-words">
-                <ProjectAddedNotice project={added} />
-              </div>
-            )}
+            {!added.git && <p className="wide sg-after">{NOT_GIT_WARNING}</p>}
           </div>
         </Group>
       ) : (
-        !projects.isPending && (
-          <form onSubmit={submit}>
-            <label className={`sg-field${fault ? ' bad' : ''}`}>
-              <span>文件夹</span>
-              <div>
-                <input
-                  value={path}
-                  placeholder="~/code/my-app"
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  disabled={add.isPending}
-                  aria-invalid={!!fault || undefined}
-                  onChange={(event) => setPath(event.target.value)}
-                />
-                <Btn type="submit" kind="go" disabled={!whole || offline || add.isPending}>
-                  {add.isPending ? '正在检查…' : fault ? '再试一次' : '添加'}
-                </Btn>
-              </div>
-              {!fault && (
-                <small>
-                  {path.trim() && !whole
-                    ? '要从 / 或 ~/ 开始写完整的路径。'
-                    : '在访达里选中文件夹，按 ⌥⌘C 就能复制它的路径。'}
-                </small>
-              )}
-            </label>
-            {fault && (
+        ready && (
+          <>
+            {recent.length > 0 && (
+              <Group name="你最近用过的文件夹" about="来自 Claude Code 和 Codex">
+                {recent.map(({ path, at, deleted }) => (
+                  <div key={path} className="sg-row sg-recent">
+                    <span className="mark">
+                      <Ic name="folder" />
+                    </span>
+                    <div className="name">
+                      {lastName(path)} {at && <small>{dayLabel(new Date(at), now)}</small>}
+                    </div>
+                    <div className="act">
+                      <Btn
+                        aria-label={`${deleted ? '加回来' : '添加'} ${lastName(path)}`}
+                        disabled={offline || add.isPending}
+                        onClick={() => add.mutate(path)}
+                      >
+                        {add.isPending && add.variables === path ? '正在添加…' : deleted ? '加回来' : '添加'}
+                      </Btn>
+                    </div>
+                    <p className="wide break-words">{shortPath(path)}</p>
+                  </div>
+                ))}
+              </Group>
+            )}
+            {add.error && (
               <Note icon="alert" red>
-                {fault.text}
+                {folderFailure(add.error, device, { retry: '点「添加」' })}
               </Note>
             )}
-          </form>
+            <div className="sg-choose">
+              <Btn kind="go" disabled={offline || !deviceId} onClick={() => setChoosing(true)}>
+                {recent.length > 0 ? '选别的文件夹…' : '选文件夹…'}
+              </Btn>
+            </div>
+          </>
         )
+      )}
+      {choosing && deviceId && (
+        <FolderPicker
+          purpose={{ kind: 'add' }}
+          deviceId={deviceId}
+          silentDevice
+          onClose={() => setChoosing(false)}
+          onDone={take}
+        />
       )}
     </StepPage>
   );

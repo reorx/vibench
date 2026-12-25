@@ -15,18 +15,22 @@ import type { AttachmentDraft } from '../attachments/use-attachment-draft.ts';
 import {
   classifyPaste,
   insertPlaceholders,
+  longPaste,
   MESSAGE_PLACE,
+  pastedFile,
   pickedAttachments,
   removePlaceholders,
 } from '../../lib/attachments.ts';
 import { type ComposerDraft, sendHold } from '../../lib/coordinator-draft.ts';
+import { type PasteAsk, usePasteAsk } from './PasteAsk.tsx';
 
 // The files of an input on the Coordinator's page, the Router's and a Worker's session's alike
 // (coordinator-interactions.md「附件」): pasted or dropped into the text, their placeholders where the
 // caret is, or picked with 「添加附件」 under the input; the strip of tiles under the text, and what holds
 // the words back while one is uploading or failed. On a phone (`row`) a round ＋ left of the input picks
 // them and the tiles stand in one line above it. The draft holds the files (lib/coordinator-draft.ts);
-// without `attachments` the input takes words only and all of this is absent.
+// without `attachments` the input takes words only and all of this is absent. A long text pasted is a file or words,
+// as the user says when asked (PasteAsk.tsx).
 
 type Selection = { start: number; end: number };
 
@@ -44,8 +48,12 @@ export interface ComposerFiles {
     onDragLeave: () => void;
     onDrop: (event: DragEvent<HTMLTextAreaElement>) => void;
     style: { outline: string; outlineOffset: number; borderRadius: number } | undefined;
-  };
+  } & PasteAsk['fieldProps'];
   dragging: boolean;
+  /** What is asked about a long text pasted: over the input, wherever this is put. */
+  ask: ReactNode;
+  /** It is asked: the text is nowhere yet, and what is written must not go without it. */
+  asking: boolean;
   /** The tiles, what was refused and what holds the words back: under the text, or above it with `row`. */
   strip: ReactNode;
   /** 「＋ 添加附件」 and the count, for the line under the input. */
@@ -90,13 +98,25 @@ export function useComposition(begin: () => () => void) {
   };
 }
 
+/** The text where the caret is, or in place of what is selected, as if the browser had pasted it. */
+function insertText(field: HTMLTextAreaElement, text: string) {
+  field.focus({ preventScroll: true });
+  // Deprecated, but in every browser, and nothing else leaves the user an undo.
+  if (document.execCommand('insertText', false, text)) return;
+  field.setRangeText(text, field.selectionStart, field.selectionEnd, 'end');
+  field.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
+}
+
 export function useComposerFiles(
   field: RefObject<HTMLTextAreaElement | null>,
   draft: Pick<ComposerDraft, 'text' | 'attachments'> & Partial<Pick<ComposerDraft, 'front'>>,
   onDraft: (text: string) => void,
   attachments: AttachmentDraft | undefined,
-  /** `onCaret`: the caret was moved for words put in front of it. */
-  options: { row?: boolean; onCaret?: (caret: number) => void } = {},
+  /**
+   * `draftKey`: which draft this is, for an input that shows one after another. `onCaret`: the caret was moved for
+   * words put in front of it.
+   */
+  options: { draftKey?: string; row?: boolean; onCaret?: (caret: number) => void } = {},
 ): ComposerFiles {
   const picking = useRef<HTMLInputElement>(null);
   const lastSelection = useRef<Selection | null>(null);
@@ -139,6 +159,13 @@ export function useComposerFiles(
     const at = field.current;
     if (focus && at) requestAnimationFrame(() => at.setSelectionRange(inserted.caret, inserted.caret));
   };
+  const { node: ask, asking, ...pasteAsk } = usePasteAsk(field, options.draftKey ?? '', (text, as) => {
+    const at = field.current;
+    if (!at) return;
+    if (as === 'text') return insertText(at, text);
+    at.focus({ preventScroll: true });
+    addFiles([pastedFile(text)], currentSelection(), true);
+  });
   // Deck and the phone supply their own file inputs in place of AttachmentPicker.
   const addPicked = (files: File[]) => addFiles(pickedAttachments(files, navigator));
   const carriesFiles = (event: DragEvent) => attachments !== undefined && event.dataTransfer.types.includes('Files');
@@ -163,13 +190,21 @@ export function useComposerFiles(
     },
     sent: () => setRefused([]),
     dragging,
+    ask,
+    asking,
     fieldProps: {
       onPaste: (event) => {
         if (!attachments) return;
         const pasted = classifyPaste(event.clipboardData);
-        if (pasted.length === 0) return;
+        if (pasted.length > 0) {
+          event.preventDefault();
+          addFiles(pasted, currentSelection(), true);
+          return;
+        }
+        const long = longPaste(event.clipboardData, attachments.items.length);
+        if (!long) return;
         event.preventDefault();
-        addFiles(pasted, currentSelection(), true);
+        pasteAsk.open(long);
       },
       onDragOver: (event) => {
         if (!carriesFiles(event)) return;
@@ -184,6 +219,7 @@ export function useComposerFiles(
         addFiles(Array.from(event.dataTransfer.files), currentSelection(), true);
       },
       style: dragging ? { outline: '2px solid var(--conn)', outlineOffset: 4, borderRadius: 4 } : undefined,
+      ...pasteAsk.fieldProps,
     },
     strip:
       attachments && (attachments.items.length > 0 || refused.length > 0) ? (

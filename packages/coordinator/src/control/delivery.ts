@@ -9,7 +9,7 @@ import { type ReminderInput, requestedInAttempt, unaskedFiles } from '../compone
 import { settleReports } from '../components/flags.ts';
 import { firstSentence } from '../composer/truncate.ts';
 import { attemptText, doneCalls, withRestart } from '../composer/attempt.ts';
-import { batchSuffix, composeBatch, retryImages } from '../composer/batch.ts';
+import { batchSuffix, composeBatch, oneBatch, retryImages } from '../composer/batch.ts';
 import { routerBrief } from '../composer/brief.ts';
 import { type Ctx, coordinatorRow, routerContextLimit } from '../context.ts';
 import type { Tx } from '../host.ts';
@@ -51,7 +51,14 @@ import type {
   SwitchReason,
   SystemEventContent,
 } from '../types.ts';
-import { type Failure, lastRouterSession, openAttempt, type Reply, type RouterReports } from './router.ts';
+import {
+  type Failure,
+  lastRouterSession,
+  openAttempt,
+  type Reply,
+  type RouterReports,
+  textFilesFor,
+} from './router.ts';
 import { appendEntry, pendingForRouter } from './thread.ts';
 
 // From an entry to the Router and back (kb/plans/coordinator/coordinator-loop.md「一条 entry 从产生到被处理」
@@ -86,28 +93,14 @@ export function pump(ctx: Ctx, coordinatorId: string): void {
         .from(crdBatches)
         .where(eq(crdBatches.coordinatorId, coordinatorId))
         .get()?.n ?? 0) + 1;
-    const input = composeBatch(tx, pending.entries, now, batchSuffix(ctx.host.random()), ctx.limits.truncate);
-    const batch: BatchRow = {
-      coordinatorId,
-      n,
-      createdAt: now,
-      state: 'processing',
-      throughEntry: lastEntrySeq(tx, coordinatorId),
-      text: input.text,
-      autoRetries: 0,
-    };
-    insertBatch(tx, batch);
-    assignBatch(tx, coordinatorId, input.seqs, n);
-    if (hold !== null) updateCoordinator(tx, coordinatorId, { routerHoldUntil: null });
+    const entries = oneBatch(tx, pending.entries);
     const usable = ctx.router.usable(tx, coordinatorId);
-    const planned = usable ? plannedSwitch(ctx, tx, coordinator) : null;
+    const planned = usable ? plannedSwitch(ctx, tx, coordinator) : session?.moved ? 'moved' : null;
     // A running Claude process retains its original MCP catalog across a Server upgrade.
-    const recap =
-      session &&
-      pending.entries.some((r) => input.seqs.includes(r.seq) && r.kind === 'user.message' && r.content.recap);
+    const recap = session && entries.some((r) => r.kind === 'user.message' && r.content.recap);
     const overview =
       session &&
-      pending.entries.some((r) => input.seqs.includes(r.seq) && r.kind === 'user.message' && r.content.overview) &&
+      entries.some((r) => r.kind === 'user.message' && r.content.overview) &&
       !lastRouterSession(tx, coordinatorId)?.overviewTools;
     const refresh =
       recap &&
@@ -128,7 +121,32 @@ export function pump(ctx: Ctx, coordinatorId: string): void {
         .get();
     const why =
       planned ?? (overview ? 'overview' : refresh ? 'recap' : cutShort(tx, coordinatorId) ? 'interrupted' : null);
-    startAttempt(ctx, tx, coordinator, batch, usable && !why ? 'deliver' : 'replace', why, input.images);
+    const via = usable && !why ? 'deliver' : 'replace';
+    // Of the session this goes to: the one there, else the one opened for it.
+    const mode =
+      via === 'deliver'
+        ? (session?.mode ?? coordinator.routerMode)
+        : newSessionMode(tx, coordinator, switchReason(coordinator, via, why));
+    const suffix = batchSuffix(ctx.host.random());
+    const input = composeBatch(tx, entries, now, suffix, ctx.limits.truncate, textFilesFor(ctx.host, mode));
+    const batch: BatchRow = {
+      coordinatorId,
+      n,
+      createdAt: now,
+      state: 'processing',
+      throughEntry: lastEntrySeq(tx, coordinatorId),
+      text: input.text,
+      autoRetries: 0,
+    };
+    insertBatch(tx, batch);
+    assignBatch(
+      tx,
+      coordinatorId,
+      entries.map(({ seq }) => seq),
+      n,
+    );
+    if (hold !== null) updateCoordinator(tx, coordinatorId, { routerHoldUntil: null });
+    startAttempt(ctx, tx, coordinator, batch, via, why, input.images);
   });
 }
 
@@ -174,6 +192,10 @@ function newSessionMode(
   return lastRouterSession(tx, coordinator.id)?.mode ?? coordinator.routerMode;
 }
 
+/** Any replace answers the user's request for a new session, whatever made it. */
+const switchReason = (coordinator: CoordinatorRow, via: AttemptVia, asked: Switched | null): Switched | null =>
+  via === 'replace' && coordinator.routerSwitch ? 'requested' : asked;
+
 /**
  * A new attempt of the batch, handed to the Router's run; the Router is processing it. switched: why a
  * replace is a switch of the session (recorded for the user; a retry's is not: its stop has a record).
@@ -190,7 +212,7 @@ function startAttempt(
   asked: Switched | null = null,
   images: SessionImage[] = retryImages(tx, coordinator.id, batch.n),
 ): void {
-  const switched = via === 'replace' && coordinator.routerSwitch ? 'requested' : asked;
+  const switched = switchReason(coordinator, via, asked);
   const now = ctx.now();
   const last = tx
     .select({ n: max(crdBatchAttempts.n) })

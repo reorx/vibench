@@ -32,6 +32,8 @@
 <a href="/docs/phone">在手机上用</a>
 <strong>查阅</strong>
 <a href="/docs/remote-access">远程访问</a>
+<a href="/docs/notifications">通知和提示音</a>
+<a href="/docs/projects">管理 Project</a>
 <a href="/docs/privacy" aria-current="page">隐私与数据</a>
 <a href="/docs/upgrade">升级</a>
 <a href="/docs/troubleshooting">出问题怎么办</a>
@@ -59,11 +61,11 @@
 <li><strong>手机中转</strong>：你主动加入中转后，Mac 会连上 <code>relay.vibench.dev</code>，手机经它连回来；内容端到端加密。</li>
 <li><strong>Tailscale 直连</strong>（默认关闭）：你开启后，设备经 Tailscale 直接连到 Mac，内容同样端到端加密，见<a href="/docs/remote-access#用-tailscale-直连">远程访问</a>。</li>
 <li><strong>局域网入口</strong>（默认关闭）：你开启后，同一网络里的设备可以直接打开 Mac 上的网页，但内容不加密，能监听这段网络的人看得到密码和页面内容，见<a href="/docs/remote-access#为什么不推荐用局域网-ip">为什么不推荐用局域网 IP</a>。</li>
-<li><strong>手机通知</strong>：你开了通知时，通知加密后经 Apple 等推送服务送到手机，推送服务只看得到地址、时效、时间和大小这类元数据。</li>
+<li><strong>通知</strong>：你开了通知、页面又都关着时，通知加密后经 Apple、Google 等推送服务送到你的设备，推送服务只看得到地址、时效、时间和大小这类元数据。页面开着时由页面自己弹，不经过推送服务。</li>
 <li><strong>测试 Claude API Key</strong>：你在设置里测试 Claude API Key 时，会请求 <code>api.anthropic.com</code>。</li>
 <li><strong>外部 CDN</strong>：Agent 交上来的 HTML 网页如果引用了常见 CDN（如 cdnjs、jsDelivr、unpkg、Google Fonts 等），你打开时浏览器会去加载。</li>
 </ul>
-<p>没有用量统计，也没有错误上报。内置的「反馈问题」和终端诊断命令也只在本机生成纯文本预览，由你检查、复制并手动发送，不会自动外发。</p>
+<p>没有用量统计，也没有错误上报。内置的「反馈问题」和终端诊断命令也只在本机生成纯文本预览，由你检查、复制并手动发送，不会自动外发。「提功能建议」打开 GitHub 的新建 Issue 页，链接里只有固定的标题和模板，不含版本、账号、项目或对话；你在 GitHub 上提交后才会公开。</p>
 <h2 id="中转看得到什么">中转看得到什么</h2>
 <p>中转会保存一个由这台 Mac 的硬件标识算出的指纹，只用来认出重装后重新加入的同一台 Mac。中转收不到硬件标识原文，也无法从指纹还原它。</p>
 <p>手机和 Mac 之间用 Noise 协议端到端加密：手机记住 Mac 的公钥，对不上就拒绝连接；中转不解密，只原样转发。<code>app.vibench.dev</code> 只提供网页的代码，你的数据不经过它。</p>
@@ -138,7 +140,7 @@
 </ul>
 <p>删除本地主机身份后，手机和其他设备都要重新配对；<strong>本地清理不会释放官方中转名额</strong>。这台 Mac 可以用原准入码重新加入，换机请联系维护者。浏览器和手机端站点数据、通行密钥及各家 Agent 自己的目录不会自动清除。完整数据位置清单、核对步骤与注意事项见<a href="/docs/uninstall">卸载与数据位置</a>。</p>
     </article>
-    <footer><nav aria-label="翻页"><a rel="prev" href="/docs/remote-access"><small>上一篇</small>远程访问</a>
+    <footer><nav aria-label="翻页"><a rel="prev" href="/docs/projects"><small>上一篇</small>管理 Project</a>
 <a rel="next" href="/docs/upgrade"><small>下一篇</small>升级</a></nav></footer>
   </main>
   <aside class="toc" aria-label="本页目录">

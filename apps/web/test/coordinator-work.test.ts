@@ -514,11 +514,11 @@ describe('taskRows：左栏的 Tasks', () => {
       task(6, '索引', { parent: 2, status: 'submitted' }),
       task(4, '旧做法', { status: 'dropped' }),
     ]);
-    expect(rows.open.map((row) => [row.task.n, row.depth, row.last])).toEqual([
-      [2, 0, false],
-      [5, 1, false],
-      [6, 1, true],
-      [3, 0, false],
+    expect(rows.open.map((row) => [row.task.n, row.depth])).toEqual([
+      [2, 0],
+      [5, 1],
+      [6, 1],
+      [3, 0],
     ]);
     expect(rows.finished.map((row) => row.task.n)).toEqual([1, 4]);
   });

@@ -14,6 +14,7 @@ import { entryId, isEntryId } from '../entry-id.ts';
 import { displayArgs } from './call-args.ts';
 import {
   approvalReminder,
+  attachedTexts,
   autopilotSwitchedText,
   type DecidedInput,
   flagReminder,
@@ -48,10 +49,10 @@ import {
   type QuestionAnswerItem,
   type RouterBatchEntryHeader,
 } from '@vibench/prompts';
-import type { Tx } from '../host.ts';
+import type { CoordinatorFiles, Tx } from '../host.ts';
 import { attachmentRows, pictureNumbers, picturesOf, shotOf } from '../components/attachments.ts';
 import { assignedWorkerTasks, staleTaskApprovals } from '../components/tasks.ts';
-import { crdEntries, crdReplyFiles, crdWorkers, type EntryRow } from '../schema.ts';
+import { type AttachmentRow, crdEntries, crdReplyFiles, crdWorkers, type EntryRow } from '../schema.ts';
 import type {
   ChangedAnswer,
   Expects,
@@ -63,6 +64,7 @@ import type {
 } from '../types.ts';
 import { clip, cut, firstSentence, LINE_LIMIT } from './truncate.ts';
 import { backgroundInput, clockRecordText } from './clocks.ts';
+import { attachedText } from './attached-text.ts';
 import { directRecordText } from './direct.ts';
 import { interruptedRecordText } from './interrupted.ts';
 
@@ -223,13 +225,14 @@ const WHOLE_EVENTS = [
   'question_decided',
 ];
 
-/** What an entry says to the Router, with the truncation rules for its kind. */
+/** What an entry says to the Router, with the truncation rules for its kind. files: as userWords takes them. */
 export function entryBody(
   tx: Tx,
   entry: EntryRow,
   limit: number,
   fullContext?: ReadonlySet<string>,
   brief = false,
+  files?: TextFiles,
 ): string {
   const text = entryText(entry);
   if (entry.kind === 'worker.turn_end') {
@@ -279,7 +282,7 @@ export function entryBody(
       brief,
     );
   }
-  if (entry.kind === 'user.message') return userWords(tx, entry);
+  if (entry.kind === 'user.message') return userWords(tx, entry, files);
   if (entry.kind === 'worker.message' && entry.to === 'router')
     return workerNotificationText(cut(text, limit), entry.expects === 'act', brief);
   if (entry.kind === 'user.answer') return text;
@@ -321,11 +324,29 @@ function submitted(
 
 /**
  * The user's words as an agent gets them: with attachments (9b), each placeholder replaced by the path on
- * the device, those not mentioned listed after; an attachment not delivered keeps its placeholder.
+ * the device, those not mentioned listed after; an attachment not delivered keeps its placeholder. files: for
+ * a reader that cannot open them, what the text files say stands after it all.
  */
-export function userWords(tx: Tx, entry: EntryRow): string {
-  return message(tx, entry).text;
+export function userWords(tx: Tx, entry: EntryRow, files?: TextFiles): string {
+  return withTexts(tx, entry, message(tx, entry).text, files);
 }
+
+/** Where the bytes of attached files are read, for a Router that has no tool to open them. */
+export type TextFiles = Pick<CoordinatorFiles, 'read'>;
+
+const attachmentsOf = (tx: Tx, entry: EntryRow): AttachmentRow[] =>
+  Array.isArray(entry.content.attachments) ? attachmentRows(tx, entry.coordinatorId, [entry.seq]) : [];
+
+function withTexts(tx: Tx, entry: EntryRow, message: string, files?: TextFiles): string {
+  if (!files) return message;
+  const texts = attachmentsOf(tx, entry).flatMap(({ path, name, mime, fileId }) => {
+    const text = path === null ? undefined : attachedText(mime, () => files.read(entry.coordinatorId, fileId));
+    return text === undefined ? [] : { name, text };
+  });
+  return texts.length ? message + '\n\n' + attachedTexts(texts) : message;
+}
+
+const goesAsImage = (entry: EntryRow, a: AttachmentRow) => entry.to === 'router' && isNativeImage(a);
 
 /**
  * Only the current batch sends images. Briefs, reads and Worker inputs keep paths. A picture in a comment stands under
@@ -333,13 +354,11 @@ export function userWords(tx: Tx, entry: EntryRow): string {
  */
 function message(tx: Tx, entry: EntryRow, imageOffset?: number): { text: string; images: SessionImage[] } {
   const refs = (entry.content.refs ?? []) as MessageRef[];
-  const files = Array.isArray(entry.content.attachments)
-    ? attachmentRows(tx, entry.coordinatorId, [entry.seq])
-    : [];
+  const files = attachmentsOf(tx, entry);
   const pictures = refs.flatMap((ref) => ('text' in ref ? pictureNumbers(ref) : [])).flatMap((n) => files[n] ?? []);
   const attachments = files.flatMap((a) => {
     if (a.path === null) return [];
-    const native = imageOffset !== undefined && entry.to === 'router' && isNativeImage(a);
+    const native = imageOffset !== undefined && goesAsImage(entry, a);
     return [{ itemId: a.fileId, name: a.name, mime: a.mime, size: a.size, path: a.path, native }];
   });
   const { text, images, shown } = composePrompt({
@@ -468,20 +487,38 @@ const dealtWith = (entry: EntryRow) => {
   return entry.kind === 'user.message' && review.length + comments.length > 0;
 };
 
-export function composeBatch(tx: Tx, pending: EntryRow[], sentAt: string, suffix: string, limit: number) {
+/** The entries that go in one batch. Each upload group fits one send: the next group and all later entries wait. */
+export function oneBatch(tx: Tx, pending: EntryRow[]): EntryRow[] {
+  let images = 0;
+  const next = pending.findIndex((entry) => {
+    if (entry.kind !== 'user.message') return false;
+    images += attachmentsOf(tx, entry).filter((a) => a.path !== null && goesAsImage(entry, a)).length;
+    return images > SESSION_IMAGES_MAX;
+  });
+  return next < 0 ? pending : pending.slice(0, next);
+}
+
+/** files: given when the Router the batch goes to cannot open files. */
+export function composeBatch(
+  tx: Tx,
+  batch: EntryRow[],
+  sentAt: string,
+  suffix: string,
+  limit: number,
+  files?: TextFiles,
+) {
   const images: SessionImage[] = [];
   const entries: Parameters<typeof composeRouterBatch>[0]['entries'] = [];
   /** The last entry in which the user dealt with something of what waits for them. */
   let dealt: { entry: EntryRow; at: number } | undefined;
-  const seqs: number[] = [];
   let names: ReadonlySet<string> | undefined;
-  for (const entry of pending) {
+  for (const entry of batch) {
     if (entry.kind === 'worker.turn_end') names ??= fullContextNames(tx, entry.coordinatorId);
     const user = entry.kind === 'user.message' ? message(tx, entry, images.length) : null;
-    // Each upload group fits one send. Keep the next group and all later entries for the next batch.
-    if (user && images.length + user.images.length > SESSION_IMAGES_MAX) break;
     if (user) images.push(...user.images);
-    let text = user?.text ?? entryBody(tx, entry, limit, names);
+    let text = user
+      ? withTexts(tx, entry, user.text, entry.to === 'router' ? files : undefined)
+      : entryBody(tx, entry, limit, names);
     if (user && entry.content.overview) text += '\n\n' + overviewInstructions;
     if (user && entry.content.recap)
       text += '\n\n' + recapInstructions(localTime(entry.at), previousRecap(tx, entry.coordinatorId, entry.seq)?.seq);
@@ -491,12 +528,11 @@ export function composeBatch(tx: Tx, pending: EntryRow[], sentAt: string, suffix
       dealt = { entry, at: entries.length };
     }
     entries.push({ ...batchEntryHeader(entry), text });
-    seqs.push(entry.seq);
   }
   // Once, as things stand now: the Router could take one answer for the whole of what it asked (K8).
   const waiting = dealt && stillWaiting(waitingIds(tx, dealt.entry.coordinatorId));
   if (dealt && waiting) entries[dealt.at]!.text += '\n\n' + waiting;
-  return { text: composeRouterBatch({ sentAt, suffix, entries }), images, seqs };
+  return { text: composeRouterBatch({ sentAt, suffix, entries }), images };
 }
 
 /** Retry the stored text. Recover the image order from its immutable inputs, never from paths in text. */

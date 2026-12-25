@@ -1,4 +1,4 @@
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq } from 'drizzle-orm';
 import { overviewCorrection, overviewRead, overviewWords, reviewLine } from '@vibench/prompts';
 import type { Tx } from '../host.ts';
 import type { OverviewCard, OverviewReview, OverviewText } from '../types.ts';
@@ -7,6 +7,7 @@ import { visibleToRouter } from '../entries.ts';
 import { entryId, isEntryId } from '../entry-id.ts';
 import { allArtifacts, artifactId, parseArtifactId } from './artifacts.ts';
 import { artifactAbout } from './artifact-about.ts';
+import { wroteCard } from './cards.ts';
 import { latestVersion, reviewRows } from './reviews.ts';
 import { allTasks, taskWorkers } from './tasks.ts';
 import { localTime, recapObjects } from './recap.ts';
@@ -16,15 +17,7 @@ export function latestOverview(tx: Tx, id: string, batch?: number) {
   const row = tx
     .select({ seq: e.seq, at: e.at, content: e.content })
     .from(e)
-    .where(
-      and(
-        eq(e.coordinatorId, id),
-        eq(e.kind, 'router.call'),
-        eq(e.rejected, false),
-        batch === undefined ? undefined : eq(e.byBatch, batch),
-        sql`json_extract(${e.content},'$.tool')='write_overview' and json_extract(${e.content},'$.overview') is not null`,
-      ),
-    )
+    .where(and(wroteCard(id, 'overview'), batch === undefined ? undefined : eq(e.byBatch, batch)))
     .orderBy(desc(e.seq))
     .limit(1)
     .get();

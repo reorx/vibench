@@ -1,23 +1,27 @@
 import { captureFeedback } from '@/app/FeedbackButton.tsx';
 import { useFeedback } from '@/components/Feedback.tsx';
 import {
+  Bell,
   Cable,
   ChevronDown,
   Cpu,
+  Folder,
   HardDrive,
   House,
+  KeyRound,
   Keyboard,
   Laptop,
   Link2Off,
   LogOut,
   Menu,
   MessageSquare,
-  Settings,
 } from 'lucide-react';
 import '@/features/coordinator/coordinator.css';
 import './deck.css';
 import { DropdownMenu as Drop } from 'radix-ui';
 import { useContext, useRef, useState, type ReactNode } from 'react';
+import { NoticeChip } from '@/features/notifications/NoticeChip.tsx';
+import { useAlertMark } from '@/features/notifications/use-device-notices.ts';
 import { Badge } from '@/features/update/parts.tsx';
 import { UpdateChip } from '@/features/update/UpdateChip.tsx';
 import { UpdateMenuItem } from '@/features/update/UpdateMenuItem.tsx';
@@ -35,6 +39,7 @@ import { AccountMenuContext, logoutFault, THEMES } from '@/components/app-header
 import { COMMUNITY_URL, DiscordMark } from '@/components/community.tsx';
 import { ApiFault } from '@/components/panel.tsx';
 import { KeyList } from '@/features/cmd-bar/KeyList.tsx';
+import type { AlertMark } from '@/lib/page-alerts.ts';
 import type { ThemeChoice } from '@/lib/theme.ts';
 import { connectionWay } from '@/lib/tunnel/connection-notice.ts';
 
@@ -58,9 +63,11 @@ export function CoordinatorMenu() {
   const button = useRef<HTMLButtonElement>(null);
   const level = useConnectionLevel();
   const scope = useContext(AccountMenuContext);
+  const mark = useAlertMark();
   return (
     <div className="crd dk" style={{ display: 'contents' }}>
       <UpdateChip />
+      <NoticeChip mark={mark} />
       <Drop.Root
         open={scope?.open}
         onOpenChange={(open) => {
@@ -78,7 +85,7 @@ export function CoordinatorMenu() {
           )}
         </Drop.Trigger>
         <Drop.Content align="end" sideOffset={5} collisionPadding={8} className="dk-menu">
-          <MenuItems>
+          <MenuItems mark={mark}>
             <UpdateMenuItem />
             {shortcuts && (
               <Drop.Item onSelect={() => setShowKeys(true)}>
@@ -94,7 +101,7 @@ export function CoordinatorMenu() {
   );
 }
 
-function MenuItems({ children }: { children: ReactNode }) {
+function MenuItems({ mark, children }: { mark: AlertMark | null; children: ReactNode }) {
   const feedback = useFeedback();
   const waiting = useDeckProjects().data?.totals.issueWaitingCount ?? 0;
   const { choice, setChoice } = useTheme();
@@ -106,9 +113,22 @@ function MenuItems({ children }: { children: ReactNode }) {
   return (
     <>
       <Drop.Item asChild>
+        <Link to={paths.projects()}>
+          <Folder />
+          Project 管理
+        </Link>
+      </Drop.Item>
+      <Drop.Item asChild>
         <Link to={paths.account()}>
-          <Settings />
-          登录与通知
+          <KeyRound />
+          登录
+        </Link>
+      </Drop.Item>
+      <Drop.Item asChild>
+        <Link to={paths.notifications()}>
+          <Bell />
+          通知
+          {mark && <small className={mark.tone === 'red' ? 'red' : undefined}>{mark.row}</small>}
         </Link>
       </Drop.Item>
       <Drop.Item asChild>
@@ -193,9 +213,9 @@ function MenuItems({ children }: { children: ReactNode }) {
           <small>更新和交流 ↗</small>
         </a>
       </Drop.Item>
-      <Drop.Item onSelect={() => feedback(captureFeedback)}>
+      <Drop.Item onSelect={() => feedback(captureFeedback, { ask: true })}>
         <MessageSquare />
-        反馈问题
+        反馈与建议
       </Drop.Item>
       <Drop.Item
         disabled={logout.isPending}

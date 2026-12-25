@@ -109,12 +109,6 @@ export function checkIssueComment(text: string, { optional = true } = {}): FormC
   return blank;
 }
 
-/** Only the name follows the blank rule; the server and the dispatcher check the path. */
-export function checkProject(input: { path: string; name: string }): FormCheck<'name'> {
-  const name = check({ name: { label: '名称', value: input.name, optional: true } });
-  return { ...name, ok: name.ok && input.path !== '' };
-}
-
 /** The longest title a session can have, counted as the server counts it: in characters as they are seen. */
 const SESSION_TITLE_MAX = 200;
 

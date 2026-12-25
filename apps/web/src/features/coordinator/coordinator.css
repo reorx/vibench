@@ -2,10 +2,7 @@
    Its own look, not DESIGN.md's (brainstorm-6 D148): neutral greys, colour for Worker tool names and states — amber asks
    for you, red is an error, blue a reference you can follow. Every rule sits under .crd, so nothing
    leaks into the rest of the app; dark follows <html data-theme>. */
-:root {
-  /* Also what opens over the page, outside .crd: the viewer of its files (review.css). */
-  --crd-font: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Helvetica Neue', 'Microsoft YaHei', sans-serif;
-}
+@import './working-ring.css';
 .crd {
   --bg: #ffffff;
   --pop: #ffffff;
@@ -16,8 +13,9 @@
   --line: #e8e8e8;
   --conn: #d2d2d2;
   --text-1: #1d1d1d;
-  --text-2: #6e6e6e;
-  --text-3: #8f8f8f;
+  /* Three greys, told apart; the lightest is still read at 12px (4.9:1 on the ground, as the home page's) */
+  --text-2: #595959;
+  --text-3: #707070;
   --green: #2e9b58;
   --amber: #b97d06;
   --red: #d23f3f;
@@ -27,7 +25,7 @@
   --blue-line: rgba(42, 107, 209, 0.32);
   --shadow: 0 10px 30px rgba(0, 0, 0, 0.08), 0 1px 3px rgba(0, 0, 0, 0.06);
   --font: var(--crd-font);
-  --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  --mono: var(--crd-mono);
   color-scheme: light;
   background: var(--bg);
   color: var(--text-1);
@@ -55,8 +53,8 @@
   --line: #2e2e2e;
   --conn: #474747;
   --text-1: #ececec;
-  --text-2: #9b9b9b;
-  --text-3: #767676;
+  --text-2: #aaaaaa;
+  --text-3: #8e8e8e;
   --green: #5cbf72;
   --amber: #e1a63a;
   --red: #ef6b6b;
@@ -110,19 +108,7 @@
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='6.25' fill='none' stroke='black' stroke-width='1.5' stroke-dasharray='3.1 1.81' transform='rotate(-80 8 8)'/%3E%3C/svg%3E") center / 16px 16px no-repeat;
 }
 .crd .si-archived::before { background: currentColor; }
-/* Keep the stroke still. The two gaps move half a turn apart, with soft edges at this size. */
-@property --crd-ring-angle { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
-@keyframes crd-ring { to { --crd-ring-angle: 360deg; } }
-.crd .si-working { color: var(--text-2); }
-.crd .si-working::before, .crd [data-state=running] > .step-mark::before {
-  border-radius: 0;
-  background: repeating-conic-gradient(from var(--crd-ring-angle), currentColor 0deg 61deg, transparent 74deg 106deg, currentColor 119deg 180deg);
-}
-.crd .si-working::before {
-  inset: 0; width: 100%; height: 100%; border: none;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='5.5' fill='none' stroke='black' stroke-width='1.5'/%3E%3C/svg%3E") center / contain no-repeat;
-  animation: crd-ring 1.6s linear infinite;
-}
+.crd .si-working { color: var(--text-2); } /* Drawn in working-ring.css */
 .crd .si-waiting_user { color: var(--amber); }
 .crd .si-waiting_user::after { left: 4.25px; top: 4.25px; width: 7.5px; height: 7.5px; border-radius: 50%; background: linear-gradient(90deg, currentColor 50%, transparent 50%); }
 .crd .si-waiting_system { color: var(--text-2); }
@@ -240,7 +226,8 @@
 .crd .row.noico { grid-template-columns: minmax(0, 1fr) auto; }
 .crd .row.noico.solo { grid-template-columns: minmax(0, 1fr); }
 .crd button.row:hover { background: var(--row-hover); }
-.crd .row .ico { padding-top: 2px; color: var(--text-3); display: block; }
+/* As high as the first line beside it (.t1), so the icon is level with the name. */
+.crd .row .ico { display: flex; align-items: center; height: 20px; color: var(--text-3); }
 .crd .row .ico.amber { color: var(--amber); }
 .crd .row .main { min-width: 0; display: block; }
 .crd .t1 { display: block; font-size: 14px; line-height: 20px; color: var(--text-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -276,8 +263,6 @@
 .crd .foldrow .ic { width: 14px; height: 14px; -webkit-mask-size: 14px 14px; mask-size: 14px 14px; transition: transform 0.15s; }
 .crd .foldrow.open .ic { transform: rotate(90deg); }
 .crd .row.child { margin-left: 16px; width: calc(100% - 8px); }
-.crd .row.child::before { content: ''; position: absolute; left: -8.75px; top: -2px; width: 13px; height: 19px; border-left: 1.5px solid var(--conn); border-bottom: 1.5px solid var(--conn); border-bottom-left-radius: 8px; }
-.crd .row.child.mid::after { content: ''; position: absolute; left: -8.75px; top: -2px; bottom: -2px; border-left: 1.5px solid var(--conn); }
 .crd .row.fresh { animation: crd-flash 1.6s ease-out; }
 @keyframes crd-flash {
   0%, 35% { background-color: var(--fill-hover); }
@@ -465,16 +450,22 @@
 .crd .reply { font-size: 15px; line-height: 1.72; color: var(--text-1); overflow-wrap: anywhere; }
 .crd .reply p { margin: 0 0 0.75em; white-space: pre-wrap; }
 .crd .reply p:last-child { margin-bottom: 0; }
-.crd .reply ul { margin: 0.2em 0 0.75em; padding-left: 1.4em; list-style: disc; }
+/* A list keeps close to the words that lead into it. */
+.crd .reply p:has(+ :is(ul, ol)) { margin-bottom: 0.2em; }
+.crd .reply ul { margin: 0 0 0.75em; padding-left: 1.4em; list-style: disc; }
 .crd .reply ul:last-child { margin-bottom: 0; }
 .crd .reply li { margin: 0.3em 0; }
+.crd .reply li:first-child { margin-top: 0; }
 .crd .reply li::marker { color: var(--text-3); }
 .crd .reply strong { font-weight: 600; }
+/* A heading, and a line of bold words alone, which is how agents write one (`p.lead`, coordinator-markdown.ts
+   rehypeLeads): well apart from what was before it, close to what it is the heading of. */
+.crd .reply :is(h1, h2, h3, h4, .lead) { margin: 1.5em 0 0.2em; }
 .crd .reply > :first-child { margin-top: 0; }
 .crd .reply > :last-child { margin-bottom: 0; }
-.crd .reply ol { margin: 0.2em 0 0.75em; padding-left: 1.6em; list-style: decimal; }
+.crd .reply ol { margin: 0 0 0.75em; padding-left: 1.6em; list-style: decimal; }
 .crd .reply li > ul, .crd .reply li > ol { margin: 0.3em 0 0; }
-.crd .reply h1, .crd .reply h2, .crd .reply h3, .crd .reply h4 { margin: 1.1em 0 0.5em; font-size: 1em; font-weight: 600; }
+.crd .reply h1, .crd .reply h2, .crd .reply h3, .crd .reply h4 { font-size: 1em; font-weight: 600; }
 .crd .reply h1, .crd .reply h2 { font-size: 1.1em; }
 .crd .reply pre { margin: 0 0 0.75em; padding: 10px 12px; background: var(--fill); border-radius: 8px; overflow-x: auto; font-size: 0.86em; line-height: 1.6; }
 .crd .reply pre code { background: none; padding: 0; font-size: 1em; }
@@ -563,7 +554,7 @@
 .crd .session > .wnote:first-child, .crd .session > .wd-tasks:first-child { margin-top: 0; }
 
 /* —— 点名字打开的信息卡：复用标题菜单的弹层（.menu） —— */
-.crd .menu.wk-card { --text-3: var(--text-2); top: 46px; left: 12px; width: 416px; max-width: calc(100% - 24px); max-height: calc(100% - 58px); min-width: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 15px; border-radius: 13px; font-size: 13px; line-height: 20px; font-variant-numeric: tabular-nums; color: var(--text-1); }
+.crd .menu.wk-card { top: 46px; left: 12px; width: 416px; max-width: calc(100% - 24px); max-height: calc(100% - 58px); min-width: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 15px; border-radius: 13px; font-size: 13px; line-height: 20px; font-variant-numeric: tabular-nums; color: var(--text-1); }
 .crd .wk-card .wc-top { display: flex; align-items: center; gap: 2px; min-height: 50px; padding: 10px 0; margin-right: -6px; }
 .crd .wk-card .wc-id { flex: 1; display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 8px; min-width: 0; margin-right: 3px; }
 .crd .wk-card .wc-name { font-size: 15.5px; line-height: 22px; font-weight: 600; letter-spacing: -.18px; overflow-wrap: anywhere; }
@@ -652,7 +643,17 @@
 .crd .row.w .tm { padding-left: 8px; }
 .crd .kids { display: flex; flex-direction: column; }
 .crd .kid { display: flex; align-items: center; gap: 8px; font-size: 13px; line-height: 18px; color: var(--text-2); padding: 3px 0 3px 26px; position: relative; }
-.crd .kid::before { content: ''; position: absolute; left: 7px; top: -4px; width: 12px; height: 14px; border-left: 1.5px solid var(--conn); border-bottom: 1.5px solid var(--conn); border-bottom-left-radius: 8px; }
+/* The line from an icon to what hangs under it: a Worker's Tasks, a Task's child Tasks. Down the row from 4px under
+   the icon, however tall the row, then a bend into each, straight on past all but the last. Each piece goes 1px into
+   the one above. Child Tasks of any depth stand at one indent, so they hang on the one line of the topmost. */
+.crd .wrow:has(+ .kids)::after, .crd .kid:not(:last-child)::after, .crd .row:has(+ .child)::after { content: ''; position: absolute; left: 7px; bottom: 0; border-left: 1.5px solid var(--conn); pointer-events: none; }
+.crd .wrow:has(+ .kids)::after, .crd .row:has(+ .child)::after { top: 29px; }
+.crd .kid:not(:last-child)::after { top: -1px; }
+.crd .kid::before, .crd .row.child::before { content: ''; position: absolute; left: 7px; top: -1px; width: 12px; height: 14px; border-left: 1.5px solid var(--conn); border-bottom: 1.5px solid var(--conn); border-bottom-left-radius: 8px; pointer-events: none; }
+/* A row has 8px of ground at its sides, a child 16px more on the left, and 2px between it and the row above. */
+.crd .row:has(+ .child)::after { left: 15px; }
+.crd .row.child:has(+ .child)::after { left: -9px; top: -3px; }
+.crd .row.child::before { left: -9px; top: -3px; width: 13px; height: 21px; }
 .crd .kid .id { flex: none; margin-right: 0; }
 .crd .kid .t, .crd .wd-task .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .crd .session { max-width: 760px; margin: 0 auto; padding: 22px 28px 32px; }
@@ -724,7 +725,7 @@
 .crd .ibg-h .c3 { font-weight: 400; font-size: 12px; }
 .crd .ib-row .tm { color: var(--amber); }
 .crd .ib-row .t1 .kind { color: var(--text-3); margin-right: 8px; }
-.crd .ib-row .ico .amber { color: var(--amber); display: block; }
+.crd .ib-row .ico .amber { color: var(--amber); display: flex; }
 .crd .empty { padding: 80px 0; text-align: center; color: var(--text-3); font-size: 14px; }
 
 /* The title menu, the project menu, rename and the End confirmation (Popovers.dc.html, EndConfirm.dc.html) */

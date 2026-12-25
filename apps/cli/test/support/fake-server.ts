@@ -121,7 +121,7 @@ export function fakeServer(initial: Partial<FakeOptions> = {}) {
   const options: FakeOptions = {
     savedChoices: true, deviceEntry: false, failUpload: null, uploadRefusal: { status: 400, code: 'invalid_request', message: '上传失败' }, startStatus: 'running', startError: null,
     pollStatus: 'approved',
-    projects: [{ id: 'prj_host', deviceId: 'device', name: 'Example', path: '/repos/example', git: true, currentBranch: 'main', createdAt: '2026-11-18' }],
+    projects: [{ id: 'prj_host', deviceId: 'device', name: 'Example', path: '/repos/example', git: true, currentBranch: 'main', createdAt: '2026-11-18', deletedAt: null }],
     apiRefusal: null,
     report: { report: { id: 'rpt_test', staged: true }, message: '已收下。Reporter 正常结束回合后生效；要改就再交一次，以最后一次为准。' },
     numberedRoutes: true,

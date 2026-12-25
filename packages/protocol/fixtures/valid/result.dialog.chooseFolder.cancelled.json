@@ -1,0 +1,9 @@
+{
+  "kind": "result",
+  "id": "cmd_folder",
+  "name": "dialog.chooseFolder",
+  "ok": true,
+  "payload": {
+    "path": null
+  }
+}

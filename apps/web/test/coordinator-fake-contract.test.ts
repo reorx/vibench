@@ -4,13 +4,16 @@ import { fc } from '../../../packages/connection/test/support/property.ts';
 import type {
   AssistantTextItem,
   CoordinatorAcceptancePage,
+  CoordinatorCard,
   CoordinatorMessageReview,
   CoordinatorSearchInput,
   CoordinatorSearchResponse,
 } from '../src/lib/api/types.ts';
 import { myMessages } from '../src/lib/coordinator-my-messages.ts';
 import { SEARCHED_TOOLS, wordRanges } from '../src/lib/coordinator-search.ts';
-import type { ThreadEntry } from '../src/lib/coordinator-thread.ts';
+import { overviewReturned } from '../src/lib/coordinator-overview-card.ts';
+import { cardState } from '../src/lib/coordinator-recap.ts';
+import { type ThreadEntry, threadView } from '../src/lib/coordinator-thread.ts';
 import type { World } from '../src/storybook/fake-server.ts';
 import { FakeServer } from '../src/storybook/fake-server.ts';
 import { lastSaid, pageFields } from '../src/storybook/coordinator/acceptance-pages.ts';
@@ -24,11 +27,13 @@ import { reviewsOf } from '../src/storybook/coordinator/reviews.ts';
 import {
   task,
   artifact,
+  blockSummary,
   flag,
   idle,
   itemsOf,
   overviewWritten,
   question,
+  recapWritten,
   refusedCall,
   routerCall,
   routerReply,
@@ -2658,4 +2663,84 @@ it('概况分开已归档观测，只回有变化的份，正文和全部备注�
   expect(await api.getCoordinatorTask(ID, 1)).toMatchObject({ content, approval: null, notes: [{ text: '进展' }] });
   await expect(api.getCoordinatorTask(ID, 2)).rejects.toMatchObject({ status: 404 });
   await expect(api.getCoordinatorTask(ID, 0)).rejects.toMatchObject({ status: 400 });
+});
+
+it('任意几批 Recap 和 Overview：真实的 writtenCards、假 Server 和 Thread 里画出来的卡片是同一组', async () => {
+  const { bareDb } = await load('packages/coordinator/test/support/bare-db.ts');
+  const { writtenCards } = await load('packages/coordinator/src/components/cards.ts');
+  const schema = await load('packages/coordinator/src/schema.ts');
+  const db = bareDb(schema.crdEntries, schema.crdBatches);
+  const words = fc.constantFrom('', '一句', '**重点**');
+  const batch = fc.record({
+    kind: fc.constantFrom('recap', 'overview'),
+    asked: fc.integer({ min: 0, max: 2 }),
+    wrote: fc.array(
+      fc.record({
+        refused: fc.constantFrom(false, false, true),
+        returned: fc.boolean(),
+        headline: words,
+        names: fc.array(fc.constantFrom('', '落地页', '分发'), { maxLength: 2 }),
+        raw: fc.constantFrom(undefined, '\n 第一行 \n第二行'),
+      }),
+      { maxLength: 3 },
+    ),
+    ended: fc.boolean(),
+  });
+  let listed = 0;
+  await fc.assert(
+    fc.asyncProperty(fc.array(batch, { minLength: 1, maxLength: 5 }), async (batches) => {
+      const entries: ThreadEntry[] = [];
+      const next = () => entries.length + 1;
+      const at = () => `2026-12-03T07:${String(next()).padStart(2, '0')}:00.000Z`;
+      const blocks = batches.map(({ kind, asked, wrote, ended }, index) => {
+        const n = index + 1;
+        for (let i = 0; i < asked; i++)
+          entries.push((kind === 'recap' ? userRecap : userOverview)(next(), at(), `/${kind}`, n));
+        for (const { refused, returned, headline, names, raw } of wrote) {
+          const card = {
+            highlight: headline ? { text: headline, refs: [] } : null,
+            waiting: [],
+            lines: names.map((name) => ({ name, now: null, rows: [] })),
+            unplaced: [],
+            tasks: [],
+            cited: {},
+            ...(raw === undefined ? {} : { raw }),
+            ...(returned ? { returned: true as const } : {}),
+          };
+          entries.push(
+            refused
+              ? refusedCall(next(), at(), 'router', `write_${kind}`, { headline }, '不行', n)
+              : kind === 'recap'
+                ? recapWritten(next(), at(), n, { headline }, { from: 1, until: 1 })
+                : overviewWritten(next(), at(), n, card),
+          );
+        }
+        // Only the last can still be going on.
+        const done = ended || n < batches.length;
+        if (done) entries.push(routerReply(next(), at(), n, '好了'));
+        return { n, state: done ? 'done' : 'processing' } as const;
+      });
+      db.delete(schema.crdEntries).run();
+      db.delete(schema.crdBatches).run();
+      for (const { placement, session: _session, ...entry } of entries)
+        db.insert(schema.crdEntries).values({ ...entry, ...placement, coordinatorId: ID, sessionId: null }).run();
+      for (const { n, state } of blocks)
+        db.insert(schema.crdBatches).values({ coordinatorId: ID, n, state, createdAt: AT, throughEntry: 1, text: '' }).run();
+      const { api } = server((demo) => withWork(demo, { entries, blocks }));
+      const items = threadView(entries, blocks.map(({ n, state }) => blockSummary(n, state)));
+      for (const kind of ['recap', 'overview'] as const) {
+        const real = writtenCards(db, ID, kind) as CoordinatorCard[];
+        expect((await api.listCoordinatorCards(ID, kind)).cards).toEqual(real);
+        const drawn = items.flatMap((item) => {
+          if (item.kind !== 'block') return [];
+          const returned = kind === 'overview' && overviewReturned(item.overview);
+          const state = cardState(item[kind], item, { halted: false, gaps: [] }, returned);
+          return state === 'written' ? [item[kind]!.written!.seq] : [];
+        });
+        expect(real.map(({ seq }) => seq)).toEqual(drawn.reverse());
+        listed += real.length;
+      }
+    }),
+  );
+  expect(listed).toBeGreaterThan(50);
 });

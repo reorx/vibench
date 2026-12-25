@@ -1,6 +1,6 @@
 import { API_VERSION } from '@vibench/connection/version';
 import { clickEntry, type NoticeMessage } from '../src/lib/notice-intent.ts';
-import { type NoticeDisplay, type NoticeOwner, pushDisplay } from '../src/lib/push-notice.ts';
+import { type NoticeDisplay, type NoticeOwner, notificationOptions, pushDisplay } from '../src/lib/push-notice.ts';
 
 // The service worker's work, apart from the events (sw.ts wires them; the tests call these directly):
 // turning a push into a notification, and a click on one into the page it is about
@@ -11,8 +11,6 @@ import { type NoticeDisplay, type NoticeOwner, pushDisplay } from '../src/lib/pu
 // The page is the one the worker serves, of the Mac's versions, maybe months older than the worker
 // (shell.ts): a notice is of this page's version when it is of that page's (`servedApi`). So the newest
 // worker reads what a Mac of up to ninety days ago sends (test/fixtures/old-pushes.json).
-
-export const ICON = '/icons/icon-192.png';
 
 /** What a push brought (PushMessageData), or null for a push without data. */
 export interface PushData {
@@ -42,7 +40,7 @@ export async function onPush(
 ): Promise<void> {
   const [current, apiVersion] = await Promise.all([owner().catch(() => null), servedApi()]);
   const shown = inWords(readText(data), current, now, apiVersion);
-  await registration.showNotification(shown.title, options(shown));
+  await registration.showNotification(shown.title, notificationOptions(shown));
 }
 
 /** What an older Mac sent may lack what the words are made of: it is said without them, never not at all. */
@@ -61,15 +59,6 @@ function readText(data: PushData | null): string | null {
   } catch {
     return null;
   }
-}
-
-function options(shown: NoticeDisplay): NotificationOptions & { renotify?: boolean } {
-  return {
-    body: shown.body,
-    ...(shown.tag === undefined ? {} : { tag: shown.tag, ...(shown.renotify ? { renotify: true } : {}) }),
-    icon: ICON,
-    data: shown.data,
-  };
 }
 
 /** The notification clicked (only what the handler reads). */

@@ -1,0 +1,10 @@
+{
+  "kind": "command",
+  "id": "cmd_folder",
+  "name": "dialog.chooseFolder",
+  "payload": {
+    "id": "dlg_01K8A1B2C3D4E5F6G7H8J9K0M1",
+    "message": "选一个文件夹，添加为 Vibench 的 Project",
+    "start": "/Users/me/Code"
+  }
+}

@@ -21,6 +21,7 @@ import {
   checkedWords,
   cueOf,
   hang,
+  itemName,
   markLines,
   PAGE_RESULTS,
   type PageGroup,
@@ -170,8 +171,8 @@ function Page({
       {whole.map((said, at) => (
         <LastSaid key={at} said={said} passage={passageWords(said, page.plan)} quote={said.quote} />
       ))}
-      {gone.map(({ title, ...said }, at) => (
-        <LastSaid key={at} said={said} on={title} />
+      {gone.map(({ id, title, ...said }, at) => (
+        <LastSaid key={at} said={said} on={{ id, title }} />
       ))}
       {returned.map(({ item, said }) => drawn(item, { said, main: true }))}
       {groups.map((group) => (
@@ -234,7 +235,7 @@ function LastSaid({
   quote,
 }: {
   said: OnceSaid;
-  on?: string;
+  on?: { id: string; title: string };
   passage?: string | null;
   quote?: string | null;
 }) {
@@ -244,7 +245,11 @@ function LastSaid({
         <span className="who">你上次说：</span>
         {text}
       </p>
-      {on ? <p className="gone">说的是「{on}」。这一版没有写到它。</p> : null}
+      {on ? (
+        <p className="gone">
+          说的是 {on.id}「{on.title}」。这一版没有写到它。
+        </p>
+      ) : null}
       {passage ? <p className="gone">{passage}</p> : null}
       {passage && quote ? <Quote sent>{quote}</Quote> : null}
       <PictureRow pictures={images} />
@@ -309,7 +314,9 @@ function Item({
   const head = (
     <>
       <Label result={result} />
-      <span className="t">{title}</span>
+      <span className="t">
+        <span className="id">{id}</span> {title}
+      </span>
     </>
   );
   // A line with nothing under it can be commented on as it stands.
@@ -613,7 +620,7 @@ function useComments({
           typing
           guarded={() => unsaved.current !== null}
         >
-          <Quote>{title}</Quote>
+          <Quote>{itemName({ id, title })}</Quote>
           {editor}
         </PhoneSheet>
       )}

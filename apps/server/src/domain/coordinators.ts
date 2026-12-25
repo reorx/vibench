@@ -44,6 +44,8 @@ import type {
   CoordinatorQuestionGroupAnswerInput,
   CoordinatorQuestionGroupAnswerResponse,
   CoordinatorQuestionGroupDetail,
+  CoordinatorCardKind,
+  CoordinatorCardsResponse,
   CoordinatorDeputySeenResponse,
   CoordinatorReadResponse,
   CoordinatorGuidelinesInput,
@@ -76,10 +78,10 @@ import type {
 import { vibenchPaths } from '@vibench/home';
 import type { AgentId } from '@vibench/protocol';
 import type { SessionsApi } from '@vibench/sessions';
-import { and, eq, isNull, sql } from 'drizzle-orm';
+import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { Config } from '../config.ts';
 import type { Db, Tx } from '../db/client.ts';
-import { devices } from '../db/schema.ts';
+import { devices, projects } from '../db/schema.ts';
 import { AppError, commandFailed, invalidRequest, notFound } from '../errors.ts';
 import { readCommits } from './work-report/commits-read.ts';
 import type { DispatcherGateway } from '../gateway/gateway.ts';
@@ -93,7 +95,7 @@ import type { MonitorDirectory } from './monitor.ts';
 import { coordinatorFile, coordinatorFilesHost, takeAttachments, typeByName } from './coordinator-files.ts';
 import type { ServedFile } from './file-serving.ts';
 import { coordinatorWorktrees } from './coordinator-worktrees.ts';
-import { requireProject } from './queries.ts';
+import { requireLiveProject, requireProject } from './queries.ts';
 import {
   blockView,
   coordinatorDetail,
@@ -311,7 +313,7 @@ export class CoordinatorService {
 
   async previewPreference(projectId: string, createdBy: string): Promise<DeckPreferenceResponse> {
     const { db } = this.options;
-    const { deviceId, path } = requireProject(db, projectId);
+    const { deviceId, path } = requireLiveProject(db, projectId);
     this.assertDevice(db, deviceId);
     const { catalog } = await this.readCatalog(deviceId, createdBy, 'subscription', 'known');
     return { preference: await this.coordinators.previewPreference({ createdBy, deviceId, cwd: path }, catalog) };
@@ -325,7 +327,7 @@ export class CoordinatorService {
     validateRepo = false,
   ): Promise<CreateInput> {
     const { db } = this.options;
-    const project = requireProject(db, projectId);
+    const project = requireLiveProject(db, projectId);
     const { deviceId } = project;
     this.assertDevice(db, deviceId);
 
@@ -357,7 +359,7 @@ export class CoordinatorService {
 
   private checkPrepared(tx: Tx, input: CreateInput) {
     const { hostTag, deviceId, cwd, createdBy, defaults } = input;
-    const project = requireProject(tx, hostTag);
+    const project = requireLiveProject(tx, hostTag);
     if (project.deviceId !== deviceId || project.path !== cwd) throw projectChanged();
     this.assertDevice(tx, deviceId);
     assertClaudeAllowed(tx, deviceId, defaults.router.agent);
@@ -380,7 +382,11 @@ export class CoordinatorService {
 
   list(user: string): CoordinatorListResponse {
     const api = this.coordinators;
-    const coordinators = coordinatorSummaries(this.options.db, api, api.list(), { user, marks: api.readMarks(user) });
+    const { db } = this.options;
+    const deleted = db.select({ id: projects.id }).from(projects).where(isNotNull(projects.deletedAt)).all();
+    const gone = new Set(deleted.map(({ id }) => id));
+    const rows = api.list().filter(({ hostTag }) => !gone.has(hostTag));
+    const coordinators = coordinatorSummaries(db, api, rows, { user, marks: api.readMarks(user) });
     coordinators.sort(
       (a, b) =>
         Number(a.state === 'ended') - Number(b.state === 'ended') ||
@@ -422,6 +428,11 @@ export class CoordinatorService {
     const found = this.coordinators.questionGroup(id, group);
     if (!found) throw notFound('Question');
     return found;
+  }
+
+  cards(id: string, kind: CoordinatorCardKind): CoordinatorCardsResponse {
+    this.require(id);
+    return { cards: this.coordinators.cards(id, kind) };
   }
 
   markActive(id: string, user: string, idleMs: number): void {
@@ -817,11 +828,24 @@ export class CoordinatorService {
   private changeLifecycle(id: string, action: 'end' | 'reopen', cause?: 'system_upgrade') {
     const events = coordinatorCommand(() =>
       coordinatorTransaction(this.options.db, (scope) => {
-        const { at } = action === 'end' ? this.coordinators.end(id, cause, scope) : this.coordinators.reopen(id, scope);
+        if (action === 'end') return this.endIn(scope, id, cause);
+        requireLiveProject(scope.tx, this.require(id).hostTag);
+        const { at } = this.coordinators.reopen(id, scope);
         return recordDeckLifecycle(scope.tx, id, action, at);
       }),
     );
     this.options.bus.publish(events);
+  }
+
+  /** Within the caller's transaction, which publishes what this answers once it is committed. */
+  private endIn(scope: Parameters<Parameters<typeof coordinatorTransaction>[1]>[0], id: string, cause?: 'system_upgrade') {
+    const { at } = this.coordinators.end(id, cause, scope);
+    return recordDeckLifecycle(scope.tx, id, 'end', at);
+  }
+
+  /** Ends all of them in the transaction that deletes their Project: all or none. */
+  endWithProject(scope: Parameters<Parameters<typeof coordinatorTransaction>[1]>[0], ids: readonly string[]) {
+    return coordinatorCommand(() => ids.flatMap((id) => this.endIn(scope, id)));
   }
 
   lifecycle(id: string, action: 'end' | 'reopen', user: string): CoordinatorLifecycleResponse {
@@ -832,7 +856,7 @@ export class CoordinatorService {
   }
 
   async reopen(id: string, user: string): Promise<CoordinatorLifecycleResponse> {
-    this.require(id);
+    requireLiveProject(this.options.db, this.require(id).hostTag);
     await this.coordinators.restoreWorktrees(id);
     return this.lifecycle(id, 'reopen', user);
   }

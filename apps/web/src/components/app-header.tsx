@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { IssueNumber } from './issue-number.tsx';
 import { cn } from 'cn';
 import {
+  Bell,
   Bot,
   Terminal,
   ChevronDown,
@@ -595,6 +596,12 @@ function DropMenu({
           颜色和分类
         </Link>
       </DropdownMenuItem>
+      <DropdownMenuItem asChild className={row}>
+        <Link to={v1.notifications()}>
+          <Bell />
+          通知
+        </Link>
+      </DropdownMenuItem>
       <DropdownMenuSeparator />
       <DropdownMenuItem asChild className="p-0">
         <Link to={v1.account()}>
@@ -734,6 +741,10 @@ function PhoneMenu({
       <Link to={v1.appearance()} className={row} onClick={onPick}>
         <Palette />
         颜色和分类
+      </Link>
+      <Link to={v1.notifications()} className={row} onClick={onPick}>
+        <Bell />
+        通知
       </Link>
       {rule}
       <Link

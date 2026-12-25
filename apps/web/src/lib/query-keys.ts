@@ -6,8 +6,13 @@ export const queryKeys = {
   deck: {
     all: ['deck'] as const,
     projects: ['deck', 'projects'] as const,
+    /** Project 管理's list, with the deleted ones; and the settings of one. */
+    projectList: ['deck', 'project-list'] as const,
+    projectDetails: (projectId: string) => ['deck', 'project-details', projectId] as const,
     stats: (scope: string | null) => ['deck', 'stats', scope] as const,
     attention: (scope: string | null) => ['deck', 'attention', scope] as const,
+    /** Of every project, to look something up. */
+    allAttention: ['deck', 'attention'] as const,
     coordinators: (scope: string | null) => ['deck', 'coordinators', scope] as const,
     /** Of every project, to have them read again. */
     allCoordinators: ['deck', 'coordinators'] as const,
@@ -70,6 +75,8 @@ export const queryKeys = {
   /** `since`: the latest change of any of the group's Questions. */
   coordinatorQuestionGroup: (id: string, askedEntry: number, since: string) =>
     ['coordinator-question-group', id, askedEntry, since] as const,
+  /** Every Recap, or every Overview, written in one Coordinator. */
+  coordinatorCards: (id: string, kind: string) => ['coordinator-cards', id, kind] as const,
   coordinator: (id: string) => ['coordinator', id] as const,
   /** The loaded pages of one Coordinator's Thread (lib/coordinator-thread-cache.ts). */
   coordinatorThread: (id: string) => ['coordinator-thread', id] as const,
@@ -93,6 +100,10 @@ export const queryKeys = {
    * pushes alone, which brings what was saved while this page was away. Written only through the sync.
    */
   appearance: ['appearance'] as const,
+  /** Which notices the account wants and with what sound (通知类型). Pushed whole and kept as the appearance is. */
+  notificationSettings: ['notification-settings'] as const,
+  /** One recorded sound as samples (app/custom-sounds.ts). Dropped once the account has it no more. */
+  notificationSound: (id: string) => ['notification-sound', id] as const,
   /** 设置向导. A push says only that it changed; what it depends on makes it read again while it is not completed. */
   setupGuide: ['setup-guide'] as const,
   /** One agent of the guide's second step, on the Server's device. */
@@ -103,6 +114,12 @@ export const queryKeys = {
   agentVersions: (deviceId: string) => ['agents', deviceId, 'versions'] as const,
   /** What a Coordinator on the device would run on, before there is a project. Never pushed. */
   devicePreference: (deviceId: string) => ['device-preference', deviceId] as const,
+  /** Folders of a device, for the window that chooses one: its places, what is in one, what adding one would do. Never pushed. */
+  folders: (deviceId: string) => ['folders', deviceId] as const,
+  folderPlaces: (deviceId: string) => ['folders', deviceId, 'places'] as const,
+  folderList: (deviceId: string, path: string, hidden: boolean) => ['folders', deviceId, 'in', path, hidden] as const,
+  folderCheck: (deviceId: string, path: string) => ['folders', deviceId, 'check', path] as const,
+  folderDialog: (deviceId: string, id: string) => ['folder-dialog', deviceId, id] as const,
   activities: (issueId: string) => ['activities', issueId] as const,
   pushedActivities: (issueId: string) => ['activities-pushed', issueId] as const,
   sessionReports: (sessionId: string) => ['session-reports', sessionId] as const,

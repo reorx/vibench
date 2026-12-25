@@ -1,0 +1,20 @@
+{
+  "kind": "result",
+  "id": "cmd_folder",
+  "name": "fs.recentFolders",
+  "ok": true,
+  "payload": {
+    "folders": [
+      {
+        "path": "/Users/me/Code/demo",
+        "by": "claude",
+        "at": "2026-12-24T09:12:00.000Z"
+      },
+      {
+        "path": "/Users/me/Documents/周报",
+        "by": "codex",
+        "at": null
+      }
+    ]
+  }
+}

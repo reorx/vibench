@@ -9,7 +9,7 @@ import { recordOwnActivity } from '../issues/activities.ts';
 import { checkEditRevision, issueChanged } from '../issues/changes.ts';
 import { type AdmissionCheck, closeIssue, issueByNumber, reopenIssue, requireIssue, updatePlanned } from '../issues/core.ts';
 import { createRecord, editRecord } from '../issues/records.ts';
-import { requireProject } from '../queries.ts';
+import { requireLiveProject } from '../queries.ts';
 import { coordinatorScope } from './relations.ts';
 import '../issue-subscriptions.ts';
 
@@ -31,7 +31,7 @@ export function createDeckIssue(
   tx: Tx, input: DeckCreateIssueInput, userId: string, now: Date, by?: Author, activityId?: string,
 ) {
   if (by) checkScope(tx, input.projectId, by);
-  requireProject(tx, input.projectId);
+  requireLiveProject(tx, input.projectId);
   const { id, events } = createRecord(tx, input.projectId, input, now, { ownerId: userId, by, activityId });
   events.push(...issueChanged(tx, id, now.toISOString(), 'refreshed'));
   return result(tx, id, true, events);
@@ -39,6 +39,7 @@ export function createDeckIssue(
 
 function editing(tx: Tx, id: string, expectedUpdatedAt: string) {
   const issue = requireIssue(tx, id);
+  requireLiveProject(tx, issue.projectId);
   if (!expectedUpdatedAt) throw invalidRequest('请提供编辑时的 Issue 更新时间');
   checkEditRevision(issue.updatedAt, expectedUpdatedAt);
   return issue;

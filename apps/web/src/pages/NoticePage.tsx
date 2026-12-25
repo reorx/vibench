@@ -38,14 +38,14 @@ export function NoticePage() {
               : '这条通知不是在这个网址开启的，它说的内容没有在这里打开。'}
           </p>
           <p className="text-[0.8125rem] leading-relaxed text-muted-foreground">
-            要收现在这台主机的通知，到账号页的「通知」一段开启。
+            要收现在这台主机的通知，到「通知」页开启。
           </p>
           <div className="flex flex-wrap gap-2 pt-1">
             <Button asChild>
               <Link to={home}>回到首页</Link>
             </Button>
             <Button asChild variant="secondary">
-              <Link to={paths.account()}>去账号页</Link>
+              <Link to={paths.notifications()}>去「通知」页</Link>
             </Button>
           </div>
         </div>

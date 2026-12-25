@@ -37,7 +37,7 @@ async function setup(start: Appearance | undefined = START) {
     queryKey: queryKeys.appearance,
     queryFn: async () => {
       reads.push(nextRead!);
-      return sync.heardAppearance(nextRead!);
+      return sync.appearance.heard(nextRead!);
     },
     staleTime: Number.POSITIVE_INFINITY,
   });
@@ -46,7 +46,7 @@ async function setup(start: Appearance | undefined = START) {
   const shown = () => queryClient.getQueryData<Appearance>(queryKeys.appearance);
   /** One click on the page: a mutation of its own, as each useSaveAppearance().mutate is. */
   const click = (settings: AppearanceSettings | null) => {
-    const observer = new MutationObserver(queryClient, appearanceSaveOptions(at.save, sync));
+    const observer = new MutationObserver(queryClient, appearanceSaveOptions(at.save, sync.appearance));
     return observer.mutate(settings).catch(() => undefined);
   };
   const serverWillSay = (appearance: Appearance) => {

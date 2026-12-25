@@ -1,7 +1,6 @@
 // Remove one entry when Coordinator takes over that address. Keep the encoded path intact.
 export const legacyRoutes: Record<string, (pathname: string) => string> = {
   home: () => '/v1',
-  projects: () => '/',
   coordinators: () => '/',
   'projects/:projectId/deck': (path) => path.replace(/\/deck\/*$/i, ''),
   'herdr': signalBox,

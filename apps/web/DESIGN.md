@@ -84,7 +84,9 @@ The Default column is the 信号楼 preset. 色弱友好 paints `work` and `wf-i
 
 ## Typography
 
-Overpass for everything a person reads (PingFang SC or Noto Sans SC for Chinese), Overpass Mono for everything a machine printed: `--font-sans` and `--font-mono` in `src/index.css`. Hierarchy comes from weight (400, 600, 700) and plates, not size: the working ramp spans 11 to 17px. The scale is written inline in Tailwind classes, not as utilities, so this table is where it lives:
+The Coordinator interface (every page outside `/v1`, the shared account, connection and device pages there too) is set in the system's own fonts; its greys, wrapping and document sizes are in `kb/docs/coordinator/ui/00-layout.md`「文字」. What follows is Signal Box's. `--font-sans` and `--font-mono` in `src/index.css` are the faces of the interface on screen (`--face-*`, by `<html data-palette>`), so a shared part never names a font.
+
+Overpass for everything a person reads (PingFang SC or Noto Sans SC for Chinese), Overpass Mono for everything a machine printed. Hierarchy comes from weight (400, 600, 700) and plates, not size: the working ramp spans 11 to 17px. The scale is written inline in Tailwind classes, not as utilities, so this table is where it lives:
 
 | Style | Spec | For |
 |---|---|---|

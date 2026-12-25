@@ -19,6 +19,7 @@ import {
   sentLabel,
   textHold,
 } from '@/lib/coordinator-annotations.ts';
+import { itemName } from '@/lib/acceptance-page.ts';
 import type { CoordinatorAttachment } from '@/lib/api/types.ts';
 import { markPlace, type NumberedMark, spotLabel } from '@/lib/coordinator-marks.ts';
 import { isBlank } from '@/lib/forms.ts';
@@ -277,7 +278,10 @@ function Comments({
   onLook?: () => void;
 }) {
   const { draft, sent, sentError, ended, focus, kept, file: shown, items } = annotating;
-  const titled = (item: string) => items?.find(({ id }) => id === item)?.title ?? item;
+  const titled = (item: string) => {
+    const its = items?.find(({ id }) => id === item);
+    return its ? itemName(its) : item;
+  };
   const parts = draftParts(annotating, titled);
   const marks = marking?.marks ?? [];
   const marked = marks.filter(({ sent }) => !sent);
@@ -602,7 +606,7 @@ function Said({
   point,
 }: {
   group: SentGroup;
-  /** The title of an item. */
+  /** An item by its number and title. */
   titled: (item: string) => string;
   point: (of: Point) => ReactNode;
 }) {

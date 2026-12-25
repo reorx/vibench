@@ -1,5 +1,6 @@
 import {
   memo,
+  type ReactNode,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -9,11 +10,25 @@ import {
   useSyncExternalStore,
 } from 'react';
 import { useIsMutating, useMutation, useMutationState } from '@tanstack/react-query';
-import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
+import { useLoaderData, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useCoordinator, useCoordinatorList, useWatchedSession } from '@/app/coordinator-queries.ts';
 import { useContentShown } from '@/app/content-shown.ts';
+import {
+  type Arrival,
+  headedElsewhere,
+  listedArtifact,
+  listedCoordinator,
+  useGoingTo,
+} from '@/app/coordinator-switch.ts';
 import { paths } from '@/app/paths.ts';
-import { useClaudeApiCredentials, useDevices, useProjects, useStreamState, useTimeline } from '@/app/queries.ts';
+import {
+  useClaudeApiCredentials,
+  useDeletedProject,
+  useDevices,
+  useProjects,
+  useStreamState,
+  useTimeline,
+} from '@/app/queries.ts';
 import {
   afterCancelled,
   annotationDrafts,
@@ -26,17 +41,24 @@ import {
   sync,
 } from '@/app/runtime.ts';
 import { CallDetail } from '@/features/coordinator/CallDetail.tsx';
-import { middleLink } from '@/features/coordinator/window.ts';
+import { closeViewer, middleLink } from '@/features/coordinator/window.ts';
 import { CoordinatorFileViewer } from '@/features/coordinator/CoordinatorFileViewer.tsx';
 import { ArtifactPage, RequestPage } from '@/features/coordinator/ArtifactPage.tsx';
 import { CoordinatorWorkPage, type CoordinatorWork } from '@/features/coordinator/CoordinatorWorkPage.tsx';
 import type { FlagReporting } from '@/features/coordinator/FlagReport.tsx';
 import { CoordinatorFrame, usePhone } from '@/features/coordinator/CoordinatorFrame.tsx';
 import { CoordinatorListPanel } from '@/features/coordinator/CoordinatorListPanel.tsx';
-
+import {
+  CoordinatorWaiting,
+  FileWaiting,
+  type Listed,
+  useContentComesUp,
+  Wait,
+} from '@/features/coordinator/CoordinatorWaiting.tsx';
+import { DeletedProjectNotice } from '@/features/projects/DeletedProjectNotice.tsx';
 import { FirstRunStrip } from '@/features/setup-guide/FirstRunStrip.tsx';
 import type { ListToggle } from '@/features/coordinator/WorkHead.tsx';
-import { useMobileWork } from '@/features/coordinator/use-mobile-work.ts';
+import { stepsHome, useMobileWork } from '@/features/coordinator/use-mobile-work.ts';
 import { useRouterThreshold } from '@/features/coordinator/use-router-threshold.ts';
 import type { ThreadReading } from '@/features/coordinator/ThreadColumn.tsx';
 import type { WorkerSessionView, WorkerTalk } from '@/features/coordinator/WorkersColumn.tsx';
@@ -88,6 +110,9 @@ export function CoordinatorPage() {
   // While another Coordinator is being read, its row says what the list needs of it.
   const summary = read.overview.data?.detail.summary ?? rows.find((row) => row.id === id);
   const projectId = summary?.projectId;
+  // The user pressed on another one: this page stays, faded and out of reach, until that is here.
+  const going = useGoingTo(id, !phone);
+  const arrival = useLoaderData<Arrival>();
 
   const [wanted, setWanted] = useState(() => readListOpen(window));
   useEffect(() => keepListOpen(window, wanted), [wanted]);
@@ -96,7 +121,8 @@ export function CoordinatorPage() {
   const pointed = leftTarget(search);
   const place = `${id} ${pointed}`;
   const [lastPlace, setLastPlace] = useState<string>();
-  if (place !== lastPlace) {
+  // A list that is on the screen stays, beside the grey, until there is a left column to show.
+  if (place !== lastPlace && (lastPlace === undefined || read.overview.data)) {
     setLastPlace(place);
     if (pointed && open) setWanted(false);
   }
@@ -143,24 +169,48 @@ export function CoordinatorPage() {
   const [opened, setOpened] = useState({ id, reads });
   if (opened.id !== id) setOpened({ id, reads });
   const detail = read.overview.data?.detail;
-  const fresh = reads !== opened.reads;
-  if (version !== null && detail)
-    return <ArtifactPage key={id} version={version} member={search.get('file')} detail={detail} fresh={fresh} />;
-  if (request > 0 && detail) return <RequestPage key={id} entry={request} detail={detail} fresh={fresh} />;
+  const fresh = arrival.read || reads !== opened.reads;
+  const toFile = version !== null || request > 0;
+  if (toFile && detail)
+    return (
+      <Leaving to={going}>
+        {version !== null ? (
+          <ArtifactPage key={id} version={version} member={search.get('file')} detail={detail} fresh={fresh} />
+        ) : (
+          <RequestPage key={id} entry={request} detail={detail} fresh={fresh} />
+        )}
+      </Leaving>
+    );
+  if (toFile && !read.overview.error)
+    return (
+      <Leaving to={going}>
+        <Wait value={{ since: arrival.since, now: arrival.waited }}>
+          <FileWaiting
+            version={version}
+            title={version === null ? undefined : listedArtifact(id, version)}
+            onClose={() => closeViewer(() => void navigate(paths.coordinator(id), { replace: true, state }))}
+          />
+        </Wait>
+      </Leaving>
+    );
   return (
     <CoordinatorFrame>
       <div ref={shell} data-coordinator-work-phone={phone ? '' : undefined} className="relative h-full">
-        {/* Another Coordinator is another page: nothing of this one's state carries over. */}
-        <Work
-          key={id}
-          id={id}
-          overview={read.overview.data}
-          error={read.overview.error}
-          refetch={read.overview.refetch}
-          thread={read.thread}
-          focusToken={asked}
-          list={list}
-        />
+        <Leaving to={going}>
+          {/* Another Coordinator is another page: nothing of this one's state carries over. */}
+          <Work
+            key={id}
+            id={id}
+            arrival={arrival}
+            listed={summary ?? listedCoordinator(id)}
+            overview={read.overview.data}
+            error={read.overview.error}
+            refetch={read.overview.refetch}
+            thread={read.thread}
+            focusToken={asked}
+            list={list}
+          />
+        </Leaving>
         {open && (
           <CoordinatorListPanel
             head={{
@@ -168,7 +218,7 @@ export function CoordinatorPage() {
               onHome: () => void navigate(paths.deck(deckOrigin(state, projectId ?? null))),
               list,
             }}
-            narrow={{ current: id, link }}
+            narrow={{ current: going ?? id, link }}
           />
         )}
       </div>
@@ -176,9 +226,20 @@ export function CoordinatorPage() {
   );
 }
 
+/** A page that gives way to the next, once that is here (waiting.css): what was pressed for this one goes nowhere now. */
+function Leaving({ to, children }: { to: string | undefined; children: ReactNode }) {
+  return (
+    <div className="contents" data-leaving={to === undefined ? undefined : ''} inert={to !== undefined}>
+      {children}
+    </div>
+  );
+}
+
 /** The Coordinator as read above (so that the list beside knows the project while the page changes), part by part. */
 interface WorkProps {
   id: string;
+  arrival: Arrival;
+  listed: Listed | undefined;
   overview: CoordinatorOverview | undefined;
   error: Error | null;
   refetch: () => unknown;
@@ -190,54 +251,66 @@ interface WorkProps {
 const NO_THREAD: CoordinatorThreadShown = threadShown(emptyThreadCache());
 
 /** Skipped while what it is given is the same: the list above changes with every push. */
-const Work = memo(function Work({ id, overview, error, refetch, thread, focusToken, list }: WorkProps) {
+const Work = memo(function Work({
+  id,
+  arrival,
+  listed,
+  overview,
+  error,
+  refetch,
+  thread,
+  focusToken,
+  list,
+}: WorkProps) {
   const phone = usePhone();
+  const navigate = useNavigate();
   const { state } = useLocation();
   const denied = overview?.denied;
+  const here = overview !== undefined && !denied;
+  // Whether it came to the grey: that goes on in the Thread's place where the Thread comes last.
+  const [grey, setGrey] = useState(!here);
+  if (!here && !grey) setGrey(true);
+  const [since, setSince] = useState(arrival.since);
+  const wait = useMemo(() => ({ since, now: arrival.waited || (here && grey) }), [since, arrival, here, grey]);
+  useContentComesUp(here, arrival.waited);
   // What the cache held as the page opened; anything read since is new.
   const [readBefore] = useState(overview?.reads);
-  const readAgain = useStable(() => void refetch());
-  if (overview && !denied)
-    return (
-      <Opened
-        key={id}
-        id={id}
-        overview={overview}
-        refreshed={overview.reads !== readBefore}
-        cache={thread ?? NO_THREAD}
-        readError={error}
-        onReadAgain={readAgain}
-        focusToken={focusToken}
-        list={list}
-      />
-    );
+  const readAgain = useStable(() => {
+    setSince(performance.now());
+    void refetch();
+  });
+  const failure = denied ?? error;
+  const goHome = () => {
+    const steps = stepsHome(state);
+    if (!phone) void navigate(paths.deck(deckOrigin(state, listed?.projectId ?? null)));
+    else if (steps !== null) void navigate(-steps);
+    else void navigate(paths.coordinators(), { replace: true });
+  };
   return (
-    // Beside the list, which is wider than its column by the line.
-    <main className={`grid h-full place-items-center px-8 text-center ${list?.open ? 'ml-[281px]' : ''}`}>
-      {denied || error ? (
-        <div className="max-w-md">
-          <p className="font-bold">读不到这个 Coordinator</p>
-          <p className="mt-1 text-sm text-destructive" role="alert">
-            {errorWords(denied ?? error)}
-          </p>
-          <p className="mt-3 flex justify-center gap-4 text-sm">
-            <button type="button" className="underline underline-offset-4" onClick={readAgain}>
-              再读一次
-            </button>
-            <Link
-              className="underline underline-offset-4"
-              to={phone ? paths.coordinators() : paths.deck(deckOrigin(state, null))}
-            >
-              {phone ? '回到所有 Coordinator' : '回到首页'}
-            </Link>
-          </p>
-        </div>
+    <Wait value={wait}>
+      {here ? (
+        <Opened
+          key={id}
+          id={id}
+          overview={overview}
+          refreshed={arrival.read || overview.reads !== readBefore}
+          cache={thread ?? NO_THREAD}
+          readError={error}
+          onReadAgain={readAgain}
+          focusToken={focusToken}
+          list={list}
+        />
       ) : (
-        <p className="text-sm text-muted-foreground" role="status">
-          正在读 Coordinator
-        </p>
+        <CoordinatorWaiting
+          id={id}
+          listed={listed}
+          list={list}
+          onHome={goHome}
+          error={failure ? errorWords(failure) : null}
+          onReadAgain={readAgain}
+        />
       )}
-    </main>
+    </Wait>
   );
 });
 
@@ -263,7 +336,9 @@ const Opened = memo(function Opened({
   const now = useNow();
   const [search, setSearch] = useSearchParams();
   const { state } = useLocation();
-  const replaceSearch = (change: Parameters<typeof workSearch>[2]) => setSearch(...workSearch(search, state, change));
+  const replaceSearch = (change: Parameters<typeof workSearch>[2]) => {
+    if (!headedElsewhere(id)) setSearch(...workSearch(search, state, change));
+  };
   const { detail } = overview;
   const { summary, meta } = detail;
   const projects = useProjects();
@@ -403,7 +478,9 @@ const Opened = memo(function Opened({
     answerDrafts.dismiss(id);
     return attempt(run, (error) => commandFailure(name, error));
   };
-  const deck = paths.deck(deckOrigin(state, meta.projectId));
+  // It ended with its Project, and is read only until that is restored.
+  const deleted = useDeletedProject(meta.projectId ?? undefined) !== undefined;
+  const deck = paths.deck(deleted ? null : deckOrigin(state, meta.projectId));
   const [endSucceeded, setEndSucceeded] = useState(false);
   const end = () =>
     command('end', async () => {
@@ -413,7 +490,7 @@ const Opened = memo(function Opened({
   // The phone closes the title menu with history.back(). Wait for that pop before counting layers.
   const afterEnd = useEffectEvent(() => {
     if (mobile) mobile.home();
-    else void navigate(deck, { replace: true });
+    else if (!headedElsewhere(id)) void navigate(deck, { replace: true });
   });
   const leaving = endSucceeded && mobile?.layer !== 'menu';
   useEffect(() => {
@@ -658,20 +735,24 @@ const Opened = memo(function Opened({
               );
             }
       }
-      strip={(menu) => (
-        <FirstRunStrip
-          id={id}
-          work={work}
-          now={now}
-          onRetry={ended ? undefined : () => command('retry', () => retry.mutateAsync())}
-          onMenu={menu}
-        />
-      )}
+      strip={(menu) =>
+        deleted ? (
+          <DeletedProjectNotice projectId={meta.projectId ?? undefined} />
+        ) : (
+          <FirstRunStrip
+            id={id}
+            work={work}
+            now={now}
+            onRetry={ended ? undefined : () => command('retry', () => retry.mutateAsync())}
+            onMenu={menu}
+          />
+        )
+      }
       list={list}
       onHome={mobile?.home ?? (() => void navigate(deck))}
       onRename={ended ? undefined : (text) => command('rename', () => sync.coordinators.rename(id, text))}
       onEnd={ended ? undefined : end}
-      onReopen={ended ? () => command('reopen', () => sync.coordinators.reopen(id)) : undefined}
+      onReopen={ended && !deleted ? () => command('reopen', () => sync.coordinators.reopen(id)) : undefined}
       routerPending={routerPending}
       onRetry={ended ? undefined : () => command('retry', () => retry.mutateAsync())}
       onReloadPreference={ended ? undefined : () => sync.coordinators.reloadPreference(id)}

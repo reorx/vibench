@@ -1,0 +1,9 @@
+{
+  "kind": "command",
+  "id": "cmd_folder",
+  "name": "fs.folders",
+  "payload": {
+    "path": "/Users/me/Code",
+    "hidden": true
+  }
+}

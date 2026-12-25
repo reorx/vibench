@@ -146,6 +146,8 @@ export const Examples: Story = {
       'C9',
       'C10',
     ]);
+    for (const each of page.querySelectorAll<HTMLElement>('[data-item]'))
+      expect(each.querySelector('.head .id')).toHaveTextContent(new RegExp(`^${each.dataset.item}$`));
     expect(item(page, 'C1')).toHaveTextContent('现在只列你发过的话和回答');
     expect(item(page, 'C1')).toHaveTextContent('做完以后');
     expect(within(item(page, 'C1')).getByRole('img', { name: '会做' })).toBeVisible();
@@ -187,7 +189,7 @@ export const Revised: Story = {
     expect(quotes).toEqual([
       '你上次说：只要手机上有通知，网页上先不弹。',
       '你上次说：跑测试的时候单独算。说的是完整的 plan 里这一段：10 分钟没有新的输出，就算没动静',
-      '你上次说：这个不要。说的是「网页开着时再弹一个提示」。这一版没有写到它。',
+      '你上次说：这个不要。说的是 C3「网页开着时再弹一个提示」。这一版没有写到它。',
     ]);
     // The version before keeps its words, on the colour of an older one.
     await userEvent.click(within(page).getByRole('button', { name: /^正在看 A12-2/ }));
@@ -269,7 +271,7 @@ export const Annotated: Story = {
     expect(marks()).toHaveLength(0);
     await annotate('先不建索引', '超过一万条呢？');
     const region = (name: string) => within(body.getByRole('region', { name }));
-    expect(region('没发的意见').getByRole('listitem')).toHaveTextContent('结果从新到旧排，最新的在最上面照旧放最下面');
+    expect(region('没发的意见').getByRole('listitem')).toHaveTextContent('C4 结果从新到旧排，最新的在最上面照旧放最下面');
     expect(region(`没发的批注：${INDEX}`).getByRole('listitem')).toHaveTextContent('繁体也要搜得到');
     expect(region(`没发的批注：${THREAD}`).getByRole('listitem')).toHaveTextContent('超过一万条呢？');
 
@@ -277,7 +279,7 @@ export const Annotated: Story = {
     await userEvent.click(body.getByRole('button', { name: `到 ${INDEX} 里这一处：${SAME}` }));
     await reading(INDEX_HEADING);
     await waitFor(() => expect(marks().length).toBeGreaterThan(0), LONG);
-    await userEvent.click(body.getByRole('button', { name: /^到页上这一项：结果从新到旧排/ }));
+    await userEvent.click(body.getByRole('button', { name: /^到页上这一项：C4 结果从新到旧排/ }));
     await viewer(SEARCH);
     expect(item(page, 'C4')).toHaveClass('lit');
 
@@ -329,7 +331,7 @@ export const Together: Story = {
       [...one.childNodes].map(({ textContent }) => textContent),
     );
     expect(said).toEqual([
-      ['Task 停满 20 分钟没人做，就提醒 Coordinator', '改成 30 分钟'],
+      ['C1 Task 停满 20 分钟没人做，就提醒 Coordinator', '改成 30 分钟'],
       ['plan/coordinator-self-check.md', '每个 Task 单独计时', '换了 Worker 要不要重新计时？'],
       ['在等用户回答', '等多久都算？'],
       ['plan/reminder-words.md', '停了多久', '写到分钟'],

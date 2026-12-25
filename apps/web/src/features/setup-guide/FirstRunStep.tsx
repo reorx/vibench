@@ -9,7 +9,7 @@ import { composerKey } from '@/lib/deck-composer.ts';
 import { errorWords } from '@/lib/coordinator-error.ts';
 import { AGENT_NAMES } from '@/lib/devices.ts';
 import { ApiError } from '@/lib/api/client.ts';
-import { firstAsk, guideProject, stepStatus } from '@/lib/setup-guide.ts';
+import { firstAsk, guideProject, PROJECT_KEPT, stepStatus } from '@/lib/setup-guide.ts';
 import { Ic } from '../coordinator/parts.tsx';
 import { Btn, LinkButton, StepPage, useGuide, useOffline } from './parts.tsx';
 import { useDevicePreference } from './use-device-preference.ts';
@@ -21,7 +21,8 @@ export function FirstRunStep() {
   const { guide, go } = useGuide();
   const navigate = useNavigate();
   const offline = useOffline();
-  const project = guideProject(useProjects().data, guide.device?.id);
+  const [chosen] = useKept(PROJECT_KEPT, '');
+  const project = guideProject(useProjects().data, guide.device?.id, chosen);
   // The one the Coordinator starts with, by the configuration just confirmed.
   const lead = useDevicePreference().data?.models?.coordinator.agent;
   const runner = lead && AGENT_NAMES[lead];

@@ -1,0 +1,31 @@
+{
+  "kind": "result",
+  "id": "cmd_folder",
+  "name": "fs.places",
+  "ok": true,
+  "payload": {
+    "home": "/Users/me",
+    "places": [
+      {
+        "kind": "home",
+        "path": "/Users/me"
+      },
+      {
+        "kind": "desktop",
+        "path": "/Users/me/Desktop"
+      },
+      {
+        "kind": "documents",
+        "path": "/Users/me/Documents"
+      },
+      {
+        "kind": "downloads",
+        "path": "/Users/me/Downloads"
+      },
+      {
+        "kind": "volume",
+        "path": "/Volumes/Backup"
+      }
+    ]
+  }
+}

@@ -22,9 +22,11 @@ export interface PushSubscriptionView {
   hostId: string | null;
   /**
    * Nothing is sent to it now: a hosted subscription whose host identity or passkey is no longer the
-   * current one. Turning notifications on again on that device makes a new one.
+   * current one, or one gone at the push service. Turning notifications on again on that device makes a new one.
    */
   requiresReenable: boolean;
+  /** When the push service said it does not exist (404, 410); requiresReenable then. Deleted 30 days later. */
+  goneAt: string | null;
 }
 export interface PushSettings {
   publicKey: string;

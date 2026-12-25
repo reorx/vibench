@@ -1,0 +1,78 @@
+/* From one Coordinator to another (kb/docs/coordinator/ui/02-work.md「换到另一个 Coordinator」): the page before fades,
+   the next stands in grey where it is not there in time (CoordinatorWaiting.tsx). The home page's side is in
+   ../deck/deck.css. */
+
+/* What gives way: the name, and what each column holds. The lines, the heads, the input and the list of every
+   Coordinator stand still. comeUp (CoordinatorWaiting.tsx) names the same parts of the page that comes. */
+[data-leaving] .crd :is(
+  .center > :not(.head, .dock),
+  .center > .head > :is(.title-btn, .rstate),
+  .dock-in > :not(.composer, .under),
+  .left > .lbody,
+  .right > :not(.head),
+  .right > .head > .bc
+) {
+  opacity: 0.32;
+}
+/* The viewer lies outside the page, so the page's `inert` does not reach it. */
+body:has([data-leaving]) .rv-viewer { pointer-events: none; }
+body:has([data-leaving]) .rv-viewer > * { opacity: 0.32; }
+
+/* Where content comes: quiet bars, the last at the foot, as the Thread opens at its end. */
+.wt { --wt: #e8e8e8; --wt-large: #eeeeee; }
+[data-theme='dark'] .wt { --wt: #303030; --wt-large: #292929; }
+.wt i { display: block; height: 10px; margin: 0 0 12px; border-radius: 5px; background: var(--wt); }
+.wt i.gap { height: 14px; margin: 0; background: none; }
+.wt .wt-row { display: grid; grid-template-columns: 14px minmax(0, 1fr); gap: 12px; margin: 14px 0 20px; }
+.wt .wt-row b { width: 14px; height: 14px; border-radius: 4px; background: var(--wt); }
+.right .wt .wt-row b { border-radius: 50%; }
+.lbody > .wt > i:first-child, .wklist > .wt > i:first-child { margin-bottom: 18px; }
+.crd .wt-thread { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: flex-end; overflow: hidden; }
+.wt-thread .wt { width: 100%; max-width: 760px; margin: 0 auto; padding: 0 33px 26px; box-sizing: border-box; }
+.wt-thread .wt i { height: 11px; margin-bottom: 15px; }
+.wt-thread .wt i.gap { height: 14px; margin: 0; }
+.wt-thread .wt .wt-said { width: 46%; height: 44px; margin: 0 0 34px auto; border-radius: 16px; background: var(--wt-large); }
+.crd.mobile .wt-thread .wt { padding-inline: 16px; }
+.wt .wt-words { display: block; height: 20px; margin-top: 6px; font-size: 13px; line-height: 20px; color: #6e6e6e; }
+[data-theme='dark'] .wt .wt-words { color: #9b9b9b; }
+
+/* The frame around them is only looked at, but for the way back, the list and 「再读一次」. */
+.crd .title-btn.wt-title { cursor: default; background: none; }
+.crd .wt-title i { width: 132px; height: 12px; margin: 6px 0; }
+.crd .wt-still { pointer-events: none; }
+/* A button centres its word by itself. */
+.crd .wt-still .rc-ph { line-height: 36px; }
+.crd .wt-error { margin: auto; padding: 0 32px; text-align: center; font-size: 14px; line-height: 22px; }
+.crd .wt-error p + p { margin-top: 4px; }
+.crd .wt-error .h { font-weight: 600; }
+.crd .wt-error .lnk { margin-top: 8px; text-decoration: underline; text-underline-offset: 4px; }
+
+/* A file: the viewer's head, its number and name, and no more. */
+.rv-head.wt-file .f { margin-left: 0; padding-left: 0; border: 0; }
+.wt.wt-doc { width: 776px; max-width: 100%; margin: 26px auto; padding: 0 20px; box-sizing: border-box; }
+.wt-doc i { height: 12px; margin-bottom: 16px; }
+.wt-doc .wt-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 6px 0 26px; }
+.wt-doc .wt-pair > * { height: 280px; border-radius: 8px; background: var(--wt-large); }
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-leaving] .crd :is(
+    .center > :not(.head, .dock),
+    .center > .head > :is(.title-btn, .rstate),
+    .dock-in > :not(.composer, .under),
+    .left > .lbody,
+    .right > :not(.head),
+    .right > .head > .bc
+  ),
+  body:has([data-leaving]) .rv-viewer > * {
+    transition: opacity 160ms ease-out;
+  }
+  .wt > :not(.wt-words) { animation: wt-breathe 1.8s ease-in-out 350ms infinite; }
+}
+@keyframes wt-breathe { 50% { opacity: 0.6; } }
+
+/* What is there within 0.15 s shows no grey at all; after the page before was held there is nothing more to wait for. */
+.wt:not([data-now]) { animation: wt-late 1ms linear 150ms backwards; }
+@media (prefers-reduced-motion: no-preference) {
+  .wt:not([data-now]) { animation: wt-late 200ms ease-out 150ms backwards; }
+}
+@keyframes wt-late { from { opacity: 0; } }

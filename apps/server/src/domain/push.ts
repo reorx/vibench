@@ -1,6 +1,6 @@
 import { attentionForPush, markAttentionPushed } from './issue-sessions/runs.ts';
 import { createHash } from 'node:crypto';
-import { and, asc, eq, ne } from 'drizzle-orm';
+import { and, asc, eq, inArray, lt, ne } from 'drizzle-orm';
 import webPush from 'web-push';
 import type { RequestOptions, PushSubscription } from 'web-push';
 import { PUSH_PAYLOAD_LIMIT } from '@vibench/connection/push';
@@ -106,8 +106,11 @@ function view(row: Subscription, current: boolean): PushSubscriptionView {
     deliveryScope: row.deliveryScope,
     hostId: row.hostId,
     requiresReenable: !current,
+    goneAt: row.goneAt,
   };
 }
+/** How long a subscription the push service says is gone stays on the list, for the user to see. */
+const KEEP_GONE_MS = 30 * 24 * 60 * 60_000;
 const short = (text: string, max = 200) => [...text].slice(0, max).join('');
 const firstLine = (text: string | null | undefined) =>
   text == null ? null : short(text.split('\n').find((line) => line.trim() !== '') ?? '');
@@ -272,6 +275,8 @@ export class PushService {
   }
 
   settings(userId: string): PushSettings {
+    const cutoff = new Date(this.now().getTime() - KEEP_GONE_MS).toISOString();
+    this.db.delete(pushSubscriptions).where(lt(pushSubscriptions.goneAt, cutoff)).run();
     return {
       publicKey: this.keys().publicKey,
       subscriptions: this.db
@@ -340,10 +345,11 @@ export class PushService {
           'push_subscription_scope_mismatch',
           '这个浏览器的通知是用别的登录方式或别的通行密钥开启的，先在这台设备上关掉通知再重新开启',
         );
-      if (old.p256dh === input.keys.p256dh && old.auth === input.keys.auth) return { row: old, created: false };
+      if (old.p256dh === input.keys.p256dh && old.auth === input.keys.auth && old.goneAt === null)
+        return { row: old, created: false };
       const row = tx
         .update(pushSubscriptions)
-        .set({ ...input.keys, authorizationRevision: old.authorizationRevision + 1, updatedAt: at })
+        .set({ ...input.keys, authorizationRevision: old.authorizationRevision + 1, updatedAt: at, goneAt: null })
         .where(eq(pushSubscriptions.id, old.id))
         .returning()
         .get()!;
@@ -426,11 +432,21 @@ export class PushService {
     }
   }
 
-  /** The subscriptions a notice is for now: each one whose owner still holds. */
-  targets(): PushTarget[] {
+  /** The user's subscription at this address, as an open page names the one its browser holds. */
+  idOf(userId: string, endpoint: string): string | null {
+    const row = this.db
+      .select({ id: pushSubscriptions.id })
+      .from(pushSubscriptions)
+      .where(and(eq(pushSubscriptions.endpoint, endpoint), eq(pushSubscriptions.userId, userId)))
+      .get();
+    return row?.id ?? null;
+  }
+  /** The subscriptions of these accounts a notice is for now: each one whose owner still holds. */
+  targets(userIds: string[]): PushTarget[] {
     return this.db
       .select()
       .from(pushSubscriptions)
+      .where(inArray(pushSubscriptions.userId, userIds))
       .orderBy(asc(pushSubscriptions.createdAt), asc(pushSubscriptions.id))
       .all()
       .filter((row) => this.current(row))
@@ -470,8 +486,12 @@ export class PushService {
     if (!row) throw new AppError(404, 'push_subscription_not_found', '通知设备不存在');
     return row;
   }
-  /** Whether its owner still holds: hosted ones only for the current host ID and a passkey of the current RP. */
+  /**
+   * Whether it is sent to: not gone at the push service, and its owner still holds: hosted ones only for the current
+   * host ID and a passkey of the current RP.
+   */
   private current(row: Subscription): boolean {
+    if (row.goneAt !== null) return false;
     if (row.deliveryScope === 'local') return true;
     const scope = this.scope();
     if (!scope || !row.passkeyId || row.hostId !== scope.hostId) return false;
@@ -558,7 +578,8 @@ export class PushService {
   }
   /**
    * Sends once and keeps its mark on the subscription (the revision it was for only): the last success or
-   * failure; one the push service says does not exist (404, 410) is deleted.
+   * failure; one the push service says does not exist (404, 410) stays as gone, and is sent nothing more.
+   * TTL 0: only a device connected now gets it; the push service keeps nothing for later.
    */
   private async post(row: Subscription, notice: PushNoticeContent, payload: string): Promise<Posted> {
     let deadline: ReturnType<typeof setTimeout> | undefined;
@@ -570,7 +591,7 @@ export class PushService {
           privateKey: keys.privateKey,
           subject: this.config.pushSubject ?? this.config.webOrigin ?? 'mailto:vibench@example.com',
         },
-        TTL: 86400,
+        TTL: 0,
         urgency: 'high',
         topic: topicOf(row, notice),
         timeout: 10_000,
@@ -594,11 +615,12 @@ export class PushService {
       if (status === 404 || status === 410)
         this.cancel(
           this.db
-            .delete(pushSubscriptions)
+            .update(pushSubscriptions)
+            .set({ goneAt: this.now().toISOString() })
             .where(sameRevision(row))
             .returning({ id: pushSubscriptions.id })
             .all()
-            .map((removed) => removed.id),
+            .map((gone) => gone.id),
         );
       else
         this.db

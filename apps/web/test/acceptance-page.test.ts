@@ -95,7 +95,7 @@ describe('what stands where on an acceptance page', () => {
   it('keeps the words on the whole page, and those on an item that is gone', () => {
     const page = pageSections('acceptance', items, [said(null, 'phones first'), said('C9', 'drop it', true)]);
     expect(page.whole).toEqual([said(null, 'phones first')]);
-    expect(page.gone).toEqual([{ title: 'title of C9', text: 'drop it', images: [] }]);
+    expect(page.gone).toEqual([{ id: 'C9', title: 'title of C9', text: 'drop it', images: [] }]);
     expect(page.returned).toEqual([]);
   });
 

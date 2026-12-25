@@ -30,19 +30,27 @@ export const PicturesOf = createContext('');
 type AnyPicture = DraftPicture | CoordinatorAttachment;
 const keyOf = (picture: AnyPicture) => ('fileId' in picture ? picture.fileId : picture.id);
 
-/** Where to draw it from; undefined while this browser looks for it, null when it is not there. */
-function useSource(picture: AnyPicture): PictureSource | null | undefined {
+const sentOf = (picture: AnyPicture) =>
+  'fileId' in picture ? { file: picture.fileId, mime: picture.mime } : picture.from;
+
+/** Where to draw each from; undefined while this browser looks for it, null when it is not there. */
+function useSources(pictures: readonly AnyPicture[]): (PictureSource | null | undefined)[] {
   const coordinatorId = useContext(PicturesOf);
-  const sent = 'fileId' in picture ? { file: picture.fileId, mime: picture.mime } : picture.from;
-  const own = sent ? null : keyOf(picture);
-  const url = useSyncExternalStore(draftPictures.subscribe, () => (own === null ? null : draftPictures.url(own)));
+  const own = pictures.flatMap((picture) => (sentOf(picture) ? [] : [keyOf(picture)]));
+  const wanted = own.join(' ');
+  useSyncExternalStore(draftPictures.subscribe, () => own.map((id) => String(draftPictures.url(id))).join(' '));
   useEffect(() => {
-    if (own !== null) draftPictures.show(own);
-  }, [own]);
-  const alt = picture.name;
-  if (sent) return { url: api.coordinatorFileUrl(coordinatorId, sent.file), mime: sent.mime, alt };
-  return url ? { url, mime: '', alt, own: true } : (url as null | undefined);
+    for (const id of own) draftPictures.show(id);
+  }, [wanted]);
+  return pictures.map((picture) => {
+    const sent = sentOf(picture);
+    const alt = picture.name;
+    if (sent) return { url: api.coordinatorFileUrl(coordinatorId, sent.file), mime: sent.mime, alt };
+    const url = draftPictures.url(keyOf(picture));
+    return url ? { url, mime: '', alt, own: true } : (url as null | undefined);
+  });
 }
+const useSource = (picture: AnyPicture) => useSources([picture])[0];
 
 function Thumb({ picture }: { picture: AnyPicture }) {
   const source = useSource(picture);
@@ -67,42 +75,9 @@ export function PictureLine({ pictures = [] }: { pictures?: readonly AnyPicture[
 
 /** One picture over the viewer, under a title of the caller's. */
 export function LargeShot({ picture, title, onClose }: { picture: AnyPicture; title: string; onClose: () => void }) {
-  return <Large picture={picture} title={title} onClose={onClose} />;
-}
-
-/** The pictures of a comment that is written or sent, each large once it is pressed. */
-export function PictureRow({ pictures = [] }: { pictures?: readonly AnyPicture[] }) {
-  const [large, setLarge] = useState<AnyPicture | null>(null);
-  if (pictures.length === 0) return null;
-  return (
-    <div className="an-pics">
-      {pictures.map((picture) => (
-        <button
-          key={keyOf(picture)}
-          type="button"
-          className="an-pic"
-          aria-label={`看大图：${picture.name}`}
-          onClick={() => setLarge(picture)}
-        >
-          <Thumb picture={picture} />
-        </button>
-      ))}
-      {large ? <Large picture={large} onClose={() => setLarge(null)} /> : null}
-    </div>
-  );
-}
-
-function Large({
-  picture,
-  title = picture.name,
-  onClose,
-}: {
-  picture: AnyPicture;
-  title?: string;
-  onClose: () => void;
-}) {
   const source = useSource(picture);
-  return source ? (
+  if (!source) return null;
+  return (
     <PictureLayer
       title={title}
       pictures={[{ name: null, source }]}
@@ -110,7 +85,54 @@ function Large({
       onAt={() => undefined}
       onClose={onClose}
     />
-  ) : null;
+  );
+}
+
+/** The pictures of a comment that is written or sent: pressed, one is large, and the others are a press away. */
+export function PictureRow({ pictures = [] }: { pictures?: readonly AnyPicture[] }) {
+  const [large, setLarge] = useState<number | null>(null);
+  if (pictures.length === 0) return null;
+  return (
+    <div className="an-pics">
+      {pictures.map((picture, at) => (
+        <button
+          key={keyOf(picture)}
+          type="button"
+          className="an-pic"
+          aria-label={`看大图：${picture.name}`}
+          onClick={() => setLarge(at)}
+        >
+          <Thumb picture={picture} />
+        </button>
+      ))}
+      {large !== null && large < pictures.length ? (
+        <LargeRow pictures={pictures} at={large} onAt={setLarge} onClose={() => setLarge(null)} />
+      ) : null}
+    </div>
+  );
+}
+
+function LargeRow({
+  pictures,
+  at,
+  onAt,
+  onClose,
+}: {
+  pictures: readonly AnyPicture[];
+  at: number;
+  onAt: (at: number) => void;
+  onClose: () => void;
+}) {
+  const sources = useSources(pictures);
+  return (
+    <PictureLayer
+      // One that is not here keeps its place, so that the count holds.
+      pictures={pictures.map(({ name }, each) => ({ name: null, title: name, source: sources[each] }))}
+      at={at}
+      onAt={onAt}
+      onClose={onClose}
+    />
+  );
 }
 
 type Change = (change: (pictures: readonly DraftPicture[]) => readonly DraftPicture[]) => void;

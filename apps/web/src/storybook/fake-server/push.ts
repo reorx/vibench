@@ -12,7 +12,7 @@ import type { PushWorld } from './world.ts';
 // (`client`, which storybook/runtime.ts hands the pages as `push`): what it has and allows, its
 // subscription, and what asking for the permission does. All of it is `world.push`. The server sends
 // 通知已开启 to a new device and a test on 发一条测试通知 (`server.pushSent`); a device the push service
-// dropped (`world.push.gone`) is removed by the test with 410 push_gone, one it refuses
+// dropped (`world.push.gone`) is marked gone by the test with 410 push_gone, one it refuses
 // (`world.push.failing`) is marked failed with 502 push_failed. The stories are the Mac's own page,
 // so a device made here is local; one the server no longer sends to (`requiresReenable`) refuses a
 // test with 409. The browser's
@@ -65,6 +65,8 @@ export function pushCalls(
         if (world.scopeMismatch?.includes(input.endpoint))
           throw refused(409, 'push_subscription_scope_mismatch', '这个订阅已经属于别的登录或主机');
         const held = devices(stage).find((one) => one.endpoint === input.endpoint);
+        // Gone at the push service, and there again.
+        if (held?.goneAt) return Object.assign(held, { goneAt: null, requiresReenable: false });
         if (held && (held.deliveryScope !== 'local' || held.requiresReenable))
           throw refused(409, 'push_subscription_scope_mismatch', '这个订阅已经属于别的登录或主机');
         // The same endpoint again: new keys, the same id and name, and no 通知已开启.
@@ -83,6 +85,7 @@ export function pushCalls(
           deliveryScope: 'local',
           hostId: null,
           requiresReenable: false,
+          goneAt: null,
         };
         devices(stage).push(subscription);
         stage.pushSent.push({ subscriptionId: subscription.id, kind: 'enabled' });
@@ -111,8 +114,8 @@ export function pushCalls(
         const world = pushWorld(stage);
         if (held.requiresReenable) throw refused(409, 'push_reenable_required', '要在那台设备上重新开启通知');
         if (world.gone?.includes(subscriptionId)) {
-          drop(stage, subscriptionId);
-          throw refused(410, 'push_gone', '推送服务说这台设备的订阅已经失效，已经移除');
+          Object.assign(held, { goneAt: stage.now(), requiresReenable: true });
+          throw refused(410, 'push_gone', '推送服务说这台设备的订阅不存在了');
         }
         const failure = world.failing?.[subscriptionId];
         if (failure) {
@@ -130,6 +133,7 @@ export function pushCalls(
 
 /** This browser's Web Push, doing what `world.push` says. */
 export function fakePushClient(stage: Stage): PushClient {
+  const environment = () => ({ ...DEFAULT_PUSH_ENVIRONMENT, ...pushWorld(stage).environment });
   const held = async () => {
     const local = pushWorld(stage).local;
     return local ? { json: subscriptionJSON(local.endpoint), key: local.key === undefined ? PUBLIC_KEY : local.key } : null;
@@ -150,16 +154,9 @@ export function fakePushClient(stage: Stage): PushClient {
       if (how === 'pending') return new Promise(() => undefined);
       return new Promise((resolve, reject) => {
         stage.later(PROMPT_MS, () => {
-          if (how === 'denied' || how === 'dismissed') {
-            if (how === 'denied') world.environment = { ...world.environment, permission: 'denied' };
-            return reject(
-              Object.assign(new Error('Registration failed - permission denied'), { name: 'NotAllowedError' }),
-            );
-          }
           if (how === 'fails') {
             return reject(Object.assign(new Error('Registration failed - push service error'), { name: 'AbortError' }));
           }
-          world.environment = { ...world.environment, permission: 'granted' };
           // The same key gives back the subscription the browser holds; a new one otherwise.
           const endpoint =
             world.local?.endpoint ?? world.endpoint ?? `https://web.push.apple.com/fake${stage.newId()}`;
@@ -172,9 +169,22 @@ export function fakePushClient(stage: Stage): PushClient {
     },
   };
   return {
-    environment: () => ({ ...DEFAULT_PUSH_ENVIRONMENT, ...pushWorld(stage).environment }),
+    environment,
     register: async () => undefined,
     current: held,
+    requestPermission: () =>
+      new Promise((resolve) => {
+        stage.later(PROMPT_MS, () => {
+          const world = pushWorld(stage);
+          const how = world.subscribe ?? 'ok';
+          if (environment().permission === 'default' && how !== 'dismissed')
+            world.environment = { ...world.environment, permission: how === 'denied' ? 'denied' : 'granted' };
+          resolve(environment().permission);
+        });
+      }),
+    show: async (shown) => {
+      stage.shown.push(shown);
+    },
     subscribe: (publicKey) => subscribeWith(browser, publicKey),
     unsubscribe,
     onNotice: () => undefined,

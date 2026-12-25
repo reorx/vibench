@@ -304,7 +304,7 @@ function TaskList({
   }, [showDone, focus, focused]);
   if (rows.open.length + rows.finished.length === 0)
     return <p className="sec-empty">Coordinator 拆出的 Task 会出现在这里</p>;
-  const row = ({ task, depth, last }: (typeof rows.open)[number]) => {
+  const row = ({ task, depth }: (typeof rows.open)[number]) => {
     const { blockedBy, text: second } = taskLine(task, flags);
     return (
       <button
@@ -313,7 +313,7 @@ function TaskList({
         onClick={() => onRecord(`T${task.n}`)}
         key={task.n}
         ref={task.n === focus ? focused : undefined}
-        className={`row${depth > 0 ? ` child${last ? '' : ' mid'}` : ''}${fresh.has(task.n) || task.n === focus ? ' fresh' : ''}`}
+        className={`row${depth > 0 ? ' child' : ''}${fresh.has(task.n) || task.n === focus ? ' fresh' : ''}`}
         data-task={`T${task.n}`}
       >
         <span className="ico">

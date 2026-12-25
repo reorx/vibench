@@ -35,8 +35,9 @@ import { writeStatus } from '../components/status.ts';
 import { taskRow } from '../components/tasks.ts';
 import { type Composed, composeDecisionRecord, composeEntryRecord, decisionLine } from '../composer/tools.ts';
 import { type Ctx, coordinatorRow, taskCheckLimits } from '../context.ts';
-import type { Tx } from '../host.ts';
+import type { CoordinatorFiles, Tx } from '../host.ts';
 import type { CoordinatorRow } from '../schema.ts';
+import { currentRouterSession, textFilesFor } from '../control/router.ts';
 import { insertReminder, patchFlag, setTaskCheck, settleReminder } from '../store.ts';
 import { reject, type ToolDef } from './table.ts';
 import type { ThreadReader } from '../entries.ts';
@@ -64,10 +65,13 @@ interface Reading {
   /** null: a Worker that reads no entries. */
   reader: ThreadReader | null;
   allNotes: boolean;
+  /** Given when the reader cannot open files. */
+  files?: CoordinatorFiles;
 }
 
 /** One entry (E:129), Decision (D12) or other record, composed for the reader; undefined when there is none. */
-function readRecord(ctx: Ctx, tx: Tx, place: Place, id: string, { reader, allNotes }: Reading): Composed | undefined {
+function readRecord(ctx: Ctx, tx: Tx, place: Place, id: string, reading: Reading): Composed | undefined {
+  const { reader, allNotes, files } = reading;
   const coordinatorId = place.coordinator.id;
   if (place.of.coordinator && !SHARED_RECORD.test(id)) return undefined;
   if (id === '/overview') return reader === 'router' ? readOverview(tx, coordinatorId) : undefined;
@@ -76,7 +80,7 @@ function readRecord(ctx: Ctx, tx: Tx, place: Place, id: string, { reader, allNot
   const limit = reader === 'router' ? ctx.limits.truncate : Infinity;
   if (isEntryId(id)) {
     const entry = reader ? readableEntry(tx, place, id) : undefined;
-    return entry && composeEntryRecord(tx, entry, limit, reader === 'router' ? 'router' : 'worker');
+    return entry && composeEntryRecord(tx, entry, limit, reader === 'router' ? 'router' : 'worker', files);
   }
   if (!/^D[1-9]\d*$/.test(id)) return boardRecord(ctx, tx, coordinatorId, id, limit, allNotes);
   const decision = decisionRow(tx, coordinatorId, Number(id.slice(1)));
@@ -217,7 +221,9 @@ export function routerTools(ctx: Ctx, worker = false, fullContext = false): Tool
     sideEffect: false,
     handler(tx, context, args) {
       const place = placeOf(tx, context, reader ?? 'advisor', reader ? args.coordinator : undefined);
-      const record = readRecord(ctx, tx, place, args.id, { reader, allNotes: args.notes === 'all' });
+      const mode = reader === 'router' ? currentRouterSession(tx, context.coordinator.id)?.mode : undefined;
+      const files = mode && textFilesFor(ctx.host, mode);
+      const record = readRecord(ctx, tx, place, args.id, { reader, allNotes: args.notes === 'all', files });
       if (!record) reject({ kind: 'not_found', ids: [args.id] });
       return outputOf(place, recordOf(place, record));
     },

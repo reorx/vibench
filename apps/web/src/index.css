@@ -25,9 +25,9 @@
 @custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
 
 @theme inline {
-  --font-sans: "Vibench Backtick", "Overpass Variable", "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+  --font-sans: var(--face-sans);
   --font-heading: var(--font-sans);
-  --font-mono: "Overpass Mono Variable", ui-monospace, "SF Mono", Menlo, monospace;
+  --font-mono: var(--face-mono);
 
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -82,6 +82,12 @@
 }
 
 :root {
+  /* The faces: Signal Box's here, the Coordinator interface's (--crd-*) under its palette below. */
+  --face-sans: "Vibench Backtick", "Overpass Variable", "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+  --face-mono: "Overpass Mono Variable", ui-monospace, "SF Mono", Menlo, monospace;
+  --crd-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Helvetica Neue", "Microsoft YaHei", sans-serif;
+  --crd-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
   /* Terminal ANSI colors assume a dark surface, regardless of the surrounding app theme. */
   --terminal-background: oklch(0.235 0.014 222);
   --terminal-foreground: oklch(0.93 0.01 168);
@@ -493,9 +499,12 @@
  * The Coordinator interface (every page outside /v1, <html data-palette>, lib/theme.ts paletteAt): the
  * panel's surfaces, lines and ink in coordinator.css's neutral greys instead of the enamel, so a
  * Signal Box part shown there (the shared account, connection and device pages, a dialog, the
- * page's own ground past its ends) is black, white and grey. The signal colours keep their meaning.
+ * page's own ground past its ends) is black, white and grey, and in the system's font as the rest of it.
+ * The signal colours keep their meaning.
  */
 :root[data-palette='coordinator'] {
+  --face-sans: var(--crd-font);
+  --face-mono: var(--crd-mono);
   --foreground: #1d1d1d;
   --background: #ffffff;
   --panel-edge: #e0e0e0;
@@ -579,6 +588,30 @@
   }
   a {
     text-underline-offset: 3px;
+  }
+  /*
+   * In the Coordinator interface a paragraph never ends in a line of one character, and a heading that
+   * wraps has lines about as long as each other. What is being typed and what a machine printed break
+   * where they are full: the lines above the caret must not move as one types. Safari's `pretty` ends
+   * every line some four characters early to make them even, so there .last-words keeps the last two
+   * characters together, in replies and documents only (LAST_LINES, lib/coordinator-markdown.ts).
+   */
+  :root[data-palette='coordinator'] {
+    text-wrap-style: pretty;
+  }
+  @supports (font: -apple-system-body) {
+    :root[data-palette='coordinator'] {
+      text-wrap-style: auto;
+    }
+  }
+  [data-palette='coordinator'] .last-words {
+    white-space: nowrap;
+  }
+  [data-palette='coordinator'] :is(h1, h2, h3, h4) {
+    text-wrap-style: balance;
+  }
+  [data-palette='coordinator'] :is(pre, input, textarea, [contenteditable]) {
+    text-wrap-style: auto;
   }
   * {
     scrollbar-width: thin;

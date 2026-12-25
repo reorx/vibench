@@ -11,7 +11,7 @@ import { bindAttachments } from '../issues/attachments.ts';
 import { type ClaudeRuntimeOverride, accountClaudeRuntime, diffOverride } from '../claude-runtime.ts';
 import { issueChanged } from '../issues/changes.ts';
 import { dependenciesOf, dependencySnapshots, replaceDependencies, updateIssueText } from '../issues/core.ts';
-import { requireProject } from '../queries.ts';
+import { requireLiveProject } from '../queries.ts';
 import { isEnded, type IssueRow, type ProjectRow } from '../views.ts';
 import { accountFollowUpSelection, BUILT_IN_EXECUTION, followUpSelection } from './follow-ups.ts';
 import { choicesChanged, rememberChoices } from './issue-choices.ts';
@@ -33,7 +33,7 @@ export function createDraftWithRun(
   by?: IssueCreator,
   activityId?: string,
 ) {
-  const project = requireProject(tx, projectId);
+  const project = requireLiveProject(tx, projectId);
   if (input.agent !== 'claude' && input.provider != null)
     throw new AppError(400, 'invalid_request', '只有 Claude 可以选择 Provider');
   assertDevice(project, input.deviceId);
@@ -128,7 +128,7 @@ export function editWithRun(
     throw new AppError(409, 'issue_not_editable', '只有草稿可以修改；已启动的 Issue 只能改 Agents 设置和额外验收要求');
   }
   const { dependsOn, attachments, ...fields } = changes;
-  assertDevice(requireProject(tx, issue.projectId), fields.deviceId);
+  assertDevice(requireLiveProject(tx, issue.projectId), fields.deviceId);
   // A start may have made the worktree, or be making it, and then been refused: it stays.
   if (fields.workspace === 'main' && issue.workspace === 'worktree' && worktrees.holds(issueId)) {
     throw new AppError(409, 'issue_not_editable', 'worktree 已经建好或正在建，工作区不能再改成主分支');

@@ -6,7 +6,7 @@ import type {
   DeckIssuesQuery,
   DeckIssuesResponse,
 } from '@vibench/http';
-import { and, desc, eq, exists, gt, lt, lte, ne, or, sql } from 'drizzle-orm';
+import { and, desc, eq, exists, gt, inArray, lt, lte, ne, or, sql } from 'drizzle-orm';
 import type { Db, Tx } from '../../db/client.ts';
 import { coordinatorIssues, issueDependencies, issues, projects } from '../../db/schema.ts';
 import { invalidRequest } from '../../errors.ts';
@@ -19,6 +19,7 @@ import { queueEntries, queueSummary } from '../issue-sessions/queue.ts';
 import { toIssueView } from '../issue-views/issue.ts';
 import { toActivityView } from '../issue-views/activities.ts';
 import { intervalsOf } from '../issue-sessions/attention-spans.ts';
+import { liveProjects } from '../live-projects.ts';
 import { requireProject, sessionsOfIssue, worktreesOf } from '../queries.ts';
 import { linkedCoordinators } from './coordinator-reads.ts';
 import { scopeOf } from './scope.ts';
@@ -63,7 +64,10 @@ export function deckIssues(db: Db, query: DeckIssuesQuery, now = new Date(), fai
 }
 
 function issueFilter(tx: Tx, projectId: string | undefined, q: string) {
-  const scope = projectId === undefined ? undefined : eq(issues.projectId, projectId);
+  const scope =
+    projectId === undefined
+      ? inArray(issues.projectId, tx.select({ id: projects.id }).from(projects).where(liveProjects))
+      : eq(issues.projectId, projectId);
   if (!q) return scope;
   if (/^#?\d+$/.test(q)) {
     const number = Number(q.replace(/^#/, ''));

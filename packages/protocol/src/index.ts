@@ -1,5 +1,6 @@
 export * from './common.ts';
 export * from './commands.ts';
+export * from './folders.ts';
 export * from './herdr.ts';
 export * from './messages.ts';
 export * from './monitor.ts';

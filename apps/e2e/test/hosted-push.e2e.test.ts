@@ -44,11 +44,11 @@ describe.skipIf(!ENABLED)('push spec 1, 3 · a real waiting Issue reaches the ho
     await page.getByRole('button', { name: '添加通行密钥并连接' }).click();
     await home(page);
     await page.evaluate(() => {
-      history.pushState({}, '', '/account');
+      history.pushState({}, '', '/notifications');
       dispatchEvent(new PopStateEvent('popstate'));
     });
-    await page.getByRole('button', { name: '在这台设备上接收通知' }).click();
-    await page.getByText('本机已开启', { exact: true }).waitFor({ timeout: 15_000 });
+    await page.getByRole('button', { name: '开启推送' }).click();
+    await page.getByRole('heading', { name: '会收到通知' }).waitFor({ timeout: 15_000 });
     const hosted = h.browserPush(context).current()!;
     // And the local entry, for the same account.
     const local = await h.tunnel.localApi('POST', '/api/push/subscriptions', {
@@ -90,7 +90,7 @@ describe.skipIf(!ENABLED)('push spec 1, 3 · a real waiting Issue reaches the ho
     expect(toLocal.topic).toBe(topic('local', null, issue.id));
     expect(toHosted.topic).not.toBe(toLocal.topic);
     for (const sent of [toHosted, toLocal]) {
-      expect(sent).toMatchObject({ TTL: 86400, urgency: 'high', contentEncoding: 'aes128gcm', status: 201 });
+      expect(sent).toMatchObject({ TTL: 0, urgency: 'high', contentEncoding: 'aes128gcm', status: 201 });
       expect(sent.bytes).toBeLessThanOrEqual(3000);
       expect(sent.payload).not.toMatch(/https?:|\/issues\/|vibench_session|relay/);
     }

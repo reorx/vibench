@@ -22,7 +22,7 @@ import type { CoordinatorArtifact, CoordinatorReview, CoordinatorTaskVNext } fro
 import type { AnnotationDraft, TakenBack } from '../../lib/coordinator-annotations.ts';
 import { namedArtifact, parseArtifactId } from '../../lib/coordinator-artifacts.ts';
 import type { FileGroup } from '../../lib/coordinator-reviews.ts';
-import { rehypeRefs } from '../../lib/coordinator-markdown.ts';
+import { LAST_LINES, rehypeLeads, rehypeRefs } from '../../lib/coordinator-markdown.ts';
 import { inlineTokens, type ThreadEntry } from '../../lib/coordinator-thread.ts';
 import { redrawn } from '../../lib/redraws.ts';
 import type { WorkerView } from '../../lib/coordinator-view.ts';
@@ -518,7 +518,7 @@ export const Rich = memo(function Rich({ text, workers, onWorker }: RichProps) {
   redrawn('Rich', text);
   // The same list from one render to the next until a name changes, or the text is mounted again.
   const names = JSON.stringify(workers.map((worker) => worker.name));
-  const plugins = useMemo<Options['rehypePlugins']>(() => [[rehypeRefs, JSON.parse(names)]], [names]);
+  const plugins = useMemo<Options['rehypePlugins']>(() => [rehypeLeads, [rehypeRefs, JSON.parse(names)], ...LAST_LINES], [names]);
   const referred = useMemo(() => ({ workers, onWorker }), [workers, onWorker]);
   return (
     <Referred.Provider value={referred}>

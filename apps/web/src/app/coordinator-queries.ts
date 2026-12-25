@@ -1,7 +1,7 @@
 import { keepPreviousData, skipToken, useQuery } from '@tanstack/react-query';
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { CATCH_UP_MS, startCatchUp } from '@/lib/catch-up.ts';
-import type { CoordinatorQuestion, CoordinatorTaskVNext } from '@/lib/api/types.ts';
+import type { CoordinatorCardKind, CoordinatorQuestion, CoordinatorTaskVNext } from '@/lib/api/types.ts';
 import type {
   CoordinatorList,
   CoordinatorOverview,
@@ -10,6 +10,7 @@ import type {
 } from '@/lib/coordinator-sync.ts';
 import { threadShown } from '@/lib/coordinator-thread-cache.ts';
 import { queryKeys } from '@/lib/query-keys.ts';
+import { readOnTheWay } from './coordinator-switch.ts';
 import { api, sync, version } from './runtime.ts';
 
 // The Coordinator pages' reads. The cache is written by the sync alone (lib/coordinator-sync.ts); a
@@ -91,7 +92,8 @@ export function useCoordinator(id: string) {
   useCatchUp();
   useEffect(() => {
     const release = sync.coordinators.watch(id);
-    readAgain(sync.coordinators.detail(id) !== undefined, () => sync.coordinators.refresh(id));
+    if (!readOnTheWay(id))
+      readAgain(sync.coordinators.detail(id) !== undefined, () => sync.coordinators.refresh(id));
     return release;
   }, [id]);
   const overview = useQuery<CoordinatorOverview>({
@@ -135,4 +137,27 @@ export function useCoordinatorQuestionGroup(id: string, questions: readonly Coor
     retry: false,
     ...PUSH_ONLY,
   });
+}
+
+/**
+ * The Recaps or the Overviews made so far, for the window they are listed in: read each time it opens, and again
+ * when the page has another one (`newest`, the block of the last one written).
+ */
+export function useCoordinatorCards(id: string, kind: CoordinatorCardKind, newest: number | null) {
+  const read = useQuery({
+    queryKey: queryKeys.coordinatorCards(id, kind),
+    queryFn: () => api.listCoordinatorCards(id, kind),
+    select: ({ cards }) => cards,
+    retry: false,
+    ...PUSH_ONLY,
+    refetchOnMount: 'always',
+  });
+  const { refetch } = read;
+  const had = useRef(newest);
+  useEffect(() => {
+    if (had.current === newest) return;
+    had.current = newest;
+    void refetch();
+  }, [newest, refetch]);
+  return read;
 }

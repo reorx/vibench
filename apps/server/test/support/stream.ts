@@ -1,5 +1,5 @@
 import { API_VERSION, TUNNEL_VERSION } from '@vibench/connection/version';
-import type { TestServer } from './harness.ts';
+import type { ApiClient, TestServer } from './harness.ts';
 import { waitFor } from './wait.ts';
 
 export interface StreamClient {
@@ -9,13 +9,13 @@ export interface StreamClient {
   close(): Promise<void>;
 }
 
-/** Reads the push channel the way a browser's EventSource does. */
-export async function openStream(server: TestServer, query = ''): Promise<StreamClient> {
+/** Reads the push channel the way a browser's EventSource does, on the login of `api`. */
+export async function openStream(server: TestServer, query = '', api: ApiClient = server.api): Promise<StreamClient> {
   const abort = new AbortController();
   const params = new URLSearchParams(query);
   params.set('apiVersion', String(API_VERSION)); params.set('tunnelVersion', String(TUNNEL_VERSION));
   const response = await fetch(`${server.url}/api/stream?${params}`, {
-    headers: { ...server.api.headers(), accept: 'text/event-stream' },
+    headers: { ...api.headers(), accept: 'text/event-stream' },
     signal: abort.signal,
   });
   const events: any[] = [];

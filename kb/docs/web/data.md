@@ -1,6 +1,6 @@
 ---
 created: 2026-11-04
-updated: 2026-12-22
+updated: 2026-12-25
 tags:
   - web
   - data
@@ -22,11 +22,13 @@ Web 的数据有三个来源：Server 的推送、操作的响应、重新读取
 
 **桌面首页读过的登录期间一直留着**（`lib/deck-queries.ts` 的 `gcTime`）：项目、统计、等你处理、Coordinator 和不带搜索词的 Issue 列表，离开多久再回来，第一次画出来就有内容，随后照常重读。带搜索词的列表和单个 Issue 没人看 5 分钟后清掉。退出登录、断开主机时全部清掉；登录过期后再登录，进来的可能是另一个账号，所以登录成功时先清掉之前读过的（`pages/LoginPage.tsx` 的 `useLoggedIn`）。
 
-**外观设置**（账号的配色和分类归属）是唯一不按更新时间比较的：推送 `appearance.updated` 每次都带完整的设置，后到的为准（恢复默认的推送没有 `updatedAt`，按时间比反而会丢）。它只在推送、保存和重新连上时变，平时不重读。保存的规则：
+**外观设置**（账号的配色和分类归属）和**通知类型**（哪些要、用哪个提示音）是仅有的不按更新时间比较的：推送 `appearance.updated`、`notification_settings.updated` 每次都带完整的设置，后到的为准（恢复默认配色的推送没有 `updatedAt`，按时间比反而会丢）。它们只在推送、保存和重新连上时变，平时不重读。两份走同一段代码（`lib/whole-save.ts`），保存的规则：
 
 - 每次改动都发完整的新设置，马上显示；同一页面的保存排成一队（同一个 mutation scope），按点击的顺序到达 Server。
 - 自己的保存还在路上时，读到的和推来的都先记着、不显示，页面一直显示正在存的，最后一次保存的回答到了才以它为准。这样连点两次时，第一次的回答和推送不会把颜色闪回去。
 - 保存失败就改回 Server 最后一次说的样子（保存期间记着的那份），再读一次。托管页面连接断了、不知道存没存上时不改回，只读一次，以读到的为准。
+
+**录的提示音**的列表在通知类型那一份里。声音本身按 ID 另取（`app/custom-sounds.ts`），第一次要画或要放时取一次，之后一直用手里的（`staleTime: 'static'`）：同一个 ID 的内容不会变，重连也不用再读。自己刚录的直接放进缓存，不取回来。列表里没有了的，手里那份一起丢掉（`lib/sync.ts` 的 `storeNotificationPreferences`）。
 
 ## 打开页面
 
@@ -39,6 +41,7 @@ Web 的数据有三个来源：Server 的推送、操作的响应、重新读取
 - **通道第一次就绪时，第一次读取多半还在途**。这时没有旧内容可留，丢掉就得白等一趟，所以在途的照样写入、先显示，读完后对正在看的各再读一次，补上这两者之间的变化。没人看的（提前读的）不再读，打开它时再读。之后的 `ready` 都是重连，规则不变：在途的一律丢掉另读。
 - **页面代码到了就直接画**，不经过占位（`pageCode` 的 `here`）：`lazy()` 就算代码已经在，也会先画占位，React 再把页面压住 300 毫秒。
 - **离开页面后缓存留多久**：Coordinator 列表一直留到退出登录，全貌和 Thread 留 30 分钟（`app/coordinator-queries.ts`），再打开时先画缓存、同时重读。退出登录和断开主机全部清空。
+- **换到另一个 Coordinator 时先等内容再换页**（`app/coordinator-switch.ts`，挂在路由的 `loader` 上）：等页面代码、全貌和 Thread 末尾一页，最多 0.6 秒，读失败也放行，由新页面自己说。`loader` 返回之前 React Router 不提交新地址，所以旧的一页自然还在。屏幕上没有能留的页面（第一次打开、手机、从设置等别的页面过来）、连接不可用，或者缓存里已经有的，都不等。只改地址里的参数（换 Flag、换 Worker）不再跑。等的读取就是页面自己的 key 和函数，点开之前先读的那一次在途时接上它。从点下去起就登记为正在看，等到了内容的，页面挂上后不再读一次。
 
 托管页面走同一条路，只有一处不同：版本随隧道握手一起到，握手之前什么都发不出去，所以读取和推送通道仍等版本（`version.readsAhead = false`），握手一完成就一起发。
 
@@ -117,7 +120,7 @@ plan 版本不随会话删除：Server 把它们的 `sessionId` 置空后推 `is
 - **地址里的 `?artifact=A3-1` 和 `?request=N`**：前者打开独立的 Artifact 页面，Deck 和首页的行用它；后者是一次请你审阅的 Thread 序号，只有通知用，读到全貌后换成那一次里第一个还在等的文件的 `?artifact=`，都处理完了是第一个，后来又请了一次的回到工作页。
 - **地址指的事处理完了**（桌面，`lib/deck-work.ts` 的 `focusState`）：只看进来之后重读过的总览，先见过它在等、后来处理完的，去掉地址里的目标，不提示；重读到的第一份就已处理的才提示。有没有重读过看总览的 `reads`（整份读了几次），不看 React Query 的 `isFetchedAfterMount`：记已读、推送和回执也写这份缓存，会让旧的总览看着像重读过。
 - **选模型**：选了就存（`setModels`）。一个 Coordinator 同时只有一个 `PUT …/models` 在途，期间只记最新选的一份，回来再发（`lib/coordinator-models-queue.ts`，整份替换所以中间的可以丢）；后面还有一份时前一个的失败不算数。没存完时页面显示本地选的值，存完或失败后显示全貌的 `meta.defaults`。队列在 `CoordinatorSync` 里，页面卸载、空页面那一行消失、菜单关上都不影响。**选择在途时发话**：`send` 等它存完才发，Router 拿到的是选的模型；存不上就不发，原稿留着。等的这段时间连接换代、登出或换主机，这句话按取消处理（`CancelledError`，原稿留着），不发给新的对端；登出和换主机调 `sync.coordinators.forget()`，排着的选择也不再发。没有在途的选择时发话照旧当场发出。
-- **点开之前先读**（`app/coordinator-prefetch.ts`）：首页和左侧列表里打开 Coordinator 的行，鼠标、键盘焦点停留或手指按住 100 毫秒就读它的全貌和最新一页 Thread，手指更早抬起时当场读。手指不在按下的一刻读，是为了认出滚动：开始滚动时浏览器会收走这次按下（`pointercancel`），就不读了；按住超过 100 毫秒才开始滚的会多读一次。用的是页面自己的 key 和 `loadDetail`，没读完就点开时页面等这一次，不再请求。已有缓存的不读，连接不可用时不排队。预读不算在看：不报已读和正在看，推送来了也不重读，点开时照旧补读一次；没点开的 5 分钟后清掉。新加这样的行时用 `useCoordinatorPrefetch`。
+- **点开之前先读**（`app/coordinator-prefetch.ts`）：首页和左侧列表里打开 Coordinator 的行，鼠标、键盘焦点停留或手指按住 100 毫秒就读它的全貌和最新一页 Thread，手指更早抬起时当场读。手指不在按下的一刻读，是为了认出滚动：开始滚动时浏览器会收走这次按下（`pointercancel`），就不读了；按住超过 100 毫秒才开始滚的会多读一次。用的是页面自己的 key 和 `loadDetail`，没读完就点开时页面等这一次，不再请求。已有缓存的不读，连接不可用时不排队。预读不算在看：不报已读和正在看，推送来了也不重读，读完了才点开的，点开时照旧补读一次；没点开的 5 分钟后清掉。新加这样的行时用 `useCoordinatorPrefetch`。
 - **定位和引用**：去一张没读到的组卡用 `loadAt`（读 `askedEntry` 前面一点起的一页，和别的段一样有缺页）。面板里引的 Worker 回复用 `readEntry`，只读不写缓存：单条进缓存会落在任何已读段之外，画到别人中间。
 - **回答草稿和提交中**（`lib/coordinator-answer-draft.ts`，`app/runtime.ts` 的 `answerDrafts`）：和给 Router 的草稿分开。按（Coordinator，组）存在这个标签页的 `sessionStorage`，收起面板、换组、换到另一栏、刷新页面都在；读出来时和这一组现在的题对一遍，只丢对不上的那一项；存储不让写时留在内存里。提交中和失败原因只在内存，同样按组：在途时这一组不能再交，别的组照常；失败的原因写在这一组的面板上，面板开着别的组或没开时带上题号（`Q1–Q3：…`），下一个命令时撤掉。草稿在提交成功、或读到这一组已经没有 `open` 的题时清掉；回执丢了只重读，读到仍 `open` 就原样留着。登出和换主机全部清掉，之后才回来的回执什么都不动。
 - **处理一个文件**（`review`，`use-reviewing.ts`）：LGTM、搁置和意见都是一条 `user.message`，走发话的同一条路，成功后重读。处理到哪了只看全貌的 `reviews`；在它读回来之前，对话框上方先收起刚搁置的那一行，查看器先走到下一个。409 `review_not_open` 时写明已经撤回，重读。
@@ -206,7 +209,7 @@ Dock 的键是 `vibench.form-dock.v1:local`，托管页按 `host:<hostId>` 隔�
 
 ## 代码在哪
 
-- 缓存的写入口：`apps/web/src/lib/sync.ts`。推送通道和换订阅：`apps/web/src/lib/stream.ts`。流量记录：`apps/web/src/lib/traffic-recorder.ts`、`apps/web/src/app/TrafficRecorderPanel.tsx`。外观设置的保存：`apps/web/src/lib/appearance-save.ts`（mutation 的参数，`app/queries.ts` 的 `useSaveAppearance` 直接用它），测试 `apps/web/test/appearance-save.test.ts`。
+- 缓存的写入口：`apps/web/src/lib/sync.ts`。推送通道和换订阅：`apps/web/src/lib/stream.ts`。流量记录：`apps/web/src/lib/traffic-recorder.ts`、`apps/web/src/app/TrafficRecorderPanel.tsx`。整份读、推、存的账号设置（外观、通知类型）：`apps/web/src/lib/whole-save.ts`（先显示、按顺序存、存不上恢复原样），两份各自的 mutation 参数在 `apps/web/src/lib/appearance-save.ts` 和 `apps/web/src/lib/notification-settings.ts`，`app/queries.ts` 直接用；测试 `apps/web/test/appearance-save.test.ts`、`apps/web/test/notification-settings.test.ts`。
 - 打开页面时发什么：`apps/web/src/app/first-reads.ts`。Deck 的缓存：`apps/web/src/lib/deck-sync.ts`。Coordinator 的缓存：`apps/web/src/lib/coordinator-sync.ts`。
 - 时间线和回合号：`apps/web/src/lib/timeline.ts`（分块、往前翻页）、`apps/web/src/lib/turns.ts`（回合号、哪些条目不算内容）；Server 一侧在 `apps/server/src/domain/issue-sessions/items.ts`，假 Server 在 `apps/web/src/storybook/fake-server/sessions.ts`。
 - 版本闸门：`apps/web/src/lib/connection/` 的 `version-gate.ts`、`online.ts`、`reload.ts`、`version-notice.ts`、`version-control.ts`（等外壳的新版本也在这里），`apps/web/src/lib/api/client.ts` 的版本错误，`apps/web/src/app/VersionBanner.tsx`。

@@ -1,6 +1,6 @@
 {
   "kind": "hello",
-  "protocolVersion": 52,
+  "protocolVersion": 53,
   "dispatcher": {
     "hostname": "mini.local",
     "id": "dsp_macmini",

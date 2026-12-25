@@ -72,6 +72,18 @@ Issue 有附件时，启动的第一条消息用投递到设备上的副本拼�
 
 原生附上的图片随第一条 `sessions.send` 的 `images` 一起发：Claude 是文字前面的 image 块（base64），Codex 是文字后面的 `localImage`。文字和图片存在会话上（`prompt`、`promptImages`），重试原样再发。同一个 Issue 之后的会话（新建、执行 plan、合并、接力、验证）的第一条消息不带附件，它们用 `vibench issue` 查附件的路径。
 
+**文字附件的内容**（`attachedTexts`，[规划](../plans/2026-12-25-long-paste/index.md)）：`isolated` 的 Router 没有读文件的工具，它收到用户的话时，占位符照旧换成路径，整条消息之后再逐个附上文字附件的内容：
+
+```
+[System: text of paste-20261225-173308.txt, included because you cannot open files]
+…内容…
+[System: end of paste-20261225-173308.txt]
+```
+
+- **谁收到**：要收这一批的 Router 会话是 `isolated` 时带，看那条会话开的时候的设置，不看之后改的；它用 `read` 重读这条话时也带。Worker、`in-project` 的 Router、引用原话（`quote`）、换会话的简报都只有路径。
+- **带多少**：一条话的文字附件合计不超过 16 KB 时附全文；超过时每个附件附开头 2 KB 和结尾 6 KB，中间一行 `[… N chars omitted, a Worker can read the whole file at its path …]`。切在整行上，一行太长才切在行内，不切断字形。
+- **哪些算文字**：`text/plain`、`text/markdown`、`application/json`、`text/csv`、`text/x-diff`，内容要是 UTF-8、没有零字节。别的只有路径。
+
 ## Server 代发的整条消息
 
 | 场景 | 发出的内容 | `origin` | 模块 | 测试 |
@@ -291,7 +303,7 @@ Deck 开工的首条 `user.message` 由 `composeDeckStart` 拼出。按标签顺
 | 交回（G2） | `taken_over` 和 `handed_back` 给 Router 参考。直接交回时写明没有总结。带总结时，该 Worker 的总结回合叫醒 Router，`links` 指回这条记录。Router 能读到记录和总结，直接谈的原话继续留在 Worker 会话里 | `handedBackText`（`direct.ts`） | `hand-back.txt` |
 | 打断（G4） | `interrupt_worker` 的说明：打断一个正在工作的 Worker 的这个回合，后台任务照跑；要换方向先调它、拿到结果再 `message_worker`，不在同一步里一起调。成功返回已经要求打断、回合怎么结束看它的回合记录、需要的话用 `message_worker` 发新的话。两种拒绝（提交了的拒绝，记成被拒绝的调用、不进重试时「已经做了的调用」）：只剩后台任务（没有回合可打断，可发话让 Worker 检查或停掉它们）；没在工作（没有回合可打断，还在启动或恢复的，已经发的话启动之后照常送到）。用户打断时 Thread 上一条给 Router 参考的 `interrupt_requested`：用户要求打断某个 Worker 的这个回合，回合怎么结束看它的回合记录。被打断的回合本身照原来的写法（`interrupted`，参考用） | `workToolsText.interrupt_worker`、`workerInterrupted`（`work-tools.ts`）；`workRefusalText` 的 `worker_background_only`、`worker_not_working`（`refusals.ts`）；`interruptRequestedText`（`direct.ts`）；`routerSystemPrompt` | `interrupt.txt`、`router-tools.json`、`router-system-prompt*.txt` |
 | 用户打断了 Router（API 192） | `router_interrupted` 随下一批给 Router，不分「打断」和「立刻发送」：用户在它做完之前停下了它的回合；以用户接着说的为准，后面的话补充或代替 `E:n` 里要的，之后没说话就不要接着做 `E:n`；哪些调用已经生效（编号、工具、发给谁或返回的编号），哪条因为后面的话不对了就去改；跑过 `in-project` 的会话时说命令可能已经跑过，先看现在的样子；那一回合里还没处理的 `E:n`。没有的部分整句不写。它写了怎么做，是用户批准的方案。打断之后这一批的写调用被拒绝，写明用户停下了这个回合，什么都不要再做、现在就结束 | `routerInterruptedText`（`direct.ts`）；`composer/interrupted.ts`；`composeToolRejection` 的 `interrupted` | `router-interrupted.txt`、`rejections.txt` |
-| 带附件的用户的话（Router 从 API 92 起，Worker 从 API 101 起） | 发给 Router 的当批消息中，满足原生附图条件的图片随输入发给 Claude，`![[名字]]` 展开为 `[Image #N: 设备上的路径]`。整批按首次引用连续编号，未引用的附件按上传顺序列在各自消息末尾。重复引用共用一个编号和图片。无编号的 `[Image: 路径]` 和 `[File: 路径]` 只给路径。用户的其余原文不变。Router 直接看图，需要 Worker 处理时原样转交路径。发给 Worker 的话只展开路径，保留 `@名字`，`via: session` 的消息和图片对 Router 隐藏。投递失败时整句不发，Thread 记一条 `attachment_delivery_failed` 给用户看 | `composePrompt`（`blocks/attachments.ts`）、`routerSystemPrompt` | `router-system-prompt*.txt`、`attachments.test.ts`、`direct-leak.test.ts` |
+| 带附件的用户的话（Router 从 API 92 起，Worker 从 API 101 起） | 发给 Router 的当批消息中，满足原生附图条件的图片随输入发给 Claude，`![[名字]]` 展开为 `[Image #N: 设备上的路径]`。整批按首次引用连续编号，未引用的附件按上传顺序列在各自消息末尾。重复引用共用一个编号和图片。无编号的 `[Image: 路径]` 和 `[File: 路径]` 只给路径。用户的其余原文不变。Router 直接看图，需要 Worker 处理时原样转交路径。打不开文件的 Router 还会在消息末尾收到文字附件的内容，见「附件」里「文字附件的内容」。发给 Worker 的话只展开路径，保留 `@名字`，`via: session` 的消息和图片对 Router 隐藏。投递失败时整句不发，Thread 记一条 `attachment_delivery_failed` 给用户看 | `composePrompt`、`attachedTexts`（`blocks/attachments.ts`）、`routerSystemPrompt` | `router-system-prompt*.txt`、`attachments.test.ts`、`attached-texts.test.ts`、`messages/attached-texts.txt`、`direct-leak.test.ts` |
 
 ## 工作报告的公开标题
 
@@ -325,7 +337,7 @@ Deck 开工的首条 `user.message` 由 `composeDeckStart` 拼出。按标签顺
 
 ### Coordinator 的 Worker
 
-Worker 调用 `submit_artifact` 成功时，工具说明写明 HTML 和 Markdown 引用的同目录或子目录文件会一起保存。返回在版本提示后写明另带的文件数，逐项列出没收下的路径和原因。没有引用时返回原文。验收页和 plan 页的格式也在工具说明里，它们的返回见上文「验收页和 plan 页的文字」。`read` 和 `list artifacts` 列出相对路径。文字由 `packages/prompts/src/coordinator/artifacts.ts` 的 `artifactSubmitted` 拼出，逐字测试在 prompts 和 coordinator 的 `test/artifacts.test.ts`。
+Worker 调用 `submit_artifact` 成功时，工具说明写明 HTML 和 Markdown 引用的同目录或子目录文件会一起保存。接着一句写明 HTML 在只放行脚本的沙箱里显示：`fetch`、`localStorage`、开新窗口、读写内层 iframe 的 window 或 document 都会失败，数据写在页面里，给内层 iframe 的写进 `srcdoc` 或用 `postMessage`。改查看器的沙箱时一起核对这一句。返回在版本提示后写明另带的文件数，逐项列出没收下的路径和原因。没有引用时返回原文。验收页和 plan 页的格式也在工具说明里，它们的返回见上文「验收页和 plan 页的文字」。`read` 和 `list artifacts` 列出相对路径。文字由 `packages/prompts/src/coordinator/artifacts.ts` 的 `artifactSubmitted` 拼出，逐字测试在 prompts 和 coordinator 的 `test/artifacts.test.ts`。
 
 | 时机 | 发给 Agent 的内容 | origin |
 |---|---|---|

@@ -2,6 +2,8 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { GoQuestion, Inline, Rich } from '../src/features/coordinator/parts.tsx';
+import Markdown from '../src/components/Markdown.tsx';
+import { rehypeLastWords } from '../src/lib/coordinator-markdown.ts';
 import { idle, worker } from '../src/storybook/coordinator/build.ts';
 
 // The Router's reply and a Worker's are markdown as the agent wrote it, tables included; the Worker
@@ -51,6 +53,45 @@ describe('Rich：回复按 markdown 画', () => {
     expectWorkerRef(renderToStaticMarkup(createElement(Rich, { text: '**`export-core`**', workers: gone })));
     for (const code of ['export-core.ts', 'git log export-core', 'export', 'T1'])
       expect(drawn(`\`${code}\``)).toContain(`<code>${code}</code>`);
+  });
+
+  describe('单独一行的加粗是小标题，排版按它留间距', () => {
+    const leads = (text: string) =>
+      [...drawn(text).matchAll(/<p class="lead">(.*?)<\/p>/gs)].map((found) => words(found[1]!));
+
+    it('后面是列表、段落、表格都算，带冒号的也算，里面的短 ID 照样是引用', () => {
+      expect(leads('做完了。\n\n**改了什么**\n- 一\n- 二')).toEqual(['改了什么']);
+      expect(leads('**没试过的**：\n\n真机。')).toEqual(['没试过的：']);
+      expect(leads('**没试过的：**\n\n| 甲 |\n|---|\n| 乙 |')).toEqual(['没试过的：']);
+      expect(drawn('**T1 的结果**\n- 一')).toContain('<p class="lead"><strong><span class="ref">T1</span>');
+    });
+
+    it('下一行紧接着就是正文时，小标题和正文分成两段，字不少', () => {
+      const html = drawn('**没验证**\n真机上的键盘。\n第二行。');
+      expect(html).toContain('<p class="lead"><strong>没验证</strong></p>');
+      expect(html).toContain('<p>真机上的键盘。\n第二行。</p>');
+      expect(leads('**没验证**：\n真机。')).toEqual(['没验证：']);
+    });
+
+    it('句子开头的加粗、最后一行的加粗、列表里的加粗都不是', () => {
+      expect(leads('**原因**：没人接。\n\n后面。')).toEqual([]);
+      expect(leads('**甲** **乙**\n\n后面。')).toEqual([]);
+      expect(leads('做完了。\n\n**暂时不需要你做什么。**')).toEqual([]);
+      expect(leads('- **甲**\n\n  后面\n\n完。')).toEqual([]);
+    });
+  });
+
+  it('一段的最后两个字连着标点不拆开，字不变；最后是别的东西、是代码时不动', () => {
+    const html = (text: string) =>
+      renderToStaticMarkup(createElement(Markdown, { text, rehypePlugins: [rehypeLastWords] }));
+    const kept = (text: string) =>
+      [...html(text).matchAll(/<span class="last-words">(.*?)<\/span>/gs)].map((found) => found[1]!);
+    expect(kept('改完了，等你看。\n\n- 第一条\n- 第二条说明（见上）。\n  - 里面的')).toEqual([
+      '你看。', '一条', '见上）。', '面的',
+    ]);
+    expect(words(html('改完了，等你看。'))).toBe('改完了，等你看。');
+    expect(kept('等 `export-core`')).toEqual([]);
+    expect(kept('done with it.\n\n好。\n\n```\n代码不动\n```')).toEqual([]);
   });
 
   it('Inline 的一行里也一样', () => {

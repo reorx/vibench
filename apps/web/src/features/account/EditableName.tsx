@@ -5,7 +5,7 @@ import { Input } from '@/components/ui/input';
 import { checkPasskeyName } from '@/lib/passkey.ts';
 
 /**
- * The name of a passkey, a command-line client or a device that gets notifications, pressed to change it in place: Enter
+ * The name of a passkey or a command-line client, pressed to change it in place: Enter
  * or leaving the field saves it as written, Escape lets it go. Left blank it goes back to what it was,
  * with nothing sent; over 60 characters it says so (the server's rule for both, checkPasskeyName).
  */
@@ -16,7 +16,7 @@ export function EditableName({
   onSave,
 }: {
   name: string;
-  /** What the field is called for a screen reader: 通行密钥的名字, 命令行客户端的名字, 设备的名字. */
+  /** What the field is called for a screen reader: 通行密钥的名字, 命令行客户端的名字. */
   fieldLabel: string;
   saving: boolean;
   onSave: (name: string) => void;

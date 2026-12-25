@@ -121,13 +121,13 @@ function Pair({ linked }: { linked: boolean }) {
                   {phone ? (
                     <>
                       在
-                      <Link className="sg-link" to={paths.account()}>
-                        账号页
+                      <Link className="sg-link" to={paths.notifications()}>
+                        「通知」页
                       </Link>
                       打开通知
                     </>
                   ) : (
-                    '在账号页打开通知'
+                    '在菜单的「通知」里打开通知'
                   )}
                   。iPhone 只给主屏幕上的网页发通知。
                 </>

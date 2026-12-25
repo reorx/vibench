@@ -71,7 +71,7 @@ export function WorkerComposer({
     draft,
     onDraft,
     attachments ? draftFiles(drafts, draftKey, draft, outbox) : undefined,
-    { row: phone },
+    { draftKey, row: phone },
   );
   const composition = useComposition(onCompose);
   const [confirming, setConfirming] = useState(false);
@@ -79,8 +79,8 @@ export function WorkerComposer({
   const [interrupting, setInterrupting] = useState(false);
   const archived = worker.status === 'archived';
   const cancels = archived || !worker.takeover ? null : talkCancelsNote(worker.name, questions);
-  // Nothing to send, or a file not uploaded.
-  const held = !hasContent(draft) || sendHold(draft) !== undefined;
+  // Nothing to send, a file not uploaded, or a pasted text not put in yet.
+  const held = !hasContent(draft) || sendHold(draft) !== undefined || files.asking;
   const send = (reactivate: boolean) => {
     setConfirming(false);
     setFailure(null);
@@ -157,6 +157,7 @@ export function WorkerComposer({
           )}
           {!phone && files.strip}
         </div>
+        {files.ask}
         {failure ? (
           <p className="cmd-err" role="alert">
             {failure}
@@ -172,7 +173,7 @@ export function WorkerComposer({
                   type="button"
                   className="send-b"
                   aria-label={'发送给 ' + worker.name}
-                  disabled={button.disabled || confirming}
+                  disabled={held || confirming}
                   onClick={() => (archived ? setConfirming(true) : send(false))}
                 >
                   发送

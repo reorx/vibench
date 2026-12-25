@@ -176,8 +176,8 @@ export const RULES: Rule[] = [
   {
     what: 'Web 的推送',
     paths: [
-      `${WEB}/src/lib/{push-client,push-support,push-notice,notice-intent}.ts`,
-      `${WEB}/src/features/account/NotificationSection.tsx`,
+      `${WEB}/src/lib/{push-client,push-support,push-notice,notice-intent,device-push}.ts`,
+      `${WEB}/src/features/notifications/{use-device-notices.ts,DeviceCard.tsx,ReceivingDevices.tsx}`,
       `${WEB}/src/pages/NoticePage.tsx`,
     ],
     checks: ['hosted-push'],

@@ -1,0 +1,9 @@
+{
+  "kind": "command",
+  "id": "cmd_folder",
+  "name": "dialog.chooseFolder",
+  "payload": {
+    "message": "选一个文件夹",
+    "start": null
+  }
+}

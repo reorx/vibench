@@ -15,7 +15,7 @@ Coordinator 不规定 Worker 在哪个目录里工作。主目录、某个已有
 ## 目录
 
 - Coordinator 有一个**默认目录**：一台设备上的一个目录，创建时由 host 给。包只认设备和目录，不知道「项目」；Server 把项目对应到目录。
-- 开 Worker 时目录三选一：什么都不给就用默认目录；`cwd` 指定别的目录；`worktree`、`new_worktree` 开在一个 worktree 里。之后不变，换会话和恢复都沿用。
+- 开 Worker 时目录三选一：什么都不给就用默认目录；`cwd` 指定别的目录；`worktree`、`new_worktree` 开在一个 worktree 里。之后不变，换会话和恢复都沿用；只有 Project 换了文件夹时跟着改，在旧目录里跑过的会话下一条输入时换成新的，带着简报接着做。
 - Router 在哪里运行看它的模式：`isolated` 在项目之外的空目录，由 Dispatcher 在 Vibench 根目录下准备；`in-project` 在默认目录。
 - 几个 Worker 改同一个目录靠分工：各自动哪里写在 Task 的内容里（不做成字段，D283），Worker 提交时限定路径。新 Worker 的第一条输入里列着别的 Worker 各自手上的 Task 的短 ID，要看边界就读那几个 Task，见 `05-composer.md`。可能改到同一处的，后开的那个用 `new_worktree` 开。
 - Worker 每次 turn end 带一小段 git 的事实（分支、HEAD、有没有没提交的改动），见 `03-sessions.md`。Router 判断「交了没有」时有事实可依，不只听 Worker 怎么说。

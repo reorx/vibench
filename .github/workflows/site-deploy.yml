@@ -2,12 +2,13 @@
 # 「自动发布」). Runs in the private repository only: the public one has the same file, and every job there is skipped.
 #
 #   push to master that changes the Worker's code   that code, with the pages that are served now
-#   by hand, all        all of the commit given; `pnpm release switch-app` starts it for a stable version
+#   by hand, all        all of the commit given; `pnpm release public` and `switch-app` start it for every stable
+#                       version, from its tag source/v<version> and with the version to announce
 #   by hand, worker     as a push, for the commit given
 #   by hand, check      publishes nothing: compares what is served with the commits it is from
 #   by hand, rollback   the version before, or the one given
 #
-#   plan -> build -> publish -> announce -> discord (the last two for a stable version only)
+#   plan -> build -> publish -> announce -> discord (the last two only when a version is given)
 #
 # A migration of the database that is not applied stops the run, and so does a variable that is not as declared: both
 # are changed by a person. What the jobs run is in landing-design/publish/ci/. deploy/test/site-workflow.test.ts holds

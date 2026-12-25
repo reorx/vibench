@@ -1,4 +1,5 @@
 import { runOf } from './issue-sessions/runs.ts';
+import { requireIssue } from './issues/core.ts';
 export { dependenciesOf, issueByNumber, nextIssueNumber, requireIssue } from './issues/core.ts';
 export { nextUpdatedAt } from './timestamps.ts';
 import { and, asc, desc, eq, inArray, lt, sql } from 'drizzle-orm';
@@ -37,6 +38,22 @@ export function requireProject(tx: Tx, projectId: string): ProjectRow {
   const project = tx.select().from(projects).where(eq(projects.id, projectId)).get();
   if (!project) throw notFound('项目');
   return project;
+}
+
+export function projectDeleted(): AppError {
+  return new AppError(409, 'project_deleted', '这个 Project 已经删除，恢复后才能继续');
+}
+
+/** For whatever starts, sends or changes something. Reading by address goes on with requireProject. */
+export function requireLiveProject(tx: Tx, projectId: string): ProjectRow {
+  const project = requireProject(tx, projectId);
+  if (project.deletedAt !== null) throw projectDeleted();
+  return project;
+}
+
+/** The same, by an Issue of the Project. */
+export function requireLiveIssue(tx: Tx, issueId: string): void {
+  requireLiveProject(tx, requireIssue(tx, issueId).projectId);
 }
 
 export function requireSession(tx: Tx, sessionId: string): SessionRow {

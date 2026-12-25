@@ -1,0 +1,6 @@
+{
+  "kind": "command",
+  "id": "cmd_folder",
+  "name": "fs.places",
+  "payload": {}
+}

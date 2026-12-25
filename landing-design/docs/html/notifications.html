@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>通知和提示音 · Vibench 文档</title>
+<meta name="description" content="Coordinator 有事找你时怎么提醒，怎么开启、关掉某类通知、换提示音、自己录一段">
+<link rel="stylesheet" href="/docs/docs.css">
+<script defer src="/docs/docs.js"></script>
+</head>
+<body class="lp day">
+<header class="bar">
+  <div class="wrap">
+    <a class="wordmark" href="/">VIBENCH</a>
+    <nav>
+      <a href="/docs/">文档</a>
+      <a href="https://github.com/reorx/vibench">GitHub</a>
+      <a class="kb go sm" href="/#install">安装</a>
+    </nav>
+  </div>
+</header>
+<div class="wrap layout has-toc">
+  <aside class="site-nav">
+    <button aria-expanded="false" aria-controls="contents" hidden>目录</button>
+    <nav id="contents" aria-label="文档目录"><a href="/docs/">文档</a>
+<strong>上手</strong>
+<a href="/docs/install">安装</a>
+<a href="/docs/setup">第一次设置</a>
+<a href="/docs/first-coordinator">派第一件活</a>
+<a href="/docs/coordinator-ui">Coordinator 界面</a>
+<a href="/docs/how-it-works">它是怎么运转的</a>
+<a href="/docs/phone">在手机上用</a>
+<strong>查阅</strong>
+<a href="/docs/remote-access">远程访问</a>
+<a href="/docs/notifications" aria-current="page">通知和提示音</a>
+<a href="/docs/projects">管理 Project</a>
+<a href="/docs/privacy">隐私与数据</a>
+<a href="/docs/upgrade">升级</a>
+<a href="/docs/troubleshooting">出问题怎么办</a>
+<a href="/docs/glossary">术语表</a>
+<a href="/docs/uninstall">卸载与数据位置</a>
+<a href="/docs/faq">常见问题</a></nav>
+  </aside>
+  <main>
+    <article>
+      <h1>通知和提示音</h1>
+      <p>Coordinator 有事找你时，会弹系统通知，还会响一声。这页讲怎么开启，以及怎么关掉不想要的、换成喜欢的声音。</p>
+<h2 id="页面开着和关着的区别">页面开着和关着的区别</h2>
+<table>
+<thead>
+<tr>
+<th>页面的情况</th>
+<th>怎么提醒</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>有一个 Vibench 页面开着，标签页在后台、窗口最小化也算</td>
+<td>页面自己弹通知、播放提示音，不经过推送服务</td>
+</tr>
+<tr>
+<td>页面都关着</td>
+<td>靠浏览器的推送服务送来，只有系统自己的通知声</td>
+</tr>
+</tbody>
+</table>
+<p>手机上切走或锁屏以后，和页面关着一样。如果网络连不上浏览器推送服务，开着页面照样收得到。</p>
+<p>设备没联网或在睡眠时错过的通知，之后不会补发。要你处理的事都在首页的「等你处理」里，不会丢。</p>
+<h2 id="在一台设备上开启">在一台设备上开启</h2>
+<p>打开右上角菜单里的「通知」，在「这台设备」里点「开启系统通知」，再在浏览器的提示里允许。每台设备要各开一次。写着「会收到通知」就好了，可以点「发一条测试通知」试一下。</p>
+<ul>
+<li><strong>写着「页面关着时收不到通知」</strong>：开着页面时会弹。点「开启推送」，关掉页面也能收到。</li>
+<li><strong>写着「浏览器拒绝了通知」</strong>：点地址栏左边的图标，把「通知」改成允许，再回到这一页。</li>
+<li><strong>写着「用这个地址开不了通知」</strong>：你是用局域网 IP 打开的，换成<a href="/docs/remote-access">托管网页</a>。这时开着页面仍有提示音。</li>
+<li><strong>写着「这台设备的通知失效了」</strong>：点「重新开启」。</li>
+</ul>
+<p>iPhone 要先<a href="/docs/phone#iphone-要先加到主屏幕">添加到主屏幕</a>，再从主屏幕打开 Vibench 开启。</p>
+<p>「接收通知的设备」列出页面关着时会收到推送的设备。不用的可以移除。写着「已失效」的，要在那台设备上重新开启。</p>
+<h2 id="关掉不想要的通知">关掉不想要的通知</h2>
+<p>「通知类型」里有六类，去掉勾，这一类就不再弹、不再响，所有设备都一样：</p>
+<ul>
+<li><strong>问题</strong>：Coordinator 提了问题，等你回答。</li>
+<li><strong>请你审阅</strong>：有方案、设计稿或别的文件要你看。</li>
+<li><strong>Flag 挡住进展</strong>：有件事挡住了工作，要你来处理。</li>
+<li><strong>Coordinator 停下了</strong>：它出错了，或者在等额度，自己继续不了。</li>
+<li><strong>回复</strong>：Coordinator 或 Worker 回复了你说的话。</li>
+<li><strong>还在等你</strong>：问题或文件等了一阵还没处理，再提醒一次。关了「问题」和「请你审阅」，它照样会来，要单独关。</li>
+</ul>
+<p>关掉通知不影响首页的「等你处理」。再打开时，关着期间的不会补发。只想让某一台设备不弹通知，点「这台设备」里的「在这台设备上关闭」。提示音要在旁边另外关。</p>
+<p>这里管的是 Coordinator 的通知，旧版界面 Signal Box 的 Issue 通知不受影响。</p>
+<h2 id="换提示音">换提示音</h2>
+<p>点一类通知右边的声音名字，可以从八个内置提示音里换一个，或选「没有声音」，只弹不响。点一个就选上并播放。改了马上生效，所有设备都一样。想改回来，点「恢复默认」。</p>
+<p>声音开不开、多大声，在「这台设备」里调，只管这一台。</p>
+<ul>
+<li>页面打开后要先点一下，浏览器才让它出声。</li>
+<li>页面关着时，只有系统自己的通知声。手机上切走或锁屏以后也是。</li>
+</ul>
+<h2 id="自己录一段">自己录一段</h2>
+<p>点一类通知的声音名字，再点最下面的「录一段给「问题」」，浏览器会问你能不能用麦克风。录完先听一遍，点「保存并用上」，这一类就会马上用上。也可以在「我的提示音」里点「录一段」先存着，以后再选。</p>
+<ul>
+<li>一段最长 5 秒，时间到了自动停，最多存 12 个。</li>
+<li>前后没声音的部分会自动去掉，音量会调到和内置提示音差不多。</li>
+<li>录音存在你的 Mac 上，录一次，所有设备都能用。</li>
+<li>「我的提示音」里可以试听、改名和删除。删掉正在用的，那一类会改回默认提示音。</li>
+<li>用局域网 IP 打开时不能录音。换成<a href="/docs/remote-access">托管网页</a>，或者在 Mac 上录。</li>
+</ul>
+    </article>
+    <footer><nav aria-label="翻页"><a rel="prev" href="/docs/remote-access"><small>上一篇</small>远程访问</a>
+<a rel="next" href="/docs/projects"><small>下一篇</small>管理 Project</a></nav></footer>
+  </main>
+  <aside class="toc" aria-label="本页目录">
+  <button type="button" class="toc-toggle" aria-expanded="false" aria-controls="page-toc"><span class="toc-label">本页目录</span><span class="toc-current"></span></button>
+  <nav id="page-toc" class="toc-nav">
+<a href="#页面开着和关着的区别">页面开着和关着的区别</a>
+<a href="#在一台设备上开启">在一台设备上开启</a>
+<a href="#关掉不想要的通知">关掉不想要的通知</a>
+<a href="#换提示音">换提示音</a>
+<a href="#自己录一段">自己录一段</a>
+  </nav>
+</aside>
+</div>
+</body>
+</html>

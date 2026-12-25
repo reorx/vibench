@@ -1,0 +1,239 @@
+/* The notifications page, after kb/plans/2026-12-25-notification-sound/mockups (src/app.css there); its frame and
+   colours are the storage page's (.crd.dk.stg). Below it what notifications put on other pages: the mark beside the
+   menu, the line in 设置向导, the hint after the first sound. */
+.crd.stg.nt {
+  --nt-ink: #5c5c5c;
+  --nt-red: #b92f2f;
+  --nt-red-fill: #fdeeee;
+  --nt-amber: #8f5f00;
+  --nt-amber-ink: #7a5200;
+  --nt-amber-fill: #fdf5e2;
+  --nt-off: #c4c4c4;
+  --nt-box: #9a9a9a;
+  --nt-drawn: #737373;
+}
+[data-theme='dark'] .crd.stg.nt {
+  --nt-ink: #adadad;
+  --nt-red: #f08a8a;
+  --nt-red-fill: rgb(239 107 107 / 15%);
+  --nt-amber: #e1a63a;
+  --nt-amber-ink: #e6bd74;
+  --nt-amber-fill: rgb(225 166 58 / 14%);
+  --nt-off: #5c5c5c;
+  --nt-box: #7c7c7c;
+  --nt-drawn: #9a9a9a;
+}
+/* Under the old pages' top bar, which has the height of its own. */
+.crd.dk.stg.nt.nt-old:not(.home) { min-height: 0; }
+.nt-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 372px); gap: 0 56px; align-items: start; }
+.nt section + section { margin-top: 36px; }
+.nt .stg-title { align-items: center; min-height: 30px; margin-bottom: 6px; }
+.nt h3 { font-size: 14.5px; line-height: 22px; font-weight: 600; }
+.nt .cut { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nt .fine { font-size: 12.5px; line-height: 18px; color: var(--stg-muted); }
+.nt .red { color: var(--nt-red); }
+.nt .nt-none { padding: 14px 16px; border-radius: 10px; background: var(--fill); font-size: 13.5px; color: var(--text-2); }
+.nt .nt-none.dashed { border: 1px dashed var(--conn); border-radius: 12px; background: none; line-height: 20px; color: var(--nt-ink); }
+
+.nt-b.nt-b { display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 6px; min-height: 32px; padding: 5px 13px; border: 1px solid var(--conn); border-radius: 9px; background: var(--bg); font-size: 13.5px; line-height: 20px; color: var(--text-1); white-space: nowrap; }
+.nt-b.nt-b:hover { background: var(--row-hover); }
+.nt-b.nt-b.go { border-color: var(--text-1); background: var(--text-1); color: var(--bg); font-weight: 500; }
+.nt-b.nt-b.go:hover { opacity: 0.86; }
+.nt-b.nt-b.quiet { padding-inline: 9px; border-color: transparent; background: none; color: var(--nt-ink); }
+.nt-b.nt-b.quiet:first-child { margin-left: -9px; }
+.nt-b.nt-b.quiet:hover { background: var(--fill); color: var(--text-1); }
+.nt-b.nt-b:disabled { opacity: 0.45; pointer-events: none; }
+.nt-b.is-rec > i { width: 9px; height: 9px; border-radius: 50%; background: var(--red); }
+.nt-i.nt-i { display: grid; flex: none; place-items: center; width: 30px; height: 30px; border-radius: 8px; color: var(--stg-muted); }
+.nt-i.nt-i:hover, .nt-i.nt-i[data-state='open'] { background: var(--fill); color: var(--text-1); }
+.nt-i.nt-i:disabled { opacity: 0.45; pointer-events: none; }
+.nt-link.nt-link { flex: none; font-size: 13px; line-height: 20px; color: var(--nt-ink); text-decoration: underline; text-decoration-color: var(--conn); text-underline-offset: 3px; }
+.nt-link.nt-link:hover { color: var(--text-1); }
+.nt-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.nt .nt-warn { margin-top: 8px; padding: 7px 11px; border-radius: 8px; background: var(--nt-amber-fill); font-size: 13px; line-height: 19px; color: var(--nt-amber-ink); }
+.nt .nt-warn p { margin: 0; font: inherit; color: inherit; }
+.nt .nt-warn p + p, .nt .nt-warn .nt-acts + p { margin-top: 8px; }
+.nt-fault { margin-top: 10px; }
+
+/* The types of notice */
+.nt-types > li { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; padding: 11px 0; border-top: 1px solid var(--line); }
+.nt-types > li:last-child { border-bottom: 1px solid var(--line); }
+.nt-types > li > .nt-warn { flex-basis: 100%; }
+.nt-types label { display: flex; flex: 1; align-items: flex-start; gap: 11px; min-width: 0; cursor: pointer; }
+.nt-types label > span { min-width: 0; }
+.nt-types b { display: block; font-size: 14.5px; line-height: 20px; font-weight: 500; }
+.nt-types small { display: block; font-size: 12.5px; line-height: 18px; color: var(--stg-muted); text-wrap: pretty; }
+.nt-types input { appearance: none; flex: none; display: grid; place-items: center; width: 17px; height: 17px; margin: 1.5px 0 0; border: 1.5px solid var(--nt-box); border-radius: 5px; background: var(--bg); cursor: pointer; }
+.nt-types input:checked { border-color: var(--text-1); background: var(--text-1); }
+.nt-types input:checked::after { content: ''; width: 4px; height: 8px; margin-top: -2px; border: solid var(--bg); border-width: 0 1.8px 1.8px 0; transform: rotate(42deg); }
+.nt-types input:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.nt-types .is-off b { color: var(--stg-muted); }
+.nt-types .is-off .nt-snd { opacity: 0.38; }
+.nt-snd { flex: none; display: flex; width: 206px; height: 36px; border: 1px solid var(--line); border-radius: 10px; }
+.nt-snd > button { display: flex; align-items: center; }
+.nt-snd > button:not(:disabled):hover { background: var(--row-hover); }
+.nt-snd > .hear { justify-content: center; width: 36px; border-right: 1px solid var(--line); border-radius: 9px 0 0 9px; }
+.nt-snd > .hear svg { fill: currentColor; stroke-width: 1.5; }
+.nt-snd > .hear:disabled svg { opacity: 0.35; }
+.nt-snd > .which { flex: 1; min-width: 0; gap: 9px; padding: 0 9px 0 10px; border-radius: 0 9px 9px 0; font-size: 13.5px; }
+.nt-snd > .which .cut { flex: 1; text-align: left; }
+.nt-snd > .which > svg { flex: none; color: var(--stg-muted); }
+.nt-foot { min-height: 20px; margin-top: 10px; }
+.nt .nt-hush { margin: 2px 0 10px; font-size: 13px; line-height: 19px; color: var(--nt-amber-ink); }
+
+/* A sound drawn, and drawn again in blue as far as it has been heard */
+.nt-glyph { position: relative; display: block; flex: none; width: var(--w, 44px); height: var(--h, 20px); }
+.nt-glyph svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.nt-glyph .under { color: var(--nt-drawn); }
+.nt-glyph .over { color: var(--blue); clip-path: inset(0 100% 0 0); }
+.playing .nt-glyph .under { color: var(--nt-off); }
+.playing .nt-glyph .over { animation: nt-run var(--ms) linear forwards; }
+@keyframes nt-run { to { clip-path: inset(0); } }
+.nt-glyph.none { background: linear-gradient(var(--nt-off), var(--nt-off)) center / 28px 2px no-repeat; }
+
+/* The panel with the sounds to choose from */
+.nt .nt-pick { z-index: 51; display: flex; flex-direction: column; gap: 0; width: 336px; max-height: min(620px, var(--radix-popover-content-available-height, 82dvh)); padding: 0 0 10px; border: 1px solid var(--line); border-radius: 14px; background: var(--pop); box-shadow: 0 16px 44px rgb(0 0 0 / 18%); color: var(--text-1); }
+.nt .nt-pick:focus-visible { outline: none; }
+.nt-pick-h { display: flex; align-items: center; justify-content: space-between; min-height: 46px; padding: 8px 8px 4px 16px; }
+.nt .nt-pick-h h2 { font-size: 14px; line-height: 20px; font-weight: 600; }
+.nt-opts { flex: 1; min-height: 0; overflow-y: auto; padding: 0 6px; }
+.nt-opt.nt-opt { display: flex; align-items: center; gap: 12px; width: 100%; padding: 6px 10px; border-radius: 9px; text-align: left; }
+.nt-opt.nt-opt:hover { background: var(--row-hover); }
+.nt-opt.nt-opt[aria-selected='true'] { background: var(--fill); }
+.nt-opt > span:not(.nt-glyph) { flex: 1; min-width: 0; }
+.nt-opt b { display: block; font-size: 13.5px; line-height: 19px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nt-opt small { display: block; font-size: 12px; line-height: 16px; color: var(--stg-muted); }
+.nt-opt .ck { visibility: hidden; }
+.nt-opt[aria-selected='true'] .ck { visibility: visible; }
+.nt .nt-pick > .nt-warn { margin: 8px 12px 4px; }
+.nt .nt-group { margin: 6px 10px 2px; padding-top: 9px; border-top: 1px solid var(--line); font-size: 12px; line-height: 18px; color: var(--stg-muted); }
+.nt-pick-f { display: flex; align-items: center; gap: 10px; padding: 10px 14px 4px; font-size: 12.5px; line-height: 18px; color: var(--stg-muted); }
+.nt-pick > .nt-rec { margin: 4px 14px; overflow-y: auto; }
+
+/* 我的提示音, and recording one */
+.nt .stg-title.with-rec { align-items: center; min-height: 32px; }
+.nt .stg-title > .is-rec { margin-left: auto; }
+.nt .nt-scope { margin: -4px 0 10px; }
+.nt-own > .play { margin-right: -6px; }
+.nt-i.nt-i.play { color: var(--text-1); }
+.nt-i.play svg { fill: currentColor; stroke-width: 1.5; }
+.nt-rec { margin-bottom: 14px; padding: 16px; border-radius: 14px; background: var(--fill); }
+.nt-rec .nt-b.nt-b.quiet:hover { background: var(--fill-hover); }
+.nt-rec p { font-size: 13px; line-height: 19px; color: var(--nt-ink); }
+.nt-asking { display: flex; gap: 12px; }
+.nt-asking h3 { font-size: 14px; line-height: 20px; }
+.nt-asking .nt-face { flex: none; background: var(--bg); }
+.nt-asking .nt-face.amber { background: var(--nt-amber-fill); }
+.nt-bars { display: flex; align-items: center; gap: 2px; height: 52px; }
+.nt-bars i { flex: 1; height: 3px; border-radius: 2px; background: var(--conn); }
+.nt-bars i[style] { background: var(--red); }
+.nt-live p { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+.nt-live b { min-width: 52px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text-1); }
+.nt-lamp { width: 9px; height: 9px; border-radius: 50%; background: var(--nt-off); }
+.nt-lamp.on { background: var(--red); animation: nt-blink 1s ease-in-out infinite; }
+@keyframes nt-blink { 50% { opacity: 0.25; } }
+.nt-took { display: flex; align-items: center; gap: 8px; }
+.nt-took .nt-i.nt-i.play { width: 40px; height: 40px; margin-left: -4px; border-radius: 50%; background: var(--bg); }
+.nt-took .nt-glyph { flex: 0 1 var(--w); min-width: 0; }
+.nt-rec .nt-took + .fine { margin: 6px 0 12px; }
+.nt-field { display: flex; align-items: center; gap: 10px; font-size: 13.5px; }
+.nt-field input { flex: 1; min-width: 0; max-width: 260px; padding: 4px 8px; border: 1px solid var(--conn); border-radius: 7px; background: var(--bg); font: inherit; font-size: 14px; color: var(--text-1); }
+.nt .nt-field input:focus-visible { border-color: var(--text-1); border-radius: 7px; outline: none; }
+
+/* This device */
+.nt-card { border: 1px solid var(--line); border-radius: 14px; }
+.nt-state { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 12px; padding: 16px; }
+.nt-state + .nt-state { border-top: 1px solid var(--line); }
+.nt-wait { min-height: 118px; }
+.nt-state p { margin-top: 2px; font-size: 13.5px; line-height: 20px; color: var(--nt-ink); text-wrap: pretty; }
+.nt-state p.fine { margin-top: 8px; }
+.nt-face { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: var(--fill); color: var(--text-1); }
+.nt-face.amber { background: var(--nt-amber-fill); color: var(--nt-amber); }
+.nt-face.red { background: var(--nt-red-fill); color: var(--nt-red); }
+.nt-line { display: flex; align-items: center; justify-content: space-between; min-height: 24px; }
+.nt-switch.nt-switch { position: relative; width: 34px; height: 20px; border-radius: 10px; background: var(--nt-off); transition: background 0.15s; }
+.nt-switch.nt-switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / 25%); transition: transform 0.15s; }
+.nt-switch.nt-switch[aria-checked='true'] { background: var(--text-1); }
+.nt-switch.nt-switch[aria-checked='true']::after { background: var(--bg); transform: translateX(14px); }
+.nt-volume { display: flex; align-items: center; gap: 12px; margin-top: 6px; }
+.nt-volume input { flex: 1; min-width: 0; height: 20px; margin: 0; appearance: none; background: none; cursor: pointer; }
+.nt-volume input::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(to right, var(--text-1) var(--v), var(--fill-hover) var(--v)); }
+.nt-volume input::-webkit-slider-thumb { appearance: none; width: 16px; height: 16px; margin-top: -6px; border: 1px solid var(--conn); border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgb(0 0 0 / 22%); }
+.nt-volume output { width: 40px; font-size: 13px; text-align: right; color: var(--nt-ink); font-variant-numeric: tabular-nums; }
+
+/* The devices */
+.nt-list > li { display: flex; align-items: center; gap: 12px; padding: 11px 0; border-top: 1px solid var(--line); }
+.nt-list > li:last-child { border-bottom: 1px solid var(--line); }
+.nt-list > li > div { flex: 1; min-width: 0; }
+.nt-list .nt-i + .nt-i { margin-left: -10px; }
+.nt-list b { font-size: 14px; line-height: 20px; font-weight: 500; overflow-wrap: anywhere; }
+.nt-list p { font-size: 12.5px; line-height: 18px; color: var(--stg-muted); overflow-wrap: anywhere; }
+.nt-list p.red { color: var(--nt-red); font-weight: 500; }
+.nt-tag { margin-left: 7px; padding: 1px 6px; border-radius: 5px; background: var(--fill); font-size: 11.5px; color: var(--nt-ink); }
+.nt .dot { display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: var(--red); vertical-align: 1px; }
+.nt .dot.ok { background: var(--green); }
+.nt-name { width: min(100%, 220px); margin: -5px 0 -3px -9px; padding: 4px 8px; border: 1px solid var(--conn); border-radius: 7px; background: var(--bg); font: inherit; font-size: 14px; color: var(--text-1); }
+.nt .nt-name:focus-visible { border-color: var(--text-1); border-radius: 7px; outline: none; }
+
+/* Asked before a device is removed */
+.nt .nt-ask { z-index: 51; display: block; width: 300px; padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--pop); box-shadow: 0 16px 44px rgb(0 0 0 / 18%); color: var(--text-1); }
+.nt .nt-ask > :is(p, h2) { font-size: 14px; line-height: 21px; font-weight: 400; overflow-wrap: anywhere; }
+.nt .nt-ask:focus-visible { outline: none; }
+.nt-ask-acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+.nt-shade { position: fixed; inset: 0; z-index: 50; background: rgb(0 0 0 / 28%); }
+.nt .nt-ask.from-below { position: fixed; inset: auto 0 0; width: auto; padding: 20px 18px calc(30px + env(safe-area-inset-bottom, 0px)); border: 0; border-radius: 18px 18px 0 0; }
+.nt-ask.from-below .nt-b.nt-b { flex: 1; }
+.nt .nt-pick.from-below { position: fixed; inset: auto 0 0; width: auto; max-height: 82dvh; padding-bottom: calc(18px + env(safe-area-inset-bottom, 0px)); border: 0; border-radius: 18px 18px 0 0; }
+.nt-pick.from-below .nt-opt.nt-opt { min-height: 48px; }
+
+/* ---- on the other pages ---- */
+.nt-chip.nt-chip { display: inline-flex; flex: none; align-items: center; gap: 5px; height: 28px; padding: 0 11px 0 9px; border: 1px solid var(--line); border-radius: 14px; background: var(--fill); font-size: 12.5px; line-height: 18px; font-weight: 500; color: #4a4a4a; white-space: nowrap; }
+.nt-chip.nt-chip:hover { border-color: var(--conn); color: var(--text-1); }
+.nt-chip.nt-chip.red { border-color: #f3cfcf; background: #fdeeee; color: #b92f2f; }
+.nt-chip.nt-chip.red:hover { border-color: #e2a3a3; }
+.dk .dk-menu small.red { color: #b92f2f; }
+[data-theme='dark'] .nt-chip.nt-chip { color: #c2c2c2; }
+[data-theme='dark'] .nt-chip.nt-chip:hover { color: var(--text-1); }
+[data-theme='dark'] .nt-chip.nt-chip.red { border-color: rgb(239 107 107 / 34%); background: rgb(239 107 107 / 15%); color: #f08a8a; }
+[data-theme='dark'] .nt-chip.nt-chip.red:hover { border-color: rgb(239 107 107 / 60%); }
+[data-theme='dark'] .dk .dk-menu small.red { color: #f08a8a; }
+
+.crd.nt-hint:not(.home) { container-type: normal; position: fixed; inset: auto auto 28px 50%; z-index: 60; display: flex; align-items: center; gap: 12px; width: max-content; min-width: 0; max-width: calc(100vw - 24px); height: auto; min-height: 0; padding: 9px 9px 9px 15px; overflow: visible; border-radius: 13px; background: var(--pop); box-shadow: 0 0 0 1px rgb(0 0 0 / 7%), 0 14px 40px rgb(0 0 0 / 20%); font-size: 13.5px; line-height: 20px; transform: translateX(-50%); --stg-muted: #6a6a6a; }
+[data-theme='dark'] .crd.nt-hint { --stg-muted: #949494; box-shadow: 0 0 0 1px rgb(255 255 255 / 10%), 0 14px 40px rgb(0 0 0 / 50%); }
+.nt-hint > svg { flex: none; }
+
+/* One column, this device first */
+@media (width < 1024px) {
+  .stg.nt .stg-body { max-width: 624px; }
+  .nt-cols { display: flex; flex-direction: column; align-items: stretch; gap: 36px; }
+  .nt-cols > div { display: contents; }
+  .nt-cols section + section { margin-top: 0; }
+  .nt-cols section[aria-label='这台设备'] { order: 1; }
+  .nt-cols section[aria-label='通知类型'] { order: 2; }
+  .nt-cols section[aria-label='我的提示音'] { order: 3; }
+  .nt-cols section[aria-label='接收通知的设备'] { order: 5; }
+}
+
+@media (width < 768px) {
+  .stg.nt .stg-body { padding-inline: 16px; padding-top: 16px; }
+  .nt-cols { gap: 32px; }
+  .nt-snd { width: 124px; height: 40px; }
+  .nt-snd > .hear { width: 34px; }
+  .nt-snd > .which { gap: 4px; padding: 0 8px; }
+  .nt-snd .nt-glyph { display: none; }
+  .nt-types input { width: 20px; height: 20px; margin-top: 0; border-radius: 6px; }
+  .nt-types input:checked::after { width: 5px; height: 9px; }
+  .nt-link.nt-link { padding: 8px 0; }
+  .nt-i.nt-i { width: 38px; height: 38px; }
+  .nt-b.nt-b { min-height: 40px; }
+  .nt .stg-title.with-rec { min-height: 40px; }
+  .nt-volume input { height: 32px; }
+  .nt-switch.nt-switch { width: 44px; height: 26px; border-radius: 13px; }
+  .nt-switch.nt-switch::after { width: 22px; height: 22px; }
+  .nt-switch.nt-switch[aria-checked='true']::after { transform: translateX(18px); }
+  .nt-name, .nt-field input { font-size: 16px; }
+  .nt-own .nt-glyph { display: none; }
+  .nt-pick-f .nt-b.nt-b { flex: 1; min-height: 44px; }
+  .crd.nt-hint:not(.home) { bottom: calc(96px + env(safe-area-inset-bottom, 0px)); width: calc(100vw - 24px); }
+  .nt-hint > span { flex: 1; }
+}

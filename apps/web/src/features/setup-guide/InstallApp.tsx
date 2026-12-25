@@ -1,7 +1,10 @@
 import type { ReactNode } from 'react';
+import { Link } from 'react-router';
+import { useInterfacePaths } from '@/app/interface.ts';
 import { appInstall, hosted } from '@/app/runtime.ts';
 import { installAddress, installDevice, installWay, isEdge, thisDevice } from '@/lib/app-install.ts';
 import { Ic } from '../coordinator/parts.tsx';
+import { useNotNotified } from '../notifications/use-device-notices.ts';
 import { Btn, Cmd } from './parts.tsx';
 import { useInstallFacts } from './use-app-install.ts';
 
@@ -54,6 +57,7 @@ export function InstallApp({
           ) : (
             <p>{kind === 'other' ? '以后从系统的应用列表里打开它。' : '以后从主屏幕打开它。'}</p>
           )}
+          <NoticeLine here={here} />
         </Block>
       );
     case 'button':
@@ -133,6 +137,21 @@ export function InstallApp({
         </Block>
       );
   }
+}
+
+/** Only while this device is not notified yet, and could be. */
+function NoticeLine({ here }: { here: string }) {
+  const paths = useInterfacePaths();
+  if (!useNotNotified()) return null;
+  return (
+    <p>
+      有事等你时想收到系统通知，
+      <Link className="sg-link" to={paths.notifications()}>
+        {/\w$/.test(here) ? `打开${here} 的通知` : `打开${here}的通知`}
+      </Link>
+      。
+    </p>
+  );
 }
 
 function install(): void {

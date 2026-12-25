@@ -14,6 +14,7 @@ import {
   routerCall,
   routerReply,
   systemEvent,
+  task,
   userMentions,
   userSays,
   userTalks,
@@ -493,7 +494,7 @@ export const NotThere: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await expect(await canvas.findByText('读不到这个 Coordinator', undefined, LONG)).toBeVisible();
-    await userEvent.click(canvas.getByRole('link', { name: '回到首页' }));
+    await userEvent.click(canvas.getByRole('button', { name: 'Home' }));
     await expect(await canvas.findByRole('region', { name: '进行中的 Coordinator' }, LONG)).toBeVisible();
   },
 };
@@ -1940,6 +1941,91 @@ function archivedInTurnsWorld() {
     workers: [...work.workers, archived('alpha-probe', 2), archived('beta-probe', 6), archived('gamma-probe', 4)],
   }));
 }
+
+/** Rows of one line to three, with one Task to three. */
+function taskLinesWorld() {
+  const held = (name: string, ...given: [number, string][]) =>
+    given.map(([n, title]) => task(n, title, { status: 'doing', workers: [name] }));
+  return searchWorld(() => ({
+    workers: [
+      worker('search-api', working(minutesAgo(24)), {
+        role: 'execute',
+        activity: { text: 'Bash pnpm test test/search.test.ts', since: minutesAgo(1) },
+      }),
+      worker('search-web', working(minutesAgo(9)), {
+        role: 'execute',
+        activity: { text: 'Edit src/pages/SearchPage.tsx', since: minutesAgo(1) },
+      }),
+      worker('review', working(minutesAgo(2)), { role: 'verify' }),
+      worker('search-index', idle(minutesAgo(31)), {
+        role: 'execute',
+        lastMessage: {
+          text: '索引表和迁移都已提交，旧数据回填在一万条 Issue 上跑了 4 秒，中文两个字以下的词走 LIKE，等接口那边合入后再一起量一次。',
+          at: minutesAgo(31),
+          seq: 12,
+        },
+      }),
+    ],
+    tasks: [
+      ...held('search-api', [3, 'Server：搜索接口和排序'], [5, 'Server：搜索结果的高亮片段']),
+      ...held('search-web', [4, 'Web：搜索框和结果页']),
+      ...held('review', [6, '核对搜索接口的权限']),
+      ...held('search-index', [2, 'Server：建索引和迁移'], [7, '旧 Issue 回填索引'], [8, '量一万条 Issue 的搜索耗时']),
+    ],
+  }));
+}
+
+export const TaskLines: Story = {
+  beforeEach: () => localStorage.setItem(VIEW_SETTINGS_KEY, JSON.stringify({ thought: true, tools: true })),
+  name: 'Worker 下的 Task：线从图标下方接着往下，分到每个 Task；内容一到三行，Task 一到三个',
+  parameters: { url: paths.coordinator('c-search'), world: taskLinesWorld() },
+  play: async ({ canvasElement }) => {
+    const page = await workPage(canvasElement);
+    await within(page.workers).findByText('量一万条 Issue 的搜索耗时', undefined, LONG);
+    const given = [...page.workers.querySelectorAll('.kids')].map((kids) => kids.children.length);
+    await expect(given).toEqual([2, 1, 1, 3]);
+  },
+};
+
+/** Parents with words under the title and without, one child and several, and a child that has its own. */
+function taskTreeWorld() {
+  const at = { createdAt: minutesAgo(40) };
+  return searchWorld(() => ({
+    tasks: [
+      task(2, 'Server：搜索', {
+        ...at,
+        status: 'doing',
+        note: '索引已经建好，接口写了一半，等分词的结论',
+        workers: ['search-api'],
+      }),
+      task(5, '建索引和迁移', { ...at, parent: 2, status: 'submitted' }),
+      task(6, '搜索接口和排序', {
+        ...at,
+        parent: 2,
+        status: 'doing',
+        note: '标题匹配优先，高亮片段还没写',
+        workers: ['search-api'],
+      }),
+      task(7, '权限检查', { ...at, parent: 2 }),
+      task(3, 'Web：搜索框和结果页', { ...at }),
+      task(8, '结果页的分页', { ...at, parent: 3 }),
+      task(4, '发布', { ...at, note: '等 T2、T3 都合入' }),
+      task(9, '写更新记录', { ...at, parent: 4, status: 'doing', note: '先写中文，再翻成英文' }),
+      task(10, '截图', { ...at, parent: 9 }),
+      task(11, '合入后在正式环境走一遍', { ...at, parent: 4 }),
+    ],
+  }));
+}
+
+export const TaskTree: Story = {
+  name: '左栏的子 Task：线从父 Task 的图标下方接着往下，分到每个子 Task；父 Task 有没有说明文字都一样',
+  parameters: { url: paths.coordinator('c-search'), world: taskTreeWorld() },
+  play: async ({ canvasElement }) => {
+    const page = await workPage(canvasElement);
+    await within(page.left).findByText('合入后在正式环境走一遍', undefined, LONG);
+    await expect(page.left.querySelectorAll('.row.child')).toHaveLength(7);
+  },
+};
 
 export const ArchivedWorkersByTime: Story = {
   name: '展开已归档：最近归档的在最上面，不按名字',

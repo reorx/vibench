@@ -78,6 +78,7 @@ export function IssueEditor({ issue, draft, slot, first, busy }: EditProps) {
     { text: draft.description, attachments: draft.attachments },
     (text) => change({ description: text }),
     attachments,
+    { draftKey: issue.id },
   );
   const refreshing = issue.updatedAt < draft.base.updatedAt;
   const conflict = draft.conflict || issue.updatedAt > draft.base.updatedAt;
@@ -114,6 +115,7 @@ export function IssueEditor({ issue, draft, slot, first, busy }: EditProps) {
           onBlur={files.remember}
           {...files.fieldProps}
         />
+        {files.ask}
         <div className="dk-issue-upload">
           <input
             hidden
@@ -164,7 +166,7 @@ export function IssueEditor({ issue, draft, slot, first, busy }: EditProps) {
         {draft.unknown && (
           <button onClick={() => change({ unknown: false, problem: undefined })}>已核对，继续编辑</button>
         )}
-        <button className="dk-issue-primary" disabled={!request.input || busy} onClick={save}>
+        <button className="dk-issue-primary" disabled={!request.input || busy || files.asking} onClick={save}>
           {draft.pending ? '正在保存…' : '保存'}
         </button>
       </div>

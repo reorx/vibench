@@ -83,7 +83,7 @@ tags:
 | `src/tunnel/soft-authenticator.ts` | WebAuthn 软认证器：记下注册选项的 `user.id`，登录回应带它作 `userHandle`。 |
 | `src/tunnel/offer.ts` | 配对链接 `<origin>/#offer=<b64>` 的解析，照 `kb/docs/server-api.md`「配对链接」另写：路径、canonical base64url、五个键和顺序不对就失败。 |
 | `src/hosted/harness.ts`、`src/hosted/web.ts` | 托管 Web 的构建（带页面沙箱的源，每个文件一次）、静态站、沙箱站点（`serveSandbox`）、每个文件共用的浏览器（`closeHostedFile` 收掉）、写配对与读配对（在页面里运行），浏览器和虚拟验证器（`authenticator(page, { add })` 可以晚加，`verified(false)` 像面板里取消）；`pairingLink()`、`passkeys()`；`enrolment(name, { keep })` 返回软认证器，`login(authenticator, { keep })` 用同一把钥匙另开一个登录（`keep` 时通道留着、静默）。`dispatcher()` 给托管检查起一个 Dispatcher（`dsp_hosted`）和登录好的 Api。不带 `agents` 时禁用真实 Agent，可以用 `codexStub` 提供本地替身。 |
-| `src/hosted/suite.ts`、`src/hosted/ports.ts` | 托管文件顶上调一次 `hostedChecks(默认选项)`：每条用例的 harness 用完就关（失败时先给打开的页面截图），最后一条之后关掉文件共用的构建、站点和浏览器。每个文件的固定端口从 47100 起，每组三个（静态站、沙箱、代理），被占用就换下一组。 |
+| `src/hosted/suite.ts`、`src/hosted/ports.ts` | 托管文件顶上调一次 `hostedChecks(默认选项)`：每条用例的 harness 用完就关（失败时先给打开的页面截图），最后一条之后关掉文件共用的构建、站点和浏览器。每个文件的固定端口从 47100 起，每组三个（静态站、沙箱、代理）。同时起步的两个文件可能看中同一组，构建完才监听，后到的监听失败就换下一组重新构建（`openSlot`）。固定端口一律用 `listenOn` 监听，占不到马上报错，不会等到用例超时。 |
 | `src/hosted/sandbox-pages.ts` | 页面沙箱检查打开的 HTML 页面（设计稿、恶意页面、`<meta refresh>`、`history.back()`，以及嵌在 plan 里的那一个：比预览框高、自带 CSP meta）和记录请求的「外面」。 |
 | `src/hosted/plan-seed.ts` | 不跑 Agent 就得到一版引用产物的 plan：在同一事务里从 `issue_attachments` 取出并删除一个 HTML 附件，用原 ID 和文件建产物及第 1 版，补上文件路径，再插入引用这一版产物的 plan。直接写运行中 Server 的 SQLite（WAL），只写审阅页要读的列；表结构变了在插入处失败。只给内嵌预览的检查用。 |
 | `src/hosted/session-seed.ts` | 只给换订阅的检查用。两条 Codex 会话经正常 HTTP 入口在不同项目启动，设备运行本地 app-server 替身并同步时间线。第二条的业务行改到第一个 Issue 下，两个进程都能继续收消息。替身处理启动和回合，设备与 Server 的命令和同步沿用真实实现。 |

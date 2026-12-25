@@ -107,6 +107,16 @@ export async function worktreeStatus({
   };
 }
 
+/** The main repository was moved here, with its worktrees in paths: the files that point from one to the other are set right. */
+export async function worktreeRepair({
+  repoPath,
+  paths,
+}: CommandPayload<'worktree.repair'>): Promise<Record<string, never>> {
+  const repaired = await git(repoPath, ['worktree', 'repair', '--', ...paths]);
+  if (repaired.exitCode) throw new CommandError('git_failed', 'git worktree repair failed', repaired.stderr);
+  return {};
+}
+
 /**
  * Moves the branch, checked out in a clean worktree, to target with `git merge --ff-only`. Whether it should
  * is the server's call; this only refuses what git could not do cleanly.

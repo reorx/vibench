@@ -5,6 +5,7 @@ import { ClaudeGuardBanner } from './ClaudeGuardBanner.tsx';
 import { useEffect, useRef } from 'react';
 import { Outlet, ScrollRestoration, useMatch, useLocation } from 'react-router';
 import { agentCheckKey } from '@vibench/connection/usage';
+import { keepRingsInStep } from '@/lib/ring-pace.ts';
 import { pageReport } from '@/lib/usage.ts';
 import { Interface } from './interface.ts';
 import { PageShell } from '@/features/cmd-bar/PageShell.tsx';
@@ -19,6 +20,7 @@ import { usePalette } from './theme.tsx';
 import { ConnectionSignals } from './ConnectionSignals.tsx';
 import { ShellUpdateBanner } from './ShellUpdateBanner.tsx';
 import { TopBanners } from './TopBanners.tsx';
+import { SoundHint } from '@/features/notifications/SoundHint.tsx';
 import { UpdateScope } from '@/features/update/UpdateScope.tsx';
 import { UpdateStrip } from '@/features/update/UpdateStrip.tsx';
 import { useThroughRestart } from '@/features/update/use-through-restart.ts';
@@ -40,6 +42,7 @@ import { VersionBanner } from './VersionBanner.tsx';
  * held around the pages (AccountMenuScope): a page that arrives in place of its stand-in keeps it.
  */
 export function AppLayout() {
+  useEffect(() => keepRingsInStep(document), []);
   return (
     <ConnectionSignals>
       <AppPages />
@@ -54,9 +57,11 @@ function PendingPage() {
   const projects = useMatch('/projects');
   const deck = useMatch('/projects/:projectId/deck');
   const project = useMatch('/projects/:projectId');
+  const settings = useMatch('/projects/:projectId/settings');
   const storage = useMatch('/storage');
+  const notifications = useMatch('/notifications');
   const welcome = useMatch('/welcome');
-  return coordinator || home || projects || deck || project || storage || welcome ? (
+  return coordinator || home || projects || deck || project || settings || storage || notifications || welcome ? (
     <CoordinatorFrame>{null}</CoordinatorFrame>
   ) : null;
 }
@@ -151,6 +156,7 @@ function LoggedInPages({ me, loggedIn }: { me: ReturnType<typeof useMe>; loggedI
       <AccountMenuScope>
         <Outlet />
       </AccountMenuScope>
+      <SoundHint />
       <TrafficRecorderPanel />
     </>
   );

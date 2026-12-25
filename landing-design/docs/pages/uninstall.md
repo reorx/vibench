@@ -1,7 +1,7 @@
 ---
 title: 卸载与数据位置
 summary: Vibench 在你的 Mac 哪些位置存数据、怎么保留数据卸载或彻底清理、哪些外部数据需要自行处理
-order: 12
+order: 14
 group: 查阅
 ---
 

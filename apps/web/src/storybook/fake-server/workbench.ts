@@ -18,9 +18,9 @@ export function workbenchCalls(
   return {
     getWorkbench: () =>
       stage.answer('getWorkbench', () => ({
-        projects: stage.world.projects,
+        projects: stage.liveProjects(),
         cards: stage.world.issues
-          .filter((i) => tabOf(i) !== undefined)
+          .filter((i) => tabOf(i) !== undefined && !stage.project(i.projectId).deletedAt)
           .map((issue) => ({ issue, glance: glanceOf(stage, issue) })),
       })),
     listActivities: (issueId) =>

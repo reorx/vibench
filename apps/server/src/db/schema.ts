@@ -5,6 +5,7 @@ import type {
   StorageDevice,
   AppearanceSettings,
   ClaudeProvider,
+  NotificationSettings,
   AttentionReason as HttpAttentionReason,
   CreateSessionInput,
   ExecutePlanInput,
@@ -376,6 +377,11 @@ export const projects = sqliteTable(
     gitCheckedAt: text(),
     currentBranch: text(),
     createdAt: text().notNull(),
+    /**
+     * Deleted in Project 管理: the row and all its records stay, no list or count has it (domain/
+     * live-projects.ts), and it can be restored. It keeps its folder: adding that again restores it.
+     */
+    deletedAt: text(),
   },
   (table) => [uniqueIndex('projects_device_path').on(table.deviceId, table.path)],
 );
@@ -1462,6 +1468,37 @@ export const appearanceSettings = sqliteTable('appearance_settings', {
 });
 
 /**
+ * Which types of a Coordinator's notices an account wants, and the sound of each (通知类型,
+ * domain/notification-settings.ts). No row: every type on, with its default sound.
+ */
+export const notificationSettings = sqliteTable('notification_settings', {
+  userId: text()
+    .primaryKey()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  settings: text({ mode: 'json' }).$type<NotificationSettings>().notNull(),
+  updatedAt: text().notNull(),
+});
+
+/**
+ * The sounds an account recorded for its notices (我的提示音, domain/notification-sounds.ts): WAV files of one channel,
+ * 24 kHz, 16 bits, 0.2 to 5 seconds, at most twelve of them. Only the name ever changes.
+ */
+export const notificationSounds = sqliteTable(
+  'notification_sounds',
+  {
+    id: text().primaryKey(),
+    userId: text()
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    name: text().notNull(),
+    durationMs: integer().notNull(),
+    wav: blob({ mode: 'buffer' }).notNull(),
+    createdAt: text().notNull(),
+  },
+  (table) => [index('notification_sounds_user').on(table.userId)],
+);
+
+/**
  * 设置向导 (domain/setup-guide): what the user decided in it. Which steps are done is never stored, it is
  * worked out from the facts at every read. No row: nothing decided yet.
  */
@@ -1544,6 +1581,8 @@ export const pushSubscriptions = sqliteTable(
     passkeyId: text('passkeyId').references(() => passkeys.id, { onDelete: 'cascade' }),
     /** Goes up when the keys change: a send or retry started for an older revision does nothing. */
     authorizationRevision: integer('authorizationRevision').notNull(),
+    /** When the push service said it does not exist (404, 410): sent nothing since, deleted 30 days later. */
+    goneAt: text('goneAt'),
   },
   (table) => [
     check(
@@ -1659,7 +1698,7 @@ const storageTables = {
     issue_dependencies logins usage_daily projects users issue_item_versions issue_items categories agent_presets
     device_access device_agents pairing_codes project_workspaces devices issue_worktrees prompts session_templates
     side_agent_settings follow_up_agent_settings passkey_links passkeys push_vapid_keys push_subscriptions
-    claude_runtime_settings agent_quota submissions session_reports appearance_settings setup_guide issue_choices issue_queue
+    claude_runtime_settings agent_quota submissions session_reports appearance_settings notification_settings notification_sounds setup_guide issue_choices issue_queue
     device_samples cli_clients crd_assignments crd_batch_attempts crd_batches crd_coordinators crd_decisions
     crd_entries crd_flags crd_router_sessions crd_tasks crd_worker_sessions crd_workers crd_task_notes crd_notices
     crd_questions claude_api_credentials crd_artifacts crd_artifact_files crd_attachments crd_reply_files removed_plan_requests

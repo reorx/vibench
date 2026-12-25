@@ -32,6 +32,8 @@
 <a href="/docs/phone">在手机上用</a>
 <strong>查阅</strong>
 <a href="/docs/remote-access">远程访问</a>
+<a href="/docs/notifications">通知和提示音</a>
+<a href="/docs/projects">管理 Project</a>
 <a href="/docs/privacy">隐私与数据</a>
 <a href="/docs/upgrade">升级</a>
 <a href="/docs/troubleshooting">出问题怎么办</a>
@@ -94,7 +96,7 @@
 <h3 id="中转">中转</h3>
 <p><code>relay.vibench.dev</code>，手机连回 Mac 时经过的服务器。它只原样转发端到端加密后的数据，看不到内容，详见<a href="/docs/privacy#中转看得到什么">隐私与数据</a>。</p>
 <h3 id="准入码">准入码</h3>
-<p>让 Mac 加入官方中转的凭证，首次使用须在 7 天内。在<a href="/survey">调查页</a>填写调查、勾选同意说明并留下邮箱后，系统会安排向该邮箱发送与邮箱绑定的准入码（也请留意垃圾邮件）；拿到后在 Mac 设置向导第 4 步或「登录与通知 → 连接新设备」里粘贴加入（或在终端运行 <code>vibench relay join</code>）。一个邮箱限一台主机，仅限本人使用；请保密、不要转发。同一台 Mac 可用原码重新加入，取代旧登记，不另占名额。已加入的主机重连时无需填码，换机需联系维护者撤旧再发，手机另行扫码配对。详见<a href="/docs/phone">在手机上用</a>。</p>
+<p>让 Mac 加入官方中转的凭证，首次使用须在 7 天内。在<a href="/survey">调查页</a>填写调查、勾选同意说明并留下邮箱后，系统会安排把与邮箱绑定的准入码发到这个邮箱，也请留意垃圾邮件。拿到后在 Mac 设置向导第 4 步或「登录 → 连接新设备」里粘贴加入，也可以在终端运行 <code>vibench relay join</code>。一个邮箱限一台 Mac，仅限本人使用；请保密、不要转发。同一台 Mac 可用原码重新加入，取代旧登记，不另占名额。已加入的 Mac 重连时无需填码，换机需联系维护者撤旧再发，手机另行扫码配对。详见<a href="/docs/phone">在手机上用</a>。</p>
 <h3 id="排队">排队</h3>
 <p>官方中转满额时，调查页收到的申请和遇满的有效准入码会进入同一条队列。前 300 位申请者在第一枚准入码的 7 天内优先递补，之后按先后。轮到时发邮件，名额为你保留 48 小时。在调查页「查看申请」里验证邮箱可以看到名次。详见<a href="/docs/phone">在手机上用</a>。</p>
 <h3 id="邀请码">邀请码</h3>
@@ -102,7 +104,7 @@
 <h3 id="通行密钥">通行密钥</h3>
 <p>手机登录 Vibench 的方式，扫码配对时在手机上登记；Mac 上的浏览器用你在终端里设的用户名和密码登录。</p>
 <h3 id="命令行客户端">命令行客户端</h3>
-<p>在终端里让 Agent 或脚本读写 Vibench 的 <code>vibench</code> 命令行，比如看项目和 Issue、新建 Issue。运行 <code>vibench login</code> 会打印验证码和链接，在 Vibench 网页上批准后才能用；已批准的列在「登录与通知」页，可以改权限或撤销。它不是用来登录网页的，也不问用户名和密码；只用网页和手机时不需要它。</p>
+<p>在终端里让 Agent 或脚本读写 Vibench 的 <code>vibench</code> 命令行，比如看项目和 Issue、新建 Issue。运行 <code>vibench login</code> 会打印验证码和链接，在 Vibench 网页上批准后才能用；已批准的列在「登录」页，可以改权限或撤销。它不是用来登录网页的，也不问用户名和密码；只用网页和手机时不需要它。</p>
 <h2 id="设置和运行">设置和运行</h2>
 <h3 id="设置向导">设置向导</h3>
 <p>装完 Vibench 后在浏览器里走的七步（系统授权、Agent、默认配置、手机、第一个 Project、跑第一个 Coordinator、安装 App），和终端里的 <code>vibench setup</code> 不是一回事。没走完时，首页有「设置还差 N 步」的卡片，菜单里有「设置向导」。</p>

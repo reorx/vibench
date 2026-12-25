@@ -10,7 +10,7 @@ type KeepWhole = (text: string) => readonly { start: number; end: number }[];
 
 const encoder = new TextEncoder();
 const graphemes = new Intl.Segmenter('zh', { granularity: 'grapheme' });
-const bytes = (text: string) => encoder.encode(text).length;
+export const bytes = (text: string) => encoder.encode(text).length;
 
 export function foldHead(text: string, headBytes: number, keepWhole?: KeepWhole) {
   const { head, clipped } = firstLines(text, headBytes, keepWhole);
@@ -52,6 +52,29 @@ function lastBytes(text: string, tailBytes: number) {
   const near = line.slice(0, Math.floor(line.length / 2));
   const hit = /[。！？；!?;]["”」』）)]*\s*|\.\s+/.exec(near) ?? /\s+/.exec(near);
   return from + (hit ? hit.index + hit[0].length : 0);
+}
+
+/** Where the first bytes end: at the end of a line when that leaves at least half the budget, else within the line. */
+function firstBytes(text: string, headBytes: number) {
+  const { read } = encoder.encodeInto(text, new Uint8Array(headBytes));
+  const line = [...text.slice(0, read + 1).matchAll(/\r\n?|\n/g)].at(-1);
+  return line && bytes(text.slice(0, line.index)) >= headBytes / 2 ? line.index : read;
+}
+
+/**
+ * The two ends of a text too long to be given whole, as written, and how many code points are between them;
+ * null: it is no longer than they are together.
+ */
+export function headAndTail(text: string, headBytes: number, tailBytes: number) {
+  if (bytes(text) <= headBytes + tailBytes) return null;
+  const segments = graphemes.segment(text);
+  const end = segments.containing(firstBytes(text, headBytes))!.index;
+  let start = lastBytes(text, tailBytes);
+  const at = segments.containing(start);
+  if (at && at.index < start) start = at.index + at.segment.length;
+  let omitted = 0;
+  for (const _ of text.slice(end, start)) omitted++;
+  return { head: text.slice(0, end), tail: text.slice(start), omitted };
 }
 
 function afterFence(text: string, start: number) {

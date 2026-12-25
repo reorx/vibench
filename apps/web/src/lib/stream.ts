@@ -185,6 +185,11 @@ export class PushStream {
     };
   }
 
+  /** What the server calls the open connection; undefined while there is none. Each new one has its own. */
+  get connectionId(): string | undefined {
+    return this.state === 'open' ? this.streamId : undefined;
+  }
+
   /** True once the server has confirmed a connection that carries this session. */
   isReady(sessionId: string): boolean {
     return this.ready.has(sessionId);

@@ -20,6 +20,10 @@ import { isIos } from './push-support.ts';
 // Share a counter across inputs on this page, even when one message has already been sent.
 // planAdditions still checks the actual draft, including restored and explicitly named files.
 const pageImages = { stamp: '', count: 0 };
+/** Of the long texts pasted as files. */
+const pageTexts = { stamp: '', count: 0 };
+
+type Sequence = typeof pageImages;
 
 /** The iOS picker doesn't distinguish taking a photo from picking a JPEG of the same name.
  * Limit the guess to its generic camera names. Drops and existing attachments never come here. */
@@ -60,21 +64,65 @@ export function classifyPaste(data: Pick<DataTransfer, 'files' | 'types'>, seque
 
 function timestampImages(
   files: File[],
-  sequence: typeof pageImages,
+  sequence: Sequence,
   automaticExtension: (file: File) => string | undefined,
 ): File[] {
-  const stamp = formatFull(new Date().toISOString()).replace(/[-:]/g, '').replace(' ', '-');
+  const stamp = stampNow();
   return files.map((file) => {
     const extension = automaticExtension(file);
     if (!extension) return file;
-    if (sequence.stamp !== stamp) {
-      sequence.stamp = stamp;
-      sequence.count = 0;
-    }
-    const n = ++sequence.count;
-    const name = `image-${stamp}${n === 1 ? '' : `-${n}`}.${extension}`;
+    const name = `image-${numbered(stamp, sequence)}.${extension}`;
     return new File([file], name, { type: file.type, lastModified: file.lastModified });
   });
+}
+
+const stampNow = () => formatFull(new Date().toISOString()).replace(/[-:]/g, '').replace(' ', '-');
+
+/** The time in a name, with a number after it from the second one of the same second on. */
+function numbered(stamp: string, sequence: Sequence): string {
+  if (sequence.stamp !== stamp) {
+    sequence.stamp = stamp;
+    sequence.count = 0;
+  }
+  const n = ++sequence.count;
+  return n === 1 ? stamp : `${stamp}-${n}`;
+}
+
+/** From either of these on, a pasted text is asked about: put in as a file or as words. */
+export const ASK_PASTE = { chars: 1000, lines: 20 };
+
+export interface LongPaste {
+  /** Its line ends as a textarea has them. */
+  text: string;
+  /** Without the empty ones at the end. */
+  lines: number;
+  /** Code points. */
+  chars: number;
+}
+
+/**
+ * The text of a paste long enough to be asked about, or null: a short one, and one that could not be a file beside
+ * the `held` attachments there are, is put in as words. A paste that brings files (classifyPaste) is not one of text.
+ */
+export function longPaste(data: Pick<DataTransfer, 'getData'>, held: number): LongPaste | null {
+  const text = data.getData('text/plain').replace(/\r\n?/g, '\n');
+  if (held >= ATTACHMENTS_PER_ISSUE || !fitsFile(text)) return null;
+  const lines = text.trimEnd().split('\n').length;
+  // No shorter in code units than in code points: most pastes need no counting.
+  if (lines < ASK_PASTE.lines && text.length < ASK_PASTE.chars) return null;
+  let chars = 0;
+  for (const _ of text) chars++;
+  return lines < ASK_PASTE.lines && chars < ASK_PASTE.chars ? null : { text, lines, chars };
+}
+
+/** A code unit takes one to three bytes. */
+const fitsFile = (text: string) =>
+  text.length * 3 <= ATTACHMENT_MAX_BYTES ||
+  (text.length <= ATTACHMENT_MAX_BYTES && new Blob([text]).size <= ATTACHMENT_MAX_BYTES);
+
+/** That text as a file, named by when it was pasted. */
+export function pastedFile(text: string, sequence = pageTexts): File {
+  return new File([text], `paste-${numbered(stampNow(), sequence)}.txt`, { type: 'text/plain' });
 }
 
 /**

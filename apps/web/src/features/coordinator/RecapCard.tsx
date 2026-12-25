@@ -12,6 +12,7 @@ import {
   type RecapState,
   writtenRecap,
 } from '../../lib/coordinator-recap.ts';
+import { type CardFold, cardFold } from '../../lib/coordinator-cards.ts';
 import { clockOn } from '../../lib/format.ts';
 import type { CoordinatorRecapItem } from '../../lib/api/types.ts';
 import type { BlockRecap, ThreadEntry } from '../../lib/coordinator-thread.ts';
@@ -40,6 +41,8 @@ export interface RecapAccess {
   onAgain?: (text: string) => Promise<unknown>;
   /** A card was opened or closed by hand. */
   onToggled?: () => void;
+  /** The entry the reader was last taken to; a new token each time. */
+  pointed: { seq: number; token: number } | null;
 }
 
 export const Recaps = createContext<RecapAccess>({
@@ -49,6 +52,7 @@ export const Recaps = createContext<RecapAccess>({
   entries: [],
   workers: [],
   onWorker: () => {},
+  pointed: null,
 });
 
 /** The entries asked for: the ones on the page, the others read one by one while the card is open. */
@@ -72,13 +76,18 @@ export function useEntries(seqs: readonly number[]) {
   return (seq: number) => entries.find((entry) => entry.seq === seq) ?? fetched.get(seq);
 }
 
-/** A command's card open: by itself while being written or the newest, else as the user chose by hand. */
-export function useCardOpen(state: RecapState | undefined, newest: boolean) {
-  const { onToggled } = useContext(Recaps);
-  const [chosen, setChosen] = useState<boolean | null>(null);
-  const open = state === 'writing' || newest || chosen === true;
+/**
+ * A command's card open: by itself while being written or the newest, else once the reader was taken to it (`seq`,
+ * the entry it was written by) or opened it by hand, until they fold it.
+ */
+export function useCardOpen(state: RecapState | undefined, newest: boolean, seq: number | undefined) {
+  const { onToggled, pointed } = useContext(Recaps);
+  const [held, setHeld] = useState<CardFold>({ open: false, jump: null });
+  const fold = cardFold(held, pointed && pointed.seq === seq ? pointed.token : null);
+  if (fold !== held) setHeld(fold);
+  const open = state === 'writing' || newest || fold.open;
   const toggle = () => {
-    setChosen(!open);
+    setHeld({ ...fold, open: !open });
     onToggled?.();
   };
   return { open, toggle };
@@ -88,7 +97,7 @@ export function RecapCard({ n, recap }: { n: number; recap: BlockRecap }) {
   const { cards, latest, onAgain } = useContext(Recaps);
   const state = cards.get(n);
   const newest = n === latest;
-  const { open, toggle } = useCardOpen(state, newest);
+  const { open, toggle } = useCardOpen(state, newest, recap.written?.seq);
   if (!state) return null;
   const anchor = recap.written ? { 'data-anchor': recap.written.seq } : {};
   const unwritten = state === 'failed' ? recapFailed : state === 'interrupted' ? recapInterrupted : null;

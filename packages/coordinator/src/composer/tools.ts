@@ -6,7 +6,7 @@ import { decisionId, missingIds } from '../components/decisions.ts';
 import type { Tx } from '../host.ts';
 import type { StatusView } from '../components/status.ts';
 import { crdBatches, crdEntries, type CoordinatorRow, type DecisionRow, type EntryRow } from '../schema.ts';
-import { batchEntryHeader, entryBody, entryLine, entryText } from './batch.ts';
+import { batchEntryHeader, entryBody, entryLine, entryText, type TextFiles } from './batch.ts';
 import { cut, firstSentence } from './truncate.ts';
 
 // What the Router's reads return, from the components' data (kb/plans/coordinator/coordinator-loop.md
@@ -77,17 +77,33 @@ function savedWorkerTurn(tx: Tx, coordinatorId: string, inBatch: number, id: str
   return batchEntryText(batch.text, id, entries.map(batchEntryHeader));
 }
 
-function entryRecordBody(tx: Tx, entry: EntryRow, id: string, limit: number, reader: 'router' | 'worker') {
+function entryRecordBody(
+  tx: Tx,
+  entry: EntryRow,
+  id: string,
+  limit: number,
+  reader: 'router' | 'worker',
+  files?: TextFiles,
+) {
   if (reader === 'router' && entry.kind === 'worker.turn_end' && entry.inBatch !== null) {
     const saved = savedWorkerTurn(tx, entry.coordinatorId, entry.inBatch, id);
     // In a legacy batch with ambiguous boundaries, only the recorded reply can be recovered.
     return saved === undefined ? { name: 'reply', text: entryText(entry) } : { name: 'content', text: saved };
   }
-  return { name: 'content', text: entryBody(tx, entry, limit) };
+  return { name: 'content', text: entryBody(tx, entry, limit, undefined, false, files) };
 }
 
-/** One entry. For the Router, prefer the Worker turn body as it appeared in the original batch. */
-export function composeEntryRecord(tx: Tx, entry: EntryRow, limit: number, reader: 'router' | 'worker'): Composed {
+/**
+ * One entry. For the Router, prefer the Worker turn body as it appeared in the original batch. files: given for one
+ * that cannot open files.
+ */
+export function composeEntryRecord(
+  tx: Tx,
+  entry: EntryRow,
+  limit: number,
+  reader: 'router' | 'worker',
+  files?: TextFiles,
+): Composed {
   const id = entryId(entry.seq);
   // The referenced message may have been cancelled after the reply was recorded.
   const hidden =
@@ -110,7 +126,7 @@ export function composeEntryRecord(tx: Tx, entry: EntryRow, limit: number, reade
         ...(entry.rejected ? field('rejected', 'yes') : []),
         ...field('links', links.length ? links.map(displayArtifact).join(', ') : null),
       ],
-      body: [entryRecordBody(tx, entry, id, limit, reader)],
+      body: [entryRecordBody(tx, entry, id, limit, reader, files)],
     }),
     ids: [id],
   };

@@ -81,7 +81,7 @@ describe('manifest', () => {
   });
 
   it('service worker 通知用的图标就是 manifest 里 192 的那个', async () => {
-    const { ICON } = await import('../sw/handlers.ts');
-    expect(manifest.icons.some((icon) => `/${icon.src.replace(/^\//, '')}` === ICON)).toBe(true);
+    const { NOTICE_ICON } = await import('../src/lib/push-notice.ts');
+    expect(manifest.icons.some((icon) => `/${icon.src.replace(/^\//, '')}` === NOTICE_ICON)).toBe(true);
   });
 });

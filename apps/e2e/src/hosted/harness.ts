@@ -21,7 +21,7 @@ import { TunnelHarness, hostCli, hostConnected, hostPublicKey } from '../tunnel/
 import { parseOffer } from '../tunnel/offer.ts';
 import { SoftAuthenticator } from '../tunnel/soft-authenticator.ts';
 import { waitFor } from '../wait.ts';
-import { type HostedPorts, freeSlot } from './ports.ts';
+import { type HostedPorts, openSlot } from './ports.ts';
 import { type BrowserPush, browserPush } from './push-browser.ts';
 import { PushSink } from './push-sink.ts';
 import {
@@ -143,25 +143,24 @@ let hostedFile: Promise<HostedFile> | undefined;
 /** The file's browsers: Chromium's headless shell, the full Chromium (push), WebKit. */
 const browsers = new Map<string, Promise<Browser>>();
 
-/** The build and its two sites, once per file: the first free slot of ports whose sites can listen. */
+/** The build and its two sites, once per file, on a slot of ports of its own. */
 async function shared(directOrigins: string | undefined): Promise<HostedFile> {
   hostedFile ??= (async () => {
     const dir = mkdtempSync(join(tmpdir(), 'vibench-hosted-web-'));
-    for (let from = 0; ; ) {
-      const { index, ports } = await freeSlot(from);
+    return openSlot(async (ports) => {
       const web = buildHostedWeb(dir, {
         origin: `http://localhost:${ports.site}`,
         relayUrl: `ws://127.0.0.1:${ports.proxy}/ws`,
         sandboxOrigin: `http://localhost:${ports.sandbox}`,
         directOrigins,
       });
-      const site = await serveHostedWeb(web, ports.site).catch(() => undefined);
-      const sandbox = site && (await serveSandbox(web, ports.sandbox).catch(() => undefined));
-      if (site && sandbox) return { ports, dir, web, site, sandbox, releases: new Map() };
-      // Taken since freeSlot looked: the next slot, built again for its ports.
-      await site?.close();
-      from = index + 1;
-    }
+      const site = await serveHostedWeb(web, ports.site);
+      const sandbox = await serveSandbox(web, ports.sandbox).catch(async (error: unknown) => {
+        await site.close();
+        throw error;
+      });
+      return { ports, dir, web, site, sandbox, releases: new Map() };
+    });
   })();
   return hostedFile;
 }

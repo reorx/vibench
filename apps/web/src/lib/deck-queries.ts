@@ -41,6 +41,18 @@ export function deckQueries(api: ApiClient) {
         queryKey: keys.projects,
         queryFn: ({ signal }) => api.getDeckProjects(signal),
       }),
+    projectList: () =>
+      queryOptions({
+        ...kept,
+        queryKey: keys.projectList,
+        queryFn: ({ signal }) => api.getProjectList(signal),
+      }),
+    projectDetails: (id: string) =>
+      queryOptions({
+        ...fresh,
+        queryKey: keys.projectDetails(id),
+        queryFn: ({ signal }) => api.getProjectDetails(id, signal),
+      }),
     stats: (id: DeckScope) =>
       queryOptions({
         ...kept,

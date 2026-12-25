@@ -1,0 +1,9 @@
+{
+  "kind": "command",
+  "id": "cmd_folder",
+  "name": "worktree.repair",
+  "payload": {
+    "repoPath": "/Users/me/Code/demo",
+    "paths": ["/Users/me/Code/demo/.worktrees/export-page"]
+  }
+}

@@ -67,8 +67,8 @@ export class ApiClient {
     return this.request('PUT', path, body);
   }
 
-  delete<T = any>(path: string): Promise<ApiResponse<T>> {
-    return this.request('DELETE', path);
+  delete<T = any>(path: string, body?: unknown): Promise<ApiResponse<T>> {
+    return this.request('DELETE', path, body);
   }
 
   headers(): Record<string, string> {

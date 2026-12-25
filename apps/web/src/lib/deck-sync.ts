@@ -15,9 +15,11 @@ import type {
   DeckStateInput,
   DeckUpdateIssueInput,
   DeckIssueWriteResponse,
+  DeleteProjectInput,
   Issue,
   IssueActivity,
   IssueCommentInput,
+  ProjectSummary,
   User,
 } from './api/types.ts';
 import type { CoordinatorSync } from './coordinator-sync.ts';
@@ -212,7 +214,10 @@ export class DeckSync {
       predicate: (q: Query) => {
         const [kind, id] = q.queryKey;
         if (kind === 'projects' || kind === 'workbench') return true;
-        if (kind === 'issues' || kind === 'issue-refs') return projects.has(undefined) || projects.has(String(id));
+        const here = projects.has(undefined) || projects.has(String(id));
+        if (kind === 'issues' || kind === 'issue-refs') return here;
+        // Named by itself, not by an Issue of it: its name, or whether it is deleted.
+        if (kind === 'project') return here && ids.has(undefined);
         return (kind === 'issue' || kind === 'activities') && (ids.has(undefined) || ids.has(String(id)));
       },
     };
@@ -260,6 +265,43 @@ export class DeckSync {
       () => this.api.createDeckIssue(input),
       (answer) => this.changed(input.projectId, answer && [answer.id]),
     );
+  }
+
+  private project<T>(id: string, send: () => Promise<T>) {
+    return this.once('project:' + id, send, () => this.changed(id));
+  }
+  renameProject(id: string, name: string) {
+    return this.project(id, () => this.api.renameProject(id, name));
+  }
+  moveProject(id: string, path: string) {
+    return this.project(id, () => this.api.moveProject(id, path));
+  }
+  /** One deleted before, of the same folder, comes back as it was. */
+  addProject(input: { path: string; deviceId: string }) {
+    return this.once(
+      'project:add',
+      () => this.api.addProject(input),
+      (answer) => {
+        if (answer) this.added(answer);
+        this.changed(answer?.id);
+      },
+    );
+  }
+  /** There at once for the page that opens it, before the lists are read again. */
+  private added({ dir: _dir, restored: _restored, ...project }: Awaited<ReturnType<ApiClient['addProject']>>) {
+    this.client.setQueryData(queryKeys.project(project.id), project);
+    this.client.setQueryData<ProjectSummary[]>(queryKeys.projects, (list) =>
+      list && !list.some(({ id }) => id === project.id)
+        ? [...list, { ...project, categoryCounts: [], lastActivityAt: null, lastIssueCreatedAt: null }]
+        : list,
+    );
+  }
+  /** Its Coordinators in `seen` are ended with it. */
+  deleteProject(id: string, seen: DeleteProjectInput) {
+    return this.project(id, () => this.api.deleteProject(id, seen)).finally(() => this.coordinators.poke());
+  }
+  restoreProject(id: string) {
+    return this.project(id, () => this.api.restoreProject(id));
   }
 
   private write(id: string, send: () => Promise<DeckIssueWriteResponse>) {

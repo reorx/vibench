@@ -1,11 +1,12 @@
 import { ChevronDown, CornerDownLeft, Flag, Paperclip, Pencil, Play, X } from 'lucide-react';
 import { type MouseEvent, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
-import { useDeckIssue } from '@/app/queries.ts';
+import { useDeckIssue, useDeletedProject } from '@/app/queries.ts';
 import { DEAD_LINK_ATTRIBUTE } from '@/components/DeadLink.tsx';
 import { DescriptionProse } from '@/features/attachments/IssueAttachments.tsx';
 import { FileChip } from '@/features/files/FileChip.tsx';
 import { FileDialog, opensInViewer } from '@/features/files/FileViewer.tsx';
+import { DeletedProjectNotice } from '@/features/projects/DeletedProjectNotice.tsx';
 import type { DeckCoordinatorRef, DeckIssueDetail, DeckIssueResponse, FileRef } from '@/lib/api/types.ts';
 import { attachmentRef } from '@/lib/attachments.ts';
 import { beginEdit } from '@/lib/deck-issue-edit.ts';
@@ -44,6 +45,7 @@ export function useIssueHistory(id: string | null, comment?: CommentTarget) {
 export function IssueDrawer({ id, scope, onTag, onOpen, onClose }: IssueDrawerProps) {
   const query = useIssueHistory(id);
   const { data } = query;
+  const deleted = useDeletedProject(data?.issue.projectId) !== undefined;
   const visit: VisitIssue = (issue) => onOpen(issue.id);
   const sheet = useRef<HTMLElement>(null);
   const opener = useRef<HTMLElement | null>(null);
@@ -98,6 +100,7 @@ export function IssueDrawer({ id, scope, onTag, onOpen, onClose }: IssueDrawerPr
             <X size={18} />
           </button>
         </header>
+        <DeletedProjectNotice projectId={data?.issue.projectId} />
         <div className="dk-scroll" key={id}>
           <div className="dk-issue-body">
             <ReadNotice query={query} name={query.isFetchNextPageError ? '更早的 Issue 动态' : 'Issue 详情'} />
@@ -107,7 +110,7 @@ export function IssueDrawer({ id, scope, onTag, onOpen, onClose }: IssueDrawerPr
                 <h3 className="dk-h">动态</h3>
                 <MoreIssues query={query} earlier />
                 <IssueHistory activities={data.activities} scope={scope} onVisit={visit} />
-                <CommentBox id={id} />
+                {!deleted && <CommentBox id={id} />}
               </>
             )}
           </div>
@@ -133,6 +136,8 @@ type ContentProps = ScopeProps & { data: DeckIssueResponse; onVisit: VisitIssue 
   );
 export function IssueContent({ data, scope, onTag, onVisit, dialog }: ContentProps) {
   const { issue, activities } = data;
+  // Of a deleted Project: read only.
+  const deleted = useDeletedProject(issue.projectId) !== undefined;
   const { edit, slot } = useIssueEdit(issue.id);
   const [first, setFirst] = useState<EditField | null>(null);
   const action = useIssueAction(issue);
@@ -147,7 +152,27 @@ export function IssueContent({ data, scope, onTag, onVisit, dialog }: ContentPro
   return (
     <>
       <div className="dk-issue-words">
-        {edit ? (
+        {deleted ? (
+          <>
+            <h2 className="dk-issue-title">{issue.title}</h2>
+            {issue.description.trim() && (
+              <div className="dk-issue-description" data-read-only>
+                <DescriptionProse
+                  issueId={issue.id}
+                  text={issue.description}
+                  attachments={issue.attachments}
+                  onOpen={files.open}
+                />
+              </div>
+            )}
+            {issue.attachments.length > 0 && (
+              <div className="dk-issue-files">
+                <IssueFiles issue={issue} onOpen={files.open} />
+              </div>
+            )}
+            {files.viewer}
+          </>
+        ) : edit ? (
           <IssueEditor issue={issue} draft={edit} slot={slot} first={first} busy={action.busy} />
         ) : (
           <>
@@ -173,10 +198,10 @@ export function IssueContent({ data, scope, onTag, onVisit, dialog }: ContentPro
             </div>
           </>
         )}
-        <IssueDependencies issue={issue} slot={slot} busy={action.busy} onVisit={onVisit} />
+        {!deleted && <IssueDependencies issue={issue} slot={slot} busy={action.busy} onVisit={onVisit} />}
       </div>
       <aside className="dk-issue-side" aria-label="操作和信息">
-        <div className="dk-issue-buttons">
+        <div className="dk-issue-buttons" hidden={deleted}>
           {dialog?.mention && (
             <button
               className="dk-issue-primary"

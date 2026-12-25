@@ -1377,6 +1377,7 @@ describe('接收通知的设备', () => {
     deliveryScope: 'local' as const,
     hostId: null,
     requiresReenable: false,
+    goneAt: null,
   });
 
   it('开启、改名、测试的回答写进列表：同一 id 原地替换，新的接在最后', () => {

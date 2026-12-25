@@ -100,7 +100,12 @@ export function ProjectGrid({
             {more ? '收起' : `另外 ${rows.length - frequent} 个`}
           </button>
         )}
-        {!empty && <span style={{ flex: 1 }} />}
+        {!empty && (
+          <>
+            <span style={{ flex: 1 }} />
+            <Link to={paths.projects()}>Project 管理</Link>
+          </>
+        )}
         {selected && (
           <Link
             to={paths.projectSettings(selected.id)}

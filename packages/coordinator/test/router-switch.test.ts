@@ -56,8 +56,10 @@ function usage(w: Seam, sessionId: string, used: number | null, estimated = fals
   );
 }
 
-/** A Router session's mode, set in the data (S7 gives the ways to get there). */
+/** A Router session's mode, and in-project where it runs, set in the data (S7 gives the ways to get there). */
 function setMode(w: Seam, id: string, n: number, mode: 'isolated' | 'in-project') {
+  if (mode === 'in-project')
+    w.client.prepare('UPDATE as_sessions SET cwd = ? WHERE id = ?').run(w.coordinator(id).cwd, w.current(id));
   w.client.prepare('UPDATE crd_router_sessions SET mode = ? WHERE coordinator_id = ? AND n = ?').run(mode, id, n);
 }
 

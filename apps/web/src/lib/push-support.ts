@@ -2,8 +2,8 @@ import type { PushSettings, PushSubscribeInput, PushSubscriptionView } from './a
 import { guessDeviceName } from './passkey.ts';
 
 // Whether this device can get Web Push, what it is called in the account's list of devices, and the
-// shapes handed to the browser and the server (kb/plans/2026-10-28-public-access/web-push.md, 账号页的「通知」
-// 一段). Pure: push-client.ts reads the browser.
+// shapes handed to the browser and the server (kb/plans/2026-10-28-public-access/web-push.md; turning it on in two
+// steps: kb/plans/2026-12-25-notification-sound/page-alerts.md). Pure: push-client.ts reads the browser.
 
 /** What the browser has, as push-client.ts reads it. */
 export interface PushEnvironment {
@@ -121,22 +121,90 @@ export async function subscribeWith(browser: BrowserSubscriptions, publicKey: st
   return browser.create(publicKey);
 }
 
+/** How long the push service may take to answer: where it cannot be reached, the browser waits for ever and says nothing. */
+export const SUBSCRIBE_LIMIT_MS = 10_000;
+
+/** The browser got no subscription from its push service: no answer in time, or an error of its own. */
+export class PushServiceError extends Error {
+  constructor(cause?: unknown) {
+    super('The push service gave no subscription', { cause });
+    this.name = 'PushServiceError';
+  }
+}
+
+/** The browser's subscription, within the limit. Whatever else stands in the way (PushReplaceError) is passed on as it is. */
+export async function subscribeInTime(subscribe: () => Promise<PushSubscriptionJSON>): Promise<PushSubscriptionJSON> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new PushServiceError()), SUBSCRIBE_LIMIT_MS);
+  });
+  try {
+    return await Promise.race([subscribe(), limit]);
+  } catch (error) {
+    throw error instanceof PushReplaceError || error instanceof PushServiceError ? error : new PushServiceError(error);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** What turning notifications on uses, in the order of the calls. */
+export interface TurningOn {
+  /** The browser's question; answered at once when it was answered before. */
+  ask(): Promise<NotificationPermission>;
+  /** The permission is there: from now on an open page shows notifications, whatever becomes of the push. */
+  allowed(): void;
+  subscribe(): Promise<PushSubscriptionJSON>;
+  handIn(json: PushSubscriptionJSON): Promise<PushSubscriptionView>;
+  /** The browser's subscription belongs to another login or host: dropped, for a new one. */
+  replace(): Promise<void>;
+  /** Whether the server refused the subscription as another login's or host's. */
+  belongsElsewhere(error: unknown): boolean;
+}
+
+export type TurnedOn =
+  | { kind: 'refused'; permission: NotificationPermission }
+  | { kind: 'on'; json: PushSubscriptionJSON; subscription: PushSubscriptionView }
+  /** An open page notifies; with every page closed nothing comes. */
+  | { kind: 'no_push'; error: unknown };
+
+/** The permission first, then the push subscription: one that cannot be had does not take the other away. */
+export async function turnOn(steps: TurningOn): Promise<TurnedOn> {
+  const permission = await steps.ask();
+  if (permission !== 'granted') return { kind: 'refused', permission };
+  steps.allowed();
+  try {
+    let json = await subscribeInTime(steps.subscribe);
+    try {
+      return { kind: 'on', json, subscription: await steps.handIn(json) };
+    } catch (error) {
+      if (!steps.belongsElsewhere(error)) throw error;
+    }
+    await steps.replace();
+    json = await subscribeInTime(steps.subscribe);
+    return { kind: 'on', json, subscription: await steps.handIn(json) };
+  } catch (error) {
+    return { kind: 'no_push', error };
+  }
+}
+
 /**
- * The account page against the server's list, read since it opened: none (nothing held here); drop
- * (the server no longer has it, or it was made for another key); reenable (the server has it but
- * sends nothing to it any more: dropped here, and turned on again by the user under the login of
- * now); keep (live: its keys go again, and the service worker is told it is on).
+ * The notifications page against the server's list, read since it opened: none (nothing held here); drop
+ * (the server no longer has it, or it was made for another key); close (turned off here, which did not get
+ * through); stopped (the server has it but sends nothing to it any more: it stays, for the user to see and turn on
+ * again); keep (live: its keys go again, and the service worker is told it is on).
  */
 export type Reconcile =
   | { kind: 'none' }
   | { kind: 'drop' }
-  | { kind: 'reenable'; device: PushSubscriptionView }
+  | { kind: 'close'; device: PushSubscriptionView }
+  | { kind: 'stopped' }
   | { kind: 'keep'; device: PushSubscriptionView };
 
-export function reconcile(held: HeldSubscription | null, settings: PushSettings): Reconcile {
+export function reconcile(held: HeldSubscription | null, settings: PushSettings, notify = true): Reconcile {
   if (!held?.json.endpoint) return { kind: 'none' };
   if (held.key !== null && !sameKey(held.key, settings.publicKey)) return { kind: 'drop' };
   const device = settings.subscriptions.find((one) => one.endpoint === held.json.endpoint);
   if (!device) return { kind: 'drop' };
-  return device.requiresReenable ? { kind: 'reenable', device } : { kind: 'keep', device };
+  if (!notify) return { kind: 'close', device };
+  return device.requiresReenable ? { kind: 'stopped' } : { kind: 'keep', device };
 }

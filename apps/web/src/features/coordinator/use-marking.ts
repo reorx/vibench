@@ -115,6 +115,7 @@ export function useMarking({
   area,
   keep,
   onFile,
+  onEscape,
 }: {
   annotating: Annotating | undefined;
   wide: boolean;
@@ -124,6 +125,8 @@ export function useMarking({
   keep: (leaving?: boolean) => boolean;
   /** Shows another file of the version. */
   onFile: (file: string | undefined) => void;
+  /** Escape was pressed in the web page shown, and meant nothing here. */
+  onEscape: () => void;
 }): Marking | null {
   const { artifact, file, draft, sent, ended } = annotating ?? {};
   const key = `${artifact ?? ''} ${file ?? ''}`;
@@ -356,7 +359,8 @@ export function useMarking({
         }));
       }
       case 'escaped':
-        return void (open ? close() : aiming && aim(false));
+        if (open) return close();
+        return aiming ? aim(false) : onEscape();
       case 'shot':
         return shots.current.get(said.request)?.(said);
     }

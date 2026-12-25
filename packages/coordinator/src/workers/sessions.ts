@@ -194,6 +194,7 @@ export function workerCounts(ctx: Pick<Ctx, 'host' | 'limits'>, tx: Tx, ids: rea
 /**
  * Whether a Router message or @name would go to a new session, and why (kb/plans/coordinator/clocks-and-recovery.md
  * 「换 session」); null: no switch. A dead session is switched unless the failure cap would refuse the input.
+ * So is one whose directory moved with the folder of the Project (worktrees/moved.ts).
  * A Worker with full context also switches on request, cache expiry above the low line or dispatch above the high line.
  * Only while the session is free (not at work, not starting, not coming back),
  * the dead one whatever it does. What cannot be read (no usage, an estimate) is no reason.
@@ -229,6 +230,8 @@ function switchForInput(
   facts: SessionState | undefined,
 ): SwitchReason | null {
   if (!facts || facts.dead) return 'dead';
+  // The folder of its Project moved: its directory is gone, and it cannot come back anywhere else.
+  if (facts.cwd !== worker.cwd) return 'moved';
   // The reply of a turn not in the Thread yet would be in neither the brief nor, the session switched, the Thread.
   if (!worker.fullContext || !free(facts) || turnsOnTheirWay(session, facts)) return null;
   if (worker.switchRequested) return 'requested';

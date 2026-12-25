@@ -719,6 +719,8 @@ export const RetryList: Story = {
     await button(/从第一件开始/);
     const key = storyRouter.current!.state.location.key;
     await click(/^Issue 全文搜索/);
+    // The way back is there before the content, on another button than the page's own.
+    await body().findByRole('main', { name: 'Thread' });
     await click('回待办首页');
     await button(/从第一件开始/);
     expect(storyRouter.current!.state.location.key).toBe(key);

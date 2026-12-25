@@ -48,7 +48,7 @@ export function privacyLines(detail: string | undefined): string {
  * The locations the error is about, quoted: those waiting for privacy_pending, those refused for
  * privacy_denied. From the detail's lines, else from the message.
  */
-function privacyPlaces(error: ProtocolError): string {
+export function privacyPlaces(error: ProtocolError): string {
   const state = error.code === 'privacy_pending' ? 'waiting for permission' : 'denied';
   const listed = (error.detail ?? '').split('\n').flatMap((line) => {
     const match = LINE.exec(line);

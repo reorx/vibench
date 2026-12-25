@@ -13,7 +13,7 @@ import {
 // Where a click on a notification goes (kb/plans/2026-10-29-hosted-pwa-relay/hosted-push.md「SW、点击与多标签」).
 // The service worker reads this page's notifications' owner again at the click (clickEntry) and
 // opens, or tells an open window of this origin about, a same-origin entry:
-// /notification?host=<host ID or local>&version=<API version>&issue=<ID> (or page=account). The entry
+// /notification?host=<host ID or local>&version=<API version>&issue=<ID> (or page=notifications). The entry
 // holds no secret and is only an intent; it never changes the pairing. The page checks it again, after
 // its tunnel, versions and login let it in (noticeRoute): a notification of another host leads to a
 // page that says so, never to an Issue of the same ID on the host of now. Nothing a push carries is
@@ -24,7 +24,8 @@ export const NOTICE_PATH = '/notification';
 
 type NoticeTarget =
   | { kind: 'issue'; issueId: string }
-  | { kind: 'account' }
+  /** `account`: where the notifications were turned on before they had a page. */
+  | { kind: 'account' | 'notifications' }
   | { kind: 'herdr'; deviceId: string; paneId: string }
   | { kind: 'coordinator'; coordinatorId: string; focus: CoordinatorFocus | null };
 
@@ -48,6 +49,9 @@ export interface NoticeEntry {
 
 const HOST_ID = /^rh_[A-Za-z0-9_-]{43}$/;
 
+/** The first version whose pages have the notifications page: one before is sent to the account page. */
+const NOTIFICATIONS_PAGE_SINCE = 208;
+
 export function noticeEntryUrl(entry: NoticeEntry): string {
   const query = new URLSearchParams({ host: entry.host });
   if (entry.version !== undefined) query.set('version', String(entry.version));
@@ -56,7 +60,7 @@ export function noticeEntryUrl(entry: NoticeEntry): string {
     query.set('device', entry.target.deviceId);
     query.set('pane', entry.target.paneId);
   }
-  if (entry.target?.kind === 'account') query.set('page', 'account');
+  if (entry.target?.kind === 'account' || entry.target?.kind === 'notifications') query.set('page', entry.target.kind);
   if (entry.target?.kind === 'coordinator') {
     query.set('coordinator', entry.target.coordinatorId);
     const { focus } = entry.target;
@@ -103,7 +107,7 @@ export function readNoticeEntry(search: string): NoticeEntry | null {
       : null;
   }
   if (issue !== null) return isIssueId(issue) ? { host, version, target: { kind: 'issue', issueId: issue } } : null;
-  if (page !== null) return page === 'account' ? { host, version, target: { kind: 'account' } } : null;
+  if (page !== null) return page === 'account' || page === 'notifications' ? { host, version, target: { kind: page } } : null;
   return { host, version };
 }
 
@@ -135,16 +139,18 @@ export function clickEntry(data: unknown, owner: NoticeOwner | null, apiVersion:
   const belongs = noticeBelongs(data.hostId, owner);
   if (belongs === 'other_host') return noticeEntryUrl({ host });
   if (belongs === 'off') return paths.home();
-  const target = targetOf(data.path);
+  const target = targetOf(data.path, apiVersion);
   // The last release before /v1 stored these three targets without a prefix.
   if (data.apiVersion !== apiVersion && !(data.apiVersion === 117 && apiVersion > 117 && target?.kind !== 'account'))
     return paths.home();
   return target ? noticeEntryUrl({ host, version: apiVersion, target }) : paths.home();
 }
 
-/** What a notification's path is about: only the targets this page makes. */
-function targetOf(path: string): NoticeTarget | null {
+/** What a notification's path is about: only the targets this page makes, and a page of this version has. */
+function targetOf(path: string, apiVersion: number): NoticeTarget | null {
   if (path === paths.account()) return { kind: 'account' };
+  if (path === paths.notifications())
+    return { kind: apiVersion < NOTIFICATIONS_PAGE_SINCE ? 'account' : 'notifications' };
   const herdr = /^(?:\/v1)?\/herdr\/([A-Za-z0-9:_-]{1,64})\/([A-Za-z0-9:_-]{1,64})$/.exec(path.replace(/%3A/gi, ':'));
   if (herdr) return { kind: 'herdr', deviceId: herdr[1]!, paneId: herdr[2]! };
   const coordinator = /^\/coordinators\/([^/?#\\]+)(?:\?([^#]*))?$/.exec(path);
@@ -228,7 +234,8 @@ export function noticeRoute(
     return { kind: 'go', to: v1.herdrAgent(entry.target.deviceId, entry.target.paneId) };
   }
   if (entry.target.kind === 'coordinator') return { kind: 'go', to: coordinatorPath(entry.target) };
-  return { kind: 'go', to: entry.target.kind === 'issue' ? v1.issue(entry.target.issueId) : paths.account() };
+  if (entry.target.kind === 'issue') return { kind: 'go', to: v1.issue(entry.target.issueId) };
+  return { kind: 'go', to: entry.target.kind === 'account' ? paths.account() : paths.notifications() };
 }
 
 function coordinatorPath({ coordinatorId, focus }: Extract<NoticeTarget, { kind: 'coordinator' }>): string {

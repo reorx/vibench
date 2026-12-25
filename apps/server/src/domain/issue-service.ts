@@ -19,6 +19,7 @@ import { issues } from '../db/schema.ts';
 import { AppError } from '../errors.ts';
 import { type VersionAddress, getVersion, listIssueItems } from './issue-sessions/issue-items.ts';
 import { initialInput } from './prompt-inputs.ts';
+import { requireLiveIssue } from './queries.ts';
 import { composeLaunch } from '@vibench/prompts';
 import { moveCard, placeCard, placementOf, requireCategory } from './kanban/categories.ts';
 import { submissionsOf } from './issue-sessions/submissions.ts';
@@ -75,6 +76,7 @@ export class IssueService {
     const { webEvents } = this.db.transaction((tx) => {
       const issue = tx.select({ id: issues.id }).from(issues).where(eq(issues.id, issueId)).get();
       if (!issue) throw new AppError(404, 'issue_not_found', '找不到这个 Issue');
+      requireLiveIssue(tx, issueId);
       const comment = recordComment(tx, issueId, { text, author: { type: 'user' } }, this.now().toISOString());
       if (!comment.webEvents.length) throw new Error('Missing activity subscription');
       return comment;
@@ -92,6 +94,7 @@ export class IssueService {
     if (comment !== undefined) checkComment(comment);
     const events = this.db.transaction((tx) => {
       const issue = runOf(tx, issueId);
+      requireLiveIssue(tx, issueId);
       if (issue.attentionReason === null) throw new AppError(409, 'issue_not_waiting', '这个 Issue 现在不需要关注');
       const now = this.now().toISOString();
       const cleared = clearAttention(tx, issueId, { by: 'shelved' }, now);
@@ -177,6 +180,7 @@ export class IssueService {
 
   moveTarget(issueId: string, categoryId: string) {
     const { issue, action, events } = this.db.transaction((tx) => {
+      requireLiveIssue(tx, issueId);
       const result = moveCard(tx, issueId, categoryId, this.now().toISOString());
       return { ...result, issue: issueView(tx, issueId) };
     });

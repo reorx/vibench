@@ -27,6 +27,8 @@
 
 `@vibench/connection/attachments` 是 Issue 附件的规则，Web 起名、写占位符，Server 上传时校验、启动时把占位符换成设备上的路径，都用它，没有依赖：上限 `ATTACHMENT_MAX_BYTES`（16 MiB，等于 Server 的认证请求体上限，Server 测试守着）和 `ATTACHMENTS_PER_ISSUE`（20）；`attachmentName` 把文件名规整成能当路径最后一段、能放进占位符的名字（替换 `/ \ [ ] |` 和控制字符，`.`/`..`/空变成 `file`，按码点截到 120 个字符、240 个 UTF-8 字节，保留扩展名，规整两次不变）；`uniqueAttachmentName` 重名时在扩展名前加 `-2`、`-3`；占位符是 `![[名字]]`，`findPlaceholders` 只认对得上附件名的，大小写敏感。改规则就是改已有附件名和占位符的含义，Web 与 Server 一起改、一起加 `API_VERSION`。
 
+`@vibench/connection/notification-sounds` 是 Coordinator 通知的提示音：八个内置音的 ID（`BUILTIN_SOUND_IDS`）、六类通知各自的默认音（`DEFAULT_SOUNDS`）、没保存过设置时的整份默认值（`defaultNotificationSettings`），和用户录的音的上限（`CUSTOM_SOUND_LIMITS`）与文件格式（Web 用 `encodeWav` 写，Server 用 `readWavHeader` 核对，只认前者写得出的头；改格式要想好已经存着的怎么办）。没有依赖；音本身的参数在 Web（`apps/web/src/lib/notice-sound.ts`），两边的 ID 由它的类型核对。加、删内置音或改默认音就加 `API_VERSION`；删掉的音，已经选了它的设置播放时回到那一类的默认音；但设置是整份保存的，留着不认识的 ID 会让别的改动也被拒，所以删之前先写迁移把它换掉。
+
 `@vibench/connection/issue-ref` 是引用一个 Issue 时显示的那几项（`issueRef`）和描述的摘要（`issueSummary`，最多 200 个 UTF-16 码元，按显示的字符切）。Server 列项目的引用、Web 从推送的 Issue 更新那一条都用它，改规则就加 `API_VERSION`。
 
 `@vibench/connection/artifact-page` 是设计 skill 格式的页面（页面片段）怎么显示，Server 的 `GET …/files/:fileId?view=page` 和托管页面的查看器共用，没有依赖：`isPageFragment(head)` 只看文件开头 `PAGE_SNIFF_BYTES`（1024）字节，按 UTF-8 解码、去掉 BOM、空白和注释后开头不是 `<!doctype` 也不是 `<html` 就是片段，读到的范围里注释没结束算完整文档；片段前面加 `PAGE_SKELETON`（只是前缀，不加结尾），片段开头的 BOM 去掉（放在外壳后面会成为正文里的字符），完整文档原样显示。两边必须传原始字节、补出逐字相同的内容。`PAGE_SCRIPT_SOURCES`、`PAGE_STYLE_SOURCES`、`PAGE_FONT_SOURCES` 是页面规范的外部资源白名单（CSP 源表达式），「设计」提示词和托管沙箱的 CSP 都从这里取。外壳和白名单照 Claude Code 2.1.321 的 `artifact-design` 写，升级后按 `kb/docs/claude-code-behavior.md` 重读，有变化就改这里（改外壳等于改所有片段的显示，`test/artifact-page.test.ts` 钉着原文）。

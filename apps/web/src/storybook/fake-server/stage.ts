@@ -35,6 +35,7 @@ import type {
   UpdateCoordinatorInput,
 } from '@/lib/api/types.ts';
 import { currentSelection } from '@/lib/agent-picker.ts';
+import type { NoticeDisplay } from '@/lib/push-notice.ts';
 import type { EventSourceLike } from '@/lib/stream.ts';
 import { fixtureRequest } from '../agent-fixtures.ts';
 import { categoryTypeFor, countTurns } from '../fixtures.ts';
@@ -42,6 +43,7 @@ import { ANONYMOUS_CALLS, passkeyLoginHere } from './account.ts';
 import { itemAdded, itemChanged, sessionChanged, versionChanged } from './activities.ts';
 import { claimVersion, recordedArtifacts } from './files.ts';
 import { type IssueChanges, withChanges } from '../issue-changes.ts';
+import type { PlayedSound } from './sound.ts';
 import { streamAdmitted, versionsOf } from './version.ts';
 import type {
   DeviceWrite,
@@ -178,6 +180,12 @@ export class Stage {
   readonly pushSent: Array<{ subscriptionId: string; kind: 'enabled' | 'test' }> = [];
   /** What the page told the service worker of this device's notifications, in order: on (true) or off. */
   readonly noticeMarks: boolean[] = [];
+  /** The system notifications the page showed by itself, and the sounds it played (sound.ts). */
+  readonly shown: NoticeDisplay[] = [];
+  readonly sounds: PlayedSound[] = [];
+  /** The page has the microphone (notification-sounds.ts). */
+  microphoneOn = false;
+  notificationSoundsMade = 1;
   readonly streamUrls: string[] = [];
   readonly timelineReads: Array<{ sessionId: string; query: ItemsQuery }> = [];
   /** Every Thread page read, in order (coordinators.ts). */
@@ -235,6 +243,10 @@ export class Stage {
     this.pushBrowserCalls.length = 0;
     this.pushSent.length = 0;
     this.noticeMarks.length = 0;
+    this.shown.length = 0;
+    this.sounds.length = 0;
+    this.microphoneOn = false;
+    this.notificationSoundsMade = 1;
     for (const timer of this.timers) clearTimeout(timer);
     this.timers.clear();
     this.sessionTimers.clear();
@@ -486,6 +498,11 @@ export class Stage {
           }
         : device.processes,
     };
+  }
+
+  /** Every one but the deleted. */
+  liveProjects(): Project[] {
+    return this.world.projects.filter((project) => !project.deletedAt);
   }
 
   project(projectId: string): Project {
@@ -848,6 +865,8 @@ export function apiError(failure: Failure): ApiError {
     failure.detail,
     failure.retryAfterSeconds,
     failure.userId,
+    undefined,
+    failure.use,
   );
 }
 

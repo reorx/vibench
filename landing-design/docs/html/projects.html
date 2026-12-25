@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>管理 Project · Vibench 文档</title>
+<meta name="description" content="怎么选文件夹添加 Project，文件夹挪走了怎么办，怎么改名、删除和恢复">
+<link rel="stylesheet" href="/docs/docs.css">
+<script defer src="/docs/docs.js"></script>
+</head>
+<body class="lp day">
+<header class="bar">
+  <div class="wrap">
+    <a class="wordmark" href="/">VIBENCH</a>
+    <nav>
+      <a href="/docs/">文档</a>
+      <a href="https://github.com/reorx/vibench">GitHub</a>
+      <a class="kb go sm" href="/#install">安装</a>
+    </nav>
+  </div>
+</header>
+<div class="wrap layout has-toc">
+  <aside class="site-nav">
+    <button aria-expanded="false" aria-controls="contents" hidden>目录</button>
+    <nav id="contents" aria-label="文档目录"><a href="/docs/">文档</a>
+<strong>上手</strong>
+<a href="/docs/install">安装</a>
+<a href="/docs/setup">第一次设置</a>
+<a href="/docs/first-coordinator">派第一件活</a>
+<a href="/docs/coordinator-ui">Coordinator 界面</a>
+<a href="/docs/how-it-works">它是怎么运转的</a>
+<a href="/docs/phone">在手机上用</a>
+<strong>查阅</strong>
+<a href="/docs/remote-access">远程访问</a>
+<a href="/docs/notifications">通知和提示音</a>
+<a href="/docs/projects" aria-current="page">管理 Project</a>
+<a href="/docs/privacy">隐私与数据</a>
+<a href="/docs/upgrade">升级</a>
+<a href="/docs/troubleshooting">出问题怎么办</a>
+<a href="/docs/glossary">术语表</a>
+<a href="/docs/uninstall">卸载与数据位置</a>
+<a href="/docs/faq">常见问题</a></nav>
+  </aside>
+  <main>
+    <article>
+      <h1>管理 Project</h1>
+      <p>一个 Project 就是电脑上的一个文件夹，代码仓库和普通文件夹都行。这页讲怎么添加、改名、换文件夹、删除和恢复。</p>
+<h2 id="添加-project">添加 Project</h2>
+<p>在首页点「＋」，会打开选文件夹的窗口：</p>
+<ul>
+<li><strong>最近用过</strong>：先列出你用 Claude Code 和 Codex 打开过的文件夹，点一个再点「添加」。</li>
+<li><strong>一层层找</strong>：从左边的「个人」「桌面」「文稿」「下载」点进去，也能新建文件夹。</li>
+<li><strong>粘贴路径</strong>：在顶上的框里粘贴以 <code>/</code> 或 <code>~</code> 开头的路径，会直接跳到那里。打别的字就是筛选。</li>
+</ul>
+<p>选中以后，下面会写清楚添加后会怎样。选的是 git 仓库里的文件夹，会添加整个仓库。范围太大的不能选，比如整个个人文件夹，因为 Agent 会有权限改动里面所有的文件。</p>
+<p>点进「桌面」「文稿」「下载」时，macOS 可能会问要不要让 Vibench 读取。到那台 Mac 上点「允许」，窗口会自己接着显示。</p>
+<p>如果你连了几台电脑，先在窗口顶上选设备。离线的设备不能选，版本太旧的要先更新。</p>
+<h2 id="看全部-project">看全部 Project</h2>
+<p>在首页左栏或右上角菜单里点「Project 管理」。每一行写着有多少事等你、几个 Coordinator 在进行，以及最近什么时候动过。点一行打开它的设置。</p>
+<h2 id="文件夹挪走或改名以后">文件夹挪走或改名以后</h2>
+<p>在电脑上挪走文件夹或改了名，Vibench 会显示「找不到文件夹」。打开这个 Project 的设置，点「重新选…」，选它现在的位置。如果旧位置还有文件夹，只是想改用另一个，点「换文件夹…」。</p>
+<ul>
+<li>Vibench 不会替你搬文件，只是记住新的位置。</li>
+<li>有 Coordinator 在进行，或者那台设备离线时，不能换。</li>
+<li>原来的 Issue 和 Coordinator 都还在。重新打开以前的 Coordinator 接着说，它会开一条新会话。</li>
+</ul>
+<h2 id="改名删除和恢复">改名、删除和恢复</h2>
+<p>都在 Project 的设置里。改名只改 Vibench 里显示的名字，文件夹的名字不变。</p>
+<p>删除前会列出哪些 Coordinator 会被结束。电脑上的文件夹不会动，Issue 和 Coordinator 的记录也留着。想找回来，在「Project 管理」最下面的「已删除的」里点「恢复」，或者再添加一次同一个文件夹。被结束的 Coordinator 不会自己接着做，想继续就重新打开它。</p>
+    </article>
+    <footer><nav aria-label="翻页"><a rel="prev" href="/docs/notifications"><small>上一篇</small>通知和提示音</a>
+<a rel="next" href="/docs/privacy"><small>下一篇</small>隐私与数据</a></nav></footer>
+  </main>
+  <aside class="toc" aria-label="本页目录">
+  <button type="button" class="toc-toggle" aria-expanded="false" aria-controls="page-toc"><span class="toc-label">本页目录</span><span class="toc-current"></span></button>
+  <nav id="page-toc" class="toc-nav">
+<a href="#添加-project">添加 Project</a>
+<a href="#看全部-project">看全部 Project</a>
+<a href="#文件夹挪走或改名以后">文件夹挪走或改名以后</a>
+<a href="#改名删除和恢复">改名、删除和恢复</a>
+  </nav>
+</aside>
+</div>
+</body>
+</html>

@@ -6,7 +6,7 @@ import { pageFormatText } from './acceptance-page.ts';
 // placeholders of their attachments replaced by the paths on the device.
 
 export const submitArtifactText =
-  'Submit one file for the user to open as an Artifact. Changed source code is not an Artifact. HTML and Markdown include local files they reference within the same directory or its subdirectories. The file is copied as it is now; submitting the same path again adds a version to the same Artifact, even across Workers. Include the version even for the first submission (A5-1). Refer to it by the returned ID in your reply.\n\n' +
+  'Submit one file for the user to open as an Artifact. Changed source code is not an Artifact. HTML and Markdown include local files they reference within the same directory or its subdirectories. HTML is shown in a sandbox that allows only scripts: fetch, localStorage, opening a new window and reaching into an inner iframe’s window or document all fail, so keep data in the page itself, and give an inner iframe its data and scripts in srcdoc or talk to it with postMessage. The file is copied as it is now; submitting the same path again adds a version to the same Artifact, even across Workers. Include the version even for the first submission (A5-1). Refer to it by the returned ID in your reply.\n\n' +
   pageFormatText;
 
 export const artifactParam: Record<'path' | 'title' | 'for_user', string> = {

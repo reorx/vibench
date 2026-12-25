@@ -48,16 +48,19 @@ export function useScrollAnchor(
   const wasFolded = useRef(folded);
   const follows = useRef(following);
   follows.current = following;
-  /** Takes the place anew; `steady`: first holds the old one where nothing but a scroll should have moved it. */
-  const capture = useRef((_steady?: boolean) => {});
-  capture.current = (steady = false) => {
+  /**
+   * Takes the place anew; `steady`: first holds the old one where nothing but a scroll should have moved it;
+   * `jumped`: the page has just scrolled the column far.
+   */
+  const capture = useRef((_steady?: boolean, _jumped?: boolean) => {});
+  capture.current = (steady = false, jumped = false) => {
     const element = scroll.current;
     if (!element) return;
     const before = place.current;
     if (steady && before && !before.atEnd && !follows.current()) hold(element, before, element.scrollTop - before.scrolled);
     const view = element.getBoundingClientRect();
     const { top, bottom } = view;
-    const marks = marksNear(element, view);
+    const marks = marksNear(element, view, jumped);
     const at = marks.findIndex((marked) => marked.getBoundingClientRect().bottom > top);
     const spot = (marked: HTMLElement) => ({
       key: marked.dataset.anchor!,
@@ -112,7 +115,7 @@ export function useScrollAnchor(
     capture.current();
   }, [content, folded, scroll]);
 
-  const moved = useCallback(() => capture.current(), []);
+  const moved = useCallback(() => capture.current(false, true), []);
   return {
     moved,
     pin: (element) => {

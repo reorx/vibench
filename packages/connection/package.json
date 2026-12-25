@@ -12,6 +12,7 @@
     "./passkey": "./src/passkey.ts",
     "./push": "./src/push.ts",
     "./attachments": "./src/attachments.ts",
+    "./notification-sounds": "./src/notification-sounds.ts",
     "./issue-ref": "./src/issue-ref.ts",
     "./artifact-page": "./src/artifact-page.ts",
     "./page-marks": "./src/page-marks.ts",

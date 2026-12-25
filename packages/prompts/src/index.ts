@@ -95,7 +95,7 @@ export type {
 export type { ReportedSession } from './sessions/reporter.ts';
 export type { IssueFacts, SessionFacts, TemplateFacts } from './blocks/facts.ts';
 export type { Requester } from './blocks/requester.ts';
-export { composePrompt, type Delivered } from './blocks/attachments.ts';
+export { attachedTexts, composePrompt, type Delivered } from './blocks/attachments.ts';
 
 // ---- 2. the two blocks of the system instructions, and how they are joined (sessions/system.ts) ----
 

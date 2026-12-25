@@ -32,6 +32,8 @@
 <a href="/docs/phone">在手机上用</a>
 <strong>查阅</strong>
 <a href="/docs/remote-access">远程访问</a>
+<a href="/docs/notifications">通知和提示音</a>
+<a href="/docs/projects">管理 Project</a>
 <a href="/docs/privacy">隐私与数据</a>
 <a href="/docs/upgrade">升级</a>
 <a href="/docs/troubleshooting">出问题怎么办</a>
@@ -55,6 +57,7 @@
 <h2 id="左侧栏全局记录与导航">左侧栏：全局记录与导航</h2>
 <p>左栏最上方是一行导航栏：点左上角的首页图标回到首页（Deck）；点右侧的列表图标可以展开「所有 Coordinator」列表覆在左栏上，方便在多个 Coordinator 之间切换，或直接点「新建 Coordinator」。其他 Coordinator 有事等你处理时，这个图标旁会显示琥珀色数字；再点一次回到当前 Coordinator 的信息。</p>
 <p>不用打开也能结束一个 Coordinator：把鼠标移到列表里对应那一行，点 <code>⋯</code> →「结束」。结束后同一个位置会变成「重新打开」。首页「进行中的 Coordinator」里也可以这样做。</p>
+<p>Coordinator 多的时候，列表标题右边有两个按钮：一个按 Project 分组，一个把最久没动的排到上面。首页和左栏一起变。</p>
 <p>下面依次是各个记录面板，每个面板点标题行都可以收起或展开（定位到某个 Task 或 Flag 行时，折叠中的对应面板会自动展开）。排列顺序按关注优先级变化：<code>Status</code> 在最前，<code>Decisions</code> 始终在最后；有未关闭的 Flag 时 <code>Flags</code> 排在第二（<code>Status</code>、<code>Flags</code>、<code>Questions</code>、<code>Tasks</code>、<code>Artifacts</code>、<code>Decisions</code>），没有未关闭的 Flag 时 <code>Flags</code> 会移到 <code>Artifacts</code> 之后、<code>Decisions</code> 之前（<code>Status</code>、<code>Questions</code>、<code>Tasks</code>、<code>Artifacts</code>、<code>Flags</code>、<code>Decisions</code>）。还没有提问时，<code>Questions</code> 不出现。</p>
 <h3 id="status现状">Status（现状）</h3>
 <p>显示这个 Coordinator 的「目标」「进展」和「下一步」，标题栏右侧标明最近更新时间（例如 <code>14:20 更新</code>）。左栏里每段只写开头几行，点一下会弹出窗口看全文：上面是目标，下面用「进展」「下一步」两个标签切换。</p>
@@ -97,7 +100,7 @@
 <li>超过 1 个文件时，标题栏右侧可以切换「按时间」「按类型」或「按 Worker」分组；「按时间」下超过 6 个默认先列前 6 个，点「显示其余 N 个」展开全部，「按类型」和「按 Worker」下全部列出。</li>
 <li>请你审阅的文件会写明处理到哪了：「等你审阅」「LGTM」「提过意见」「已搁置」。等你审阅的排在最前面。</li>
 <li>每行显示文件类型图标、编号、标题、提交的 Worker 名，以及有多版时的「共 N 版」；Coordinator 结束（<code>End</code>）后超过保留期，文件正文会被清理并标「内容已清理」（全部清理时顶部会提示「内容都已清理，只留下编号和记录」）。</li>
-<li>点开任意一项进入<strong>文件查看器</strong>：显示的是提交当时存下来的快照，即使本地原文件之后改动或设备离线也照常打得开。顶栏标明编号、标题、提交人（点名字可直接跳到该 Worker 会话）和对应的 Task；提交时间、原来的位置和大小收在「文件信息」里。有多版的文件，点编号可以切换版本（如 <code>A3-1</code>、<code>A3-2</code>），看旧版时会提示已有新版并提供「看最新版」按钮；一次交上来或请你审阅的几个文件，用上面的一排标签切换。想边看文件边和 Coordinator 说话，点「在新窗口打开」，手机上在「文件信息」里。想对文件提意见，见<a href="#审阅文件">审阅文件</a>。</li>
+<li>点开任意一项进入<strong>文件查看器</strong>：显示的是提交当时存下来的快照，即使本地原文件之后改动或设备离线也照常打得开。顶栏标明编号、标题、提交人和对应的 Task，点提交人名字可直接跳到该 Worker 会话。提交时间、原来的位置和大小收在「文件信息」里。有多版的文件，点 <code>A3-1</code>、<code>A3-2</code> 这样的编号可以切换版本，看旧版时会提示已有新版并提供「看最新版」按钮。一次交上来或请你审阅的几个文件，用上面的一排标签切换。想边看文件边和 Coordinator 说话，点「在新窗口打开」，手机上在「文件信息」里。看完按 <code>Esc</code> 关掉。想对文件提意见，见<a href="#审阅文件">审阅文件</a>。</li>
 </ul>
 <h3 id="decisions决定">Decisions（决定）</h3>
 <p>这里记着已经定下来、之后要照着做的决定（编号 <code>D1</code>、<code>D2</code>……），位于左栏最下方：第一行是敲定的选择，第二行是原因；由 Agent 而非你拍板的会在原因前标 <code>agent</code>。鼠标悬停可以看到完整记录时间。点开详情窗口可以查看来源（「你决定的」「Coordinator 决定的」等）、完整「原因」、关联问题和关联记录。</p>
@@ -173,7 +176,7 @@
 <p>还没发就关掉文件，会先问你一次。没发的内容只存在当前浏览器里，下次打开还在。</p>
 <p>不是请你审阅的文件，同样可以写意见，点「Send」发给 Coordinator，只是没有「LGTM」和「搁置」。</p>
 <h3 id="验收页">验收页</h3>
-<p>做完一件你能看到效果的 Task 后，Worker 会交一份验收页，用截图、改前改后的对比或界面原文，说明现在有什么不同。没做到的、没验到的会单独标出来；需要你判断的标着「要你看」。每一项下面都能提意见，发送的方式和上面一样。可以从 Task 详情或左栏的 <code>Artifacts</code> 里打开它。</p>
+<p>做完一件你能看到效果的 Task 后，Worker 会交一份验收页，用截图、改前改后的对比或界面原文，说明现在有什么不同。没做到的、没验到的会单独标出来；需要你判断的标着「要你看」。每一项前面有编号，比如 <code>C2</code>，跟 Coordinator 说话时可以直接提它。每一项下面都能提意见，发送的方式和上面一样。可以从 Task 详情或左栏的 <code>Artifacts</code> 里打开它。</p>
 <p>请你批准方案时，看到的也可能是这样一页：现在是什么样、做完以后是什么样、哪些要你看。点最下面的「打开完整的 plan」可以看全文。</p>
 <h3 id="状态条与底部输入框">状态条与底部输入框</h3>
 <p>当 Coordinator 在等设备时，输入框上方会出现状态提示条（无操作按钮，设备上线后自动继续）；出错等待自动重试、等额度或最终停下时，状态条会附带对应按钮——桌面端在等待自动重试时给「现在重试」，等额度和最终停下时给「重试」（最终停下时还会给出「换一条会话再试」）；手机端在自动等额度或等待自动重试时不给重试按钮，手动等额度给「重试」，最终停下且可换会话时只保留「换一条会话再试」。</p>
@@ -182,8 +185,14 @@
 <li>桌面端按 <code>Enter</code> 发送、<code>Shift+Enter</code> 换行；支持拖拽或点击添加文件附件（带上附件后右侧会出现「发送」按钮）。</li>
 <li>在消息开头输入 <code>@</code> 会弹出活跃 Worker 列表，选中后把 <code>@名字</code> 补入输入框，发送后直达那个 Worker。</li>
 <li>在消息开头输入 <code>/</code> 会弹出可用命令（如 <code>/recap</code>、<code>/overview</code>）。</li>
-<li>桌面端输入框下方一排提供 <code>Recap</code>（可选起点）、<code>Overview</code>（点了直接发出；窄宽度下两者收进「命令」菜单）、「搜索消息」和附件按钮。</li>
+<li>
+<p>桌面端输入框下方一排提供 <code>Recap</code>、<code>Overview</code>（窄宽度下两者收进「命令」菜单）、「搜索消息」和附件按钮。</p>
+<ul>
+<li><strong>Recap 和 Overview</strong> 点开是一个面板。Recap 先选从什么时候看起，Overview 点「开始进行 Overview」才发出。面板最下面的「查看历史」列出以前写过的，点一条就跳到时间线里的那一张。</li>
+<li><strong>粘贴长内容</strong>：一次粘贴满 1000 字或 20 行，会先问怎么放进来。选「作为附件插入」会存成 txt 文件，点开能看全文，Coordinator 也读得到；选「作为文字插入」就直接进输入框。</li>
 <li><strong>搜索消息</strong>（手机端在标题菜单里）会搜这个 Coordinator 的全部历史。可以选范围：「我的消息」「发给我的」或「全部消息」（连提问、Task、Decision 和 Worker 在会话里写的文字一起搜）。点一条结果，会跳到时间线里的原位置，或打开对应的 Worker 会话。Coordinator 结束以后也能搜。</li>
+</ul>
+</li>
 </ul>
 <p>如果这个 Coordinator 已经 <code>End</code>，底部输入框会换成「已经 end，只能看」和 <code>Reopen</code> 按钮。</p>
 <h2 id="右侧栏workers-列表与会话">右侧栏：Workers 列表与会话</h2>

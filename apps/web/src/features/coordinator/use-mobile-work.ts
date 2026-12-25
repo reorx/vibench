@@ -11,6 +11,7 @@ import {
   type MobileRound,
   type MobileTarget,
 } from '@/lib/coordinator-mobile.ts';
+import type { CommandKey } from '@/lib/coordinator-mention.ts';
 import { changeable } from '@/lib/coordinator-question.ts';
 import { workSearch } from '@/lib/deck-work.ts';
 import type { BlockRef, ThreadEntry } from '@/lib/coordinator-thread.ts';
@@ -35,7 +36,10 @@ type Surface =
   | 'message'
   | 'settings'
   | 'record'
+  /** The windows of the commands (CommandPanel.tsx), and the list of those made before, over either. */
   | 'recap'
+  | 'overview'
+  | 'history'
   /** The 「命令」 menu over the input. */
   | 'commands'
   /** 「搜索消息」, from the title menu or the tag back to its results. */
@@ -46,6 +50,18 @@ interface EntryState {
   deck?: { projectId: string | null };
   round?: MobileRound;
   layers?: Surface[];
+}
+
+/** How many entries back the home page is; null: the page was come to by its address alone. */
+export function stepsHome(state: unknown): number | null {
+  const { round, fromHome, layers = [] } = (state ?? {}) as EntryState;
+  return round || fromHome ? layers.length + 1 : null;
+}
+
+/** The command whose window is open: on top, or under its history. */
+export function commandLayer(layers: readonly Surface[]): CommandKey | null {
+  const layer = layers.at(-1) === 'history' ? layers.at(-2) : layers.at(-1);
+  return layer === 'recap' || layer === 'overview' ? layer : null;
 }
 
 /** One browser entry per surface, one work entry for the entire round. No draft or message in history. */
@@ -220,7 +236,8 @@ export function useMobileWork(
   });
   const home = useStable((): void => {
     if (tooEarly(home)) return;
-    if (round || fromHome) back(layers.length + 1);
+    const steps = stepsHome(location.state);
+    if (steps !== null) back(steps);
     else void navigate(paths.coordinators(), { replace: true });
   });
   const workerPanel = (name: string | null, session?: number, replace = false) => {
@@ -306,6 +323,8 @@ export function useMobileWork(
               item !== 'settings' &&
               item !== 'record' &&
               item !== 'recap' &&
+              item !== 'overview' &&
+              item !== 'history' &&
               item !== 'commands' &&
               item !== 'decided' &&
               item !== 'search' &&

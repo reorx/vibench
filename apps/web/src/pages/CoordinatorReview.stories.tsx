@@ -532,7 +532,7 @@ export const Ended: Story = {
 };
 
 export const OwnWindow: Story = {
-  name: '在新窗口里：只发了一份，窗口不关，到下一份；这一次请你看的都发完，才关掉窗口',
+  name: '在新窗口里：没有「在新窗口打开」；只发了一份，窗口不关，到下一份；这一次请你看的都发完，才关掉窗口',
   parameters: { url: paths.coordinatorArtifact(REVIEW_ID, 'A10-1'), world: reviewWorld('group') },
   beforeEach: () => {
     const { name, close } = window;
@@ -542,6 +542,8 @@ export const OwnWindow: Story = {
   },
   play: async () => {
     const dialog = await viewer();
+    // It is that window already.
+    expect(within(dialog).queryByRole('link', { name: '在新窗口打开' })).toBeNull();
     await press('写意见');
     await userEvent.type(await whole(), '先做一期');
     await press('Send 1 份');
@@ -615,6 +617,7 @@ export const Overview: Story = {
   parameters: { world: reviewWorld('many') },
   play: async () => {
     await press('Overview');
+    await press('开始进行 Overview');
     await body.findByText('/overview', undefined, LONG);
     play((demo) => replyAdvance(demo));
     const written = await body.findByRole('region', { name: 'Overview' }, LONG);

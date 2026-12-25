@@ -138,6 +138,7 @@ export class ScriptedRouter implements RouterRun {
       usedTokens,
       idle: true,
       inTurn: false,
+      moved: false,
     };
   }
 

@@ -658,7 +658,7 @@ export const InputRow: Story = {
 };
 
 export const InputTiles: Story = {
-  name: 'A8 · 一行式缩略图：上传中、失败重试、未引用插入、看大图、移除；一次 21 个说明没有添加',
+  name: 'A8 · 一行式缩略图：上传中、失败重试、未引用插入、看大图、看文字、移除；一次 21 个说明没有添加',
   parameters: { url: paths.coordinator('search') },
   play: async () => {
     const line = await inputLine('.crd .center', '对 Coordinator 说，或用 @名字 对某个 Worker 说', '发送消息');
@@ -685,6 +685,15 @@ export const InputTiles: Story = {
     await within(document.body).findByRole('dialog', { name: 'IMG_6059.png' });
     await back();
     await waitFor(() => expect(within(document.body).queryByRole('dialog', { name: 'IMG_6059.png' })).toBeNull());
+    // A text not sent yet opens too: its words as they are, not drawn as Markdown.
+    const words = '# 不是标题\n10:42:07 <b>原样</b>\t完';
+    await userEvent.upload(line.picker, new File([words], 'paste-1225-104207.txt', { type: 'text/plain' }));
+    await userEvent.click(await scope.findByRole('button', { name: '查看附件 paste-1225-104207.txt' }));
+    const text = await within(document.body).findByRole('dialog', { name: 'paste-1225-104207.txt' });
+    await waitFor(() => expect(text.querySelector('pre')?.textContent).toBe(words));
+    await back();
+    await waitFor(() => expect(text).not.toBeInTheDocument());
+    await userEvent.click(scope.getByRole('button', { name: '删除附件 paste-1225-104207.txt' }));
     await userEvent.click(scope.getByRole('button', { name: '删除附件 fail.png' }));
     await waitFor(() => expect(scope.queryByRole('button', { name: /fail\.png/ })).toBeNull());
     await userEvent.upload(

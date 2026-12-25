@@ -228,7 +228,7 @@ export function AnnotatedText({
         <>
         {lead}
         <div className="an-text">
-          <div ref={container}>{children}</div>
+          <div ref={container} className="an-doc">{children}</div>
           {selected ? (
             <button
               type="button"

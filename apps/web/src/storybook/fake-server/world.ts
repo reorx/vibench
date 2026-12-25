@@ -11,6 +11,7 @@ import type {
   AgentEntry,
   AgentId,
   AppearanceSettings,
+  NotificationPreferences,
   AuthMethods,
   Category,
   ClaudeApiCredentialsView,
@@ -50,6 +51,8 @@ import type {
   WebAuthnJSON,
 } from '@/lib/api/types.ts';
 import type { PushEnvironment } from '@/lib/push-support.ts';
+import type { RecordingFault } from '@/app/recorder.ts';
+import type { SoundState } from '@/app/sound-player.ts';
 
 // What the pretend server holds for one story (the world, built with the helpers in fixtures.ts and
 // the scenes), how a call can answer instead of working, and what came in, for the story to check.
@@ -63,6 +66,8 @@ export interface Failure {
   retryAfterSeconds?: number;
   /** 401 passkey_unknown: the user the refused key was made for. */
   userId?: string;
+  /** 409 project_in_use: what runs in the Project now. */
+  use?: import('@vibench/http').ProjectUse;
   /**
    * The server turned the call down before writing anything (refuse in fixtures.ts). Only
    * sendMessage tells it apart: a message that fails otherwise stays on the timeline, undelivered.
@@ -281,14 +286,14 @@ export interface PushWorld {
   /** A disconnect left this browser's subscription for the host before (lib/tunnel/disconnect.ts's PUSH_CLEANUP). */
   cleanupPending?: boolean;
   /**
-   * What subscribing does: ok (without it) grants the permission and subscribes; denied is the user
-   * refusing (the permission becomes denied); dismissed closes the prompt (still default); fails is
-   * the push service refusing; pending never answers (开启中…).
+   * What turning it on does: ok (without it) grants the permission and subscribes; denied is the user
+   * refusing (the permission becomes denied); dismissed closes the prompt (still default); with the permission given,
+   * fails is the push service refusing, and pending its never answering (开启中…, for 10 seconds).
    */
   subscribe?: 'ok' | 'denied' | 'dismissed' | 'fails' | 'pending';
   /** The endpoint the browser gets the next time it subscribes; a new one on web.push.apple.com without it. */
   endpoint?: string;
-  /** Devices the push service dropped: a test removes them with 410 push_gone. */
+  /** Devices the push service dropped: a test marks them gone with 410 push_gone. */
   gone?: string[];
   /** Devices the push service refuses, with the server's short reason: a test fails with 502 push_failed. */
   failing?: Record<string, string>;
@@ -365,6 +370,13 @@ export interface World {
   devicePasskeyHost?: 'this' | 'other';
   /** Web Push: the devices that get notifications and this browser's (push.ts); none and not asked without it. */
   push?: PushWorld;
+  /** Whether the browser lets the page play a sound (sound.ts); ready without it. */
+  sound?: SoundState;
+  /**
+   * What becomes of recording (notification-sounds.ts): the browser's question waits for an answer (`asks`), it
+   * cannot be done, or nothing is heard; without it somebody says something.
+   */
+  microphone?: 'asks' | RecordingFault;
   herdr?: import('@vibench/http').HerdrDeviceView[];
   herdrTerminal?: import('./herdr-terminal.ts').TerminalScene;
   devices: Device[];
@@ -400,9 +412,12 @@ export interface World {
   pairingMs?: number;
   /** The pairing codes made, with which device used each (server.redeemPairing plays the new Mac using one). */
   pairings?: PairingStatus[];
+  /** Deleted ones too, with `deletedAt`: only what reads by an id finds them. */
   projects: Project[];
-  /** The next directory reported by the device when adding a project. */
-  projectDirectory?: { dir: string; gitRoot: string | null };
+  /** Projects whose folder is not where it was, by id. */
+  missingFolders?: string[];
+  /** What is on the disks of the devices, by their ids (fake-server/folders.ts); without one, a usual home folder. */
+  disks?: Record<string, import('./folders.ts').DemoDisk>;
   /** Switching to a worktree asks for confirmation when the project directory is dirty. */
   masterDirty?: boolean;
   /**
@@ -516,6 +531,10 @@ export interface World {
   issueChoices?: { choices: IssueChoices; updatedAt: string };
   /** The account's colours and categories (外观) as the user saved them and when; the signal preset with nothing changed without. */
   appearance?: { settings: AppearanceSettings; updatedAt: string };
+  /** Which notices the account wants and with what sound, as the user saved them; the defaults without. */
+  notificationSettings?: NotificationPreferences;
+  /** The files of the sounds among them, by ID; made up without. */
+  soundFiles?: Record<string, Uint8Array>;
   /** What this browser says of installing the page as an App (fake-server/install.ts). */
   install?: InstallWorld;
   /** 设置向导 as it stands (fake-server/setup-guide.ts); without it, over. */

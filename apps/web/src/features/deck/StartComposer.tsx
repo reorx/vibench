@@ -169,7 +169,12 @@ function Composer({
       : '写一句话，回车开一个 Coordinator（先选 Project）';
   const expired = expiredFile(draft);
   const locked =
-    (scope === null ? !projects : !project) || !!unknown || !!expired || attachments.uploading || attachments.failed;
+    (scope === null ? !projects : !project) ||
+    !!unknown ||
+    !!expired ||
+    attachments.uploading ||
+    attachments.failed ||
+    files.asking;
   const apiBlock = draft.provider === 'api' && status.apiBlock;
   return (
     <section aria-label={onCreated ? '开工与记事' : '开工'} className="dk-start">
@@ -222,6 +227,7 @@ function Composer({
           }}
           {...files.fieldProps}
         />
+        {files.ask}
         {files.strip}
         <div className="dk-start-tools">
           {scope === null && (

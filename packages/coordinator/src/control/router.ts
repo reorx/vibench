@@ -1,6 +1,6 @@
 import { and, desc, eq, isNull } from 'drizzle-orm';
 import type { SessionImage } from '@vibench/protocol';
-import type { Tx } from '../host.ts';
+import type { CoordinatorFiles, CoordinatorsHost, Tx } from '../host.ts';
 import { type AttemptRow, crdBatchAttempts, crdRouterSessions, type RouterSessionRow } from '../schema.ts';
 import type { AttemptKey } from '../store.ts';
 import type { AttemptVia, ContextUsage, FailReason, LimitPlan, RouterMode } from '../types.ts';
@@ -51,6 +51,8 @@ export interface RouterDescription {
   idle: boolean;
   /** In a turn (a turn of its own included: in-project, S7). */
   inTurn: boolean;
+  /** It ran in the folder of the Project, which is somewhere else now: it cannot come back. */
+  moved: boolean;
 }
 
 export interface RouterRun {
@@ -157,6 +159,10 @@ export function currentRouterSession(tx: Tx, coordinatorId: string): RouterSessi
     .limit(1)
     .get();
 }
+
+/** The attached files a Router of this mode is given the text of: outside the project it has no tool to open them. */
+export const textFilesFor = (host: CoordinatorsHost, mode: RouterMode): CoordinatorFiles | undefined =>
+  mode === 'isolated' ? host.files : undefined;
 
 /** The last Router session there was, replaced or not. */
 export function lastRouterSession(tx: Tx, coordinatorId: string): RouterSessionRow | undefined {

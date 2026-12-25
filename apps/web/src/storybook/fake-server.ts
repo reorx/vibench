@@ -21,6 +21,8 @@ import { usageCalls } from './fake-server/usage.ts';
 import { storageCalls } from './fake-server/storage.ts';
 import { workReportCalls } from './fake-server/work-reports.ts';
 import { appearanceCalls } from './fake-server/appearance.ts';
+import { notificationSettingsCalls } from './fake-server/notification-settings.ts';
+import { fakeMicrophone, notificationSoundCalls } from './fake-server/notification-sounds.ts';
 import { type FakeInstall, fakeInstall } from './fake-server/install.ts';
 import { setupGuideCalls } from './fake-server/setup-guide.ts';
 import { claudeRuntimeCalls } from './fake-server/claude-runtime.ts';
@@ -31,11 +33,14 @@ import { newSessionCalls } from './fake-server/new-session.ts';
 import { planCalls } from './fake-server/plans.ts';
 import { queueCalls } from './fake-server/queue.ts';
 import { deckCalls } from './fake-server/deck.ts';
+import { folderCalls } from './fake-server/folders.ts';
+import { projectManagementCalls } from './fake-server/project-management.ts';
 import { projectCalls } from './fake-server/projects.ts';
 import { agentVersionCalls } from './fake-server/agent-versions.ts';
 import { attachmentCalls } from './fake-server/attachments.ts';
 import { promptCalls } from './fake-server/prompts.ts';
 import { fakeNoticeMarks, fakePushClient, pushCalls } from './fake-server/push.ts';
+import { fakeSoundPlayer } from './fake-server/sound.ts';
 import { questionCalls } from './fake-server/questions.ts';
 import { sessionTemplateCalls } from './fake-server/session-templates.ts';
 import { sideAgentCalls } from './fake-server/side-agent.ts';
@@ -117,6 +122,8 @@ export class FakeServer extends Stage {
     ...cliClientCalls(this),
     ...pushCalls(this),
     ...projectCalls(this),
+    ...projectManagementCalls(this),
+    ...folderCalls(this),
     ...agentVersionCalls(this),
     ...deckCalls(this),
     ...deviceCalls(this),
@@ -141,6 +148,8 @@ export class FakeServer extends Stage {
     ...claudeRuntimeCalls(this),
     ...claudeApiCalls(this),
     ...appearanceCalls(this),
+    ...notificationSettingsCalls(this),
+    ...notificationSoundCalls(this),
     ...setupGuideCalls(this),
     ...coordinatorCalls(this),
     ...submissionCalls(this),
@@ -160,6 +169,9 @@ export class FakeServer extends Stage {
   readonly pushClient: PushClient = fakePushClient(this);
   /** What the page tells the service worker of this device's notifications (storybook/runtime.ts's `noticeMarks`). */
   readonly noticeMarkers: NoticeMarks = fakeNoticeMarks(this);
+  /** The page's sounds (storybook/runtime.ts). */
+  readonly soundPlayer = fakeSoundPlayer(this);
+  readonly microphone = fakeMicrophone(this);
 
   /** GET /api/version, which the version gate asks with the transport's own fetch (storybook/runtime.ts). */
   readonly versionFetch = versionFetch(this);

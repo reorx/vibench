@@ -136,8 +136,11 @@ export interface RouterReason {
  */
 export type NoticeEvent = 'question' | 'review' | 'question_reminder' | 'router_stopped' | 'reply' | 'flag';
 
-/** How a notice was settled (11b): told, user active after the notice, no longer so, too old, nobody to tell. */
-export type NoticeSettlement = 'delivered' | 'seen' | 'obsolete' | 'expired' | 'no_targets';
+/**
+ * How a notice was settled (11b): told, user active after the notice, no longer so, too old, nobody to tell, or
+ * nobody wants this type (off).
+ */
+export type NoticeSettlement = 'delivered' | 'seen' | 'obsolete' | 'expired' | 'no_targets' | 'off';
 
 /**
  * crd_notices.payload of a new group or a reminder for all open Questions and files to review: of the oldest
@@ -397,7 +400,7 @@ export interface SwitchRequestedContent {
 }
 
 /** Why a session was switched for a new one; also crd_worker_sessions.ended_reason (10a). */
-export type SwitchReason = 'dead' | 'requested' | 'tokens' | 'cache_expired';
+export type SwitchReason = 'dead' | 'moved' | 'requested' | 'tokens' | 'cache_expired';
 
 /**
  * A session was switched for a new one (10a). The entry's from is system; who it was is here. One for a

@@ -2,7 +2,8 @@ import { useQueryClient } from '@tanstack/react-query';
 import { cn } from 'cn';
 import { PanelRightClose, TriangleAlert } from 'lucide-react';
 import { useCallback, useContext, useLayoutEffect, useRef, useState } from 'react';
-import { useIssueItems, usePendingQuestion, useTimeline, useTurnReports } from '@/app/queries.ts';
+import { DeletedProjectNotice } from '@/features/projects/DeletedProjectNotice.tsx';
+import { useDeletedProject, useIssueItems, usePendingQuestion, useTimeline, useTurnReports } from '@/app/queries.ts';
 import { sync } from '@/app/runtime.ts';
 import { ApiFault } from '@/components/panel.tsx';
 import { Button } from '@/components/ui/button';
@@ -128,6 +129,7 @@ function ShownSession({
   onSeekDone: (nonce: number) => void;
   docked: boolean;
 }) {
+  const deleted = useDeletedProject(issue.projectId) !== undefined;
   const timeline = useTimeline(session.id);
   const { request: awaited } = usePendingQuestion(session, timeline.data);
   const awaiting = awaitingAnswer(timeline.data) !== undefined;
@@ -144,13 +146,17 @@ function ShownSession({
         seek={seek}
         onSeekDone={onSeekDone}
       />
-      <Composer
-        issue={issue}
-        session={session}
-        awaitingAnswer={awaiting && activity === 'working'}
-        awaited={awaited}
-        docked={docked}
-      />
+      {deleted ? (
+        <DeletedProjectNotice projectId={issue.projectId} />
+      ) : (
+        <Composer
+          issue={issue}
+          session={session}
+          awaitingAnswer={awaiting && activity === 'working'}
+          awaited={awaited}
+          docked={docked}
+        />
+      )}
     </OlderSession>
   );
 }

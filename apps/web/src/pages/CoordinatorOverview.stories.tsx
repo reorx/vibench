@@ -8,7 +8,7 @@ import { server } from '@/storybook/runtime.ts';
 import { OVERVIEW_ID, overviewWorld } from '@/storybook/scenes/coordinator-overview.ts';
 import { CoordinatorsPage } from './CoordinatorsPage.tsx';
 
-// Overview（kb/plans/2026-12-17-overview-command/index.md「界面」）：三个入口（`/` 提示、输入框下的按钮、最新一张的
+// Overview（kb/plans/2026-12-17-overview-command/index.md「界面」）：三个入口（`/` 提示、输入框下的按钮打开的面板、最新一张的
 // 「重新整理」）和手机的「命令」菜单；卡片的各种样子，32 个和 111 个 Task 两种规模。数据是定稿 A36-3 用的两份记录。
 
 const meta = {
@@ -36,26 +36,58 @@ const fits = () => {
 };
 const phone = (theme = 'light') => ({ viewport: { value: 'phone', isRotated: false }, theme });
 const menu = () => body().findByRole('menu', { name: '命令' });
+const TITLE = '看所有工作现在各到哪了、在等谁';
+const asking = () => body().findByRole('dialog', { name: TITLE });
+const asked = () => body().queryByRole('dialog', { name: TITLE });
+const START = '开始进行 Overview';
+const BUSY = '已经要了一张，写好了会出现在消息里';
 const grey = (card: HTMLElement) => [...card.querySelectorAll('.stale')].map((each) => each.textContent);
 
 export const Work: Story = { name: '自己走一遍 · 点 Overview，或在输入框打 /' };
 
 export const Ask: Story = {
-  name: '点按钮：直接发出 /overview，输入框里写了一半的话不动；写好后卡片出现',
+  name: '点按钮：先打开面板，回车就开始；输入框里写了一半的话不动；写好之前不能再要，写好后卡片出现',
   play: async () => {
     await userEvent.type(await input(), '写了一半');
     await click('Overview');
+    const window = within(await asking());
+    await waitFor(() => expect(window.getByRole('button', { name: START })).toHaveFocus());
+    expect(await window.findByRole('button', { name: '还没有做过 Overview' })).toBeDisabled();
+    expect(sends()).toEqual([]);
+    await userEvent.keyboard('{Enter}');
     await waitFor(() => expect(sends()).toEqual([sent('/overview')]));
+    await waitFor(() => expect(asked()).toBeNull());
     expect(await input()).toHaveValue('写了一半');
+    await waitFor(async () => expect(await input()).toHaveFocus());
     // Asked already: not again until it is written.
-    await waitFor(async () => expect(await button('Overview')).toBeDisabled());
+    await click('Overview');
+    expect(within(await asking()).getByRole('button', { name: BUSY })).toBeDisabled();
     // The words are in the Thread before the Coordinator takes them.
     await body().findByText('/overview');
     playCoordinator(server, OVERVIEW_ID, (demo) => replyAdvance(demo));
     const card = await latest();
     await within(card).findByText('演示：所有工作都在这里。');
     expect(card).toHaveTextContent(/\d\d:\d\d 写的/);
-    await waitFor(async () => expect(await button('Overview')).toBeEnabled());
+    // The window that stayed open knows it.
+    expect(await within(await asking()).findByRole('button', { name: START })).toBeEnabled();
+    await within(await asking()).findByRole('button', { name: /查看历史\s*1 条/ });
+  },
+};
+
+export const Unsent: Story = {
+  name: '没发出去：面板留着，按钮下面写原因，还能再点',
+  parameters: {
+    world: {
+      ...overviewWorld(),
+      answers: { sendCoordinatorMessage: { fail: { status: 500, code: 'internal_error', message: '服务器出错' } } },
+    },
+  },
+  play: async () => {
+    await click('Overview');
+    const window = within(await asking());
+    await userEvent.click(window.getByRole('button', { name: START }));
+    expect(await window.findByRole('alert')).toHaveTextContent('服务器出错');
+    await waitFor(() => expect(window.getByRole('button', { name: START })).toHaveFocus());
   },
 };
 
@@ -158,11 +190,12 @@ export const AllDone: Story = {
 };
 
 export const Writing: Story = {
-  name: '正在整理：按钮和「重新整理」都不能再点',
+  name: '正在整理：面板照常打开，不能再要一张',
   parameters: { world: overviewWorld('writing') },
   play: async () => {
     await within(await latest()).findByText('正在整理所有工作的进展');
-    expect(await button('Overview')).toBeDisabled();
+    await click('Overview');
+    expect(within(await asking()).getByRole('button', { name: BUSY })).toBeDisabled();
   },
 };
 
@@ -183,9 +216,12 @@ export const Failed: Story = {
 };
 
 export const Queued: Story = {
-  name: '排着一条 /overview：按钮不能再点',
+  name: '排着一条 /overview：面板里不能再要一张',
   parameters: { world: overviewWorld('queued') },
-  play: async () => void (await waitFor(async () => expect(await button('Overview')).toBeDisabled())),
+  play: async () => {
+    await click('Overview');
+    expect(await within(await asking()).findByRole('button', { name: BUSY })).toBeDisabled();
+  },
 };
 
 export const Unplaced: Story = {
@@ -217,8 +253,9 @@ export const Narrow: Story = {
     await click('命令');
     const items = within(await menu()).getAllByRole('menuitem');
     expect(items.map((item) => item.querySelector('b')!.textContent)).toEqual(['Recap', 'Overview']);
-    await userEvent.click(items[0]!);
-    await body().findByRole('dialog', { name: '要看从什么时候开始的事？' });
+    await userEvent.click(items[1]!);
+    await asking();
+    expect(body().queryByRole('menu')).toBeNull();
   },
 };
 
@@ -230,7 +267,7 @@ export const Dark: Story = {
 };
 
 export const Phone: Story = {
-  name: '手机：「命令」菜单，点 Overview 直接发出；开始打字按钮收起',
+  name: '手机：「命令」菜单，点 Overview 从底部升起面板，再开始；开始打字按钮收起',
   globals: phone(),
   parameters: { world: overviewWorld('written') },
   play: async () => {
@@ -248,12 +285,14 @@ export const Phone: Story = {
     await userEvent.clear(field);
     await click('命令');
     await userEvent.click(within(await menu()).getByRole('menuitem', { name: /Overview/ }));
+    await userEvent.click(within(await asking()).getByRole('button', { name: START }));
     await waitFor(() => expect(sends()).toEqual([sent('/overview')]));
-    await waitFor(() => expect(body().queryByRole('menu')).toBeNull());
+    await waitFor(() => expect(asked()).toBeNull());
+    expect(body().queryByRole('menu')).toBeNull();
     await click('命令');
-    expect(within(await menu()).getByRole('menuitem', { name: /Overview/ })).toBeDisabled();
-    await userEvent.click(within(await menu()).getByRole('menuitem', { name: /Recap/ }));
-    await body().findByRole('dialog', { name: '要看从什么时候开始的事？' });
+    await userEvent.click(within(await menu()).getByRole('menuitem', { name: /Overview/ }));
+    expect(within(await asking()).getByRole('button', { name: BUSY })).toBeDisabled();
+    await within(await asking()).findByRole('button', { name: /查看历史\s*1 条/ });
   },
 };
 

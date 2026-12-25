@@ -183,16 +183,19 @@ function directoryItems(db: Db, config: Config, id: string, local: boolean, repo
   return [...result.values()];
 }
 
+/** What a deleted Project keeps takes room all the same: its name says why it is on no other page. */
+const PROJECT_NAME = "p.name || iif(p.deletedAt IS NULL, '', '（已删除）')";
+
 /** The Issue whose worktree it is, or the Coordinator that has it on record. */
 function worktreeOwner(db: Db, deviceId: string, path: string) {
   return (
     db.$client
-      .prepare(`SELECT 'issue' kind,i.id,i.title,i.number,p.name projectName,p.id projectId,
+      .prepare(`SELECT 'issue' kind,i.id,i.title,i.number,${PROJECT_NAME} projectName,p.id projectId,
         i.endedAt FROM issue_worktrees w JOIN issues i ON i.id=w.issueId JOIN projects p ON p.id=i.projectId
         WHERE w.deviceId=? AND w.path=?`)
       .get(deviceId, path) ??
     db.$client
-      .prepare(`SELECT 'coordinator' kind,c.id,c.title,p.name projectName,p.id projectId,c.ended_at endedAt,
+      .prepare(`SELECT 'coordinator' kind,c.id,c.title,${PROJECT_NAME} projectName,p.id projectId,c.ended_at endedAt,
         w.name worktree,w.created_by createdBy FROM crd_worktrees w JOIN crd_coordinators c ON c.id=w.coordinator_id
         JOIN projects p ON p.id=c.host_tag WHERE w.device_id=? AND w.path=? AND w.recycled_at IS NULL`)
       .get(deviceId, path)
@@ -243,8 +246,8 @@ function largest(db: Db, local: boolean, report: Report) {
       files.set(String(row.id), Number(row.n));
   }
   return sql
-    .prepare(`SELECT 'issue' kind,i.id,i.title,i.number,p.name projectName,p.id projectId,i.endedAt FROM issues i JOIN projects p ON p.id=i.projectId
-    UNION ALL SELECT 'coordinator',c.id,c.title,null,p.name,p.id,c.ended_at FROM crd_coordinators c JOIN projects p ON p.id=c.host_tag`)
+    .prepare(`SELECT 'issue' kind,i.id,i.title,i.number,${PROJECT_NAME} projectName,p.id projectId,i.endedAt FROM issues i JOIN projects p ON p.id=i.projectId
+    UNION ALL SELECT 'coordinator',c.id,c.title,null,${PROJECT_NAME},p.id,c.ended_at FROM crd_coordinators c JOIN projects p ON p.id=c.host_tag`)
     .all()
     .map((row) => {
       const sessionBytes = sizes.get(String(row.id)) ?? 0,

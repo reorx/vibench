@@ -19,11 +19,13 @@ const REST_MS = 100;
  */
 export function prefetchCoordinator(id: string): void {
   if (!onlineManager.isOnline() || sync.coordinators.detail(id)) return;
-  void queryClient.prefetchQuery({
-    queryKey: queryKeys.coordinator(id),
-    queryFn: () => sync.coordinators.loadDetail(id),
-  });
+  void queryClient.prefetchQuery(coordinatorRead(id));
 }
+
+export const coordinatorRead = (id: string) => ({
+  queryKey: queryKeys.coordinator(id),
+  queryFn: () => sync.coordinators.loadDetail(id),
+});
 
 function createIntent() {
   let timer: ReturnType<typeof setTimeout> | undefined;

@@ -32,6 +32,7 @@ const VIEW_KEYS = [
   'deliveryScope',
   'hostId',
   'requiresReenable',
+  'goneAt',
 ];
 const APPLE = 'https://web.push.apple.com/';
 const FCM = 'https://fcm.googleapis.com/fcm/send/';

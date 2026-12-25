@@ -19,7 +19,8 @@ import '@/pages/WorkbenchPage.tsx';
 // what Node can check). The tests run on localhost, so what such a page has not is taken away here.
 
 const LOGIN_WARNING = '这个连接没有加密，同一网络里的人可能看到你的密码。';
-const NO_NOTIFICATIONS = '这个地址不是 HTTPS，浏览器不让开通知。要在手机上收通知，请用托管网页。';
+const NO_NOTIFICATIONS =
+  '这个地址不是 HTTPS，浏览器不让开通知。换成 HTTPS 的地址，或者用托管网页。页面开着时提示音照样会响。';
 
 /** Takes `name` off `owner` until the test ends. */
 const putBack: (() => void)[] = [];
@@ -143,13 +144,13 @@ test('登录页：不在安全上下文时说密码可能被看到，安全的�
   expect(errors).toEqual([]);
 });
 
-test('账号页的通知：不在安全上下文时说原因，浏览器没有通知的接口也不报错', async () => {
+test('「通知」页：不在安全上下文时说原因，浏览器没有通知的接口也不报错', async () => {
   insecure();
   // The environment as the app reads it, in place of the pretend server's.
   vi.spyOn(server.pushClient, 'environment').mockImplementation(createPushClient().environment);
-  await open(paths.account());
+  await open(paths.notifications());
   await body().findByText(NO_NOTIFICATIONS);
-  expect(body().queryByText('这个浏览器收不到通知。')).toBeNull();
+  expect(body().queryByText('这个浏览器收不到通知')).toBeNull();
   expect(errors).toEqual([]);
 });
 

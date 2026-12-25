@@ -14,9 +14,10 @@ import { shoot, type Shot } from './capture.ts';
 import { type Drawn, LIT_FOR, type Overlay, overlay } from './overlay.ts';
 import { around, between, boxAt, boxOf, bring, elementAt, holds, pickable, placeOn, scrollerOf, strokesAt, under, visible } from './place.ts';
 
-// The script in an HTML file shown by the viewer of a Coordinator (src/page-marks.ts). It does nothing, and adds nothing
-// to the page, until the viewer has it draw a mark or begin marking. While marking, the page gets no pointer, touch or
-// click: they are taken at the window, before any listener of the document, and what is under them is looked up here.
+// The script in an HTML file shown by the viewer of a Coordinator (src/page-marks.ts). Until the viewer has it draw a mark
+// or begin marking it adds nothing to the page, and only tells of an Escape the page had no use for. While marking, the
+// page gets no pointer, touch or click: they are taken at the window, before any listener of the document, and what is
+// under them is looked up here.
 // Built into src/page-marks-script.gen.ts with `pnpm gen:page-marks`.
 
 /** Shorter than this it was a press. */
@@ -204,10 +205,30 @@ function hold(event: Event): void {
 
 function key(event: KeyboardEvent): void {
   // What moves the page still does.
-  if (event.key === 'Escape') say({ type: 'escaped' });
-  else if (event.key !== 'Enter' && event.key !== ' ') return;
+  if (event.key === 'Escape') {
+    if (event.type === 'keydown' && !event.repeat) say({ type: 'escaped' });
+  } else if (event.key !== 'Enter' && event.key !== ' ') return;
   event.stopImmediatePropagation();
   event.preventDefault();
+}
+
+/**
+ * Escape while the page is used as ever. It closes the viewer, unless the page has a use for it: few pages that close a
+ * dialog of their own on it say so (preventDefault), but the page is then not what it was. In a field it only leaves the
+ * field, as in the viewer itself.
+ */
+function escaping(event: KeyboardEvent): void {
+  if (holding || event.key !== 'Escape' || !event.isTrusted || event.repeat) return;
+  if (event.isComposing || event.keyCode === 229) return;
+  const field = document.activeElement;
+  const page = document.documentElement;
+  const before = page.outerHTML;
+  // Once every listener of the page had it.
+  setTimeout(() => {
+    if (event.defaultPrevented || page.outerHTML !== before) return;
+    if (field instanceof HTMLElement && (field.matches('input, textarea') || field.isContentEditable)) field.blur();
+    else say({ type: 'escaped' });
+  });
 }
 
 function wheel({ deltaX, deltaY, deltaMode, clientX, clientY, ctrlKey }: WheelEvent): void {
@@ -360,4 +381,5 @@ window.addEventListener('message', (event) => {
   settle();
   soon();
 });
+window.addEventListener('keydown', escaping, true);
 if (window.parent !== window) say({ type: 'ready' });

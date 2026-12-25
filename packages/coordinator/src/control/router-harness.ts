@@ -80,6 +80,11 @@ function contextOf(event: TurnEndedEvent) {
   return usage ? { usedTokens: usage.usedTokens, windowTokens: usage.windowTokens, percent: usage.percent } : null;
 }
 
+/** Whether the folder of the Project moved since this session of the Router, which ran in it, was opened. */
+function hasMoved(tx: Tx, { coordinatorId, mode }: RouterSessionRow, cwd: string | undefined): boolean {
+  return mode === 'in-project' && cwd !== undefined && cwd !== coordinatorRow(tx, coordinatorId)?.cwd;
+}
+
 /** End reasons after which an input brings the session back (the device unreachable or not). */
 const COMES_BACK = ['stopped', 'released', 'lost', 'halted'];
 
@@ -486,7 +491,7 @@ export function createHarness(ctx: Ctx, reports: RouterReports, sessions: Sessio
       const session = currentRouterSession(tx, coordinatorId);
       if (!session) return true;
       const state = sessions.get(session.sessionId, tx);
-      if (!state || state.dead) return false;
+      if (!state || state.dead || hasMoved(tx, session, state.cwd)) return false;
       if (state.status !== 'ended') return true;
       return state.endReason !== null && COMES_BACK.includes(state.endReason);
     },
@@ -507,6 +512,7 @@ export function createHarness(ctx: Ctx, reports: RouterReports, sessions: Sessio
         usedTokens: usage && !usage.estimated ? usage.usedTokens : null,
         idle: !!state && !state.working && state.status !== 'starting' && !state.recovering,
         inTurn: !!state?.inTurn,
+        moved: hasMoved(tx, session, state?.cwd),
       };
     },
     currentTurn(tx, coordinatorId) {
