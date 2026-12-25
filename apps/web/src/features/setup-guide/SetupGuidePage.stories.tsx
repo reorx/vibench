@@ -8,6 +8,7 @@ import type { World } from '@/storybook/fake-server.ts';
 import { storyRouter } from '@/storybook/route.ts';
 import { server } from '@/storybook/runtime.ts';
 import {
+  appWorld,
   away,
   before,
   defaults,
@@ -595,13 +596,13 @@ export const FirstRun: Story = {
     oneBlack();
     await userEvent.click(await next('开始'));
     await waitFor(() => expect(where()).toMatch(/^\/coordinators\//));
-    await body().findByText('设置向导 · 最后一步');
+    await body().findByText('设置向导 · 第 6 步');
     expect(server.world.setupGuide!.firstCoordinatorId).toBe(where().split('/').at(-1));
   },
 };
-const work = (kind: Parameters<typeof firstRunWorld>[0]) => ({
+const work = (...how: Parameters<typeof firstRunWorld>) => ({
   url: paths.coordinator(FIRST_RUN_ID),
-  world: firstRunWorld(kind),
+  world: firstRunWorld(...how),
 });
 export const Running: Story = {
   name: '在跑',
@@ -617,9 +618,19 @@ export const Failed: Story = {
     await body().findByText('没跑起来：Claude Code 的额度用完了');
   },
 };
+export const RanThrough: Story = {
+  name: '第一个 Coordinator 跑通了，还剩最后一步',
+  parameters: work('done'),
+  play: async () => {
+    const strip = await body().findByRole('status', { name: '设置向导' });
+    expect(strip).toHaveTextContent('第一个 Coordinator 跑通了');
+    expect(strip).toHaveTextContent('还剩最后一步：安装 App。');
+    within(strip).getByRole('button', { name: '去最后一步' });
+  },
+};
 export const Done: Story = {
   name: '设置完成；看配置打开标题菜单，关掉以后不再出现',
-  parameters: work('done'),
+  parameters: work('done', 'skipped'),
   play: async () => {
     const strip = await body().findByRole('status', { name: '设置向导' });
     expect(strip).toHaveTextContent('设置完成');
@@ -629,6 +640,92 @@ export const Done: Story = {
     await userEvent.click(within(strip).getByRole('button', { name: '看配置' }));
     await body().findByRole('dialog', { name: 'Coordinator 的菜单' });
     await userEvent.keyboard('{Escape}');
+  },
+};
+
+export const FirstRunBack: Story = {
+  name: '第 6 步 · 做完以后点回来，不再请人开第二个',
+  parameters: { url: paths.welcome('first_run'), world: firstRunWorld('done') },
+  play: async () => {
+    await body().findByRole('heading', { name: '第一个 Coordinator 跑通了' });
+    expect(body().queryByRole('button', { name: '开始' })).toBeNull();
+    oneBlack();
+  },
+};
+
+// ---- 第 7 步 ----
+
+const app = (parts?: Parameters<typeof appWorld>[0]) => ({ url: paths.welcome('app'), world: appWorld(parts) });
+const SAFARI =
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.1 Safari/605.1.15';
+const IPHONE =
+  'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.1 Mobile/15E148 Safari/604.1';
+const told = () => server.setupDecisions.filter(({ action }) => action === 'app_installed');
+
+export const App: Story = {
+  name: '从第一个 Coordinator 走到第 7 步；Chrome 装好以后停在这一步，手动回首页',
+  parameters: work('done'),
+  play: async () => {
+    await userEvent.click(await next('去最后一步'));
+    await waitFor(() => expect(where()).toBe('/welcome?step=app'));
+    await body().findByRole('heading', { name: '装到这台 Mac' });
+    await next('先不装，完成设置');
+    oneBlack();
+    await userEvent.click(await next('安装'));
+    await body().findByText('App 已经安装好了');
+    await waitFor(() => expect(server.world.setupGuide!.completedAt).not.toBeNull());
+    expect(told()).toHaveLength(1);
+    expect(where()).toBe('/welcome?step=app');
+    oneBlack();
+    await userEvent.click(await next('完成设置'));
+    await waitFor(() => expect(where()).toBe('/'));
+    // The first Coordinator's page does not say 设置完成 once more.
+    void storyRouter.current!.navigate(paths.coordinator(FIRST_RUN_ID));
+    await body().findByText('认识 recipe-box');
+    expect(body().queryByRole('status', { name: '设置向导' })).toBeNull();
+  },
+};
+export const AppSkipped: Story = {
+  name: '第 7 步 · 框里点了取消，改说菜单里怎么装；跳过去首页',
+  parameters: app({ install: { answer: 'dismissed' } }),
+  play: async () => {
+    await userEvent.click(await next('安装'));
+    await body().findByText(/还没装过：点 Chrome 右上角的/);
+    expect(told()).toHaveLength(0);
+    await userEvent.click(await next('先不装，完成设置'));
+    await waitFor(() => expect(where()).toBe('/'));
+    expect(server.world.setupGuide!.steps.at(-1)).toEqual({ id: 'app', status: 'skipped' });
+  },
+};
+export const AppReady: Story = { name: '第 7 步 · Chrome', parameters: app() };
+export const AppInstalled: Story = {
+  name: '第 7 步 · 装好了',
+  parameters: { url: paths.welcome('app'), world: appWorld({ joined: true, install: { installed: true } }) },
+};
+export const AppSafari: Story = {
+  name: '第 7 步 · Safari',
+  parameters: app({ install: { userAgent: SAFARI, prompt: 'none' } }),
+};
+export const AppFromDock: Story = {
+  name: '第 7 步 · Safari 装好后从程序坞打开，这一页自己变成装好了',
+  parameters: AppSafari.parameters,
+  play: async () => {
+    await body().findByText(/点屏幕顶上的「文件」菜单/);
+    // That window, an App of its own, tells the Server: this page hears of it.
+    await server.api.decideSetupGuide({ action: 'app_installed' });
+    await body().findByText('App 已经安装好了');
+  },
+};
+export const AppByHand: Story = {
+  name: '第 7 步 · Chrome 不给框',
+  parameters: app({ install: { prompt: 'none' } }),
+};
+export const AppInsecure: Story = {
+  name: '第 7 步 · 从局域网 IP 打开',
+  parameters: app({ install: { secure: false, origin: 'http://192.168.1.20:4638', prompt: 'none' } }),
+  play: async () => {
+    await body().findByRole('heading', { name: '用这个地址打开时装不了' });
+    body().getByText('http://localhost:4638/welcome?step=app');
   },
 };
 
@@ -660,12 +757,12 @@ export const Opens: Story = {
     await waitFor(() => expect(where()).toBe('/welcome?step=project'));
     await userEvent.click(await next('以后再说'));
     await waitFor(() => expect(where()).toBe('/'));
-    await body().findByText('设置还差 2 步');
+    await body().findByText('设置还差 3 步');
     await userEvent.click(await next('导航与账号'));
     await body().findByRole('menuitem', { name: /设置向导/ });
     await userEvent.keyboard('{Escape}');
     await userEvent.click(await next('关掉这张卡片'));
-    await waitFor(() => expect(body().queryByText('设置还差 2 步')).toBeNull());
+    await waitFor(() => expect(body().queryByText('设置还差 3 步')).toBeNull());
   },
 };
 export const Card: Story = { name: '首页的卡片', parameters: { url: paths.home(), world: guideWorld(AWAY) } };
@@ -683,9 +780,9 @@ export const Over: Story = {
 // ---- 手机 ----
 
 export const PhonePermissions: Story = {
-  ...onPhone(Permissions, '手机 · 第 1 步，展开六步'),
+  ...onPhone(Permissions, '手机 · 第 1 步，展开七步'),
   play: async () => {
-    await userEvent.click(await next('系统授权 1 / 6'));
+    await userEvent.click(await next('系统授权 1 / 7'));
     await userEvent.click(await next('没做 Agent'));
     await body().findByRole('heading', { name: '登录你平时用的 Agent' });
   },
@@ -698,4 +795,14 @@ export const PhoneProject = onPhone(ProjectStep, '手机 · 第 5 步');
 export const PhoneFirstRun = onPhone(FirstRun, '手机 · 第 6 步');
 export const PhoneRunning = onPhone(Running, '手机 · 在跑');
 export const PhoneDone = onPhone(Done, '手机 · 设置完成');
+export const PhoneApp: Story = {
+  name: '手机 · 第 7 步',
+  globals: phone,
+  parameters: app({ joined: true, install: { userAgent: IPHONE, touchPoints: 5, prompt: 'none' } }),
+  play: async () => {
+    await body().findByRole('heading', { name: '装到这台 iPhone' });
+    // On a phone it is about the phone: the Server is told of the Mac's App only by a page that is installed.
+    expect(told()).toHaveLength(0);
+  },
+};
 export const PhoneCard = onPhone(Card, '手机 · 首页的卡片');

@@ -6,18 +6,22 @@ import {
   crdFlags,
   crdQuestions,
   crdRouterSessions,
+  deputyUnseenOf,
   featureOn,
+  isDeputy,
   lastActivityAt,
   pageCounts,
   planMember,
   reviewRequestsOf,
   routerRowNeedsUser,
+  waitsForUser,
   type AcceptancePage,
   type AttachmentRow,
   type BatchView,
   type CoordinatorRow,
   type Coordinators,
   type EntryRow,
+  type ReadMarks,
   type ReviewRequest,
   type SearchHit,
 } from '@vibench/coordinator';
@@ -56,6 +60,13 @@ const ATTEMPT_LIMIT = 10;
 type Worker = ReturnType<Coordinators['workers']>[number];
 type WorkerView = ReturnType<Coordinators['workerViews']>[number];
 type WorkerCounts = ReturnType<Coordinators['workerCounts']>;
+type QuestionDeputy = NonNullable<ReturnType<Coordinators['questions']>[number]['deputy']>;
+
+/** The user a read is for, and how far they got in each Coordinator. */
+export interface Reader {
+  user: string;
+  marks: ReadMarks;
+}
 
 /** When each Coordinator's Thread last grew, and whether the user has said anything in it. */
 function threadActivity(db: Tx, ids: string[]) {
@@ -75,19 +86,19 @@ function threadActivity(db: Tx, ids: string[]) {
 
 /**
  * The summaries of these Coordinators, in their order, by the same statements for any number of them and of
- * their Workers. counts: of their active Workers, when the caller has read them.
+ * their Workers. reader: the user they are for, with their marks; null: for every login, so nothing of one user is in
+ * it. counts: of their active Workers, when the caller has read them.
  */
 export function coordinatorSummaries(
   db: Tx,
   api: Coordinators,
   rows: CoordinatorRow[],
-  readSeqs: ReadonlyMap<string, number>,
+  reader: Reader | null,
   counts: WorkerCounts = api.workerCounts(rows.map((row) => row.id)),
 ): CoordinatorSummary[] {
-  const activity = threadActivity(
-    db,
-    rows.map((row) => row.id),
-  );
+  const ids = rows.map((row) => row.id);
+  const activity = threadActivity(db, ids);
+  const unseen = reader && deputyUnseenOf(db, ids, reader.user);
   const attentions = attentionByCoordinator(
     db,
     rows
@@ -108,7 +119,7 @@ export function coordinatorSummaries(
       createdAt,
       endedAt,
       lastActivityAt: at,
-      readSeq: readSeqs.get(id) ?? null,
+      readSeq: reader?.marks.get(id)?.seq ?? null,
       settledReply: row.settledReply,
       started,
       router: routerSummary(row),
@@ -120,12 +131,16 @@ export function coordinatorSummaries(
         return group;
       }),
       attentionCount: attention.length,
+      autopilot: row.autopilotSince !== null,
+      deputySeenSeq: reader?.marks.get(id)?.deputySeq ?? null,
+      deputyUnseen: unseen && (unseen.get(id) ?? 0),
     };
   });
 }
 
+/** Of the Coordinator's own Workers: the deputy is not one of them. */
 function countWorkers(id: string, workers: Worker[]): WorkerCounts {
-  const active = workers.filter((worker) => worker.status === 'active');
+  const active = workers.filter((worker) => worker.status === 'active' && !isDeputy(worker));
   const working = active.filter((worker) => worker.state?.state === 'working');
   return new Map([[id, { active: active.length, working: working.length }]]);
 }
@@ -155,6 +170,7 @@ function questionRows(db: Tx, ids: string[]) {
       createdAt: crdQuestions.createdAt,
       statusSince: crdQuestions.statusSince,
       status: crdQuestions.status,
+      deputy: crdQuestions.deputy,
     })
     .from(crdQuestions)
     .innerJoin(
@@ -171,8 +187,8 @@ function openQuestionGroups(rows: ReturnType<typeof questionRows>): QuestionGrou
   const groups = Map.groupBy(rows, (row) => row.askedEntry);
   return [...groups.values()]
     .flatMap((group): QuestionGroup[] => {
-      // Those cancelled since are of no concern to the user any more: only those that still wait are told.
-      const open = group.filter(({ status }) => status === 'open');
+      // Those cancelled since, and those the deputy looks at, are of no concern to the user: only those that wait for them.
+      const open = group.filter(waitsForUser);
       const firstOpen = open[0];
       if (!firstOpen) return [];
       const { question, impact, forWorker, askedEntry } = firstOpen;
@@ -247,7 +263,7 @@ export function attentionByCoordinator(tx: Tx, sources: { id: string; since: str
 
 function reviewAttention({ entry, at, note, artifacts }: ReviewRequest): OtherAttention {
   const files = artifacts.map(({ id, title, forUser }) => ({ id, title, forUser }));
-  return { kind: 'review', entry, artifacts: files, note, since: at };
+  return { kind: 'review', entry, artifacts: files, note, since: at, due: null };
 }
 
 /** The Router first, then what the user is asked, Questions and files to review, the longest wait first, then the Flags. */
@@ -309,7 +325,9 @@ export function coordinatorMeta(api: Pick<Coordinators, 'checksInForce'>, row: C
       quota_alerts: featureOn(row, 'quota_alerts'),
     },
     preference: row.preference,
+    ownGuidelines: row.ownGuidelines ?? [],
     checks: api.checksInForce(row),
+    autopilot: { on: row.autopilotSince !== null, reviewMinutes: row.autopilotReviewMinutes },
   };
 }
 
@@ -317,7 +335,15 @@ export function questionView(
   { coordinatorId: _id, ...question }: typeof crdQuestions.$inferSelect,
   references: ReturnType<Coordinators['questionReferences']>,
 ): CoordinatorQuestion {
-  return { ...question, ...references.get(question.n)! };
+  const { deputy } = question;
+  return { ...question, ...references.get(question.n)!, deputy: deputy && deputyView(deputy) };
+}
+
+/** What became of it with the deputy, every field given. */
+function deputyView(deputy: QuestionDeputy): NonNullable<CoordinatorQuestion['deputy']> {
+  if (deputy.state === 'judging') return { state: 'judging', why: null, sure: null, entry: null };
+  const { state, why, sure } = deputy;
+  return { state, why, sure, entry: deputy.state === 'decided' ? deputy.entry : null };
 }
 
 /** Every Artifact of a Coordinator, oldest first. */
@@ -381,7 +407,7 @@ export function coordinatorDetail(
   sessions: SessionsApi,
   row: CoordinatorRow,
   rev: number,
-  readSeqs: ReadonlyMap<string, number>,
+  reader: Reader,
 ): CoordinatorDetailVNext {
   const { id, goal, next, statusUpdatedAt: updatedAt } = row;
   const { lastSeq, stableSeq, pendingCount } = api.threadState(id);
@@ -391,7 +417,7 @@ export function coordinatorDetail(
     id,
     workers.map(({ worker }) => worker),
   );
-  const [summary] = coordinatorSummaries(db, api, [row], readSeqs, counts);
+  const [summary] = coordinatorSummaries(db, api, [row], reader, counts);
   const references = api.questionReferences(id);
   return {
     rev,
@@ -412,11 +438,11 @@ export function coordinatorDetail(
     router: coordinatorRouter(db, api, sessions, row, pendingCount),
     questions: api.questions(id).map((question) => questionView(question, references)),
     artifacts: artifactViews(api, id),
-    reviews: api.reviews(id),
+    reviews: api.reviews(id).map((review) => ({ ...review, due: null, started: null })),
     reminders: api.reminders(id),
     lastSeq,
     stableSeq,
-    readSeq: readSeqs.get(id) ?? null,
+    readSeq: summary!.readSeq,
   };
 }
 
@@ -669,6 +695,7 @@ export function workerView(row: Worker): CoordinatorWorkerRegistration {
     name,
     role,
     cwd,
+    worktree: row.inWorktree,
     agent,
     provider: agent === 'claude' ? row.provider : null,
     model,

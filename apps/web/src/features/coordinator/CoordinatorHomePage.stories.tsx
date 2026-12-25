@@ -25,6 +25,7 @@ import {
 import { CoordinatorHomePage } from './CoordinatorHomePage.tsx';
 import { CoordinatorWorkPage } from './CoordinatorWorkPage.tsx';
 import { useStoryOutbox } from '@/storybook/coordinator/outbox.ts';
+import { deputyCoordinator, overnight } from '@/storybook/scenes/coordinator-deputy.ts';
 import type { ThreadEntry } from '@/lib/coordinator-thread.ts';
 import { useDraftStore } from './use-draft-store.ts';
 
@@ -537,5 +538,21 @@ export const Advanced: Story = {
     await expect(within(menu).getByText('高级 · 可以读项目')).toBeVisible();
     await userEvent.click(within(menu).getByRole('menuitem', { name: /notes-site/ }));
     await waitFor(() => expect(createdWith).toEqual([{ projectId: 'p-notes', routerMode: 'in-project' }]));
+  },
+};
+
+export const Autopilot: Story = {
+  name: '列表：开着 autopilot 的有标记，deputy 定了没看过的写几题，关着的和现在一样',
+  args: {
+    start: () => {
+      const app = appStart();
+      return { ...app, coordinators: [deputyCoordinator(overnight), ...app.coordinators] };
+    },
+  },
+  play: async ({ canvasElement }) => {
+    const list = await within(canvasElement).findByRole('complementary', { name: '所有 Coordinator' });
+    const line = (name: RegExp) => within(list).getByRole('button', { name }).querySelector('.t2')!;
+    await expect(line(/对话导出/)).toHaveTextContent('vibench · 1 个在工作deputy 定了 4 题autopilot');
+    await expect(line(/Issue 全文搜索/)).not.toHaveTextContent(/deputy|autopilot/);
   },
 };

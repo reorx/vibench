@@ -52,6 +52,7 @@ import { z } from 'zod';
  * 40: fs.create makes a new file on the device and never changes one that is there.
  * 41: remove repo.prepare after the last server caller was retired.
  * 42: device permissions.
+ * 52: the welcome's sessionsConfig has stepDetailDays; the device clears the input and output of old steps (D26).
  * 51: agent_update_unsupported: an app updates the command line, as ChatGPT.app does its codex, which is found now (D26).
  * 50: background task details also have the command, its output file and how far that has got (D26).
  * 49: no message changes; an empty turn claude opens itself is no turn_ended any more (D26).
@@ -62,7 +63,7 @@ import { z } from 'zod';
  * 44: repo.validate reports the directory and optional repository root.
  * 43: repo.commits across local branches by author date.
  */
-export const PROTOCOL_VERSION = 51;
+export const PROTOCOL_VERSION = 52;
 
 /** Opaque identifier. The side that creates it picks the format. */
 export const idSchema = z.string().min(1);

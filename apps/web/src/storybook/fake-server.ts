@@ -21,6 +21,7 @@ import { usageCalls } from './fake-server/usage.ts';
 import { storageCalls } from './fake-server/storage.ts';
 import { workReportCalls } from './fake-server/work-reports.ts';
 import { appearanceCalls } from './fake-server/appearance.ts';
+import { type FakeInstall, fakeInstall } from './fake-server/install.ts';
 import { setupGuideCalls } from './fake-server/setup-guide.ts';
 import { claudeRuntimeCalls } from './fake-server/claude-runtime.ts';
 import { claudeApiCalls } from './fake-server/claude-api.ts';
@@ -151,6 +152,9 @@ export class FakeServer extends Stage {
 
   /** The system's passkey sheet the pages use in the stories (storybook/runtime.ts). */
   readonly webauthn: WebAuthn = fakeWebAuthn(this);
+
+  /** This browser's installing of the page as an App (storybook/runtime.ts). */
+  readonly install: FakeInstall = fakeInstall(this);
 
   /** This browser's Web Push the pages use in the stories (storybook/runtime.ts). */
   readonly pushClient: PushClient = fakePushClient(this);

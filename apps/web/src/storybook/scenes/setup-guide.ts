@@ -33,7 +33,7 @@ type Statuses = Partial<Record<SetupStepId, SetupStepStatus>>;
 
 /** Everything before this step is done, the phone skipped. */
 export function before(step: SetupStepId): Statuses {
-  const ids: SetupStepId[] = ['permissions', 'agents', 'defaults', 'phone', 'project', 'first_run'];
+  const ids: SetupStepId[] = ['permissions', 'agents', 'defaults', 'phone', 'project', 'first_run', 'app'];
   return Object.fromEntries(
     ids.slice(0, ids.indexOf(step)).map((id) => [id, id === 'phone' ? ('skipped' as const) : ('done' as const)]),
   );
@@ -246,11 +246,26 @@ function firstCoordinator(kind: 'starting' | 'running' | 'done' | 'limit'): Demo
   };
 }
 
-export function firstRunWorld(kind: Parameters<typeof firstCoordinator>[0]): World {
-  const done = kind === 'done';
-  const at = { ...before('first_run'), ...(done && { first_run: 'done' as const }) };
-  return guideWorld(at, {
-    coordinators: [firstCoordinator(kind)],
-    guide: { firstCoordinatorId: FIRST_RUN_ID, ...(done && { completedAt: ago(10), showCard: false }) },
+/** `app`: how the seventh step stands; done, with the first Coordinator done, the guide is over. */
+export function firstRunWorld(kind: Parameters<typeof firstCoordinator>[0], app: SetupStepStatus = 'todo'): World {
+  const statuses = kind === 'done' ? before('app') : before('first_run');
+  return guideWorld(
+    { ...statuses, app },
+    { coordinators: [firstCoordinator(kind)], guide: { firstCoordinatorId: FIRST_RUN_ID } },
+  );
+}
+
+// ---- 第 7 步 ----
+
+/** The first Coordinator has answered and only the App is left; `joined`: this Mac is in the relay. */
+export function appWorld({
+  joined = false,
+  ...parts
+}: Parameters<typeof guideWorld>[1] & { joined?: boolean } = {}): World {
+  return guideWorld(before('app'), {
+    coordinators: [firstCoordinator('done')],
+    guide: { firstCoordinatorId: FIRST_RUN_ID },
+    ...(!joined && { relayStatus: { membership: 'unjoined' as const } }),
+    ...parts,
   });
 }

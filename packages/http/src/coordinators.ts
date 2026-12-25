@@ -152,9 +152,16 @@ export interface CoordinatorReadResponse {
   readSeq: number;
 }
 
+/** API 200: PUT /api/coordinators/:id/deputy-seen, as `read` is: the user looked at what the deputy took, up to this entry. */
+export interface CoordinatorDeputySeenResponse {
+  deputySeenSeq: number;
+}
+
 export interface CoordinatorQuestionGroupAnswerInput {
   note?: string;
   answers: NumberedQuestionAnswer[];
+  /** API 200: changes what the deputy took. The Questions of the group that are not listed stay as they are. */
+  change?: true;
 }
 
 type SubmittedQuestionAnswer = (NumberedQuestionAnswer & { skipped?: false }) | { n: number; skipped: true };
@@ -186,7 +193,21 @@ export interface CoordinatorQuestion {
   status: 'proposed' | 'open' | 'answered' | 'cancelled' | 'skipped';
   statusSince: string;
   answer: CoordinatorQuestionAnswerInput | null;
+  /** The user's id, or `deputy` (API 200). */
   answeredBy: string | null;
+  /**
+   * API 200: what the deputy made of it. judging: it has it now, and the Question does not wait for the user yet.
+   * left: it is the user's, why says so; without why and sure, the deputy came to nothing. decided: it took the
+   * recommended option, entry being the question_decided that says so. Kept once the user answers or changes it.
+   * null: the deputy never had it.
+   */
+  deputy: {
+    state: 'judging' | 'left' | 'decided';
+    why: string | null;
+    /** How likely the user would take the recommended option, 0 to 100. */
+    sure: number | null;
+    entry: number | null;
+  } | null;
   cancelledBy: 'router' | 'system' | null;
   cancelReason: string | null;
   createdAt: string;
@@ -222,10 +243,31 @@ export type CoordinatorWorkerState = { since: string } & (
   | { state: 'waiting_system'; reason: { kind: DeviceWait } | ({ kind: 'usage_limit' } & UsageWait) }
 );
 
+/**
+ * API 204: the git worktree a Worker's session runs in, its cwd, as the device last saw it. missing: its directory was
+ * gone; recycled: it was removed, and is brought back when the Worker is reactivated.
+ */
+export interface CoordinatorWorkerWorktree {
+  name: string;
+  branch: string;
+  /** The branch it was started from and merges into. */
+  target: string;
+  state: Open<'active' | 'missing' | 'recycled'>;
+  /** Commits that are not in target. null, as dirty: git could not say, or nobody looked yet. */
+  ahead: number | null;
+  /** Files with changes that are not committed. */
+  dirty: number | null;
+  /** Its commits are in target; null: there is none on it yet, or git could not say. */
+  integrated: boolean | null;
+  observedAt: string | null;
+}
+
 export interface CoordinatorWorker {
   name: string;
   role: string | null;
   cwd: string;
+  /** API 204: null: the session runs in no worktree the system made, in the project directory as a rule. */
+  worktree: CoordinatorWorkerWorktree | null;
   agent: AgentId;
   provider: Open<ClaudeProvider> | null;
   model: string | null;
@@ -438,6 +480,43 @@ type SystemEvent =
       by: string;
       inForce: { agent: string; window: string; below: number; alertSeq: number }[];
     }
+  /**
+   * API 204: the system removed a worktree that nobody had used since `since`, everything in it committed and in target.
+   * preservedPath: where its tmp/ was copied to. Expects info.
+   */
+  | {
+      event: 'worktree_recycled';
+      name: string;
+      path: string;
+      branch: string;
+      target: string;
+      branchDeleted: boolean;
+      preservedPath: string | null;
+      since: string;
+    }
+  /** API 204: nobody used a worktree as long, and the system left it, for what git said then (seen); expects act, once. */
+  | {
+      event: 'worktree_idle';
+      name: string;
+      path: string;
+      branch: string;
+      target: string;
+      seen: {
+        exists: boolean;
+        branchExists: boolean;
+        ahead: number | null;
+        dirty: number | null;
+        integrated: boolean | null;
+      };
+      since: string;
+    }
+  /** API 204: on reopening, the worktree the sessions of these Workers run in could not be brought back; expects act. */
+  | { event: 'worktree_restore_failed'; name: string; path: string; workers: string[]; problem: string }
+  /**
+   * API 201: the user's own guidelines for this Coordinator, `lines` as they are after `changes`. By the user it goes
+   * to the Router and expects info; the Router's own change is for the user only.
+   */
+  | { event: 'guidelines_changed'; by: Open<'user' | 'router'>; lines: string[]; changes: CoordinatorGuidelineChange[] }
   | { event: 'proposal_reminder' }
   /** What stood for review_reminder before API 178, its files in `links`: nothing writes it now, old Threads have it. */
   | { event: 'approval_reminder' }
@@ -448,6 +527,20 @@ type SystemEvent =
   | { event: 'review_reminder'; files: { id: string; why: 'for_user' | 'revised' | 'plan' }[] }
   /** API 199: the user reported the Flags in `links` as handled and a turn that read it did nothing with them. */
   | { event: 'flag_reminder' }
+  /** API 200: the user turned autopilot on (expects act) or off (info). by: their id. Not written for the minutes alone. */
+  | { event: 'autopilot_switched'; on: boolean; by: string }
+  /**
+   * API 200: what the deputy made of a group of Questions, `group` their askedEntry, by number. Expects act once it
+   * took any; with none taken, to and expects are null and the Thread does not show it.
+   */
+  | {
+      event: 'question_decided';
+      group: number;
+      decided: { n: number; option: string; why: string; sure: number }[];
+      left: number[];
+    }
+  /** API 200: nothing came from the user on the files in `links` within the minutes set for autopilot; expects act. */
+  | { event: 'review_due'; minutes: number }
   | { event: 'questions_cancelled'; worker: string; questions: string[] }
   | { event: 'taken_over'; worker: string }
   | { event: 'handed_back'; worker: string; summary?: false }
@@ -684,7 +777,14 @@ interface EntryContent {
     /** Legacy marker for the first message of a direct conversation in the Worker's session. */
     opens?: true;
   };
-  'user.answer': CoordinatorQuestionAnswerInput | { answers: SubmittedQuestionAnswer[]; note?: string };
+  'user.answer':
+    | CoordinatorQuestionAnswerInput
+    | {
+        answers: SubmittedQuestionAnswer[];
+        note?: string;
+        /** API 200: those among them the deputy had taken otherwise, with the option it took. */
+        changed?: { n: number; from: string }[];
+      };
   'system.event': SystemEvent;
   'router.call':
     | (ToolCall & { builtin?: false; overview?: CoordinatorOverviewCard; recap?: { from: number; until: number } })
@@ -799,6 +899,8 @@ type CoordinatorAttention =
       /** What starts after LGTM, in the Router's words. */
       note: string | null;
       since: string;
+      /** API 200: as on a CoordinatorReview, the earliest of those not started. */
+      due: string | null;
     }
   | { kind: 'router'; since: string }
   | { kind: 'flag'; n: number; title: string; impact: string; since: string };
@@ -826,6 +928,12 @@ export interface CoordinatorSummary {
    */
   attention: CoordinatorAttention[];
   attentionCount: number;
+  /** API 200: whether autopilot is on. */
+  autopilot: boolean;
+  /** API 200: up to which entry the user looked at what the deputy took. Null: never, and on shared events. */
+  deputySeenSeq: number | null;
+  /** API 200: how many Questions the deputy took since. Null on shared events. */
+  deputyUnseen: number | null;
 }
 
 export interface CoordinatorListResponse {
@@ -852,6 +960,8 @@ export interface CreateCoordinatorInput {
 
 export interface CoordinatorMeta {
   preference: CoordinatorPreference | null;
+  /** API 201: the user's own guidelines for this Coordinator alone, before those of the file. [] without. */
+  ownGuidelines: string[];
   projectId: string;
   deviceId: string;
   cwd: string;
@@ -874,6 +984,11 @@ export interface CoordinatorMeta {
     default: CoordinatorAgentChoice;
   };
   checks: CoordinatorChecks;
+  /**
+   * API 200: off unless the user turned it on, and once the Coordinator ends. reviewMinutes: how long a plan or a
+   * design waits for them while it is on, null for ever; kept while it is off.
+   */
+  autopilot: { on: boolean; reviewMinutes: number | null };
 }
 
 /** API 184: what the checks of Tasks and Flags go by now, the file's or the defaults. */
@@ -885,6 +1000,8 @@ export interface CoordinatorChecks {
   flagEveryMs: number;
   muteTaskMaxMs: number;
   muteFlagMaxMs: number;
+  /** API 204: how long a worktree nobody uses stays before the system recycles it. */
+  worktreeAfterMs: number;
 }
 
 export type WorkerColor = Open<'blue' | 'teal' | 'green' | 'violet' | 'magenta'>;
@@ -1051,6 +1168,13 @@ export interface CoordinatorReview {
   comments: number;
   /** Why it was withdrawn. */
   reason: string | null;
+  /**
+   * API 200: when work starts on it unless the user says something first. Null with autopilot off or no limit, for an
+   * acceptance page, and once dealt with or started.
+   */
+  due: string | null;
+  /** API 200: when work started on this version without a word from the user, who can still give one. */
+  started: string | null;
 }
 
 /** A file the user attached to their words. Its bytes: GET /api/coordinators/:id/files/:fileId. */
@@ -1372,6 +1496,26 @@ export interface UpdateCoordinatorInput {
   title?: string;
   /** API 189: turns the quota alerts of this Coordinator on or off. */
   quotaAlerts?: boolean;
+  /**
+   * API 200: at least one of the two, the other stays. reviewMinutes: 1 to 1440, null for ever. 409 deputy_unavailable:
+   * no model the deputy can run on, so it cannot be turned on.
+   */
+  autopilot?: { on?: boolean; reviewMinutes?: number | null };
+}
+
+/** One line of a Coordinator's own guidelines that changed. n: its number, of a removed one the number it had. */
+export interface CoordinatorGuidelineChange {
+  kind: Open<'added' | 'changed' | 'removed'>;
+  n: number;
+  text: string;
+  /** changed: the text before. */
+  from?: string;
+}
+
+/** API 201: PUT /api/coordinators/:id/guidelines. All the lines, and all those the user saw as they changed them. */
+export interface CoordinatorGuidelinesInput {
+  lines: string[];
+  was: string[];
 }
 
 export interface CoordinatorRouterSwitchResponse extends CoordinatorRetryResponseVNext {
@@ -1481,6 +1625,10 @@ export interface CoordinatorPreference {
    * Router is given the instructions. Empty: no rules. Absent in snapshots of before.
    */
   quotaAlerts?: { agent: string; below: number; instructions: string }[];
+  /** API 204: `worktrees` of the file: how long one that nobody uses stays, in ms; null the default. Absent as above. */
+  worktrees?: { recycleAfterMs: number | null };
+  /** API 200: what the deputy runs on. Absent in snapshots of before. */
+  deputy?: { models: CoordinatorPreferredModel[] };
 }
 
 export interface CoordinatorPreferenceReloadResponse extends CoordinatorRenameResponse {

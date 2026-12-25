@@ -142,6 +142,9 @@ sync.coordinators.pushNow = () => performance.now() + server.coordinatorElapsed;
 /** The system's passkey sheet, doing what the story's world says (`world.webauthn`). */
 export const webauthn = server.webauthn;
 
+/** Installing the page as an App, as the story's world has it (`world.install`). */
+export const appInstall = server.install;
+
 /** This browser's Web Push, doing what the story's world says (`world.push`). */
 export const push = server.pushClient;
 

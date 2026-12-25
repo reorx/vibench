@@ -245,6 +245,7 @@ export function createRuntime(config: Config, options: RuntimeOptions = {}): Run
             serverUrl: agentAccess.serverUrl(hello.dispatcher.id),
             idleTimeoutMs: config.idleTimeoutMs,
             autoResume: config.autoResume,
+            stepDetailDays: config.stepDetailRetentionDays,
             declineWords: declineWords(),
           },
         };
@@ -339,6 +340,7 @@ export function createRuntime(config: Config, options: RuntimeOptions = {}): Run
     db,
     gateway,
     secret: config.agentKey,
+    stepDetailDays: config.stepDetailRetentionDays,
     resolveClaudeApi: (deviceId, userId) => resolveClaudeApi(gateway, deviceId, claudeApiCredentials, userId),
     credentialBalance: ({ userId, version, at, low }) => {
       if (low) claudeApiCredentials.markBalanceLow(userId, at, version);

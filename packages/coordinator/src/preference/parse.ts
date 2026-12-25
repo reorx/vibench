@@ -86,6 +86,8 @@ function inspect(root: Mapping, report: (path: Path, message: string, warning?: 
   unknownKeys(own, fields.router, [key]);
   if (mapping(own)) unknownKeys(own.checks, fields.checks, [key, 'checks']);
   unknownKeys(root.worker, fields.worker, ['worker']);
+  unknownKeys(root.deputy, fields.deputy, ['deputy']);
+  unknownKeys(root.worktrees, fields.worktrees, ['worktrees']);
   inspectQuotaAlerts(root.quota_alerts);
   if (!Array.isArray(root.roles)) return;
   const names = new Set<string>();

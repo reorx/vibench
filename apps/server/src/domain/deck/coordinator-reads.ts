@@ -4,7 +4,9 @@ import {
   crdWorkerSessions as registrations,
   crdWorkers,
   DEFAULTS,
+  deputyUnseenOf,
   featureOn,
+  notDeputy,
   routerRowNeedsUser,
   workerIsWorking,
 } from '@vibench/coordinator';
@@ -29,6 +31,7 @@ function sources(tx: Tx, where?: SQL) {
       createdAt: c.createdAt,
       endedAt: c.endedAt,
       features: c.features,
+      autopilotSince: c.autopilotSince,
       // Not the snapshot itself, which is long.
       quotaRules: sql<number | null>`json_array_length(${c.preference}, '$.quotaAlerts')`,
     })
@@ -107,7 +110,7 @@ function workers(tx: Tx, ids: string[], failureCap: number) {
           ),
         ),
       )
-      .where(and(inArray(w.coordinatorId, batch), eq(w.status, 'active')))
+      .where(and(inArray(w.coordinatorId, batch), eq(w.status, 'active'), notDeputy()))
       .all(),
   );
   const facts = runnableSessionFacts(
@@ -223,7 +226,14 @@ function threadSummaries(tx: Tx, ids: string[]) {
   return new Map(rows.map((row) => [row.id, row]));
 }
 
-export function coordinatorRows(tx: Tx, projectId: string | undefined, now: Date, failureCap?: number) {
+/** user: whose marks count; without one, nothing of a user is in it. */
+export function coordinatorRows(
+  tx: Tx,
+  projectId: string | undefined,
+  now: Date,
+  failureCap?: number,
+  user?: string,
+) {
   const window = 7 * 86400000;
   const selected = sources(
     tx,
@@ -243,6 +253,7 @@ export function coordinatorRows(tx: Tx, projectId: string | undefined, now: Date
   const ids = selected.map((r) => r.id);
   const issuesById = linkedIssues(tx, ids);
   const threads = threadSummaries(tx, ids);
+  const unseen = user === undefined ? null : new Map(batches(ids, (batch) => [...deputyUnseenOf(tx, batch, user)]));
   const rows: DeckCoordinatorRow[] = selected.map((row) => ({
     ...refs.get(row.id)!,
     projectId: row.projectId,
@@ -253,6 +264,8 @@ export function coordinatorRows(tx: Tx, projectId: string | undefined, now: Date
     started: !!threads.get(row.id)?.started,
     lastActivityAt: threads.get(row.id)?.at ?? null,
     quotaAlerts: row.quotaRules ? (featureOn(row, 'quota_alerts') ? 'on' : 'off') : null,
+    autopilot: row.autopilotSince !== null,
+    deputyUnseen: unseen && (unseen.get(row.id) ?? 0),
   }));
   const time = (r: DeckCoordinatorRow) => r.endedAt ?? r.lastActivityAt ?? r.createdAt;
   rows.sort(

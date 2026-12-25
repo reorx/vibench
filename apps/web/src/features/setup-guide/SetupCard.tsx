@@ -10,7 +10,7 @@ import './setup-guide.css';
 
 // 设置向导 outside of itself: the home page's card, and its line in the menu.
 
-/** On the home page until the six steps are over or the user closes it; the menu's line stays. */
+/** On the home page until the seven steps are over or the user closes it; the menu's line stays. */
 export function SetupCard() {
   const guide = useSetupGuide().data;
   const decide = useSetupDecision();

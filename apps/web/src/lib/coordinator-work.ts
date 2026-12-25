@@ -465,7 +465,8 @@ export function workerInputNote(
     item.origin === 'coordinator_brief' ||
     item.origin === 'coordinator_handback' ||
     item.origin === 'coordinator_worker' ||
-    item.origin === 'coordinator_wait_check'
+    item.origin === 'coordinator_wait_check' ||
+    item.origin === 'coordinator_questions'
   )
     return { text: serverMessageLine(item.origin, 'delivered'), place: 'above' };
   return null;

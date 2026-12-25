@@ -118,6 +118,8 @@ export { allowResponse } from './adapters/allow.ts';
 // The server reads a replicated session as the old module's columns (facts.ts): its inputs not handled yet are work.
 // among: a read of many rows by one parameter, for the packages that read their own tables beside these.
 export { among, inputsUnhandled } from './reads.ts';
+// The commands whose steps are never cleared are the ones the server's work report tells the commits by.
+export { commandText, makesCommit } from './step-details.ts';
 export * from './remote/index.ts';
 export * from './device/index.ts';
 export type * from './types.ts';

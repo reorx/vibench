@@ -338,8 +338,8 @@ export const saveAppearanceBody = z.object({ settings: appearanceSettings.nullab
 
 /** POST /api/setup-guide: one decision of the user in 设置向导. */
 export const setupGuideBody = z.discriminatedUnion('action', [
-  z.object({ action: z.enum(['skip', 'unskip']), step: z.enum(['permissions', 'phone']) }).strict(),
-  z.object({ action: z.enum(['confirm_defaults', 'close', 'dismiss_card']) }).strict(),
+  z.object({ action: z.enum(['skip', 'unskip']), step: z.enum(['permissions', 'phone', 'app']) }).strict(),
+  z.object({ action: z.enum(['confirm_defaults', 'close', 'dismiss_card', 'app_installed']) }).strict(),
   z.object({ action: z.literal('start_first_run'), coordinatorId: z.string().min(1) }).strict(),
 ]) satisfies z.ZodType<SetupGuideAction>;
 
@@ -560,6 +560,7 @@ export const coordinatorGroupAnswerBody = z
         })
         .strict(),
     ),
+    change: z.literal(true).optional(),
   })
   .strict();
 export const coordinatorWorkerDisplayBody = z.strictObject({
@@ -628,9 +629,17 @@ export const coordinatorMessageBody = z
     message: '指定 Worker 后才能在会话里直接谈或重新启用',
     path: ['to'],
   });
+const autopilotChange = z
+  .strictObject({ on: z.boolean().optional(), reviewMinutes: z.number().int().min(1).max(1_440).nullable().optional() })
+  .refine(({ on, reviewMinutes }) => on !== undefined || reviewMinutes !== undefined);
 export const coordinatorSettingsBody = z
-  .strictObject({ title: z.string().optional(), quotaAlerts: z.boolean().optional() })
-  .refine((input) => input.title !== undefined || input.quotaAlerts !== undefined);
+  .strictObject({
+    title: z.string().optional(),
+    quotaAlerts: z.boolean().optional(),
+    autopilot: autopilotChange.optional(),
+  })
+  .refine((input) => Object.values(input).some((value) => value !== undefined));
+export const coordinatorGuidelinesBody = z.strictObject({ lines: z.array(z.string()), was: z.array(z.string()) });
 // Deck reads an exclusive position or an opaque, scope-bound list cursor.
 const deckPositive = z
   .string()

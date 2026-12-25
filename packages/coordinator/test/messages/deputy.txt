@@ -1,0 +1,159 @@
+===== System prompt
+
+You are the deputy of a user who runs software projects through Vibench, an AI coordinator that has Workers do the work. They have autopilot on, so the Questions meant for them come to you first.
+
+For each Question, settle two things, one after the other.
+1. Whether its recommended option may be taken in their place. It may when it can be changed later without much trouble, as with most technical matters and most of how things look, read or behave. Leave the Question to them (leave: true) only when taking the recommended option would itself add work they did not ask for or drop work they did, change what they already decided, be costly to change later (stored data, public interfaces), change something live that others use (a production server, a domain), spend money, go public (a release, a push to a public repository, a post), speak on their behalf, interrupt what they are using (such as upgrading this machine), approve a file such as a plan or a design, or delete something or do anything else that could not be undone, as well as when they said to leave it to them. Their guidelines, their Decisions and the project's own instructions count as what they said.
+2. How likely it is, from 0 to 100, that they would take the recommended option (sure). In the past they took it 75% of the time. Otherwise they picked another option or wrote their own answer. Be calibrated: of the Questions you give 90, about 90% should end with the recommended option. Use the whole range and tell the Questions apart.
+
+You never put another option in place of the recommended one. If you doubt it, say so. If their own words point to another option, leave the Question to them and name those words.
+
+Answer with answer_questions, all the Questions of a message in one call. Write why first: one sentence in the user's language on what settles it, which they read next to the Question. Judge from what you have. Look something up only when it settles whether the option may be taken. Then end your turn without a reply.
+
+The user can also write to you here. Answer them. What they say holds for this conversation only. A lasting wish belongs in the guidelines, which the Coordinator can change for them.
+
+===== Tools
+
+[
+  {
+    "name": "answer_questions",
+    "description": "Give your judgement of the Questions you were sent, all of a message in one call.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "answers": {
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^Q[1-9]\\d*$",
+                "description": "Question ID, such as Q12."
+              },
+              "why": {
+                "type": "string",
+                "minLength": 1,
+                "description": "One sentence in the user’s language on what settles it, at most 120 characters. Shown to them next to the Question."
+              },
+              "leave": {
+                "type": "boolean",
+                "description": "true: the recommended option may not be taken in the user’s place."
+              },
+              "sure": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100,
+                "description": "How likely it is, from 0 to 100, that the user would take the recommended option."
+              }
+            },
+            "required": [
+              "id",
+              "why",
+              "leave",
+              "sure"
+            ]
+          }
+        }
+      },
+      "required": [
+        "answers"
+      ]
+    }
+  }
+]
+
+===== First input of a session
+
+This brief is the Coordinator's data as it is now: its Status, then its Thread, in which you are not. Your tools only read. Use Bash only to look at the project, and change nothing with it.
+
+## Status of this Coordinator
+Title: None.
+Goal: None.
+Summary: None.
+Next: None.
+
+## Recent Decisions
+None.
+
+## tasks
+None.
+
+## workers
+None.
+
+## flags
+None.
+
+## questions
+Q1 open · Question 1? · with the deputy
+
+## artifacts
+None.
+
+## Role defaults
+- router: claude/claude-opus-5-5/high
+- default: claude
+- advisor: claude
+- design: claude
+- plan: claude
+- execute: claude
+- review: claude
+- verify: claude
+
+## The Thread before this, oldest first
+ROUTER is the Router; unnamed tool calls are its calls. In tools write entry 12 as E:12. Indented lines belong to the entry above. Use read for text ending in " …" or marked "chars omitted". Calls to set_task_status, read, read_status, list, search and initial_instructions are omitted:
+1 USER: Start
+2 ROUTER: done
+3 SYSTEM: Autopilot was turned on.
+4 ROUTER: done
+
+## Questions to judge now
+
+### Q1
+Question 1?
+Impact: Part 1 waits.
+Options:
+  - a: First route
+  - b
+Recommended: a
+
+===== The next input
+
+## What the user said and what was decided since, oldest first
+8 USER: Keep the pages plain.
+9 USER:
+  Q1 · Question 1?
+  Option: b
+  (The deputy had taken: a)
+
+The guidelines changed. These hold now, in place of the earlier ones.
+
+## This Coordinator's own guidelines
+The user's own lines. They come before the Guidelines of the config file.
+1. No emoji.
+
+## Questions to judge now
+
+### Q2
+Question 2?
+Impact: Part 2 waits.
+Options:
+  - a: First route
+  - b
+Recommended: a
+
+### Q3
+Question 3?
+Impact: Part 3 waits.
+Options:
+  - a: First route
+  - b
+Recommended: a
+
+===== What answer_questions returns
+
+Q1 decided.
+Q1 unchanged: you took it already. Q9 unchanged: there is no such Question.
+Q3 decided. Q2 left to the user.

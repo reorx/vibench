@@ -65,6 +65,8 @@ const review = (
   at: clock(15, 30),
   comments: state === 'comments' ? 2 : 0,
   reason: null,
+  due: null,
+  started: null,
   ...fields,
 });
 
@@ -132,6 +134,7 @@ describe('哪些文件在等用户', () => {
         artifacts: [{ id: 'A3-1', title: '搜索接口的 plan', forUser: '分页的取舍' }],
         note: '看完就开工',
         since: clock(15, 0),
+        due: null,
       },
       {
         kind: 'review',
@@ -139,6 +142,7 @@ describe('哪些文件在等用户', () => {
         artifacts: [{ id: 'A8-1', title: 'CLI 的用法', forUser: null }],
         note: null,
         since: clock(15, 10),
+        due: null,
       },
     ]);
   });

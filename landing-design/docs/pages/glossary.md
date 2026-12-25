@@ -144,9 +144,9 @@ Vibench 的首页，把所有项目里「等你处理」的事、正在做的 Co
 ## 设置和运行
 
 ### 设置向导
-<!-- 事实：装好后在浏览器里走的六步：系统授权、Agent、默认配置、手机、第一个 Project、跑第一个 Coordinator；和终端里的 vibench setup 不是一回事（kb/docs/glossary.md「设置向导」；facts: U-setup-1） -->
+<!-- 事实：装好后在浏览器里走的七步：系统授权、Agent、默认配置、手机、第一个 Project、跑第一个 Coordinator、安装 App；和终端里的 vibench setup 不是一回事（kb/docs/glossary.md「设置向导」；facts: U-setup-1） -->
 <!-- 事实：没走完时菜单里有「设置向导」，首页有「设置还差 N 步」的卡片（facts: U-setup-5、U-setup-6） -->
-装完 Vibench 后在浏览器里走的六步（系统授权、Agent、默认配置、手机、第一个 Project、跑第一个 Coordinator），和终端里的 `vibench setup` 不是一回事。没走完时，首页有「设置还差 N 步」的卡片，菜单里有「设置向导」。
+装完 Vibench 后在浏览器里走的七步（系统授权、Agent、默认配置、手机、第一个 Project、跑第一个 Coordinator、安装 App），和终端里的 `vibench setup` 不是一回事。没走完时，首页有「设置还差 N 步」的卡片，菜单里有「设置向导」。
 
 ### 系统授权
 <!-- 事实：macOS「隐私与安全性」里给 Vibench 的权限：完全磁盘访问、辅助功能、屏幕录制、控制其他 App、本地网络、开发者工具；记在 Vibench 名下（kb/docs/glossary.md「系统授权」；facts: U-perm-1…U-perm-7） -->
@@ -154,7 +154,7 @@ macOS「隐私与安全性」里给 Vibench（`Vibench.app`）的权限，包括
 
 ### 配置文件
 <!-- 事实：~/.agents/coordinator.yaml，写着 Coordinator 和各角色用什么模型；项目里的 .agents/coordinator.yaml 会整份替换它；都没有就用内置配置；删掉就回到内置配置；想改直接跟 Coordinator 说（foundation 00-terms.md coordinator.yaml；facts: P1b、U-defaults-2、U-defaults-3） -->
-`~/.agents/coordinator.yaml`，写着 Coordinator 和各角色用什么模型；项目里的 `.agents/coordinator.yaml` 会整份替换它。都没有就用内置配置，删掉也会回到内置配置；平时想改，直接跟 Coordinator 说就行。
+`~/.agents/coordinator.yaml`，写着 Coordinator 和各角色用什么模型；项目里的 `.agents/coordinator.yaml` 会整份替换它。都没有就用内置配置，删掉也会回到内置配置；平时想改，直接跟 Coordinator 说就行。只给一个 Coordinator 定的规矩不写在这里，在它的[标题菜单](coordinator-ui.md#顶栏与标题菜单)里加。
 
 ### 额度
 <!-- 事实：你那家订阅的用量限制；页面上写剩余；用完时 Claude、Codex 会等恢复后自己接着做，Antigravity 会停下来，要你点「重试」（kb/docs/glossary.md「额度」；facts: G2-2、U-quota；一律写按钮上的「重试」，已定 J2） -->

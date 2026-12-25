@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { createAnswerStore } from '../src/lib/coordinator-answer-draft.ts';
-import { pick, skip, submission, write } from '../src/lib/coordinator-answers.ts';
+import { answersFor, panelQuestions, pick, skip, submission, write } from '../src/lib/coordinator-answers.ts';
 import type { DraftStorage } from '../src/lib/question-draft.ts';
-import { question } from '../src/storybook/coordinator/build.ts';
+import { decided, judging, question } from '../src/storybook/coordinator/build.ts';
 
 // The panel's drafts in the tab's storage, one per Coordinator and group, and the submission each may
 // be waiting on (grouped-questions.md「草稿」): a reload keeps them, logging out or forgetting the
@@ -86,6 +86,18 @@ describe('面板草稿', () => {
     expect(submission(cancelled, draft)).toEqual([{ n: 1, option: '是' }]);
   });
 
+  it('写到一半被 deputy 定了：写的还在，刷新后再开面板也在，提交就带上它', () => {
+    const { area } = storage();
+    const asked = first.map((each) => (each.n === 1 ? { ...each, ...judging() } : each));
+    const store = createAnswerStore(() => area);
+    store.change('crd_a', 10, (draft) => write(draft, 1, '  先别重试\n看看原因'));
+    expect(panelQuestions(asked, store.draft('crd_a', 10, asked), { had: [] })).toHaveLength(3);
+    const taken = asked.map((each) => (each.n === 1 ? { ...each, ...decided('是', '能改回来', 90, 12) } : each));
+    const draft = createAnswerStore(() => area).draft('crd_a', 10, taken);
+    expect(panelQuestions(taken, draft, { had: [] }).map(({ n }) => n)).toEqual([1, 2, 3]);
+    expect(answersFor(taken, draft, { had: [] })).toEqual({ answers: [{ n: 1, text: '  先别重试\n看看原因' }] });
+  });
+
   it('存储拿不到、读写抛错：不抛出去，这个标签里照样能填', () => {
     const refusing = () => {
       throw new Error('denied');
@@ -137,6 +149,20 @@ describe('提交中', () => {
     expect(store.sending('crd_a', 10)).toBe(false);
     expect(store.draft('crd_a', 10, first)).toEqual({});
     expect(store.draft('crd_a', 20, second)).toEqual({ 4: { option: '否', text: '', skipped: false } });
+  });
+
+  it('只改一道的那次：成了只清掉那道的草稿，同组别的题和整组补充还在', async () => {
+    const { area } = storage();
+    const store = createAnswerStore(() => area);
+    store.change('crd_a', 10, (draft) => ({ ...pick(write(draft, 2, '还没想好'), 1, '否'), note: '一起上线', current: null }));
+    expect(await store.submit('crd_a', 10, () => Promise.reject(new Error('x')), words, [1])).toBe(false);
+    expect(store.draft('crd_a', 10, first)[1]).toMatchObject({ option: '否' });
+    expect(await store.submit('crd_a', 10, () => Promise.resolve(), words, [1])).toBe(true);
+    expect(store.draft('crd_a', 10, first)).toEqual({ 2: { text: '还没想好', skipped: false }, note: '一起上线' });
+    // Nothing else was written: nothing is kept.
+    store.change('crd_a', 20, (draft) => pick(draft, 4, '否'));
+    await store.submit('crd_a', 20, () => Promise.resolve(), words, [4]);
+    expect(store.draft('crd_a', 20, second)).toEqual({});
   });
 
   it('没成：草稿留着，原因记在这一组上，能再发', async () => {

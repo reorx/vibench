@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import type { AgentEntry, CoordinatorMeta } from '@/lib/api/types.ts';
+import { type Ref, useState } from 'react';
+import type { AgentEntry, CoordinatorGuidelinesInput, CoordinatorMeta } from '@/lib/api/types.ts';
 import { commandFailure } from '@/lib/coordinator-error.ts';
 import {
   checkWords,
@@ -21,6 +21,7 @@ import {
   startSource,
   type TwoOptions,
 } from '@/lib/start-preference.ts';
+import { type HoldsWords, OwnGuidelines } from './OwnGuidelines.tsx';
 import {
   ConfigNote,
   COORDINATOR_ABOUT,
@@ -41,9 +42,9 @@ import {
 } from './preference.tsx';
 
 /**
- * The settings a Coordinator runs on, read only: the same groups as the start options, with what differs from
- * the file in blue and since when. `session`: the one at work, to say what it does not follow yet; null
- * after an End.
+ * The settings a Coordinator runs on: the guidelines of its own, which are changed here, and what its file says,
+ * read only: the same groups as the start options, with what differs from the file in blue and since when.
+ * `session`: the one at work, to say what it does not follow yet; null after an End.
  */
 export function PreferenceSection({
   meta,
@@ -51,6 +52,8 @@ export function PreferenceSection({
   session,
   entries,
   reload,
+  saveGuidelines,
+  holds,
 }: {
   meta: CoordinatorMeta;
   switchRequested?: boolean;
@@ -58,6 +61,9 @@ export function PreferenceSection({
   entries: AgentEntry[] | undefined;
   /** Reads the files again; gives the settings it took back. Not after an End. */
   reload?: () => Promise<string[]>;
+  /** Replaces its own guidelines. Not after an End. */
+  saveGuidelines?: (input: CoordinatorGuidelinesInput) => Promise<unknown>;
+  holds?: Ref<HoldsWords>;
 }) {
   const { preference, routerMode, features } = meta;
   // Opened before there were config files: no settings of a file, or such settings with changes made on the way.
@@ -71,7 +77,7 @@ export function PreferenceSection({
     '配置文件',
     <ConfigNote why={source?.why ?? ''}>
       改了文件，点「重新读取」才用上。Coordinator 的模型和读项目从它的下一条会话起生效，Worker
-      的只影响之后新开的。开工时选的和你用「换个模型」选的会保留，中途改的会取消。
+      的只影响之后新开的。这个 Coordinator 自己的 Guidelines、开工时选的和你用「换个模型」选的会保留，中途改的会取消。
     </ConfigNote>,
   );
   const [result, setResult] = useState<{ text: string; failed: boolean } | null>(null);
@@ -93,7 +99,7 @@ export function PreferenceSection({
       )
       .finally(() => setPending(false));
   };
-  const { hours, checks, mute } = checkWords(meta.checks);
+  const { hours, checks, mute, worktree } = checkWords(meta.checks);
   const alertRules = preference?.quotaAlerts ?? [];
   const model = coordinatorModel(modelRow(settings.router.models), {
     session,
@@ -104,6 +110,8 @@ export function PreferenceSection({
   });
   return (
     <section aria-label="配置">
+      <OwnGuidelines lines={meta.ownGuidelines} save={saveGuidelines} holds={holds} />
+      {(saveGuidelines || meta.ownGuidelines.length > 0) && <hr />}
       <Line
         acts={
           reload && (
@@ -140,8 +148,9 @@ export function PreferenceSection({
           <CoordinatorNote>
             <b>定期检查</b>：系统定时看一遍没做完的 Task 和开着的 Flag，把停了太久的告诉 Coordinator。Flag
             只在工作时段里看，时间按运行 Vibench 的那台电脑算。<b>额度提醒</b>：Agent 的 7
-            天额度低于你定的线时，把你写的要求告诉 Coordinator，配置文件里写了才有。想改工作时段、定期检查和额度提醒，改配置文件里的{' '}
-            <code>work_hours</code>、<code>checks</code> 和 <code>quota_alerts</code>
+            天额度低于你定的线时，把你写的要求告诉 Coordinator，配置文件里写了才有。<b>worktree 回收</b>：这个 Coordinator
+            建的 worktree 太久没人用，系统就删掉它的目录和分支，里面的 tmp/ 会留一份。想改这几项，改配置文件里的{' '}
+            <code>work_hours</code>、<code>checks</code>、<code>quota_alerts</code> 和 <code>worktrees</code>
             ，再点「重新读取」。其他几项直接告诉 Coordinator 就行。
           </CoordinatorNote>
         }
@@ -178,13 +187,19 @@ export function PreferenceSection({
           <span className="pf-value">{checks}</span>
           <Hint words={[mute]} />
         </Row>
+        <Row name="worktree 回收">
+          <span className="pf-value">{worktree}</span>
+          <Hint words={['还有没合入的提交或没提交的文件就不回收，让 Coordinator 处理']} />
+        </Row>
         {alertRules.length > 0 && <QuotaAlertRules rules={alertRules} on={features.quota_alerts} />}
         {preference && (!legacy || preference.guidelines) && (
           <Guidelines
             text={preference.guidelines}
             mark={mark('guidelines')}
             note={
-              <GuidelinesNote>想改的话，直接告诉 Coordinator：可以只改这一次，也可以让它写回配置文件。</GuidelinesNote>
+              <GuidelinesNote>
+                这里的来自配置文件，用同一份文件的 Coordinator 都照着做。只想改这一个 Coordinator，用上面的「只在这个 Coordinator 的 Guidelines」；都要改，就改配置文件，再点「重新读取」。
+              </GuidelinesNote>
             }
           />
         )}

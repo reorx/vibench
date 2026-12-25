@@ -1,5 +1,14 @@
 # 更新记录
 
+## 1.5.0
+
+- **安装 App**：Vibench 可以有自己的窗口和图标，不用再从一堆标签页里找。点右上角菜单的「连接方式」就能装，内容和网页一样。
+- **旧会话的细节自动清理**：会话停下 7 天后，每一步只留一行摘要，完整的输入和输出会清掉，找不回来。对话、决定、Artifact 和提交代码的命令照旧保留。更新满一天后才开始清。想留 30 天，在 Mac 上运行 `vibench config set server.step_detail_retention_days 30`，再运行 `vibench service restart server`。设为 0 就一直留着。
+- **Coordinator 自己管 worktree**：要并行改代码时，Coordinator 会给 Worker 单独建一个 worktree，用完收走。7 天没人用、改动都已合入的自动删掉，里面的 `tmp/` 会存回项目；有没合入或没提交的改动就留着，问过再处理。手动建的和 Issue 的不受影响。想改天数，在 `coordinator.yaml` 里写 `worktrees: {recycle_after: 14d}`。
+- **给单个 Coordinator 定规矩**：点标题，在「只在这个 Coordinator 的 Guidelines」里加，或者直接跟它说「以后这个 Coordinator 里，界面改动先给我看截图」。换会话也记得，不影响别的 Coordinator。
+- **角色不能再叫 deputy**：这个名字留给系统了。如果你的 `coordinator.yaml` 里有角色叫 `deputy`，更新前先改名，不然整份配置会被跳过，用回内置的。
+- 在网页首页点「下载更新」，或者在 Mac 上运行 `vibench upgrade`。
+
 ## 1.4.0
 
 - **从这一版起，更新只要在网页上点一下**：先下载，再问你什么时候重启，电脑和手机都能点。这一次还要在 Mac 的终端运行 `vibench upgrade`。

@@ -6,6 +6,7 @@ import { WorkRuleError } from '../refusal.ts';
 import { workRefusalText, type WorkRefusal } from '@vibench/prompts';
 import { composeToolRejection, type RouterToolRejection } from '@vibench/prompts';
 import { z } from 'zod';
+import { isDeputy } from '../components/deputy.ts';
 import { type Ctx, coordinatorRow } from '../context.ts';
 import { openAttempt } from '../control/router.ts';
 import { appendEntry } from '../control/thread.ts';
@@ -84,6 +85,8 @@ export interface ToolDef<Args = unknown> {
    * only through callToolAsync. A refusal is recorded as a rejected call; what it gives goes to the handler.
    */
   prepare?(context: PrepareContext, args: Args): Promise<Prepared<unknown>>;
+  /** Whether a call with these arguments has to prepare; default: every one of a tool that can. */
+  waits?(args: Args): boolean;
   /** Whether this caller gets the tool (by who it is and the coordinator's settings); default: yes. */
   for?(caller: ToolCaller, coordinator: CoordinatorRow): boolean;
   handler(tx: Tx, context: ToolContext, args: Args, prepared?: unknown): ToolOutput | CommittedRefusal;
@@ -94,14 +97,32 @@ export interface PrepareContext {
   worker: WorkerRow | null;
   coordinator: CoordinatorRow;
 }
-export type Prepared<P> = { ok: true; value: P } | { ok: false; reason: string };
+export type Prepared<P> =
+  /** stands: what was done outside the database, said with a refusal that comes after it. */
+  | { ok: true; value: P; stands?: string }
+  | { ok: false; reason: string };
+
+const mustPrepare = (tool: ToolDef, args: unknown) => !!tool.prepare && (tool.waits?.(args) ?? true);
+
+/** The user stopped the batch: it writes nothing more, however long its turn takes to end. */
+function stopped(tool: ToolDef, { routerInterrupt }: CoordinatorRow, attempt: { batch: number } | null | undefined) {
+  return tool.sideEffect && routerInterrupt && routerInterrupt.batch === attempt?.batch ? routerInterrupt : null;
+}
+
+/** Why a call cannot go on that its prepare refused by throwing, as a handler does; undefined: it broke. */
+function refusalOf(error: unknown): string | undefined {
+  if (error instanceof WorkRuleError) return workRefusalText(error.reason);
+  return error instanceof ToolRejection ? error.message : undefined;
+}
 
 function auditedWrite(tool?: ToolDef) {
   return tool?.sideEffect && !tool.silentWorkerWrite;
 }
 
 function roleTools(ctx: Ctx, worker: WorkerRow | null) {
-  return worker ? (worker.fullContext ? ctx.fullContextTools : ctx.workerTools) : ctx.tools;
+  if (!worker) return ctx.tools;
+  if (isDeputy(worker)) return ctx.deputyTools;
+  return worker.fullContext ? ctx.fullContextTools : ctx.workerTools;
 }
 
 export function toolsFor(ctx: Ctx, worker: WorkerRow | null, caller?: ToolCaller, coordinator?: CoordinatorRow) {
@@ -159,7 +180,8 @@ export function callTool(ctx: Ctx, caller: ToolCaller, name: string, args: unkno
 
 /**
  * A call that may have to wait (「审阅之后的修订」B2 of kb/plans/coordinator/artifacts.md): a tool without
- * prepare, a caller turned away, no such tool, wrong arguments: callTool as it is. Otherwise prepare
+ * prepare or a call that needs none, a caller turned away, a batch the user stopped, no such tool, wrong
+ * arguments: callTool as it is. Otherwise prepare
  * outside any transaction, then callTool's one transaction, which checks the coordinator and the caller
  * again (writing nothing when they no longer hold) and records what prepare said.
  */
@@ -169,11 +191,15 @@ export async function callToolAsync(ctx: Ctx, caller: ToolCaller, name: string, 
   if (!coordinator || !identity?.ok) return runCall(ctx, caller, name, args);
   const tool = toolsFor(ctx, identity.worker, caller, coordinator).find((t) => t.name === name);
   const parsed = tool?.prepare ? tool.args.safeParse(args) : null;
-  if (!tool?.prepare || !parsed?.success) return runCall(ctx, caller, name, args);
+  if (!tool?.prepare || !parsed?.success || !mustPrepare(tool, parsed.data)) return runCall(ctx, caller, name, args);
+  const attempt = identity.worker ? null : openAttempt(ctx.db, coordinator.id);
+  if (stopped(tool, coordinator, attempt)) return runCall(ctx, caller, name, args);
   const turn = callerTurn(ctx, ctx.db, identity.worker, caller, coordinator.id);
   const prepared = await tool
     .prepare({ caller, worker: identity.worker, coordinator }, parsed.data)
     .catch((error: unknown): Prepared<unknown> => {
+      const refusal = refusalOf(error);
+      if (refusal !== undefined) return { ok: false, reason: refusal };
       ctx.log.error('a tool failed to prepare', { coordinatorId: coordinator.id, tool: name, error: String(error) });
       return {
         ok: false,
@@ -240,21 +266,22 @@ function runCall(
           source: null,
         })
       : 0;
-    const rejected = (reason: string): ToolResult => {
+    const stands = prepared?.ok ? prepared.stands : undefined;
+    const rejected = (why: string): ToolResult => {
+      const reason = stands ? why + ' ' + stands : why;
       const content: RouterCallContent = { tool: name, args, rejection: reason };
       if (record) fillCall(tx, coordinator.id, seq, { content: { ...content }, rejected: true, links: [] });
       return { ok: false, reason };
     };
     if (!tool) return rejected(composeToolRejection({ kind: 'no_tool', name }));
-    // The user stopped the batch: it writes nothing more, however long its turn takes to end.
-    const stop = coordinator.routerInterrupt;
-    if (tool.sideEffect && stop && stop.batch === attempt?.batch) {
+    const stop = stopped(tool, coordinator, attempt);
+    if (stop) {
       if (!stop.refused) updateCoordinator(tx, coordinator.id, { routerInterrupt: { ...stop, refused: true } });
       return rejected(composeToolRejection({ kind: 'interrupted' }));
     }
     const parsed = tool.args.safeParse(args);
     if (!parsed.success) return rejected(composeToolRejection({ kind: 'bad_arguments', issues: issues(parsed.error) }));
-    if (tool.prepare && !prepared) throw new Error(`${name} waits for its prepare: call it with callToolAsync`);
+    if (mustPrepare(tool, parsed.data) && !prepared) throw new Error(`${name} waits for its prepare: call it with callToolAsync`);
     if (prepared && !prepared.ok) return rejected(prepared.reason);
     const context: ToolContext = {
       coordinator,
@@ -271,8 +298,8 @@ function runCall(
         tool.handler(savepoint, context, parsed.data, prepared?.ok ? prepared.value : undefined),
       );
     } catch (error) {
-      if (error instanceof WorkRuleError) return rejected(workRefusalText(error.reason));
-      if (error instanceof ToolRejection) return rejected(error.message);
+      const refusal = refusalOf(error);
+      if (refusal !== undefined) return rejected(refusal);
       ctx.log.error('a tool failed', { coordinatorId: coordinator.id, tool: name, error: String(error) });
       return rejected(
         composeToolRejection({ kind: 'failed', message: error instanceof Error ? error.message : String(error) }),

@@ -1,0 +1,63 @@
+### Router: open_worker {"name":"coder","message":"go","new_worktree":"export-page","new_task":{"title":"Export page","content":"The page that exports."}}
+Created T1. Accepted coder. Do not reopen this Worker. A startup failure will be reported separately. Made worktree export-page: /vb/worktrees/app/export-page, on branch vibench/export-page, started from master.
+
+### Router: open_worker {"name":"checker","message":"go","worktree":"export-page"}
+Accepted checker. Do not reopen this Worker. A startup failure will be reported separately.
+
+### Worker importer: create_worktree {"name":"import-page"}
+Made worktree import-page: /vb/worktrees/app/import-page, on branch vibench/import-page, started from master. Work in it by its path. Do not switch branches in it. Files that git does not track, such as .env, installed dependencies and build output, are not in it: copy what the work needs from the project directory, or install it as the repository says. When it is removed, its tmp/ is copied to the project and every other untracked file is lost, so keep screenshots and logs in tmp/.
+
+### Worker importer: use_worktree {"name":"export-page"}
+Worktree export-page: /vb/worktrees/app/export-page, on branch vibench/export-page, merges into master. State: everything committed is in master, nothing uncommitted (seen 2026-12-01T10:00:00.000Z). Work in it by its path. Do not switch branches in it. Files that git does not track, such as .env, installed dependencies and build output, are not in it: copy what the work needs from the project directory, or install it as the repository says. When it is removed, its tmp/ is copied to the project and every other untracked file is lost, so keep screenshots and logs in tmp/.
+
+### Router: create_worktree {"name":"import-page"}
+(rejected) There is a worktree import-page already, made by Worker importer of Coordinator crd_2 "Second". To have a Worker work in it, use worktree "import-page" in open_worker. For other work choose another name.
+
+### Worker coder: create_worktree {"name":"export-page"}
+(rejected) There is a worktree export-page already, made by the Router. To work in it, call use_worktree. For other work choose another name.
+
+### Router: create_worktree {"name":"old-page","existing":{"path":"/code/app-t160","branch":"t160-page"}}
+Worktree old-page was there already and is recorded now, nothing was made anew: /code/app-t160, on branch t160-page, which has 1 commit not in master. It merges into master. Open a Worker in it with worktree in open_worker, or tell an active Worker to call use_worktree.
+
+### Router: list {"what":"worktrees"}
+export-page /vb/worktrees/app/export-page · vibench/export-page from master · made by the Router for T1 · used by Worker coder, Worker checker, Worker importer of Coordinator crd_2 "Second" · everything committed is in master, nothing uncommitted (seen 2026-12-01T10:00:00.000Z)
+import-page /vb/worktrees/app/import-page · vibench/import-page from master · made by Worker importer of Coordinator crd_2 "Second" · everything committed is in master, nothing uncommitted (seen 2026-12-01T10:02:00.000Z)
+old-page /code/app-t160 · t160-page from master · made by the Router · 1 commit not in master, nothing uncommitted (seen 2026-12-01T10:06:00.000Z)
+
+### Router: read {"id":"T1"}
+T1
+title: Export page
+content: The page that exports.
+parent: null
+dependsOn: []
+status: doing
+statusSince: 2026-12-01T10:00:00.000Z
+createdBy: router
+createdEntry: E:2
+approvalEntry: null
+droppedReason: null
+createdAt: 2026-12-01T10:00:00.000Z
+updatedAt: 2026-12-01T10:00:00.000Z
+ready: false
+workers: ["coder"]
+
+Worktrees:
+export-page · /vb/worktrees/app/export-page · vibench/export-page from master · made by the Router for T1 · used by Worker coder, Worker checker, Worker importer of Coordinator crd_2 "Second" · everything committed is in master, nothing uncommitted (seen 2026-12-01T10:00:00.000Z)
+
+### Router: remove_worktree {"name":"old-page"}
+Removed worktree old-page. Branch t160-page is kept: not all of it is in master.
+
+### Router: remove_worktree {"name":"export-page"}
+(rejected) Worktree export-page is still in use: Worker coder has its session in it; Worker checker has its session in it; Worker importer of Coordinator crd_2 "Second" uses it. Nothing was removed. It can go once these Workers are archived.
+
+### Router: archive_worker {"name":"checker"}
+Unfinished Tasks: none. Worktrees it leaves: export-page: everything committed is in master, nothing uncommitted (seen 2026-12-01T10:00:00.000Z). Remove those nobody comes back to with remove_worktree; the system recycles one nobody uses only once it is merged and clean.
+
+### Router: remove_worktree {"name":"notes"}
+Removed worktree notes. Branch vibench/notes is deleted. Its tmp/ was copied to /work/app/tmp/2026-12-01-notes.
+
+### Router: list {"what":"worktrees","archived":true}
+export-page /vb/worktrees/app/export-page · vibench/export-page from master · made by the Router for T1 · used by Worker coder, Worker checker, Worker importer of Coordinator crd_2 "Second" · everything committed is in master, nothing uncommitted (seen 2026-12-01T10:00:00.000Z)
+import-page /vb/worktrees/app/import-page · vibench/import-page from master · made by Worker importer of Coordinator crd_2 "Second" · everything committed is in master, nothing uncommitted (seen 2026-12-01T10:02:00.000Z)
+notes /vb/worktrees/app/notes · vibench/notes from master · made by the Router · recycled 2026-12-01T10:12:00.000Z, branch deleted, its tmp/ is in /work/app/tmp/2026-12-01-notes
+old-page /code/app-t160 · t160-page from master · made by the Router · recycled 2026-12-01T10:09:00.000Z, branch t160-page kept

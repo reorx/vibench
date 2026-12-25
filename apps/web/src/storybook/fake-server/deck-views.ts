@@ -11,6 +11,7 @@ import type {
   Issue,
   Project,
 } from '@/lib/api/types.ts';
+import { waitsForUser } from '@/lib/coordinator-question.ts';
 import { matchesIssue } from '@/lib/issue-numbers.ts';
 import { tabOf } from '@/lib/workbench.ts';
 import { summaryView } from '../coordinator/project.ts';
@@ -243,6 +244,8 @@ export function coordinatorList(stage: Stage, q?: DeckScopeQuery) {
         endedAt,
         issues,
         quotaAlerts,
+        autopilot: summary.autopilot,
+        deputyUnseen: summary.deputyUnseen,
       };
     });
   rows.sort(
@@ -270,7 +273,7 @@ export function attentionList(stage: Stage, q?: DeckScopeQuery) {
       if (a.kind !== 'question') rows.push({ ...source, ...a });
       else {
         const ns = record.demo.work.questions
-          .filter((item) => item.askedEntry === a.askedEntry && item.status === 'open')
+          .filter((item) => item.askedEntry === a.askedEntry && waitsForUser(item))
           .map((item) => item.n);
         rows.push({ ...source, ...a, firstN: Math.min(...ns), lastN: Math.max(...ns) });
       }

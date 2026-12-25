@@ -15,9 +15,10 @@ import {
 type Router = NonNullable<Config['router']>;
 type RolePatch = NonNullable<Patch['roles']>[number];
 
+const ms = (text: string | undefined) => (text === undefined ? null : spanMs(text));
+
 function checkSettings({ checks }: Router, prior: CheckSettings = NO_CHECKS): CheckSettings {
   if (!checks) return prior;
-  const ms = (text: string | undefined) => (text === undefined ? null : spanMs(text));
   return {
     taskAfterMs: ms(checks.task_after),
     flagEveryMs: ms(checks.flag_every),
@@ -53,6 +54,10 @@ function roleSettings(input: RolePatch, catalog: AgentCatalog, prior?: RolePrefe
   };
 }
 
+function deputySettings(input: Config['deputy'], catalog: AgentCatalog): Pick<Preference, 'deputy'> {
+  return input?.models ? { deputy: { models: input.models.map((text) => resolveModel(text, catalog)) } } : {};
+}
+
 interface Options {
   builtin: string;
   catalog: AgentCatalog;
@@ -78,9 +83,11 @@ export function effectivePreference(
     worker: {
       models: (config.worker?.models ?? defaults.worker?.models ?? []).map((text) => resolveModel(text, catalog)),
     },
+    ...deputySettings(config.deputy, catalog),
     roles: (config.roles ?? defaults.roles ?? []).map((role) => roleSettings(role, catalog)),
     guidelines: config.guidelines ?? defaults.guidelines ?? '',
     quotaAlerts: config.quota_alerts ?? [],
+    worktrees: { recycleAfterMs: ms(config.worktrees?.recycle_after) },
   };
   return start ? overlay(result, { router: start }, catalog, 'start') : result;
 }
@@ -113,13 +120,13 @@ function overlay(
   if (patch.router?.notify !== undefined) changed.add('router.notify');
   if (patch.router?.read_project !== undefined) changed.add('router.readProject');
   if (patch.worker?.models) changed.add('worker.models');
-  if (patch.guidelines !== undefined) changed.add('guidelines');
+  if (patch.deputy?.models) changed.add('deputy.models');
   return {
     ...current,
     router: routerSettings(patch.router ?? {}, catalog, current.router),
     worker: { models: patch.worker?.models?.map((text) => resolveModel(text, catalog)) ?? current.worker.models },
+    ...deputySettings(patch.deputy, catalog),
     roles: [...roles.values()],
-    guidelines: patch.guidelines ?? current.guidelines,
     overrides: [
       ...current.overrides.filter((o) => !changed.has(o.path)),
       ...Array.from(changed, (path) => ({ path, by })),

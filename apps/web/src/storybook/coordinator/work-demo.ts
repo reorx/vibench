@@ -1,16 +1,19 @@
 import { HANDLED_DEFAULT_NOTE, isBlank } from '@vibench/prompts';
 import type {
+  CoordinatorGuidelineChange,
   CoordinatorAttachment,
   CoordinatorDetail,
   CoordinatorEntryVNext,
   CoordinatorFlag,
   CoordinatorMessageReview,
   CoordinatorOverviewCard,
+  CoordinatorQuestion,
   CoordinatorQuestionGroupAnswerInput,
   CoordinatorRef,
   Item,
 } from '../../lib/api/types.ts';
 import type { CoordinatorWork as PageWork } from '../../features/coordinator/CoordinatorWorkPage.tsx';
+import { changeable, isJudging } from '../../lib/coordinator-question.ts';
 import type { WorkerView } from '../../lib/coordinator-view.ts';
 import { excerpt, type ThreadEntry } from '../../lib/coordinator-thread.ts';
 import {
@@ -317,13 +320,24 @@ export function demoAnswer(
   group: number,
   answers: CoordinatorQuestionGroupAnswerInput['answers'],
   note?: string,
+  change = false,
 ): WorkDemo {
   const iso = demo.now.toISOString();
   const given = new Map(answers.map(({ n, ...answer }) => [n, answer]));
+  // Not answered, those the deputy has stay with it; `change`: all of them stay as they are.
+  const closes = (each: CoordinatorQuestion) =>
+    given.has(each.n)
+      ? each.status === 'open' || changeable(each)
+      : each.status === 'open' && !change && !isJudging(each);
   const open = demo.work.questions
-    .filter((each) => each.askedEntry === group && each.status === 'open')
+    .filter((each) => each.askedEntry === group && closes(each))
     .sort((a, b) => a.n - b.n);
   const closing = new Set(open.map(({ n }) => n));
+  const changed = open.flatMap((each) =>
+    changeable(each) && given.get(each.n)?.option !== each.answer?.option
+      ? [{ n: each.n, from: each.answer!.option! }]
+      : [],
+  );
   return {
     ...demo,
     fresh: [],
@@ -349,6 +363,7 @@ export function demoAnswer(
           open.map(({ n }) => (given.has(n) ? { n, ...given.get(n) } : { n, skipped: true as const })),
           null,
           note,
+          changed,
         ),
       ],
     },
@@ -637,6 +652,14 @@ export function demoQuotaAlerts(demo: WorkDemo, on: boolean, by: string): WorkDe
   });
   const told = inForce.length > 0 && { to: 'router', expects: 'info' as const };
   return { ...demo, work: { ...demo.work, entries: [...demo.work.entries, { ...record, ...told }] } };
+}
+
+/** The user changed the guidelines of its own (packages/coordinator writeGuidelines): the Router is told all of them. */
+export function demoGuidelines(demo: WorkDemo, lines: string[], changes: CoordinatorGuidelineChange[]): WorkDemo {
+  const content = { event: 'guidelines_changed' as const, by: 'user' as const, lines, changes };
+  const record = systemRecord(nextSeq(demo), demo.now.toISOString(), content);
+  const told = { ...record, to: 'router', expects: 'info' as const };
+  return { ...demo, work: { ...demo.work, entries: [...demo.work.entries, told] } };
 }
 
 /** The alerts whose quota was not reset since, and that no turning off took back. */

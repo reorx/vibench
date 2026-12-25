@@ -8,9 +8,11 @@ import { waitFor, within } from 'storybook/test';
 import { paths } from '@/app/paths.ts';
 import { routes } from '@/app/routes.tsx';
 import { ThemeProvider } from '@/app/theme.tsx';
-import { pick } from '@/lib/coordinator-answers.ts';
+import { pick, write } from '@/lib/coordinator-answers.ts';
 import { answerDrafts, openVersions, queryClient, server, stream, sync } from '@/storybook/runtime.ts';
 import { itemsOf } from '@/storybook/coordinator/build.ts';
+import { coordinatorOf, playCoordinator } from '@/storybook/fake-server/coordinators.ts';
+import { DEPUTY_ID, deputyWorld, judged } from '@/storybook/scenes/coordinator-deputy.ts';
 import { coordinatorWorld } from '@/storybook/scenes/coordinators.ts';
 import {
   GROUPED_ID,
@@ -295,4 +297,61 @@ test('退出登录清掉这个标签里的答题草稿', async () => {
   await userEvent.click(await canvas.findByRole('button', { name: '导航与账号' }, LONG));
   await userEvent.click(await within(document.body).findByRole('menuitem', { name: '退出登录' }, LONG));
   await waitFor(() => expect(kept()).toEqual([]), LONG);
+});
+
+const change = (thread: HTMLElement, n: number) =>
+  within(thread).findByRole('button', { name: `改 Q${n}` }, LONG);
+const judge = () => playCoordinator(server, DEPUTY_ID, (demo) => ({ ...demo, work: judged(demo.work) }));
+
+test('写到一半的题被 deputy 定了：重新加载后再开这一组，它和写的话都还在', async () => {
+  await page.viewport(1440, 900);
+  server.reset(deputyWorld());
+  const { thread } = await load(paths.coordinator(DEPUTY_ID));
+  await userEvent.click(await within(thread).findByRole('button', { name: '去回答' }, LONG));
+  const panel = await panelIn(thread);
+  await userEvent.click(within(panel).getByRole('button', { name: '写一段话' }));
+  await userEvent.type(await within(panel).findByRole('textbox', { name: '自己写回答' }), '重试两次');
+  judge();
+  await change(thread, 1);
+
+  const again = await load(paths.coordinator(DEPUTY_ID));
+  await userEvent.click(await within(again.thread).findByRole('button', { name: '去回答' }, LONG));
+  const reopened = await panelIn(again.thread);
+  await userEvent.click(within(reopened).getByRole('button', { name: 'Q1' }));
+  const first = await within(reopened).findByRole('region', { name: 'Question Q1' }, LONG);
+  expect(within(first).getByRole('textbox', { name: '自己写回答' })).toHaveValue('重试两次');
+});
+
+test('只改一道：提交后同组别的题写的和整组补充都还在，另一道没写过的不进面板', async () => {
+  await page.viewport(1440, 900);
+  server.reset(deputyWorld(judged));
+  const { thread } = await load(paths.coordinator(DEPUTY_ID));
+  const group = coordinatorOf(server, DEPUTY_ID).demo.work.questions[0]!.askedEntry;
+  await change(thread, 1);
+  answerDrafts.change(DEPUTY_ID, group, (draft) => ({ ...write(draft, 3, '只给我看'), note: '先别上线' }));
+  await userEvent.click(await change(thread, 1));
+  const panel = await panelIn(thread);
+  const tabs = within(panel).getByRole('navigation', { name: '选择题目' });
+  expect(within(tabs).getAllByRole('button').map((tab) => tab.textContent)).toEqual(['Q1', '核对']);
+  expect(within(panel).queryByRole('textbox', { name: '整组补充' })).toBeNull();
+  await userEvent.click(within(panel).getByRole('button', { name: /不重试/ }));
+  await userEvent.click(within(panel).getByRole('button', { name: '提交' }));
+  await waitFor(() => expect(within(thread).queryByRole('region', { name: '回答问题' })).toBeNull(), LONG);
+  const { questions } = coordinatorOf(server, DEPUTY_ID).demo.work;
+  expect(questions.map(({ status }) => status)).toEqual(['answered', 'open', 'open']);
+  expect(answerDrafts.draft(DEPUTY_ID, group, questions)).toMatchObject({ 3: { text: '只给我看' }, note: '先别上线' });
+});
+
+test('「deputy 替你定了」的列表和答题面板一样宽，下沿贴着那一行；两行之间没有缝', async () => {
+  await page.viewport(1440, 900);
+  server.reset(deputyWorld(judged));
+  const { thread } = await load(paths.coordinator(DEPUTY_ID));
+  const line = await within(thread).findByRole('button', { name: /deputy 替你定了 1 题/ }, LONG);
+  const asks = within(thread).getByRole('group', { name: '等你回答' });
+  const block = line.closest('.asks')!;
+  expect(Math.abs(box(asks).bottom - box(block).top)).toBeLessThanOrEqual(1);
+  await userEvent.click(line);
+  const list = await within(document.body).findByRole('dialog', { name: 'deputy 替你定了 1 题' }, LONG);
+  await waitFor(() => expect(Math.abs(box(list).bottom - box(asks).top)).toBeLessThanOrEqual(1), LONG);
+  expect(Math.abs(box(list).width - box(asks).width)).toBeLessThanOrEqual(1);
 });

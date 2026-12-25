@@ -1,5 +1,5 @@
 import { entryId, entrySeq } from '../entry-id.ts';
-import { and, asc, desc, eq, inArray, max } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, max, or, sql } from 'drizzle-orm';
 import type { Tx } from '../host.ts';
 import { crdDecisions, crdEntries, type DecisionRow } from '../schema.ts';
 import { questionRow } from './questions.ts';
@@ -87,7 +87,13 @@ export function answerLinks(tx: Tx, coordinatorId: string, ids: string[]): strin
             and(
               eq(crdEntries.coordinatorId, coordinatorId),
               inArray(crdEntries.seq, seqs),
-              eq(crdEntries.kind, 'user.answer'),
+              or(
+                eq(crdEntries.kind, 'user.answer'),
+                and(
+                  eq(crdEntries.kind, 'system.event'),
+                  sql`json_extract(${crdEntries.content}, '$.event') = 'question_decided'`,
+                ),
+              ),
             ),
           )
           .all()

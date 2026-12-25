@@ -1,3 +1,4 @@
+import type { WorktreeObservation } from '@vibench/protocol';
 import type { Preference } from './preference/schema.ts';
 import { and, isNotNull, isNull, sql } from 'drizzle-orm';
 import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
@@ -17,6 +18,7 @@ import type {
   NoticePayload,
   NoticeSettlement,
   PageChecks,
+  QuestionDeputy,
   ReminderStatus,
   ReviewState,
   RoleDefaults,
@@ -26,11 +28,12 @@ import type {
   RouterState,
   SwitchReason,
   TitleSetBy,
+  WorktreeUse,
 } from './types.ts';
 
 // The package's tables (kb/plans/coordinator/coordinator-loop.md「数据变动」). No foreign key leaves them
 // (K19): devices, users and sessions are the host's strings. Every key but the coordinator's own starts
-// with the coordinator's id. The host generates the migrations from this file (phase 7); the package's
+// with the coordinator's id; the worktrees' start with the repository, for they are of no one coordinator. The host generates the migrations from this file (phase 7); the package's
 // tests make their tables from it too (K23). Every write to these tables is in src/store.ts.
 
 export const crdCoordinators = sqliteTable(
@@ -49,6 +52,8 @@ export const crdCoordinators = sqliteTable(
     routerMode: text('router_mode').$type<RouterMode>().notNull(),
     features: text('features', { mode: 'json' }).$type<Record<string, unknown>>().notNull(),
     preference: text('preference', { mode: 'json' }).$type<Preference>(),
+    /** The user's guidelines for this Coordinator alone, which a reload of the files keeps; null: none. */
+    ownGuidelines: text('own_guidelines', { mode: 'json' }).$type<string[]>(),
     defaults: text('defaults', { mode: 'json' }).$type<RoleDefaults>().notNull(),
     goal: text('goal'),
     summary: text('summary'),
@@ -74,6 +79,10 @@ export const crdCoordinators = sqliteTable(
     flagCheckedAt: text('flag_checked_at'),
     /** The quota alerts given and not over (clocks/quota-alert.ts); null: none. */
     quotaAlerted: text('quota_alerted', { mode: 'json' }).$type<AlertsInForce>(),
+    /** Autopilot is on since it was turned on or its minutes were changed, whichever came last; null: off. */
+    autopilotSince: text('autopilot_since'),
+    /** How many minutes a file waits for the user while autopilot is on; null: for ever. Kept while it is off. */
+    autopilotReviewMinutes: integer('autopilot_review_minutes').default(30),
     /** Latest accepted reply that left no work outstanding. Never inferred from earlier history. */
     settledReply: text('settled_reply', { mode: 'json' }).$type<{ seq: number; at: string; preview: string }>(),
     /** The last reopen (10b): the idle and Question clocks count from it at the earliest. */
@@ -94,6 +103,8 @@ export const crdReadMarks = sqliteTable(
     updatedAt: text('updated_at').notNull(),
     /** Last input on this work page, independent of how far the user read. */
     activeAt: text('active_at'),
+    /** The user looked at what the deputy took, up to this entry; null: never. */
+    deputySeq: integer('deputy_seq'),
   },
   (table) => [primaryKey({ columns: [table.coordinatorId, table.user] })],
 );
@@ -269,6 +280,8 @@ export const crdWorkers = sqliteTable(
     roleDescription: text('role_description'),
     roleInstructions: text('role_instructions'),
     cwd: text('cwd').notNull(),
+    /** The worktree its session was opened in (crd_worktrees.name; cwd is its path); null: in none that is recorded. */
+    worktree: text('worktree'),
     agent: text('agent').$type<AgentChoice['agent']>().notNull(),
     provider: text('provider').$type<NonNullable<AgentChoice['provider']>>(),
     model: text('model'),
@@ -442,6 +455,8 @@ export const crdQuestions = sqliteTable(
     answeredBy: text('answered_by'),
     cancelledBy: text('cancelled_by').$type<'router' | 'system'>(),
     cancelReason: text('cancel_reason'),
+    /** What the deputy made of it, kept once the user answers; null: it never had it. */
+    deputy: text('deputy', { mode: 'json' }).$type<QuestionDeputy>(),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
   },
@@ -593,6 +608,8 @@ export const crdReviews = sqliteTable(
     requestEntry: integer('request_entry'),
     /** The seq of the entry that made it so. */
     stateEntry: integer('state_entry').notNull(),
+    /** The seq of the review_due that had work start on this version without the user; null: none did. */
+    dueEntry: integer('due_entry'),
   },
   (t) => [
     primaryKey({ columns: [t.coordinatorId, t.n] }),
@@ -622,6 +639,70 @@ export const crdReplyFiles = sqliteTable(
   ],
 );
 export type ReplyFileRow = typeof crdReplyFiles.$inferSelect;
+
+/**
+ * The git worktrees made or taken on by the tools (kb/plans/2026-12-25-coordinator-worktrees.md). One is known by the
+ * repository, as a directory of a device, and its name there: every Coordinator with that directory shares them. What git
+ * says of one is observed, never kept as a state.
+ */
+export const crdWorktrees = sqliteTable(
+  'crd_worktrees',
+  {
+    deviceId: text('device_id').notNull(),
+    /** The directory of the Coordinators it is for (crd_coordinators.cwd). */
+    repoPath: text('repo_path').notNull(),
+    name: text('name').notNull(),
+    /** Who made it, or brought it back last: a Coordinator, and `router` or the name of a Worker of it. */
+    coordinatorId: text('coordinator_id').notNull(),
+    createdBy: text('created_by').notNull(),
+    /** It or its branch was there already, and only recorded. */
+    adopted: integer('adopted', { mode: 'boolean' }).notNull(),
+    /** What it was made for: the number of a Task of that Coordinator. */
+    task: integer('task'),
+    path: text('path').notNull(),
+    branch: text('branch').notNull(),
+    /** The branch it started from, and merges into. */
+    target: text('target').notNull(),
+    baseCommit: text('base_commit').notNull(),
+    createdAt: text('created_at').notNull(),
+    /** Its directory was removed, by a Coordinator (its id) or by `system`. null: it is there. */
+    recycledAt: text('recycled_at'),
+    recycledBy: text('recycled_by'),
+    branchDeleted: integer('branch_deleted', { mode: 'boolean' }),
+    /** Where its tmp/ was copied to then; null: it had none. */
+    preservedPath: text('preserved_path'),
+    /** The last answer of git, and when. */
+    observation: text('observation', { mode: 'json' }).$type<WorktreeObservation>(),
+    observedAt: text('observed_at'),
+    /** When a Router was told that nobody uses it and it cannot be recycled; cleared when it is used again. */
+    idleNoticedAt: text('idle_noticed_at'),
+    /** Why the last thing asked of the device about it failed; null: it did not. */
+    problem: text('problem'),
+  },
+  (t) => [primaryKey({ columns: [t.deviceId, t.repoPath, t.name] })],
+);
+export type WorktreeRow = typeof crdWorktrees.$inferSelect;
+
+/** Who made a worktree, had a session opened in it or registered to use it. Rows are added, never taken away. */
+export const crdWorktreeUses = sqliteTable(
+  'crd_worktree_uses',
+  {
+    deviceId: text('device_id').notNull(),
+    repoPath: text('repo_path').notNull(),
+    worktree: text('worktree').notNull(),
+    coordinatorId: text('coordinator_id').notNull(),
+    /** The name of a Worker, or `router`. */
+    worker: text('worker').notNull(),
+    how: text('how').$type<WorktreeUse>().notNull(),
+    /** The last time. */
+    at: text('at').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.deviceId, t.repoPath, t.worktree, t.coordinatorId, t.worker, t.how] }),
+    index('crd_worktree_uses_worker').on(t.coordinatorId, t.worker),
+  ],
+);
+export type WorktreeUseRow = typeof crdWorktreeUses.$inferSelect;
 
 export type CoordinatorRow = typeof crdCoordinators.$inferSelect;
 export type RouterSessionRow = typeof crdRouterSessions.$inferSelect;

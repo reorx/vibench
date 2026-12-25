@@ -99,7 +99,8 @@ it('applies patches atomically, falls back for exhausted roles and reloads with 
   expect(w.coordinator(id).features.notify_router).toBe(false);
   for (const args of [
     {},
-    { reload: true, guidelines: 'no' },
+    { reload: true, worker: { models: ['haiku'] } },
+    { guidelines: 'no' },
     { roles: [{ name: 'new' }] },
     { router: { models: ['missing'] } },
     { reload: true },
@@ -107,9 +108,9 @@ it('applies patches atomically, falls back for exhausted roles and reloads with 
     expect(await set(args)).toMatchObject({ ok: false });
     expect(w.coordinator(id).preference).toEqual(preference);
   }
-  expect(await set({ roles: [{ name: 'scout', models: ['missing'] }], guidelines: 'changed' })).toMatchObject({
-    ok: true,
-  });
+  expect(
+    await set({ roles: [{ name: 'scout', models: ['missing'] }], worker: { models: ['sonnet'] } }),
+  ).toMatchObject({ ok: true });
   expect(w.call(id, 'open_worker', { role: 'scout', name: 'foo', message: 'go' })).toMatchObject({
     ok: true,
   });
@@ -129,7 +130,7 @@ it('applies patches atomically, falls back for exhausted roles and reloads with 
   });
   expect(w.thread(id).at(-1)?.content).toMatchObject({
     event: 'preference_changed',
-    dropped: ['roles.scout', 'guidelines'],
+    dropped: ['roles.scout', 'worker.models'],
   });
 });
 
@@ -187,14 +188,14 @@ it('preserves user choice across tool reload and follows only the file model on 
   files.write(path, yaml);
   const change = () => w.coordinators.switchRouterModel(id, { model: userModel }, 'user');
   await change();
-  expect(await set({ guidelines: 'temp' })).toMatchObject({ ok: true });
+  expect(await set({ worker: { models: ['haiku'] } })).toMatchObject({ ok: true });
   expect(await set({ reload: true })).toMatchObject({ ok: true });
   expect(w.call(id, 'read_status')).toMatchObject({
     ok: true,
     text: expect.stringContaining('router.models (chosen by the user)'),
   });
-  expect(w.coordinator(id).preference?.guidelines).toBe('  literal  ');
-  expect(await set({ router: { models: ['sonnet'] }, guidelines: 'keep' })).toMatchObject({ ok: true });
+  expect(w.coordinator(id).preference?.worker.models[0]?.text).toBe('sonnet');
+  expect(await set({ router: { models: ['sonnet'] }, worker: { models: ['haiku'] } })).toMatchObject({ ok: true });
   expect(w.coordinator(id).preference?.overrides).toContainEqual({ path: 'router.models', by: 'session' });
   await change();
   expect(entryText(w.thread(id).at(-1)!)).toContain('haiku');
@@ -206,12 +207,30 @@ it('preserves user choice across tool reload and follows only the file model on 
   expect(await follow()).toEqual({ switched: 'next' });
   expect(w.coordinator(id)).toMatchObject({
     defaults: { router: { model: 'sonnet' } },
-    preference: { guidelines: 'keep' },
+    preference: { worker: { models: [{ text: 'haiku' }] } },
   });
   expect(w.coordinator(id).preference?.overrides).toEqual(
     before.preference!.overrides.filter((o) => o.path !== 'router.models'),
   );
   expect(w.thread(id).at(-1)?.content).toMatchObject({ event: 'switch_requested', followsFile: true });
+});
+
+it('keeps a text replaced whole before API 201 until the files are read again', async () => {
+  const { w, id, files, set } = await setup();
+  files.write(path, yaml);
+  const replaced = {
+    ...preference,
+    guidelines: 'replaced',
+    overrides: [...preference.overrides, { path: 'guidelines', by: 'session' as const }],
+  };
+  w.db.transaction((tx) => updateCoordinator(tx, id, { preference: replaced }));
+  expect(await set({ worker: { models: ['haiku'] } })).toMatchObject({ ok: true });
+  expect(w.coordinator(id).preference).toMatchObject({
+    guidelines: 'replaced',
+    overrides: expect.arrayContaining([{ path: 'guidelines', by: 'session' }]),
+  });
+  expect(await w.coordinators.reloadPreference(id)).toEqual(['guidelines', 'worker.models']);
+  expect(w.coordinator(id).preference?.guidelines).toBe('  literal  ');
 });
 
 it('rejects a Router edit to the file-only context limit', async () => {

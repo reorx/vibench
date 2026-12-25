@@ -31,11 +31,12 @@ export function deckCoordinators(
   { projectId }: DeckScopeQuery = {},
   now = new Date(),
   failureCap?: number,
+  user?: string,
 ): DeckCoordinatorsResponse {
   return db.transaction((tx) => ({
     scope: scopeOf(tx, projectId),
     asOf: now.toISOString(),
-    ...coordinatorRows(tx, projectId, now, failureCap),
+    ...coordinatorRows(tx, projectId, now, failureCap, user),
   }));
 }
 

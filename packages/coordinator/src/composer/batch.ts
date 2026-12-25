@@ -8,11 +8,14 @@ import { isNativeImage } from '@vibench/sessions';
 import { visibleToRouter } from '../entries.ts';
 import { localTime, previousRecap } from '../components/recap.ts';
 import { overviewInstructions, recapInstructions } from '@vibench/prompts';
+import { waitsForUser } from '../components/deputy.ts';
 import { questionRow, questions } from '../components/questions.ts';
 import { entryId, isEntryId } from '../entry-id.ts';
 import { displayArgs } from './call-args.ts';
 import {
   approvalReminder,
+  autopilotSwitchedText,
+  type DecidedInput,
   flagReminder,
   type HandledFlag,
   listedNotDone,
@@ -28,6 +31,9 @@ import {
   composeRouterBatch,
   questionAnswersText,
   questionAnswersSummary,
+  questionDecidedLine,
+  questionDecidedText,
+  guidelinesChangedText,
   type ModelsChanged,
   modelsChanged,
   preferenceChanged,
@@ -46,7 +52,15 @@ import type { Tx } from '../host.ts';
 import { attachmentRows, pictureNumbers, picturesOf, shotOf } from '../components/attachments.ts';
 import { assignedWorkerTasks, staleTaskApprovals } from '../components/tasks.ts';
 import { crdEntries, crdReplyFiles, crdWorkers, type EntryRow } from '../schema.ts';
-import type { Expects, MessageReview, QuestionAnswer, RouterCallContent } from '../types.ts';
+import type {
+  ChangedAnswer,
+  Expects,
+  GuidelinesChangedContent,
+  MessageReview,
+  QuestionAnswer,
+  QuestionDecidedContent,
+  RouterCallContent,
+} from '../types.ts';
 import { clip, cut, firstSentence, LINE_LIMIT } from './truncate.ts';
 import { backgroundInput, clockRecordText } from './clocks.ts';
 import { directRecordText } from './direct.ts';
@@ -65,9 +79,12 @@ export function batchSuffix(random: number): string {
 function answerItems(entry: EntryRow): QuestionAnswerItem[] {
   const { answers, option, text } = entry.content;
   if (Array.isArray(answers)) {
+    const changed = (entry.content.changed ?? []) as ChangedAnswer[];
     return (answers as QuestionAnswer[]).map((answer) => {
       const ref = `Q${answer.n}`;
-      return answer.skipped ? { ref, skipped: true } : { ref, option: answer.option, text: answer.text };
+      if (answer.skipped) return { ref, skipped: true };
+      const was = changed.find(({ n }) => n === answer.n)?.from;
+      return { ref, option: answer.option, text: answer.text, ...(was !== undefined && { was }) };
     });
   }
   return [
@@ -105,10 +122,24 @@ function answerLine(entry: EntryRow, questions?: ReadonlyMap<string, string>): s
       question,
       option: item.option === undefined ? undefined : firstSentence(item.option),
       text: item.text === undefined ? undefined : firstSentence(item.text),
+      ...(item.was !== undefined && { was: firstSentence(item.was) }),
     };
   });
   const note = typeof entry.content.note === 'string' ? firstSentence(entry.content.note) : '';
   return clip([questionAnswersSummary(items), note].filter(Boolean).join(' · '));
+}
+
+function decidedItems({ content }: Pick<EntryRow, 'content'>, questions?: ReadonlyMap<string, string>): DecidedInput {
+  const { decided, left } = content as unknown as QuestionDecidedContent;
+  return {
+    decided: decided.map(({ n, ...taken }) => ({ ref: `Q${n}`, question: questions?.get(`Q${n}`), ...taken })),
+    left: left.map((n) => `Q${n}`),
+  };
+}
+
+/** What the deputy took of a group, each beside its Question when their titles are given. */
+export function decidedText(entry: Pick<EntryRow, 'content'>, questions?: ReadonlyMap<string, string>): string {
+  return questionDecidedText(decidedItems(entry, questions));
 }
 
 /** What the user did with files and wrote on them in this message; handled: the Flag they report in it. */
@@ -144,6 +175,10 @@ export function entryText(entry: EntryRow): string {
     return preferenceChanged(content.preference as PreferenceView, content.dropped as string[]);
   if (entry.kind === 'system.event' && content.event === 'models_changed')
     return modelsChanged(content as unknown as ModelsChanged);
+  if (entry.kind === 'system.event' && content.event === 'guidelines_changed') return ownGuidelinesText(entry);
+  if (entry.kind === 'system.event' && content.event === 'question_decided') return decidedText(entry);
+  if (entry.kind === 'system.event' && content.event === 'autopilot_switched')
+    return autopilotSwitchedText(content.on === true);
   if (entry.kind === 'system.event' && content.workerSession) return workerEventText(content, entry.links);
   if (entry.kind === 'system.event' && content.event === 'proposal_reminder') return proposalReminder(entry.links);
   if (entry.kind === 'system.event' && content.event === 'approval_reminder') return approvalReminder(entry.links);
@@ -164,6 +199,11 @@ export function entryText(entry: EntryRow): string {
   return JSON.stringify(content);
 }
 
+export function ownGuidelinesText(entry: Pick<EntryRow, 'content'>, brief = false): string {
+  const { by, lines } = entry.content as unknown as GuidelinesChangedContent;
+  return guidelinesChangedText(by, lines, brief);
+}
+
 /** Worker names are permanent within a Coordinator. Archived Workers still own their old replies. */
 export function fullContextNames(tx: Tx, id: string): Set<string> {
   const rows = tx
@@ -174,7 +214,14 @@ export function fullContextNames(tx: Tx, id: string): Set<string> {
   return new Set(rows.map((row) => row.name));
 }
 
-const WHOLE_EVENTS = ['reminder_due', 'preference_changed', 'quota_alert'];
+const WHOLE_EVENTS = [
+  'reminder_due',
+  'preference_changed',
+  'quota_alert',
+  'guidelines_changed',
+  'autopilot_switched',
+  'question_decided',
+];
 
 /** What an entry says to the Router, with the truncation rules for its kind. */
 export function entryBody(
@@ -348,6 +395,10 @@ export function entryLine(tx: Tx, entry: EntryRow, questions?: ReadonlyMap<strin
 }
 
 function lineText(tx: Tx, entry: EntryRow): string {
+  if (entry.kind === 'system.event' && entry.content.event === 'question_decided')
+    return questionDecidedLine(decidedItems(entry));
+  if (entry.kind === 'system.event' && entry.content.event === 'autopilot_switched')
+    return autopilotSwitchedText(entry.content.on === true, true);
   if (entry.kind === 'user.message' && Array.isArray(entry.content.attachments)) {
     const sentence = firstSentence(entryText(entry));
     if (sentence.trim()) return sentence;
@@ -401,12 +452,12 @@ function laterVersions(tx: Tx, entry: EntryRow): string[] {
   });
 }
 
-/** What the user still has in front of them: files first, then Questions, each named. */
+/** What the user still has in front of them: files first, then Questions, each named. The deputy's are not. */
 function waitingIds(tx: Tx, id: string): string[] {
   return [
     ...reviewRequests(tx, id).flatMap((request) => request.artifacts.map((a) => a.id)),
     ...questions(tx, id)
-      .filter((q) => q.status === 'open')
+      .filter(waitsForUser)
       .map((q) => 'Q' + q.n),
   ];
 }

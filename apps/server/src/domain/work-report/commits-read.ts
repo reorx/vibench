@@ -1,5 +1,5 @@
 import { crdWorkers, crdWorkerSessions as registration, type Coordinators } from '@vibench/coordinator';
-import { asReplicaItems as item, asReplicaSessions as session } from '@vibench/sessions';
+import { asReplicaItems as item, asReplicaSessions as session, commandText } from '@vibench/sessions';
 import type { CoordinatorWorkReportCommits } from '@vibench/http';
 import type { ResultPayload } from '@vibench/protocol';
 import { and, eq, gte, lte, sql } from 'drizzle-orm';
@@ -10,7 +10,8 @@ import { notFound } from '../../errors.ts';
 import { attributeCommits, type CommandRecord } from './commits.ts';
 
 export function commandRecords(db: Db, id: string, device: string, since: string, until: string): CommandRecord[] {
-  const command = sql<string>`coalesce(json_extract(${item.data}, '$.summary'), '') || ' ' || coalesce(json_extract(${item.detail}, '$.input'), '')`;
+  // Old steps are cleared, but for the ones that make commits by this very text (packages/sessions step-details.ts).
+  const command = commandText(item);
   const rows = db
     .select({
       session: item.sessionId,
@@ -29,7 +30,6 @@ export function commandRecords(db: Db, id: string, device: string, since: string
         eq(item.kind, 'tool_call'),
         gte(item.updatedAt, new Date(Date.parse(since) - 1000).toISOString()),
         lte(item.createdAt, new Date(Date.parse(until) + 1000).toISOString()),
-        sql`coalesce(json_type(${item.detail}, '$.input.command'), json_type(${item.detail}, '$.input.CommandLine')) = 'text'`,
         sql`${command} like '%git%'`,
       ),
     )

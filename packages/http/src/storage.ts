@@ -32,6 +32,8 @@ export interface StorageOwner {
   projectId: string;
   projectName: string;
   ended: boolean;
+  /** API 204: of the directory of a worktree a Coordinator has on record. worker: who made it; null: the Coordinator itself. */
+  worktree?: { name: string; worker: string | null };
 }
 export interface StorageItem {
   category: StorageCategory;
@@ -41,6 +43,8 @@ export interface StorageItem {
   path?: string;
   keepCount?: number;
   keepDays?: number;
+  /** replica and deviceStore: days a step keeps its full input and output once its session ended; 0: always. */
+  detailKeepDays?: number;
   keepMonths?: number;
   error?: StorageError;
   previousBytes?: number;

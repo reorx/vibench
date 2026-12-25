@@ -22,6 +22,8 @@ import {
 } from '@/lib/coordinator-artifacts.ts';
 import {
   answerWords,
+  changeable,
+  closedWords,
   cancelWords,
   questionPreview,
   questionState,
@@ -84,6 +86,8 @@ interface Leads {
   card: (n: number) => void;
   /** The answer panel at a Question that waits; absent while nothing can be answered. */
   answer?: (n: number) => void;
+  /** The same at one the deputy took, to answer it otherwise. */
+  change?: (n: number) => void;
   /** The details were closed, on the desktop. */
   closed: () => void;
 }
@@ -465,7 +469,9 @@ function RecordBody({
                 {q.impact && <Prose text={q.impact} />}
                 <p className="mt-1 text-neutral-600 dark:text-neutral-300">
                   {q.answer
-                    ? `你的回答 · ${answerWords(q, q.answer)}`
+                    ? changeable(q)
+                      ? closedWords(q, false)
+                      : `你的回答 · ${answerWords(q, q.answer)}`
                     : STATE_WORDS[questionState(q, work.life.state === 'ended')]}
                   {cancelWords(q) && ` · ${cancelWords(q)}`}
                 </p>

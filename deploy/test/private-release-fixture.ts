@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { archiveName, releaseFileFor, sha256File } from '../release/manifest.ts';
-import { INSTALLER, toolsDir, worldIn } from './public-release-fixture.ts';
+import { INSTALLER, toolsDir, websiteRun, worldIn } from './public-release-fixture.ts';
 import { addDevices, scratch, write } from './release-fixture.ts';
 
 export type T = { after(fn: () => void): void };
@@ -118,9 +118,9 @@ export function publicBefore(t: T, files: Record<string, string> = {}, places: s
   f.set('pushed', '');
   const named = (...names: string[]) => names.map((name) => ({ name }));
   f.set('private-workflows', JSON.stringify({ workflows: [{ path: '.github/workflows/site-deploy.yml', state: 'active' }] }));
-  f.set('private-secrets', JSON.stringify({ secrets: named('CLOUDFLARE_API_TOKEN') }));
+  f.set('private-secrets', JSON.stringify({ secrets: named('CLOUDFLARE_API_TOKEN', 'DISCORD_RELEASE_BOT_TOKEN') }));
   f.set('private-variables', JSON.stringify({ variables: named('CLOUDFLARE_ACCOUNT_ID', 'SITE_BINDINGS') }));
-  f.set('website', JSON.stringify({ status: 'completed', conclusion: 'success', jobs: [] }));
+  f.set('website', JSON.stringify(websiteRun));
 
   for (const dir of ['.vibench/bin', '.vibench/current']) mkdirSync(f.at(dir), { recursive: true });
   symlinkSync(join(ownTools(), 'vibench'), f.at('.vibench/bin/vibench'));

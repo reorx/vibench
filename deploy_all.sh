@@ -324,7 +324,7 @@ fi
 echo "  中转      $(short "$relay_sha") $(mark relay)"
 echo "  live      ${live_line}"
 echo "  nightly.vibench.dev 托管 Web  $(short "$hosted_sha") $(mark hosted)"
-[ "$PUBLIC" != 1 ] || echo "  公开      ${VERSION}：本机升级成功后，推公开快照 ${CONFIRM}，发 GitHub Release，切换 app 站"
+[ "$PUBLIC" != 1 ] || echo "  公开      ${VERSION}：本机升级成功后，推公开快照 ${CONFIRM}，发 GitHub Release，切换 app 站，发官网和 Discord 公告"
 echo
 
 if [ ${#plan[@]} -eq 0 ] && [ "$PUBLIC" != 1 ]; then echo "都是最新的，没有要发布的。"; exit 0; fi

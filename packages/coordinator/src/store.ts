@@ -19,6 +19,7 @@ import {
   crdReminders,
   type ReminderRow,
   crdNotices,
+  type NoticeRow,
   type QuestionRow,
   type FlagRow,
   crdBatchAttempts,
@@ -28,6 +29,10 @@ import {
   crdDecisions,
   crdEntries,
   crdRouterSessions,
+  crdWorktrees,
+  type WorktreeRow,
+  crdWorktreeUses,
+  type WorktreeUseRow,
   crdAttachments,
   crdArtifacts,
   crdArtifactFiles,
@@ -39,7 +44,15 @@ import {
   type EntryRow,
   type RouterSessionRow,
 } from './schema.ts';
-import type { AttemptOutcome, NoticeEvent, NoticePayload, NoticeSettlement, PageChecks, SwitchReason } from './types.ts';
+import type {
+  AgentChoice,
+  AttemptOutcome,
+  NoticeEvent,
+  NoticePayload,
+  NoticeSettlement,
+  PageChecks,
+  SwitchReason,
+} from './types.ts';
 
 // Every write to the crd_ tables, one group per table (kb/plans/coordinator/coordinator-loop.md「写表只经
 // 一层」). Nothing else in the package inserts, updates or deletes them: phase 11 declares here which
@@ -54,16 +67,24 @@ export function patchQuestion(tx: Tx, id: string, n: number, fields: Partial<Que
     .where(and(eq(crdQuestions.coordinatorId, id), eq(crdQuestions.n, n)))
     .run();
 }
-export function recordQuestionNotice(tx: Tx, rows: QuestionRow[]) {
-  const { coordinatorId, n, question, forWorker, askedEntry, statusSince } = rows[0]!;
-  recordNotice(tx, {
-    coordinatorId,
-    event: 'question',
-    ref: 'Q' + n,
-    occurrence: 1,
-    payload: { question, forWorker, askedEntry, count: rows.length },
-    at: statusSince,
-  });
+/** What the notice of a group says. rows: of the group, those that wait for the user. */
+function aboutQuestions(rows: QuestionRow[]) {
+  const { n, question, forWorker, askedEntry } = rows[0]!;
+  return { ref: 'Q' + n, payload: { question, forWorker, askedEntry, count: rows.length } };
+}
+export function recordQuestionNotice(tx: Tx, rows: QuestionRow[], at: string) {
+  const { coordinatorId } = rows[0]!;
+  recordNotice(tx, { coordinatorId, event: 'question', occurrence: 1, ...aboutQuestions(rows), at });
+}
+/**
+ * The notice of a group, still to be sent, says this from now on. The same row and not another one: a device that has
+ * it is not told twice, and one with the same first Question would be taken for this one (recordNotice).
+ */
+export function renewQuestionNotice(tx: Tx, notice: Pick<NoticeRow, 'coordinatorId' | 'id'>, rows: QuestionRow[], at: string) {
+  tx.update(crdNotices)
+    .set({ ...aboutQuestions(rows), createdAt: at })
+    .where(and(eq(crdNotices.coordinatorId, notice.coordinatorId), eq(crdNotices.id, notice.id)))
+    .run();
 }
 
 export interface NoticeInput {
@@ -287,6 +308,24 @@ export function markRead(tx: Tx, coordinatorId: string, user: string, seq: numbe
         seq: sql`max(${current}, excluded.seq)`,
         updatedAt: sql`case when excluded.seq > ${current} then excluded.updated_at else ${crdReadMarks.updatedAt} end`,
       },
+    })
+    .returning({ seq: current })
+    .get()!.seq;
+}
+
+/**
+ * The user looked at what the deputy took, up to this entry; it only moves on, as markRead. It says nothing of how far
+ * they read: with no read position yet, the row has position 0, reached at no time.
+ */
+export function markDeputySeen(tx: Tx, coordinatorId: string, user: string, seq: number): number | null {
+  if (!Number.isSafeInteger(seq) || seq < 1 || seq > lastEntrySeq(tx, coordinatorId)) return null;
+  const current = crdReadMarks.deputySeq;
+  return tx
+    .insert(crdReadMarks)
+    .values({ coordinatorId, user, seq: 0, updatedAt: new Date(0).toISOString(), deputySeq: seq })
+    .onConflictDoUpdate({
+      target: [crdReadMarks.coordinatorId, crdReadMarks.user],
+      set: { deputySeq: sql`max(coalesce(${current}, 0), excluded.deputy_seq)` },
     })
     .returning({ seq: current })
     .get()!.seq;
@@ -588,6 +627,12 @@ export function setIdleReminded(tx: Tx, id: string, name: string, since: string)
 /** advisor (10a): the user asked for a new session (true), or it happened (false). */
 export function setWorkerSwitch(tx: Tx, id: string, name: string, requested: boolean): void {
   tx.update(crdWorkers).set({ switchRequested: requested }).where(workerWhere(id, name)).run();
+}
+
+/** The deputy's next session runs on these: any other Worker keeps what it was opened with. */
+export function setWorkerChoice(tx: Tx, id: string, name: string, choice: AgentChoice): void {
+  const { agent, provider = null, model, effort } = choice;
+  tx.update(crdWorkers).set({ agent, provider, model, effort }).where(workerWhere(id, name)).run();
 }
 
 /** One more failure in a row (D281); the count it makes. */
@@ -929,6 +974,36 @@ export function recordReplyFiles(
     .set({ filesCheckedAt: at })
     .where(and(eq(crdEntries.coordinatorId, id), eq(crdEntries.seq, seq)))
     .run();
+}
+
+/** What a worktree is known by: a repository, as a directory of a device, and its name there. */
+export type WorktreeKey = Pick<WorktreeRow, 'deviceId' | 'repoPath' | 'name'>;
+
+const worktreeWhere = ({ deviceId, repoPath, name }: WorktreeKey) =>
+  and(eq(crdWorktrees.deviceId, deviceId), eq(crdWorktrees.repoPath, repoPath), eq(crdWorktrees.name, name));
+
+/** Records a worktree, over what is there of the same name (it was brought back). */
+export function putWorktree(tx: Tx, row: WorktreeRow): void {
+  const { deviceId: _d, repoPath: _r, name: _n, ...rest } = row;
+  tx.insert(crdWorktrees)
+    .values(row)
+    .onConflictDoUpdate({ target: [crdWorktrees.deviceId, crdWorktrees.repoPath, crdWorktrees.name], set: rest })
+    .run();
+}
+
+export function patchWorktree(tx: Tx, key: WorktreeKey, fields: Partial<Omit<WorktreeRow, keyof WorktreeKey>>): void {
+  tx.update(crdWorktrees).set(fields).where(worktreeWhere(key)).run();
+}
+
+/** Somebody has to do with a worktree from now on: if a Router was told that nobody uses it, that is over. */
+export function recordWorktreeUse(tx: Tx, use: WorktreeUseRow): void {
+  const { deviceId, repoPath, worktree, at } = use;
+  const { deviceId: d, repoPath: r, worktree: w, coordinatorId, worker, how } = crdWorktreeUses;
+  tx.insert(crdWorktreeUses)
+    .values(use)
+    .onConflictDoUpdate({ target: [d, r, w, coordinatorId, worker, how], set: { at } })
+    .run();
+  patchWorktree(tx, { deviceId, repoPath, name: worktree }, { idleNoticedAt: null });
 }
 
 export function setTakeover(tx: Tx, id: string, name: string, takenOverAt: string | null) {

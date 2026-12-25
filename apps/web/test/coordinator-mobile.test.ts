@@ -173,6 +173,7 @@ describe('输入框上方的待办', () => {
     ],
     note: null,
     since: at(60),
+    due: null,
   };
 
   it('要审阅的文件另有自己的卡片：旁边只再放一件问题，Flag 和回复收进「其他待办」', () => {
@@ -193,7 +194,7 @@ describe('输入框上方的待办', () => {
     const list = [artifact(3, 'plan', { forUser: '分页的取舍' }), artifact(5, '截图')];
     const review = (n: number, state: 'waiting' | 'shelved') => ({
       ...{ n, state, version: 1, request: { entry: 12, at: files.since, note: null } },
-      ...{ entry: 12, at: files.since, comments: 0, reason: null },
+      ...{ entry: 12, at: files.since, comments: 0, reason: null, due: null, started: null },
     });
     const all = (...reviews: ReturnType<typeof review>[]) =>
       fullAttention(detailOf(summaryOf('a', {}), { artifacts: list, reviews }));

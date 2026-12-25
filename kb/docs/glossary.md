@@ -1,6 +1,6 @@
 ---
 created: 2026-11-05
-updated: 2026-12-23
+updated: 2026-12-25
 tags:
   - glossary
 ---
@@ -354,7 +354,7 @@ plan 版本的状态存在版本上：用户的决定（`decision`：`revise` �
 | 原始事件 | 设备库 `as_events` | 驱动产生的原生事件。设备库里 Claude 图片只留类型和字节数，Codex 每回合只留最后一份累计 diff。排查时在会话所在设备读取；升级前的 Issue 会话只能从升级前备份读。 |
 | 代发（origin） | `MessageOrigin` | 不是用户逐字写的消息，标明由谁拼出来：`auto_resume`、`question_answer`、`plan_review`、`usage_limit_auto`、`usage_limit_manual`、`background_timeout`（后台任务等满时限、停掉之前告诉 Agent）、`merge`、`rebase`、`review`、`verification`、`planning`、`design`、`execute`。后三项分别显示「按规划 / 设计 / 执行提示词生成的消息」；关闭 plan mode 的初始规划使用 planning；开启时仍发原文。回合卡标题下和动态里的那一句（如「Server 代发了后台任务超时被停止的消息」）在 `apps/web/src/lib/activities.ts` 的 `messageOriginNote`，时间线上那一行按送达情况的说法（如「后台任务超时被停止，已让 Agent 收尾」）在 `apps/web/src/lib/labels.ts` 的 `serverMessageLine`。 |
 
-Coordinator 的代发项包括 `coordinator_batch`（送给 Router 的 batch）、`coordinator_router`（Router 发给 Worker 的消息）和 `coordinator_first_input`（Worker 的第一条输入）。前两项在页面上写「发给 Coordinator 的一批话」「Coordinator 发来的话」。 输入来源 `coordinator_worker` 显示「另一个 Worker 发来的话」。
+Coordinator 的代发项包括 `coordinator_batch`（送给 Router 的 batch）、`coordinator_router`（Router 发给 Worker 的消息）和 `coordinator_first_input`（Worker 的第一条输入）。前两项在页面上写「发给 Coordinator 的一批话」「Coordinator 发来的话」。 输入来源 `coordinator_worker` 显示「另一个 Worker 发来的话」。交给 deputy 判断的题是 `coordinator_questions`，显示「交给它判断的 Question」。
 
 会话来源：
 
@@ -418,6 +418,9 @@ Coordinator 的代发项包括 `coordinator_batch`（送给 Router 的 batch）�
 |---|---|
 | Coordinator 的 Question（`Q<n>`） | Worker 或 Router 写题并给出选项、影响和建议，只有 Router 能放行。用户的回答先送给 Router。状态为 `proposed`（还没发给你）、`open`、`answered`、`skipped`（提交时没答，显示「没回答」）、`cancelled`。替 Worker 问的题仍打开且 Worker 空闲时，状态显示 `waiting_user`。要用户看一个文件不发题，见「等你审阅」。 |
 | 一组 Question（Question group） | Router 一次 `ask_user` 放行或新写的 1 到 6 个 Question，替同一个 Worker 问或都不替。每题仍有自己的短 ID 和状态，取消按题。一组记一次通知意图，用户一次提交写一条 `user.answer`，Router 醒一次（D301）。 |
+| deputy 看过的 Question（`deputy`） | autopilot 开着时，要问用户的题先给 deputy 看。题的 `status` 不加新值，另有 `deputy.state`：`judging`「deputy 在看」（还是 `open`，不算在等你）、`decided`「deputy 选了 A：…」（`answered`，`answeredBy` 是 `deputy`，旁边有「改」；你改过的写「你改成了 B：…」）、`left`「留给你定：〈理由〉」（没有理由的是没判断出来，写「deputy 没看成，等你定」）。输入框上面和列表里写「deputy 替你定了 N 题」，首页和 Deck 的行上写「deputy 定了 N 题」。文字在 `apps/web/src/lib/coordinator-question.ts`。 |
+| autopilot 的系统记录 | `question_decided`：Thread 上写「deputy 替你选了 Q1；Q2、Q3 留给你」，一题都没定的不画。`autopilot_switched`：写「你打开了 autopilot」「你关掉了 autopilot」，随 end 关掉的写「Coordinator end 了，autopilot 一起关掉」。 |
+| 看过 deputy 定了什么 | 汇总的 `deputySeenSeq` 是这个用户看到哪一条，`deputyUnseen` 是之后又定了几道、还没被改的，页面写「deputy 定了 N 题」。打开列表就记下，每个用户各记各的。 |
 | 答题面板、组卡 | 答题面板在 Thread 栏或 Workers 栏下部浮出，逐题展开，允许跳过，选完后整组提交（D302、D303）。组卡出现在 Thread 的提问处或 Worker 会话中，每题一行写状态；组里有题可答时，点卡打开答题面板。 |
 | 提问（question） | Agent 问用户的问题，可以一次问几题。阻塞的提问会让关注变成 `question`。 |
 | 提问前的回复 | 同一回合里，Agent 在提问之前写的最后一段话。从请求往前找，遇到用户消息或更早的请求就停。 |
@@ -540,6 +543,9 @@ Reporter 是代主会话整理事实的辅助会话（source `report`，role `si
 | worktree 的状态 | `WorktreeState` | `active` 使用中<br>`missing` 目录丢失<br>`recycling` 回收中<br>`recycled` 已回收<br>`recycle_failed` 回收失败<br>由 Server 读取时现算，不存储。`missing` 就是 Issue 的「故障」：这个目录里的会话都不能继续，被外部删掉的由用户手动恢复后点「重新检查」，Vibench 回收过的由它在重新打开后重建。 |
 | 合并 | 合并会话 | 由合并会话里的 Agent 按提示词去做，成功与否看 git。To Merge 中合并后，Server 确认任务分支已并入、worktree 干净且验证（若有）通过，自动完成并回收 worktree；没有待合并标记的中途合并不自动完成。 |
 | 回收 / 重建 | `recycledAt` | Issue 结束后删掉 worktree 目录，并保留 `tmp/` 的拷贝；重新打开后在原路径重建。 |
+| Coordinator 的 worktree | `crd_worktrees`、`CoordinatorWorkerWorktree` | Router 或 Worker 用工具建的 worktree，按设备、仓库目录和名字记，不属于某个 Worker 或 Task。目录和分支由系统定（`vibench/<名字>`，名字以字母开头，Issue 的是序号）。`state` 只有 `active`、`missing`、`recycled`，显示名同上。规则见 `kb/docs/coordinator/foundation/06-workspace.md`「worktree」。 |
+| 认领 | `adopted` | 把已经在盘上、没有记录的 worktree 记下来，不新建。 |
+| 接回来 | `restored` | 已回收、或目录不见了的 worktree 在原路径重新建出来。界面写「接回来」，不写「重建」。 |
 | 交付（delivery） | `BranchDelivery` | 历史子设备会话推到主设备的任务分支：分支、提交、提交时间。 |
 
 代码：`schema.ts` 的 `issueWorktrees`；`packages/http/src/worktrees.ts`；显示名在 `apps/web/src/lib/worktree.ts` 的 `STATE_LABEL`。规则见 `server-api.md`「worktree Issue 的 worktree」「推送到主设备的分支」。
@@ -615,7 +621,7 @@ Reporter 是代主会话整理事实的辅助会话（source `report`，role `si
 | 值 | 显示名 | 范围 |
 |---|---|---|
 | `backup` | 备份 | 升级、迁移、手工备份和回滚副本 |
-| `worktree` | Issue 的 worktree | 为 Issue 创建的工作目录 |
+| `worktree` | worktree | 为 Issue 和 Coordinator 建的工作目录。Issue 的写编号和标题，Coordinator 的写 worktree 的名字和谁建的 |
 | `session` | 会话 | 设备库、Server 副本和旧版会话 |
 | `program` | 程序 | 安装版本和命令 |
 | `file` | 文件 | Artifact、附件、产物和发到设备的附件 |
@@ -630,7 +636,7 @@ Coordinator 的会话（Router 和 Worker，ID 以 `as_` 开头）从第 5 期�
 | 词 | 值 | 说明 |
 |---|---|---|
 | 设备库 | `<state_dir>/sessions.sqlite`（`as_sessions`、`as_items`、`as_events`、`as_outbox` 和旁表 `as_sync`、`as_changes`、`as_applied`、`as_secrets`、`as_runs`、`as_meta` 等） | 设备自己的库，`as_` 会话的正本，也是它们的事件日志。每个库有一个 `storeId`（存 `as_meta`，hello 里报）。原生事件只留在这里，会话结束 7 天后清掉；Server 不存。和 Issue 的会话用的事件日志（`<state_dir>/sessions/*.jsonl`）不是一回事。 |
-| 副本 | `as_replica_sessions`、`as_replica_items`（Server 的库） | 设备库里 `as_sessions`、`as_items` 的行，设备推上来、整行覆盖，列和设备库一样。Server 读会话的状态和 item 都读它，用会话包自己的读代码算；会晚设备一点。不是备份：写的人只有设备。 |
+| 副本 | `as_replica_sessions`、`as_replica_items`（Server 的库） | 设备库里 `as_sessions`、`as_items` 的行，设备推上来、整行覆盖，列和设备库一样。Server 读会话的状态和 item 都读它，用会话包自己的读代码算；会晚设备一点。不是备份：内容都来自设备，Server 自己只做一件事，按和设备相同的规则清掉旧步骤的输入和输出。 |
 | 归属 | `as_replica_sync`（Server 的库） | Server 自己记的、设备盖不到的：会话开在哪台设备、用不用 Claude API 凭证和用谁的、有没有被见过死了或丢了、副本和事件各到第几号。`origin`：`pending`（Server 开了，设备还没推）/ `device` / `legacy`（升级前的旧会话）。 |
 | 待送的命令 | `as_commands`（Server 的库），种类 `open` / `send` / `interrupt` / `stop`；状态 `pending` / `sent` / `done` / `failed` | Coordinator 在自己的事务里写下的、要交给设备的命令。每条会话一次一条，按键幂等（开会话按会话 ID、送输入按输入 ID，`interrupt`、`stop` 按代理生成的 `commandId`）。设备离线就一直排着，答复丢了就退避重送。和协议里的 `command`（`session.*` 那一族，发了不重发）不同。 |
 | 输入 ID | `inputId`（uuid） | 引用一条输入的键，由 Server 的代理在 `send` 时生成，随命令下发、设备库里唯一。`send` 的返回值、事件和快照里指输入的地方都用它；item 编号只用来引用时间线上的条目。同一个输入 ID 送几次，Agent 只收一次。 |
@@ -666,7 +672,7 @@ Coordinator 的会话（Router 和 Worker，ID 以 `as_` 开头）从第 5 期�
 
 ## 设置向导
 
-新装以后在网页上把 Vibench 设到能用的六步，地址 `/welcome`。代码里是 `SetupGuide`、`setup_guide`，状态见 `packages/http/src/setup-guide.ts`。第一次登录自动打开；点「以后再说」后，从首页的卡片「设置还差 N 步」或菜单里的「设置向导」回来。
+新装以后在网页上把 Vibench 设到能用的七步，地址 `/welcome`。代码里是 `SetupGuide`、`setup_guide`，状态见 `packages/http/src/setup-guide.ts`。第一次登录自动打开；点「以后再说」后，从首页的卡片「设置还差 N 步」或菜单里的「设置向导」回来。
 
 | 步骤（`SetupStepId`） | 界面上的名字 | 做到了是指 |
 |---|---|---|
@@ -676,9 +682,11 @@ Coordinator 的会话（Router 和 Worker，ID 以 `as_` 开头）从第 5 期�
 | `phone` | 手机 | 主机加入了中转，并且有一把能登录的通行密钥。可以跳过 |
 | `project` | 第一个 Project | 这台 Mac 上有 Project |
 | `first_run` | 跑第一个 Coordinator | 它派的 Worker 交了结果，Coordinator 也回了话 |
+| `app` | 安装 App | 这台 Mac 的网页已经安装成浏览器的 App（PWA）。可以跳过 |
 
 - 每一步的状态（`SetupStepStatus`：`todo` 没做、`done` 已完成、`skipped` 已跳过）**每次读的时候按事实现算**，不保存。保存的只有用户的决定：跳过了哪几步、什么时候关掉，等等。
-- 六步都不是 `todo` 就记下完成时间（`completedAt`）。完成只算一次，之后 Agent 掉登录、删掉 Project 都不再出现。
+- 七步都不是 `todo` 就记下完成时间（`completedAt`）。完成只算一次，之后 Agent 掉登录、删掉 Project 都不再出现。
+- 界面和文档里都叫「安装 App」，不叫「装成 App」。说的是把网页装进程序坞或主屏幕，不是另一个原生软件，内容和网页一样。向导完成后，从菜单的「连接方式」还能装。
 - 「这台 Mac」是 Server 所在的设备，子设备不进向导。
 - `vibench setup` 是终端里的安装，只管账号、端口和后台服务，最后打开浏览器接到设置向导。两个不要混着叫。
 
@@ -732,7 +740,7 @@ Coordinator 的会话（Router 和 Worker，ID 以 `as_` 开头）从第 5 期�
 
 ## Discord 社区
 
-Vibench 的 Discord 服务器，用来通知新版本、交流用法、反馈问题。界面上在总菜单（「反馈问题」上面）和向导的「设置完成」横条里。各处都链接 `https://vibench.dev/discord`，由官网跳到当前的邀请，不直接写 `discord.gg` 的地址。代码里是 `COMMUNITY_URL`。
+Vibench 的 Discord 服务器，用来通知新版本、交流用法、反馈问题。界面上在总菜单（「反馈问题」上面）和第一个 Coordinator 跑通以后的向导横条里。各处都链接 `https://vibench.dev/discord`，由官网跳到当前的邀请，不直接写 `discord.gg` 的地址。代码里是 `COMMUNITY_URL`。
 
 ## 中转与托管 Web
 
@@ -750,7 +758,7 @@ Vibench 的 Discord 服务器，用来通知新版本、交流用法、反馈问
 | 本机入口 | 直接访问 Server；浏览器用密码登录，命令行客户端用经批准的令牌，其他设备上的客户端可直连子设备入口。 |
 | 局域网入口 | 在主机上用 `server.web_bind` 额外监听的本机网页地址。其他设备用 `http://IP:网页端口` 和密码登录，权限与本机入口相同。 |
 | 连接区 | 新版菜单「存储」下方的「连接方式」（本机访问、直连或经中转），异常时显示「连接状态」和原因。Signal Box 菜单在第一行显示连接信息。两版都有状态灯和托管时的延迟，点进连接页。 |
-| 连接页 | `/connection`：连接方式、主机、状态、延迟、这次打开以来的断线、推送通道和版本。本机入口只有推送通道和版本。 |
+| 连接页 | `/connection`：连接方式、主机、状态、延迟、这次打开以来的断线、推送通道和版本。本机入口只有推送通道和版本。下面都有「安装 App」和「在手机或另一台电脑上用」，和设置向导第 7 步是同样的两块。 |
 | 通行密钥（passkey） | 设备通道上唯一的登录方式。要先用配对链接注册。 |
 | 补验 | 做敏感操作前，要求 5 分钟内做过一次用户验证。 |
 
@@ -813,6 +821,7 @@ Vibench 的 Discord 服务器，用来通知新版本、交流用法、反馈问
 | entry 的 ID | `E:n`（例 `E:129`），`n` 是 `seq` | 每个 Coordinator 从 1 起。Router 简报、`list entries` 和 `read_status` 的最近记录在行首只写数字，工具参数仍用 `E:n`。只给 Agent 读写，界面上不显示。`#n` 只指 Vibench 的 Issue。旧记录里的 `#n` 在列表和回读时转成 `E:n`。 |
 | Worker 的 role | `role`，可省略 | 用户在 coordinator.yaml 里定义的分工。说明、工作方法与四项行为在创建 Worker 时保存。`readOnly` 只读，`canWriteTasks` 能建和撤销 Task，`independentCheck` 独立检查，`fullContext` 完整上下文。 |
 | Coordinator 的配置 | `preference` | 项目文件、主机全局文件或内置配置之一，加上启动和会话中的临时改动。`preference_changed` 记录重新读取的结果。 |
+| 只在这个 Coordinator 的 Guidelines | `ownGuidelines`；系统记录 `guidelines_changed` | 用户给一个 Coordinator 单独定的规则，一条一行，最多 20 条、4,000 字。不在配置文件里，和文件的 Guidelines 冲突时以它为准。用户在标题菜单的设置里加、改、去掉，也能对 Coordinator 说。Thread 上写「Guidelines 加了 1 条：…」「Guidelines 改了第 2 条：…」「Guidelines 去掉了 1 条：…」，改的那条下面写「原来是：…」。 |
 | Coordinator 的模型快照 | `defaults` | Router、Worker 和单独指定列表的 role 各取第一个可用模型。未写列表的 role 跟着 Worker。模型目录变化时重新解析。 |
 | Agent 的版本与更新 | `AgentVersion`、`update.state` 为 `idle` / `running` / `failed` | 设备上每个 Agent 命令行的当前版本和最新版本，以及用户点了之后在设备上运行它自己的更新命令。`failed` 也包括结果不明（断线、等待超时），由 `error.code` 区分。`GET /api/devices/:id/agents/versions`。 |
 | 别名、别名跟随 | `models_changed` 的 `moved`、`skipped` | 别名是 coordinator.yaml 里不带版本号的模型名，如 `opus`、`sonnet/high`，指向模型目录里版本最高的那个。`moved` 是指向变了的别名（`from` 为空表示原来用不了），`skipped` 是原来能用、现在作废的项，`usedBy` 写原来用着它的 `router`、`default`（Worker 默认）或 role 名，只作备选时为空。 |

@@ -46,7 +46,7 @@ const role = z.object({
   name: z
     .string()
     .regex(/^[a-z][a-z0-9-]{0,31}$/)
-    .refine((s) => !['router', 'default', 'user', 'system'].includes(s), '保留名称'),
+    .refine((s) => !['router', 'default', 'user', 'system', 'deputy'].includes(s), '保留名称'),
   description: limited(500).refine((s) => s.trim().length > 0, '说明不能为空'),
   instructions: limited(2000).optional(),
   models,
@@ -66,15 +66,20 @@ const quotaAlert = z.object({
     .refine((s) => s.trim().length > 0, '写明到时要 Coordinator 做什么')
     .refine((s) => [...s].length <= 2000, '最多 2000 字'),
 });
+const worktrees = z.object({ recycle_after: span('1h', '90d') });
 export const preferenceSchema = z.object({
   router: router.optional(),
   worker: worker.optional(),
   roles: z.array(role).max(30).optional(),
+  deputy: worker.optional(),
   guidelines: limited(8000).optional(),
   quota_alerts: z.array(quotaAlert, { error: '写成规则的列表' }).max(10, '最多 10 条').optional(),
+  worktrees: worktrees.optional(),
 });
-// Not the Router's to change: the checks look after its own work, the quota alerts are the user's word to it.
-export const patchSchema = preferenceSchema.omit({ quota_alerts: true }).extend({
+// Not the Router's to change: the checks look after its own work, the quota alerts are the user's word to it, and
+// when a worktree is recycled holds for every Coordinator of the project.
+// The file's guidelines change in the file: here the user has lines of their own (own-guidelines.ts).
+export const patchSchema = preferenceSchema.omit({ quota_alerts: true, guidelines: true, worktrees: true }).extend({
   router: router.omit({ context_limit: true, work_hours: true, checks: true }).optional(),
   roles: z
     .array(role.partial({ description: true }))
@@ -86,8 +91,10 @@ export const fields = {
   router: router.shape,
   checks: checks.shape,
   worker: worker.shape,
+  deputy: worker.shape,
   role: role.shape,
   quotaAlert: quotaAlert.shape,
+  worktrees: worktrees.shape,
 };
 export type Config = z.infer<typeof preferenceSchema>;
 export type Patch = z.infer<typeof patchSchema>;
@@ -153,8 +160,12 @@ export interface Preference {
     checks?: CheckSettings;
   };
   worker: { models: PreferredModel[] };
+  /** What the deputy runs on. Not there: nobody set it, and the built-in list holds (runtime.ts deputyChoice). */
+  deputy?: { models: PreferredModel[] };
   roles: RolePreference[];
   guidelines: string;
-  /** Only from the file. Not there: a snapshot of before. */
+  /** Only from the file, as worktrees. Not there: a snapshot of before. */
   quotaAlerts?: QuotaAlertRule[];
+  /** How long a worktree that nobody uses stays, in ms; null: the default. */
+  worktrees?: { recycleAfterMs: number | null };
 }

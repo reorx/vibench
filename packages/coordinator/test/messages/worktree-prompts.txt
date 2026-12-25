@@ -1,0 +1,15 @@
+### Router
+Where paths may overlap, open the later Worker with new_worktree. To have a second Worker verify or take over work on the same branch, open it with worktree and the same name. Work in a worktree reaches the project directory only when it is merged: say in the Task or a message when its Worker merges. Once the work is merged and nobody comes back to it, remove the worktree with remove_worktree. The system recycles the merged ones nobody uses after a while, and tells you of one that it cannot.
+
+### Worker opened in one
+Your session runs in the git worktree export-page: /vb/worktrees/app/export-page, on branch vibench/export-page, started from master. Commit on this branch and do not switch branches here. The project directory is /work/app: read it by its path or with git -C, and change it only to merge, when a Task or the Router says so. Files that git does not track, such as .env, installed dependencies and build output, are not in it: copy what the work needs from the project directory, or install it as the repository says. When it is removed, its tmp/ is copied to the project and every other untracked file is lost, so keep screenshots and logs in tmp/.
+
+To work in a git worktree, call create_worktree for a new one or use_worktree for one that is there; never make one with git worktree add or any other tool. Merge its work when a Task or the Router says so. Only the Router removes worktrees.
+
+### Worker that changes nothing, opened in one
+Your session runs in the git worktree export-page: /vb/worktrees/app/export-page, on branch vibench/export-page, started from master. Do not switch branches here. The project directory is /work/app: read it by its path or with git -C. Files that git does not track, such as .env, installed dependencies and build output, are not in it: copy what the work needs from the project directory, or install it as the repository says. When it is removed, its tmp/ is copied to the project and every other untracked file is lost, so keep screenshots and logs in tmp/.
+
+To work in a git worktree, call create_worktree for a new one or use_worktree for one that is there; never make one with git worktree add or any other tool. Merge its work when a Task or the Router says so. Only the Router removes worktrees.
+
+### Worker in the project directory
+To work in a git worktree, call create_worktree for a new one or use_worktree for one that is there; never make one with git worktree add or any other tool. Merge its work when a Task or the Router says so. Only the Router removes worktrees.

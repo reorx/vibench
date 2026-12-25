@@ -95,6 +95,30 @@ const worktree = (number: number, title: string, bytes: number, ended = false): 
   path: at(`worktrees/vibench/${number}`),
   parts: [{ path: at(`worktrees/vibench/${number}`), bytes, owner: issueOwner(number, title, ended) }],
 });
+/** One a Coordinator's Worker made: named after the worktree, not after the Coordinator. */
+const coordinatorWorktree = (name: string, worker: string | null, bytes: number): StorageItem => ({
+  category: 'worktree',
+  kind: 'worktree',
+  count: 1,
+  bytes,
+  path: at(`worktrees/vibench/${name}`),
+  parts: [
+    {
+      path: at(`worktrees/vibench/${name}`),
+      bytes,
+      owner: {
+        kind: 'coordinator',
+        id: 'c-search',
+        number: null,
+        title: 'Coordinator 机制优化',
+        projectId: 'p-vibench',
+        projectName: 'vibench',
+        ended: false,
+        worktree: { name, worker },
+      },
+    },
+  ],
+});
 const small = (name: string, bytes: number): StorageItem => ({
   category: 'other',
   kind: 'other',
@@ -119,8 +143,9 @@ export function atlasItems(): StorageItem[] {
     worktree(47, '系统性改善执行 issue 的返回速度', 1012027392, true),
     worktree(115, '用户为 issue 上传文件', 1205362688),
     worktree(120, 'reporter 提供回复选项', 45531136),
-    { category: 'session', kind: 'deviceStore', count: 304, bytes: 1010130944, keepDays: 7 },
-    { category: 'session', kind: 'replica', count: 291, bytes: 191115264 },
+    coordinatorWorktree('fts5-tokenizer', 'coder', 338690048),
+    { category: 'session', kind: 'deviceStore', count: 304, bytes: 1010130944, keepDays: 7, detailKeepDays: 7 },
+    { category: 'session', kind: 'replica', count: 291, bytes: 191115264, detailKeepDays: 7 },
     { category: 'session', kind: 'legacy', count: 640, bytes: 107659264 },
     {
       category: 'program',
@@ -239,7 +264,7 @@ export function atlas(now = new Date(), fields: Partial<StorageDevice> = {}): St
 export function node(now = new Date(), fields: Partial<StorageDevice> = {}): StorageDevice {
   const result = storageResult(
     [
-      { category: 'session', kind: 'deviceStore', count: 0, bytes: 217088, keepDays: 7 },
+      { category: 'session', kind: 'deviceStore', count: 0, bytes: 217088, keepDays: 7, detailKeepDays: 7 },
       { category: 'program', kind: 'bin', count: 2, bytes: 126226432, path: at('bin') },
       {
         category: 'backup',

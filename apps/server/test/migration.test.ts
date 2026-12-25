@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { cpSync, readFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -6,6 +7,7 @@ import { drizzle } from 'drizzle-orm/node-sqlite';
 import { migrate } from 'drizzle-orm/node-sqlite/migrator';
 import { afterEach, describe, expect, it } from '@vibench/test-kit';
 import { MIGRATIONS_DIR, openDatabase, openDatabaseReadOnly } from '../src/db/client.ts';
+import { guideState, type Decisions } from '../src/domain/setup-guide/steps.ts';
 import type { Logger } from '../src/logger.ts';
 import { startTestServer, USERNAME } from './support/harness.ts';
 import { exitPlanMode } from './support/plans.ts';
@@ -160,6 +162,41 @@ it('20261207170732_coordinator_files: replies written before it count as looked 
       { seq: 2, held: null, held_detail: null, files_checked_at: T1 },
     ],
   );
+});
+
+it('autopilot: the Coordinators there are have it off with 30 minutes, the other new columns are empty', () => {
+  const names = readdirSync(ALL_MIGRATIONS)
+    .filter((name) => /^\d{14}_/.test(name))
+    .sort();
+  using client = new DatabaseSync(':memory:');
+  const db = drizzle({ client });
+  const added = names.findIndex((name) => name.endsWith('_autopilot'));
+  migrate(db, { migrationsFolder: migrationsFolder(names.slice(0, added)) });
+  for (const status of ['open', 'ended'])
+    insert(client, 'crd_coordinators', {
+      ...{ id: status, host_tag: 'project', created_by: 'user', device_id: 'mac', cwd: '/', status },
+      ...{ router_mode: 'isolated', features: '{}', defaults: '{}', router_state: 'idle', router_state_since: T0 },
+      ...{ created_at: T0, updated_at: T1 },
+    });
+  insert(client, 'crd_questions', {
+    ...{ coordinator_id: 'open', n: 1, question: 'Which?', impact: 'x', options: '[]', recommend: 'a', links: '[]' },
+    ...{ asked_entry: 1, status: 'open', status_since: T0, created_at: T0, updated_at: T0 },
+  });
+  insert(client, 'crd_read_marks', { coordinator_id: 'open', user: 'usr_1', seq: 3, updated_at: T0 });
+  insert(client, 'crd_reviews', {
+    ...{ coordinator_id: 'open', n: 1, state: 'waiting', version: 1, request_entry: 2, state_entry: 2 },
+  });
+  migrate(db, { migrationsFolder: ALL_MIGRATIONS });
+  const off = { autopilot_since: null, autopilot_review_minutes: 30 };
+  expect(
+    client.prepare('SELECT id, autopilot_since, autopilot_review_minutes FROM crd_coordinators ORDER BY id').all(),
+  ).toEqual([
+    { id: 'ended', ...off },
+    { id: 'open', ...off },
+  ]);
+  expect(client.prepare('SELECT n, deputy FROM crd_questions').all()).toEqual([{ n: 1, deputy: null }]);
+  expect(client.prepare('SELECT seq, deputy_seq FROM crd_read_marks').all()).toEqual([{ seq: 3, deputy_seq: null }]);
+  expect(client.prepare('SELECT n, due_entry FROM crd_reviews').all()).toEqual([{ n: 1, due_entry: null }]);
 });
 
 it('older end snapshots and recorded events have no known history evidence', () => {
@@ -614,6 +651,7 @@ it('drops the Worker charter and preserves registrations, sessions and assignmen
     expect(db.$client.prepare('SELECT * FROM crd_workers').all()).toEqual([
       {
         ...worker,
+        worktree: null,
         pinned_at: null,
         color: null,
         role_description: null,
@@ -1484,6 +1522,110 @@ describe('20261217033610_setup_guide：已经在用的安装不进设置向导',
 
   it('空库：不插行', () => {
     expect(migrated(() => {})).toEqual([]);
+  });
+});
+
+describe('20261225041801_setup_guide_app：第 7 步只出现在还没走完向导的人那里', () => {
+  const NAME = '20261225041801_setup_guide_app';
+
+  function migrated(fill: (client: DatabaseSync) => void) {
+    const before = readdirSync(ALL_MIGRATIONS)
+      .filter((name) => /^\d{14}_/.test(name) && name < NAME)
+      .sort();
+    const client = new DatabaseSync(':memory:', { enableForeignKeyConstraints: false });
+    migrate(drizzle({ client }), { migrationsFolder: migrationsFolder(before) });
+    fill(client);
+    const held = client.prepare('SELECT * FROM setup_guide').all().map((row) => ({ ...row }));
+    migrate(drizzle({ client }), { migrationsFolder: migrationsFolder([...before, NAME]) });
+    const rows = client.prepare('SELECT * FROM setup_guide').all().map((row) => ({ ...row }));
+    client.close();
+    return { held, rows };
+  }
+  const row = (completedAt: string | null) => (client: DatabaseSync) => {
+    insert(client, 'users', { id: 'usr_1', username: USERNAME, passwordHash: 'x', createdAt: T0, updatedAt: T0 });
+    insert(client, 'setup_guide', {
+      userId: 'usr_1',
+      skipped: json(['permissions', 'phone']),
+      defaultsConfirmedAt: T0,
+      firstCoordinatorId: 'crd_1',
+      completedAt,
+      acknowledgedRevision: 1,
+    });
+  };
+  /** Every fact there: only what is stored can still leave something to do. */
+  const state = (stored: Record<string, unknown>) =>
+    guideState(
+      {
+        permissionsGranted: null,
+        agents: [{ agent: 'claude', ready: true }],
+        coordinatorAgents: ['claude'],
+        preferenceFile: 'present',
+        phoneLinked: false,
+        projects: 1,
+        firstRunDelivered: true,
+      },
+      { ...stored, skipped: JSON.parse(stored.skipped as string) } as unknown as Decisions,
+    );
+
+  it('走完了的：别的列不变，照旧算完成', () => {
+    const { held, rows } = migrated(row(T1));
+    expect(rows).toEqual([{ ...held[0], appInstalledAt: null }]);
+    expect(state(rows[0]!)).toMatchObject({ complete: true, remaining: 0 });
+  });
+
+  it('停在第 6 步的：还差第 7 步', () => {
+    const { rows } = migrated(row(null));
+    const { steps, remaining } = state(rows[0]!);
+    expect(remaining).toBe(1);
+    expect(steps.at(-1)).toEqual({ id: 'app', status: 'todo' });
+  });
+
+  it('没有行的：不插行', () => {
+    expect(migrated(() => {}).rows).toEqual([]);
+  });
+});
+
+describe('_coordinator_file_bytes：内容相同的文件只存一份字节', () => {
+  const NAME = readdirSync(ALL_MIGRATIONS).find((name) => name.endsWith('_coordinator_file_bytes'))!;
+
+  function migrated(files: { id: string; sha256: string; bytes: Buffer }[]) {
+    const before = readdirSync(ALL_MIGRATIONS)
+      .filter((name) => /^\d{14}_/.test(name) && name < NAME)
+      .sort();
+    const client = new DatabaseSync(':memory:', { enableForeignKeyConstraints: false });
+    migrate(drizzle({ client }), { migrationsFolder: migrationsFolder(before) });
+    for (const { id, sha256, bytes } of files)
+      insert(client, 'coordinator_files', {
+        id,
+        coordinatorId: 'crd_1',
+        name: `${id}.txt`,
+        mime: 'text/plain',
+        size: bytes.length,
+        sha256,
+        bytes,
+        createdAt: T0,
+      });
+    const held = client.prepare('SELECT * FROM coordinator_files ORDER BY id').all();
+    migrate(drizzle({ client }), { migrationsFolder: migrationsFolder([...before, NAME]) });
+    return { client, held };
+  }
+  const file = (id: string, text: string) => {
+    const bytes = Buffer.from(text);
+    return { id, sha256: createHash('sha256').update(bytes).digest('hex'), bytes };
+  };
+
+  it('每个文件的内容和别的列都不变，相同的内容只剩一行，空文件也在', () => {
+    const { client, held } = migrated([file('a', 'same'), file('b', 'same'), file('c', 'other'), file('d', '')]);
+    const now = client
+      .prepare('SELECT f.*, b.bytes FROM coordinator_files f JOIN coordinator_file_bytes b USING (sha256) ORDER BY f.id')
+      .all();
+    expect(now).toEqual(held);
+    expect(client.prepare('SELECT count(*) n FROM coordinator_file_bytes').get()).toEqual({ n: 3 });
+    client.close();
+  });
+
+  it('两个文件记着同一个 SHA-256、内容却不同：整个撤销，不丢任何一份', () => {
+    expect(() => migrated([file('a', 'same'), { ...file('b', 'else'), sha256: file('a', 'same').sha256 }])).toThrow();
   });
 });
 

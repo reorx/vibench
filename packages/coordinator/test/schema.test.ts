@@ -18,7 +18,8 @@ import {
 } from '../src/store.ts';
 
 // The tables of kb/plans/coordinator/coordinator-loop.md「数据变动」, made from src/schema.ts: every key
-// but the coordinator's own starts with the coordinator's id, and nothing points outside (K19).
+// but the coordinator's own starts with the coordinator's id, and nothing points outside (K19). The worktrees are of
+// a repository, whichever Coordinators work there (kb/plans/2026-12-25-coordinator-worktrees.md).
 
 const KEYS: Record<string, string[]> = {
   crd_coordinators: ['id'],
@@ -37,6 +38,8 @@ const KEYS: Record<string, string[]> = {
   crd_notices: ['coordinator_id','id'],
   crd_flags: ['coordinator_id', 'n'],
   crd_reminders: ['coordinator_id', 'n'],
+  crd_worktrees: ['device_id', 'repo_path', 'name'],
+  crd_worktree_uses: ['device_id', 'repo_path', 'worktree', 'coordinator_id', 'worker', 'how'],
 };
 
 describe('the tables', () => {

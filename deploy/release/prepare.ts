@@ -41,6 +41,8 @@ const versionFiles = [CLI, CHANGELOG];
 const RELAY_MESSAGES = 'packages/connection/src/relay.ts';
 const DEVICES_WORKFLOW = '.github/workflows/devices.yml';
 const SAMPLE = 'packages/connection/fixtures/stable-relay.ts';
+/** For the maintainer's Discord server. The public repository does not have it. */
+const DISCORD = 'scripts/discord/cli.ts';
 /** What a user can notice a change of. */
 const program = [
   '.',
@@ -121,6 +123,32 @@ export function noteProblems(notes: string): string[] {
     ...(lines.some((line) => !line.startsWith('- ')) ? ['每行一条，以「- 」开头'] : []),
     ...(notes.includes('待写') ? ['还有「待写」'] : []),
   ];
+}
+
+/**
+ * The announcement of the version on Discord. Once the version is public it is made of the changelog and goes out by
+ * itself, so it is read together with the notes, and what cannot be announced is found while they can still change.
+ */
+function announcement(version: string, changelog: string): string {
+  if (!existsSync(DISCORD)) return `跳过，这里没有 ${DISCORD}`;
+  const upgrade = notesFor(changelog, version)
+    .split('\n')
+    .filter((line) => line.includes('`vibench upgrade`'));
+  if (upgrade.length > 1 || upgrade[0]?.startsWith('- **'))
+    throw Error(
+      '写着 `vibench upgrade` 的那条会整条挪到公告最后，前面加上「升级：」。把怎么升级单独写成一条，只写一条，开头不加粗',
+    );
+  const dir = mkdtempSync(join(tmpdir(), 'vibench-announcement-'));
+  try {
+    writeFileSync(join(dir, CHANGELOG), changelog);
+    const args = [DISCORD, 'announce', '--version', version, '--dry-run', '--changelog', join(dir, CHANGELOG)];
+    const { status, stdout, stderr } = spawnSync(process.execPath, args, { encoding: 'utf8' });
+    // What is wrong with the notes is said on standard output, a crash on the other.
+    if (status !== 0) throw Error([stdout, stderr].join('').trim() || `${DISCORD} 退出码 ${status}`);
+    return `公开后原样自动发出，全文在两条横线之间\n---\n${stdout.trimEnd()}\n---`;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 /** The changelog with the notes of `version`, on top or in the place of the ones it has. */
@@ -414,6 +442,7 @@ async function prepareRelease(base: string, options: PrepareOptions): Promise<vo
   } else {
     log('更新说明\n' + written);
     problems.push(...noteProblems(written).map((problem) => '更新说明：' + problem));
+    await check('Discord 公告', () => announcement(version, changelog));
   }
 
   if (previous) {
@@ -473,7 +502,7 @@ async function prepareRelease(base: string, options: PrepareOptions): Promise<vo
       `准备好了。这是急修，不在 master 上，deploy_all.sh 不发它。接着按 kb/docs/deployment.md「急修」推送公开快照，确认的树是 ${tree}`,
     );
   log(
-    '准备好了。读完上面列的内容，把版本号、更新说明和会打断几条会话告诉用户，同意后运行：\n' +
+    '准备好了。读完上面列的内容，把版本号、更新说明、Discord 公告和会打断几条会话告诉用户，同意后运行：\n' +
       `./deploy_all.sh --detach --yes --ref ${commit} --confirm ${tree}`,
   );
 }

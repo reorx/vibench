@@ -1,4 +1,6 @@
 import { describe, expect, it } from '@vibench/test-kit';
+import { patchQuestion } from '../src/store.ts';
+import type { QuestionDeputy } from '../src/types.ts';
 import { fc } from './support/property.ts';
 import { scripted } from './support/world.ts';
 
@@ -31,6 +33,108 @@ async function firstGroup() {
   const askedEntry = world.coordinators.questions(id)[0]!.askedEntry;
   return { world, id, call, askedEntry };
 }
+
+/** A group of three of which the deputy looks at some, left some to the user and took some (kb/plans/2026-12-24-autopilot/deputy.md). */
+async function deputyGroup(states: ('judging' | 'left' | 'decided')[]) {
+  const made = await firstGroup();
+  const { world, id, askedEntry } = made;
+  world.client.exec('delete from crd_notices');
+  const at = world.clock.now().toISOString();
+  const deputy: Record<(typeof states)[number], QuestionDeputy> = {
+    judging: { state: 'judging', since: at },
+    left: { state: 'left', why: 'It goes public.', sure: 40 },
+    decided: { state: 'decided', why: 'As before.', sure: 88, entry: askedEntry },
+  };
+  states.forEach((state, i) => {
+    patchQuestion(world.db, id, i + 1, { deputy: deputy[state] });
+    if (state === 'decided')
+      patchQuestion(world.db, id, i + 1, { status: 'answered', answer: { option: 'a' }, answeredBy: 'deputy' });
+  });
+  const answer = (items: { n: number; option?: string; text?: string }[], options?: { note?: string; change?: true }) => {
+    world.clock.advance(1000);
+    const seq = world.coordinators.answerGroup(id, askedEntry, items, 'alice', options?.note, options?.change);
+    return world.coordinators.entry(id, seq)!;
+  };
+  const rows = () =>
+    world.coordinators.questions(id).map(({ status, answer: given, answeredBy }) => [status, given, answeredBy]);
+  const told = () =>
+    world.client
+      .prepare('select ref, payload from crd_notices order by id')
+      .all()
+      .map(({ ref, payload }) => [ref, (JSON.parse(String(payload)) as { count: number }).count]);
+  return { ...made, answer, rows, told };
+}
+const TOOK = ['answered', { option: 'a' }, 'deputy'];
+const OPEN = ['open', null, null];
+
+describe('the user answers a group the deputy looks at', () => {
+  it('one it still looks at is not skipped; the user is told of nothing until it is done', async () => {
+    const { answer, rows, told } = await deputyGroup(['judging', 'left', 'left']);
+    const entry = answer([{ n: 2, option: 'b' }]);
+    expect(entry).toMatchObject({ links: ['Q2', 'Q3'], content: { answers: [{ n: 2, option: 'b' }, { n: 3, skipped: true }] } });
+    expect(entry.content).not.toHaveProperty('changed');
+    expect(rows()).toEqual([OPEN, ['answered', { option: 'b' }, 'alice'], ['skipped', null, 'alice']]);
+    expect(told()).toEqual([]);
+  });
+
+  it('answering one it still looks at is the user’s answer, and what was left is told once', async () => {
+    const { answer, rows, told } = await deputyGroup(['judging', 'left', 'left']);
+    answer([{ n: 1, text: 'Neither.' }], { change: true });
+    expect(rows()).toEqual([['answered', { text: 'Neither.' }, 'alice'], OPEN, OPEN]);
+    expect(told()).toEqual([['Q2', 2]]);
+  });
+
+  it('one the deputy took is changed, with or without change, also when none is open any more', async () => {
+    for (const change of [undefined, true] as const) {
+      const { answer, rows } = await deputyGroup(['decided', 'decided', 'decided']);
+      const entry = answer([{ n: 2, option: 'b', text: 'Blue.' }], { change });
+      expect(entry).toMatchObject({
+        links: ['Q2'],
+        content: { answers: [{ n: 2, option: 'b', text: 'Blue.' }], changed: [{ n: 2, from: 'a' }] },
+      });
+      expect(rows()).toEqual([TOOK, ['answered', { option: 'b', text: 'Blue.' }, 'alice'], TOOK]);
+    }
+  });
+
+  it('change leaves the open ones of the group open', async () => {
+    const { answer, rows } = await deputyGroup(['decided', 'left', 'judging']);
+    expect(answer([{ n: 1, option: 'b' }], { change: true }).links).toEqual(['Q1']);
+    expect(rows()).toEqual([['answered', { option: 'b' }, 'alice'], OPEN, OPEN]);
+  });
+
+  it('the same option as the deputy took is the user’s from now on, and no change', async () => {
+    const { answer, rows } = await deputyGroup(['decided', 'left', 'left']);
+    const entry = answer([{ n: 1, option: 'a' }], { change: true });
+    expect(entry.content).toEqual({ answers: [{ n: 1, option: 'a' }] });
+    expect(rows()[0]).toEqual(['answered', { option: 'a' }, 'alice']);
+    // The user's now: listed again, it is a closed one like any other.
+    expect(() => answer([{ n: 1, option: 'b' }], { change: true })).toThrow(expect.objectContaining({ code: 'invalid_answer' }));
+    expect(rows()[0]).toEqual(['answered', { option: 'a' }, 'alice']);
+  });
+
+  it('refuses what would record nothing, unless there is a note', async () => {
+    const { world, id, answer, rows } = await deputyGroup(['judging', 'judging', 'decided']);
+    expect(() => answer([])).toThrow(expect.objectContaining({ code: 'invalid_answer' }));
+    expect(world.thread(id).filter((item) => item.kind === 'user.answer')).toEqual([]);
+    expect(answer([], { note: 'Soon.' })).toMatchObject({ links: ['Q1', 'Q2'], content: { answers: [], note: 'Soon.' } });
+    expect(rows()).toEqual([OPEN, OPEN, TOOK]);
+  });
+
+  it('refuses a wrong answer to one the deputy took, and changes nothing', async () => {
+    const { answer, rows } = await deputyGroup(['decided', 'decided', 'left']);
+    const wrong = () => answer([{ n: 1, option: 'b' }, { n: 2, option: 'absent' }]);
+    expect(wrong).toThrow(expect.objectContaining({ code: 'invalid_answer' }));
+    expect(rows()).toEqual([TOOK, TOOK, OPEN]);
+  });
+
+  it('a cancelled one was the last it looked at: what was left is told', async () => {
+    const { call, told } = await deputyGroup(['judging', 'left', 'decided']);
+    expect(call('cancel_question', { id: 'Q1', reason: 'Not needed' }).ok).toBe(true);
+    expect(told()).toEqual([['Q2', 1]]);
+    expect(call('cancel_question', { id: 'Q2', reason: 'Not needed' }).ok).toBe(true);
+    expect(told()).toEqual([['Q2', 1]]);
+  });
+});
 
 describe('a group of Coordinator Questions', () => {
   it('uses one Thread entry and one notice, and gives the next group different IDs', async () => {

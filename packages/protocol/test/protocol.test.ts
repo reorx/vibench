@@ -294,8 +294,8 @@ describe.each(['agent.inspect'])('%s claudeAuth (v25)', (name) => {
 });
 
 describe('connection constants', () => {
-  it('is at protocol version 51: codex is found in the ChatGPT app, which updates it', () => {
-    expect(PROTOCOL_VERSION).toBe(51);
+  it('is at protocol version 52: the welcome says after how many days the input and output of old steps go', () => {
+    expect(PROTOCOL_VERSION).toBe(52);
     expect(ERROR_CODES).toContain('mcp_not_connected');
     expect(fixture('hello').protocolVersion).toBe(PROTOCOL_VERSION);
     expect(fixture('welcome').protocolVersion).toBe(PROTOCOL_VERSION);

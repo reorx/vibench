@@ -2,6 +2,7 @@ import { entryId } from './entry-id.ts';
 import {
   DIRECT_TALK_TEXT,
   boardGroups,
+  deputyNote,
   proposedHeading,
   reviewLine,
   reviewStateText,
@@ -17,7 +18,10 @@ import {
   waitingText,
   taskApprovalWarning,
   taskNotesText,
+  worktreesOfText,
+  UNUSED_WORKTREES,
 } from '@vibench/prompts';
+import { isDeputy, tookIt } from './components/deputy.ts';
 import { questions, questionRow } from './components/questions.ts';
 import { REMINDER_ID, reminderRow } from './components/reminders.ts';
 import {
@@ -31,7 +35,7 @@ import { artifactAbout } from './components/artifact-about.ts';
 import { latestVersion, reviewRows } from './components/reviews.ts';
 import { pageRecord } from './files/acceptance-page.ts';
 import { crdEntries, crdWorkerSessions, type ReviewRow } from './schema.ts';
-import { and, eq, gt, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, sql } from 'drizzle-orm';
 import { visibleToRouter } from './entries.ts';
 import { statusView } from './components/status.ts';
 import { assignedWorkerTasks, staleTaskApprovals, taskNotes, withCheckMute } from './components/tasks.ts';
@@ -40,11 +44,14 @@ import { clip, cut, firstSentence } from './composer/truncate.ts';
 import { allDecisions, decisionId } from './components/decisions.ts';
 import { allFlags, flagForAgent, flagRow } from './components/flags.ts';
 import { readFlags, boardTasks, readReminders, readWorkers, readWorker } from './reads.ts';
-import type { Ctx } from './context.ts';
+import { type Ctx, coordinatorRow } from './context.ts';
+import { worktreeLines } from './worktrees/lines.ts';
+import { projectWorktrees, worktreesOfWorker } from './worktrees/records.ts';
+import { unusedWorktrees } from './worktrees/recycle.ts';
 import type { Tx } from './host.ts';
 import type { WorkerState } from './workers/state.ts';
 import type { CoordinatorRow } from './schema.ts';
-type Group = (typeof boardGroups)[number] | 'reminders';
+type Group = (typeof boardGroups)[number] | 'reminders' | 'worktrees';
 
 /** The last sample of the process of a Worker's current session, for processText; undefined: there is none. */
 function processOf({ host }: Pick<Ctx, 'host'>, worker: NonNullable<ReturnType<typeof readWorker>>) {
@@ -63,6 +70,11 @@ export function listBoard(
   switch (what) {
     case 'reminders':
       return composeReminderList(readReminders(tx, id));
+    case 'worktrees':
+      return composeBoardList({
+        kind: what,
+        rows: worktreeLines(tx, id, projectWorktrees(tx, coordinatorRow(tx, id)!, archived)),
+      });
     case 'tasks': {
       const approvals = forStatus ? staleTaskApprovals(tx, id) : undefined;
       const tasks = boardTasks(tx, id);
@@ -225,6 +237,12 @@ export function boardStatus(
       sections.push(reminders);
       links.push(...reminders.links);
     }
+    const unused = unusedWorktrees(tx, c.id, projectWorktrees(tx, c));
+    if (unused.length)
+      sections.push({
+        name: UNUSED_WORKTREES,
+        text: composeBoardList({ kind: 'worktrees', rows: worktreeLines(tx, c.id, unused) }).text,
+      });
     const catalog = options.entries === false ? null : (ctx.host.agentCatalog?.(c.deviceId) ?? {});
     sections.push(...deviceSections(c.defaults, catalog, !!c.preference));
   }
@@ -233,7 +251,7 @@ export function boardStatus(
     statusView(tx, c, { before, entries: options.entries }),
     worker,
     sections,
-    worker ? null : c.preference,
+    worker ? {} : { preference: c.preference, ownGuidelines: c.ownGuidelines },
   );
   return { text: status.text, ids: [...status.ids, ...links] };
 }
@@ -321,7 +339,13 @@ export function boardRecord(
       const approval = staleTaskApprovals(tx, id, { task: t.n }).get(t.n);
       if (approval !== undefined) note = taskApprovalWarning(t.n, approval);
       const history = taskNotes(tx, id, t.n, allNotes ? -1 : 10);
-      body = taskNotesText(history, (history.at(-1)?.n ?? 1) - 1);
+      const worktrees = projectWorktrees(tx, coordinatorRow(tx, id)!, true).filter(
+        (w) => w.coordinatorId === id && w.task === t.n,
+      );
+      body = [
+        ...taskNotesText(history, (history.at(-1)?.n ?? 1) - 1),
+        ...worktreesOfText(worktreeLines(tx, id, worktrees)),
+      ];
       data = {
         ...t,
         title: cut(t.title, limit),
@@ -336,7 +360,11 @@ export function boardRecord(
     }
   } else if (/^Q[1-9]\d*$/.test(key)) {
     const q = questionRow(tx, id, Number(key.slice(1)));
-    data = q;
+    if (q) {
+      // In words and not as it is stored; once the user answered, what the deputy made of it is over.
+      const { deputy, ...told } = q;
+      data = { ...told, ...(deputy && (q.status === 'open' || tookIt(q)) && { deputy: deputyNote(deputy) }) };
+    }
     // The group note lives on the answer entry, including when every question was skipped.
     if (q && (q.status === 'answered' || q.status === 'skipped')) {
       const answer = tx
@@ -351,8 +379,11 @@ export function boardRecord(
             sql`${key} IN (SELECT value FROM json_each(${crdEntries.links}))`,
           ),
         )
+        // One the deputy took can be answered after the rest of its group.
+        .orderBy(desc(crdEntries.seq))
+        .limit(1)
         .get();
-      if (typeof answer?.content.note === 'string') data = { ...q, groupNote: answer.content.note };
+      if (typeof answer?.content.note === 'string') data = { ...data, groupNote: answer.content.note };
     }
     const decisions = decisionsByQuestion(tx, id).get(key);
     if (q && decisions) data = { ...data, decisions };
@@ -379,9 +410,11 @@ export function boardRecord(
       };
     }
   } else {
-    const w = readWorker(ctx, tx, id, key);
+    const found = readWorker(ctx, tx, id, key);
+    const w = found && !isDeputy(found) ? found : null;
     const processGroup = w && processOf(ctx, w);
-    if (w)
+    if (w) {
+      body = worktreesOfText(worktreeLines(tx, id, worktreesOfWorker(tx, coordinatorRow(tx, id)!, key, true)));
       data = {
         name: w.name,
         role: w.role,
@@ -405,6 +438,7 @@ export function boardRecord(
         // Only one the user talks with directly says so (coordinator-interactions.md「在会话里直接谈」).
         ...(w.takeover ? { takeover: DIRECT_TALK_TEXT } : {}),
       };
+    }
   }
   if (!data) return undefined;
   return { text: composeRouterRecord({ id: key, fields: recordFields(data), body, note }), ids: [key] };

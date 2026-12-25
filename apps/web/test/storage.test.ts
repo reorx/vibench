@@ -86,7 +86,7 @@ describe('设备的情况', () => {
   });
 
   it('设备名旁边写占多少', () => {
-    expect(tabSize(atlas(now))).toBe('11.5 GB');
+    expect(tabSize(atlas(now))).toBe('11.8 GB');
     expect(tabSize(node(now, { online: false }))).toBe('122 MB · 离线');
     expect(tabSize(worktreesLost(now))).toBe('至少 9.4 GB');
     expect(tabSize(atlas(now, { result: null, measuring: true }))).toBe('正在计算');
@@ -105,7 +105,7 @@ describe('分类和各项', () => {
   const row = (key: string) => rows.find((each) => each.key === key)!;
 
   it('顺序固定，各类之和等于合计，各项之和等于那一类', () => {
-    expect(rows.map((each) => each.name)).toEqual(['备份', 'Issue 的 worktree', '会话', '程序', '文件', '其他数据']);
+    expect(rows.map((each) => each.name)).toEqual(['备份', 'worktree', '会话', '程序', '文件', '其他数据']);
     const total = rows.reduce((sum, each) => sum + each.bytes, 0);
     expect(total).toBe(atlas(now).result!.totalBytes);
     for (const each of rows) expect(each.items.reduce((sum, item) => sum + (item.bytes ?? 0), 0)).toBe(each.bytes);
@@ -144,7 +144,7 @@ describe('分类和各项', () => {
       detail: '只留最近 5 份，升级时自动清理 · ~/.vibench/backups',
     });
     expect(hand!.detail).toBe('不会自动清理 · ~/.vibench/backups');
-    expect(row('session').items[0]!.detail).toBe('原始事件 777 MB，会话结束 7 天后清理；整理后的时间线 170 MB');
+    expect(row('session').items[0]!.detail).toBe('原始事件 777 MB，会话结束 7 天后清理；整理后的时间线 170 MB，7 天没再用过的会话，只留每一步的摘要');
     expect(row('program').items[0]).toMatchObject({ name: '安装的版本，3 个' });
     expect(row('program').items[0]!.each[0]).toMatchObject({ name: '0.33.7-local.202612161457，正在用' });
   });
@@ -165,13 +165,47 @@ describe('分类和各项', () => {
     expect(row('backup').items[1]!.each).toHaveLength(7);
   });
 
-  it('worktree 从大到小，写 Issue 的编号和标题', () => {
+  it('worktree 从大到小：Issue 的写编号和标题，Coordinator 的写 worktree 的名字和谁建的', () => {
     expect(row('worktree').items.map(({ name }) => name)).toEqual([
       '#115 用户为 issue 上传文件',
       '#47 系统性改善执行 issue 的返回速度',
+      'fts5-tokenizer',
       '#120 reporter 提供回复选项',
     ]);
     expect(row('worktree').items[1]).toMatchObject({ detail: 'vibench · 已结束', owner: { id: 'i47' } });
+    expect(row('worktree').items[2]).toMatchObject({
+      detail: 'vibench · Coordinator「Coordinator 机制优化」的 coder 建的',
+      owner: { kind: 'coordinator', id: 'c-search' },
+    });
+  });
+
+  it('Coordinator 自己建的不写 Worker；没有标题、已经结束的照样看得出；记录里没有的写明没有对应', () => {
+    const made = (worktree: { name: string; worker: string | null }, title: string, ended: boolean): StorageItem => ({
+      category: 'worktree',
+      kind: 'worktree',
+      count: 1,
+      bytes: MB,
+      path: '/Users/me/.vibench/worktrees/vibench/a',
+      parts: [
+        {
+          path: '/Users/me/.vibench/worktrees/vibench/a',
+          bytes: MB,
+          owner: { kind: 'coordinator', id: 'c1', number: null, title, projectId: 'p1', projectName: 'vibench', ended, worktree },
+        },
+      ],
+    });
+    const shown = (item: StorageItem) =>
+      categoryRows({ ...atlas(now), result: storageResult([item]) }, '2026-12-16')[0]!.items[0]!;
+    expect(shown(made({ name: 'announce', worker: null }, '公告板', true))).toMatchObject({
+      name: 'announce',
+      detail: 'vibench · Coordinator「公告板」建的 · 已结束',
+    });
+    expect(shown(made({ name: 'announce', worker: 'coder' }, '', false)).detail).toBe(
+      'vibench · Coordinator「没有标题」的 coder 建的',
+    );
+    expect(shown({ ...made({ name: 'a', worker: null }, '', false), parts: undefined }).detail).toBe(
+      '没有对应的 Issue 或 Coordinator',
+    );
   });
 
   it('其他数据写明数据库文件多大、多少算在别处；小目录收成一项，能看到名字', () => {
@@ -200,7 +234,7 @@ describe('没有算出来', () => {
     const row = categoryRows(device, '2026-12-16').find((each) => each.key === 'worktree')!;
     expect(row).toMatchObject({ lost: 'all', previous: '昨天算出来是 2.1 GB' });
     expect(row.items[0]).toMatchObject({ bytes: null, problem: '读取 ~/.vibench/worktrees 超过 60 秒，停下了' });
-    expect(lostNote(categoryRows(device, '2026-12-16'))).toBe('Issue 的 worktree 没有算出来，没有加进来。');
+    expect(lostNote(categoryRows(device, '2026-12-16'))).toBe('worktree 没有算出来，没有加进来。');
   });
 
   it('一类里只有一项没有：算出来的照常加，写明少了几项', () => {
@@ -215,7 +249,23 @@ describe('没有算出来', () => {
       bytes: null,
       problem: '没有权限读取 ~/.vibench/worktrees/vibench/120。上次是 43 MB',
     });
-    expect(lostNote(rows)).toBe('Issue 的 worktree 有 1 项没有算出来，没有加进来。');
+    expect(lostNote(rows)).toBe('worktree 有 1 项没有算出来，没有加进来。');
+  });
+
+  it('会话的两份都写步骤只留摘要的天数，关掉时写不会自动清理', () => {
+    const details = (detailKeepDays: number) => {
+      const items = atlasItems().map((item) => (item.detailKeepDays === undefined ? item : { ...item, detailKeepDays }));
+      const rows = categoryRows({ ...atlas(now), result: { ...atlas(now).result!, items } }, '2026-12-16');
+      return rows.find((each) => each.key === 'session')!.items.map((each) => each.detail);
+    };
+    expect(details(14).slice(0, 2)).toEqual([
+      '原始事件 777 MB，会话结束 7 天后清理；整理后的时间线 170 MB，14 天没再用过的会话，只留每一步的摘要',
+      '网页显示用。14 天没再用过的会话，只留每一步的摘要',
+    ]);
+    expect(details(0).slice(0, 2)).toEqual([
+      '原始事件 777 MB，会话结束 7 天后清理；整理后的时间线 170 MB',
+      '网页显示用，不会自动清理',
+    ]);
   });
 
   it('设备会话库只是读不出内容：文件的大小算进来了，不说少了', () => {

@@ -63,6 +63,7 @@ export function reviewAttention(reviews: Reviews, list: Artifacts): HomeAttentio
     })),
     note: files[0]!.review.request!.note,
     since: files[0]!.review.request!.at,
+    due: null,
   }));
 }
 

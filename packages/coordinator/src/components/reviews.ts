@@ -63,6 +63,7 @@ export function after(before: Standing | undefined, { seq, kind, content }: Said
     version,
     requestEntry,
     stateEntry: seq,
+    dueEntry: null,
   });
   const request = before?.requestEntry ?? null;
   if (kind === 'router.call') {

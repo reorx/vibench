@@ -1,15 +1,18 @@
 import { QUESTION_LIMIT } from './work-tools.ts';
 import { modelList, type ModelCatalog } from './preference.ts';
+import { type WorktreeRefusal, worktreeRefusalText } from './worktree.ts';
 const messages = {
   coordinator_closed: 'Coordinator is not open. Stop making calls here.',
   invalid_name:
-    'Invalid worker name. Use at most 32 lowercase letters, digits or hyphens, starting with a letter and ending with a letter or digit. Avoid reserved names (user, router, system) and a single letter followed only by digits.',
+    'Invalid worker name. Use at most 32 lowercase letters, digits or hyphens, starting with a letter and ending with a letter or digit. Avoid reserved names (user, router, system, deputy) and a single letter followed only by digits.',
   duplicate_name:
     'Worker names are permanent. Archiving a Worker does not free its name. Choose a new name and call open_worker now without asking the user.',
   empty_brief: 'Supply a non-blank initial message and call open_worker again.',
   two_tasks: 'Supply task for an existing Task or new_task for a new one, not both.',
   relative_cwd: 'Supply an absolute directory.',
   unknown_worker: 'Unknown Worker. List Workers and choose an active Worker.',
+  deputy_worker:
+    "The deputy answers Questions in the user's place and takes no other work, and only the user's switch opens and archives it. Ask a Question with ask_user, or use another Worker.",
   archived_worker: 'Worker archived. Give outstanding work to an active Worker or open a Worker with a new name.',
   no_current_session:
     'Worker has no current session. Assign any outstanding Task to an active Worker or open a Worker with a new name.',
@@ -47,6 +50,7 @@ const messages = {
     'This Worker is not working, so there is no turn to interrupt. If it is still starting or resuming, messages already sent reach it once it runs.',
 } as const;
 export type WorkRefusal =
+  | WorktreeRefusal
   | { kind: 'unknown_role'; names: string[] }
   | { kind: 'role_models_unavailable'; models: string[]; catalog: ModelCatalog }
   | { kind: keyof typeof messages }
@@ -71,7 +75,10 @@ export type WorkRefusal =
       } | null;
     }
   | { kind: 'last_implementer'; tasks: number[] };
+const ofWorktree = (reason: WorkRefusal): reason is WorktreeRefusal => reason.kind.startsWith('worktree_');
+
 export function workRefusalText(reason: WorkRefusal): string {
+  if (ofWorktree(reason)) return worktreeRefusalText(reason);
   switch (reason.kind) {
     case 'worker_taken_over':
       return 'proposing' in reason

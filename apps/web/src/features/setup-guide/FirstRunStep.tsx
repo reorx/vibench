@@ -9,7 +9,7 @@ import { composerKey } from '@/lib/deck-composer.ts';
 import { errorWords } from '@/lib/coordinator-error.ts';
 import { AGENT_NAMES } from '@/lib/devices.ts';
 import { ApiError } from '@/lib/api/client.ts';
-import { firstAsk, guideProject } from '@/lib/setup-guide.ts';
+import { firstAsk, guideProject, stepStatus } from '@/lib/setup-guide.ts';
 import { Ic } from '../coordinator/parts.tsx';
 import { Btn, LinkButton, StepPage, useGuide, useOffline } from './parts.tsx';
 import { useDevicePreference } from './use-device-preference.ts';
@@ -51,11 +51,34 @@ export function FirstRunStep() {
   const submit = () => {
     if (ready) start.mutate();
   };
+  if (running && stepStatus(guide, 'first_run') === 'done')
+    return (
+      <StepPage
+        title="第一个 Coordinator 跑通了"
+        lede="以后在首页写一句话就能开工。"
+        foot={{
+          acts: (
+            <>
+              <Btn
+                kind="quiet"
+                onAuxClick={middleButton(running)}
+                onClick={() => void navigate(paths.coordinator(running))}
+              >
+                去看结果
+              </Btn>
+              <Btn kind="go" onClick={() => go('app')}>
+                继续
+              </Btn>
+            </>
+          ),
+        }}
+      />
+    );
   if (running && !again)
     return (
       <StepPage
         title="第一个 Coordinator 已经开始了"
-        lede="等它派出的 Worker 交了结果、它也回了话，设置就完成了。"
+        lede="等它派出的 Worker 交了结果、它也回了话，这一步就完成了。"
         foot={{
           acts: (
             <>

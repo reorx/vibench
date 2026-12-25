@@ -9,6 +9,8 @@ export const queryKeys = {
     stats: (scope: string | null) => ['deck', 'stats', scope] as const,
     attention: (scope: string | null) => ['deck', 'attention', scope] as const,
     coordinators: (scope: string | null) => ['deck', 'coordinators', scope] as const,
+    /** Of every project, to have them read again. */
+    allCoordinators: ['deck', 'coordinators'] as const,
     issues: (scope: string | null, group: string, q = '') => ['deck', 'issues', scope, group, q] as const,
     issue: (id: string | null) => ['deck', 'issue', id] as const,
   },

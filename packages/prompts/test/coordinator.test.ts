@@ -1,6 +1,7 @@
 import { describe, expect, it } from '@vibench/test-kit';
 import {
   deckCoordinatorBackground,
+  guidelinesChangedText,
   threadEntry,
   composeDecisionRecorded,
   composeDoneCalls,
@@ -478,6 +479,23 @@ describe('routerSystemPrompt', () => {
   it('is one text, with nothing left to fill in', () => {
     expect(routerSystemPrompt()).toEqual(expect.any(String));
     expect(routerSystemPrompt()).not.toMatch(/\{\{/);
+  });
+
+  it('ends in the user\'s own guidelines, after those of the file, with or without a config file; none adds nothing', () => {
+    const file = { source: 'global', files: [], roles: [], guidelines: 'FILE' };
+    for (const preference of [file, { ...file, guidelines: '' }, null]) {
+      const plain = routerSystemPrompt('isolated', preference);
+      expect(routerSystemPrompt('isolated', preference, undefined, true, [])).toBe(plain);
+      const own = routerSystemPrompt('isolated', preference, undefined, true, ['ONE', 'TWO']);
+      expect(own.startsWith(plain + '\n\n')).toBe(true);
+      expect(own.endsWith('\n1. ONE\n2. TWO')).toBe(true);
+    }
+  });
+
+  it('a change of them gives the whole list to the Router, and in a brief only that they changed', () => {
+    expect(guidelinesChangedText('user', ['ONE', 'TWO'])).toMatch(/\n1\. ONE\n2\. TWO$/);
+    expect(guidelinesChangedText('user', [])).not.toContain('\n');
+    expect(guidelinesChangedText('user', ['ONE'], true)).not.toContain('ONE');
   });
 
   it('in-project: the same prompt with one section more, before what is said of replies', () => {

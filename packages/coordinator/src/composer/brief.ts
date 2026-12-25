@@ -14,7 +14,9 @@ import {
   briefDecisionLine,
   briefLine,
   briefMessage,
+  autopilotSwitchedText,
   briefOmitted,
+  deputyBriefHead,
   briefTag,
   briefTaskLine,
   composeBrief,
@@ -41,7 +43,15 @@ import {
   type EntryRow,
 } from '../schema.ts';
 import { isBuiltinCall, type RouterBuiltinCallContent } from '../types.ts';
-import { entryText, answerText, fullContextNames, entryBody, entryLine } from './batch.ts';
+import {
+  entryText,
+  answerText,
+  decidedText,
+  fullContextNames,
+  entryBody,
+  entryLine,
+  ownGuidelinesText,
+} from './batch.ts';
 import { workerIdentity } from './first-input.ts';
 import { composeDecisionRecord } from './tools.ts';
 import { cut, firstSentence } from './truncate.ts';
@@ -260,8 +270,14 @@ function wholeEntry(
   if (row.kind === 'router.turn_end') return { ...summary, text: fold(entryText(row)) };
   if (row.kind === 'system.event' && row.content.event === 'preference_changed')
     return { ...summary, text: preferenceChanged(row.content.preference as PreferenceView, [], true) };
+  if (row.kind === 'system.event' && row.content.event === 'guidelines_changed')
+    return { ...summary, text: ownGuidelinesText(row, true) };
   if (row.kind === 'system.event' && row.content.event === 'models_changed')
     return { ...summary, text: modelsChanged(row.content as unknown as ModelsChanged, true) };
+  if (row.kind === 'system.event' && row.content.event === 'autopilot_switched')
+    return { ...summary, text: autopilotSwitchedText(row.content.on === true, true) };
+  if (row.kind === 'system.event' && row.content.event === 'question_decided')
+    return { ...summary, text: decidedText(row, questions) };
   const text = entryBody(tx, row, limit, names, true);
   return { ...summary, text: row.kind === 'user.message' ? fold(text) : text };
 }
@@ -282,7 +298,8 @@ export function routerBrief(
   ctx: BriefCtx,
   tx: Tx,
   coordinator: CoordinatorRow,
-  options: { before?: number } = {},
+  /** deputy: for the deputy, which is sent the same brief but is not the Router. */
+  options: { before?: number; deputy?: true } = {},
 ): string {
   const status = boardStatus(ctx, tx, coordinator, false, undefined, { entries: false }).text;
   const where = eq(crdEntries.coordinatorId, coordinator.id);
@@ -310,7 +327,7 @@ export function routerBrief(
     else groups.push([row]);
   }
   const questions = new Map<string, string>();
-  if (rows.some((row) => row.kind === 'user.answer')) {
+  if (rows.some((row) => row.kind === 'user.answer' || row.content.event === 'question_decided')) {
     const titles = tx
       .select({ n: crdQuestions.n, question: crdQuestions.question })
       .from(crdQuestions)
@@ -322,7 +339,7 @@ export function routerBrief(
   const counted = groups.filter((g): g is EntryRow => !Array.isArray(g));
   const recent = new Set(counted.slice(-ctx.limits.briefRecentEntries));
   const history: Part = {
-    title: routerBriefHistoryTitle(),
+    title: routerBriefHistoryTitle(options.deputy ? 'advisor' : 'router'),
     pieces: [],
     omitted: (count) => briefOmitted({ what: 'entries', count }),
   };
@@ -387,7 +404,8 @@ export function routerBrief(
     ),
     ...each(history, [...users], 'gone'),
   ];
-  return fit(routerBriefHead(status), [history], steps, ctx.limits.briefBudgetChars).text;
+  const head = options.deputy ? deputyBriefHead(status) : routerBriefHead(status);
+  return fit(head, [history], steps, ctx.limits.briefBudgetChars).text;
 }
 
 // ---- a Worker's ----

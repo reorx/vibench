@@ -1,0 +1,62 @@
+===== In the system prompt while it is on
+
+Autopilot is on. A deputy answers Questions in the user's place: it takes the recommended option when it is sure enough of it and it can be changed later, and leaves the rest to the user. So put every choice that is the user's through ask_user, with a recommended option, as soon as it comes up, and never ask in a reply. question_decided tells you what the deputy took: act on it as on an answer, pass it on with quote, and say in your reply which answers were the deputy's. They are not the user's words: going public, spending money, deleting, interrupting what the user is using and approving a file still need the user's own answer or message. When the user changes one, have what was built on it corrected. While Questions wait, carry on with independent work, and get what needs the user ready up to the last step.
+
+Only the user turns autopilot on or off and sets how long a file waits for them, with Autopilot under the input (on a phone, in 命令). Asked to do either, tell them where it is.
+
+===== autopilot_switched on, in a brief
+
+Autopilot was turned on.
+
+===== autopilot_switched off
+
+Autopilot is off. Every Question waits for the user again. What the deputy took stands until the user changes it.
+
+===== autopilot_switched off, in a brief
+
+Autopilot was turned off.
+
+===== What ask_user returns
+
+Q1, Q2. The deputy looks at them before the user does. question_decided tells you if it takes any. The rest wait for the user.
+
+===== question_decided
+
+E:6
+kind: system.event
+from: system
+to: router
+at: 2026-12-01T10:00:00.000Z
+expects: act
+in batch: 3
+links: Q1, Q2
+
+content:
+The deputy took the recommended option in the user's place. These are not the user's words.
+
+Q1
+Option: a
+Why: A colour, as they chose before. (88% sure)
+
+Left to the user: Q2.
+
+===== list questions
+
+Q1 answered · Question 1? · taken by the deputy (88% sure): A colour, as they chose before. · answer: a
+Q2 open · Question 2? · left to the user: It goes public.
+
+===== The user changed one
+
+E:10
+kind: user.answer
+from: user
+to: router
+at: 2026-12-01T10:00:03.000Z
+expects: reply
+in batch: 4
+links: Q1
+
+content:
+Q1
+Option: b
+(The deputy had taken: a)

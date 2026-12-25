@@ -201,11 +201,15 @@ export function userGroupAnswers(
   answers: ReadonlyArray<CoordinatorQuestionGroupAnswerInput['answers'][number] | { n: number; skipped: true }>,
   inBatch: number | null = null,
   note?: string,
+  changed: { n: number; from: string }[] = [],
 ): CoordinatorEntryVNext & { kind: 'user.answer' } {
   return entry(
     seq,
     at,
-    { kind: 'user.answer', content: { answers: [...answers], ...(note?.trim() && { note }) } },
+    {
+      kind: 'user.answer',
+      content: { answers: [...answers], ...(note?.trim() && { note }), ...(changed.length > 0 && { changed }) },
+    },
     {
       from: 'user',
       to: 'router',
@@ -250,11 +254,35 @@ export function question(n: number, words: string, fields: Partial<CoordinatorQu
     answeredBy: null,
     cancelledBy: null,
     cancelReason: null,
+    deputy: null,
     createdAt: at,
     updatedAt: at,
     ...fields,
   };
 }
+
+type Deputy = Pick<CoordinatorQuestion, 'deputy'>;
+
+/** The deputy has the Question now. */
+export const judging = (): Deputy => ({ deputy: { state: 'judging', why: null, sure: null, entry: null } });
+
+/** The deputy left it to the user; without words it came to nothing. */
+export const left = (why: string | null = null, sure: number | null = null): Deputy => ({
+  deputy: { state: 'left', why, sure, entry: null },
+});
+
+/** The deputy took `option`, the recommended one, as entry `entry` says. */
+export const decided = (
+  option: string,
+  why: string,
+  sure: number,
+  entry: number,
+): Deputy & Pick<CoordinatorQuestion, 'status' | 'answer' | 'answeredBy'> => ({
+  deputy: { state: 'decided', why, sure, entry },
+  status: 'answered',
+  answer: { option },
+  answeredBy: 'deputy',
+});
 
 /**
  * A tool the Router called while handling batch `byBatch` (null: in no block), as the Server records it
@@ -593,6 +621,7 @@ export function worker(
     name,
     role: null,
     cwd: '/Users/me/code/vibench',
+    worktree: null,
     agent: 'claude',
     provider: fields.agent && fields.agent !== 'claude' ? null : 'subscription',
     model: 'claude-opus-5-5',
@@ -648,6 +677,8 @@ export function coordRow(id: string, fields: Partial<CoordinatorRow> = {}): Coor
     router: { state: 'idle', reason: null },
     attention: [],
     attentionCount: fields.attention?.length ?? 0,
+    autopilot: false,
+    deputyUnseen: null,
     ...fields,
   };
 }
@@ -690,6 +721,9 @@ export function summaryOf(id: string, fields: Partial<CoordinatorSummary> = {}):
     workingWorkerCount: 0,
     attention: [],
     attentionCount: 0,
+    autopilot: false,
+    deputySeenSeq: null,
+    deputyUnseen: null,
     ...fields,
   };
 }
@@ -702,6 +736,7 @@ export function detailOf(summary: CoordinatorSummary, fields: Partial<Coordinato
     summary,
     meta: {
       preference: null,
+      ownGuidelines: [],
       projectId: summary.projectId,
       deviceId: summary.deviceId,
       cwd: '~/code/vibench',
@@ -714,6 +749,7 @@ export function detailOf(summary: CoordinatorSummary, fields: Partial<Coordinato
       features: { notify_router: false, worker_messages: true, quota_alerts: true },
       defaults: { router: choice, default: choice },
       checks: checksInForce(null),
+      autopilot: { on: summary.autopilot, reviewMinutes: 30 },
     },
     status: { goal: null, summary: null, next: null, updatedAt: null },
     tasks: [],

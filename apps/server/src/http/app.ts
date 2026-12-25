@@ -194,6 +194,7 @@ import {
   coordinatorSearchBody,
   coordinatorThreadQuery,
   coordinatorOverviewQuery,
+  coordinatorGuidelinesBody,
   coordinatorSettingsBody,
   coordinatorWorkerItemsQuery,
   itemIdParam,
@@ -831,9 +832,10 @@ export function createHttpApp(deps: HttpDeps): Hono<Env> {
   app.get('/api/deck/issues/:id', (c) =>
     c.json(deckIssue(deps.db, c.req.param('id'), parse(deckIssueQuery, c.req.query()), deps.now(), failureCap)),
   );
-  app.get('/api/deck/coordinators', (c) =>
-    c.json(deckCoordinators(deps.db, parse(deckScopeQuery, c.req.query()), deps.now(), failureCap)),
-  );
+  app.get('/api/deck/coordinators', (c) => {
+    const query = parse(deckScopeQuery, c.req.query());
+    return c.json(deckCoordinators(deps.db, query, deps.now(), failureCap, c.get('user').id));
+  });
   app.get('/api/deck/attention', (c) =>
     c.json(deckAttention(deps.db, parse(deckScopeQuery, c.req.query()), deps.now())),
   );
@@ -939,6 +941,10 @@ export function createHttpApp(deps: HttpDeps): Hono<Env> {
     const input = await readBody(c, coordinatorSettingsBody);
     return c.json(deps.coordinator.update(c.req.param('id'), input, c.get('user').id));
   });
+  app.put('/api/coordinators/:id/guidelines', async (c) => {
+    const input = await readBody(c, coordinatorGuidelinesBody);
+    return c.json(deps.coordinator.setGuidelines(c.req.param('id'), input, c.get('user').id));
+  });
   app.put('/api/coordinators/:id/presence', async (c) => {
     const { idleMs } = await readBody(c, coordinatorPresenceBody);
     deps.coordinator.markActive(c.req.param('id'), c.get('user').id, idleMs);
@@ -948,6 +954,10 @@ export function createHttpApp(deps: HttpDeps): Hono<Env> {
   app.put('/api/coordinators/:id/read', async (c) => {
     const { seq } = await readBody(c, coordinatorReadBody);
     return c.json(deps.coordinator.markRead(c.req.param('id'), c.get('user').id, seq));
+  });
+  app.put('/api/coordinators/:id/deputy-seen', async (c) => {
+    const { seq } = await readBody(c, coordinatorReadBody);
+    return c.json(deps.coordinator.markDeputySeen(c.req.param('id'), c.get('user').id, seq));
   });
   app.post('/api/coordinators/:id/preference/reload', async (c) => {
     await readBody(c, coordinatorLifecycleBody);
@@ -959,7 +969,7 @@ export function createHttpApp(deps: HttpDeps): Hono<Env> {
   });
   app.post('/api/coordinators/:id/reopen', async (c) => {
     await readBody(c, coordinatorLifecycleBody);
-    return c.json(deps.coordinator.lifecycle(c.req.param('id'), 'reopen', c.get('user').id));
+    return c.json(await deps.coordinator.reopen(c.req.param('id'), c.get('user').id));
   });
   app.post('/api/coordinators/:id/question-groups/:group/answer', async (c) => {
     const group = parse(coordinatorQuestionGroupParam, c.req.param('group'));
@@ -968,7 +978,9 @@ export function createHttpApp(deps: HttpDeps): Hono<Env> {
   });
   app.post('/api/coordinators/:id/messages', async (c) => {
     const input = await readBody(c, coordinatorMessageBody);
-    return c.json(deps.coordinator.say(c.req.param('id'), input, c.get('user').id), 201);
+    const id = c.req.param('id');
+    await deps.coordinator.prepareSay(id, input);
+    return c.json(deps.coordinator.say(id, input, c.get('user').id), 201);
   });
   app.post('/api/coordinators/:id/messages/:seq/cancel', async (c) => {
     const seq = parse(coordinatorOrdinalParam, c.req.param('seq'));

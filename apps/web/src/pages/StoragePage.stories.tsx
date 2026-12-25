@@ -41,7 +41,7 @@ export const Ready: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     const overview = within(await region(canvas, '总览'));
-    await expect(overview.getByText('11.5 GB')).toBeVisible();
+    await expect(overview.getByText('11.8 GB')).toBeVisible();
     await expect(overview.getByText('共 460 GB')).toBeVisible();
 
     const categories = within(await region(canvas, '空间用在哪里'));
@@ -50,7 +50,7 @@ export const Ready: Story = {
     await expect(categories.getByText('pre-p3b-20261114T144556Z')).toBeVisible();
     await expect(categories.getByText(/只留最近一份迁移备份/)).toBeVisible();
     await expect(categories.getByText(/手工改名的文件和损坏的库文件不会自动清理/)).toBeVisible();
-    await userEvent.click(categories.getByRole('button', { name: /^Issue 的 worktree/ }));
+    await userEvent.click(categories.getByRole('button', { name: /^worktree/ }));
     await expect(categories.getByRole('link', { name: /^#115/ })).toHaveAttribute('href', v1.issue('i115'));
 
     await userEvent.click(canvas.getByRole('button', { name: /^node/ }));
@@ -58,7 +58,7 @@ export const Ready: Story = {
     const nodeCategories = within(await region(canvas, '空间用在哪里'));
     await userEvent.click(nodeCategories.getByRole('button', { name: /^备份/ }));
     await expect(nodeCategories.getByText(/未升级的设备保留全部迁移备份/)).toBeVisible();
-    await expect(canvas.queryByRole('button', { name: /^Issue 的 worktree/ })).toBeNull();
+    await expect(canvas.queryByRole('button', { name: /^worktree/ })).toBeNull();
     fits();
   },
 };
@@ -113,7 +113,7 @@ export const Measuring: Story = {
     const canvas = within(canvasElement);
     await expect(await canvas.findByRole('button', { name: '正在重新计算' })).toBeDisabled();
     await expect(canvas.getByText('下面是今天 10:00 的结果')).toBeVisible();
-    await expect(within(await region(canvas, '总览')).getByText('11.5 GB')).toBeVisible();
+    await expect(within(await region(canvas, '总览')).getByText('11.8 GB')).toBeVisible();
   },
 };
 
@@ -173,7 +173,7 @@ export const Partly: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await expect(within(await region(canvas, '总览')).getByText('至少 9.4 GB')).toBeVisible();
-    await expect(canvas.getByText('Issue 的 worktree 没有算出来，没有加进来。', { exact: false })).toBeVisible();
+    await expect(canvas.getByText('worktree 没有算出来，没有加进来。', { exact: false })).toBeVisible();
     await expect(canvas.getByText(/读取 ~\/\.vibench\/worktrees 超过 60 秒，停下了/)).toBeVisible();
     await userEvent.click(canvas.getByRole('button', { name: '今天，结果不完整' }));
     await expect(canvas.getByText(/^今天的结果不完整，没有画进来/)).toBeVisible();

@@ -4,6 +4,7 @@ import type { WorkRefusal } from '@vibench/prompts';
 import { and, eq, isNull, max } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/sqlite-core';
 import { among, type AutoInput, type LaunchOptions, type SessionState } from '@vibench/sessions';
+import { notDeputy } from '../components/deputy.ts';
 import type { Ctx } from '../context.ts';
 import { OWNER, type CoordinatorsHost, type Tx } from '../host.ts';
 import {
@@ -161,7 +162,7 @@ export function workerIsWorking(
   return workerState(facts, session.startedAt, failures >= failureCap).state === 'working';
 }
 
-/** Of each of these Coordinators, how many Workers are active and how many of them at work. Archived ones are not read. */
+/** Of each of these Coordinators, how many Workers are active and how many at work, without the deputy and the archived. */
 export function workerCounts(ctx: Pick<Ctx, 'host' | 'limits'>, tx: Tx, ids: readonly string[]) {
   const counts = new Map(ids.map((id) => [id, { active: 0, working: 0 }]));
   const s = crdWorkerSessions;
@@ -174,7 +175,7 @@ export function workerCounts(ctx: Pick<Ctx, 'host' | 'limits'>, tx: Tx, ids: rea
     .select({ id: crdWorkers.coordinatorId, streak: crdWorkers.failStreak, session: s })
     .from(crdWorkers)
     .leftJoin(s, and(eq(s.coordinatorId, crdWorkers.coordinatorId), eq(s.name, crdWorkers.name), eq(s.n, lastN)))
-    .where(and(among(crdWorkers.coordinatorId, ids), eq(crdWorkers.status, 'active')))
+    .where(and(among(crdWorkers.coordinatorId, ids), eq(crdWorkers.status, 'active'), notDeputy()))
     .all();
   const states = sessionStates(
     ctx.host,

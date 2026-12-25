@@ -9,6 +9,7 @@ import { storyRouter } from '@/storybook/route.ts';
 import { answerDrafts, panelClock, queryClient, server } from '@/storybook/runtime.ts';
 import { ARTIFACTS_ID, artifactsWorld } from '@/storybook/scenes/coordinator-artifacts.ts';
 import { ASKING_ID, askingWorld } from '@/storybook/scenes/coordinator-questions.ts';
+import { DEPUTY_ID, deputyWorld, judged, overnight } from '@/storybook/scenes/coordinator-deputy.ts';
 import { mobileWorld } from '@/storybook/scenes/coordinator-mobile.ts';
 import { CoordinatorsPage } from './CoordinatorsPage.tsx';
 
@@ -383,7 +384,17 @@ function smallWindowWorld() {
   helper.provider = null;
   helper.model = 'gpt-6.3-astra';
   helper.effort = 'xhigh';
-  helper.cwd = '/Users/me/Code/vibench/worktrees/search/fts5-tokenizer-check';
+  helper.cwd = '/Users/me/.vibench/worktrees/vibench/fts5-tokenizer';
+  helper.worktree = {
+    name: 'fts5-tokenizer',
+    branch: 'vibench/fts5-tokenizer',
+    target: 'master',
+    state: 'active',
+    ahead: 3,
+    dirty: 2,
+    integrated: false,
+    observedAt: new Date(Date.now() - 4 * 60000).toISOString(),
+  };
   helper.lastActivityAt = new Date(Date.now() - 8000).toISOString();
   helper.sessions[0]!.startedAt = new Date(Date.now() - 36 * 60000).toISOString();
   helper.contextSwitch = { tokens: 400000, cacheTokens: 30000 };
@@ -404,6 +415,9 @@ export const WorkerCard: Story = {
     await click('fts5-check 的信息');
     expect(await button('归档 Worker')).toBeEnabled();
     expect(body().getByRole('dialog', { name: 'Worker 信息' })).toHaveTextContent('400K · 窗口外');
+    expect(body().getByRole('dialog', { name: 'Worker 信息' })).toHaveTextContent(
+      '分支 vibench/fts5-tokenizer · 3 个提交还没合入 master · 2 个文件没提交',
+    );
     await click('置顶');
     await button('取消置顶');
     await click('关闭 Worker 信息');
@@ -810,5 +824,58 @@ export const CancelSend: Story = {
     await userEvent.click(await thread.findByRole('button', { name: '已取消 1 条消息' }));
     await expect(thread.getByText('重复的一句')).toBeVisible();
     expect(server.coordinatorWrites.map((write) => write.call)).toEqual(['cancel', 'cancel']);
+  },
+};
+
+/** Left for a person to walk. */
+export const DeputyEvening: Story = {
+  name: 'autopilot · deputy 定了一题、留了两题，自己走一遍',
+  parameters: { url: paths.coordinator(DEPUTY_ID), world: deputyWorld(judged) },
+};
+
+export const Deputy: Story = {
+  name: 'autopilot · 「deputy 替你定了」在待答的下面，点开是列表；改一道后回到进展，列表看过就没了',
+  parameters: { url: paths.coordinator(DEPUTY_ID), world: deputyWorld(overnight) },
+  play: async () => {
+    await button(/export-chat 问了 2 个问题.*回答/);
+    await click('deputy 替你定了 4 题 看一下');
+    const list = within(await body().findByRole('dialog', { name: /deputy 替你定了 4 题/ }));
+    expect(list.getAllByRole('listitem').map((row) => row.dataset.question)).toEqual(['5', '6', '4', '1']);
+    await userEvent.click(list.getByRole('button', { name: '改 Q5' }));
+    const panel = await tray();
+    await body().findByRole('region', { name: 'Question Q5' });
+    expect(within(panel).queryByRole('button', { name: 'Q4' })).toBeNull();
+    await userEvent.click(within(panel).getByRole('button', { name: /换一种做法/ }));
+    await click('提交');
+    await waitFor(() => expect(body().queryByRole('dialog')).toBeNull());
+    expect(server.coordinatorWrites.filter(({ call }) => call === 'answer')).toEqual([
+      expect.objectContaining({ answers: [{ n: 5, option: '换一种做法' }], change: true }),
+    ]);
+    expect(storyRouter.current!.state.location.state?.layers).toBeUndefined();
+    expect(body().queryByRole('button', { name: /替你定了/ })).toBeNull();
+    await button(/export-chat 问了 2 个问题.*回答/);
+  },
+};
+
+export const DeputyStillJudging: Story = {
+  name: 'autopilot · 还在看时先答一题：交了就收起，剩下的不催；返回能关掉列表',
+  parameters: { url: paths.coordinator(DEPUTY_ID), world: deputyWorld() },
+  play: async () => {
+    const thread = within(await body().findByRole('main', { name: 'Thread' }));
+    const card = await thread.findByRole('region', { name: '问题组 Q1–Q3' });
+    expect(document.querySelector('.mob-need')).toBeNull();
+    await userEvent.click(within(card).getByRole('button', { name: '去回答' }));
+    await click('Q2');
+    await click(/标题菜单里/);
+    await click('核对答案');
+    await click('提交');
+    await waitFor(() => expect(body().queryByRole('dialog', { name: '答题' })).toBeNull());
+    expect(within(card).getAllByText('deputy 在看')).toHaveLength(2);
+    playCoordinator(server, DEPUTY_ID, (demo) => ({ ...demo, work: judged(demo.work) }));
+    await click('deputy 替你定了 1 题 看一下');
+    await body().findByRole('dialog', { name: /deputy 替你定了 1 题/ });
+    await back();
+    await waitFor(() => expect(body().queryByRole('dialog')).toBeNull());
+    expect(body().queryByRole('button', { name: /替你定了/ })).toBeNull();
   },
 };

@@ -89,10 +89,13 @@ export interface Limits {
   muteTaskMaxMs: number;
   muteFlagMaxMs: number;
   quotaAlertEveryMs: number;
+  worktreeRecycleMs: number;
+  worktreeLookMs: number;
   backoffCapMs: number;
   clockEveryMs: number;
   interruptHoldMs: number;
   interruptGraceMs: number;
+  deputyJudgeMs: number;
 }
 
 /**
@@ -133,9 +136,12 @@ const SPANS = [
   'muteTaskMaxMs',
   'muteFlagMaxMs',
   'quotaAlertEveryMs',
+  'worktreeRecycleMs',
+  'worktreeLookMs',
   'backoffCapMs',
   'interruptHoldMs',
   'interruptGraceMs',
+  'deputyJudgeMs',
 ] as const;
 
 function checkLimits(limits: Limits): Limits {
@@ -204,8 +210,13 @@ export function checksInForce(ctx: Pick<Ctx, 'limits' | 'host'>, row: Pick<Coord
     flagEveryMs: flagCheckMs,
     muteTaskMaxMs,
     muteFlagMaxMs,
+    worktreeAfterMs: worktreeRecycleLimit(ctx, row),
   };
 }
+
+/** How long a worktree nobody uses stays, by the file of the Coordinator that made it. */
+export const worktreeRecycleLimit = ({ limits }: Pick<Ctx, 'limits'>, row?: Pick<CoordinatorRow, 'preference'>): number =>
+  row?.preference?.worktrees?.recycleAfterMs ?? limits.worktreeRecycleMs;
 
 export interface Ctx {
   host: CoordinatorsHost;
@@ -216,6 +227,8 @@ export interface Ctx {
   files: DeviceFiles;
   /** In memory: what is in flight or waits to be tried again (attachments, reply files). */
   pending: Pending;
+  /** In memory: what is being done to a worktree now, by worktreeId (worktrees/device.ts). */
+  worktrees: WorktreesAtWork;
   /** After close(): no look, no event. */
   closed: boolean;
   /** Synchronous commands collect in-memory effects until their transaction commits. */
@@ -237,6 +250,8 @@ export interface Ctx {
   tools: Map<string, ToolDef>;
   workerTools: Map<string, ToolDef>;
   fullContextTools: Map<string, ToolDef>;
+  /** Its judgements, and the reads of an advisor: nothing else that writes. */
+  deputyTools: Map<string, ToolDef>;
   /** Now, as stored. */
   now(): string;
 }
@@ -252,6 +267,18 @@ interface Pending {
   /** When a reply's paths may be looked up again, by key. */
   lookupAfter: Map<string, number>;
   generation: number;
+}
+
+interface WorktreesAtWork {
+  /** The end of what is asked of the device about one: the next waits for it. Never rejects. */
+  queues: Map<string, Promise<void>>;
+  /** Being removed: nobody may begin to use it. */
+  removing: Set<string>;
+  /** When one that nobody uses was last looked at (ms since the epoch). */
+  lookedAt: Map<string, number>;
+  /** A round of worktrees/recycle.ts is on its way; and when the last one began. */
+  recycling: boolean;
+  roundAt?: number;
 }
 
 const unavailable = async () =>
@@ -299,20 +326,25 @@ export function makeCtx(host: CoordinatorsHost): Omit<Ctx, 'kick' | 'changed' | 
       muteTaskMaxMs: host.muteTaskMaxMs ?? DEFAULTS.muteTaskMaxMs,
       muteFlagMaxMs: host.muteFlagMaxMs ?? DEFAULTS.muteFlagMaxMs,
       quotaAlertEveryMs: host.quotaAlertEveryMs ?? DEFAULTS.quotaAlertEveryMs,
+      worktreeRecycleMs: host.worktreeRecycleMs ?? DEFAULTS.worktreeRecycleMs,
+      worktreeLookMs: host.worktreeLookMs ?? DEFAULTS.worktreeLookMs,
       backoffCapMs: host.backoffCapMs ?? DEFAULTS.backoffCapMs,
       clockEveryMs: host.clockEveryMs ?? DEFAULTS.clockEveryMs,
       interruptHoldMs: host.interruptHoldMs ?? DEFAULTS.interruptHoldMs,
       interruptGraceMs: host.interruptGraceMs ?? DEFAULTS.interruptGraceMs,
+      deputyJudgeMs: host.deputyJudgeMs ?? DEFAULTS.deputyJudgeMs,
     }),
     clocksRanAt: null,
     quotaLookedAt: new Map(),
     files: NO_FILES,
     pending: { deliveries: new Map(), lookups: new Set(), lookupAfter: new Map(), generation: 0 },
+    worktrees: { queues: new Map(), removing: new Set(), lookedAt: new Map(), recycling: false },
     closed: false,
     afterCommit: effect => effect(),
     tools: new Map(),
     workerTools: new Map(),
     fullContextTools: new Map(),
+    deputyTools: new Map(),
     now: () => host.now().toISOString(),
   };
 }

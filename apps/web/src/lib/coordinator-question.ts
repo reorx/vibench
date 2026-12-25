@@ -68,7 +68,82 @@ export function workerQuestionCards(asked: readonly QuestionGroup[], ended: bool
   return { history, pending, count };
 }
 
-/** Some of it still waits for the user. */
+// The deputy (kb/plans/2026-12-24-autopilot/deputy.md) has a Question first while autopilot is on. It stays
+// `open` meanwhile: the user may answer it, but it does not wait for them yet.
+
+/** The deputy has it now. `deputy` stays as it was once the user answered. */
+export function isJudging({ status, deputy }: CoordinatorQuestion): boolean {
+  return status === 'open' && deputy?.state === 'judging';
+}
+
+/** Open, and the user's to answer. */
+export function waitsForUser(question: CoordinatorQuestion): boolean {
+  return question.status === 'open' && !isJudging(question);
+}
+
+/** The deputy's choice stands, and the user can change it until the Coordinator ends. */
+export function changeable({ status, answeredBy }: CoordinatorQuestion): boolean {
+  return status === 'answered' && answeredBy === 'deputy';
+}
+
+/** What the deputy made of a Question that is still open; null when it never had it. */
+export function deputyWords(question: CoordinatorQuestion): string | null {
+  const { status, deputy } = question;
+  if (status !== 'open' || !deputy || deputy.state === 'decided') return null;
+  if (deputy.state === 'judging') return 'deputy 在看';
+  return deputy.why ? `留给你定：${deputy.why}` : 'deputy 没看成，等你定';
+}
+
+/** The user answered otherwise than the deputy had. It only ever takes the recommended option. */
+function overruled({ status, answeredBy, answer, deputy, recommend }: CoordinatorQuestion): boolean {
+  if (status !== 'answered' || answeredBy === 'deputy' || deputy?.state !== 'decided') return false;
+  return answer?.option !== recommend;
+}
+
+/** What the deputy made of a Question, on its detail: it stays there once the user answered. */
+export function deputyNote(question: CoordinatorQuestion): { words: string; why: string | null } | null {
+  const { status, deputy, recommend } = question;
+  if (deputy?.state === 'decided') {
+    const words = `deputy ${changeable(question) ? '选了' : '原来选了'} ${optionWords(question, recommend)}`;
+    return { words, why: deputy.why };
+  }
+  if (status === 'open') return isJudging(question) ? { words: 'deputy 在看', why: null } : leftNote(deputy);
+  return deputy?.state === 'left' ? leftNote(deputy) : null;
+}
+
+function leftNote(deputy: CoordinatorQuestion['deputy']) {
+  if (!deputy) return null;
+  return deputy.why ? { words: 'deputy 留给你定', why: deputy.why } : { words: 'deputy 没看成', why: null };
+}
+
+/**
+ * What the deputy took that the user has not looked at (`deputySeenSeq`), the least sure first, and the entry of
+ * the latest of them. Those the user has changed since are theirs.
+ */
+export function deputyDecided(
+  questions: readonly CoordinatorQuestion[],
+  seenSeq: number | null,
+): { questions: CoordinatorQuestion[]; seq: number | null } {
+  const entry = ({ deputy }: CoordinatorQuestion) => deputy?.entry ?? 0;
+  const unseen = questions
+    .filter((question) => changeable(question) && entry(question) > (seenSeq ?? 0))
+    .sort((a, b) => (a.deputy?.sure ?? 0) - (b.deputy?.sure ?? 0) || a.n - b.n);
+  return { questions: unseen, seq: unseen.length > 0 ? Math.max(...unseen.map(entry)) : null };
+}
+
+type DecidedEvent = Extract<
+  Extract<CoordinatorEntryVNext, { kind: 'system.event' }>['content'],
+  { event: 'question_decided' }
+>;
+
+/** What the deputy did with a group, after its name: 「替你选了 Q1；Q2、Q3 留给你」. */
+export function decidedLine({ decided, left }: Pick<DecidedEvent, 'decided' | 'left'>): string {
+  const ids = (numbers: number[]) => numbers.map((n) => `Q${n}`).join('、');
+  const rest = left.length > 0 ? `；${ids(left)} 留给你` : '';
+  return `替你选了 ${ids(decided.map(({ n }) => n))}${rest}`;
+}
+
+/** Some of it can still be answered: those the deputy has count too. */
 export function groupWaits(group: QuestionGroup): boolean {
   return group.questions.some((question) => question.status === 'open');
 }
@@ -78,10 +153,10 @@ export function groupCancelled(group: QuestionGroup): boolean {
   return group.questions.every((question) => question.status === 'cancelled');
 }
 
-/** The groups still waiting, the one that waited longest first. */
+/** The groups waiting for the user, the one that waited longest first. */
 export function openGroups(questions: readonly CoordinatorQuestion[]): QuestionGroup[] {
   return questionGroups(questions)
-    .filter(groupWaits)
+    .filter((group) => group.questions.some(waitsForUser))
     .sort((a, b) => a.since.localeCompare(b.since) || a.askedEntry - b.askedEntry);
 }
 
@@ -96,9 +171,9 @@ function asker(forWorker: string | null): string {
   return forWorker ?? 'Coordinator';
 }
 
-/** What of a group still waits, as the Server's summary has it: the first of them, and how many. */
+/** What of a group waits for the user, as the Server's summary has it: the first of them, and how many. */
 export function groupWaiting({ questions, forWorker }: Pick<QuestionGroup, 'questions' | 'forWorker'>) {
-  const open = questions.filter((question) => question.status === 'open');
+  const open = questions.filter(waitsForUser);
   const { n, question, impact } = open[0]!;
   return { n, count: open.length, question, impact, forWorker };
 }
@@ -211,10 +286,10 @@ export function answerLines(
 ): { n: number | null; words: string }[] {
   const of = (n: number) => questions.find((question) => question.n === n);
   if (!('answers' in content)) return [{ n: null, words: answerWords(of(questionNumber(links[0])), content) }];
-  return content.answers.map((item) => ({
-    n: item.n,
-    words: item.skipped ? '没回答' : answerWords(of(item.n), item),
-  }));
+  const changed = new Set(content.changed?.map(({ n }) => n));
+  const words = (n: number, answer: CoordinatorQuestionAnswerInput) =>
+    `${changed.has(n) ? (answer.option === undefined ? '改成：' : '改成 ') : ''}${answerWords(of(n), answer)}`;
+  return content.answers.map((item) => ({ n: item.n, words: item.skipped ? '没回答' : words(item.n, item) }));
 }
 
 /** 2 of 「Q2」; NaN for anything else. */
@@ -237,8 +312,10 @@ export function closedWords(question: CoordinatorQuestion, ended: boolean): stri
   if (question.status !== 'answered') return ended ? 'end 时还没回答' : null;
   const { option, text } = question.answer ?? {};
   const written = text === undefined ? null : firstLine(text);
-  if (option === undefined) return `你回答：${written ?? ''}`;
-  const chosen = `你选了 ${optionWords(question, option)}`;
+  const other = overruled(question);
+  if (option === undefined) return `${other ? '你改成了' : '你回答'}：${written ?? ''}`;
+  const verb = changeable(question) ? 'deputy 选了' : other ? '你改成了' : '你选了';
+  const chosen = `${verb} ${optionWords(question, option)}`;
   return written === null ? chosen : `${chosen}，另外写了：${written}`;
 }
 
@@ -258,13 +335,18 @@ export function cancelWords(question: CoordinatorQuestion): string | null {
 // groups, what a number says on hover, and what a detail tells of how it went. One group is what was asked
 // at one time; Questions a Worker proposed and the Coordinator has not sent are a group too.
 
-/** Where a Question stands; `left`, `unsent`: it was still open, or not sent, when the Coordinator ended. */
-export type QuestionState = CoordinatorQuestion['status'] | 'left' | 'unsent';
+/**
+ * Where a Question stands; `judging`, `decided`: the deputy has it, or took it; `left`, `unsent`: it was still
+ * open, or not sent, when the Coordinator ended.
+ */
+export type QuestionState = CoordinatorQuestion['status'] | 'judging' | 'decided' | 'left' | 'unsent';
 
 export const STATE_WORDS: Record<QuestionState, string> = {
   open: '等你回答',
+  judging: 'deputy 在看',
   proposed: '还没发给你',
   answered: '已答',
+  decided: 'deputy 选的',
   left: 'end 时还没回答',
   unsent: 'end 时还没发给你',
   skipped: '没回答',
@@ -274,8 +356,10 @@ export const STATE_WORDS: Record<QuestionState, string> = {
 /** What a group with several of them goes by is the first here. */
 const PRESSING = Object.keys(STATE_WORDS) as QuestionState[];
 
-export function questionState({ status }: CoordinatorQuestion, ended: boolean): QuestionState {
-  if (!ended) return status;
+export function questionState(question: CoordinatorQuestion, ended: boolean): QuestionState {
+  const { status } = question;
+  if (changeable(question)) return 'decided';
+  if (!ended) return isJudging(question) ? 'judging' : status;
   return status === 'open' ? 'left' : status === 'proposed' ? 'unsent' : status;
 }
 
@@ -283,7 +367,10 @@ export function questionState({ status }: CoordinatorQuestion, ended: boolean): 
 export function groupState(questions: readonly CoordinatorQuestion[], ended: boolean) {
   const states = questions.map((question) => questionState(question, ended));
   const [state, ...rest] = PRESSING.filter((each) => states.includes(each));
-  const others = rest.map((each) => `${states.filter((one) => one === each).length} 题${STATE_WORDS[each]}`);
+  const others = rest.map((each) => {
+    const words = STATE_WORDS[each];
+    return `${states.filter((one) => one === each).length} 题${/^[a-z]/.test(words) ? ' ' : ''}${words}`;
+  });
   const mixed = state === 'answered' && others.length > 0 ? `，其中 ${others.join('，')}` : '';
   return { state: state!, words: STATE_WORDS[state!] + mixed };
 }
@@ -302,6 +389,8 @@ export interface BoardGroup {
 export interface QuestionBoard {
   /** Waiting for the user, the one that waited longest first. */
   waiting: BoardGroup[];
+  /** The deputy has all that is open of them, the one it was given first in front. */
+  judging: BoardGroup[];
   /** Proposed by a Worker and not sent yet, by number. */
   held: BoardGroup[];
   /** The latest `limit` of those that are over, under the day each ended on. */
@@ -329,20 +418,23 @@ export function questionBoard(
     const { question: first, forWorker } = all[0]!;
     const title = state.state === 'open' ? groupWaiting({ questions: all, forWorker }).question : first;
     const at =
-      state.state === 'open'
-        ? all.find(({ status }) => status === 'open')!.statusSince
+      state.state === 'open' || state.state === 'judging'
+        ? all.find(state.state === 'open' ? waitsForUser : isJudging)!.statusSince
         : state.state === 'proposed'
           ? all[0]!.createdAt
           : latest(all);
     return { askedEntry, questions: all, title, state, at };
   });
-  const waiting = groups.filter(({ state }) => state.state === 'open');
-  const held = groups.filter(({ state }) => state.state === 'proposed');
-  const over = groups.filter(({ state }) => state.state !== 'open' && state.state !== 'proposed');
+  const of = (state: QuestionState) => groups.filter((group) => group.state.state === state);
+  const waiting = of('open');
+  const judging = of('judging');
+  const held = of('proposed');
+  const over = groups.filter(({ state }) => !['open', 'judging', 'proposed'].includes(state.state));
   over.sort((a, b) => b.at.localeCompare(a.at) || b.askedEntry - a.askedEntry);
   const listed = over.slice(0, limit);
   return {
     waiting: waiting.sort((a, b) => a.at.localeCompare(b.at) || a.askedEntry - b.askedEntry),
+    judging: judging.sort((a, b) => a.askedEntry - b.askedEntry),
     held: held.sort((a, b) => a.questions[0]!.n - b.questions[0]!.n),
     days: [...Map.groupBy(listed, ({ at }) => dayLabel(new Date(at), now))].map(([label, day]) => ({
       label,
@@ -375,7 +467,8 @@ export function groupLines(questions: readonly CoordinatorQuestion[], tasks: rea
 function resultWords(question: CoordinatorQuestion, ended: boolean): string {
   const state = questionState(question, ended);
   const { forWorker } = question;
-  if (state === 'open') return forWorker ? `${STATE_WORDS.open} · 来自 ${forWorker}` : STATE_WORDS.open;
+  if (state === 'open' || state === 'judging')
+    return [deputyWords(question) ?? STATE_WORDS.open, forWorker && `来自 ${forWorker}`].filter(Boolean).join(' · ');
   if (state === 'proposed') return forWorker ? `${STATE_WORDS.proposed} · ${forWorker} 提的` : STATE_WORDS.proposed;
   if (state === 'cancelled') return [STATE_WORDS.cancelled, cancelWords(question)].filter(Boolean).join(' · ');
   return state === 'unsent' ? STATE_WORDS.unsent : closedWords(question, ended)!;
@@ -390,7 +483,8 @@ function timeWords(question: CoordinatorQuestion, now: Date): string {
   const clock = (at: string) => clockOn(at, now);
   if (status === 'open') return `${clock(statusSince)} 问的`;
   const made = `${clock(createdAt)} ${proposedEntry === null ? '问的' : '提出'}`;
-  return status === 'proposed' ? made : `${made} · ${clock(statusSince)} ${status === 'cancelled' ? '取消' : '提交'}`;
+  const over = status === 'cancelled' ? '取消' : changeable(question) ? STATE_WORDS.decided : '提交';
+  return status === 'proposed' ? made : `${made} · ${clock(statusSince)} ${over}`;
 }
 
 /** A Question's number under the mouse. */
@@ -421,7 +515,8 @@ export function groupPreview(
   const line = (question: CoordinatorQuestion) => {
     const each = questionState(question, ended);
     // Whose it is is said once, above.
-    return each === 'open' || each === 'proposed' ? STATE_WORDS[each] : resultWords(question, ended);
+    if (each === 'open') return deputyWords(question) ?? STATE_WORDS.open;
+    return each === 'judging' || each === 'proposed' ? STATE_WORDS[each] : resultWords(question, ended);
   };
   return {
     who,
@@ -459,23 +554,35 @@ export function questionSteps(
     steps.push({ words, at: asked, why: null, go: { to: 'card' } });
   }
   const over: (QuestionStep & { at: string })[] = [];
-  const submitted =
-    questions.find(({ status }) => status === 'answered') ?? questions.find(({ status }) => status === 'skipped');
+  // All of those shown need no numbers.
+  const which = (some: readonly CoordinatorQuestion[]) =>
+    some.length < questions.length ? ` ${answerRange(some.map(({ n }) => `Q${n}`))}` : '';
+  const taken = questions.filter(({ status, deputy }) => status === 'answered' && deputy?.state === 'decided');
+  if (taken.length > 0) {
+    steps.push({
+      words: `deputy 替你选了${which(taken)}`,
+      // Once the user changed one, when it was taken is not kept.
+      at: taken.find(changeable)?.statusSince ?? null,
+      why: null,
+      go: { to: 'answer', seq: taken[0]!.deputy!.entry! },
+    });
+  }
+  const answered = questions.filter((question) => question.status === 'answered' && !changeable(question));
+  const submitted = answered[0] ?? questions.find(({ status }) => status === 'skipped');
   if (submitted) {
     const none = questions.length === 1 ? '你提交时没回答这题' : '你提交时都没回答';
+    const only = answered.length > 0 && answered.every(overruled);
     over.push({
-      words: submitted.status === 'skipped' ? none : '你回答了',
+      words: submitted.status === 'skipped' ? none : only ? '你改了 deputy 选的' : '你回答了',
       at: submitted.statusSince,
-      why: asked && `等了 ${formatSpan(Date.parse(submitted.statusSince) - Date.parse(asked))}`,
+      why: asked && !only ? `等了 ${formatSpan(Date.parse(submitted.statusSince) - Date.parse(asked))}` : null,
       go: detail?.answer ? { to: 'answer', seq: detail.answer.seq } : null,
     });
   }
   const cancelled = questions.filter(({ status }) => status === 'cancelled');
   for (const [by, off] of Map.groupBy(cancelled, ({ cancelledBy }) => cancelledBy)) {
-    // All of those shown need no numbers.
-    const which = off.length < questions.length ? ` ${answerRange(off.map(({ n }) => `Q${n}`))}` : '';
     over.push({
-      words: `${by === 'system' ? '程序取消' : 'Coordinator 取消'}${which}`,
+      words: `${by === 'system' ? '程序取消' : 'Coordinator 取消'}${which(off)}`,
       at: latest(off),
       why: null,
       go: null,

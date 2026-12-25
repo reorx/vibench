@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, inArray, lt, lte, or, type SQL, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, isNull, lt, lte, or, type SQL, sql } from 'drizzle-orm';
 import type { AgentId } from '@vibench/protocol';
 import { agyCallReader } from './adapters/agy/calls.ts';
 import { claudeCallReader } from './adapters/claude/calls.ts';
@@ -56,7 +56,7 @@ export function readSeen(tx: Tx, t: ReadTables, sessionIds: readonly string[], l
 }
 
 const nameOf = (t: ReadTables) => sql<string>`json_extract(${t.items.data}, '$.name')`;
-/** null: the call's detail did not reach this copy of the record. */
+/** null: the call's detail did not reach this copy of the record, or was cleared since (step-details.ts). */
 const inputOf = (t: ReadTables) => sql<string | null>`json_extract(${t.items.detail}, '$.input')`;
 const resultOf = (t: ReadTables) => sql<string>`coalesce(json_extract(${t.items.detail}, '$.result.text'), '')`;
 const callsOf = (t: ReadTables, sessionId: string, ...rules: (SQL | undefined)[]) =>
@@ -71,7 +71,7 @@ function delegated(tx: Tx, t: ReadTables, sessionId: string, reader: CallReader)
     .some(({ name, result }) => reader.delegated?.(name, result) ?? true);
 }
 
-/** A picture still being opened counts; one that did not open does not. */
+/** A picture still being opened counts; one that did not open does not. A call without its detail may have shown one. */
 function picturesOf(tx: Tx, t: ReadTables, sessionId: string, reader: CallReader): Seen['pictures'] {
   return tx
     .select({ name: nameOf(t), input: inputOf(t), at: t.items.updatedAt })
@@ -81,7 +81,11 @@ function picturesOf(tx: Tx, t: ReadTables, sessionId: string, reader: CallReader
         t,
         sessionId,
         inArray(sql`json_extract(${t.items.data}, '$.state')`, ['running', 'done']),
-        or(inArray(nameOf(t), [...reader.opens]), sql`instr(${resultOf(t)}, ${reader.picture}) > 0`),
+        or(
+          inArray(nameOf(t), [...reader.opens]),
+          sql`instr(${resultOf(t)}, ${reader.picture}) > 0`,
+          isNull(inputOf(t)),
+        ),
       ),
     )
     .orderBy(asc(t.items.id))

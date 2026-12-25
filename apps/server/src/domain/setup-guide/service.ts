@@ -53,6 +53,7 @@ async function answerWithin<T>(ms: number, answer: Promise<T>): Promise<T | 'unk
 const UNDECIDED = {
   skipped: [],
   defaultsConfirmedAt: null,
+  appInstalledAt: null,
   firstCoordinatorId: null,
   closedAt: null,
   cardDismissedAt: null,
@@ -84,7 +85,7 @@ export class SetupGuideService {
       steps: state.steps,
       remaining: state.remaining,
       completedAt,
-      // Once the last step has started, the home page is the user's again: its result is waited for there.
+      // Once the first Coordinator has started, the home page is the user's again: its result is waited for there.
       shouldOpen: !completedAt && !row.closedAt && row.firstCoordinatorId === null,
       showCard: !completedAt && !row.cardDismissedAt,
       device,
@@ -131,7 +132,7 @@ export class SetupGuideService {
 
   private change(userId: string, input: Exclude<SetupGuideAction, { action: 'confirm_defaults' }>): Change {
     const now = this.options.now().toISOString();
-    const { skipped } = this.row(userId);
+    const { skipped, appInstalledAt } = this.row(userId);
     switch (input.action) {
       case 'skip':
         return { skipped: [...new Set([...skipped, input.step])] };
@@ -141,6 +142,8 @@ export class SetupGuideService {
         return { closedAt: now };
       case 'dismiss_card':
         return { cardDismissedAt: now };
+      case 'app_installed':
+        return { appInstalledAt: appInstalledAt ?? now };
       case 'start_first_run':
         if (!this.options.coordinator.coordinators.get(input.coordinatorId)) throw notFound('Coordinator');
         return { firstCoordinatorId: input.coordinatorId };

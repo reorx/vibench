@@ -1,6 +1,6 @@
 ---
 created: 2026-11-26
-updated: 2026-12-23
+updated: 2026-12-25
 tags:
   - coordinator
   - foundation
@@ -19,6 +19,7 @@ tags:
 |---|---|
 | Router | Status；Thread 最近若干条 entry 的原样内容，更早的每条一行。用户的话和 `advisor` 的回复不管多早都留全文，超出预算时才从最早的压起 |
 | Worker（`advisor` role） | Status；全部 Task（含内容）；Decisions；`open` 的 Flag；Router 和用户发给过它的话；它前任的回复 |
+| deputy | 和 Router 的一样：Status 和 Thread，开头说明它不是 Router。再接上还在它手里的题，和用户在它会话里说、还没送到的话 |
 | Worker | 手上的 Task（有的话）；Router 和用户发给过它的话；它上一条回复 |
 
 - 发给过它的话里，开它时的那段不压：没有 Task 的 Worker，它管什么只写在那里（D282）。
@@ -31,6 +32,7 @@ tags:
 |---|---|
 | Router | 实测用量严格超过当前阈值（默认 15 万 token）后空闲时收到下一批消息、会话死了或用户手动要求 |
 | Worker（`advisor` role） | 空闲时接到 Router 的话或 `@名字` 且用量过线。会话死了、用户手动要求、缓存过期的规则对所有输入生效 |
+| deputy | 和 `advisor` 一样按用量换，模型照配置里现在的重选，一个能用的都没有时不换，在看的题留给用户。换了不记 `session_switched`：它的会话不关 Router 的事，Thread 上只有它的回合 |
 | Worker | 只在 session 坏了、恢复不了时。context 满了由 harness 自己压缩 |
 
 程序自动换，不问 Agent，也不让旧的那条写交接。换了之后 Thread 上记一条 `system.event`。Router 换 session 时沿用原来的模式。
@@ -57,7 +59,7 @@ Router 定期靠简报换 session 是有意的：长对话后期路由和调度�
 
 ## 时钟
 
-九种，都由程序盯着，不靠 Router 自己记。到点时程序对 Router 只陈述事实，怎么办由 Router 定。
+十种，都由程序盯着，不靠 Router 自己记。到点时程序对 Router 只陈述事实，怎么办由 Router 定。
 
 **1. 提醒。** Router 用 `set_reminder` 写明多久之后叫它、带一句话（D295，原名 `remind_me`）。到点时程序写一条 `system.event`（`act`）；同一刻到点的几个合成一条。提醒存在数据里，重启和 reopen 都不丢。
 
@@ -81,7 +83,7 @@ Router 定期靠简报换 session 是有意的：长对话后期路由和调度�
 - 在回合中、被接管、设备离线、等额度时不发，之后仍该发就补一次，错过几次也只补一次。
 - 只有 Claude 会报告后台任务。Codex、Antigravity 的 Worker 照旧只有停滞提醒。
 
-**4. 空闲的提醒（`idle`）。** 兜底 Router 忘了归档。
+**4. 空闲的提醒（`idle`）。** 兜底 Router 忘了归档。停滞、等待检查和这一种都不看 deputy：它由 autopilot 的开关归档。
 
 - Worker 进入 `idle`、替它问的 Question 最近了结、它交的文件最近被用户处理或撤回、Coordinator 重新打开和用户最近一次交回，取最晚的时刻作为起点。超过 10 分钟且回复都已进 Thread、没有输入排队，程序记一条 `worker_idle`。**每段只记一次**，不按 role 豁免，不标 `stalled`。
 - **手上还有未完成的 Task**（已分派且非 `done`、`dropped`）时记 `expects: null`，只在 Thread 上给用户看。它不进任何批次，Router 的工具也读不到，不影响全局静默。要不要叫 Router 由下面的 Task 的检查定。
@@ -89,17 +91,12 @@ Router 定期靠简报换 session 是有意的：长对话后期路由和调度�
 - Router 换会话时，简报的历史不带这两种 `worker_idle`，当前状态看 Workers 一节。当前批次仍照常送达。
 - 接管期间空着的 Worker 为 `waiting_user`。从接管、最近一次私密发话、变空闲、重新打开中最晚的时刻起算 30 分钟，记一次 `conversation_idle`，Router 可以等或提问。交回后普通空闲起点还要取最近一次交回时间，至少 10 分钟后再提醒。换会话、结束后重新打开都保留接管。
 
-**5. Question 和审阅的时钟。** 还有 `open` 的 Question 或等用户审阅的文件时，程序做什么看 Autopilot：
-
-| | 到时限时程序做什么 | 叫醒 Router 吗 |
-|---|---|---|
-| Autopilot 关 | 再给用户发一次通知；还没答，间隔加倍再发 | 不叫。它这时没有事可做 |
-| Autopilot 开 | 写一条 `system.event`（`act`）：这个 Question 没等到回答 | 叫，由它自己定 |
+**5. Question 和审阅的时钟。** 还有等用户答的 Question 或等用户审阅的文件时，到时限程序再给用户发一次通知，还没答就间隔加倍再发。不叫 Router：它这时没有事可做。autopilot 开着时也一样，只是题先由 deputy 看（`10-components.md`「deputy 先看」），留给用户的才算在等。
 
 - **首次通知仍按组，再通知按 Coordinator 合并**（D305，2026-12-18 [调整再通知](../../../plans/2026-12-18-idle-reminder.md)）。每组提问立即记一条 `question`。只要还有题待答，每次只记一条 `question_reminder`，数全部待答题，显示最早仍待答的那一组里第一道待答题，等待时间从那组提出算起。等用户审阅的文件和题合在同一条里，另写有几个文件，最久的那个可以是文件。全部答完、跳过、取消或处理完就停，跳过的题和搁置的文件不再计入（D303）。再通知不写 Thread，也不叫醒 Router。
 - 从最近一次提问或请用户审阅开始，10 分钟后再通知，此后间隔加倍，最长 24 小时（D198）。新提问让间隔回到 10 分钟，即使这组后来取消也一样。用户说话、回答（已取消的不算）或已读位置前进，从该动作起重新等当前间隔。重新打开后至少等 10 分钟。停机错过多次也只记一次，下一次从实际记录时刻算。
-- Autopilot 开时仍按组到点处理。时限从这一组提问和打开 Autopilot 中较晚的时刻算起，保证用户有一段完整的时间自己答。运行中途开关时，程序到点再看当前开关和提问时间。
-- **第一版做 Autopilot 关的那一支。** 开的那一支只定了规则；Router 代答之后怎么记，留到做 Autopilot 时定。
+- 在 deputy 手里的题不计入等待，也不出现在再通知里。只剩这样的题、又没有等着看的文件时，这个时钟不响。
+- **deputy 的时钟**：一道题在它手里满 5 分钟（`deputyJudgeMs`）还没有判断，就留给用户并通知。Server 停过、设备不在线时照样算，回来以后它再交的判断不起作用。
 - Worker 的 `waiting_user` 不标 `stalled`，也不提醒。
 
 **6. 全局静默。** 还有没做完的 Task 时，球必须在某处。下面任意一条成立，球就在某处：
@@ -107,6 +104,7 @@ Router 定期靠简报换 session 是有意的：长对话后期路由和调度�
 - 有 Worker 在 `working`
 - 有 Worker 在 `waiting_system`
 - 有 `open` 的 Question，或等用户审阅的文件（球在用户手里）。搁置的文件不算
+- 有 deputy 在看的 Question。它也是 `open`，最多 5 分钟
 - 有 `open` 且 `blocking` 的 Flag，正在验证的（`10-components.md`「Flag」）不算。若在等外部事件，Router 仍需另设提醒
 - 有 Worker 在 `waiting_user`：用户已接管，球也在用户手里
 - Router 给自己留了还没到点的提醒
@@ -152,6 +150,14 @@ Router 定期靠简报换 session 是有意的：长对话后期路由和调度�
 - 改什么由 Router 照要求做，系统不改模型列表，也不换正在工作的 Worker。它在改之前把原来的值写进 Status，恢复时照着改回。
 - Router 的 Claude 走 API（按量计费）时，不看 `claude` 的规则。
 - 每个 Coordinator 一个开关，默认开，只有用户能改。关的时候有提醒还没恢复，就告诉 Router 那些要求不再适用；再打开时额度还在线以下，马上再提醒。
+
+**10. worktree 的回收。** 没人用的 worktree 由系统定期删，拿不准的交给 Router。它补的洞：用完忘了删的目录一直占着磁盘。见 [plan](../../../plans/2026-12-25-coordinator-worktrees.md)。
+
+- **没人用**：建过它、会话开在里面、登记过使用的，每一个都已经归档，或者所在的 Coordinator 已经结束。时间从建它、最后一次有人开始用它、最后一个 Worker 不再用它三者中最晚的算。Worker 归档和 Coordinator 结束取早的那个。Router 自己不算在用：它建了没派人进去的，从建的时候算。
+- 满 7 天才看。时长在建它的 Coordinator 的 `coordinator.yaml` 里改（`worktrees.recycle_after`，1 小时到 90 天），Router 不能改。每分钟找一遍满了时间的，同一个 worktree 一小时内不重复去看。
+- 都提交了、已合入目标分支的，系统直接删：目录、已合入的分支，`tmp/` 先存回项目。记一条 `worktree_recycled`（`info`），不叫醒 Router。
+- 有没合入的提交、没提交的文件，或者 git 比较不出来的，不删。记一条 `worktree_idle`（`act`），同一段没人用的时间里只记一次，之后在 `read_status` 里一直列着。squash 合并 git 认不出来，会走这一条。
+- 记录写给建它的 Coordinator；它结束了就写给最近用过、还开着的那个。都结束了的照样回收，不写记录；不能回收的留着，等其中一个重新打开。
 
 盯着的是程序，不用模型轮询：清单由程序从已有的数据算，算出东西才告诉 Router。
 

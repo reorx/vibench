@@ -1,7 +1,7 @@
 import type { CoordinatorQuestion, Item } from './api/types.ts';
 import { openQuestions } from './coordinator-question.ts';
 import { type BlockRef, isCancelled, type ThreadEntry } from './coordinator-thread.ts';
-import { type WorkerView, workerSessionId } from './coordinator-view.ts';
+import { isDeputy, type WorkerView, workerSessionId } from './coordinator-view.ts';
 import { sessionTurns } from './coordinator-work.ts';
 
 /** Session items tell us when a summary is still being written. */
@@ -107,18 +107,22 @@ export function updateOffer(previous: boolean | undefined, event: 'first' | 'sen
   return previous === undefined && event === 'first';
 }
 
+const DEPUTY_TALK = '你在这里说的话只在这条会话里算数。要它一直照做的，写进 Guidelines';
+
 /**
  * `writing`: how the summary of the hand-back goes while the Worker writes it, null otherwise. It is the row's own
  * words then, so the progress is not drawn a second time.
  */
 export function takeoverRow(
-  worker: Pick<WorkerView, 'name' | 'status' | 'takeover'>,
+  worker: Pick<WorkerView, 'name' | 'status' | 'takeover'> & Partial<Pick<WorkerView, 'role'>>,
   writable: boolean,
   offer: boolean,
   writing: string | null,
   entries: readonly ThreadEntry[] = [],
 ) {
   if (!writable || worker.status !== 'active') return null;
+  // The Coordinator gives it no work to take over, and reads nothing of what is said there.
+  if (isDeputy(worker)) return { action: null, title: DEPUTY_TALK } as const;
   if (worker.takeover) {
     // A private receipt can arrive before the observation's talked flag.
     const marker = entries.findLast(

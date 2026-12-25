@@ -9,6 +9,9 @@ interface Words {
   removed?: string;
 }
 
+/** What an opened step says once its input and output are past their days (ItemDetail.cleared). */
+export const STEP_CLEARED = '这一步的输入和输出过了保留期限，已自动清理。';
+
 const base = (path: string) => path.split('/').filter(Boolean).at(-1) ?? path;
 
 /** `/bin/zsh -lc '…'` 是 Codex 加的外壳，去掉它和引号，剩下 Agent 写的命令。 */

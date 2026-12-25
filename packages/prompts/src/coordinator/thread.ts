@@ -20,7 +20,7 @@ export interface ThreadOf {
   coordinator?: { id: string; title: string | null };
 }
 
-const coordinatorName = ({ id, title }: NonNullable<ThreadOf['coordinator']>) =>
+export const coordinatorName = ({ id, title }: NonNullable<ThreadOf['coordinator']>) =>
   title === null ? id : `${id} "${title}"`;
 
 /** How to read the lines of a Thread. */

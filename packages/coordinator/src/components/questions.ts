@@ -12,8 +12,9 @@ import {
   type QuestionRow,
   type Answer,
 } from '../schema.ts';
-import type { QuestionAnswer, QuestionAnswerInput } from '../types.ts';
-import { type AttemptKey, insertQuestion, patchQuestion, recordQuestionNotice } from '../store.ts';
+import type { ChangedAnswer, QuestionAnswer, QuestionAnswerInput } from '../types.ts';
+import { type AttemptKey, insertQuestion, patchQuestion } from '../store.ts';
+import { firstLook, isJudging, questionGroup, tellGroup, tookIt } from './deputy.ts';
 import { allTasks, namesTask } from './tasks.ts';
 
 /** Who each of these entries is from, by its seq. */
@@ -186,6 +187,7 @@ function createQuestions(
     .where(eq(crdQuestions.coordinatorId, id))
     .get();
   const first = (last?.n ?? 0) + 1;
+  const deputy = status === 'open' ? firstLook(tx, id, at) : null;
   const rows = inputs.map(
     (input, index): QuestionRow => ({
       coordinatorId: id,
@@ -201,12 +203,13 @@ function createQuestions(
       answeredBy: null,
       cancelledBy: null,
       cancelReason: null,
+      deputy,
       createdAt: at,
       updatedAt: at,
     }),
   );
   for (const row of rows) insertQuestion(tx, row);
-  if (status === 'open') recordQuestionNotice(tx, rows);
+  if (status === 'open') tellGroup(tx, id, entry, at);
   return rows.map(({ n }) => `Q${n}`);
 }
 
@@ -254,19 +257,18 @@ export function releaseQuestions(
       return { ...row, forWorker: row.forWorker, proposedEntry: row.proposedEntry };
     });
   if (rows.some((q) => q.forWorker !== rows[0]!.forWorker)) refuse({ kind: 'mixed_workers' });
-  const released = rows.map((row) => {
-    const fields = {
-      status: 'open' as const,
+  const deputy = firstLook(tx, id, at);
+  for (const row of rows)
+    patchQuestion(tx, id, row.n, {
+      status: 'open',
       askedEntry: entry,
       statusSince: at,
       updatedAt: at,
       links: proposalLinks(tx, id, row.forWorker, row.proposedEntry, delivered),
-    };
-    patchQuestion(tx, id, row.n, fields);
-    return { ...row, ...fields };
-  });
-  recordQuestionNotice(tx, released);
-  return released.map(({ n }) => 'Q' + n);
+      deputy,
+    });
+  tellGroup(tx, id, entry, at);
+  return rows.map(({ n }) => 'Q' + n);
 }
 
 /**
@@ -295,8 +297,8 @@ export function cancelQuestion(
   by: 'router' | 'system' = 'router',
 ) {
   if (!reason.trim()) refuse({ kind: 'missing_cancel_reason' });
-  const status = questionRow(tx, id, n)?.status;
-  if (status !== 'open' && status !== 'proposed') refuse({ kind: 'question_not_open' });
+  const row = questionRow(tx, id, n);
+  if (row?.status !== 'open' && row?.status !== 'proposed') refuse({ kind: 'question_not_open' });
   patchQuestion(tx, id, n, {
     status: 'cancelled',
     cancelledBy: by,
@@ -304,6 +306,8 @@ export function cancelQuestion(
     statusSince: at,
     updatedAt: at,
   });
+  // The last one the deputy looked at: the rest of its group waits for the user now.
+  if (isJudging(row)) tellGroup(tx, id, row.askedEntry, at);
 }
 
 /**
@@ -329,6 +333,17 @@ function acceptedAnswer(row: QuestionRow, input: Answer): Answer {
   return answer;
 }
 
+interface GroupAnswer {
+  links: string[];
+  answers: QuestionAnswer[];
+  changed: ChangedAnswer[];
+}
+
+/**
+ * The user's answers to a group. One the deputy had taken is theirs from now on, listed with or without `change`; one it
+ * still looks at is only answered when it is listed. The other open ones are skipped, and stay open with `change`.
+ * noted: the user wrote something about the whole group, so that an answer without any Question is not empty.
+ */
 export function saveGroupAnswer(
   tx: Tx,
   id: string,
@@ -336,16 +351,11 @@ export function saveGroupAnswer(
   inputs: readonly QuestionAnswerInput[],
   by: string,
   at: string,
-): { links: string[]; answers: QuestionAnswer[] } {
-  const rows = tx
-    .select()
-    .from(crdQuestions)
-    .where(and(eq(crdQuestions.coordinatorId, id), eq(crdQuestions.askedEntry, group)))
-    .orderBy(crdQuestions.n)
-    .all();
+  { change = false, noted = false }: { change?: boolean; noted?: boolean } = {},
+): GroupAnswer {
+  const rows = questionGroup(tx, id, group);
   if (!rows.length) throw new CoordinatorsError('question_not_found', 'Question group does not exist');
   const open = rows.filter((row) => row.status === 'open');
-  if (!open.length) throw new CoordinatorsError('question_not_open', 'Question group is closed');
   const byNumber = new Map(rows.map((row) => [row.n, row]));
   const seen = new Set<number>();
   const accepted = new Map<number, Answer>();
@@ -354,19 +364,32 @@ export function saveGroupAnswer(
     if (!row || seen.has(item.n))
       throw new CoordinatorsError('invalid_answer', 'Choose a different Question from this group for each answer');
     seen.add(item.n);
-    if (row.status === 'open') accepted.set(item.n, acceptedAnswer(row, item));
+    if (row.status === 'open' || tookIt(row)) accepted.set(item.n, acceptedAnswer(row, item));
   }
+  if (!accepted.size && !open.length) throw new CoordinatorsError('question_not_open', 'Question group is closed');
 
-  const answers = open.map(({ n }): QuestionAnswer => {
+  const touched = rows.filter((row) => accepted.has(row.n) || (row.status === 'open' && !change && !isJudging(row)));
+  if (!touched.length && !noted)
+    throw new CoordinatorsError('invalid_answer', 'Answer a Question of this group or write about the group');
+  const changed: ChangedAnswer[] = [];
+  const answers = touched.map((row): QuestionAnswer => {
+    const { n } = row;
     const answer = accepted.get(n);
+    const same = tookIt(row) && answer?.option === row.answer?.option;
+    if (tookIt(row) && !same) changed.push({ n, from: row.answer!.option! });
+    // Only confirmed, it was answered when the deputy took it.
+    const settled = same && !answer?.text ? {} : { statusSince: at };
     patchQuestion(tx, id, n, {
+      ...settled,
       status: answer ? 'answered' : 'skipped',
       answer: answer ?? null,
       answeredBy: by,
-      statusSince: at,
       updatedAt: at,
     });
     return answer ? { n, ...answer } : { n, skipped: true };
   });
-  return { links: open.map(({ n }) => `Q${n}`), answers };
+  // The last one the deputy looked at: the rest of the group waits for the user now.
+  if (rows.some(isJudging)) tellGroup(tx, id, group, at);
+  // Words about a group with nothing else to record are about what is open of it.
+  return { links: (touched.length ? touched : open).map(({ n }) => `Q${n}`), answers, changed };
 }

@@ -178,7 +178,7 @@ function FileCard({
         <LinkButton aria-expanded={shown} onClick={() => setShown(!shown)}>
           {shown ? '收起' : '看看内容'}
         </LinkButton>,
-        <p>点「就用这些」会新建这个文件，写进整份配置，没登录的几家也在里面。最后一步会带你试着改一次。</p>,
+        <p>点「就用这些」会新建这个文件，写进整份配置，没登录的几家也在里面。第 6 步会带你试着改一次。</p>,
         shown && <pre className="sg-yaml">{text}</pre>,
       );
     case 'kept':

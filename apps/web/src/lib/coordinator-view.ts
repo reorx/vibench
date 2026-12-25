@@ -48,6 +48,9 @@ export function workerSessionId(worker: Pick<WorkerView, 'currentSession' | 'ses
   return worker.currentSession?.id ?? worker.sessions.at(-1)?.id ?? null;
 }
 
+/** The Worker that takes Questions for the user in autopilot. Its name can be another, `deputy-2`. */
+export const isDeputy = ({ role }: Partial<Pick<WorkerView, 'role'>>): boolean => role === 'deputy';
+
 export function coordinatorRow(summary: CoordinatorSummary, projects: ReadonlyMap<string, string>): CoordinatorRow {
   return {
     id: summary.id,
@@ -62,6 +65,8 @@ export function coordinatorRow(summary: CoordinatorSummary, projects: ReadonlyMa
     router: summary.router,
     attention: summary.attention,
     attentionCount: summary.attentionCount,
+    autopilot: summary.autopilot,
+    deputyUnseen: summary.deputyUnseen,
   };
 }
 

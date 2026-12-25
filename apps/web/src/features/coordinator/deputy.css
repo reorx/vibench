@@ -1,0 +1,26 @@
+/* 「deputy 替你定了 N 题」 (DeputyDecided.tsx): a line under 「等你回答」 in the same block, and the list on top of it. */
+.crd .asks-in:empty { display: none; }
+.crd .asks:has(+ .asks.dd) { padding-bottom: 0; border-end-start-radius: 0; border-end-end-radius: 0; }
+.crd .asks + .asks.dd { padding-top: 0; border-start-start-radius: 0; border-start-end-radius: 0; }
+.crd .dd-look { font-size: 13px; color: var(--text-2); }
+
+.crd.rc-pop.dd-pop { width: var(--radix-popover-trigger-width); padding: 4px 0 6px; }
+.crd .dd-head { display: flex; align-items: center; gap: 10px; padding: 6px 8px 6px 18px; font-size: 13.5px; color: var(--text-2); }
+.crd .dd-head b { font-size: 15px; font-weight: 600; color: var(--text-1); }
+.crd .dd-shut { display: grid; place-items: center; width: 32px; height: 32px; margin-left: auto; border-radius: 8px; color: var(--text-2); }
+.crd .dd-shut:hover { background: var(--row-hover); color: var(--text-1); }
+.crd .dd-rows { list-style: none; margin: 0; padding: 0; }
+.crd .dd-rows li { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; column-gap: 10px; align-items: start; padding: 10px 18px 11px; line-height: 21px; }
+.crd .dd-rows li + li { border-top: 1px solid var(--line); }
+.crd .dd-rows .id { margin: 0; }
+.crd .dd-words { display: flex; flex-direction: column; min-width: 0; font-size: 14px; overflow-wrap: anywhere; }
+.crd .dd-q { color: var(--text-2); }
+.crd .dd-a { color: var(--text-1); }
+.crd .dd-why { font-size: 13px; color: var(--text-2); }
+
+/* The phone: the line under what waits, and the same list in its sheet. A finger gets more than the small 「改」 shows. */
+.crd.mobile .g-took .g-change { position: relative; }
+.crd.mobile .g-took .g-change::after { content: ''; position: absolute; inset: -9px; }
+.crd.mobile .dd-line b { margin-left: 8px; color: var(--blue); font-weight: 500; }
+.crd.dd-sheet { margin: 0 -18px; }
+.crd.dd-sheet .g-change { justify-content: center; text-align: center; min-width: 52px; min-height: 36px; font-size: 15px; }

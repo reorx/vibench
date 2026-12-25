@@ -10,6 +10,7 @@ import type {
   CoordinatorRouterThresholdInput,
   CoordinatorRouterSwitchResponse,
   CoordinatorDetail,
+  CoordinatorGuidelinesInput,
   CoordinatorOverviewRead,
   CoordinatorParts,
   CoordinatorMessageInput,
@@ -37,6 +38,7 @@ import {
   type ThreadCache,
   type ThreadShown,
 } from './coordinator-thread-cache.ts';
+import { guidelinesChanged } from './own-guidelines.ts';
 import { queryKeys } from './query-keys.ts';
 
 // The Coordinator pages' share of the sync (kb/plans/coordinator/first-ui.md「粗刷新、分页和连接代次」):
@@ -61,6 +63,7 @@ export type CoordinatorApi = Pick<
   | 'getCoordinator'
   | 'markCoordinatorActive'
   | 'markCoordinatorRead'
+  | 'markCoordinatorDeputySeen'
   | 'inspectContext'
   | 'getCoordinatorThread'
   | 'getCoordinatorEntry'
@@ -74,6 +77,7 @@ export type CoordinatorApi = Pick<
   | 'answerCoordinatorQuestionGroup'
   | 'renameCoordinator'
   | 'updateCoordinator'
+  | 'setCoordinatorGuidelines'
   | 'switchCoordinatorRouterModel'
   | 'setCoordinatorRouterThreshold'
   | 'switchCoordinatorRouter'
@@ -295,25 +299,40 @@ export class CoordinatorSync {
   async markRead(id: string, seq: number): Promise<void> {
     const gen = this.gen;
     const { readSeq } = await this.api.markCoordinatorRead(id, { seq });
+    if (gen === this.gen) this.storeMarks(id, { readSeq });
+  }
+
+  /** The user looked at what the deputy took, up to entry `seq`: nothing of it is new to them any more. */
+  async markDeputySeen(id: string, seq: number): Promise<void> {
+    const gen = this.gen;
+    const { deputySeenSeq } = await this.api.markCoordinatorDeputySeen(id, { seq });
     if (gen !== this.gen) return;
-    this.mergeRead(id, readSeq);
+    this.storeMarks(id, { deputySeenSeq, deputyUnseen: 0 });
+    // Their rows have the count only: no push says it changed.
+    void this.queryClient.invalidateQueries({ queryKey: queryKeys.deck.allCoordinators });
+  }
+
+  private storeMarks(id: string, marks: Marks): void {
+    this.mergeMarks(id, marks);
     this.queryClient.setQueryData<CoordinatorList>(
       queryKeys.coordinators,
       (held) =>
         held && {
           ...held,
-          coordinators: held.coordinators.map((row) => (row.id === id ? withRead(row, readSeq) : row)),
+          coordinators: held.coordinators.map((row) => (row.id === id ? withMarks(row, marks) : row)),
         },
     );
   }
 
-  private mergeRead(id: string, seq: number | null): void {
+  private mergeMarks(id: string, marks: Marks): void {
     const held = this.detail(id);
-    if (!held || !seq || (held.detail.readSeq ?? 0) >= seq) return;
+    if (!held) return;
+    const summary = withMarks(held.detail.summary, marks);
+    if (summary === held.detail.summary) return;
     this.changeOverview(id, () => ({
       ...held,
       digests: without(held.digests, 'summary'),
-      detail: { ...held.detail, readSeq: seq, summary: withRead(held.detail.summary, seq) },
+      detail: { ...held.detail, readSeq: summary.readSeq, summary },
     }));
   }
 
@@ -690,19 +709,22 @@ export class CoordinatorSync {
 
   /**
    * The user's answers to a group of Questions, `group` being its `askedEntry`: the ones not listed
-   * are skipped. Sent once; a refusal or a lost receipt is settled by reading.
+   * are skipped, unless this only changes (`change`) what the deputy took. Sent once; a refusal or a lost
+   * receipt is settled by reading.
    */
   async answerGroup(
     id: string,
     group: number,
     answers: CoordinatorQuestionGroupAnswerInput['answers'],
     note?: string,
+    change?: boolean,
   ): Promise<void> {
     const gen = this.gen;
     const cacheGen = this.thread(id).gen;
+    const input = { answers, ...(note !== undefined && { note }), ...(change && { change: true as const }) };
     await this.command(
       id,
-      () => this.api.answerCoordinatorQuestionGroup(id, group, { answers, ...(note !== undefined && { note }) }),
+      () => this.api.answerCoordinatorQuestionGroup(id, group, input),
       ({ rev, questions, entry }) => {
         // Every one of them, the skipped and the cancelled too: an older read must not reopen any.
         for (const question of questions) this.storeQuestion(id, question, { gen, rev });
@@ -717,6 +739,16 @@ export class CoordinatorSync {
 
   setQuotaAlerts(id: string, on: boolean): Promise<void> {
     return this.partsCommand(id, () => this.api.updateCoordinator(id, { quotaAlerts: on }));
+  }
+
+  /** Refused because they changed elsewhere: rejects once the list as it is now is on the page. */
+  async setGuidelines(id: string, input: CoordinatorGuidelinesInput): Promise<void> {
+    try {
+      await this.partsCommand(id, () => this.api.setCoordinatorGuidelines(id, input));
+    } catch (error) {
+      if (guidelinesChanged(error)) await this.confirmOverview(id);
+      throw error;
+    }
   }
 
   async reloadPreference(id: string): Promise<string[]> {
@@ -767,7 +799,7 @@ export class CoordinatorSync {
   }
 
   /** A refresh may join a read started before the write. Confirm against a fresh overview. */
-  async confirmRouterThreshold(id: string) {
+  async confirmOverview(id: string) {
     const gen = this.gen;
     const { detail, digests } = await this.overview(id);
     if (gen !== this.gen) throw new CancelledError();
@@ -910,12 +942,12 @@ export class CoordinatorSync {
     const { rev, coordinators } = await this.api.listCoordinators();
     if (gen < this.landing) return false;
     const stamp = { gen, rev };
-    for (const row of coordinators) this.mergeRead(row.id, row.readSeq);
+    for (const row of coordinators) this.mergeMarks(row.id, row);
     this.queryClient.setQueryData<CoordinatorList>(queryKeys.coordinators, (held) =>
       [...coordinators.map((summary) => ({ summary, stamp })), ...[...this.early.values()]].reduce(
         (list, { summary, stamp }) =>
           withRow(list, {
-            summary: withRead(summary, this.detail(summary.id)?.detail.readSeq),
+            summary: withMarks(summary, this.detail(summary.id)?.detail.summary),
             stamp,
           }),
         held ?? { coordinators: [], stamps: {} },
@@ -1041,7 +1073,7 @@ export class CoordinatorSync {
     const stamp = { gen, rev: detail.rev };
     const firstRead = this.awaitingRead.delete(detail.summary.id);
     const listed = this.list()?.find((row) => row.id === detail.summary.id);
-    const incoming = withRead(withRead(detail.summary, listed?.readSeq), detail.readSeq);
+    const incoming = withMarks(withMarks(detail.summary, listed), { readSeq: detail.readSeq });
     this.changeOverview(detail.summary.id, (held) => {
       const digests = { ...received };
       if (incoming !== detail.summary) delete digests.summary;
@@ -1058,8 +1090,8 @@ export class CoordinatorSync {
       const { stamps } = held;
       const rest = newer(stamps.rest, stamp) ? detail : held.detail;
       const summary = newer(stamps.summary, stamp)
-        ? withRead(incoming, held.detail.readSeq)
-        : withRead(held.detail.summary, incoming.readSeq);
+        ? withMarks(incoming, held.detail.summary)
+        : withMarks(held.detail.summary, incoming);
       // Only attach digests to values adopted intact. A receipt can supersede
       // one question even while the read wins for the rest of the list.
       if (rest !== detail) {
@@ -1120,12 +1152,12 @@ export class CoordinatorSync {
   /** Some parts of a held overview, from a push or a command's answer. */
   private storeParts(id: string, { rev, summary, meta, router }: Parts, gen: number): void {
     const stamp = { gen, rev };
-    if (summary) this.mergeRead(id, summary.readSeq);
+    if (summary) this.mergeMarks(id, summary);
     this.changeOverview(id, (held) => {
       if (!held) return held;
       const next = { ...held, digests: { ...held.digests }, detail: { ...held.detail }, stamps: { ...held.stamps } };
       if (summary && newer(next.stamps.summary, stamp)) {
-        next.detail.summary = withRead(summary, held.detail.readSeq);
+        next.detail.summary = withMarks(summary, held.detail.summary);
         delete next.digests.summary;
         next.stamps.summary = stamp;
       }
@@ -1177,8 +1209,19 @@ function readQuestions(held: OverviewRecord, read: CoordinatorQuestion[], stamp:
   return read.map((question) => (newer(held.answered[question.n], stamp) ? question : own.get(question.n)!));
 }
 
-function withRead(summary: CoordinatorSummary, seq: number | null | undefined) {
-  return seq && seq > (summary.readSeq ?? 0) ? { ...summary, readSeq: seq } : summary;
+/** What of a summary is the user's own. A push goes to every login, without them. */
+type Marks = Partial<Pick<CoordinatorSummary, 'readSeq' | 'deputySeenSeq' | 'deputyUnseen'>>;
+
+/** The summary with what is known of the user's own marks: they only move on. The same object when it has them. */
+function withMarks(summary: CoordinatorSummary, own: Marks = {}): CoordinatorSummary {
+  const later = (held: number | null, seq: number | null = null) => (seq && seq > (held ?? 0) ? seq : held);
+  const readSeq = later(summary.readSeq, own.readSeq);
+  const deputySeenSeq = later(summary.deputySeenSeq, own.deputySeenSeq);
+  // How many are new counts from where they had looked: with a later look goes its own count.
+  const looked = deputySeenSeq !== summary.deputySeenSeq;
+  const deputyUnseen = (looked ? own.deputyUnseen : (summary.deputyUnseen ?? own.deputyUnseen)) ?? null;
+  const same = readSeq === summary.readSeq && !looked && deputyUnseen === summary.deputyUnseen;
+  return same ? summary : { ...summary, readSeq, deputySeenSeq, deputyUnseen };
 }
 
 /** The list with a row in, unless what it holds of that Coordinator is newer. Rows never leave. */
@@ -1188,7 +1231,7 @@ function withRow(
 ): CoordinatorList {
   const known = list.coordinators.find((row) => row.id === summary.id);
   const replace = newer(list.stamps[summary.id], stamp);
-  const next = replace || !known ? withRead(summary, known?.readSeq) : withRead(known, summary.readSeq);
+  const next = replace || !known ? withMarks(summary, known) : withMarks(known, summary);
   if (next === known) return list;
   return {
     coordinators: known

@@ -10,6 +10,9 @@ import {
   workerIdleText,
   workerStalledText,
   workerWaitCheckText,
+  worktreeIdleText,
+  worktreeRecycledText,
+  worktreeRestoreFailedText,
 } from '@vibench/prompts';
 import { entryId } from '../entry-id.ts';
 import type { EntryRow } from '../schema.ts';
@@ -81,6 +84,12 @@ export function clockRecordText(entry: EntryRow): string | null {
       return quotaAlertsOffText(
         content.inForce.map((alert) => ({ ...alert, quota: alert.window, alert: entryId(alert.alertSeq) })),
       );
+    case 'worktree_recycled':
+      return worktreeRecycledText({ ...content, idleMs: lasted(entry, content.since) });
+    case 'worktree_idle':
+      return worktreeIdleText({ ...content, at: null, idleMs: lasted(entry, content.since) });
+    case 'worktree_restore_failed':
+      return worktreeRestoreFailedText(content);
     default:
       return null;
   }

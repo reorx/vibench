@@ -7,8 +7,8 @@ import { Ic, Section } from './parts.tsx';
 import { QuestionIcon } from './QuestionCard.tsx';
 
 // The left column's Questions (kb/docs/coordinator/ui/02-work.md「左栏」): every group ever asked, a row each.
-// What waits for the user first, then what a Worker proposed and the Coordinator has not sent, then 「已结束」,
-// folded. Answering is not done here: a group that waits opens the answer panel, any other its detail.
+// What waits for the user first, then what the deputy has, then what a Worker proposed and the Coordinator has not
+// sent, then 「已结束」, folded. Answering is not done here: a group that waits opens the answer panel, any other its detail.
 
 /** How many of those that are over are listed before 「显示其余」. */
 const LISTED = 10;
@@ -33,7 +33,7 @@ export function QuestionSection({ questions, tasks, ended, phone, now, onGroup }
   const row = (group: BoardGroup) => (
     <GroupRow key={group.askedEntry} {...{ group, tasks, ended, phone, now }} onOpen={() => onGroup(group.askedEntry)} />
   );
-  const live = [...board.waiting, ...board.held];
+  const live = [...board.waiting, ...board.judging, ...board.held];
   return (
     <Section title="Questions" count={`${board.total} 组`}>
       {live.length > 0 ? <div className="rows">{live.map(row)}</div> : null}

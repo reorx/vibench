@@ -149,8 +149,14 @@ export {
 export type { BriefBlockHeader, BriefInput, BriefSection } from './coordinator/brief.ts';
 export type { RouterStatusInput } from './coordinator/status.ts';
 export { WORKER_ROLES, workerRoleDefinition, type WorkerRole } from './coordinator/roles.ts';
-export { BUILTIN_PREFERENCE, BUILTIN_PREFERENCE_YAML } from './coordinator/builtin-preference.ts';
+export {
+  BUILTIN_DEPUTY_MODELS,
+  BUILTIN_PREFERENCE,
+  BUILTIN_PREFERENCE_YAML,
+} from './coordinator/builtin-preference.ts';
 export * from './coordinator/preference.ts';
+export * from './coordinator/own-guidelines.ts';
+export * from './coordinator/deputy.ts';
 export { approvalReminder, proposalReminder, routerSystemPrompt } from './coordinator/router.ts';
 export * from './coordinator/reviews.ts';
 export * from './coordinator/flags.ts';
@@ -244,6 +250,7 @@ export {
 } from './coordinator/board.ts';
 export { type QuotedEntry, withQuotes } from './coordinator/quotes.ts';
 export * from './coordinator/work-tools.ts';
+export * from './coordinator/worktree.ts';
 export * from './coordinator/artifacts.ts';
 export * from './coordinator/acceptance-page.ts';
 export * from './coordinator/recap.ts';

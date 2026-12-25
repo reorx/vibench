@@ -69,6 +69,15 @@ export function createAnswerStore(source: () => AnswerStorage | undefined) {
     }
   };
 
+  /** What was written for `sent` went: the rest of the draft stays, from its first page. */
+  const keepOthers = (key: string, sent: readonly number[]) => {
+    const rest = Object.fromEntries(
+      Object.entries(parsed(key)).filter(([name]) => name !== 'current' && !sent.includes(Number(name))),
+    );
+    if (Object.keys(rest).length > 0) keep(key, JSON.stringify(rest));
+    else drop(key);
+  };
+
   /** What is kept under a key, each item that is one: it may be from another version of the web. */
   const parsed = (key: string): PanelDraft => {
     const text = read(key);
@@ -147,13 +156,15 @@ export function createAnswerStore(source: () => AnswerStorage | undefined) {
     /**
      * Sends a group's submission once: false at once while one is on its way. True when it went
      * through, and the draft is cleared; false when it failed, with the draft kept and the reason held
-     * for this group. A submission is never sent again by itself.
+     * for this group. A submission is never sent again by itself. `only`: it was about these Questions, and
+     * what is written for the others of the group stays.
      */
     async submit(
       id: string,
       group: number,
       send: () => Promise<unknown>,
       words: (error: unknown) => string,
+      only?: readonly number[],
     ): Promise<boolean> {
       const key = keyOf(id, group);
       if (sending.has(key)) return false;
@@ -169,6 +180,7 @@ export function createAnswerStore(source: () => AnswerStorage | undefined) {
       if (clears !== sentAfter) return false;
       sending.delete(key);
       if (failure) failed.set(key, words(failure.error));
+      else if (only) keepOthers(key, only);
       else drop(key);
       changed();
       return !failure;

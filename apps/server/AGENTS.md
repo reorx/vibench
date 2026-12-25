@@ -52,7 +52,7 @@ Web 的 API、全部数据、全部业务逻辑。Hono + SQLite（`node:sqlite`�
 
 - **输出的类型在 `packages/http`**（`@vibench/http`），与 Web 共用。`src/domain/views.ts` 和 `src/domain/issue-views/` 把表的行映射成它：`SessionView` 等是 `Required<…>`，要求每个字段都发；映射里的 `satisfies` 要求只发契约已知的值。存储的结构（行、`ItemData`）不进契约：行在这里，`ItemData` 在 `@vibench/sessions`，`domain/session-view.ts` 转出。改输出的字段先改这个包（单独提交），再改映射。
 - **版本闸门**：`/api` 在鉴权、续期和解析正文之前核对 API 和 tunnel 版本，缺版本也拒绝；所有响应（包括文件和错误）带版本头，SSE 的第一条 ready 带版本；匿名的 `/api/version` 永久固定四个字段。改接口先读接口文档「Web 接口版本」，同步 `src/http/api-contract.ts` 的路由清单，再按根 `AGENTS.md` 加 `API_VERSION`、追加指纹。测试经 `test/support/harness.ts` 自动带版本，要测缺版本用原生 `fetch`。
-- Coordinator 的标题和额度提醒的开关可以在一次 `PATCH` 里改，依次调包的 `rename` 和 `setQuotaAlerts`。换会话、打断和交回的接口只转接包的命令。`messages` 由包判断发给谁。全貌直接读取 Coordinator 包的 Worker 观测（含停滞、直接谈和能否打断）和 `reminders(id)`。见接口文档「Coordinator 的 HTTP 接口」。
+- Coordinator 的标题、额度提醒的开关和 autopilot 可以在一次 `PATCH` 里改，依次调包的 `rename`、`setQuotaAlerts` 和 `setAutopilot`。自己的 guidelines 另走 `PUT …/guidelines`，整个列表一次交，核对和上限都在包里。换会话、打断和交回的接口只转接包的命令。`messages` 由包判断发给谁。全貌直接读取 Coordinator 包的 Worker 观测（含停滞、直接谈和能否打断）和 `reminders(id)`。见接口文档「Coordinator 的 HTTP 接口」。
 - **正文一律经 `readBody`**（`src/http/body.ts`：按块读，超出上限 413），不用 `c.req.text()`。不要在 `/api/*` 上挂 Hono 的 `bodyLimit`：它会换掉 `c.req.raw`，隧道的可信上下文（挂在原来的 Request 上）就丢了，设备通道的请求会被当成本机入口。
 - **请求从哪个入口来只看隧道的可信上下文**，不读请求头：任何请求头都造不出它。本机入口的 cookie 只认密码登录，设备通道只认当前身份的通行密钥登录。命令行可以从主机或其他设备直接申请、轮询，用 Web 批准的令牌访问白名单。主端口和浏览器入口的 `/api` 也接受做事会话的 `X-Vibench-Session` 加 Bearer 凭据，用于读取 Issue 选项、上传附件和在本项目建草稿。中转隧道拒绝申请和轮询，过滤命令行凭据。子设备入口上的 `/api` 只开放客户端所需的方法与路径，带 cookie 或会话头都返回 404。批准和账号管理仍走 Web 登录。见接口文档「命令行客户端」。
 - **版本号取 `config.version`**，没有才在请求时读 checkout 的 `package.json`，不要 import 它：bundle 会把它烤进去。bundle 里 `import.meta.dirname` 也不再是源码目录，迁移和发给设备的二进制靠 `VIBENCH_RESOURCE_DIR` 找。

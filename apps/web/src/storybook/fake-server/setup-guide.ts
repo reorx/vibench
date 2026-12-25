@@ -4,9 +4,9 @@ import type { Stage } from './stage.ts';
 
 // 设置向导 (kb/docs/server-api.md「设置向导」). A world without it has a setup that is over. What the server
 // works out from the facts is here what the scene says, changed by the user's decisions and by the one fact a
-// story makes itself: a project added.
+// story makes itself: a project added. With nothing left it is over for good, as the server writes it at a read.
 
-const IDS: SetupStepId[] = ['permissions', 'agents', 'defaults', 'phone', 'project', 'first_run'];
+const IDS: SetupStepId[] = ['permissions', 'agents', 'defaults', 'phone', 'project', 'first_run', 'app'];
 
 /** The guide with these steps, the rest still to do. */
 export function guideOf(
@@ -37,16 +37,27 @@ export function setupGuideCalls(
   stage: Stage,
 ): Pick<ApiClient, 'getSetupGuide' | 'decideSetupGuide'> {
   return {
-    getSetupGuide: () => stage.answer('getSetupGuide', () => structuredClone(stage.world.setupGuide ?? over())),
-    decideSetupGuide: (input) =>
-      stage.answer('decideSetupGuide', () => {
-        const next = decided(stage.world.setupGuide ?? over(), input);
+    getSetupGuide: () =>
+      stage.answer('getSetupGuide', () => {
+        if (stage.world.setupGuide) stage.world.setupGuide = settled(stage.world.setupGuide, stage.now());
+        return structuredClone(stage.world.setupGuide ?? over());
+      }),
+    decideSetupGuide: (input) => {
+      stage.setupDecisions.push(input);
+      return stage.answer('decideSetupGuide', () => {
+        const next = settled(decided(stage.world.setupGuide ?? over(), input), stage.now());
         stage.world.setupGuide = next;
         stage.push({ type: 'setup_guide.updated' });
         return structuredClone(next);
-      }),
+      });
+    },
   };
 }
+
+const settled = (guide: SetupGuide, now: string): SetupGuide =>
+  guide.completedAt || guide.remaining > 0
+    ? guide
+    : { ...guide, completedAt: now, shouldOpen: false, showCard: false };
 
 /** One step stands differently now. */
 export function setStep(guide: SetupGuide, id: SetupStepId, status: SetupStepStatus): SetupGuide {
@@ -57,11 +68,14 @@ export function setStep(guide: SetupGuide, id: SetupStepId, status: SetupStepSta
 function decided(guide: SetupGuide, input: SetupGuideAction): SetupGuide {
   switch (input.action) {
     case 'skip':
+      if (guide.steps.some(({ id, status }) => id === input.step && status === 'done')) return guide;
       return setStep(guide, input.step, 'skipped');
     case 'unskip':
       return setStep(guide, input.step, 'todo');
     case 'confirm_defaults':
       return setStep(guide, 'defaults', 'done');
+    case 'app_installed':
+      return setStep(guide, 'app', 'done');
     case 'close':
       return { ...guide, shouldOpen: false };
     case 'dismiss_card':

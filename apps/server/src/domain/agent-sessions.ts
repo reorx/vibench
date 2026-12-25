@@ -57,6 +57,8 @@ export interface AgentSessionsOptions {
   gateway: AgentSessionsGateway;
   /** The key of the MCP credentials: the server's agent key, which the command line's credentials use too. */
   secret: string;
+  /** How many days after its session ended a step keeps its full input and output (config.stepDetailRetentionDays). */
+  stepDetailDays: number;
   /** A quota the device shows changed: push the device (DeviceService.publish). */
   quotaChanged(deviceId: string): void;
   resolveClaudeApi?: SessionsProxyHost['resolveClaudeApi'];
@@ -104,6 +106,7 @@ export class AgentSessions {
           this.quotaDevices.add(deviceId);
       },
       offlineGraceMs: OFFLINE_GRACE_MS,
+      stepDetailDays: options.stepDetailDays,
       log: options.logger,
       onSynced: (deviceId) => options.onSynced?.(deviceId),
     };

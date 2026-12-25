@@ -1,5 +1,5 @@
 import { NONE, heading } from '../render.ts';
-import { THREAD_KEY, THREAD_INDENT } from './thread.ts';
+import { THREAD_INDENT, threadKey, type ThreadOf } from './thread.ts';
 import { type FoldLimits, foldText } from '../fold.ts';
 import { routerDecisionLine, omittedNote } from './tools.ts';
 
@@ -128,11 +128,12 @@ export function routerBriefHead(status: string): string[] {
   ];
 }
 
-export function routerBriefHistoryTitle(): string {
+/** reader: the deputy gets this Thread too, and is not the Router. */
+export function routerBriefHistoryTitle(reader: ThreadOf['reader'] = 'router'): string {
   return (
     heading('The Thread before this, oldest first') +
     '\n' +
-    THREAD_KEY +
+    threadKey({ reader }) +
     ' ' +
     THREAD_INDENT +
     ' Use read for text ending in " …" or marked "chars omitted". Calls to set_task_status, read, read_status, list, search and initial_instructions are omitted:'

@@ -316,7 +316,7 @@ describe('等用户审阅的和搁置的文件，由程序列出', () => {
     });
   const at = '2026-12-22T07:00:00.000Z';
   const review = (n: number, state: CoordinatorReview['state'], fields: Partial<CoordinatorReview> = {}) => ({
-    ...{ n, state, version: 1, entry: 50 + n, at, comments: 0, reason: null },
+    ...{ n, state, version: 1, entry: 50 + n, at, comments: 0, reason: null, due: null, started: null },
     request: { entry: 40 + n, at, note: null },
     ...fields,
   });

@@ -1,9 +1,10 @@
 import { featureOn } from '../features.ts';
 import type { ClaudeRuntime } from '@vibench/protocol';
-import { routerSystemPrompt } from '@vibench/prompts';
-import type { OpenOptions } from '@vibench/sessions';
-import { OWNER } from '../host.ts';
-import type { CoordinatorRow } from '../schema.ts';
+import { deputySystemPrompt, routerSystemPrompt, workerRecovery } from '@vibench/prompts';
+import type { AutoInput, LaunchOptions, OpenOptions } from '@vibench/sessions';
+import { recommendedRate } from '../components/deputy.ts';
+import { OWNER, type Tx } from '../host.ts';
+import type { CoordinatorRow, WorkerRow } from '../schema.ts';
 import type { RouterMode } from '../types.ts';
 
 // The Router's start (kb/plans/coordinator/coordinator-loop.md「Composer」), isolated: its own empty
@@ -19,6 +20,35 @@ export const ROUTER_MCP = 'coordinator';
 /** The path of the coordinator's MCP server for its Router, on the host's server (K21). */
 const routerMcpPath = (coordinatorId: string) => `/mcp/${coordinatorId}/router`;
 
+/** The path of the coordinator's MCP server for one of its Workers. */
+export function workerMcpPath(coordinatorId: string, { name, role }: Pick<WorkerRow, 'name' | 'role'>): string {
+  const query = new URLSearchParams({ name });
+  if (role) query.set('role', role);
+  return '/mcp/' + encodeURIComponent(coordinatorId) + '/worker?' + query;
+}
+
+/**
+ * The deputy's start: its own system prompt in place of the Agent's, the project's instructions (they count as what the
+ * user said), tools that only read, and the coordinator's MCP server, without which it could not answer.
+ */
+export function deputyLaunch(
+  tx: Tx,
+  coordinator: Pick<CoordinatorRow, 'id' | 'createdBy'>,
+  worker: Pick<WorkerRow, 'name' | 'role'>,
+): { launch: LaunchOptions; autoInput: AutoInput } {
+  return {
+    autoInput: workerRecovery,
+    launch: {
+      systemPrompt: deputySystemPrompt(recommendedRate(tx, coordinator.createdBy)),
+      mcpServers: [{ name: ROUTER_MCP, path: workerMcpPath(coordinator.id, worker), required: true }],
+      mcpStrict: true,
+      builtinTools: 'read_bash',
+      loadSettings: true,
+      interactive: false,
+    },
+  };
+}
+
 export function withBackground(prompt: string, background?: string) {
   return background ? prompt + '\n\n' + background : prompt;
 }
@@ -30,6 +60,8 @@ export function routerLaunch(
   dir: string,
   runtime: ClaudeRuntime | undefined,
   background?: string,
+  /** It has the tools of the worktrees. */
+  worktrees = false,
 ): OpenOptions {
   const { agent, model, effort, provider } = coordinator.defaults.router;
   const inProject = mode === 'in-project';
@@ -49,6 +81,9 @@ export function routerLaunch(
         coordinator.preference,
         background,
         featureOn(coordinator, 'worker_messages'),
+        coordinator.ownGuidelines ?? [],
+        coordinator.autopilotSince !== null,
+        worktrees,
       ),
       mcpServers: [{ name: ROUTER_MCP, path: routerMcpPath(coordinator.id), required: true }],
       mcpStrict: true,

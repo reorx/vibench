@@ -45,16 +45,19 @@ it('工作时段和定期检查写现在用的值；没有工作时段就不提 
     flagEveryMs: 180 * MIN,
     muteTaskMaxMs: 120 * MIN,
     muteFlagMaxMs: 7 * 24 * 60 * MIN,
+    worktreeAfterMs: 7 * 24 * 60 * MIN,
   };
   expect(checkWords(checks)).toEqual({
     hours: '09:00-13:00、15:00-23:00',
     checks: 'Task 20 分钟没人做、Flag 3 小时没更新，就让 Coordinator 看一下',
     mute: '它可以先静音，Task 最长 2 小时，Flag 最长 7 天',
+    worktree: '7 天没人用就回收',
   });
-  expect(checkWords({ ...checks, workHours: [] })).toEqual({
+  expect(checkWords({ ...checks, workHours: [], worktreeAfterMs: 12 * 60 * MIN })).toEqual({
     hours: null,
     checks: 'Task 20 分钟没人做，就让 Coordinator 看一下',
     mute: '它可以先静音，Task 最长 2 小时',
+    worktree: '12 小时没人用就回收',
   });
 });
 

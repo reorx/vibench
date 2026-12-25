@@ -77,6 +77,33 @@ export const API_UPDATE_NOTES = {
   again: 'while latest is held back it is looked up every hour, when daily; else once a day as before',
 } as const;
 
+/**
+ * API 200 (kb/plans/2026-12-24-autopilot/deputy.md, review-due.md). With autopilot on, a deputy answers the Questions
+ * it is sure of before they wait for the user, and work starts on files the user said nothing of in the time they set.
+ */
+export const API_AUTOPILOT = {
+  patch:
+    'PATCH /api/coordinators/:id { autopilot?: { on?, reviewMinutes? } }: at least one of the two, the other stays; reviewMinutes 1..1440, null for ever. The same setting changes nothing. 409 deputy_unavailable: no model for the deputy, it stays off; 409 coordinator_ended',
+  meta: 'meta.autopilot { on, reviewMinutes }, off and 30 at first; the end turns it off and keeps reviewMinutes',
+  summary:
+    'summary.autopilot; summary.deputySeenSeq and deputyUnseen (Questions the deputy took after it) for the user who reads, null on shared events; autopilot and deputyUnseen on rows of GET /deck/coordinators',
+  question:
+    'questions[].deputy { state, why, sure, entry } | null. judging: with the deputy, open and in no attention yet. left: for the user, why and sure null when it came to nothing. decided: answered, answeredBy deputy, always the recommended option, entry the question_decided; the user can change it until the end',
+  answer:
+    'POST /coordinators/:id/question-groups/:group/answer change?: true: only the Questions listed, the others of the group stay. Without it those the deputy still has are not skipped. A Question the deputy took is given the user’s answer either way; 409 question_not_open with nothing taken and none open',
+  seen: 'PUT /api/coordinators/:id/deputy-seen { seq } returns { deputySeenSeq } without rev or event, by the rules of PUT read',
+  review:
+    'reviews[].due, started: ISO or null; attention of kind review: due, the earliest of its files not started. Only with autopilot on and reviewMinutes; never an acceptance page',
+  records: [
+    'system.event autopilot_switched { on, by: user id }: expects act when on, info when off; none for reviewMinutes alone',
+    'system.event question_decided { group: askedEntry, decided: { n, option, why, sure }[], left: n[] }: expects act with any decided, else to and expects null',
+    'system.event review_due { minutes }, links the versions: to router, expects act, once a version asked for',
+  ],
+  entry: 'user.answer changed?: { n, from: the option the deputy had taken }[]',
+  preference: 'deputy? { models }, absent in older snapshots',
+  messageOrigin: 'coordinator_questions',
+} as const;
+
 /** API 199 (kb/plans/2026-12-24-flag-handled/index.md). The user reports a Flag as handled: a message that says which. */
 export const API_FLAG_HANDLED = {
   request:
@@ -86,6 +113,23 @@ export const API_FLAG_HANDLED = {
   entry: 'user.message handled?: { flag, title }, also on search hits and truncated previews; links the Flag',
   tool: 'router.call update_flag { checking? }',
   reminder: 'system.event flag_reminder, expects act, links the Flags; once a report',
+} as const;
+
+/** API 203 (kb/plans/2026-12-25-db-growth/index.md). The full input and output of old steps are cleared. */
+export const API_STEP_DETAIL = {
+  item: 'GET /api/sessions/:sessionId/items/:itemId detail { cleared: true } alone once the session ended detailKeepDays days ago; the item is as before, updatedAt too, and nothing is pushed',
+  kept: 'the steps whose command makes commits (git commit, merge, cherry-pick, rebase, revert, am, pull)',
+  storage: 'detailKeepDays on the items replica and deviceStore, 0 when nothing is cleared',
+} as const;
+
+/** API 201 (kb/plans/2026-12-24-autopilot/guidelines.md). A Coordinator's own guidelines, line by line. */
+export const API_OWN_GUIDELINES = {
+  meta: 'meta.ownGuidelines: string[], [] without; kept over a reload, a new session, End and Reopen',
+  request:
+    'PUT /api/coordinators/:id/guidelines { lines, was }, the whole list and the one the user saw, answered as PATCH; the same list writes nothing. was is not the list now: 409 guidelines_changed, nothing written; a blank line, over 20 lines or 4000 characters in all: 400 invalid_request; 409 coordinator_ended',
+  record:
+    'system.event guidelines_changed { by: user|router, lines, changes: { kind: added|changed|removed, n, text, from? }[] }: by user to router, expects info; by router to null, expects null',
+  tool: 'router.call set_preference { guideline?: { n?, text } }; guidelines is no longer taken',
 } as const;
 
 /** API 193 (kb/plans/2026-12-23-viewer-annotation/index.md). A comment on an Artifact takes pictures. */
@@ -138,6 +182,23 @@ export const API_LATEST_MODEL = {
     reporter: 'claude, sonnet, effort null',
   },
   session: 'model stays the id it opened with',
+} as const;
+
+/** API 204 (kb/plans/2026-12-25-coordinator-worktrees.md). The git worktrees that the Router and the Workers have made. */
+export const API_COORDINATOR_WORKTREES = {
+  worker:
+    'worktree of a Worker registration { name, branch, target, state: active|missing|recycled, ahead, dirty, integrated, observedAt }, null when its session runs in none; ahead, dirty and integrated null when git could not say; integrated also null while nothing was committed on it',
+  events: [
+    'system.event worktree_recycled { name, path, branch, target, branchDeleted, preservedPath, since }, expects info',
+    'system.event worktree_idle { name, path, branch, target, seen { exists, branchExists, ahead, dirty, integrated }, since }, expects act, once until it is used again',
+    'system.event worktree_restore_failed { name, path, workers, problem }, expects act, right after coordinator_reopened',
+  ],
+  preference: 'worktrees? { recycleAfterMs } in ms, null the default; absent in older snapshots',
+  meta: 'meta.checks.worktreeAfterMs: in force now, the file’s or the default',
+  storage: 'owner of a worktree part may be a coordinator, then with worktree { name, worker: string|null }',
+  reactivate:
+    'POST /coordinators/:id/messages with reactivate first brings back the recycled worktree the session runs in; 409 coordinator_worktree_unavailable with the reason when it cannot, and nothing is written',
+  reopen: 'POST /coordinators/:id/reopen first brings back those of its Workers; it is reopened whatever comes of it',
 } as const;
 
 /** API 189 (kb/plans/2026-12-23-quota-alert.md). A 7-day quota below a line of the file is told to the Router once. */
@@ -258,6 +319,9 @@ export const API_SETUP_GUIDE = {
   response: 'SetupGuide on both; steps are worked out from the facts at every read, completedAt is never taken back',
   confirm_defaults:
     'writes ~/.agents/coordinator.yaml on the Server device when there is none, never changes one; sets the default of an Issue started on its own only while Claude is known not to be logged in and the user chose none',
+  /** API 202 (kb/plans/2026-12-25-install-app/index.md). The step app is the last one, and can be skipped. */
+  app_installed:
+    'step app is done once a page of the host said app_installed: it runs in the window of the App, or its browser just installed it. The first time is kept; a hosted page never says it',
   push: "setup_guide.updated, no fields: read the guide again. After every POST, and when a passkey or a phone's push subscription comes or goes",
   errors: {
     invalid_request: 400,
@@ -1006,6 +1070,8 @@ export const API_COORDINATORS = {
       'flag_check',
       'quota_alert',
       'quota_recovered',
+      'worktree_recycled',
+      'worktree_idle',
     ],
   },
   routerSessions: {
@@ -1152,6 +1218,7 @@ export const API_COORDINATORS = {
     coordinator_worker_last_implementer: 409,
     worker_archived: 409,
     coordinator_worker_settling: 409,
+    coordinator_worktree_unavailable: 409,
     coordinator_worker_not_working: 409,
     coordinator_worker_taken_over: 409,
     coordinator_takeover_changed: 409,
@@ -1370,6 +1437,12 @@ export const API_ROUTES = [
   },
   {
     method: 'PUT',
+    path: '/api/coordinators/:id/guidelines',
+    requests: ['readBody(c, coordinatorGuidelinesBody)', "c.req.param('id')"],
+    statuses: ['200'],
+  },
+  {
+    method: 'PUT',
     path: '/api/coordinators/:id/presence',
     requests: ['readBody(c, coordinatorPresenceBody)', "c.req.param('id')"],
     statuses: ['200'],
@@ -1377,6 +1450,12 @@ export const API_ROUTES = [
   {
     method: 'PUT',
     path: '/api/coordinators/:id/read',
+    requests: ['readBody(c, coordinatorReadBody)', "c.req.param('id')"],
+    statuses: ['200'],
+  },
+  {
+    method: 'PUT',
+    path: '/api/coordinators/:id/deputy-seen',
     requests: ['readBody(c, coordinatorReadBody)', "c.req.param('id')"],
     statuses: ['200'],
   },

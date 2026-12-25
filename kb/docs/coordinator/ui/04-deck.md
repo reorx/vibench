@@ -121,7 +121,7 @@ https://claude.ai/artifact/HJNSKBmby4aRzcRc8xZ4Dk （Design 类型）。源文�
 ### 进行中的 Coordinator
 
 - 一行一个，最近有活动的在上，不写排序的说明。和「等你处理」之间的空白和输入框到「等你处理」一样（约 40）。
-- 一行：左边 state 图标；第一行 `title`，后面灰字是它带着的 Issue 的编号；第二行「N 个在工作」，后面接「等你 N」（琥珀色）或「Router 停下了」（红色）；右边上面是最近一次活动的时间，下面是 Project（「全部」时才有，D402）。
+- 一行：左边 state 图标；第一行 `title`，后面灰字是它带着的 Issue 的编号；第二行「N 个在工作」，后面接「等你 N」（琥珀色）或「Router 停下了」（红色），再后面是灰字「deputy 定了 4 题」「autopilot」（同首页，`01-home.md`）；右边上面是最近一次活动的时间，下面是 Project（「全部」时才有，D402）。
 - 点一行进到它的工作页。
 - 悬停出 ⋯，在时间下面，盖住 Project 名，时间一直看得到。点开是「结束」；配置文件里写了额度提醒的规则时，上面多一项「关闭额度提醒」，关着时写「打开额度提醒」，只管这一个 Coordinator，没成功的原因写在行下面。会打断事情的先确认，确认浮在 ⋯ 下面。结束的留在原处变灰，⋯ 换成「重新打开」。原型在 `kb/plans/2026-12-22-deck-end-coordinator/mockups/end-coordinator.html`，规则见 `kb/docs/web/home-and-projects.md`。
 - 下面折起「最近结束的 · N」，展开后 `title` 是灰的，第二行写哪天 end 的，悬停出「重新打开」，和 ⋯ 同一个位置。

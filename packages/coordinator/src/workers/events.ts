@@ -4,6 +4,7 @@ import { entryId } from '../entry-id.ts';
 import { pageRecord } from '../files/acceptance-page.ts';
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import type { SessionState, SessionsEvent, TurnEndedEvent } from '@vibench/sessions';
+import { isDeputy } from '../components/deputy.ts';
 import type { Tx } from '../host.ts';
 import { crdArtifacts, crdEntries, type WorkerSessionRow } from '../schema.ts';
 import { resetFailStreak, type NewEntry } from '../store.ts';
@@ -82,7 +83,10 @@ function turnRecord(tx: Tx, s: WorkerSessionRow, event: TurnEndedEvent) {
   const onlySpeech = candidates.length
     ? listed.every((e) => e.said) && candidates.every((input) => listed.some((e) => e.inputId === input))
     : followsHiddenTurn(tx, s);
-  const hidden = !!worker.takenOverAt && (outcome === 'completed' || outcome === 'interrupted') && onlySpeech;
+  // The deputy's are never the Router's: what it took comes as question_decided, the rest waits for the user.
+  const deputy = isDeputy(worker);
+  const talked = !!worker.takenOverAt && (outcome === 'completed' || outcome === 'interrupted') && onlySpeech;
+  const hidden = deputy || talked;
   // Candidates decide privacy but do not establish a public attribution.
   const inputs = hidden ? listed.map((e) => e.ref) : unattributed ? [] : refs(listed);
   const listedInferred = listed.filter((e) => event.inferred.includes(e.inputId));
@@ -150,6 +154,7 @@ function turnRecord(tx: Tx, s: WorkerSessionRow, event: TurnEndedEvent) {
         : 'info';
   return {
     sessionReply: listed.some((e) => e.said),
+    to: deputy ? null : 'router',
     expects,
     links: [...inputs, ...tasks.flatMap((t) => t.ids), ...artifacts.map((a) => a.id), ...proposed],
     content: {
@@ -171,10 +176,13 @@ function turnRecord(tx: Tx, s: WorkerSessionRow, event: TurnEndedEvent) {
       inferred,
       unattributed,
       ...(userTalked ? { userTalked: true } : {}),
+      ...(deputy ? { deputy: true } : {}),
     },
   };
 }
 interface RecordParts {
+  /** Default: the Router. */
+  to?: string | null;
   expects: Expects | null;
   links: string[];
   content: Record<string, unknown>;
@@ -312,13 +320,15 @@ export function workerEventEntry(
   cappedStreak: number | null,
 ): (NewEntry & { sessionReply: boolean }) | null | undefined {
   const turn = event.kind === 'turn_ended';
-  const parts = turn ? turnRecord(tx, s, event) : systemRecord(tx, s, event);
+  const parts: (RecordParts & { sessionReply?: boolean }) | null | undefined = turn
+    ? turnRecord(tx, s, event)
+    : systemRecord(tx, s, event);
   if (!parts) return parts;
   return {
-    sessionReply: 'sessionReply' in parts && parts.sessionReply === true,
+    sessionReply: parts.sessionReply === true,
     kind: turn ? 'worker.turn_end' : 'system.event',
     from: turn ? s.name : 'system',
-    to: 'router',
+    to: parts.to === undefined ? 'router' : parts.to,
     at: event.at,
     expects: cappedStreak === null ? parts.expects : 'act',
     links: [...new Set([s.name, ...parts.links])],

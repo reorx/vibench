@@ -1,6 +1,7 @@
 import { and, asc, eq, gt, inArray, isNull, max } from 'drizzle-orm';
 import { routerRowNeedsUser } from './attention.ts';
 import { coordinatorRow, type Limits } from './context.ts';
+import { isJudging, questionGroup, waitingForUser } from './components/deputy.ts';
 import { reviewRequests } from './components/reviews.ts';
 import { notCancelled } from './entries.ts';
 import { entrySeq } from './entry-id.ts';
@@ -19,7 +20,8 @@ const SPAN = { reply: 60 * 60_000, other: 24 * 60 * 60_000 } as const;
 /** Told only to a user who is not there: what they are asked, and a reply. */
 const PRESENCE = new Set<NoticeRow['event']>(['question', 'review', 'reply']);
 
-export type NoticeCheck = 'live' | 'hold' | 'seen' | 'obsolete' | 'expired';
+/** hold: not yet, unless a send of it started; judging: not at all for now, what it says is still to change. */
+export type NoticeCheck = 'live' | 'hold' | 'judging' | 'seen' | 'obsolete' | 'expired';
 
 /** The notices not settled yet, oldest first (the old rows recorded before 11b among them). */
 export function openNotices(db: CoordinatorsDb): NoticeRow[] {
@@ -72,6 +74,8 @@ export function checkNotice(tx: Tx, coordinatorId: string, id: number, now: Date
   if (!notice || notice.settledAt !== null) return 'obsolete';
   const coordinator = coordinatorRow(tx, coordinatorId);
   if (coordinator?.status !== 'open' || !holds(tx, notice)) return 'obsolete';
+  // Autopilot came on after it was asked: once the deputy is through with the group, this tells of what it left.
+  if (notice.event === 'question' && groupJudged(tx, notice)) return 'judging';
   const span = notice.event === 'reply' ? SPAN.reply : SPAN.other;
   const t = Date.parse(notice.createdAt);
   const age = now.getTime() - t;
@@ -85,6 +89,12 @@ export function checkNotice(tx: Tx, coordinatorId: string, id: number, now: Date
   return age < limits.noticeConfirmMs ? 'hold' : 'live';
 }
 
+/** The deputy still looks at a Question of the notice's group. */
+function groupJudged(tx: Tx, { coordinatorId, ref }: NoticeRow): boolean {
+  const first = questionOf(tx, coordinatorId, ref);
+  return first !== undefined && questionGroup(tx, coordinatorId, first.askedEntry).some(isJudging);
+}
+
 function holds(tx: Tx, notice: NoticeRow): boolean {
   const { coordinatorId, ref } = notice;
   switch (notice.event) {
@@ -93,7 +103,7 @@ function holds(tx: Tx, notice: NoticeRow): boolean {
         (!!tx
           .select({ n: crdQuestions.n })
           .from(crdQuestions)
-          .where(and(eq(crdQuestions.coordinatorId, coordinatorId), eq(crdQuestions.status, 'open')))
+          .where(and(eq(crdQuestions.coordinatorId, coordinatorId), waitingForUser()))
           .get() ||
           reviewRequests(tx, coordinatorId).length > 0) &&
         isLatest(tx, notice)

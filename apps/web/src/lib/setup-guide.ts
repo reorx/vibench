@@ -14,6 +14,7 @@ const STEPS: Record<SetupStepId, { name: string; missing: string }> = {
   phone: { name: '手机', missing: '连上手机' },
   project: { name: '第一个 Project', missing: '添加第一个 Project' },
   first_run: { name: '跑第一个 Coordinator', missing: '跑第一个 Coordinator' },
+  app: { name: '安装 App', missing: '安装 App' },
 };
 
 export const STEP_IDS = Object.keys(STEPS) as SetupStepId[];
@@ -22,7 +23,7 @@ export const stepName = (id: SetupStepId) => STEPS[id].name;
 
 /** Where the guide opens: the first step still to do, the last one when nothing is. */
 export function firstStep(steps: readonly SetupStep[]): SetupStepId {
-  return steps.find(({ status }) => status === 'todo')?.id ?? 'first_run';
+  return steps.find(({ status }) => status === 'todo')?.id ?? 'app';
 }
 
 export const stepStatus = ({ steps }: Pick<SetupGuide, 'steps'>, id: SetupStepId): SetupStepStatus =>
@@ -50,6 +51,14 @@ export const STATUS_WORDS: Record<SetupStepStatus, string> = { todo: '没做', d
 export function cardWords({ steps, remaining }: Pick<SetupGuide, 'steps' | 'remaining'>) {
   const left = steps.filter(({ status }) => status === 'todo').map(({ id }) => STEPS[id].missing);
   return { title: `设置还差 ${remaining} 步`, text: left.join('，') };
+}
+
+/** What the first Coordinator's page says is left once it answered, and where its button goes. */
+export function afterFirstRun(guide: Pick<SetupGuide, 'steps' | 'remaining'>) {
+  const step = firstStep(guide.steps);
+  if (step === 'app') return { text: `还剩最后一步：${STEPS.app.missing}。`, act: '去最后一步', step };
+  const { title, text } = cardWords(guide);
+  return { text: `${title}：${text}。`, act: '接着设置', step };
 }
 
 // ---- 第 2 步：Agent ----
@@ -151,7 +160,7 @@ export interface ProjectFault {
   text: string;
 }
 
-/** The project the last step starts in: the one added last on the guide's device. */
+/** The project the first Coordinator starts in: the one added last on the guide's device. */
 export function guideProject<P extends { deviceId: string; createdAt: string }>(
   projects: readonly P[] | undefined,
   deviceId: string | undefined,
@@ -179,7 +188,7 @@ export function projectFault(
 
 // ---- 第 6 步 ----
 
-/** This browser's note of the first Coordinator whose 「设置完成」 was closed. */
+/** This browser's note of the first Coordinator whose strip was closed after it answered. */
 export const DONE_CLOSED_KEY = 'vibench.setup-guide.done-closed';
 
 /** What the first Coordinator is asked, already written in the box; the user may change it. Sent as it is. */
@@ -191,3 +200,13 @@ export function firstAsk(git: boolean): string {
 }
 
 export const FIRST_ASK = firstAsk(true);
+
+// ---- 第 7 步 ----
+
+/** The button at the bottom of the last step, and the step it goes on to: the first one left, or home without one. */
+export function appFoot(steps: readonly SetupStep[], installed: boolean): { label: string; next?: SetupStepId } {
+  const next = steps.find(({ id, status }) => id !== 'app' && status === 'todo')?.id;
+  const without = !installed && stepStatus({ steps: [...steps] }, 'app') === 'todo';
+  if (next) return { label: without ? '先不装' : '继续', next };
+  return { label: without ? '先不装，完成设置' : '完成设置', next };
+}

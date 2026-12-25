@@ -85,7 +85,10 @@ Coordinator 不会一上来就改代码。需求还没定清楚的事，它会�
 <!-- 事实：每个角色用什么模型写在 ~/.agents/coordinator.yaml（项目里的 .agents/coordinator.yaml 整份替换它）；直接跟 Coordinator 说，它会派 Worker 去改（facts: P1b、U-defaults-1） -->
 <!-- 事实：配置在会话开始时定下，改了只影响之后新开的会话（AGENTS.md「Agent 配置按会话快照」） -->
 <!-- 事实：内置配置里 Coordinator 默认用 Claude（facts: G2-default） -->
-每个角色用什么模型写在 `~/.agents/coordinator.yaml` 里（如果项目里有 `.agents/coordinator.yaml`，会整份替换它）。想换某个角色的模型，或者改它的做事规矩，不用自己编辑文件——直接跟 Coordinator 说，它会派 Worker 去改。配置在会话开始时定下，改完只影响之后新开的会话。
+每个角色用什么模型写在 `~/.agents/coordinator.yaml` 里；如果项目里有 `.agents/coordinator.yaml`，会整份替换它。想换某个角色的模型，或者改文件里写的规矩（Guidelines），不用自己编辑文件，直接跟 Coordinator 说，它会派 Worker 去改。模型在会话开始时定下，改完只影响之后新开的会话。
+
+<!-- 事实：只管一个 Coordinator 的规矩由它自己记下，不改文件，1.4.0 起（kb/plans/2026-12-24-autopilot/guidelines.md） -->
+只想给眼前这个 Coordinator 定规矩，也直接说，比如「以后这个 Coordinator 里，界面改动先给我看截图」。它会记下来照着做，不改配置文件，别的 Coordinator 不受影响。记下的几条可以在[标题菜单](coordinator-ui.md#顶栏与标题菜单)里查看、修改和去掉。
 
 内置配置里 Coordinator 默认用 Claude；如果你想把 Coordinator 自己换到别家，记得先看[为什么 Coordinator 优先用 Claude](how-it-works.md#为什么-coordinator-优先用-claude)。
 

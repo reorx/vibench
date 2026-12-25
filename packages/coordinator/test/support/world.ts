@@ -112,6 +112,8 @@ export interface WorldOptions {
   artifactBundleMaxFiles?: number;
   /** The host's bytes for attachments and Artifacts. */
   files?: CoordinatorFiles;
+  /** The device's git worktrees (default: the host has none to give). */
+  worktrees?: CoordinatorsHost['worktrees'];
   /** The device's $HOME. */
   deviceHome?: string;
   /** Of the host's machine (default UTC). */
@@ -138,8 +140,13 @@ export interface WorldOptions {
   clockEveryMs?: number;
   interruptHoldMs?: number;
   interruptGraceMs?: number;
+  deputyJudgeMs?: number;
+  worktreeRecycleMs?: number;
+  worktreeLookMs?: number;
   /** Clocks other than the package's own. */
   clocks?: PackageClock[];
+  /** The device's Agents and models, read when they are needed: a test changes them. */
+  agentCatalog?: CoordinatorsHost['agentCatalog'];
 }
 
 const CLOCK_OPTIONS = [
@@ -160,6 +167,9 @@ const CLOCK_OPTIONS = [
   'clockEveryMs',
   'interruptHoldMs',
   'interruptGraceMs',
+  'deputyJudgeMs',
+  'worktreeRecycleMs',
+  'worktreeLookMs',
 ] as const;
 
 /** 10b's options the test gave, for the host. */
@@ -384,9 +394,11 @@ export async function seam(options: WorldOptions = {}, router?: ScriptedRouter):
     ...(options.artifactBundleMaxBytes !== undefined ? { artifactBundleMaxBytes: options.artifactBundleMaxBytes } : {}),
     ...(options.artifactBundleMaxFiles !== undefined ? { artifactBundleMaxFiles: options.artifactBundleMaxFiles } : {}),
     ...(options.files ? { files: options.files } : {}),
+    ...(options.worktrees ? { worktrees: options.worktrees } : {}),
     deviceHome: () => options.deviceHome,
     deviceBoot: () => options.boot,
     sessionProcess: options.sessionProcess,
+    agentCatalog: options.agentCatalog,
     log: logger(logs),
   });
   let host = makeHost();
@@ -529,7 +541,9 @@ export async function scripted(options: WorldOptions = {}): Promise<Scripted> {
     ...(options.batchLimit !== undefined ? { batchLimit: options.batchLimit } : {}),
     ...(options.truncateLimit !== undefined ? { truncateLimit: options.truncateLimit } : {}),
     deviceBoot: () => options.boot,
+    ...(options.worktrees ? { worktrees: options.worktrees } : {}),
     sessionProcess: options.sessionProcess,
+    agentCatalog: options.agentCatalog,
     ...clockOptions(options),
     log: logger(logs),
   };

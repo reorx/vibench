@@ -2,7 +2,7 @@
 // program. Everything it asks is answered by the stand-ins; the relay's package is compared for real.
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, test } from 'node:test';
 import { HOSTED_ORIGIN, sandboxCsp } from '../../apps/web/build/web-build.ts';
@@ -137,6 +137,42 @@ describe('pnpm release prepare', { concurrency: 4 }, () => {
       assert.match(stderr, problem);
     assert.doesNotMatch(stderr, /secret-host/);
     assert.deepEqual(w.state(), before);
+  });
+
+  // The scripts for the Discord server are not in the public repository.
+  const discord = join(repo, 'scripts/discord');
+  test('the announcement goes out as it is, so it is shown, and refused when it cannot be', { skip: !existsSync(discord) }, async (t) => {
+    const w = world(t);
+    assert.match((await w.run(w.notes('- 新功能。'))).stdout, /^Discord 公告：跳过，这里没有 scripts\/discord\/cli\.ts$/m);
+    symlinkSync(discord, w.at('scripts/discord'));
+    const upgrade = '在网页首页点「下载更新」，或者在 Mac 上运行 `vibench upgrade`。';
+    const shown = await w.run(w.notes(`- **新功能**：能用了。\n- ${upgrade}`));
+    assert.equal(shown.status, 0, shown.stderr);
+    const text = [
+      '## Vibench 1.1.0 已发布',
+      'https://github.com/reorx/vibench/releases/tag/v1.1.0',
+      '',
+      '- **新功能**：能用了。',
+      '',
+      '**升级**：' + upgrade,
+    ].join('\n');
+    assert.ok(shown.stdout.includes(`\n---\n${text}\n---\n`), shown.stdout);
+    assert.match(shown.stdout, /把版本号、更新说明、Discord 公告和会打断几条会话告诉用户/);
+
+    const before = w.state();
+    const alone = /^- Discord 公告：.*`vibench upgrade`.*单独写成一条.*开头不加粗/m;
+    for (const [notes, reason] of [
+      ['- 新功能。', /^- Discord 公告：.*没写怎么升级/m],
+      ['- 新功能，Router 更快。\n- ' + upgrade, /^- Discord 公告：.*Router/m],
+      // It is moved to the end as a whole, behind a label of its own.
+      ['- **在网页上更新**：点一下就行，旧版先运行 `vibench upgrade`。\n- 新功能。', alone],
+      [`- 新功能。\n- 先运行 \`vibench upgrade\`。\n- ${upgrade}`, alone],
+    ] as const) {
+      const { status, stderr } = await w.run(w.notes(notes));
+      assert.equal(status, 1, notes);
+      assert.match(stderr, reason);
+      assert.deepEqual(w.state(), before);
+    }
   });
 
   test('a number nobody had is used again, one that a package was made of is not', async (t) => {

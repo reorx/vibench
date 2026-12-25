@@ -27,9 +27,22 @@ import { SentMessages } from './SentMessage.tsx';
 import type { HomeTarget } from '../../lib/coordinator-home.ts';
 import type { CoordinatorQuota } from '../../lib/coordinator-quota.ts';
 import type { CoordinatorLife, RouterSwitchAnswer } from '../../lib/coordinator-lifecycle.ts';
-import { nextToExpand } from '../../lib/coordinator-answers.ts';
+import {
+  answersFor,
+  nextToExpand,
+  type PanelDraft,
+  panelQuestions,
+  type PanelScope,
+} from '../../lib/coordinator-answers.ts';
 import { artifactId, namedArtifact } from '../../lib/coordinator-artifacts.ts';
-import { groupWaits, type QuestionGroup, questionGroups, groupCancelled } from '../../lib/coordinator-question.ts';
+import {
+  changeable,
+  groupCancelled,
+  groupWaits,
+  type QuestionGroup,
+  questionGroups,
+  waitsForUser,
+} from '../../lib/coordinator-question.ts';
 import { type ViewerRow, viewerRow } from '../../lib/coordinator-reviews.ts';
 import type { BlockRef, ThreadEntry } from '../../lib/coordinator-thread.ts';
 import type { WorkerView } from '../../lib/coordinator-view.ts';
@@ -40,6 +53,7 @@ import type { ListToggle } from './WorkHead.tsx';
 import {
   type ArtifactAccess,
   Artifacts,
+  ChangeQuestion,
   GoAsked,
   GoQuestion,
   RecordLinks,
@@ -49,7 +63,8 @@ import type { AnnotationFocus } from './use-annotating.ts';
 import type { ReviewContext } from './use-reviewing.ts';
 import type { RecapSending } from './RecapStart.tsx';
 import { useRecordDetails } from './RecordDetail.tsx';
-import { AnswerPanel, answersOf, type GroupAnswering } from './AnswerPanel.tsx';
+import { AnswerPanel, type GroupAnswering } from './AnswerPanel.tsx';
+import type { DeputySeen } from './DeputyDecided.tsx';
 import { type QuestionJump, ThreadColumn, type ThreadReading } from './ThreadColumn.tsx';
 import { WorkersColumn, type WorkerDisplayAction, type WorkerSessionView, type WorkerTalk } from './WorkersColumn.tsx';
 import { CancelMessages, type MessageCancelling } from './CancelMessage.tsx';
@@ -126,6 +141,8 @@ export interface CoordinatorActions {
   onReloadPreference?: () => Promise<string[]>;
   /** Turns the quota alerts of this Coordinator on or off; rejects with why not. */
   onQuotaAlerts?: (on: boolean) => Promise<unknown>;
+  /** Replaces the guidelines this Coordinator has of its own; rejects with why not. */
+  onGuidelines?: (input: import('@/lib/api/types.ts').CoordinatorGuidelinesInput) => Promise<unknown>;
   /** A new Router session: resolves with what the server did and the Router as it answered, rejects with why not. */
   onSwitchRouterModel?: (
     input: import('@/lib/api/types.ts').CoordinatorRouterModelInput,
@@ -212,6 +229,8 @@ export interface CoordinatorWorkPageProps extends CoordinatorActions {
   onTask?: (n: number) => void;
   /** Without it the group cards only show. */
   answering?: GroupAnswering;
+  /** Up to where the user looked at what the deputy took; without it the page does not say what it took above the input. */
+  deputySeen?: DeputySeen;
   /** Opens a Worker's session (`session`: that one by its number, else the current one), or the list (null). */
   onOpenWorker: (name: string | null, session?: number) => void;
   onWorkerSession?: (number: number) => void;
@@ -261,11 +280,27 @@ const NONE: ReadonlySet<number> = new Set();
 /** The one answer panel: its group, the Question unfolded, and the column it stands in. */
 interface OpenPanel {
   group: number;
+  scope: PanelScope;
   n: number | null;
   host: 'thread' | 'worker';
   token: number;
   maximized: boolean;
 }
+
+/** The one of a group to answer first: one that waits for the user, before those the deputy has. */
+const firstAsked = ({ questions }: QuestionGroup) =>
+  questions.find(waitsForUser) ?? questions.find(({ status }) => status === 'open');
+
+const nextAsked = ({ questions }: QuestionGroup, draft: PanelDraft) =>
+  nextToExpand(questions.filter(waitsForUser), draft, 0) ?? nextToExpand(questions, draft, 0);
+
+/** The answer layer of the phone at Question `n`, in the place of a layer it was asked for from. */
+const openAnswer = (n: number, mobile: MobileWork) =>
+  mobile.open(
+    'answer',
+    (next) => next.set('question', String(n)),
+    ['items', 'answer', 'viewer', 'decided'].includes(mobile.layer ?? ''),
+  );
 
 export function CoordinatorWorkPage({
   mobile,
@@ -283,6 +318,7 @@ export function CoordinatorWorkPage({
   focusTask = null,
   onTask,
   answering,
+  deputySeen,
   onOpenWorker: openWorkerGiven,
   onWorkerSession,
   drafts,
@@ -344,34 +380,54 @@ export function CoordinatorWorkPage({
     if (!canAnswer || !groupWaits(group)) return;
     const wanted = group.questions.some((question) => question.n === n && question.status === 'open');
     const draft = answering.draft(group);
-    const resume =
-      draft.current !== undefined &&
-      (n === undefined || (mobile && n === group.questions.find((q) => q.status === 'open')?.n));
-    const first = resume ? (draft.current ?? null) : wanted ? n! : nextToExpand(group.questions, draft, 0);
+    const resume = draft.current !== undefined && (n === undefined || (mobile && n === firstAsked(group)?.n));
+    const first = resume ? (draft.current ?? null) : wanted ? n! : nextAsked(group, draft);
+    const open = group.questions.filter((question) => question.status === 'open').map((question) => question.n);
     setPanel((held) => {
+      const whole = held?.group === group.askedEntry && held.scope.change === undefined ? held : null;
       // The row of the group already open leaves what is unfolded alone.
-      const same = n === undefined && held?.group === group.askedEntry;
+      const same = n === undefined ? whole : null;
       return {
         group: group.askedEntry,
+        scope: { had: [...new Set([...(whole?.scope.had ?? []), ...open])] },
         host,
-        maximized: same && held.maximized,
-        n: same ? held.n : first,
+        maximized: same?.maximized ?? false,
+        n: same ? same.n : first,
         token: (held?.token ?? 0) + 1,
       };
     });
+  };
+  /** The panel on Question `n` alone, which the deputy took: the others of its group are left as they are. */
+  const openChange = (group: QuestionGroup, host: OpenPanel['host'], n: number) =>
+    setPanel((held) => ({
+      group: group.askedEntry,
+      scope: { had: [], change: n },
+      host,
+      maximized: false,
+      n,
+      token: (held?.token ?? 0) + 1,
+    }));
+  // On the phone the panel is a layer named by its Question: whether that one is to be changed is kept beside it.
+  const toChange = useRef<number | null>(null);
+  const goChange = (n: number, host: OpenPanel['host']) => {
+    const group = groups.find((each) => each.questions.some((question) => question.n === n && changeable(question)));
+    if (!canAnswer || !group) return;
+    if (!mobile) return openChange(group, host, n);
+    toChange.current = n;
+    openAnswer(n, mobile);
   };
   /** The address, or the tag of what a Worker proposed: the panel while its group can be answered, else its card. */
   const goAsked = (n: number, fromUrl = false) => {
     const group = groups.find((each) => each.questions.some((question) => question.n === n));
     if (!group) return;
     if (mobile && !fromUrl && canAnswer && groupWaits(group)) {
-      mobile.open(
-        'answer',
-        (next) => next.set('question', String(n)),
-        mobile.layer === 'items' || mobile.layer === 'answer' || mobile.layer === 'viewer',
-      );
+      toChange.current = null;
+      openAnswer(n, mobile);
       return;
     }
+    const taken = group.questions.some((question) => question.n === n && changeable(question));
+    if (mobile && fromUrl && canAnswer && taken && (toChange.current === n || !groupWaits(group)))
+      return openChange(group, 'thread', n);
     if (canAnswer && groupWaits(group)) openPanel(group, 'thread', n);
     else goCard(n);
   };
@@ -390,25 +446,31 @@ export function CoordinatorWorkPage({
   // The group the panel is open on, while there is something to say about it there: answered by a
   // submission, ended, or the Worker's session it stood in left behind, the panel is gone.
   const shown = panel ? groups.find((group) => group.askedEntry === panel.group) : undefined;
+  const asks = (group: QuestionGroup, { scope }: OpenPanel) =>
+    panelQuestions(group.questions, answering!.draft(group), scope).length > 0 ||
+    (scope.change === undefined && groupCancelled(group));
   const stays =
     panel !== null &&
     canAnswer &&
     shown !== undefined &&
-    (groupWaits(shown) || groupCancelled(shown)) &&
+    asks(shown, panel) &&
     (panel.host === 'thread' || panel.maximized || openWorker === shown.forWorker);
   if (panel && (!stays || (mobile && !came))) setPanel(null);
+  // What was submitted, on the phone: the layer closes though some of the group is with the deputy still.
+  const [sent, setSent] = useState<number | null>(null);
+  if (sent !== null && mobile?.layer !== 'answer') setSent(null);
   useEffect(() => {
     if (
       mobile?.layer === 'answer' &&
       !stays &&
       came &&
-      (ended || work.questions.some((q) => q.n === came && q.status !== 'open'))
+      (ended || sent !== null || work.questions.some((q) => q.n === came && q.status !== 'open'))
     )
       mobile.close();
-  }, [mobile?.layer, stays, came, work.questions, ended]);
+  }, [mobile?.layer, stays, came, work.questions, ended, sent]);
   const choose = (group: QuestionGroup, host: OpenPanel['host']) => {
     if (!mobile) openPanel(group, host);
-    else goAsked(group.questions.find((q) => q.status === 'open')!.n);
+    else goAsked(firstAsked(group)!.n);
   };
   const closePanel = (group: number) => setPanel((held) => (held?.group === group ? null : held));
   const drawn = (host: OpenPanel['host']): ReactNode =>
@@ -429,6 +491,7 @@ export function CoordinatorWorkPage({
           )
         }
         group={shown}
+        scope={panel.scope}
         groups={groups}
         expanded={panel.n}
         token={panel.token}
@@ -440,9 +503,13 @@ export function CoordinatorWorkPage({
         onSubmit={() => {
           const { askedEntry } = shown;
           // A receipt arriving after the user moved to another group closes nothing there.
-          void answering.submit(askedEntry, answersOf(shown, answering)).then((sent) => {
-            if (sent && !mobile) closePanel(askedEntry);
-          });
+          void answering
+            .submit(askedEntry, answersFor(shown.questions, answering.draft(shown), panel.scope))
+            .then((through) => {
+              if (!through) return;
+              closePanel(askedEntry);
+              if (mobile) setSent(askedEntry);
+            });
         }}
         onClose={() => (mobile ? mobile.close() : closePanel(shown.askedEntry))}
       />
@@ -509,6 +576,7 @@ export function CoordinatorWorkPage({
     entry: goEntry,
     card: goCard,
     answer: canAnswer ? (n) => goAsked(n) : undefined,
+    change: canAnswer ? (n) => goChange(n, 'thread') : undefined,
     closed: () => focus?.kind === 'flag' && onFlagRead?.(),
   });
   // The Flag the address names, once the page has it: its details, as from its row on the left. The phone has a card.
@@ -551,6 +619,8 @@ export function CoordinatorWorkPage({
   // What the Thread's blocks read from here stays the same while it does: they are skipped then (stable.ts).
   const toQuestion = useStable(goQuestion);
   const toAsked = useStable((n: number) => goAsked(n));
+  const changeInThread = useStableOptional(canAnswer ? (n: number) => goChange(n, 'thread') : undefined);
+  const changeInWorker = useStableOptional(canAnswer ? (n: number) => goChange(n, 'worker') : undefined);
   const open = useStableOptional(viewer ? openArtifact : undefined);
   const artifacts = useMemo(
     () => ({ list: work.artifacts, reviews: work.reviews, open, unsent: unsentAnnotations }),
@@ -590,6 +660,7 @@ export function CoordinatorWorkPage({
   const page = (
     <Sending value={sending}>
     <GoQuestion value={toQuestion}>
+    <ChangeQuestion value={changeInThread ?? null}>
       <Artifacts value={artifacts}>
         <OpenFiles value={openFiles ?? null}>
           <div
@@ -652,12 +723,14 @@ export function CoordinatorWorkPage({
                   onGroup={canAnswer ? (group) => choose(group, 'thread') : undefined}
                   panel={mobile ? null : drawn('thread')}
                   failures={failures}
+                  deputySeen={deputySeen}
                   strip={strip}
                   {...actions}
                 />
                 <div className="split" />
                 <SideColumn phone={!!mobile} open={surface === 'worker' || surface === 'workers'} after={threadThere}>
                   <FileLinks.Provider value={files}>
+                    <ChangeQuestion value={changeInWorker ?? null}>
                     <WorkersColumn
                       phone={!!mobile}
                       blocks={work.blocks}
@@ -691,6 +764,7 @@ export function CoordinatorWorkPage({
                       onTask={onTask}
                       talk={ended ? undefined : talk}
                     />
+                    </ChangeQuestion>
                   </FileLinks.Provider>
                 </SideColumn>
                 {mobile && <MobileSurfaces mobile={mobile} answer={drawn('thread')} hasViewer={!!viewing} />}
@@ -762,6 +836,7 @@ export function CoordinatorWorkPage({
             : null}
         </OpenFiles>
       </Artifacts>
+    </ChangeQuestion>
     </GoQuestion>
     </Sending>
   );

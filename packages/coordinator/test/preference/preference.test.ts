@@ -129,6 +129,24 @@ it('never fills project omissions from global', async () => {
     }),
   );
 });
+it('reads the models of the deputy; its name is no role of the user, and without the key nothing is set', async () => {
+  const base = effectivePreference(await files(undefined, 'deputy: {models: [fable, opus/high]}'), options, {});
+  expect(base.deputy?.models.map((m) => m.choice?.model)).toEqual(['claude-fable-5-2', 'claude-opus-5-5']);
+  expect(effectivePreference(await files(undefined, 'worker: {models: [opus]}'), options, {}).deputy).toBeUndefined();
+  expect(effectivePreference(await files(), options, {}).deputy).toBeUndefined();
+
+  const reserved = parsePreference('worker: {models: [opus]}\nroles:\n  - {name: deputy, description: Mine}');
+  expect(reserved.data).toBeNull();
+  expect(reserved.problems).toMatchObject([{ line: 3, message: expect.stringContaining('保留名称') }]);
+  const unknown = parsePreference('deputy: {models: [opus], line: 80}');
+  expect(unknown.data).toMatchObject({ deputy: { models: ['opus'] } });
+  expect(unknown.problems).toMatchObject([{ line: 1 }]);
+
+  const next = patchPreference(base, { deputy: { models: ['opus/high'] } }, catalog);
+  expect(next.deputy?.models.map((m) => m.text)).toEqual(['opus/high']);
+  expect(next.overrides).toEqual([{ path: 'deputy.models', by: 'session' }]);
+  expect(patchPreference(next, { worker: { models: ['opus'] } }, catalog).deputy).toEqual(next.deputy);
+});
 it('patches only named fields, preserves pinned versions and tracks superseded start choices', async () => {
   const base = effectivePreference(await files('roles: [{name: advisor, description: ok}]'), options, {
     models: ['opus'],
@@ -140,7 +158,7 @@ it('patches only named fields, preserves pinned versions and tracks superseded s
     base,
     {
       router: { notify: true },
-      guidelines: '  abc\n',
+      worker: { models: ['opus'] },
       roles: [
         { name: 'advisor', read_only: true },
         { name: 'new', description: 'ok', full_context: true },
@@ -150,7 +168,7 @@ it('patches only named fields, preserves pinned versions and tracks superseded s
   );
   expect(next.router).toMatchObject({ notify: true, readProject: true });
   expect(firstChoice(next.router.models)?.model).toBe('claude-opus-5-5');
-  expect(next.guidelines).toBe('  abc\n');
+  expect(next.guidelines).toBe(base.guidelines);
   expect(next.roles.map((r) => [r.name, r.readOnly, r.fullContext])).toEqual([
     ['advisor', true, false],
     ['new', false, true],

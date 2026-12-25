@@ -1,3 +1,4 @@
+import { isDeputy } from '../components/deputy.ts';
 import { CoordinatorsError, type Tx } from '../host.ts';
 import type { WorkerRow } from '../schema.ts';
 import { validName } from '../workers/registry.ts';
@@ -18,7 +19,8 @@ export function mentionedName(text: string): string | null {
 /**
  * The Worker the words go to; null: the Router. to given: that Worker, refused when there is none (and the
  * start of the words is not read). Otherwise an @name at the start that is one of this coordinator's
- * Workers, archived or not (the caller refuses an archived one); a name of none goes to the Router.
+ * Workers, archived or not (the caller refuses an archived one); a name of none goes to the Router, and so does the
+ * deputy's, which is only talked with in its own session.
  */
 export function addressee(tx: Tx, id: string, text: string, to?: string): WorkerRow | null {
   if (to !== undefined) {
@@ -27,5 +29,6 @@ export function addressee(tx: Tx, id: string, text: string, to?: string): Worker
     return worker;
   }
   const name = mentionedName(text);
-  return (name !== null && workerRow(tx, id, name)) || null;
+  const worker = name === null ? undefined : workerRow(tx, id, name);
+  return worker && !isDeputy(worker) ? worker : null;
 }

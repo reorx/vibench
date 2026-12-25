@@ -51,6 +51,8 @@ export const ROUTE_WORDS: ReadonlySet<string> = new Set([
   'pages',
   ...['update', 'download', 'restart'],
   'coordinator-preference',
+  'guidelines',
+  'deputy-seen',
   ...['api', 'version', 'accept', 'access', 'activities', 'agent-presets', 'agents', 'answer', 'appearance'],
   ...['approve', 'attachments', 'auth', 'authorizations', 'auto-continue', 'blocks', 'cancel', 'categories'],
   ...['check', 'claude-api-credentials', 'claude-runtime-settings', 'cli', 'clients', 'comments', 'compact'],

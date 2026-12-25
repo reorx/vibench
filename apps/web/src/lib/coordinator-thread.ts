@@ -5,10 +5,13 @@ import { providerErrorWords, SIGNAL_BOX_AGENTS } from './device-error.ts';
 import { type IssueCall, issueCall, workerCallLine } from './coordinator-issue-card.ts';
 import { modelsChangedLines } from './coordinator-models.ts';
 import type { WorkerView } from './coordinator-view.ts';
+import { decidedLine } from './coordinator-question.ts';
 import { quotaName } from './devices.ts';
 import { formatClock, formatSpan } from './format.ts';
 import { startErrorReason } from './labels.ts';
+import { guidelineChangesWords } from './own-guidelines.ts';
 import { overrideNames } from './running-preference.ts';
+import { shortPath } from './storage.ts';
 
 // How the Coordinator's Thread reads on the work page (kb/docs/coordinator/ui/02-work.md「中间栏：Thread」):
 // a block is one turn of the Router, top to bottom in the order things happened: the batch sent in,
@@ -243,6 +246,11 @@ export function interruptedWords({ workers, left }: InterruptedTurn): string {
     .join('。');
 }
 
+/** The deputy left the whole group to the user: their Questions say why, the Thread has no line of it. */
+function tookNone(entry: ThreadEntry): boolean {
+  return entry.kind === 'system.event' && entry.content.event === 'question_decided' && entry.expects === null;
+}
+
 /** A Worker's calls without a row of their own: the reply of their turn has them as tags. */
 export const TAGGED_CALLS = new Set(['submit_artifact', 'propose_questions']);
 
@@ -306,6 +314,7 @@ export function threadView(
       cancelled.push(entry);
       continue;
     }
+    if (tookNone(entry)) continue;
     const { inBatch, byBatch } = entry.placement;
     if (isInterruption(entry)) {
       interruptions.set(entry.content.batch, entry);
@@ -1115,8 +1124,23 @@ export function systemWords(entry: ThreadEntry, retried = false, switchPending: 
     }
     case 'quota_recovered':
       return `${quotaName(content.agent, content.window)}已重置，已告诉 Coordinator 可以恢复原来的模型`;
+    case 'worktree_recycled': {
+      const kept = content.preservedPath === null ? '' : `。里面的 tmp/ 存到了 ${shortPath(content.preservedPath)}`;
+      return `worktree ${content.name} 有 ${unusedSpan(content.since, entry.at)}没人用，已合入 ${content.target}，系统回收了它${kept}`;
+    }
+    case 'worktree_idle':
+      return `worktree ${content.name} 有 ${unusedSpan(content.since, entry.at)}没人用，${leftIn(content)}，系统没有回收，已让 Coordinator 处理`;
+    case 'worktree_restore_failed':
+      return `worktree ${content.name} 没能在原处（${shortPath(content.path)}）接回来，${content.workers.join('、')} 的会话开不了，已让 Coordinator 处理：${content.problem}`;
     case 'quota_alerts_switched':
       return content.on ? '你打开了额度提醒' : '你关闭了额度提醒';
+    case 'guidelines_changed':
+      return guidelineChangesWords(content.changes ?? []);
+    case 'autopilot_switched':
+      if (content.by === 'system') return 'Coordinator end 了，autopilot 一起关掉';
+      return content.on ? '你打开了 autopilot' : '你关掉了 autopilot';
+    case 'question_decided':
+      return `deputy ${decidedLine(content)}`;
     case 'taken_over':
       return `你接管了 ${content.worker}`;
     case 'handed_back':
@@ -1148,6 +1172,22 @@ export function systemWords(entry: ThreadEntry, retried = false, switchPending: 
   }
 }
 
+/** 「7 天」, whole days from two on: hours say nothing of a directory that lay there for days. */
+function unusedSpan(since: string, until: string): string {
+  const ms = Date.parse(until) - Date.parse(since);
+  const days = Math.floor(ms / 86_400_000);
+  return days < 2 ? formatSpan(ms) : `${days} 天`;
+}
+
+/** What the system would have lost with a worktree: why it left it. */
+function leftIn({ seen, target }: { seen: { ahead: number | null; dirty: number | null }; target: string }): string {
+  const left = [
+    seen.ahead ? `${seen.ahead} 个提交还没合入 ${target}` : null,
+    seen.dirty ? `${seen.dirty} 个文件没提交` : null,
+  ].filter((what) => what !== null);
+  return left.length ? left.join('、') : `没能确认它已合入 ${target}`;
+}
+
 /** 「12 月 25 日 09:00」, always with its day: the record is read on other days too. */
 function resetDay(iso: string): string {
   const date = new Date(iso);
@@ -1157,11 +1197,14 @@ function resetDay(iso: string): string {
 /**
  * What a system record carries beyond its line, each whole, to show under it: the due reminders' words
  * (review B4: what is on a second line is part of what the Router was told), what the user wrote for a quota
- * alert. None when the line says it all: one reminder of one line, however long (the line wraps, `systemWraps`).
+ * alert, what a guideline said before it was changed. None when the line says it all: one reminder of one line,
+ * however long (the line wraps, `systemWraps`).
  */
 export function systemDetail(entry: ThreadEntry): string[] {
   if (entry.kind !== 'system.event') return [];
   if (entry.content.event === 'quota_alert') return [entry.content.instructions];
+  if (entry.content.event === 'guidelines_changed')
+    return (entry.content.changes ?? []).flatMap(({ from }) => (from ? [`原来是：${from}`] : []));
   if (entry.content.event !== 'reminder_due') return [];
   const reminders = entry.content.reminders ?? [];
   if (!entry.truncated && reminders.length === 1 && singleLine(reminders[0]!.text)) return [];
@@ -1172,10 +1215,14 @@ export function systemDetail(entry: ThreadEntry): string[] {
  * A system record whose line carries words the Router was told, a due reminder's, or says which Worker's
  * process stopped or came back and what it lost: the line wraps rather than ending in an ellipsis, since how
  * much of one line a row shows depends on its width, and the words cut off can turn the meaning around
- * (review B4). So do a quota alert, and the one that the models changed, a line for each alias.
+ * (review B4). So do a quota alert, the one that the models changed, a line for each alias, the user's own
+ * guidelines: a removed one is read here only, and what became of a worktree, whose path or reason comes last.
  */
 export function systemWraps(entry: ThreadEntry): boolean {
-  const wrapping = ['reminder_due', 'ended', 'recovered', 'models_changed', 'quota_alert'];
+  const wrapping = [
+    ...['reminder_due', 'ended', 'recovered', 'models_changed', 'quota_alert', 'guidelines_changed'],
+    ...['worktree_recycled', 'worktree_idle', 'worktree_restore_failed'],
+  ];
   return entry.kind === 'system.event' && wrapping.includes(entry.content.event);
 }
 

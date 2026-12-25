@@ -22,6 +22,7 @@ import { clearQuestionDrafts } from '@/lib/question-draft.ts';
 import type { ShellUpdates } from '@/lib/shell-update.ts';
 import { type DisconnectResult, disconnectHost, pushCleaned, pushCleanupPending } from '@/lib/tunnel/disconnect.ts';
 import { offerFromHost } from './direct-path.ts';
+import { appInstall } from './install-prompt.ts';
 import { createPageOutbox } from './outbox.ts';
 import { browserWebAuthn } from './webauthn.ts';
 import { queryKeys } from '@/lib/query-keys.ts';
@@ -202,6 +203,9 @@ export const webauthn: WebAuthn = browserWebAuthn;
 
 /** This browser's Web Push: the service worker, its subscription and the permission. */
 export const push = createPushClient();
+
+/** Installing this page as an App; the entries started listening before this module loaded (install-prompt.ts). */
+export { appInstall };
 
 /** The hosted page's pairing slot, where its notifications' public record is (lib/tunnel/store.ts). */
 let pairingStore: PairingStore | undefined;

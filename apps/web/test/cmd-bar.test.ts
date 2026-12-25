@@ -28,6 +28,8 @@ const coordinator = (id: string, parts: Partial<DeckCoordinatorRow> = {}): DeckC
   attentionCount: 0,
   routerNeedsUser: false,
   quotaAlerts: null,
+  autopilot: false,
+  deputyUnseen: null,
   started: true,
   createdAt: '2026-12-20T00:00:00.000Z',
   lastActivityAt: null,

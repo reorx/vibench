@@ -1,4 +1,4 @@
-import { type FormEvent, type KeyboardEvent, useEffect, useState } from 'react';
+import { type FormEvent, type KeyboardEvent, useEffect, useRef, useState } from 'react';
 import { Check, Copy } from 'lucide-react';
 import { useMutation } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from 'react-router';
@@ -30,6 +30,7 @@ import { useDeviceDirectory } from '../session/AgentSelector.tsx';
 import { useNow } from '../workbench/use-now.ts';
 import type { CoordinatorActions, CoordinatorWork } from './CoordinatorWorkPage.tsx';
 import { CoordinatorModelPicker, ModelFace } from './Models.tsx';
+import type { HoldsWords } from './OwnGuidelines.tsx';
 import { useDebug } from './DebugCalls.tsx';
 import { HoverTip } from './HoverTip.tsx';
 import { SessionFacts, TimingNote } from './SessionFacts.tsx';
@@ -47,6 +48,7 @@ interface Props
     | 'onReopen'
     | 'onReloadPreference'
     | 'onQuotaAlerts'
+    | 'onGuidelines'
     | 'onSwitchRouterModel'
     | 'onSwitchRouter'
     | 'routerPending'
@@ -122,6 +124,7 @@ export function TitleMenu({
   onReopen,
   onReloadPreference,
   onQuotaAlerts,
+  onGuidelines,
   onSwitchRouterModel,
   onSwitchRouter,
   routerPending,
@@ -142,8 +145,13 @@ export function TitleMenu({
     networkMode: 'always',
     retry: false,
   });
+  // A click beside the menu does not lose a guideline that is being written.
+  const holds = useRef<HoldsWords>(null);
+  const leave = () => {
+    if (!holds.current?.()) onClose();
+  };
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key === 'Escape' && !event.defaultPrevented) onClose();
+    if (event.key === 'Escape' && !event.defaultPrevented) leave();
   };
   const act = (run?: () => void) => () => {
     onClose();
@@ -151,7 +159,7 @@ export function TitleMenu({
   };
   return (
     <>
-      <button type="button" className="menu-back" aria-label="关掉菜单" onClick={onClose} />
+      <button type="button" className="menu-back" aria-label="关掉菜单" onClick={leave} />
       {mode === 'rename' && onRename ? (
         <Rename title={work.title} onSave={(text) => act(() => onRename(text))()} onCancel={onClose} />
       ) : mode === 'end' && onEnd ? (
@@ -268,6 +276,8 @@ export function TitleMenu({
                   session={ended ? null : router.session}
                   entries={entries}
                   reload={ended ? undefined : onReloadPreference}
+                  saveGuidelines={ended ? undefined : onGuidelines}
+                  holds={holds}
                 />
               </>
             )}

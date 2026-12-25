@@ -25,6 +25,7 @@ import {
   type RouterRun,
   routerSessionById,
 } from './router.ts';
+import { worktreesFor } from '../worktrees/device.ts';
 import { appendEntry } from './thread.ts';
 
 // The Router's run on the sessions package (K18's harness implementation): one harness session at a
@@ -105,7 +106,8 @@ export function createHarness(ctx: Ctx, reports: RouterReports, sessions: Sessio
     const runtime =
       coordinator.defaults.router.agent === 'claude' ? ctx.host.claudeRuntime(coordinator.createdBy) : undefined;
     const background = ctx.host.background?.(coordinator, 'router');
-    const sessionId = sessions.open(tx, routerLaunch(coordinator, mode, dir, runtime, background));
+    const worktrees = !!worktreesFor(ctx, coordinator);
+    const sessionId = sessions.open(tx, routerLaunch(coordinator, mode, dir, runtime, background, worktrees));
     const row = {
       coordinatorId: coordinator.id,
       n: (lastRouterSession(tx, coordinator.id)?.n ?? 0) + 1,

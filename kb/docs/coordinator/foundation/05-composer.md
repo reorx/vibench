@@ -76,7 +76,7 @@ Composer 按下表给出参数，会话包原样传下去，Dispatcher 只把它
 ## Agent 和 Model
 
 - 启动时，项目的 `.agents/coordinator.yaml` 整份替换主机的 `~/.agents/coordinator.yaml`。两份都不可用时取内置配置。开工面板只覆盖用户选过的 Router 各项。文件用 `coordinator:`，同时有旧键 `router:` 时提示并忽略旧键。Router 支持的 Agent 由 `ROUTER_AGENTS` 指定，Worker 独立选择。
-- Router 的系统提示词包含本次配置的使用方法，最后原样附上 guidelines。没有配置文件时先用 `initial_instructions` 引导用户选择。有文件写错时先说明路径和原因。
+- Router 的系统提示词包含本次配置的使用方法，最后原样附上 guidelines，再接这个 Coordinator 自己的几条。没有配置文件时先用 `initial_instructions` 引导用户选择。有文件写错时先说明路径和原因。
 - Worker 的角色说明、工作方法和行为开 Worker 时保存（字段见 `07-coordinator-worker.md`「role」）。换会话仍用自己的快照。是否附完整记录看 `full_context`。
 - `set_preference` 修改本次配置。重新读取丢弃中途修改，保留仍有效的启动选择。新设置影响新开的 Worker 和下一条 Router 会话，通知开关即时生效。
 

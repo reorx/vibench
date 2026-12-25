@@ -69,7 +69,7 @@
   },
   {
     "name": "list",
-    "description": "List tasks, decisions, flags, workers, questions, artifacts, reminders or entries, one per line. Reminders are pending only, earliest due first.",
+    "description": "List tasks, decisions, flags, workers, questions, artifacts, worktrees, reminders or entries, one per line. Worktrees are those of the whole project, also of its other Coordinators. Reminders are pending only, earliest due first.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -82,13 +82,14 @@
             "decisions",
             "questions",
             "artifacts",
+            "worktrees",
             "reminders",
             "entries"
           ],
-          "description": "tasks, decisions, flags, workers, questions, artifacts, reminders or entries"
+          "description": "tasks, decisions, flags, workers, questions, artifacts, worktrees, reminders or entries"
         },
         "archived": {
-          "description": "Include archived Workers.",
+          "description": "Include archived Workers, or recycled worktrees.",
           "type": "boolean"
         },
         "before": {
@@ -724,6 +725,14 @@
             "content"
           ]
         },
+        "worktree": {
+          "description": "Name of a worktree that is there, to open the session in it, such as the one of the Worker whose work this one checks or takes over. Give only one of worktree, new_worktree and cwd.",
+          "type": "string"
+        },
+        "new_worktree": {
+          "description": "Name for a new worktree to open the session in, for work that may overlap with another Worker’s files. Named after the work, such as export-page, never after a Task: every Coordinator of the project shares the names.",
+          "type": "string"
+        },
         "cwd": {
           "description": "Absolute working directory.",
           "type": "string"
@@ -1003,6 +1012,72 @@
     }
   },
   {
+    "name": "create_worktree",
+    "description": "Make a git worktree of the project: a directory and a branch of its own, both placed and named by the system. To open a Worker in a new one, use new_worktree in open_worker instead. Every Coordinator of the project shares the names. The name of a recycled worktree brings it back at the same path, on its branch if that was kept. One made by hand is taken on as it is: by its name when it has the directory and branch the system would give it, otherwise with existing.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Name of the work, such as export-page: lowercase letters, digits and hyphens, at most 32 characters, starting with a letter. Do not name it after a Task: T5 is another Task in another Coordinator."
+        },
+        "base": {
+          "description": "Local branch to start from and merge into. Omit it for the branch the project directory is on.",
+          "type": "string",
+          "minLength": 1
+        },
+        "task": {
+          "description": "Task it is for, such as T3.",
+          "type": "string",
+          "pattern": "^T[1-9]\\d*$"
+        },
+        "existing": {
+          "description": "Only to take on a worktree made by hand elsewhere or on another branch: its absolute path and its branch.",
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Absolute path of the worktree."
+            },
+            "branch": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The branch checked out there."
+            }
+          },
+          "required": [
+            "path",
+            "branch"
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ]
+    }
+  },
+  {
+    "name": "remove_worktree",
+    "description": "Remove a worktree whose work is merged or no longer wanted. Refused while a Worker’s session is in it, while an active Worker of another Coordinator uses it, and while it has uncommitted changes. Its tmp/ is copied to the project first. A branch that is not merged is kept.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Name of the worktree."
+        },
+        "discard_uncommitted": {
+          "description": "true removes it with its uncommitted changes, which are lost. Only after the user said that they may be.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name"
+      ]
+    }
+  },
+  {
     "name": "initial_instructions",
     "description": "Inspect both coordinator.yaml files, show the schema, built-in YAML, device models and next steps. Does not change settings.",
     "inputSchema": {
@@ -1013,7 +1088,7 @@
   },
   {
     "name": "set_preference",
-    "description": "Pass reload:true alone to reread both files, discarding session changes and preserving start choices. Otherwise patch settings for this Coordinator only. Roles merge by name. New roles need a description. An empty guidelines string clears them. quota_alerts is set only in the file.",
+    "description": "Pass reload:true alone to reread both files, discarding session changes and preserving start choices and the user's own guidelines. Otherwise patch settings for this Coordinator only. Roles merge by name. New roles need a description. guideline is one line of the user's own guidelines, which come before the guidelines of the file. To set aside a line of the file, add one that says so. quota_alerts and worktrees are set only in the file.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1094,14 +1169,41 @@
             "additionalProperties": false
           }
         },
-        "guidelines": {
-          "description": "Instructions for the Router. An empty string clears them.",
-          "type": "string"
+        "deputy": {
+          "description": "Model list of the deputy, which answers Questions in the user’s place while autopilot is on.",
+          "type": "object",
+          "properties": {
+            "models": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "additionalProperties": false
         },
         "reload": {
           "description": "Read both files again and discard changes made during this Coordinator. Pass alone.",
           "type": "boolean",
           "const": true
+        },
+        "guideline": {
+          "description": "Add, change or remove one line of the user's own guidelines for this Coordinator. Without n, text is a new line at the end. With n, it replaces line n, and an empty text removes line n.",
+          "type": "object",
+          "properties": {
+            "n": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "additionalProperties": false
         }
       },
       "additionalProperties": false

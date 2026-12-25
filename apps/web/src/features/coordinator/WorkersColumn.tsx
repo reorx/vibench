@@ -55,7 +55,7 @@ import {
 import { cancelledRows, heldWords, type BlockRef, type ThreadEntry } from '../../lib/coordinator-thread.ts';
 import { SentMessage } from './SentMessage.tsx';
 import { CancelButton, CancelledLine, CancelMessages } from './CancelMessage.tsx';
-import type { WorkerView } from '../../lib/coordinator-view.ts';
+import { isDeputy, type WorkerView } from '../../lib/coordinator-view.ts';
 import { WorkerCard, RowPin, type WorkerDisplayAction } from './WorkerCard.tsx';
 export type { WorkerDisplayAction } from './WorkerCard.tsx';
 import { providerErrorWords, SIGNAL_BOX_AGENTS } from '../../lib/device-error.ts';
@@ -250,7 +250,7 @@ export function WorkersColumn({
           viewing={session?.sessionId}
           onSession={onSession}
           onSwitch={onSwitch}
-          onArchive={onArchive}
+          onArchive={isDeputy(current) ? undefined : onArchive}
           onDisplay={onDisplay}
           close={close}
         />
@@ -827,7 +827,8 @@ function WorkerSession({
             </div>
           </div>
         </div>
-      ) : talk && !paneled ? (
+      ) : talk && !paneled && !(isDeputy(worker) && worker.status === 'archived') ? (
+        // Archived as autopilot is off: only turning that on again brings the deputy back.
         <WorkerComposer
           phone={phone}
           field={field}
@@ -949,14 +950,16 @@ function TakeoverControls({
             <span role={progress === row.title ? 'status' : undefined}>{row.title}</span>
           )}
           {offer && <div>{offer}</div>}
-          <button
-            type="button"
-            className="wd-sw"
-            disabled={busy}
-            onClick={() => (row.action === '交回' && row.choose ? setChoosing(true) : run(false))}
-          >
-            {row.action}
-          </button>
+          {row.action && (
+            <button
+              type="button"
+              className="wd-sw"
+              disabled={busy}
+              onClick={() => (row.action === '交回' && row.choose ? setChoosing(true) : run(false))}
+            >
+              {row.action}
+            </button>
+          )}
           {offer && (
             <button type="button" className="wd-sw" disabled={busy} onClick={() => talk.onDismiss(name)}>
               不用接管

@@ -8,13 +8,16 @@ export interface QuotedEntry {
   id: string;
   /** The Worker whose reply it is; null: the user said it. */
   worker: string | null;
+  /** What the deputy took in the user's place: not the user's words. */
+  deputy?: boolean;
   text: string;
 }
 
+const speaker = ({ worker, deputy }: QuotedEntry) =>
+  deputy ? "Deputy, in the user's place" : worker === null ? 'User' : `Worker ${worker}`;
+
 export function withQuotes(text: string, quotes: readonly QuotedEntry[]): string {
   if (!quotes.length) return text;
-  const said = quotes.map(
-    ({ id, worker, text }) => `${worker === null ? 'User' : `Worker ${worker}`} (${id}): ${text}`,
-  );
+  const said = quotes.map((entry) => `${speaker(entry)} (${entry.id}): ${entry.text}`);
   return [...(isBlank(text) ? [] : [text]), ...said].join('\n\n');
 }

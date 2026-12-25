@@ -33,8 +33,8 @@ Agent 找 Coordinator 的唯一入口。一个 MCP 服务，管所有的 Coordin
 
 | 给谁 | 工具 |
 |---|---|
-| Router | 开 Worker、给 Worker 发话、打断、归档；`ask_user`（一次放行或新写 1 到 6 题，成一组，D301）和按题取消；`request_review`（请用户审阅 1 到 10 个文件）和 `withdraw_review`；写 Status、Decisions、Flags；建 Task、标 `dropped`、改 Task 的 `status`、加 note；留提醒（`set_reminder`、`cancel_reminder`，D295）；静音一个 Task 或 Flag 的检查（`mute_check`）；看和改这次的配置（`initial_instructions`、`set_preference`）；读各个 component、Worker 和更早的 entry；按字找 entry（`search`） |
-| 每个 Worker | 读 Status、Tasks、Decisions、Flags、Questions、Artifacts；`propose_questions`（一次 1 到 6 题，接管中拒绝）；`submit_artifact`（`for_user` 写要用户看什么，可省）；`add_task_note`（只能加在交给过它、还没结束的 Task 上，调用时程序检查，D293） |
+| Router | 开 Worker、给 Worker 发话、打断、归档；`ask_user`（一次放行或新写 1 到 6 题，成一组，D301）和按题取消；`request_review`（请用户审阅 1 到 10 个文件）和 `withdraw_review`；写 Status、Decisions、Flags；建 Task、标 `dropped`、改 Task 的 `status`、加 note；留提醒（`set_reminder`、`cancel_reminder`，D295）；静音一个 Task 或 Flag 的检查（`mute_check`）；建和删 worktree（`create_worktree`、`remove_worktree`，`open_worker` 的 `new_worktree`、`worktree`，见 `06-workspace.md`「worktree」）；看和改这次的配置（`initial_instructions`、`set_preference`）；读各个 component、Worker 和更早的 entry；按字找 entry（`search`） |
+| 每个 Worker | 读 Status、Tasks、Decisions、Flags、Questions、Artifacts；`propose_questions`（一次 1 到 6 题，接管中拒绝）；`submit_artifact`（`for_user` 写要用户看什么，可省）；`add_task_note`（只能加在交给过它、还没结束的 Task 上，调用时程序检查，D293）；`create_worktree`、`use_worktree`（没有删除的，删是 Router 的事） |
 | 开了 Task 开关的 Worker | 另加：建 Task、标 `dropped`。默认看 role 的 `can_write_tasks`，内置配置里只有 `plan` 开，Router 创建 Worker 时可以覆写 |
 | `full_context` 为真的 Worker | 另加读 entry：`search`、`list` 的 `entries`、读一条的全文。提醒是 Router 自己的，它读不到。内置配置里只有 `advisor` 开 |
 | 每个 Worker（含 `advisor`），`notify_router` 开着时 | `notify_router({message})` 在回合中叫醒 Router，和 Task 开关无关 |
@@ -45,6 +45,7 @@ Agent 找 Coordinator 的唯一入口。一个 MCP 服务，管所有的 Coordin
 - **读取分两级**：列一个 component 时每条一行，要看哪条再按短 ID 读全文。
 - **找之前说过的事一步一步来**（Q32 至 Q34）：`search` 给几个词，每条命中一行，带前后的字；用 `from`、`since`、`until` 收窄；`context` 或 `list` 的 `around` 看一条的前后；`read` 读全文。只搜 Thread，不搜 Worker 会话里的过程。
 - **三个读取能读同项目的另一个 Coordinator**，包括已经 End 的（Q33）：`search`、`list` 的 `entries`、`read` 带 `coordinator`。`search` 的 `project` 先看哪几个里有。只能读，隐藏规则和读自己的一样；别的项目的和不存在的答得一样。调用记在自己的 Thread 上，`links` 不放别人的编号。
+- **worktree 的几个工具只在项目目录是 git 仓库时出现。** `list` 的 `worktrees` 列这台设备这个仓库目录下的全部，别的 Coordinator 建的写明它的标题。`read` 一个 Task 或 Worker 时带上相关的。Router 的 `read_status` 只列没人用、等它处理的。
 - **工具列表在 session 启动时取。** `open_worker` 接受字符串 role，按最新配置拒绝 `unknown_role`。角色没有可用候选时，按 Worker 默认和 Coordinator 的顺序选择模型。关闭 `notify_router` 后老会话仍看得到工具，调用会被拒绝。
 - 只有 Router 能调 `initial_instructions` 查看路径、诊断、示例、内置 YAML 和设备模型。`set_preference` 接受单独的 `reload: true` 或配置补丁。补丁按名字更新 role，新名字要写 description。整次校验通过才提交。两者都不写文件。
 
@@ -66,10 +67,10 @@ Server 给 Router 和所有 Worker（含 `advisor`）同一组工具。编号 `#
 ## 调用的规则
 
 - **不记连接。** 每次调用只靠地址和凭据认人，只用请求和响应，服务不主动往下推。Server 重启后，下一次调用照常成功；Server 停着时的调用返回一段连接错误，Agent 看得到（两种 harness 都实测过，见「实测」）。
-- **在事务外准备文件。** 交 Artifact、读 Issue 材料、生成大段内容的快照或带文件建 Issue 时，可能要等设备。准备好后在写事务里复核调用者。工具拒绝请求时，已做的 Issue 改动会回滚。应记入 Thread 的调用仍会标明被拒绝。
+- **在事务外准备文件。** 交 Artifact、读 Issue 材料、生成大段内容的快照、带文件建 Issue 或建、删 worktree 时，可能要等设备。准备好后在写事务里复核调用者。工具拒绝请求时，已做的 Issue 改动会回滚。应记入 Thread 的调用仍会标明被拒绝。
 - **调用在入口处记进 Thread**，各个工具不用自己记：
   - Router 的每次调用记成 `router.call`：工具、参数、返回。
-  - Worker 的写操作（建 Task、标 `dropped`、交 Artifact、建 Issue、评论、改 Issue 状态）记成 `worker.call`。它不送给 Router，简报、Status 和 `list entries` 也不列。Router 和 `advisor` 要找时能用 `search` 搜到、按编号读到（2026-12-22 用户同意，Q52；之前只给用户看）：它写下的 Task、Artifact、Issue 评论，Router 本来就读得到。接管期间的也一样。被拒绝的那次没有写下东西，对它们不存在。`add_task_note` 不记，见 [Task 的 notes](09-task.md)。
+  - Worker 的写操作（建 Task、标 `dropped`、交 Artifact、建 Issue、评论、改 Issue 状态、建和登记使用 worktree）记成 `worker.call`。它不送给 Router，简报、Status 和 `list entries` 也不列。Router 和 `advisor` 要找时能用 `search` 搜到、按编号读到（2026-12-22 用户同意，Q52；之前只给用户看）：它写下的 Task、Artifact、Issue 评论，Router 本来就读得到。接管期间的也一样。被拒绝的那次没有写下东西，对它们不存在。`add_task_note` 不记，见 [Task 的 notes](09-task.md)。
   - `notify_router` 成功记 `worker.message`（`act`）。Worker 的 `message_worker` 只接受 `name` 和 `message`，成功记 `worker.message`（`info`），拒绝不留消息。两者不另记 `worker.call`。
   - Worker 的读取不记。
 

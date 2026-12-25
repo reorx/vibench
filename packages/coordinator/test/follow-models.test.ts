@@ -169,7 +169,7 @@ describe('followCatalog', () => {
     const caller = { coordinatorId: id, sessionId: w.current(id) };
     const patch = {
       roles: [{ name: 'design', models: ['sonnet/low'], instructions: 'Draw first.' }],
-      guidelines: 'Mine',
+      guideline: { text: 'Mine' },
     };
     expect(await w.coordinators.callToolAsync(caller, 'set_preference', patch)).toMatchObject({ ok: true });
     const user = { agent: 'claude', model: 'claude-opus-5-5', effort: 'low' } as const;
@@ -179,7 +179,8 @@ describe('followCatalog', () => {
     w.coordinators.followCatalog(id, after);
     const row = w.coordinator(id);
     expect(row.defaults).toMatchObject({ router: user, design: { model: 'claude-sonnet-5-6', effort: 'low' } });
-    expect(row.preference).toMatchObject({ overrides, guidelines: 'Mine' });
+    expect(row.preference).toMatchObject({ overrides });
+    expect(row.ownGuidelines).toEqual(['Mine']);
     expect(row.preference!.roles[0]).toMatchObject({ name: 'design', instructions: 'Draw first.' });
   });
 });

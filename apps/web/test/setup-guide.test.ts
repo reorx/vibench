@@ -2,8 +2,10 @@ import type { SetupStep, SetupStepStatus } from '@vibench/http';
 import { describe, expect, it } from 'vitest';
 import type { AgentEntry } from '../src/lib/api/types.ts';
 import {
+  afterFirstRun,
   agentRow,
   agentsFoot,
+  appFoot,
   cardWords,
   firstStep,
   folded,
@@ -22,7 +24,8 @@ describe('停在哪一步', () => {
   it('第一个没做的；跳过的不停；都做完停在最后一步', () => {
     expect(firstStep(steps())).toBe('permissions');
     expect(firstStep(steps('skipped', 'done', 'todo', 'done'))).toBe('defaults');
-    expect(firstStep(steps('done', 'done', 'done', 'done', 'done', 'done'))).toBe('first_run');
+    expect(firstStep(steps('done', 'done', 'done', 'done', 'done', 'done'))).toBe('app');
+    expect(firstStep(steps('done', 'done', 'done', 'done', 'done', 'done', 'done'))).toBe('app');
   });
 
   it('图标：没做是空方框，正在看的是半满，做完和跳过不受正在看影响', () => {
@@ -33,9 +36,9 @@ describe('停在哪一步', () => {
   });
 
   it('首页卡片写明差哪几步', () => {
-    expect(cardWords({ steps: steps('skipped', 'done', 'done', 'done'), remaining: 2 })).toEqual({
-      title: '设置还差 2 步',
-      text: '添加第一个 Project，跑第一个 Coordinator',
+    expect(cardWords({ steps: steps('skipped', 'done', 'done', 'done'), remaining: 3 })).toEqual({
+      title: '设置还差 3 步',
+      text: '添加第一个 Project，跑第一个 Coordinator，安装 App',
     });
   });
 });
@@ -133,6 +136,39 @@ describe('第 5 步', () => {
   it('只收完整路径和 ~/ 开头的', () => {
     expect(['/a', '~/a'].every(wholePath)).toBe(true);
     expect(['a/b', '~a', '', './a'].some(wholePath)).toBe(false);
+  });
+});
+
+describe('第一个 Coordinator 跑通以后', () => {
+  const ran = (...before: SetupStepStatus[]) => steps(...before, 'done');
+  it('只差第 7 步：说是最后一步，按钮直接去', () => {
+    expect(afterFirstRun({ steps: ran('done', 'done', 'done', 'skipped', 'done'), remaining: 1 })).toEqual({
+      text: '还剩最后一步：安装 App。',
+      act: '去最后一步',
+      step: 'app',
+    });
+  });
+  it('前面跳着走、还差别的：不说是最后一步，去第一个没做的', () => {
+    expect(afterFirstRun({ steps: ran('todo', 'done', 'done', 'done', 'done'), remaining: 2 })).toEqual({
+      text: '设置还差 2 步：定好系统授权，安装 App。',
+      act: '接着设置',
+      step: 'permissions',
+    });
+  });
+});
+
+describe('第 7 步的底部', () => {
+  const at = (app: SetupStepStatus, phone: SetupStepStatus = 'done') =>
+    steps('done', 'done', 'done', phone, 'done', 'done', app);
+  it('前面都做完了：没装是「先不装，完成设置」，装好了是「完成设置」', () => {
+    expect(appFoot(at('todo'), false)).toEqual({ label: '先不装，完成设置', next: undefined });
+    expect(appFoot(at('todo'), true)).toEqual({ label: '完成设置', next: undefined });
+    expect(appFoot(at('done'), true)).toEqual({ label: '完成设置', next: undefined });
+  });
+  it('前面还有没做完的：去第一个没做的', () => {
+    expect(appFoot(at('todo', 'todo'), false)).toEqual({ label: '先不装', next: 'phone' });
+    expect(appFoot(at('done', 'todo'), true)).toEqual({ label: '继续', next: 'phone' });
+    expect(appFoot(at('skipped', 'todo'), false)).toEqual({ label: '继续', next: 'phone' });
   });
 });
 

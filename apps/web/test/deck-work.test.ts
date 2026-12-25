@@ -69,7 +69,7 @@ it('题号写还在等的范围，目标指向其中第一题，Flag 和手动�
     title: '路径',
   });
   const files = ['截图', '说明'].map((title, n) => ({ id: `A${n + 3}-1`, title, forUser: n ? null : '按钮的文字' }));
-  expect(attentionItem({ ...q, kind: 'review', entry: 12, artifacts: files, note: null })).toMatchObject({
+  expect(attentionItem({ ...q, kind: 'review', entry: 12, artifacts: files, note: null, due: null })).toMatchObject({
     label: 'A3-1',
     title: '截图，另有 1 个文件',
     ask: '要你看：按钮的文字',

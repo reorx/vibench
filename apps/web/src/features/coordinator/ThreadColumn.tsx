@@ -23,6 +23,7 @@ import { useLastReadMark, useMobileReading } from './use-mobile-reading.ts';
 import { useDesktopReading } from './use-desktop-reading.ts';
 import { useFollowEnd } from '../workbench/use-follow-end.ts';
 import type { CoordinatorDetail, CoordinatorQuestion, CoordinatorSearchHit } from '../../lib/api/types.ts';
+import { DeputyDecided, type DeputySeen } from './DeputyDecided.tsx';
 import { ReviewAsks } from './ReviewAsks.tsx';
 import { Requested, ReviewCard, ShelvedLine } from './ReviewCard.tsx';
 import { SentMessage } from './SentMessage.tsx';
@@ -66,6 +67,7 @@ import {
   answerLines,
   askLabel,
   answerRange,
+  decidedLine,
   questionGroups,
   questionNumber,
   type QuestionGroup,
@@ -265,6 +267,7 @@ interface Props extends CoordinatorActions {
   strip?: (menu: () => void) => ReactNode;
   /** Submissions that failed and have no panel to say so. */
   failures?: readonly AnswerFailure[];
+  deputySeen?: DeputySeen;
 }
 
 export function ThreadColumn({
@@ -294,6 +297,7 @@ export function ThreadColumn({
   panel = null,
   strip,
   failures = [],
+  deputySeen,
   onRename,
   onEnd,
   onReopen,
@@ -302,6 +306,7 @@ export function ThreadColumn({
   threshold,
   onReloadPreference,
   onQuotaAlerts,
+  onGuidelines,
   onSwitchRouterModel,
   onSwitchRouter,
   onSearch,
@@ -325,6 +330,7 @@ export function ThreadColumn({
     () => pendingSwitchRequest(entries, { switchRequested: router.switchRequested, open: !ended, atEnd }),
     [entries, router.switchRequested, ended, atEnd],
   );
+  const asks = useRef<HTMLDivElement>(null);
   const queued = view.find((item) => item.kind === 'queued');
   // The overview counts everything pending; the page may hold only part of it.
   const waiting = Math.max(router.pending?.count ?? 0, queued?.kind === 'queued' ? queued.entries.length : 0);
@@ -862,6 +868,7 @@ export function ThreadColumn({
               onReopen={onReopen}
               onReloadPreference={onReloadPreference}
               onQuotaAlerts={onQuotaAlerts}
+              onGuidelines={onGuidelines}
               onSwitchRouterModel={onSwitchRouterModel}
               onSwitchRouter={onSwitchRouter}
               routerPending={routerPending}
@@ -1056,11 +1063,21 @@ export function ThreadColumn({
               {/* The panel hangs above this line: right on top of the bar, over the Thread. */}
               {panel ? <div className="apn-anchor">{panel}</div> : null}
               {mobile ? (
-                <MobileActions mobile={mobile} work={work} now={now} onShelve={onShelve} onEntry={onEntry} />
+                <MobileActions
+                  mobile={mobile}
+                  work={work}
+                  now={now}
+                  onShelve={onShelve}
+                  onEntry={onEntry}
+                  deputySeen={deputySeen}
+                />
               ) : ended ? null : (
                 <>
                   <ReviewAsks now={now} onShelve={onShelve} />
-                  <AskBar questions={questions} now={now} onOpen={onGroup} />
+                  <div className="asks-in" ref={asks}>
+                    <AskBar questions={questions} now={now} onOpen={onGroup} />
+                    {deputySeen ? <DeputyDecided questions={questions} seen={deputySeen} box={asks} /> : null}
+                  </div>
                 </>
               )}
               <PendingNote rows={unread} drawn={!historyOnly} scroll={scroll} onShow={toPending} />
@@ -1715,6 +1732,23 @@ function Input({
   }
   if (entry.kind === 'worker.turn_end')
     return <TurnEnd entry={entry} workers={workers} onWorker={onWorker} questions={asked.questions} />;
+  if (entry.kind === 'system.event' && entry.content.event === 'question_decided')
+    return (
+      <div className="th-row wraps">
+        <Ic name="in" />
+        <span className="bd">
+          <span className="ln">
+            <span className="who">deputy</span>
+            <span className="t">
+              <Inline text={decidedLine(entry.content)} workers={NO_WORKERS} />
+            </span>
+          </span>
+        </span>
+        <span className="end">
+          <When at={entry.at} />
+        </span>
+      </div>
+    );
   return (
     <div className={`th-row${systemWraps(entry) ? ' wraps' : ''}`}>
       <Ic name="clock" />
@@ -1894,14 +1928,33 @@ function RestartRow({
   );
 }
 
-/** What a system record says. That the models changed marks the names in its lines, a role's not being a Worker's. */
+/**
+ * What a system record says. That the models changed marks the names in its lines, a role's not being a Worker's; nor
+ * is a worktree's, which is often that of the Worker who made it.
+ */
 function SystemLine({ entry, text, ...named }: { entry: ThreadEntry } & ComponentProps<typeof NamedWords>) {
+  const worktree = worktreeNamed(entry);
+  if (worktree)
+    return (
+      <>
+        {worktree}
+        <NamedWords text={text.slice(worktree.length)} {...named} />
+      </>
+    );
   if (!isModelsChanged(entry)) return <NamedWords text={text} {...named} />;
   return text.split('\n').map((line, index) => (
     <span key={index} className="line">
       <Inline text={line} workers={NO_WORKERS} />
     </span>
   ));
+}
+
+/** How the line about a worktree begins: the worktree and its name (`systemWords`). */
+function worktreeNamed(entry: ThreadEntry): string | null {
+  if (entry.kind !== 'system.event') return null;
+  const { content } = entry;
+  const events = ['worktree_recycled', 'worktree_idle', 'worktree_restore_failed'];
+  return events.includes(content.event) && 'name' in content ? `worktree ${content.name}` : null;
 }
 
 const isModelsChanged = (entry: ThreadEntry) =>
@@ -1918,8 +1971,9 @@ function SystemDetail({ entry }: { entry: ThreadEntry }) {
         {MODELS_CHANGED_NOTE} <Link to={paths.models()}>模型页面</Link>
       </span>
     );
+  const before = entry.kind === 'system.event' && entry.content.event === 'guidelines_changed';
   return systemDetail(entry).map((text, index) => (
-    <span key={index} className="full">
+    <span key={index} className={before ? 'full before' : 'full'}>
       {text}
     </span>
   ));

@@ -1,0 +1,44 @@
+### set_preference {"guideline":{"n":1,"text":"x"}}
+(rejected) There is no line 1. The list has none.
+
+### set_preference {"guideline":{"text":" "}}
+(rejected) Write the text of the guideline, or pass n with an empty text to remove that line.
+
+### set_preference {"guideline":{"text":"界面改动先给我看截图"}}
+Saved for this Coordinator. No file was written. Follow this list from now on, and say in your reply what you added, changed or removed.
+
+## This Coordinator's own guidelines
+The user's own lines. They come before the Guidelines of the config file.
+1. 界面改动先给我看截图
+
+### the record of a change by the user
+The user changed the user's own guidelines for this Coordinator. Follow this list from now on, in place of any earlier one, also where it differs from the config file's guidelines. Leave work already assigned as it is.
+1. 界面改动先给我看截图
+2. 测试怎么跑不用问我
+  除非要花钱
+
+### the end of the system prompt
+The user's guidelines for this Coordinator. Where they differ from the instructions above or from a tool's description, follow the guidelines.
+file rule
+
+The user's own lines for this Coordinator. Where they differ from the guidelines or instructions above or from a tool's description, follow these.
+1. 界面改动先给我看截图
+2. 测试怎么跑不用问我
+  除非要花钱
+
+### set_preference {"guideline":{"n":3,"text":"x"}}
+(rejected) There is no line 3. The list has 2 lines.
+
+### set_preference {"guideline":{"n":1,"text":""}}
+Saved for this Coordinator. No file was written. Follow this list from now on, and say in your reply what you added, changed or removed.
+
+## This Coordinator's own guidelines
+The user's own lines. They come before the Guidelines of the config file.
+1. 测试怎么跑不用问我
+  除非要花钱
+
+### the record of the last one removed
+The user changed the user's own guidelines for this Coordinator. There are none now.
+
+### set_preference {"guideline":{"text":"one more"}}
+(rejected) The list already has 20 lines, the most it can hold. Ask the user which one to remove first.

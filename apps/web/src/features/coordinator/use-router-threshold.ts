@@ -21,7 +21,7 @@ export function useRouterThreshold(id: string, session: CoordinatorSession | nul
   useEffect(() => {
     if (!current || !confirming || !connected) return;
     let active = true;
-    sync.coordinators.confirmRouterThreshold(id).then(
+    sync.coordinators.confirmOverview(id).then(
       () => {
         if (active) setWrite({ ...current, phase: 'read' });
       },

@@ -6,6 +6,7 @@ import { heading } from '../render.ts';
 import { consecutiveFailures } from './refusals.ts';
 import { USER_TALKED_TEXT } from './direct.ts';
 import { submittedReviewLines } from './reviews.ts';
+import { WORKTREE_TOOLS, worktreeAppend } from './worktree.ts';
 import { pageGuides, pageLines, submitsPlanPages, type PageMark, type PageRecord } from './acceptance-page.ts';
 
 /** When the user hands a direct conversation back to the Router (D247). */
@@ -36,6 +37,10 @@ interface Identity {
   workerMessages?: boolean;
   /** An advisor's directory for longer answers (D300). */
   planDir?: string;
+  /** It has the tools of the worktrees: the project is a git repository. */
+  worktrees?: boolean;
+  /** The one its session runs in. */
+  worktree?: Omit<Parameters<typeof worktreeAppend>[0], 'readOnly'>;
 }
 
 /** Compact facts for a human reading the Thread, independent of the Router's input budget. */
@@ -87,6 +92,8 @@ export const workerAppend = (w: Identity) =>
           ? ' What you send with notify_router always is.'
           : ''),
     'Work within your assigned Tasks and the messages sent to you. If you lose context, use read to reread your assigned Tasks. Consult Status, Decisions and Flags as needed. For user answers, list questions and read the relevant Question by ID. Limit each commit to the paths you changed for your assignment.',
+    ...(w.worktree ? [worktreeAppend({ ...w.worktree, readOnly: w.readOnly })] : []),
+    ...(w.worktrees ? [WORKTREE_TOOLS] : []),
     'For work reports run "$VIBENCH_DEVICE_HOME/bin/vibench" work-report export --out <directory>. For publication use only the exported files, without adding titles. Add --with-internal-titles only when the user explicitly requests an unredacted report. Share that version only if the user explicitly asks to share it.',
     'On an assigned Task, use add_task_note to record where things stand when you finish a stage, change direction or are about to wait a long time for a result. Skip routine steps. For progress alone, the note is enough.',
     'Before you wait for something in the background, work out how long it normally takes, then make the wait print progress and end with a report shortly after that time, not at an outer limit. When you end a turn while it runs, state what you are waiting for, how long it normally takes and has taken so far, its latest progress with the time, and when to look again. Never use &, nohup or setsid to start something whose result you need: nothing will wake you, and Vibench cannot see it.',

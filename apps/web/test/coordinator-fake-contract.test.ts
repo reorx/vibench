@@ -763,6 +763,7 @@ describe('请用户审阅的文件', () => {
           version,
           requestEntry: request?.entry ?? null,
           stateEntry: entry,
+          dueEntry: null,
         }));
         expect(faked).toEqual(real);
       }),
@@ -772,7 +773,8 @@ describe('请用户审阅的文件', () => {
   it('请用户看：reviews、等你处理的一条（最新版、照点名的先后）和 Worker 的状态', async () => {
     const { reviews, summary, workerStates } = await read(asked());
     const request = { entry: 1, at: AT, note: '先看 plan' };
-    const waiting = { state: 'waiting', version: 1, request, entry: 1, at: AT, comments: 0, reason: null };
+    const since = { entry: 1, at: AT, due: null, started: null };
+    const waiting = { state: 'waiting', version: 1, request, ...since, comments: 0, reason: null };
     expect(reviews).toEqual([
       { n: 1, ...waiting },
       { n: 2, ...waiting },
@@ -787,6 +789,7 @@ describe('请用户审阅的文件', () => {
         ],
         note: '先看 plan',
         since: AT,
+        due: null,
       },
     ]);
     const states = workerStates.map(({ name, state }) => [name, state?.state === 'waiting_user' && state.waitingFor]);
@@ -1046,7 +1049,12 @@ it('同一份记录送给真实 coordinatorSummaries 和 FakeServer，比较个�
   // Run the Server projection itself. Only its synchronous Drizzle reads are replaced by fixture rows.
   const questions = [
     question(1, '第一题', { askedEntry: 2, status: 'cancelled' }),
-    question(2, '第二题', { askedEntry: 2 }),
+    question(2, '第二题', { askedEntry: 2, deputy: { state: 'left', why: '说不准', sure: 40, entry: null } }),
+    question(3, 'deputy 还在看', { askedEntry: 2, deputy: { state: 'judging', why: null, sure: null, entry: null } }),
+    question(4, 'deputy 定了，还没看过', {
+      ...{ askedEntry: 2, status: 'answered', answer: { option: 'a' }, answeredBy: 'deputy' },
+      deputy: { state: 'decided', why: '好改', sure: 90, entry: 3 },
+    }),
   ];
   const flags = Array.from({ length: 24 }, (_, n) => flag(n + 1, '等待', { blocking: true }));
   const fake = server((demo) => withWork(oneTurn(demo), { flags, questions }));
@@ -1055,18 +1063,21 @@ it('同一份记录送给真实 coordinatorSummaries 和 FakeServer，比较个�
   const settledReply = { seq: 3, at: AT, preview: '做完了' };
   record.settledReply = settledReply;
   record.readSeq = 1;
+  record.deputySeenSeq = 2;
+  record.autopilot = { on: true, reviewMinutes: 30 };
   const row = {
     ...record,
     hostTag: record.projectId,
     status: work.life.state,
     endedAt: null,
+    autopilotSince: AT,
     title: work.title,
     routerState: work.router.state,
     routerReason: work.router.reason,
     routerStateSince: work.router.since,
   };
-  // Four reads, told apart by a column only one of them selects: the Thread's activity, the Flags, the files to review
-  // (none here; the subquery for the latest version is selected last), the Questions.
+  // Five reads, told apart by a column only one of them selects: the Thread's activity, what the deputy took, the
+  // Flags, the files to review (none here; the subquery for the latest version is selected last), the Questions.
   let selected: object = {};
   const db = {
     select: (columns: object) => {
@@ -1079,17 +1090,20 @@ it('同一份记录送给真实 coordinatorSummaries 和 FakeServer，比较个�
     groupBy: () => db,
     as: () => db,
     innerJoin: () => db,
+    leftJoin: () => db,
     orderBy: () => db,
     limit: () => db,
     all: () => {
       if ('started' in selected) return [{ id: ID, at: AT, started: 1 }];
+      if ('unseen' in selected) return [{ id: ID, unseen: 1 }];
       if ('blockingSince' in selected) return flags.map((f) => ({ ...f, coordinatorId: ID }));
       if ('version' in selected) return [];
       return questions.map((q) => ({ ...q, coordinatorId: ID, since: q.createdAt }));
     },
   };
   const counts = new Map([[ID, { active: 0, working: 0 }]]);
-  const [real] = coordinatorSummaries(db, {}, [row], new Map([[ID, 1]]), counts);
+  const reader = { user: 'user-1', marks: new Map([[ID, { seq: 1, deputySeq: 2 }]]) };
+  const [real] = coordinatorSummaries(db, {}, [row], reader, counts);
   expect((await fake.api.listCoordinators()).coordinators).toEqual([real]);
   expect(assembleOverview(await fake.api.getCoordinator(ID)).summary).toEqual(real);
 });
@@ -1825,6 +1839,64 @@ describe('Router 的模式和换会话（10a）', () => {
     await expect(api.updateCoordinator(ID, { quotaAlerts: 'on' } as never)).rejects.toMatchObject({ status: 400 });
     await api.endCoordinator(ID);
     await expect(api.updateCoordinator(ID, { quotaAlerts: true })).rejects.toMatchObject({ status: 409 });
+  });
+
+  // Same rules as the Server's PATCH and packages/coordinator's setAutopilot (apps/server/test/coordinator-autopilot.test.ts).
+  it('autopilot 的开关和等待时间：只改写了的那一项，不记进 Thread；End 时关掉，时间留着', async () => {
+    const { api } = server();
+    const held = async () => {
+      const { meta, summary } = assembleOverview(await api.getCoordinator(ID));
+      return { ...meta.autopilot, row: summary.autopilot };
+    };
+    const { lastSeq } = await api.getCoordinatorThread(ID);
+    expect(await held()).toEqual({ on: false, reviewMinutes: 30, row: false });
+    expect((await api.updateCoordinator(ID, { autopilot: { on: true } })).meta.autopilot).toEqual({
+      on: true,
+      reviewMinutes: 30,
+    });
+    await api.updateCoordinator(ID, { autopilot: { reviewMinutes: null } });
+    expect(await held()).toEqual({ on: true, reviewMinutes: null, row: true });
+    for (const autopilot of [{}, { on: 'on' }, { reviewMinutes: 0 }, { reviewMinutes: 1_441 }, { reviewMinutes: 1.5 }])
+      await expect(api.updateCoordinator(ID, { autopilot } as never)).rejects.toMatchObject({ status: 400 });
+    expect((await api.getCoordinatorThread(ID)).lastSeq).toBe(lastSeq);
+    await api.endCoordinator(ID);
+    expect(await held()).toEqual({ on: false, reviewMinutes: null, row: false });
+    await expect(api.updateCoordinator(ID, { autopilot: { on: true } })).rejects.toMatchObject({ status: 409 });
+    await api.reopenCoordinator(ID);
+    expect(await held()).toEqual({ on: false, reviewMinutes: null, row: false });
+  });
+
+  it('自己的 Guidelines：整个列表换，旧列表对不上不收，和 Server 一样记一条', async () => {
+    const { api } = server();
+    const last = async () => (await api.getCoordinatorThread(ID)).entries.at(-1)!;
+    const added = await api.setCoordinatorGuidelines(ID, { lines: ['甲', '乙'], was: [] });
+    expect(added.meta.ownGuidelines).toEqual(['甲', '乙']);
+    await api.setCoordinatorGuidelines(ID, { lines: ['甲', '乙乙'], was: ['甲', '乙'] });
+    const entry = await last();
+    expect(entry).toMatchObject({
+      ...{ kind: 'system.event', from: 'system', to: 'router', expects: 'info' },
+      content: {
+        ...{ event: 'guidelines_changed', by: 'user', lines: ['甲', '乙乙'] },
+        changes: [{ kind: 'changed', n: 2, text: '乙乙', from: '乙' }],
+      },
+    });
+    // The same list writes nothing.
+    await api.setCoordinatorGuidelines(ID, { lines: ['甲', '乙乙'], was: ['甲', '乙乙'] });
+    expect((await last()).seq).toBe(entry.seq);
+    await expect(api.setCoordinatorGuidelines(ID, { lines: [], was: ['甲'] })).rejects.toMatchObject({
+      status: 409,
+      code: 'guidelines_changed',
+    });
+    for (const lines of [[' '], Array.from({ length: 21 }, () => '条'), ['字'.repeat(4_001)]])
+      await expect(api.setCoordinatorGuidelines(ID, { lines, was: ['甲', '乙乙'] })).rejects.toMatchObject({
+        status: 400,
+        code: 'invalid_request',
+      });
+    await api.endCoordinator(ID);
+    await expect(api.setCoordinatorGuidelines(ID, { lines: [], was: ['甲', '乙乙'] })).rejects.toMatchObject({
+      status: 409,
+      code: 'coordinator_ended',
+    });
   });
 
   it('换模型和跟随配置文件各留一条记录', async () => {

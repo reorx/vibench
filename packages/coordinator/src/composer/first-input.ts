@@ -1,37 +1,37 @@
 import { featureOn } from '../features.ts';
 import { and, eq } from 'drizzle-orm';
+import { notDeputy } from '../components/deputy.ts';
 import { workerAppend, workerMessage, workerFirst, workerRecovery } from '@vibench/prompts';
 import type { CoordinatorsHost, Tx } from '../host.ts';
 import { crdCoordinators, crdWorkers } from '../schema.ts';
 import { assignedWorkerTasks } from '../components/tasks.ts';
-import { ROUTER_MCP, withBackground } from './launch.ts';
+import { worktreesFor } from '../worktrees/device.ts';
+import { worktreeKey, worktreeRow } from '../worktrees/records.ts';
+import { ROUTER_MCP, withBackground, workerMcpPath } from './launch.ts';
 type WorkerFields = Pick<
   typeof crdWorkers.$inferSelect,
-  'name' | 'role' | 'canWriteTasks' | 'readOnly' | 'independentCheck' | 'fullContext'
+  'name' | 'role' | 'canWriteTasks' | 'readOnly' | 'independentCheck' | 'fullContext' | 'worktree'
 >;
 
 /** Who the Worker is and the other active Workers: how its first input begins, and its brief (D282). */
 export function workerIdentity<W extends WorkerFields>(
   tx: Tx,
   id: string,
-  host: Pick<CoordinatorsHost, 'planDir'>,
+  host: Pick<CoordinatorsHost, 'planDir' | 'worktrees'>,
   worker: W,
 ) {
   const others = tx
     .select()
     .from(crdWorkers)
-    .where(and(eq(crdWorkers.coordinatorId, id), eq(crdWorkers.status, 'active')))
+    .where(and(eq(crdWorkers.coordinatorId, id), eq(crdWorkers.status, 'active'), notDeputy()))
     .orderBy(crdWorkers.name)
     .all()
     .filter((w) => w.name !== worker.name)
     .map((w) => ({ ...w, tasks: assignedWorkerTasks(tx, id, w.name).map((t) => t.n) }));
-  const coordinator = tx
-    .select({ deviceId: crdCoordinators.deviceId, features: crdCoordinators.features })
-    .from(crdCoordinators)
-    .where(eq(crdCoordinators.id, id))
-    .get()!;
+  const coordinator = tx.select().from(crdCoordinators).where(eq(crdCoordinators.id, id)).get()!;
   const { deviceId } = coordinator;
   const notifyRouter = featureOn(coordinator, 'notify_router');
+  const worktree = worker.worktree && worktreeRow(tx, worktreeKey(coordinator, worker.worktree));
   const planDir = worker.readOnly && deviceId ? host.planDir?.(deviceId, id) : undefined;
   return {
     identity: {
@@ -39,13 +39,15 @@ export function workerIdentity<W extends WorkerFields>(
       notifyRouter,
       workerMessages: featureOn(coordinator, 'worker_messages'),
       ...(planDir ? { planDir } : {}),
+      worktrees: !!worktreesFor({ host }, coordinator),
+      worktree: worktree ? { ...worktree, projectPath: coordinator.cwd } : undefined,
     },
     others,
     planDir,
   };
 }
 
-export function workerComposer(tx: Tx, id: string, host: Pick<CoordinatorsHost, 'planDir' | 'background'>) {
+export function workerComposer(tx: Tx, id: string, host: Pick<CoordinatorsHost, 'planDir' | 'background' | 'worktrees'>) {
   const composer = {
     message: workerMessage,
     open({
@@ -68,8 +70,6 @@ export function workerComposer(tx: Tx, id: string, host: Pick<CoordinatorsHost, 
         tx.select().from(crdCoordinators).where(eq(crdCoordinators.id, id)).get()!,
         'worker',
       );
-      const query = new URLSearchParams({ name: worker.name });
-      if (worker.role) query.set('role', worker.role);
       return {
         autoInput: workerRecovery,
         launch: {
@@ -82,9 +82,7 @@ export function workerComposer(tx: Tx, id: string, host: Pick<CoordinatorsHost, 
           loadSettings: true,
           interactive: false,
           ...(worker.agent === 'claude' ? { mcpStrict: restricted } : {}),
-          mcpServers: [
-            { name: ROUTER_MCP, path: '/mcp/' + encodeURIComponent(id) + '/worker?' + query, required: restricted },
-          ],
+          mcpServers: [{ name: ROUTER_MCP, path: workerMcpPath(id, worker), required: restricted }],
         },
       };
     },

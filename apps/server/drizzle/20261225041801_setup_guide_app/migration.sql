@@ -1,0 +1,1 @@
+ALTER TABLE `setup_guide` ADD `appInstalledAt` text;

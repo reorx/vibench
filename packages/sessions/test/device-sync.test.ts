@@ -754,3 +754,57 @@ describe('the clean-up of events after 7 days and commands after 30 days', () =>
     expect(cleared).toHaveLength(2);
   });
 });
+
+describe('the input and output of old steps', () => {
+  /** as_old ended 8 days ago with one step; as_1 was at work when the device went down. */
+  async function old(): Promise<World> {
+    const w = await world();
+    w.server.config = { ...w.server.config, stepDetailDays: 7 };
+    w.connect();
+    await w.settle();
+    await started(w, 'as_old');
+    w.emit('as_old', [claude.toolCall('c1', 'Bash', { command: 'pnpm test' }), claude.toolResult('c1', 'pass')]);
+    w.device.command('sessions.stop', { sessionId: 'as_old', commandId: w.uuid() });
+    await w.settle();
+    w.emit('as_old', [claude.ended('stopped')]);
+    await w.settle();
+    await w.tick(0);
+    w.clock.advance(8 * DAY);
+    await started(w, 'as_1', { options: { autoInput: AUTO } });
+    input(w, 'as_1', w.uuid());
+    await w.settle();
+    w.restart();
+    return w;
+  }
+  const kept = (w: World) =>
+    (w.store.client.prepare("SELECT value FROM as_meta WHERE key = 'step_detail_days'").get() as { value: string }).value;
+  const detail = (w: World) => deviceRows(w.store.db, 'as_old').items.find((item) => item.kind === 'tool_call')!.detail;
+
+  it('waits after a restart until nothing is on its way back, then goes, on the server’s copy too', async () => {
+    const w = await old();
+    for (let n = 0; n < 3; n++) await w.tick(1_000);
+    expect(detail(w)).toMatchObject({ result: { text: 'pass' } });
+    w.connect();
+    await w.settle();
+    await w.tick(1_000);
+    expect(detail(w)).toMatchObject({ result: { text: 'pass' } });
+    w.emit('as_1', [claude.started()]);
+    await w.settle();
+    await w.tick(1_000);
+    expect(detail(w)).toEqual({ cleared: true });
+    expect(replicaRows(w, 'as_old')).toEqual(deviceRows(w.store.db, 'as_old'));
+  });
+
+  it('stays by the days of the last welcome, which the store keeps', async () => {
+    const w = await old();
+    expect(kept(w)).toBe('7');
+    w.server.config = { ...w.server.config, stepDetailDays: 0 };
+    w.connect();
+    await w.settle();
+    expect(kept(w)).toBe('0');
+    w.emit('as_1', [claude.started()]);
+    await w.settle();
+    for (let n = 0; n < 3; n++) await w.tick(DAY);
+    expect(detail(w)).toMatchObject({ result: { text: 'pass' } });
+  });
+});

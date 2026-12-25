@@ -70,7 +70,7 @@ function followWebsite(version: string, build: string): string {
   } catch (error) {
     throw Error(
       `${(error as Error).message}\napp 站保持 ${version}，安装和升级不受影响。` +
-        '查清后重跑同一条命令，app 站不会再切，只重发官网和做公布前核对',
+        '查清后重跑同一条命令，app 站不会再切，只重发官网、做公布前核对和发 Discord 公告，发过的公告不会再发',
     );
   }
 }

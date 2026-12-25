@@ -55,6 +55,7 @@ function harness() {
     listItems: call('listItems'),
     listCoordinators: call('list'),
     markCoordinatorRead: call('read'),
+    markCoordinatorDeputySeen: call('seen'),
     getCoordinator: (...args: unknown[]) => call('detail')(...args).then(overviewFixture),
     getCoordinatorThread: call('thread'),
     sendCoordinatorMessage: call('send'),
@@ -225,6 +226,42 @@ it('已读独立取大，空广播、旧列表、迟到回执不能覆盖新候�
     expect(c.list()?.[0]).toMatchObject({ readSeq: 7, settledReply });
     expect(c.detail(ID)?.detail).toMatchObject({ readSeq: 7, summary: { readSeq: 7, settledReply } });
   }
+});
+
+it('deputy 定的看到哪里也是个人的：空广播、旧列表不退回去；看过以后几题归零，之后新定的照读到的算', async () => {
+  const h = harness();
+  const c = h.coordinators;
+  const list = c.loadList();
+  const took = (deputySeenSeq: number | null, deputyUnseen: number | null) => ({ deputySeenSeq, deputyUnseen });
+  (await h.take('list')).resolve({ rev: 1, coordinators: [summaryOf(ID, took(null, 4))] });
+  await list;
+  const opened = c.loadDetail(ID);
+  (await h.take('detail')).resolve(detail(2, {}, took(null, 4)));
+  (await h.take('thread')).resolve(page(2, []));
+  await opened;
+  const both = (marks: object) => {
+    expect(c.list()?.[0]).toMatchObject(marks);
+    expect(c.detail(ID)?.detail.summary).toMatchObject(marks);
+  };
+  c.updated({ type: 'coordinator.updated', rev: 3, summary: summaryOf(ID, { title: '新' }) });
+  both({ title: '新', ...took(null, 4) });
+  const seen = c.markDeputySeen(ID, 20);
+  const call = await h.take('seen');
+  expect(call.args).toEqual([ID, { seq: 20 }]);
+  const refresh = c.refreshList();
+  call.resolve({ deputySeenSeq: 20 });
+  await seen;
+  both(took(20, 0));
+  // A list asked for before that says the old count.
+  (await h.take('list')).resolve({ rev: 4, coordinators: [summaryOf(ID, took(null, 4))] });
+  await refresh;
+  both(took(20, 0));
+  c.updated({ type: 'coordinator.updated', rev: 5, summary: summaryOf(ID) });
+  both(took(20, 0));
+  const again = c.refreshList();
+  (await h.take('list')).resolve({ rev: 6, coordinators: [summaryOf(ID, took(20, 1))] });
+  await again;
+  expect(c.list()?.[0]).toMatchObject(took(20, 1));
 });
 
 it('迟到的概况只推进个人已读，不采用旧摘要，也不保留已变的汇总摘要', async () => {

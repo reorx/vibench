@@ -73,7 +73,8 @@
 <p>一件事常常跨几个小时甚至几天。回来时不用从头翻记录：点 <strong>Recap</strong>，它会把你上次发消息之后发生的事整理成一页；想看所有工作现在各到哪了、在等谁，点 <strong>Overview</strong>。窄屏下这两个按钮收在「命令」菜单里，也可以直接在输入框里发 <code>/recap</code> 或 <code>/overview</code>。</p>
 <p>对话长了，Coordinator 会自动换一条新会话接着做，进度不丢（原理见<a href="/docs/how-it-works#进度记在对话外面">它是怎么运转的</a>）。如果隔了很久回来发消息，第一句回复可能慢几秒——安静太久的会话会先停掉进程省资源，你再说话时自动恢复，详见术语表<a href="/docs/glossary#会话自己停了">会话自己停了</a>。</p>
 <h2 id="换模型改规矩">换模型、改规矩</h2>
-<p>每个角色用什么模型写在 <code>~/.agents/coordinator.yaml</code> 里（如果项目里有 <code>.agents/coordinator.yaml</code>，会整份替换它）。想换某个角色的模型，或者改它的做事规矩，不用自己编辑文件——直接跟 Coordinator 说，它会派 Worker 去改。配置在会话开始时定下，改完只影响之后新开的会话。</p>
+<p>每个角色用什么模型写在 <code>~/.agents/coordinator.yaml</code> 里；如果项目里有 <code>.agents/coordinator.yaml</code>，会整份替换它。想换某个角色的模型，或者改文件里写的规矩（Guidelines），不用自己编辑文件，直接跟 Coordinator 说，它会派 Worker 去改。模型在会话开始时定下，改完只影响之后新开的会话。</p>
+<p>只想给眼前这个 Coordinator 定规矩，也直接说，比如「以后这个 Coordinator 里，界面改动先给我看截图」。它会记下来照着做，不改配置文件，别的 Coordinator 不受影响。记下的几条可以在<a href="/docs/coordinator-ui#顶栏与标题菜单">标题菜单</a>里查看、修改和去掉。</p>
 <p>内置配置里 Coordinator 默认用 Claude；如果你想把 Coordinator 自己换到别家，记得先看<a href="/docs/how-it-works#为什么-coordinator-优先用-claude">为什么 Coordinator 优先用 Claude</a>。</p>
 <h2 id="做完了">做完了</h2>
 <p>一个 Coordinator 跟着一个目标走，可以跨几天。这件事做完后，点标题菜单里的 <strong>End</strong>，确认「End 这个 Coordinator？」。结束后只能看，不能再说话；以后想接着做，点 <strong>Reopen</strong> 就能恢复。桌面端也可以直接在首页结束它：把鼠标移到对应那一行，点 <code>⋯</code> →「结束」。新的目标，回首页开一个新的 Coordinator。</p>

@@ -35,6 +35,7 @@
 .crd .qp-pages { flex: 0 1 auto; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
 .crd .qp-page { grid-area: 1 / 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 12px 18px 10px; visibility: hidden; }
 .crd .qp-page[data-shown] { visibility: visible; }
+.crd .qp-deputy { margin: 0 0 4px; font-size: 13px; line-height: 1.55; color: var(--text-2); overflow-wrap: anywhere; }
 .crd .qp-title { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.45; white-space: pre-wrap; }
 .crd .qp-impact { margin: 2px 0 10px; font-size: 13px; line-height: 1.55; color: var(--text-2); white-space: pre-wrap; }
 /* 主要的文件有边框、字黑；其余的收成一行「另有 N 张图」，点开才铺出来，限高滚动 */

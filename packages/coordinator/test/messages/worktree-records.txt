@@ -1,0 +1,17 @@
+### worktree_recycled
+The system recycled worktree export-page: nobody had used it for 7 days, and everything in it was committed and in master. Branch vibench/export-page is deleted.
+
+### worktree_recycled
+The system recycled worktree export-page: nobody had used it for 2 hours, and everything in it was committed and in master. Branch vibench/export-page is deleted. Its tmp/ was copied to /work/app/tmp/2026-12-25-export-page.
+
+### worktree_idle
+Nobody has used worktree export-page for 7 days, and the system did not recycle it: 3 commits not in master, 2 uncommitted files.
+It is /vb/worktrees/app/export-page, on branch vibench/export-page. Have its work merged, ask the user what should become of it, or remove it with remove_worktree. You are told once; read_status lists it until then.
+
+### worktree_idle
+Nobody has used worktree export-page for 7 days, and the system did not recycle it: 1 commit not in master, its directory is gone.
+It is /vb/worktrees/app/export-page, on branch vibench/export-page. Have its work merged, ask the user what should become of it, or remove it with remove_worktree. You are told once; read_status lists it until then.
+
+### worktree_restore_failed
+Worktree export-page was removed while this Coordinator was ended, and it could not be brought back at /vb/worktrees/app/export-page: path is occupied: /vb/worktrees/app/export-page
+The sessions of Worker checker, Worker coder run there and cannot start without it. Clear what is in the way and call create_worktree with the name export-page, or give the work to a new Worker.

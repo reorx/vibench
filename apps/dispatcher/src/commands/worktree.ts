@@ -9,8 +9,8 @@ import { gitRootOf } from './repo.ts';
 const DIRTY_DETAIL_LINES = 20;
 
 /**
- * Makes the worktree of an issue. Without a path it goes to
- * <worktreeRoot>/<directory name of the repository>/<branch with every / replaced by ->.
+ * Makes a worktree. Without a path it goes to <worktreeRoot>/<directory name of the repository>/<last part of the
+ * branch>: ~/.vibench/worktrees/demo/12 for vibench/12.
  */
 export async function worktreeCreate(
   { repoPath, branch, mode, base, path }: CommandPayload<'worktree.create'>,

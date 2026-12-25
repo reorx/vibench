@@ -39,7 +39,7 @@ Coordinator 自己的首页，管两件事：所有 Coordinator 的列表和新�
 - 下面是 `open` 的 Coordinator，一行一个，最近有活动的在上：
   - 左边一个图标，取最要你注意的那一样：有事等你是琥珀色的 `waiting_user`，Router 停下了是红色的 `error`，有 Worker 在工作是 `working`，都没有是 `idle`。
   - 第一行 `title`。
-  - 第二行「项目 · N 个在工作」，后面接着「等你 N」（琥珀色，有 `open` 的 Question 的组数加 `blocking` 的 Flag 数，已报告处理的 Flag 不算）或「Router 停下了」（红色）。
+  - 第二行「项目 · N 个在工作」，后面接着「等你 N」（琥珀色，有 `open` 的 Question 的组数加 `blocking` 的 Flag 数，已报告处理的 Flag 不算）或「Router 停下了」（红色）。deputy 还在看的题不算等你。再后面是灰字：deputy 定了而你还没看的写「deputy 定了 4 题」，开着 autopilot 的写「autopilot」；`ended` 的都不写（2026-12-25）。
   - 右边是最近一次活动在多久以前，超过一天写「昨天」或日期。
 - `ended` 的折成一行「已 end · N」，点了展开。展开后的 `title` 是灰的，第二行写哪天 end 的。刚 end 的挪进这里，也从「等你处理」里拿掉（画框 ⑧ 回首页能看到）。
 - 点一行进到那个 Coordinator 的工作页（`02-work.md`）。

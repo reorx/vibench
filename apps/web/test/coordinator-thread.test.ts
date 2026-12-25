@@ -1554,6 +1554,63 @@ describe('systemWords：时钟的记录（10b）', () => {
     expect(systemWords(switched(true))).toBe('你打开了额度提醒');
   });
 
+  it('worktree：回收了、没回收、没接回来各一行，写多久没人用、为什么，长了换行', () => {
+    const place = {
+      name: 'announce',
+      path: '/Users/me/.vibench/worktrees/vibench/announce',
+      branch: 'vibench/announce',
+      target: 'master',
+    };
+    const since = (days: number, hours = 0) => new Date(Date.parse(clock({}).at) - (days * 24 + hours) * 3_600_000).toISOString();
+    const recycled = (fields: object) =>
+      clock({ event: 'worktree_recycled', ...place, branchDeleted: true, preservedPath: null, since: since(7, 1), ...fields });
+    expect(systemWords(recycled({}))).toBe('worktree announce 有 7 天没人用，已合入 master，系统回收了它');
+    expect(systemWords(recycled({ since: since(0, 12), preservedPath: '/Users/me/.vibench/preserved/announce' }))).toBe(
+      'worktree announce 有 12 小时没人用，已合入 master，系统回收了它。里面的 tmp/ 存到了 ~/.vibench/preserved/announce',
+    );
+    const seen = { exists: true, branchExists: true, ahead: 3, dirty: 2, integrated: false };
+    const idle = (fields: object) =>
+      clock({ event: 'worktree_idle', ...place, since: since(9), seen: { ...seen, ...fields } });
+    expect(systemWords(idle({}))).toBe(
+      'worktree announce 有 9 天没人用，3 个提交还没合入 master、2 个文件没提交，系统没有回收，已让 Coordinator 处理',
+    );
+    expect(systemWords(idle({ ahead: 0 }))).toBe(
+      'worktree announce 有 9 天没人用，2 个文件没提交，系统没有回收，已让 Coordinator 处理',
+    );
+    expect(systemWords(idle({ ahead: null, dirty: null, integrated: null }))).toBe(
+      'worktree announce 有 9 天没人用，没能确认它已合入 master，系统没有回收，已让 Coordinator 处理',
+    );
+    const lost = clock({
+      event: 'worktree_restore_failed',
+      name: 'announce',
+      path: place.path,
+      workers: ['coder', 'checker'],
+      problem: '分支 vibench/announce 已经开在另一个目录里',
+    });
+    expect(systemWords(lost)).toBe(
+      'worktree announce 没能在原处（~/.vibench/worktrees/vibench/announce）接回来，coder、checker 的会话开不了，已让 Coordinator 处理：分支 vibench/announce 已经开在另一个目录里',
+    );
+    for (const entry of [recycled({}), idle({}), lost]) expect(systemWraps(entry)).toBe(true);
+  });
+
+  it('自己的 Guidelines 每次改动写是哪一条，改之前和去掉的原文都在', () => {
+    const changed = (changes: object[]) =>
+      clock({ event: 'guidelines_changed', by: 'user', lines: [], changes } as never);
+    const text = '界面改动先给我看截图';
+    const added = changed([{ kind: 'added', n: 3, text }]);
+    expect(systemWords(added)).toBe(`Guidelines 加了 1 条：${text}`);
+    expect(systemDetail(added)).toEqual([]);
+    expect(systemWraps(added)).toBe(true);
+    const edited = changed([{ kind: 'changed', n: 2, text, from: '先问我' }]);
+    expect(systemWords(edited)).toBe(`Guidelines 改了第 2 条：${text}`);
+    expect(systemDetail(edited)).toEqual(['原来是：先问我']);
+    const several = [{ kind: 'removed', n: 1, text }, { kind: 'added', n: 4, text: '乙' }];
+    expect(systemWords(changed(several))).toBe(`Guidelines 去掉了 1 条：${text}；加了 1 条：乙`);
+    // A kind of a later version, and a preview that lost them.
+    expect(systemWords(changed([{ kind: 'moved', n: 1, text }]))).toBe('Guidelines 改过了');
+    expect(systemWords(changed([]))).toBe('Guidelines 改过了');
+  });
+
   it('空闲写名字和多久，没人在工作写还有几个 Task 没做完', () => {
     expect(systemWords(clock({ event: 'conversation_idle', worker: 'notes', since: at(20), tasks: [] }))).toBe(
       'notes 等你继续说话或交回，已空闲 10 分钟',

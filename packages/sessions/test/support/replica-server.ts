@@ -50,6 +50,7 @@ interface Snapshot {
 export const CONFIG: SessionsConfig = {
   serverUrl: 'http://127.0.0.1:4620',
   idleTimeoutMs: 0,
+  stepDetailDays: 0,
   autoResume: true,
   declineWords: {
     claude: 'not here',

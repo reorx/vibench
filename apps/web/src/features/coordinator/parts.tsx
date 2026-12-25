@@ -80,6 +80,9 @@ export const GoQuestion = createContext<((n: number) => void) | null>(null);
 /** Takes the user to where a Question was asked: the answer panel while its group can be answered, else its card. */
 export const GoAsked = createContext<((n: number) => void) | null>(null);
 
+/** Opens the panel on one Question the deputy took, to answer it otherwise; null where nothing can be answered. */
+export const ChangeQuestion = createContext<((n: number) => void) | null>(null);
+
 /** What was done with a version (`A3-2`) and is not sent, in this browser. */
 export interface UnsentAnnotations {
   draft: (artifact: string) => AnnotationDraft;

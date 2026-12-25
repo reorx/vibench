@@ -1,6 +1,9 @@
 import type { DatabaseSync } from 'node:sqlite';
 import fc from 'fast-check';
 import { describe, expect, it } from '@vibench/test-kit';
+import { asMeta } from '../src/device/schema.ts';
+import { OWN_TABLES } from '../src/schema.ts';
+import { createStepClearing } from '../src/step-details.ts';
 import type { FixtureName } from './support/fixtures.ts';
 import { upgradedDeviceDb } from './support/db.ts';
 import { rig, type Rig } from './support/host.ts';
@@ -155,6 +158,38 @@ describe('a copy overwritten from as_changes', () => {
       );
     },
   );
+});
+
+// The clearing of old steps (step-details.ts) deletes rows and writes them again under their numbers: as_changes lists
+// them like any other write.
+describe('a copy overwritten from as_changes, once the old steps are cleared', () => {
+  it.each(FIXTURES)('%s: the pushes broken between the batches, the same in the end', async (name) => {
+    const r = await rig();
+    const copy = new Copy(r.client);
+    await replay(r, name, () => {});
+    copy.push('acked');
+    r.client.exec("UPDATE as_sessions SET status = 'ended', ended_at = updated_at");
+    const clear = createStepClearing({
+      db: r.db,
+      tables: OWN_TABLES,
+      meta: asMeta,
+      log: { info() {}, warn() {}, error() {} },
+      batch: { sessions: 2, steps: 1, bytes: 1 },
+    });
+    const later = (days: number) => new Date(r.clock.now().getTime() + days * 24 * 60 * 60_000);
+    clear(later(0), 7);
+    const outcomes: Outcome[] = ['lost', 'partial', 'ack_lost', 'acked'];
+    let batches = 0;
+    while (clear(later(8), 7)) {
+      copy.push(outcomes[batches % outcomes.length]!);
+      expect(++batches).toBeLessThan(500);
+    }
+    copy.drain();
+    copy.expectSameAsDevice();
+    const steps = [...copy.items.values()].filter((item) => item.kind === 'tool_call');
+    expect(steps.every((item) => item.detail === '{"cleared":true}')).toBe(true);
+    if (name === 'claude-background') expect(steps.length).toBeGreaterThan(0);
+  });
 });
 
 // A store of the fifth period, migrated to the sixth (its rows from before are in it): the same copy rule holds.

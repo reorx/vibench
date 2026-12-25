@@ -110,12 +110,17 @@ group: 上手
 - **收起/展开调用细节**（桌面端）：额度按钮旁边的一键开关，和左栏「界面设置」里的「显示调用细节」同步。
 - **定时提醒栏**：如果 Coordinator 给自己留了还没到点的提醒，顶栏正下方会出现带时钟图标的一栏，列出最近到点的时间和内容（多条或文字被截断时可展开）；Coordinator 结束后提醒仍保留，重新打开后按点生效。
 
-<!-- 事实：TitleMenu.tsx:160-360 标题菜单三块：位置与复制 ID、工作报告/改名/End/Reopen（开启 Debug 后显示 Inspect context ↗ 与「反馈问题」文字按钮，关闭 Debug 后隐藏且清除专属预览）、当前会话（换个模型、换一条会话、SwitchThreshold 拖动/精确调整本条会话自动换会话阈值与恢复默认）、PreferenceSection（只读配置与「重新读取」，PreferenceSection.tsx:66-102） -->
-点开**标题菜单**，里面分三块：
+<!-- 事实：TitleMenu.tsx:160-360 标题菜单四块：位置与复制 ID、工作报告/改名/End/Reopen（开启 Debug 后显示 Inspect context ↗ 与「反馈问题」文字按钮，关闭 Debug 后隐藏且清除专属预览）、当前会话（换个模型、换一条会话、SwitchThreshold 拖动/精确调整本条会话自动换会话阈值与恢复默认）、OwnGuidelines（只在这个 Coordinator 的 Guidelines，1.4.0 起）、PreferenceSection（只读配置与「重新读取」） -->
+<!-- 事实：OwnGuidelines.tsx 加一条、点文字改、去掉；存在库里不进配置文件，重新读取、换会话、End 再 Reopen 都留着，冲突时以它为准，没说清范围时 Coordinator 先问（kb/plans/2026-12-24-autopilot/guidelines.md；packages/prompts/src/coordinator/own-guidelines.ts、preference.ts） -->
+点开**标题菜单**，里面分四块：
 
 1. **基本操作与位置**：显示所属项目、设备、目录路径和「复制 ID」按钮，提供「在新窗口打开」（在新窗口打开这个 Coordinator，当前窗口回到首页；若被浏览器拦截弹窗，允许弹出窗口后重试）、「工作报告」、「改名」（你起的名字优先，Coordinator 不会再改它）、「关闭额度提醒」（配置文件里写了额度提醒才有，关闭后这里会换成「打开额度提醒」）和「End」（确认「End 这个 Coordinator？」；结束后只能看不能说话，这里会换成「Reopen」）。在左栏「界面设置」开启「Debug 模式」后，这里还会显示「Inspect context ↗」，并在它与「改名」（或「Reopen」）之间出现「反馈问题」文字按钮——只有从这个入口进入「邮件私下排查」并主动勾选「这个 Coordinator 的工作状态」，摘要才会附带运行状态、Worker 状态计数和 Agent 种类（不含对话原文或工具参数）；切换 Coordinator 或关闭 Debug 时预览立即清除。常规反馈直接从右上角菜单或「连接」页进入，无需开启 Debug。
 2. **当前会话**：显示现在这条会话用的模型、Context 用量与刻度条、总时长（`Total`）和最近一次收发消息至今（`Last`）。实测上下文用量超过自动换会话阈值（默认 150K token；估算用量不触发切换）时，Coordinator 空闲时收到下一批消息会自动换会话。你可以拖动刻度条上的滑块或点阈值数字精确调整**本条会话**的阈值（调完后也可点「恢复默认」，下一条会话自动恢复默认）。顶部还提供「换个模型」（选新模型后下一批话带着简报送进新会话，重新读取配置文件不会改回去）和「换一条会话」（开始忘事或答非所问时先登记，下一批消息进来时带着简报开新会话；当前正好停下且有待重试消息时立即用新会话重试）。
-3. **配置区**：只读展示当前生效的配置文件路径、Coordinator 的模型、「读项目」、Worker 中途通知、「Worker 互发消息」「工作时段」「定期检查」、工作准则和各角色模型。改过 `coordinator.yaml` 后点「重新读取」即可加载：Coordinator 的模型和读项目从下一条会话起生效，Worker 的影响之后新开的；开工时手动选过的设置会保留，中途改的会取消。
+3. **只在这个 Coordinator 的 Guidelines**：你给这一个 Coordinator 定的规矩，一条一行。点「加一条」写新的，点某一条的文字修改，点「去掉」删掉它。也可以直接跟 Coordinator 说，比如「以后这个 Coordinator 里，界面改动先给我看截图」「去掉第 2 条」；没说清只管这一个还是所有 Coordinator，它会先问你。
+
+    这几条不写进配置文件，也不影响别的 Coordinator。和配置文件里的 Guidelines 冲突时，以这里为准。点「重新读取」、换会话、End 后再 Reopen，它们都还在。每次改动都会在时间线上留一行，去掉的那一条也能在那里找到原文。
+
+4. **配置区**：只读展示当前生效的配置文件路径、Coordinator 的模型、「读项目」、Worker 中途通知、「Worker 互发消息」「工作时段」「定期检查」「worktree 回收」、配置文件里的 Guidelines 和各角色模型。改过 `coordinator.yaml` 后点「重新读取」即可加载：Coordinator 的模型和读项目从下一条会话起生效，Worker 的影响之后新开的；上面那几条 Guidelines、开工时选的设置和你用「换个模型」改的模型会保留，其他中途改的会取消。
 
     <!-- 事实：PreferenceSection.tsx 的「定期检查」说明；没设工作时段时写「没有设，不检查 Flag」 -->
     「定期检查」是指系统会定时看一遍没做完的 Task 和还没关闭的 Flag，把停了太久的告诉 Coordinator。Flag 只在「工作时段」里检查，没设工作时段就不检查 Flag。想调整这两项，改 `coordinator.yaml` 里的 `work_hours` 和 `checks`，再点「重新读取」。
@@ -199,6 +204,11 @@ group: 上手
 
 每行显示这个 Worker 的状态图标、名字、模型与 effort，如有角色也会列出；下方有时会显示当前最关键的一行动态（例如正在等你回答的 `Q#`、等你审阅它交的文件、你已接管、等额度恢复时间、连着失败次数、等后台任务时长，或手上 Task 的最新笔记；长时间没输出时会出现琥珀色「停滞」标记，Codex 连不上模型服务时显示「连不上 ChatGPT，正在重连」）。列表下显示的未结束 Task 只是展示，进会话后才能点击跳转。如果你在左栏「界面设置」里开了「显示思考」或「显示工具调用」（工具调用默认关闭），工作中的 Worker 下方还会多出对应内容。
 
+### Coordinator 建的 worktree
+
+<!-- 事实：create_worktree 建在 ~/.vibench/worktrees/<仓库目录名>/<名字>，分支 vibench/<名字>；没人用满 7 天、已合入、没有没提交改动的自动删，tmp/ 存回项目；其余留着并提醒 Coordinator 一次；手动建的和 Issue 的不动；worktrees.recycle_after 1h–90d（kb/plans/2026-12-25-coordinator-worktrees.md；packages/coordinator/src/preference/schema.ts） -->
+要并行改代码时，Coordinator 可以给 Worker 单独建一个 worktree，放在 `~/.vibench/worktrees` 下。用过它的 Worker 都归档满 7 天、改动也都已合入，会先把里面的 `tmp/` 存回项目，再自动删掉；还有没合入或没提交的改动就留着，并提醒 Coordinator 来处理。你自己建的和 Issue 的 worktree 不受影响。想改天数，在 `coordinator.yaml` 里写 `worktrees: {recycle_after: 14d}`。
+
 ### 单个 Worker 的会话
 
 <!-- 事实：WorkersColumn.tsx:168-248,595-795 与 WorkerCard.tsx:268-455 面包屑 Workers › 名字（点名字开信息卡，历史会话附 › 会话 N）；顶部状态栏显示状态/时长/后台等待/停滞与可点击的模型·effort·上下文条（同开信息卡）；信息卡顶栏含名字、角色、归档 Worker 图标（确认后停当前会话、取消未送达消息、保留记录并立即通知 Coordinator）、调色盘图标（默认/蓝/青/绿/紫/品红）、图钉图标（置顶/取消置顶；已归档显示「已归档」）；当前会话区含模型/effort/上下文刻度/时长、什么时候换会话说明图标与「换一条会话」按钮、自动换会话与缓存过期说明；Worker 配置区含「查看会话」（多条时为「Worker 会话」下拉框）/Agent/目录；历史会话底部提供「去当前会话」；手上 Task 芯片点一下跳左栏、连败提示、「你直接说的」标记、「取消发送」、接管/交回/不用接管；WorkerComposer.tsx 直接发消息、附件、重新启用已归档 Worker 确认、打断按钮 -->
@@ -208,8 +218,12 @@ group: 上手
 - **信息卡（归档、改色、置顶、切会话与配置）**：点面包屑里的 Worker 名字或会话头部的模型与上下文条即可打开。在卡片里可以：
     - 在顶部查看名字和角色，并按需点右侧三个图标：**归档 Worker**（Coordinator 未 `End` 且 Worker 活跃时可用，确认后会停止当前会话、取消未送达消息、保留记录之后可重新启用，并立即通知 Coordinator 处理）、**调色盘**（在「名字的颜色」里选默认、蓝、青、绿、紫、品红，同步用在 Workers、时间线和 Artifacts 中）、**图钉**（「置顶」放到列表最上方的「置顶」组，再点「取消置顶」；已归档的 Worker 显示「已归档」）。
     - 在「当前会话」区查看模型、effort、上下文刻度条和时长，点信息图标可看换会话规则（启用自动换会话的 Worker 超过用量阈值且空闲时，Coordinator 下次派活或你用 `@名字` 发话会换会话，直聊继续用原会话；缓存过期且超过缓存阈值时下一条消息也会进新会话）；支持换会话的活跃 Worker 可点「换一条会话」登记。
-    - 在「Worker 配置」区查看「查看会话」、「Agent」和「目录」（在 worktree 里时会标 `worktree`）。如果这个 Worker 换过会话，「查看会话」会出现「Worker 会话」下拉框，可以切回去看较早的会话（较早的会话为只读，Coordinator 未 `End` 时底部提供「去当前会话」按钮）。
+    - 在「Worker 配置」区查看「查看会话」、「Agent」和「目录」（在 worktree 里时会标 `worktree`，Coordinator 建的还会写明分支和有没有合入）。如果这个 Worker 换过会话，「查看会话」会出现「Worker 会话」下拉框，可以切回去看较早的会话（较早的会话为只读，Coordinator 未 `End` 时底部提供「去当前会话」按钮）。
 - **对话与步骤**：中间按回合展示任务输入、折叠的步骤和回复，往上滚或点「更早的」可以加载更早的回合。你通过 `@名字` 或直接在这里发的话，气泡下方会标「你直接说的」；发送时的提示、「重试」和「放回输入框」与[时间线](#时间线内容)里一样，还没交给它的消息也能「取消发送」。
+
+    <!-- 事实：会话停下满 7 天清掉每一步的输入和输出，留一行摘要；对话、决定、Artifact 和提交代码的命令留着；server.step_detail_retention_days 改天数，0 不清（kb/plans/2026-12-25-db-growth/index.md；apps/web/src/lib/worker-steps.ts STEP_CLEARED） -->
+    会话停下 7 天后，每一步只留一行摘要，展开会看到「这一步的输入和输出过了保留期限，已自动清理。」清掉的内容找不回来，但对话、决定、Artifact 和提交代码的命令照旧保留。想多留几天，在 Mac 上运行 `vibench config set server.step_detail_retention_days 30`，再运行 `vibench service restart server`；设为 0 就一直留着。
+
 - **接管与交回**（Coordinator 未 `End`、Worker 处于活跃状态且在看当前会话时显示；已归档的 Worker 不显示）：点「接管」后，页面提示「你已接管，Coordinator 看不到这段对话」，这期间 Coordinator 不会给它发话或打断它。聊完点「交回」；需要选择同步方式时，可以选「写总结再交回」（让它给 Coordinator 写一段总结）或「直接交回」。如果系统提示建议接管，也可以点「不用接管」。
 - **直接发消息与打断**：在底部输入框可以直接给这个 Worker 发消息或附件。未接管时发出的话 Coordinator 依然看得到（在中间栏 `@名字` 同样如此）；只有在接管期间在 Worker 会话里说的话才对 Coordinator 隐藏，且接管中给它发消息还会取消 Coordinator 代它问的未答问题。对已归档的 Worker 发消息时，会先弹出「重新启用它并发送」确认条。当它正在工作且可打断时，桌面端输入框右下角（手机端在顶部状态栏）会出现「打断」按钮，可以随时让当前回合停下。
 

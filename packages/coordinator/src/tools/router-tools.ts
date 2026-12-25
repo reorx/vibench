@@ -167,7 +167,7 @@ export function routerTools(ctx: Ctx, worker = false, fullContext = false): Tool
   const boardArgs = z.object({
     what: z
       .enum([
-        ...(['tasks', 'flags', 'workers', 'decisions', 'questions', 'artifacts'] as const),
+        ...(['tasks', 'flags', 'workers', 'decisions', 'questions', 'artifacts', 'worktrees'] as const),
         ...(worker ? [] : (['reminders'] as const)),
         ...(reader ? (['entries'] as const) : []),
       ])

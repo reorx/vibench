@@ -1,4 +1,4 @@
-import { BUILTIN_PREFERENCE_YAML, WORKER_ROLES, workerRoleDefinition } from '@vibench/prompts';
+import { BUILTIN_DEPUTY_MODELS, BUILTIN_PREFERENCE_YAML, WORKER_ROLES, workerRoleDefinition } from '@vibench/prompts';
 import { coordinatorRow, type Ctx } from '../context.ts';
 import type { AgentCatalog, Tx } from '../host.ts';
 import type { CoordinatorRow } from '../schema.ts';
@@ -87,6 +87,23 @@ export function applyPreference(preference: Preference, provider: AgentChoice['p
 }
 export function workerChoice(defaults: RoleDefaults, role?: string) {
   return (role && Object.hasOwn(defaults, role) && defaults[role]) || defaults.default;
+}
+
+/**
+ * What the deputy runs on now: the first usable model of its list. A list the user set is not made up for from the
+ * built-in one. null: none, so autopilot cannot be turned on and a Question goes to the user.
+ */
+export function deputyChoice(
+  { host }: Pick<Ctx, 'host'>,
+  row: Pick<CoordinatorRow, 'deviceId' | 'createdBy' | 'defaults' | 'preference'>,
+): AgentChoice | null {
+  const { router, default: worker } = row.defaults;
+  const provider = [worker, router].find(({ agent }) => agent === 'claude')?.provider ?? 'subscription';
+  const catalog = host.agentCatalog?.(row.deviceId, row.createdBy, provider) ?? {};
+  const models = row.preference?.deputy?.models ?? BUILTIN_DEPUTY_MODELS.map((text) => resolveModel(text, catalog));
+  // A list set earlier can name an Agent that was logged out since.
+  const choice = models.find((m) => m.choice && catalog[m.choice.agent] !== false)?.choice;
+  return choice ? { ...choice, provider: choice.agent === 'claude' ? provider : null } : null;
 }
 
 export function previewModels(preference: Preference) {

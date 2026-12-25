@@ -58,11 +58,25 @@ function stepsWorld(done = false) {
         input: { command: '/bin/zsh -lc "pnpm test"' },
         result: { text: 'running search tests\n'.repeat(11) + 'expected 2 matches, got 1', truncated: false },
       },
+      12: { cleared: true },
       [run.id]: { input: { command: run.summary } },
     },
   };
   return world;
 }
+
+export const Cleared: Story = {
+  name: '过了保留期限的步骤：那一行还在，展开只有一句说明',
+  parameters: { world: stepsWorld(true) },
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement);
+    await userEvent.click(await page.findByRole('button', { name: /1 次失败.*3 步/ }));
+    await userEvent.click(page.getByRole('button', { name: /Bash git diff/ }));
+    const detail = await page.findByRole('dialog', { name: '步骤详情' });
+    await expect(await within(detail).findByText('这一步的输入和输出过了保留期限，已自动清理。')).toBeVisible();
+    await expect(within(detail).queryByText('没有记下输入')).toBeNull();
+  },
+};
 
 export const Running: Story = {
   name: '长命令运行中，工作中独占一行',

@@ -416,9 +416,29 @@ describe('seen: when it cannot tell', () => {
       ...claudeCall('c2', 'Bash', { command: 'pnpm test' }, '18 pass'),
     ]);
     expect(missing(r, [id], [['nowhere']])).toEqual([0]);
-    r.db.update(asItems).set({ detail: null }).where(eq(asItems.kind, 'tool_call')).run();
+    r.db.update(asItems).set({ detail: null }).where(eq(asItems.toolUseId, 'c1')).run();
     expect(missing(r, [id], [['nowhere']])).toEqual([]);
     expect(pictures(r, id)).toEqual([{ at: now(r) }]);
+  });
+
+  // step-details.ts: a page may be about a picture a session looked at that has been over for more than its days.
+  it('says of nothing that it was not seen once the steps are cleared, whatever tool showed it', async () => {
+    const r = await rig();
+    const shown = async (events: NativeEvent[]) => {
+      const id = await session(r, 'claude', events);
+      expect(pictures(r, id)).toHaveLength(1);
+      r.db.update(asItems).set({ detail: { cleared: true } }).where(eq(asItems.sessionId, id)).run();
+      return id;
+    };
+    const opened = await shown(claudePicture('c1', '/tmp/a.png'));
+    const byTool = await shown(claudeCall('c1', 'mcp__browser__shot', { url: 'http://x' }, '[image]'));
+    for (const id of [opened, byTool]) {
+      expect(pictures(r, id)).toEqual([{ at: now(r) }]);
+      expect(missing(r, [id], [['nowhere']])).toEqual([]);
+    }
+    const delegated = await session(r, 'claude', claudeCall('c1', 'Skill', { skill: 'kb' }, 'Launching skill: kb'));
+    r.db.update(asItems).set({ detail: { cleared: true } }).where(eq(asItems.sessionId, delegated)).run();
+    expect(r.sessions.seen([delegated], look({ texts: [['nowhere']] }))).toBeUndefined();
   });
 
   it('the proxy finds the same in its replica, and says nothing while the replica may lack something', async () => {

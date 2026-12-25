@@ -264,7 +264,7 @@ X-Access-Nonce 的值
 |---|---|
 | master 的推送改到 `landing-design/publish/worker/**` | 只发 Worker 代码，页面保持线上那一版 |
 | 手动，`action=all`，`commit` 写提交 | 这个提交的页面和 Worker 代码 |
-| `pnpm release switch-app` 切完 app 站自动触发 | 同上，发完再做[公布前核对](../../kb/docs/deployment.md)，通过后发 Discord 公告 |
+| 每个正式版公开后自动触发（`pnpm release public` 或 `switch-app`） | 同上，内容没有改动也发，发完再做[公布前核对](../../kb/docs/deployment.md)，通过后发 Discord 公告 |
 | 手动，`action=worker` | 和推送一样，可以用 `commit` 指定提交 |
 | 手动，`action=check` | 不发布，核对线上和它记下的提交一致 |
 | 手动，`action=rollback` | 退回上一个版本，或 `target` 写的版本 |

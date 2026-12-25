@@ -5,11 +5,14 @@ import {
   askBar,
   cancelWords,
   cardHead,
+  changeable,
   closedWords,
+  deputyWords,
   groupHead,
   groupWaiting,
   groupWaits,
   optionKey,
+  questionState,
   type QuestionGroup,
   type QuestionState,
   STATE_WORDS,
@@ -17,7 +20,7 @@ import {
 import type { ThreadEntry } from '../../lib/coordinator-thread.ts';
 import { shortSpan } from '../../lib/coordinator-work.ts';
 import type { WorkerView } from '../../lib/coordinator-view.ts';
-import { GoQuestion, WorkerRef } from './parts.tsx';
+import { ChangeQuestion, GoQuestion, WorkerRef } from './parts.tsx';
 
 // The group card, the 「等你回答」 bar and what one Question is asked with (ui/02-work.md「答题卡」「底部」).
 // The Questions of one call are a group: where the Router asked, and in the session of the Worker they
@@ -45,7 +48,9 @@ export function AskedFor({
 const STATE_ICON: Record<QuestionState, string> = {
   proposed: 'si si-todo',
   open: 'si si-waiting_user',
+  judging: 'si si-working',
   answered: 'si si-done',
+  decided: 'si si-done',
   left: 'si si-todo',
   unsent: 'si si-todo',
   skipped: 'si si-todo',
@@ -74,6 +79,7 @@ export function GroupCard({
   const open = !ended && onOpen && groupWaits(group) ? () => onOpen(group) : undefined;
   // Once nothing of it can be answered, each Question opens for itself.
   const read = useContext(GoQuestion);
+  const change = useContext(ChangeQuestion);
   // The whole card opens the panel; its own links and buttons do what they say.
   const clicked = (event: MouseEvent<HTMLElement>) => {
     if (!(event.target as HTMLElement).closest('button, a')) open?.();
@@ -96,11 +102,11 @@ export function GroupCard({
       </div>
       <ul className="g-rows">
         {group.questions.map((question) => {
-          const words = closedWords(question, ended);
+          const words = closedWords(question, ended) ?? deputyWords(question);
           const why = cancelWords(question);
           const row = (
             <>
-              <QuestionIcon state={question.status} />
+              <QuestionIcon state={ended ? question.status : questionState(question, ended)} />
               <span className="id">Q{question.n}</span>
               <span className="g-words">
                 <span className="g-q">{question.question}</span>
@@ -110,15 +116,32 @@ export function GroupCard({
             </>
           );
           const look = `g-row ${question.status}`;
-          return open || !read ? (
-            <li key={question.n} className={look} data-question={question.n}>
-              {row}
-            </li>
-          ) : (
-            <li key={question.n} data-question={question.n}>
-              <button type="button" className={look} aria-haspopup="dialog" onClick={() => read(question.n)}>
+          const took = !ended && change && changeable(question);
+          if (!took && (open || !read))
+            return (
+              <li key={question.n} className={look} data-question={question.n}>
                 {row}
-              </button>
+              </li>
+            );
+          return (
+            <li key={question.n} className={took ? 'g-took' : undefined} data-question={question.n}>
+              {open || !read ? (
+                <div className={look}>{row}</div>
+              ) : (
+                <button type="button" className={look} aria-haspopup="dialog" onClick={() => read(question.n)}>
+                  {row}
+                </button>
+              )}
+              {took ? (
+                <button
+                  type="button"
+                  className="g-change"
+                  aria-label={`改 Q${question.n}`}
+                  onClick={() => change(question.n)}
+                >
+                  改
+                </button>
+              ) : null}
             </li>
           );
         })}

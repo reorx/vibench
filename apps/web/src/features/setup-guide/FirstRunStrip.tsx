@@ -1,26 +1,18 @@
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router';
+import { useNavigate } from 'react-router';
 import { paths } from '@/app/paths.ts';
 import { useProject, useSetupGuide } from '@/app/queries.ts';
 import { COMMUNITY_URL, DiscordMark } from '@/components/community.tsx';
 import { AGENT_NAMES } from '@/lib/devices.ts';
 import { firstRun } from '@/lib/first-run.ts';
-import { DONE_CLOSED_KEY, stepStatus } from '@/lib/setup-guide.ts';
-import { usePhone } from '../coordinator/CoordinatorFrame.tsx';
+import { afterFirstRun, stepStatus } from '@/lib/setup-guide.ts';
 import type { CoordinatorWork } from '../coordinator/CoordinatorWorkPage.tsx';
 import { Ic } from '../coordinator/parts.tsx';
+import { closeStrip, stripClosed } from './done-strip.ts';
 import { Btn } from './parts.tsx';
 import './setup-guide.css';
 
-function closedBefore(id: string): boolean {
-  try {
-    return localStorage.getItem(DONE_CLOSED_KEY) === id;
-  } catch {
-    return false;
-  }
-}
-
-/** The guide's line under the head of the Coordinator its last step opened; nothing on any other. */
+/** The guide's line under the head of the Coordinator its sixth step opened; nothing on any other. */
 export function FirstRunStrip({
   id,
   work,
@@ -37,14 +29,13 @@ export function FirstRunStrip({
 }) {
   const guide = useSetupGuide().data;
   const navigate = useNavigate();
-  const phone = usePhone();
-  const [closed, setClosed] = useState(() => closedBefore(id));
+  const [closed, setClosed] = useState(() => stripClosed(id));
   const visible = guide?.firstCoordinatorId === id && !closed;
   const project = useProject(visible && !guide.completedAt ? work.projectId ?? undefined : undefined).data;
   if (!visible || !work.meta) return null;
   const agent = work.meta.defaults.router.agent;
   const run = firstRun({
-    completed: guide.completedAt !== null,
+    completed: guide.completedAt !== null || stepStatus(guide, 'first_run') === 'done',
     ended: work.life.state === 'ended',
     router: work.router,
     workers: work.workers,
@@ -56,29 +47,15 @@ export function FirstRunStrip({
   });
   const close = () => {
     setClosed(true);
-    try {
-      localStorage.setItem(DONE_CLOSED_KEY, id);
-    } catch {
-      // Closed for this page, then.
-    }
+    closeStrip(id);
   };
-  if (run.kind === 'done')
+  if (run.kind === 'done') {
+    const left = guide.completedAt ? null : afterFirstRun(guide);
     return (
       <section className="sg-strip end" aria-label="设置向导" role="status">
         <Ic name="check" />
-        <b>设置完成</b>
-        <p>
-          以后在首页写一句话就能开工。
-          {!phone && stepStatus(guide, 'phone') === 'skipped' && (
-            <>
-              手机还没连，想连时去
-              <Link className="sg-link" to={paths.account()}>
-                账号页
-              </Link>
-              。
-            </>
-          )}
-        </p>
+        <b>{left ? '第一个 Coordinator 跑通了' : '设置完成'}</b>
+        <p>{left ? left.text : '以后在首页写一句话就能开工。'}</p>
         <p className="sg-comm">
           <DiscordMark size={14} />
           新版本的消息和用户之间的交流都在 Discord。{' '}
@@ -90,20 +67,25 @@ export function FirstRunStrip({
           <Btn kind="quiet" onClick={onMenu}>
             看配置
           </Btn>
-          <Btn
-            onClick={() => {
-              close();
-              void navigate(paths.home());
-            }}
-          >
-            去首页
-          </Btn>
+          {left ? (
+            <Btn onClick={() => void navigate(paths.welcome(left.step))}>{left.act}</Btn>
+          ) : (
+            <Btn
+              onClick={() => {
+                close();
+                void navigate(paths.home());
+              }}
+            >
+              去首页
+            </Btn>
+          )}
           <button type="button" className="x" aria-label="关掉" onClick={close}>
             ×
           </button>
         </div>
       </section>
     );
+  }
   if (run.kind === 'failed')
     return (
       <section className="sg-strip red" aria-label="设置向导" role="alert">
@@ -131,7 +113,7 @@ export function FirstRunStrip({
   return (
     <section className="sg-strip" aria-label="设置向导" role="status">
       <span className="si si-doing" />
-      <b>设置向导 · 最后一步</b>
+      <b>设置向导 · 第 6 步</b>
       <p>{project?.git === false ? run.text.replace('去读仓库', '去读文件夹') : run.text}</p>
       <div className="acts">
         <Btn kind="quiet" onClick={() => void navigate(paths.welcome('first_run'))}>

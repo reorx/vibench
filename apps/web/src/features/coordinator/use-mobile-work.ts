@@ -11,6 +11,7 @@ import {
   type MobileRound,
   type MobileTarget,
 } from '@/lib/coordinator-mobile.ts';
+import { changeable } from '@/lib/coordinator-question.ts';
 import { workSearch } from '@/lib/deck-work.ts';
 import type { BlockRef, ThreadEntry } from '@/lib/coordinator-thread.ts';
 import { useMobileInbox } from './MobileInbox.tsx';
@@ -24,6 +25,8 @@ type Surface =
   | 'workers'
   | 'worker'
   | 'answer'
+  /** What the deputy took and the user has not looked at. */
+  | 'decided'
   /** The files that wait to be reviewed, all of them. */
   | 'reviews'
   /** The note on the Flag of the card, to report it as handled. */
@@ -105,7 +108,8 @@ export function useMobileWork(
   const answer =
     asked &&
     summary.state === 'open' &&
-    detail.questions.some((item) => item.askedEntry === asked.askedEntry && item.status === 'open');
+    (changeable(asked) ||
+      detail.questions.some((item) => item.askedEntry === asked.askedEntry && item.status === 'open'));
   const direct: Surface | undefined =
     worker && detail.workers.some((w) => w.name === worker)
       ? 'worker'
@@ -303,6 +307,7 @@ export function useMobileWork(
               item !== 'record' &&
               item !== 'recap' &&
               item !== 'commands' &&
+              item !== 'decided' &&
               item !== 'search' &&
               item !== 'issue',
           ) ?? direct,

@@ -26,8 +26,9 @@ import {
 } from '../host.ts';
 import type { RunnerResult } from '../runner.ts';
 import { sessionRow } from '../context.ts';
-import { asEvents, asItems, asOutbox, asSessions, type ItemRow } from '../schema.ts';
+import { asEvents, asItems, asOutbox, asSessions, type ItemRow, OWN_TABLES } from '../schema.ts';
 import type { Sessions } from '../sessions.ts';
+import { createStepClearing } from '../step-details.ts';
 import { clearOffline } from '../wait.ts';
 import { storeIdOf } from './boot.ts';
 import type { RequestBody } from '../items.ts';
@@ -116,6 +117,7 @@ export interface DeviceSync {
   /**
    * Each second: pushes what is due, forgets Claude API keys not taken, clears old sessions once a day. The first
    * clean-up waits until no session is on its way back after the restart: it may hold everything up for a second.
+   * The input and output of old steps go in small batches, one each second, once a day too and after each welcome.
    */
   tick(at?: Date): void;
   close(): void;
@@ -255,6 +257,9 @@ export function createDeviceSync(options: DeviceSyncOptions): DeviceSync {
   const claudeApiAsked = new Map<string, { sessionId: string; at: number }>();
   let lastCleanup: number | undefined;
   let rewritten = false;
+  const clearSteps = createStepClearing({ db, tables: OWN_TABLES, meta: asMeta, log });
+  /** Old steps may be left to clear. */
+  let clearing = false;
 
   const syncRow = (tx: Tx, sessionId: string) => tx.select().from(asSync).where(eq(asSync.sessionId, sessionId)).get();
   const send = (frame: SessionsUpMessage) => {
@@ -280,6 +285,8 @@ export function createDeviceSync(options: DeviceSyncOptions): DeviceSync {
     return JSON.parse(kept.value) as DeclineWords;
   };
   const codexDeclined: DeclinedText = (why) => codexDeclinedText(declineWords())(why);
+  /** 0 before the first welcome that says it: nothing is cleared then. */
+  const stepDetailDays = (): number => config?.stepDetailDays ?? Number(kept('step_detail_days') ?? 0);
 
   // ---- observations (D17): written with a change number of their own ----
 
@@ -711,6 +718,7 @@ export function createDeviceSync(options: DeviceSyncOptions): DeviceSync {
       .get() !== undefined;
 
   const cleanUp = (at: number) => {
+    clearing = true;
     const cutoff = new Date(at - COMMAND_AND_DETACH_RETENTION_MS).toISOString();
     const endedBy = (time: string) =>
       db
@@ -910,6 +918,7 @@ export function createDeviceSync(options: DeviceSyncOptions): DeviceSync {
         if (given.serverUrl !== undefined) keep(tx, 'server_url', given.serverUrl);
         keep(tx, 'idle_timeout_ms', String(given.idleTimeoutMs));
         keep(tx, 'auto_resume', String(given.autoResume));
+        keep(tx, 'step_detail_days', String(given.stepDetailDays));
         for (const sessionId of listed) if (!said.get(sessionId)?.known) detach(tx, sessionId);
         for (const entry of welcome.sync) {
           const state = syncRow(tx, entry.sessionId);
@@ -926,6 +935,8 @@ export function createDeviceSync(options: DeviceSyncOptions): DeviceSync {
       });
       missing = gone;
       welcomed = true;
+      // The days may be others now.
+      clearing = true;
       // What the server has to have before the commands may come (step 4): the rows as they are now, the
       // events that can go now.
       for (const state of db.select().from(asSync).where(eq(asSync.detached, false)).all()) {
@@ -1059,6 +1070,7 @@ export function createDeviceSync(options: DeviceSyncOptions): DeviceSync {
       dropDeadSecrets();
       if (lastCleanup === undefined ? !comingBack() : when - lastCleanup >= CLEANUP_EVERY_MS) cleanUp(when);
       if (!rewritten) rewritten = rewriteEventBatch(db, log);
+      if (clearing && !comingBack()) clearing = clearSteps(new Date(when), stepDetailDays());
       pumpAll();
     },
     close() {

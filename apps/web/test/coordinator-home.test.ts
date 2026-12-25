@@ -183,7 +183,7 @@ describe('Router 要不要人管看 attention 里有没有它（10a）', () => {
   it('请你审阅的一条：标题写第一个，另外几个写个数；第二行写要看什么，没写就用 Coordinator 补的那句', () => {
     const asked = (forUser: string | null, note: string | null, ...more: string[]) => {
       const artifacts = ['截图', ...more].map((title, index) => ({ id: `A${index + 3}-1`, title, forUser }));
-      const review = { kind: 'review', entry: 12, artifacts, note, since: at(15) } as const;
+      const review = { kind: 'review', entry: 12, artifacts, note, since: at(15), due: null } as const;
       const [item] = inboxGroups([coordRow('c1', { attention: [review] })], NOW)[0]!.items;
       return [item!.title, item!.sub, item!.target];
     };

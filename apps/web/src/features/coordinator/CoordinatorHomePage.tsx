@@ -484,6 +484,11 @@ function HomeRow({
         <span className="t2">
           {look.line}
           {look.wait ? <span className={`sep-dot ${look.wait.tone}`}>{look.wait.text}</span> : null}
+          {look.marks.map((mark) => (
+            <span key={mark} className="sep-dot whitespace-nowrap">
+              {mark}
+            </span>
+          ))}
         </span>
       </span>
       <span className="tm">{look.ago}</span>

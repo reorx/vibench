@@ -3,6 +3,7 @@ import type { ApiClient } from '@/lib/api/client.ts';
 import type { FakeVersion } from './agent-versions.ts';
 import type { HeldUpload } from './attachments.ts';
 import type { SetupGuide } from '@vibench/http';
+import type { InstallFacts } from '@/lib/app-install.ts';
 import type { ConnectionMode } from '@/lib/connection/version-control.ts';
 import type { VersionPair } from '@/lib/connection/versions.ts';
 
@@ -515,6 +516,8 @@ export interface World {
   issueChoices?: { choices: IssueChoices; updatedAt: string };
   /** The account's colours and categories (外观) as the user saved them and when; the signal preset with nothing changed without. */
   appearance?: { settings: AppearanceSettings; updatedAt: string };
+  /** What this browser says of installing the page as an App (fake-server/install.ts). */
+  install?: InstallWorld;
   /** 设置向导 as it stands (fake-server/setup-guide.ts); without it, over. */
   setupGuide?: SetupGuide;
   /** What the guide's device would run a Coordinator on, before there is a project. */
@@ -561,3 +564,6 @@ export interface World {
   /** Calls that do not work the way the server normally answers. */
   answers: Partial<Record<keyof ApiClient, Answer>>;
 }
+
+/** What differs from a Mac's Chrome that offers its dialog, and what the user presses in it: 安装 without `answer`. */
+export type InstallWorld = Partial<InstallFacts> & { answer?: 'dismissed' };

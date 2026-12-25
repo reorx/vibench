@@ -67,7 +67,7 @@ import { coordinatorQuota } from '@/lib/coordinator-quota.ts';
 import { updateOffer } from '@/lib/coordinator-talk.ts';
 import { workerDraftKey } from '@/lib/coordinator-draft.ts';
 import type { Outgoing } from '@/lib/coordinator-outbox.ts';
-import { groupWaits, questionGroups } from '@/lib/coordinator-question.ts';
+import { changeable, groupWaits, questionGroups } from '@/lib/coordinator-question.ts';
 import type { CoordinatorOverview, CoordinatorThreadShown } from '@/lib/coordinator-sync.ts';
 import { emptyThreadCache, hasNewer, threadShown } from '@/lib/coordinator-thread-cache.ts';
 import { sentDirectTo, type ThreadEntry } from '@/lib/coordinator-thread.ts';
@@ -389,10 +389,10 @@ const Opened = memo(function Opened({
   });
   useEffect(() => outbox.onReceived((key, row, entry) => received(key, row, entry)), [outbox]);
   useSyncExternalStore(answerDrafts.subscribe, answerDrafts.version);
-  // A group with nothing open is closed for good: its draft says nothing any more.
+  // A group with nothing to answer or to change is closed for good: its draft says nothing any more.
   useEffect(() => {
     for (const group of questionGroups(detail.questions))
-      if (!groupWaits(group)) answerDrafts.clear(id, group.askedEntry);
+      if (!groupWaits(group) && !group.questions.some(changeable)) answerDrafts.clear(id, group.askedEntry);
   }, [id, detail.questions]);
   const attempt = (run: () => Promise<unknown>, failed: (error: unknown) => string) => {
     setCommandError(null);
@@ -587,17 +587,23 @@ const Opened = memo(function Opened({
         change: (group, change) => answerDrafts.change(id, group, change),
         sending: (group) => answerDrafts.sending(id, group),
         failures: answerDrafts.failures(id),
-        submit: (group, { answers, note }) => {
+        submit: (group, { answers, note, change }) => {
           setCommandError(null);
           return answerDrafts.submit(
             id,
             group,
-            () => sync.coordinators.answerGroup(id, group, answers, note),
+            () => sync.coordinators.answerGroup(id, group, answers, note, change),
             (error) => commandFailure('answer', error),
+            change ? answers.map(({ n }) => n) : undefined,
           );
         },
         readEntry: (seq) => sync.coordinators.readEntry(id, seq),
         afterCancelled,
+      }}
+      deputySeen={{
+        seq: summary.deputySeenSeq,
+        // Not told, the line comes back with the next read: nothing the user has to act on.
+        onSeen: (seq) => void sync.coordinators.markDeputySeen(id, seq).catch((error) => console.warn(error)),
       }}
       onOpenWorker={
         mobile
@@ -670,6 +676,7 @@ const Opened = memo(function Opened({
       onRetry={ended ? undefined : () => command('retry', () => retry.mutateAsync())}
       onReloadPreference={ended ? undefined : () => sync.coordinators.reloadPreference(id)}
       onQuotaAlerts={ended ? undefined : (on) => sync.deck.setQuotaAlerts(id, meta.projectId, on)}
+      onGuidelines={ended ? undefined : (input) => sync.coordinators.setGuidelines(id, input)}
       threshold={ended ? undefined : threshold}
       onSwitchRouterModel={ended ? undefined : switchModel.mutateAsync}
       onSwitchRouter={ended ? undefined : () => switchRouter.mutateAsync()}

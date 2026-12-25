@@ -1,13 +1,15 @@
 import { expect, onTestFinished } from '@vibench/test-kit';
 import { asc } from 'drizzle-orm';
 import { cancelled, hiddenFromRouter, saidInSession } from '../../src/entries.ts';
-import { crdEntries, type EntryRow } from '../../src/schema.ts';
+import { isDeputy } from '../../src/components/deputy.ts';
+import { crdEntries, crdWorkers, type EntryRow } from '../../src/schema.ts';
 import type { TestDb } from './db.ts';
 
 // Check every test world's Thread for entries the Router cannot see. Require independent evidence
-// of private speech, cancelled words, an idle record kept on the Thread for the user, or the quota alerts switched
-// with none in force.
-function unexplainedHidden(rows: EntryRow[]): EntryRow[] {
+// of private speech, cancelled words, an idle record kept on the Thread for the user, the quota alerts switched
+// with none in force, guidelines the Router changed itself, or what is said with the deputy (deputies: coordinator/name)
+// and what it made of a group of which it took none.
+function unexplainedHidden(rows: EntryRow[], deputies: ReadonlySet<string>): EntryRow[] {
   const taken = new Set<string>();
   const said = new Set<string>();
   const previous = new Map<string, EntryRow>();
@@ -48,12 +50,18 @@ function unexplainedHidden(rows: EntryRow[]): EntryRow[] {
     const turn = onlySaid(e);
     if (!hiddenFromRouter(e)) return false;
     if (cancelled(e)) return e.kind !== 'user.message' || e.inBatch !== null || e.inputId !== null;
+    if (e.kind === 'user.message' && deputies.has(key + e.to)) return !saidInSession(e) || e.inBatch !== null;
+    if (e.kind === 'worker.turn_end' && deputies.has(key + e.from)) return e.to !== null || e.inBatch !== null;
+    if (e.kind === 'system.event' && e.content.event === 'question_decided')
+      return e.inBatch !== null || !Array.isArray(e.content.decided) || e.content.decided.length > 0;
     if (e.kind === 'user.message') return !taken.has(key + e.to) || !saidInSession(e);
     if (e.kind === 'worker.turn_end') return !taken.has(key + e.from) || !turn;
     if (e.kind === 'system.event' && e.content.event === 'worker_idle')
       return e.expects !== null || e.inBatch !== null || !Array.isArray(e.content.tasks) || !e.content.tasks.length;
     if (e.kind === 'system.event' && e.content.event === 'quota_alerts_switched')
       return e.inBatch !== null || !Array.isArray(e.content.inForce) || e.content.inForce.length > 0;
+    if (e.kind === 'system.event' && e.content.event === 'guidelines_changed')
+      return e.inBatch !== null || e.content.by !== 'router';
     return !privateDelivery(e) && !privateFile(e);
   });
 }
@@ -65,6 +73,14 @@ export function checkHiddenAtEnd(testDb: () => TestDb, atEnd: (run: () => void) 
     // A test that closed the database itself (a restart that failed) has no Thread left to read.
     if (!db.client.isOpen) return;
     const rows = db.db.select().from(crdEntries).orderBy(asc(crdEntries.coordinatorId), asc(crdEntries.seq)).all();
-    expect(unexplainedHidden(rows).map((e) => `${e.coordinatorId} E:${e.seq} ${e.kind}`)).toEqual([]);
+    const deputies = new Set(
+      db.db
+        .select()
+        .from(crdWorkers)
+        .all()
+        .filter(isDeputy)
+        .map((worker) => worker.coordinatorId + '/' + worker.name),
+    );
+    expect(unexplainedHidden(rows, deputies).map((e) => `${e.coordinatorId} E:${e.seq} ${e.kind}`)).toEqual([]);
   });
 }

@@ -51,7 +51,7 @@ test('live gets the X.Y.Z package itself, and only then is that version made pub
   const w = await prepared(t);
   const dry = await w.run(['--confirm', w.confirm, '--dry-run']);
   assert.equal(dry.status, 0, dry.stderr + dry.stdout);
-  assert.match(dry.stdout, /公开 +1\.4\.0：.*a1b2c3d4e5f6/);
+  assert.match(dry.stdout, /公开 +1\.4\.0：.*a1b2c3d4e5f6.*Discord 公告/);
   assert.deepEqual(dry.calls, QUERIES);
   assert.ok(!existsSync(join(w.repo, 'tmp/deploy-all')), 'a plan takes no lock');
 
@@ -209,13 +209,14 @@ test('of two releases at the same time the second stops at once and says who is 
   assert.ok(!existsSync(join(w.state, 'second-calls')), 'it did nothing');
 });
 
-test('--local-only keeps a version that is ready to itself: a -local package, nothing public, the shorter checks', async (t) => {
+// The website and the announcement on Discord are the last steps of `release public`, and nothing else starts them.
+test('--local-only keeps a version that is ready to itself: a -local package, nothing public or announced, the shorter checks', async (t) => {
   const w = await prepared(t);
   for (const mode of ['--dry-run', '--yes']) {
     const r = await w.run(['--local-only', mode]);
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /live +\S+ → /);
-    assert.doesNotMatch(r.calls.join('\n') + r.stdout, /release public|typecheck|公开|stable/);
+    assert.doesNotMatch(r.calls.join('\n') + r.stdout, /release public|typecheck|公开|公告|stable/);
   }
 });
 });

@@ -82,6 +82,8 @@ export interface ProxyWorldOptions {
   offlineGraceMs?: number;
   /** The users of the sessions: every owner's events are taken by OWNER's handler. */
   autoTake?: boolean;
+  /** Both sides': the server's own and what its welcome says (default 0: no step is cleared). */
+  stepDetailDays?: number;
 }
 
 export class ProxyWorld {
@@ -126,6 +128,8 @@ export class ProxyWorld {
   private pending: Pending[] = [];
   private reply: ((message: SessionsDownMessage) => void) | undefined;
   private uuids = 0;
+  /** The server's configuration: another value counts from its next restart, and the device's next welcome. */
+  stepDetailDays: number;
   /** Goes up on every command, answer, frame and reply on the link: settle waits until it stays put. */
   private activity = 0;
   private ids = 0;
@@ -135,6 +139,7 @@ export class ProxyWorld {
     this.server = server;
     this.store = store;
     this.options = options;
+    this.stepDetailDays = options.stepDetailDays ?? 0;
     this.device = this.makeDevice(store);
     this.proxy = this.makeProxy();
   }
@@ -179,6 +184,7 @@ export class ProxyWorld {
         return { ok: true, claudeAuth: { mode: 'api_key', apiKey: `key-of-${userId}` }, version: 'v1' };
       },
       offlineGraceMs: this.options.offlineGraceMs ?? 30_000,
+      stepDetailDays: this.stepDetailDays,
       log: this.log,
       onSynced: (deviceId) => {
         this.synced.push({
@@ -290,7 +296,7 @@ export class ProxyWorld {
       hello: (deviceId, hello) => {
         const sync = proxy.onHello(deviceId, hello);
         proxy.onReady(deviceId);
-        return { sync, sessionsConfig: CONFIG };
+        return { sync, sessionsConfig: { ...CONFIG, stepDetailDays: this.stepDetailDays } };
       },
       frame: (deviceId, frame, reply) => {
         if (connection !== this.connection) return;

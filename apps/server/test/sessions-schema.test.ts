@@ -9,6 +9,7 @@ import {
   asCommands,
   asDeviceStores,
   asReplicaItems,
+  asReplicaMeta,
   asReplicaOutbox,
   asReplicaSessions,
   asReplicaSync,
@@ -168,6 +169,7 @@ describe('the sessions and Coordinator packages’ tables (K23)', () => {
         await generateDrizzleJson({
           asReplicaSessions,
           asReplicaItems,
+          asReplicaMeta,
           asReplicaSync,
           asReplicaOutbox,
           asCommands,
@@ -182,6 +184,7 @@ describe('the sessions and Coordinator packages’ tables (K23)', () => {
       'as_commands',
       'as_device_stores',
       'as_replica_items',
+      'as_replica_meta',
       'as_replica_outbox',
       'as_replica_sessions',
       'as_replica_sync',
@@ -206,6 +209,8 @@ describe('the sessions and Coordinator packages’ tables (K23)', () => {
       'crd_tasks',
       'crd_worker_sessions',
       'crd_workers',
+      'crd_worktree_uses',
+      'crd_worktrees',
     ]);
     expect(migrated.get('crd_workers')?.columns.get('tasks_after')).toMatchObject({
       type: 'integer',

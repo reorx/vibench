@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { commandText } from '@/lib/worker-steps.ts';
+import { commandText, STEP_CLEARED } from '@/lib/worker-steps.ts';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/app/runtime.ts';
 import type { ToolCallItem } from '@/lib/api/types.ts';
@@ -21,6 +21,7 @@ export function CallDetail({ call }: { call: ToolCallItem }) {
       </p>
     );
   if (!item.data) return <p className="call-detail">正在读这一步</p>;
+  if (item.data.detail?.cleared) return <p className="call-detail">{STEP_CLEARED}</p>;
   const { input, result } = item.data.detail ?? {};
   const command =
     typeof input?.command === 'string' && (call.name === 'Bash' || call.name === 'commandExecution')

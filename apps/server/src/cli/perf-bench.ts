@@ -133,6 +133,7 @@ function openRuntime(path: string, now: () => Date): Runtime {
     VIBENCH_DB_PATH: path,
     VIBENCH_PORT: '0',
     VIBENCH_ARTIFACT_RETENTION_DAYS: '0',
+    VIBENCH_STEP_DETAIL_RETENTION_DAYS: '0',
     VIBENCH_MIGRATION_BACKUP: 'off',
     VIBENCH_UPDATE_CHECK: 'false',
     VIBENCH_AUTO_RESUME: 'false',

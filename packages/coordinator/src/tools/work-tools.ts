@@ -9,14 +9,16 @@ import {
   cancelQuestion,
   openWorkerQuestionIds,
 } from '../components/questions.ts';
+import { isDeputy, isJudging, questionGroup } from '../components/deputy.ts';
 import { requestReview, REVIEW_LIMIT, withdrawReview } from '../components/reviews.ts';
 import { hasWaitingInputs } from '../entries.ts';
-import { recordWorkerInput } from '../store.ts';
 import { peerText, workerPeerMessage } from '@vibench/prompts';
+import { askDeputy } from '../workers/deputy.ts';
 import { currentSession, sendToWorker, workerRow } from '../workers/sessions.ts';
 import { refuse } from '../refusal.ts';
 import { z } from 'zod';
 import {
+  DEPUTY_LOOKS,
   QUESTION_LIMIT,
   proposedReceipt,
   devicePathReminder,
@@ -31,13 +33,29 @@ import {
   workResult,
   workerMessage,
   workerInterrupted,
+  worktreesLeft,
+  worktreeStands,
 } from '@vibench/prompts';
 import { addWorkerNote, createTask, dropTask, setTaskStatus } from '../components/tasks.ts';
 import { openFlag, updateFlag } from '../components/flags.ts';
-import { openWorker, messageWorker, archiveWorker, interruptWorker } from '../workers/registry.ts';
+import {
+  openWorker,
+  messageWorker,
+  archiveWorker,
+  interruptWorker,
+  type NewWorker,
+  workerToOpen,
+} from '../workers/registry.ts';
 import { workerComposer } from '../composer/first-input.ts';
 import { type Ctx, coordinatorRow } from '../context.ts';
 import type { Tx } from '../host.ts';
+import type { CoordinatorRow, WorktreeRow } from '../schema.ts';
+import { patchWorktree, recordWorkerInput } from '../store.ts';
+import { checkRequest, type MadeWorktree, makeWorktree, usableWorktree } from '../worktrees/device.ts';
+import { gitOf } from '../worktrees/lines.ts';
+import { worktreesOfWorker } from '../worktrees/records.ts';
+import { ROUTER } from '../worktrees/usage.ts';
+import { madeText } from './worktree-tools.ts';
 import { mentionsDevicePath } from '../files/mentions.ts';
 import { missingIds } from '../components/decisions.ts';
 import { quoted } from './quotes.ts';
@@ -59,6 +77,7 @@ function tool<S extends z.ZodRawShape>(
   shape: S,
   handler: ToolDef<z.infer<z.ZodObject<S>>>['handler'],
   words?: Partial<Record<keyof S, string>>,
+  more?: Pick<ToolDef<z.infer<z.ZodObject<S>>>, 'waits' | 'prepare'>,
 ): ToolDef {
   const described = describedArgs(shape, words);
   const def = {
@@ -67,6 +86,7 @@ function tool<S extends z.ZodRawShape>(
     args: z.object(described),
     sideEffect: true,
     handler,
+    ...more,
   } as ToolDef;
   if (name === 'open_worker')
     def.describe = ({ preference }) =>
@@ -100,7 +120,8 @@ export function workerMessageTool(ctx: Ctx): ToolDef<{ name: string; message: st
         committedRefusal: peerText.refused(name, reason),
       });
       if (name === from) return refused('self');
-      if (!target) return refused('missing');
+      // The deputy is in no list of theirs.
+      if (!target || isDeputy(target)) return refused('missing');
       if (target.status === 'archived') return refused('archived');
       if (!currentSession(tx, id, name)) return refused('session');
       if (target.takenOverAt) return refused('taken');
@@ -210,6 +231,12 @@ function pathReminder(
   return found.length ? devicePathReminder(found, by) : '';
 }
 
+/** With autopilot on, the Questions just asked go to the deputy; the words that say so, '' when they do not. */
+function deputyLooks(ctx: Ctx, tx: Tx, id: string, entry: number): string {
+  const asked = questionGroup(tx, id, entry).filter(isJudging);
+  return askDeputy(ctx, tx, id, asked, entry) ? DEPUTY_LOOKS : '';
+}
+
 export function proposeQuestionsTool(ctx: Ctx): ToolDef {
   return tool('propose_questions', { questions: group }, (tx, { caller, seq, worker }, a) => {
     if (worker!.takenOverAt) refuse({ kind: 'worker_taken_over', proposing: true });
@@ -217,6 +244,12 @@ export function proposeQuestionsTool(ctx: Ctx): ToolDef {
     const reminder = pathReminder(ctx, tx, caller.coordinatorId, a.questions, refs, 'worker', worker!.cwd);
     return { text: proposedReceipt(refs) + (reminder && ' ' + reminder), links: refs };
   });
+}
+
+/** What a call made, then what there is to say of it. */
+function sentences(made: string, ...more: string[]): string {
+  const said = more.filter(Boolean).join(' ');
+  return said ? `${made}. ${said}` : made;
 }
 
 const taskWrite = (def: ToolDef): ToolDef => ({ ...def, taskWrite: true });
@@ -279,6 +312,93 @@ const dropTaskTool = (ctx: Ctx) =>
 /** The Task writes a Worker may be given. */
 export const workerTaskTools = (ctx: Ctx): ToolDef[] => [createTaskTool(ctx, false), dropTaskTool(ctx)];
 
+const newWorker = {
+  name: string,
+  message: string,
+  quote,
+  role: z.string().optional(),
+  task: task.optional(),
+  new_task: z.object(describedArgs(quotingTask, QUOTING_WORDS)).optional(),
+  worktree: opt,
+  new_worktree: opt,
+  cwd: opt,
+  agent: z.enum(['claude', 'codex', 'agy']).optional(),
+  provider: z.enum(['subscription', 'api']).optional(),
+  model: opt,
+  effort: opt,
+  can_write_tasks: z.boolean().optional(),
+};
+type NewWorkerArgs = z.infer<z.ZodObject<typeof newWorker>>;
+
+/** What a call opens: the quotes written out, its Task created. */
+function workerInput(ctx: Ctx, tx: Tx, id: string, { quote, new_task, ...a }: NewWorkerArgs, entry: number) {
+  if (a.task && new_task) refuse({ kind: 'two_tasks' });
+  const message = quoted(tx, id, a.message, quote);
+  const created = new_task && addTask(ctx, tx, id, new_task, { entry, by: 'router' });
+  const task = created?.task ?? a.task;
+  const input: NewWorker = { ...a, message, task: optionalNum(task), worktree: undefined, canWriteTasks: a.can_write_tasks };
+  return { input, task, created, args: { ...a, message, ...(created && { task, new_task: created.args }) } };
+}
+
+/** Runs it and takes back all it wrote: what it refuses is thrown. */
+function tryOut(ctx: Ctx, run: (tx: Tx) => void): void {
+  const undo = new Error('undone');
+  try {
+    ctx.db.transaction((tx) => {
+      run(tx);
+      throw undo;
+    });
+  } catch (error) {
+    if (error !== undo) throw error;
+  }
+}
+
+/** The worktree its session is opened in: the new one, or the one named. */
+function worktreeOf(ctx: Ctx, tx: Tx, coordinator: CoordinatorRow, a: NewWorkerArgs, made?: MadeWorktree) {
+  if ([a.worktree, a.new_worktree, a.cwd].filter((place) => place !== undefined).length > 1)
+    refuse({ kind: 'worktree_place' });
+  if (made) return made.row;
+  return a.worktree === undefined ? undefined : usableWorktree(ctx, tx, { coordinator, by: ROUTER }, a.worktree);
+}
+
+/** Its Task is known only once the Worker is opened with it. */
+function recordTask(tx: Tx, worktree: WorktreeRow, task: number | undefined): void {
+  if (task !== undefined) patchWorktree(tx, worktree, { task });
+}
+
+const openWorkerTool = (ctx: Ctx) =>
+  tool(
+    'open_worker',
+    newWorker,
+    (tx, { caller, coordinator, seq }, a, prepared) => {
+      const id = caller.coordinatorId;
+      const made = prepared as MadeWorktree | undefined;
+      const worktree = worktreeOf(ctx, tx, coordinator, a, made);
+      const { input, task, created, args } = workerInput(ctx, tx, id, a, seq);
+      if (made) recordTask(tx, made.row, input.task);
+      const { worker } = openWorker(ctx, tx, id, { ...input, worktree }, seq, workerComposer(tx, id, ctx.host));
+      const only = worker.readOnly && worker.agent !== 'claude' ? worker.agent : undefined;
+      return {
+        text: [workerOpened(a.name, only, created?.task), ...(made ? [madeText(made)] : [])].join(' '),
+        links: [a.name, ...(task ? [task] : [])],
+        ...(a.quote || created ? { args } : {}),
+      };
+    },
+    undefined,
+    {
+      waits: (a) => a.new_worktree !== undefined,
+      // What can be told before is told before: a worktree made for a Worker that is not opened stays.
+      async prepare({ coordinator }, a) {
+        const maker = { coordinator, by: ROUTER };
+        const request = { name: a.new_worktree! };
+        worktreeOf(ctx, ctx.db, coordinator, a);
+        checkRequest(ctx, maker, request);
+        tryOut(ctx, (tx) => workerToOpen(ctx, tx, coordinator.id, workerInput(ctx, tx, coordinator.id, a, 0).input));
+        return { ok: true, value: await makeWorktree(ctx, maker, request), stands: worktreeStands(request.name) };
+      },
+    },
+  );
+
 /** The Router's. */
 export function workTools(ctx: Ctx): ToolDef[] {
   return [
@@ -296,12 +416,13 @@ export function workTools(ctx: Ctx): ToolDef[] {
           const refs = releaseQuestions(tx, id, a.release.map(num), seq, ctx.now(), (db, sid, item) =>
             ctx.router.inputDelivered(db, sid, item),
           );
-          return { text: refs.join(', '), links: refs };
+          return { text: sentences(refs.join(', '), deputyLooks(ctx, tx, id, seq)), links: refs };
         }
         if (!a.questions) refuse({ kind: 'question_mode' });
         const worker = a.for_worker === undefined ? undefined : workerRow(tx, id, a.for_worker);
         if (a.for_worker !== undefined) {
           if (!worker) refuse({ kind: 'unknown_worker' });
+          if (isDeputy(worker)) refuse({ kind: 'deputy_worker' });
           if (worker.status !== 'active') refuse({ kind: 'archived_worker' });
         }
         const refs = askQuestions(
@@ -315,7 +436,7 @@ export function workTools(ctx: Ctx): ToolDef[] {
           attempt?.batch,
         );
         const reminder = pathReminder(ctx, tx, id, a.questions, refs, 'router', worker?.cwd);
-        return { text: refs.join(', ') + (reminder && '. ' + reminder), links: refs };
+        return { text: sentences(refs.join(', '), deputyLooks(ctx, tx, id, seq), reminder), links: refs };
       },
     ),
     tool('cancel_question', { id: questionId, reason: string }, (tx, { caller }, a) => {
@@ -340,47 +461,7 @@ export function workTools(ctx: Ctx): ToolDef[] {
       },
       { artifacts: 'withdrawnArtifacts' },
     ),
-    tool(
-      'open_worker',
-      {
-        name: string,
-        message: string,
-        quote,
-        role: z.string().optional(),
-        task: task.optional(),
-        new_task: z.object(describedArgs(quotingTask, QUOTING_WORDS)).optional(),
-        cwd: opt,
-        agent: z.enum(['claude', 'codex', 'agy']).optional(),
-        provider: z.enum(['subscription', 'api']).optional(),
-        model: opt,
-        effort: opt,
-        can_write_tasks: z.boolean().optional(),
-      },
-      (tx, { caller, seq }, { quote, new_task, ...a }) => {
-        const id = caller.coordinatorId;
-        if (a.task && new_task) refuse({ kind: 'two_tasks' });
-        const message = quoted(tx, id, a.message, quote);
-        const created = new_task && addTask(ctx, tx, id, new_task, { entry: seq, by: 'router' });
-        const task = created?.task ?? a.task;
-        const { worker } = openWorker(
-          ctx,
-          tx,
-          id,
-          { ...a, message, task: optionalNum(task), canWriteTasks: a.can_write_tasks },
-          seq,
-          workerComposer(tx, id, ctx.host),
-        );
-        return {
-          text: workerOpened(
-            a.name,
-            worker.readOnly && worker.agent !== 'claude' ? worker.agent : undefined,
-            created?.task,
-          ),
-          links: [a.name, ...(task ? [task] : [])],
-          ...(quote || created ? { args: { ...a, message, ...(created && { task, new_task: created.args }) } } : {}),
-        };
-      },
-    ),
+    openWorkerTool(ctx),
     tool(
       'message_worker',
       { name: string, message: string, quote, task: task.optional() },
@@ -408,7 +489,14 @@ export function workTools(ctx: Ctx): ToolDef[] {
     tool('archive_worker', { name: string }, (tx, { caller }, a) => {
       const tasks = archiveWorker(ctx.host, tx, caller.coordinatorId, a.name).map(taskId);
       const refs = openWorkerQuestionIds(tx, caller.coordinatorId, a.name);
-      return { text: workResult('archived', tasks) + openQuestionReminder(refs), links: [a.name, ...tasks, ...refs] };
+      const left = worktreesOfWorker(tx, coordinatorRow(tx, caller.coordinatorId)!, a.name);
+      return {
+        text:
+          workResult('archived', tasks) +
+          openQuestionReminder(refs) +
+          worktreesLeft(left.map((row) => ({ name: row.name, ...gitOf(row) }))),
+        links: [a.name, ...tasks, ...refs],
+      };
     }),
     createTaskTool(ctx, true),
     dropTaskTool(ctx),

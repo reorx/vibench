@@ -1,10 +1,18 @@
 import { ROUTER_AGENTS } from './preference/router-agents.ts';
 import type { Preference } from './preference/schema.ts';
-import { applyPreference, changePreference, followCatalog, type Inspection } from './preference/runtime.ts';
+import {
+  applyPreference,
+  changePreference,
+  deputyChoice,
+  followCatalog,
+  type Inspection,
+} from './preference/runtime.ts';
+import { writeGuidelines } from './preference/own-guidelines.ts';
 import { alertsInForce } from './clocks/quota-alert.ts';
 import { effectiveFeatures, featureOn } from './features.ts';
 import { HANDLED_DEFAULT_NOTE, isBlank, QUESTIONS_CANCELLED_REASON, WORKER_HANDBACK } from '@vibench/prompts';
 import { flagRow, forgetReport, reportFlag } from './components/flags.ts';
+import { isDeputy, startJudging, stopJudging } from './components/deputy.ts';
 import { cancelWorkerQuestions, openWorkerQuestionIds, saveGroupAnswer } from './components/questions.ts';
 import { addressee, mentionedName } from './control/address.ts';
 import { messageLinks, type MessageRef } from './components/message-refs.ts';
@@ -27,12 +35,14 @@ import {
 } from './store.ts';
 import { lastRouterSession, openAttempt } from './control/router.ts';
 import { cancelled, hasWaitingInputs } from './entries.ts';
+import { archiveDeputy, askDeputy } from './workers/deputy.ts';
 import { acceptDeferredInput, sendToWorker, stopActiveWorkers, workerRow } from './workers/sessions.ts';
 import {
   archiveWorker as archiveSession,
   interruptWorker as interruptSession,
   reactivate,
 } from './workers/registry.ts';
+import { requireWorktree, tellLostWorktrees } from './worktrees/restore.ts';
 import { WorkRuleError } from './refusal.ts';
 import { forgetDeliveries, forgetDelivery, scheduleDeliveries } from './control/attachments.ts';
 import { scheduleReplyFiles } from './files/reply-files.ts';
@@ -42,6 +52,7 @@ import { readEntry } from './reads.ts';
 import type { EntryRow } from './schema.ts';
 import type {
   AttemptVia,
+  AutopilotSwitchedContent,
   EndCause,
   HandedBackContent,
   WorkerReactivatedContent,
@@ -179,8 +190,8 @@ export function checkDefaults(defaults: RoleDefaults): void {
   if (!ROUTER_AGENTS.includes(defaults.router.agent)) refuse('this agent cannot run the Coordinator');
 }
 
-export function rename(ctx: Ctx, id: string, title: string): void {
-  ctx.db.transaction((tx) => {
+export function rename(ctx: Ctx, id: string, title: string, scope?: CoordinatorTransaction): void {
+  command(ctx, scope, (tx) => {
     requireState(tx, id, 'open');
     const trimmed = title.trim();
     if (!trimmed || TITLE_BREAK.test(trimmed) || Array.from(trimmed).length > TITLE_LIMIT)
@@ -194,8 +205,8 @@ export function rename(ctx: Ctx, id: string, title: string): void {
  * Whether this Coordinator gets quota alerts; as it is already, nothing happens. Turned off, the alerts in force are
  * over, and the Router is told when there were any. Turned on, the quotas are looked at in the next round of the clocks.
  */
-export function setQuotaAlerts(ctx: Ctx, id: string, on: boolean, by: string): void {
-  command(ctx, undefined, (tx) => {
+export function setQuotaAlerts(ctx: Ctx, id: string, on: boolean, by: string, scope?: CoordinatorTransaction): void {
+  command(ctx, scope, (tx) => {
     const row = requireState(tx, id, 'open');
     if (featureOn(row, 'quota_alerts') === on) return;
     const inForce = on ? [] : alertsInForce(row.quotaAlerted);
@@ -217,6 +228,75 @@ export function setQuotaAlerts(ctx: Ctx, id: string, on: boolean, by: string): v
     });
     ctx.afterCommit(() => ctx.quotaLookedAt.delete(id));
   });
+}
+
+export interface AutopilotChange {
+  on?: boolean;
+  /** Whole minutes, the host checks them; null: for ever. */
+  reviewMinutes?: number | null;
+}
+
+/**
+ * Whether Questions go to a deputy first, and how long a file waits for the user while they do; what is not given
+ * stays. As it is already, nothing happens. Either changed while on, the files waiting count from now. Turned on, what
+ * waits for the user already goes to the deputy; without a model for it, it is refused (deputy_unavailable).
+ */
+export function setAutopilot(
+  ctx: Ctx,
+  id: string,
+  change: AutopilotChange,
+  by: string,
+  scope?: CoordinatorTransaction,
+): void {
+  command(ctx, scope, (tx) => {
+    const row = requireState(tx, id, 'open');
+    const wasOn = row.autopilotSince !== null;
+    const { on = wasOn, reviewMinutes = row.autopilotReviewMinutes } = change;
+    if (on === wasOn && reviewMinutes === row.autopilotReviewMinutes) return;
+    if (on && !wasOn && !deputyChoice(ctx, row))
+      throw new CoordinatorsError('not_allowed', 'none of the models of the deputy can be used', 'deputy_unavailable');
+    const at = ctx.now();
+    updateCoordinator(tx, id, {
+      autopilotSince: on ? at : null,
+      autopilotReviewMinutes: reviewMinutes,
+      updatedAt: at,
+    });
+    if (on && !wasOn) askDeputy(ctx, tx, id, startJudging(tx, id, at), autopilotEntry(ctx, tx, id, true, by));
+    else if (wasOn && !on) autopilotOff(ctx, tx, id, by);
+    else ctx.changed(id);
+  });
+}
+
+/** On, the Router acts on it: what it asked in a reply it asks again as a Question. */
+function autopilotEntry(ctx: Ctx, tx: Tx, id: string, on: boolean, by: string): number {
+  return appendEntry(ctx, tx, id, {
+    at: ctx.now(),
+    kind: 'system.event',
+    from: 'system',
+    to: 'router',
+    expects: on ? 'act' : 'info',
+    links: [],
+    content: { event: 'autopilot_switched', on, by } satisfies AutopilotSwitchedContent,
+    byBatch: null,
+    byAttempt: null,
+    sessionId: null,
+    turn: null,
+    source: null,
+  });
+}
+
+function autopilotOff(ctx: Ctx, tx: Tx, id: string, by: string): void {
+  stopJudging(tx, id, ctx.now());
+  archiveDeputy(ctx, tx, id);
+  autopilotEntry(ctx, tx, id, false, by);
+}
+
+/**
+ * The user's own guidelines for this Coordinator, the whole list. was: the list they saw; when it is another by now,
+ * the command is refused and nothing changes. The Router changes them with set_preference.
+ */
+export function setGuidelines(ctx: Ctx, id: string, lines: readonly string[], was: readonly string[]): void {
+  command(ctx, undefined, (tx) => writeGuidelines(ctx, tx, requireState(tx, id, 'open'), { lines, was, by: 'user' }));
 }
 
 type Lifecycle =
@@ -249,8 +329,9 @@ export function end(ctx: Ctx, id: string, cause?: EndCause, scope?: CoordinatorT
     if (stopping) closeInterrupted(ctx, tx, stopping, { reason: 'interrupted', sawTurnEnd: false });
     const row = requireState(tx, id, 'open');
     const at = ctx.now();
+    if (row.autopilotSince !== null) autopilotOff(ctx, tx, id, 'system');
     const entry = lifecycleEntry(ctx, tx, id, { event: 'coordinator_ended', ...(cause && { cause }) }, at);
-    updateCoordinator(tx, id, { status: 'ended', endedAt: at, routerHoldUntil: null });
+    updateCoordinator(tx, id, { status: 'ended', endedAt: at, routerHoldUntil: null, autopilotSince: null });
     const attempt = openAttempt(tx, id);
     // Stopped already: left for a person (final), so that neither reopen nor tick sends the batch again.
     if (row.routerState === 'stopped' && row.routerReason && !row.routerReason.final)
@@ -275,6 +356,7 @@ export function reopen(ctx: Ctx, id: string, scope?: CoordinatorTransaction) {
     updateCoordinator(tx, id, { status: 'open', endedAt: null, reopenedAt: at });
     clearQuiet(tx, id);
     const seq = lifecycleEntry(ctx, tx, id, { event: 'coordinator_reopened' }, at);
+    tellLostWorktrees(ctx, tx, row, at);
     // The device's models may have changed while it was ended. Before the retry, which can open a session.
     const catalog = ctx.host.agentCatalog?.(row.deviceId, row.createdBy, row.defaults.router.provider);
     if (catalog) followCatalog(ctx, tx, id, catalog);
@@ -300,11 +382,13 @@ export function answerGroup(
   items: readonly QuestionAnswerInput[],
   by: string,
   note?: string,
+  change = false,
 ) {
   return ctx.db.transaction((tx) => {
     requireState(tx, id, 'open');
     const at = ctx.now();
-    const { links, answers } = saveGroupAnswer(tx, id, group, items, by, at);
+    const noted = !!note?.trim();
+    const { links, answers, changed } = saveGroupAnswer(tx, id, group, items, by, at, { change, noted });
     return appendEntry(ctx, tx, id, {
       at,
       kind: 'user.answer',
@@ -312,7 +396,7 @@ export function answerGroup(
       to: 'router',
       expects: 'reply',
       links,
-      content: { answers, ...(note?.trim() ? { note } : {}) },
+      content: { answers, ...(changed.length ? { changed } : {}), ...(noted ? { note } : {}) },
       byBatch: null,
       byAttempt: null,
       sessionId: null,
@@ -495,19 +579,31 @@ function settling(name: string): never {
   );
 }
 
+/** The deputy comes and goes with autopilot and gives its judgements by itself: a person only talks with it. */
+function notForDeputy(tx: Tx, id: string, name: string): void {
+  const worker = workerRow(tx, id, name);
+  if (worker && isDeputy(worker))
+    throw new CoordinatorsError('not_allowed', 'deputy 随 autopilot 打开和关闭，不能接管、归档或打断。');
+}
+
 /**
  * Words for a Worker, in the caller's transaction: recorded, then sent through the one way in
  * (sendToWorker), as written and with no origin. During takeover, session speech is private and cancels open Questions for this Worker. Through
  * the Router's box (@name or to): for the Router's reference, which wakes nobody either. Either way a
  * person's words: they clear the Worker's failures in a row and are not refused at the cap (D281). Refused,
- * all of it rolled back: an archived Worker without explicit reactivation or its last turn's record still
- * on its way while its process is gone (worker_settling).
+ * all of it rolled back: an archived Worker without explicit reactivation, or whose worktree is gone
+ * (worktree_unavailable), or its last turn's record still on its way while its process is gone (worker_settling). To the deputy only in its session: they hold there and are
+ * private without any takeover, and only autopilot brings it back.
  */
 function sayToWorker(ctx: Ctx, tx: Tx, id: string, name: string, text: string, options: SayOptions): number {
   const worker = workerRow(tx, id, name)!;
   const archived = worker.status === 'archived';
-  if (archived && !(options.to !== undefined && options.reactivate === true))
+  const deputy = isDeputy(worker);
+  if (deputy && options.via !== 'session')
+    throw new CoordinatorsError('not_allowed', '对 deputy 说的话只在它自己的会话里算数，请到它的会话里说。');
+  if (archived && (deputy || !(options.to !== undefined && options.reactivate === true)))
     throw new CoordinatorsError('not_allowed', `Worker ${name} is archived`, 'worker_archived');
+  if (archived) requireWorktree(ctx, tx, id, worker);
   const attachments = options.attachments ?? [];
   const held = attachments.length ? 'attachments' : hasWaitingInputs(tx, id, name) ? 'worker' : null;
   const at = ctx.now();
@@ -517,7 +613,7 @@ function sayToWorker(ctx: Ctx, tx: Tx, id: string, name: string, text: string, o
     if (options.takenOver !== (worker.takenOverAt !== null))
       throw new CoordinatorsError('not_allowed', 'Worker takeover changed', 'takeover_changed');
     content.via = 'session';
-    if (!worker.takeoverAsked) setTakeover(tx, id, name, worker.takenOverAt);
+    if (!worker.takeoverAsked && !deputy) setTakeover(tx, id, name, worker.takenOverAt);
   }
   if (archived) {
     const seq = appendEntry(ctx, tx, id, {
@@ -563,7 +659,7 @@ function sayToWorker(ctx: Ctx, tx: Tx, id: string, name: string, text: string, o
     kind: 'user.message',
     from: 'user',
     to: name,
-    expects: inSession && worker.takenOverAt ? null : 'info',
+    expects: deputy || (inSession && worker.takenOverAt) ? null : 'info',
     held,
     sendId: options.sendId,
     links: [],
@@ -650,6 +746,7 @@ export function archiveWorker(ctx: Ctx, id: string, name: string): number {
   try {
     return command(ctx, undefined, (tx) => {
       requireState(tx, id, 'open');
+      notForDeputy(tx, id, name);
       const tasks = archiveSession(ctx.host, tx, id, name, 'user');
       const refs = openWorkerQuestionIds(tx, id, name);
       return appendEntry(ctx, tx, id, {
@@ -704,6 +801,7 @@ function changeTakeover(
     requireState(tx, id, 'open');
     const worker = workerRow(tx, id, name);
     if (!worker) throw new CoordinatorsError('not_found', 'No such Worker', 'worker_not_found');
+    notForDeputy(tx, id, name);
     const take = content.event === 'taken_over';
     if (take && worker.status === 'archived')
       throw new CoordinatorsError('not_allowed', 'Worker is archived', 'worker_archived');
@@ -762,6 +860,7 @@ export function interruptWorker(ctx: Ctx, id: string, name: string): number {
     requireState(tx, id, 'open');
     const worker = workerRow(tx, id, name);
     if (!worker) throw new CoordinatorsError('not_found', `no Worker ${name} in coordinator ${id}`, 'worker_not_found');
+    notForDeputy(tx, id, name);
     const outcome = worker.status === 'active' ? interruptSession(ctx.host, tx, id, name, 'user') : 'archived';
     if (outcome !== 'turn')
       throw new CoordinatorsError('not_allowed', NOT_WORKING[outcome](name), 'worker_not_working');

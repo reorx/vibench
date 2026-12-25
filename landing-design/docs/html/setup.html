@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>第一次设置 · Vibench 文档</title>
-<meta name="description" content="设置向导的六步各在做什么、授权给了会怎样、跳过了去哪补">
+<meta name="description" content="设置向导的七步各在做什么、授权给了会怎样、跳过了去哪补">
 <link rel="stylesheet" href="/docs/docs.css">
 <script defer src="/docs/docs.js"></script>
 </head>
@@ -42,9 +42,9 @@
   <main>
     <article>
       <h1>第一次设置</h1>
-      <p>装完 Vibench 后浏览器会自动打开设置向导，一共六步，最后一步会真的跑起一个 Coordinator。</p>
+      <p>装完 Vibench 后浏览器会自动打开设置向导，一共七步。第 6 步会真的跑起一个 Coordinator，最后一步安装 App。</p>
 <h2 id="向导怎么走">向导怎么走</h2>
-<p>六步依次是：系统授权、Agent、默认配置、手机、第一个 Project、跑第一个 Coordinator。只有「系统授权」和「手机」两步可以点「先跳过」，其余几步不做完，向导不会算完成。</p>
+<p>七步依次是：系统授权、Agent、默认配置、手机、第一个 Project、跑第一个 Coordinator、安装 App。「系统授权」「手机」「安装 App」三步可以跳过，其余几步不做完，向导不会算完成。</p>
 <p>每一步都可以点回去修改，随时也能点「以后再说」离开。没做完时，首页会留着一张「设置还差 N 步」的卡片（点「接着设置」继续），菜单里也会有「设置向导」并标注还差几步，全部完成后会自动消失。已经在用 Vibench、从旧版本升级上来的，不会弹向导。</p>
 <p>如果页面上方出现红条，提示这台 Mac 上的 Vibench 后台没在运行，在终端里运行下面这条命令，页面会自己恢复：</p>
 <pre><code class="language-sh">vibench service start dispatcher
@@ -155,9 +155,20 @@
 <h2 id="第-6-步跑第一个-coordinator">第 6 步：跑第一个 Coordinator</h2>
 <p>这一步不能跳过——跑过一次，才知道前面都设对了。它会用掉一点你所选 Agent 的额度。</p>
 <p>页面里预填了一段话，你可以照用，也可以改。选了代码仓库，Worker 会告诉你它是做什么的、怎么运行、怎么跑测试；选了普通文件夹，它会看看里面有些什么、文件是怎么组织的。两种情况下，预填的话都会要求它不要改任何文件，读完后告诉你配置文件在哪、现在每个角色用什么模型，再问你要不要改。点「开始」就会开工；启动要一会儿，超过 20 秒页面会提示，稍等即可。</p>
-<p>等它派 Worker 读完项目并回复你，页面顶部就会出现「设置完成」，并提供「看配置」和「去首页」两个按钮。不管你要不要顺手改配置，到这里设置就已经算完成了。</p>
+<p>等它派 Worker 读完项目并回复你，页面顶部就会出现「第一个 Coordinator 跑通了」，并提供「看配置」和「去最后一步」两个按钮。页面不会自己跳走，可以先看完结果。不管你要不要顺手改配置，这一步都算做完了。</p>
 <p>如果没跑起来，页面会写明原因（比如额度用完了），并给出「换个 Agent」和「再试一次」两个按钮。</p>
-<p>设置完成后，如果想再检查或补开系统授权，先点「去首页」，从右上角菜单进「设备」，点这台 Mac 的名字，在「系统授权」里点「重新检查」。</p>
+<h2 id="第-7-步安装-app">第 7 步：安装 App</h2>
+<p>安装 App 后，Vibench 就有自己的窗口和图标，不用再从一堆标签页里找。内容和网页完全一样，随时能卸载。</p>
+<ul>
+<li><strong>Chrome、Edge</strong>：点页面上的「安装」，在浏览器弹出的框里再点一次「安装」。没有这个按钮时，多半是以前装过，直接从程序坞打开就行。没装过就照页面写的，从浏览器的菜单里装。</li>
+<li><strong>Safari</strong>：点屏幕顶上的「文件」菜单，选「添加到程序坞…」，再点「添加」。从程序坞打开后，可能要再登录一次。</li>
+<li><strong>别的浏览器，或者用局域网 IP 打开的</strong>：装不了。页面会给出一个地址，在这台 Mac 上用 Chrome 打开再装。</li>
+</ul>
+<p>装好以后从程序坞打开，或者按 <code>⌘ 空格</code> 搜 Vibench。想让图标一直留在程序坞，右键点它，选「选项 → 在程序坞中保留」。</p>
+<p>这一页还写着怎么在手机或另一台电脑上用：打开 <a href="https://app.vibench.dev">app.vibench.dev</a>，那边不用安装 Vibench。怎么连回这台 Mac，见<a href="/docs/remote-access">远程访问</a>。</p>
+<p>不想装就点「先不装，完成设置」。以后从右上角菜单的「连接方式」进去，一样能装。</p>
+<h2 id="设置完成以后">设置完成以后</h2>
+<p>如果想再检查或补开系统授权，从右上角菜单进「设备」，点这台 Mac 的名字，在「系统授权」里点「重新检查」。</p>
     </article>
     <footer><nav aria-label="翻页"><a rel="prev" href="/docs/install"><small>上一篇</small>安装</a>
 <a rel="next" href="/docs/first-coordinator"><small>下一篇</small>派第一件活</a></nav></footer>
@@ -175,6 +186,8 @@
 <a href="#第-4-步手机">第 4 步：手机</a>
 <a href="#第-5-步第一个-project">第 5 步：第一个 Project</a>
 <a href="#第-6-步跑第一个-coordinator">第 6 步：跑第一个 Coordinator</a>
+<a href="#第-7-步安装-app">第 7 步：安装 App</a>
+<a href="#设置完成以后">设置完成以后</a>
   </nav>
 </aside>
 </div>

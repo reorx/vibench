@@ -22,7 +22,7 @@
 - **触发器不在 drizzle-kit 的快照里**：`as_sync`、`as_changes`、`as_outbox_uid` 靠 `as_sessions`、`as_items`、`as_outbox` 上的触发器（`DEVICE_TRIGGERS`）维护，副本推什么全看它们。**设备库的迁移重建这三张表中的任何一张（SQLite 改列多半要重建），要在同一个迁移里把它的触发器重建一遍**，否则副本从那以后静悄悄地旧着；Dispatcher 开库后按 `DEVICE_TRIGGER_NAMES` 核对。触发器只写旁表、不带冲突子句（外层语句的 `OR IGNORE` 会盖掉它）。包的测试的 `rig()` 建的是设备库（带触发器）。
 - **输入按输入 ID 指称**（第 5 期 spec D10）：`send` 返回输入 ID（字符串，就是 `as_items.input_uuid`，可以由调用方给 `inputId`，同一个 ID 送两次只有一条），事件和快照里指输入的地方（`turn_ended` 的三个名单、`lastEnd` 的四个名单、`input_failed`/`input_unknown`、`waiting`、`recovery_failed`、`start_failed`）都是它，`input(sessionId, inputId)` 按它读。item 编号只在包里面用（`recover.own`、`usage.input`、去重键 `item:<编号>`），要从 item 得到输入 ID 用 `context.ts` 的 `inputIdOf`。`open` 给了 `id` 而这条会话已经有了，直接返回，不再开一条。
 - **设备侧对 Server 可见的行为变了，就加协议版本**（第 5 期 spec D26）：设备上的会话包是这些会话规则的所在，子设备只在 `PROTOCOL_VERSION` 不一致时才自动升级。改了会影响 Server 看到的东西的规则（事件的内容和时机、对账、命令的执行、凭证的流程）而协议没变，子设备会停在旧行为上。改之前在 `packages/protocol` 加版本（照根 `AGENTS.md` 的顺序，协议单独提交）。
-- **副本由对照测试守着，改了写库的路径就要跑它们**：设备库的哪些行改过由触发器记下，推给 Server 的就是这些行。新加一张表要想它进不进副本（进：`sessionColumns()`/`itemColumns()` 的同一组列，并在 `DEVICE_TRIGGERS` 里加触发器；不进：只在设备的旁表）；改了 `store.ts`、`ingest.ts`、`attribution.ts`、`context.ts` 里任何写 `as_sessions`、`as_items`、`as_outbox` 的地方，跑 `test/replica-triggers.test.ts`（11 份录制回放之后，按 `as_changes` 覆盖写成的拷贝和设备库逐行相同；随机断线重推）、`test/device-store.test.ts`（迁移后的表和触发器）、`test/proxy-parity.test.ts`（同一份脚本直接对包和对代理跑）和两个 `proxy-faults-*` 故障测试，再跑 `apps/server` 的 `test/agent-sessions.test.ts`。
+- **副本由对照测试守着，改了写库的路径就要跑它们**（清理旧步骤的 `step-details.ts` 也是）：设备库的哪些行改过由触发器记下，推给 Server 的就是这些行。新加一张表要想它进不进副本（进：`sessionColumns()`/`itemColumns()` 的同一组列，并在 `DEVICE_TRIGGERS` 里加触发器；不进：只在设备的旁表）；改了 `store.ts`、`ingest.ts`、`attribution.ts`、`context.ts` 里任何写 `as_sessions`、`as_items`、`as_outbox` 的地方，跑 `test/replica-triggers.test.ts`（11 份录制回放之后，按 `as_changes` 覆盖写成的拷贝和设备库逐行相同；随机断线重推）、`test/device-store.test.ts`（迁移后的表和触发器）、`test/proxy-parity.test.ts`（同一份脚本直接对包和对代理跑）和两个 `proxy-faults-*` 故障测试，再跑 `apps/server` 的 `test/agent-sessions.test.ts`。
 - **读的函数收表**：`src/reads.ts` 的读取都收一个 `ReadTables`（会话表和 item 表），设备读自己的表（`OWN_TABLES`），Server 以后读副本表；别的表对不对得上由 `readTables()` 在运行时按列核对一次。
 
 ## 入口
@@ -43,6 +43,7 @@
 | `src/context-usage.ts` | `mergeContextUsage`：把一个事件里报出的 context 占用合进会话的观测 |
 | `src/adapters/interface.ts` | `ViewAdapter`、`QuotaObservation`、`FileTraces`、`CallReader` |
 | `src/seen.ts`、`adapters/*/calls.ts` | `seen(sessionIds, look)`：几条会话的 Agent 打开过哪些图、各在什么时候，哪几段文字没有在工具的结果里出现过。给「它没看过」这种会让用户当真的话用，所以没把握就不说：少一条会话、代理的副本不全、把活交给过别的 Agent，返回 `undefined`；有结果截断过，就没有「没出现过」。每种 Agent 哪些工具打开文件、写文件、派出别的 Agent，写在各自的 `calls.ts`（`CallReader`），接新的 Agent 或工具改名时改它。最大的会话约 0.2 秒 |
+| `src/step-details.ts` | 会话停下几天后，清掉它每一步的完整输入和输出，每次一小批。设备同步和代理各用它清自己的表，最后两边一样。`makesCommit` 认出的命令留着，Server 的工作报告用同一个函数认提交，改它要两边一起想。清掉的找不回来，改规则先跑 `test/step-details.test.ts` 和 `test/proxy-steps.test.ts` |
 | `src/adapters/quota.ts` | Claude 和 Codex 共用的原生额度字段读取 |
 | `src/adapters/summary.ts` | Claude 和 agy 共用的工具摘要压成一行 |
 | `src/adapters/agy/` | `view.ts`、`turns.ts`、`adapter.ts`、`decline.ts`。回合的始末和 `inputIds` 来自驱动的 `vibench/*` 消息，归属不用推断；回复是回合里最后一段正文；编辑的增减行数到结束才知道，由 `ToolResultPatch.summary` 换掉摘要；没有请求，`agyDecline` 走到就抛错；还不读额度 |

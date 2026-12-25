@@ -2,7 +2,8 @@ import { describe, expect, it } from '@vibench/test-kit';
 import { guideState, type Decisions, type Facts } from '../src/domain/setup-guide/steps.ts';
 import { fc } from './support/property.ts';
 
-// 设置向导的六步 (kb/plans/2026-12-17-onboarding/setup-guide.md「什么时候算完成」).
+// 设置向导的七步 (kb/plans/2026-12-17-onboarding/setup-guide.md「什么时候算完成」，第 7 步见
+// kb/plans/2026-12-25-install-app/index.md).
 
 const AGENTS = ['claude', 'codex', 'agy'] as const;
 
@@ -15,7 +16,7 @@ const NOTHING: Facts = {
   projects: 0,
   firstRunDelivered: false,
 };
-const UNDECIDED: Decisions = { skipped: [], defaultsConfirmedAt: null, completedAt: null };
+const UNDECIDED: Decisions = { skipped: [], defaultsConfirmedAt: null, appInstalledAt: null, completedAt: null };
 const READY: Facts = {
   permissionsGranted: true,
   agents: [{ agent: 'claude', ready: true }],
@@ -25,18 +26,25 @@ const READY: Facts = {
   projects: 1,
   firstRunDelivered: true,
 };
-const CONFIRMED: Decisions = { ...UNDECIDED, defaultsConfirmedAt: '2026-12-17T00:00:00.000Z' };
+const CONFIRMED: Decisions = {
+  ...UNDECIDED,
+  defaultsConfirmedAt: '2026-12-17T00:00:00.000Z',
+  appInstalledAt: '2026-12-25T00:00:00.000Z',
+};
 
 const statuses = (facts: Facts, decisions: Decisions) =>
   Object.fromEntries(guideState(facts, decisions).steps.map(({ id, status }) => [id, status]));
 
 describe('guideState', () => {
-  it('刚装好：六步都没做，按顺序', () => {
+  it('刚装好：七步都没做，按顺序', () => {
     const state = guideState(NOTHING, UNDECIDED);
     expect(state.steps).toEqual(
-      ['permissions', 'agents', 'defaults', 'phone', 'project', 'first_run'].map((id) => ({ id, status: 'todo' })),
+      ['permissions', 'agents', 'defaults', 'phone', 'project', 'first_run', 'app'].map((id) => ({
+        id,
+        status: 'todo',
+      })),
     );
-    expect(state).toMatchObject({ remaining: 6, complete: false });
+    expect(state).toMatchObject({ remaining: 7, complete: false });
   });
 
   it('全都做到：完成', () => {
@@ -49,6 +57,16 @@ describe('guideState', () => {
     expect(statuses(facts, skipped)).toMatchObject({ permissions: 'skipped', phone: 'skipped' });
     expect(guideState(facts, skipped)).toMatchObject({ remaining: 0, complete: true });
     expect(statuses({ ...facts, phoneLinked: true }, skipped)).toMatchObject({ phone: 'done' });
+  });
+
+  it('第 7 步：装过或跳过才算完成；跳过以后又装了就显示已完成', () => {
+    const left: Decisions = { ...CONFIRMED, appInstalledAt: null };
+    expect(guideState(READY, left)).toMatchObject({ remaining: 1, complete: false });
+    expect(statuses(READY, left).app).toBe('todo');
+    const skipped: Decisions = { ...left, skipped: ['app'] };
+    expect(statuses(READY, skipped).app).toBe('skipped');
+    expect(guideState(READY, skipped)).toMatchObject({ remaining: 0, complete: true });
+    expect(statuses(READY, { ...skipped, appInstalledAt: CONFIRMED.appInstalledAt }).app).toBe('done');
   });
 
   it('登录的 Agent 还不能运行 Coordinator：第 2 步不算完成', () => {
@@ -83,9 +101,10 @@ const when = fc.constantFrom(null, '2026-12-17T00:00:00.000Z');
 // Whatever a stored row holds, required steps included.
 const decisions: fc.Arbitrary<Decisions> = fc.record({
   skipped: fc.uniqueArray(
-    fc.constantFrom('permissions', 'agents', 'defaults', 'phone', 'project', 'first_run'),
+    fc.constantFrom('permissions', 'agents', 'defaults', 'phone', 'project', 'first_run', 'app'),
   ) as fc.Arbitrary<Decisions['skipped']>,
   defaultsConfirmedAt: when,
+  appInstalledAt: when,
   completedAt: when,
 });
 
@@ -98,7 +117,10 @@ describe('guideState，任何事实和决定', () => {
         const required = runnable && given.projects > 0 && given.firstRunDelivered && decided.defaultsConfirmedAt;
         if (!required) expect(state.complete).toBe(false);
         for (const { id, status } of state.steps)
-          if (!['permissions', 'phone'].includes(id)) expect(status).not.toBe('skipped');
+          if (!['permissions', 'phone', 'app'].includes(id)) expect(status).not.toBe('skipped');
+        // Neither installed nor skipped: something is left, whatever else is there.
+        if (!decided.appInstalledAt && !(decided.skipped as readonly string[]).includes('app'))
+          expect(state.complete).toBe(false);
         expect(state.complete).toBe(state.remaining === 0);
       }),
     );

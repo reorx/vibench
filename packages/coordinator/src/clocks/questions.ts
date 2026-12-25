@@ -6,6 +6,7 @@ import type { Tx } from '../host.ts';
 import { anyOpenQuestion, questions } from '../components/questions.ts';
 import { reviewRequests } from '../components/reviews.ts';
 import { entryId } from '../entry-id.ts';
+import { waitsForUser } from '../components/deputy.ts';
 import { crdNotices, crdQuestions } from '../schema.ts';
 import { recordNotice } from '../store.ts';
 
@@ -33,8 +34,10 @@ export function questionClock(ctx: Ctx, tx: Tx, coordinatorId: string, now: stri
   const requests = reviewRequests(tx, coordinatorId);
   if (!requests.length && !anyOpenQuestion(tx, coordinatorId)) return;
   const rows = questions(tx, coordinatorId);
-  const open = rows.filter((q) => q.status === 'open');
-  const oldest = oldestWaiting(rows, open, requests)!;
+  const open = rows.filter(waitsForUser);
+  const oldest = oldestWaiting(rows, open, requests);
+  // The deputy still looks at every open one.
+  if (!oldest) return;
 
   // A proposal can be older than every open group. Only a new notice resets the clock.
   const asked =

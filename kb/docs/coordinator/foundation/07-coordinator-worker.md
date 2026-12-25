@@ -13,7 +13,7 @@ tags:
 
 | 东西 | 存在哪 | 存什么 |
 |---|---|---|
-| Coordinator | Coordinator 包 | `title`、默认目录（设备和路径）、状态、这次采用的配置（来源、Router、Worker、role、guidelines 和覆盖项）、由它算出的 Router 模式、`features` 和各 role 的默认 Agent/Model/Effort、host 的标记 |
+| Coordinator | Coordinator 包 | `title`、默认目录（设备和路径）、状态、这次采用的配置（来源、Router、Worker、role、guidelines 和覆盖项）、它自己的 guidelines、由配置算出的 Router 模式、`features` 和各 role 的默认 Agent/Model/Effort、host 的标记 |
 | Worker | 工作层 | 名字、role 和它的说明、工作方法、四项行为的快照、目录、Agent/Model/Effort 的快照、状态、是不是被用户接管着 |
 | session | 会话包 | 一次运行：事件、session item、进程的状态 |
 
@@ -142,7 +142,7 @@ Router 在 `read_status` 和 `open_worker` 的 `role` 参数里看到各 role �
 ## 归档和重新启用
 
 - **接管和交回**（用户）：用户明确接手一个 Worker，做完再交回，可以请它写总结，也可以直接交回。只在会话里说话不算接管。接管期间，Router 的发话、打断和归档都拒绝 `worker_taken_over`。Task 分派不变，用户仍能打断或 `@名字`。接管存在 `crd_workers.taken_over_at`，`takeover_asked` 记录是否已问过。谁看得到什么见 `11-main-loop.md`「在 session 里和 Worker 直接谈」。
-- **归档**（Router）：停掉它的 session，它不再算在 Task 现在的 Worker 里。Router 不能再给它发话，要再用就另开一个。
+- **归档**（Router）：停掉它的 session，它不再算在 Task 现在的 Worker 里。Router 不能再给它发话，要再用就另开一个。它建的和用过的 worktree 不删，返回里写明各自合入了没有（`06-workspace.md`「worktree」）。
 - **手动归档**（用户）在 Worker 信息卡中确认。用户也能归档自己正在接管的 Worker，沿用下面的 D287。成功时同一事务写入 `worker_archived`（`expects: act`），立即唤醒 Router。Router 在忙就等到下一批。保留开放的 Question，附上它们和未结束 Task 的短 ID。接管期间的私聊仍不转发。Router 自己归档时只保留工具记录。
 - **什么时候可以归档**（D287，2026-12-03）：
   - **程序拦的一条**：一个 `doing` 或 `submitted` 的 Task，不能因为归档失去最后一个做它的 Worker（`independent_check` 的 Worker 是验证者，不算）。被拒绝时回执写明下一步：先把这个 Task 交给另一个 Worker，或者 `dropped` 它。这条没有判断成分，所以归程序（纲领 4）；它挡的是「Task 还开着却没人做」这个谁都不想要的状态，不是防绕过。
@@ -150,11 +150,11 @@ Router 在 `read_status` 和 `open_worker` 的 `role` 参数里看到各 role �
   - **其余靠 Router 判断**：手上的 Task 都 `done` 或 `dropped` 后，和不带 Task 的 Worker 一样，结果符合预期才归档。常规开发只要测试通过、Router 判断结果符合预期即可。用户要求开的 Worker 要留到用户认可结果。做规划或出建议的可以多留一阵。`done` 之后的改动是新 Task。还有后台任务在跑的不归档：这一条写在提示词里，不拦，有时停掉一个跑偏的后台任务正是目的。`advisor` 照上面「role」一节。
   - 程序在 Worker 回合结束送给 Router 的那一段里，手上的 Task 带着各自的状态，Router 决定归不归档时看得到。
   - 一个连着失败到了上限的 Worker（`12-sessions-clock-faults.md`「故障」，D281）正好是某个 Task 最后的 Worker 时，不用归档它：留着、告诉用户。
-- **重新启用**（只由用户，D244）：用户对一个归档的 Worker 说话，确认之后程序把它改回 `active`，接着用它原来的 session，再把话送进去。Thread 上记一条，Router 在下一批里知道，不因此被叫醒。归档时从它手上拿走的 Task 不自动回来。
+- **重新启用**（只由用户，D244）：用户对一个归档的 Worker 说话，确认之后程序把它改回 `active`，接着用它原来的 session，再把话送进去。它的会话开在 worktree 里、而目录已经不在时，先在原处接回来；接不回来就不送，写明原因。Thread 上记一条，Router 在下一批里知道，不因此被叫醒。归档时从它手上拿走的 Task 不自动回来。
 
 ## end 和 reopen
 
 - **end**（只由用户）：停掉所有 session 的进程，不再接收输入。别的数据不改。
-- **reopen**：状态改回 `open`。session 按需回来：能恢复的恢复，恢复不了的换一条新 session，第一条输入是从 Thread 和 component 拼的简报。不另外通知 Router。
+- **reopen**：状态改回 `open`。session 按需回来：能恢复的恢复，恢复不了的换一条新 session，第一条输入是从 Thread 和 component 拼的简报。没归档的 Worker 所在的 worktree 已经回收的，先接回来；接不回来的不挡，告诉 Router。此外不另外通知 Router。
 
 **全部状态都在数据里**，内存里不留只有运行时才知道的东西。检验：dump 一份数据，load 回来，reopen，能接着走。

@@ -8,6 +8,7 @@ import { describe, test } from 'node:test';
 import { archiveName, releaseFileFor, sha256File } from '../release/manifest.ts';
 import { order } from '../release/public.ts';
 import { publicBefore, type T } from './private-release-fixture.ts';
+import { websiteRun } from './public-release-fixture.ts';
 
 const publisher = resolve(import.meta.dirname, '../../scripts/public-snapshot/publish.ts');
 
@@ -47,7 +48,12 @@ if (problems.length) throw Error(problems.join()); process.stdout.write(tree);`;
     f.calls().filter((call) =>
       /^git .*push|^gh (release (create|upload|edit|delete)|workflow run)|hosted (deploy|rollback)(?!.*--local-target)/.test(call),
     );
-  return { ...f, source, tree, tar, live, run, publicHead, changed };
+  /** The runs of the website that were started. The one for a version announces it on Discord. */
+  const website = () => f.calls().filter((call) => call.startsWith('gh workflow run'));
+  const announcing =
+    'gh workflow run site-deploy.yml --repo reorx/vibench-full --ref source/v1.1.0 ' +
+    `-f action=all -f commit=${source} -f version=1.1.0`;
+  return { ...f, source, tree, tar, live, run, publicHead, changed, website, announcing };
 }
 type World = ReturnType<typeof world>;
 
@@ -108,8 +114,9 @@ describe('pnpm release public', { concurrency: 4 }, () => {
     assert.equal(w.git('--git-dir=origin.git', 'for-each-ref', '--format=%(refname) %(objectname)'), 'refs/tags/source/v1.1.0 ' + w.source);
     // Each once besides the two refused ones; of the ten uploads only the missing one again.
     assert.deepEqual(['release create', 'release upload', 'release edit', 'hosted deploy', 'workflow run'].map(count), [3, 12, 3, 3, 3]);
-    // With a version it would announce that one on Discord, which is not for every version.
-    assert.ok(!w.calls().some((call) => call.includes('workflow run') && call.includes('version=')));
+    // Every one says which version it is, by which it is announced, and none of them announces one twice.
+    assert.deepEqual([...new Set(w.website())], [w.announcing]);
+    assert.equal(done.stdout.trim(), '1.1.0 已公开，本机、GitHub、手机网页一致');
     assert.ok(w.isPublic());
     assert.equal(w.appVersion(), '1.1.0');
     assert.deepEqual([...new Set(w.calls().filter((call) => call.startsWith('vibench ')))], ['vibench status --json']);
@@ -158,6 +165,81 @@ describe('pnpm release public', { concurrency: 4 }, () => {
     assert.ok(!w.isPublic());
   });
 
+  const job = (name: string, conclusion: string) => ({ name, status: 'completed', conclusion });
+  const [check, announcement] = ['公布前核对', 'Discord 公告 / 发公告'];
+  const failed = (...jobs: object[]) =>
+    JSON.stringify({ status: 'completed', conclusion: 'failure', jobs: [...websiteRun.jobs.slice(0, 3), ...jobs] });
+  const noBot = JSON.stringify({ secrets: [{ name: 'CLOUDFLARE_API_TOKEN' }] });
+  const silent: [name: string, site: string | undefined, change: (w: World) => void, reason: RegExp][] = [
+    [
+      'there is no bot yet',
+      'a new website',
+      (w) => {
+        w.set('private-secrets', noBot);
+        w.set('website', failed(job(check, 'success'), job(announcement, 'failure')));
+      },
+      /官网 1\.1\.0 已发布，Discord 公告没有发成，专用 Bot 还没启用（私有仓库没有密钥 DISCORD_RELEASE_BOT_TOKEN）/,
+    ],
+    [
+      'Discord refuses it',
+      'a new website',
+      (w) => w.set('website', failed(job(check, 'success'), job(announcement, 'failure'))),
+      /官网 1\.1\.0 已发布，Discord 公告没有发成：https:\S+\/90/,
+    ],
+    [
+      'the check before it does not pass',
+      'a new website',
+      (w) => w.set('website', failed(job(check, 'failure'), job(announcement, 'skipped'))),
+      /公布前核对没有通过，Discord 公告没有发：https:\S+\/90/,
+    ],
+    [
+      'the run has no such job',
+      'a new website',
+      (w) => w.set('website', JSON.stringify({ ...websiteRun, jobs: websiteRun.jobs.slice(0, 3) })),
+      /Discord 公告没有发成/,
+    ],
+    // Nobody misses a website that is the same as before.
+    ['the website, with nothing new in it, is not published', undefined, (w) => w.set('fail', 'workflow run'), /Command failed: gh workflow run/],
+    [
+      'the website, with nothing new in it, cannot be published',
+      undefined,
+      (w) => w.set('private-secrets', JSON.stringify({ secrets: [] })),
+      /没有密钥 CLOUDFLARE_API_TOKEN/,
+    ],
+  ];
+  for (const [name, site, change, reason] of silent)
+    test(`${name}: the version is public all the same, and the last line says that it is not announced`, async (t) => {
+      const w = world(t, site ? { site } : {});
+      change(w);
+      const done = await w.run();
+      assert.equal(done.status, 0, done.stderr);
+      const last = done.stdout.trim().split('\n').at(-1)!;
+      assert.match(last, /^1\.1\.0 已公开，本机、GitHub、手机网页一致。Discord 公告没有确认发出：.*「Discord 公告」$/);
+      assert.match(last, reason);
+      assert.ok(w.isPublic());
+      assert.equal(w.appVersion(), '1.1.0');
+      assert.ok(!existsSync(join(w.dir, archiveName('1.1.0'))), 'the step after it is done too');
+      // Once more: nothing is started, and it is still said.
+      w.set('fail', '');
+      const before = w.changed();
+      const again = await w.run();
+      assert.deepEqual([again.status, again.stdout.trim()], [0, last], again.stderr);
+      assert.deepEqual(w.changed(), before);
+    });
+
+  test('a new website that is not published is still to be done, and then it is announced', async (t) => {
+    const w = world(t, { site: 'a new website' });
+    w.set('website', JSON.stringify({ status: 'completed', conclusion: 'failure', jobs: [job('plan', 'success'), job('publish', 'failure')] }));
+    const stopped = await w.run();
+    assert.equal(stopped.status, 1);
+    assert.match(stopped.stderr, /官网的发布没有通过（publish）[^]*停在「发布官网」/);
+    w.set('website', JSON.stringify(websiteRun));
+    const done = await w.run();
+    assert.equal(done.status, 0, done.stderr);
+    assert.equal(done.stdout.trim(), '1.1.0 已公开，本机、GitHub、手机网页一致');
+    assert.deepEqual(w.website(), [w.announcing, w.announcing]);
+  });
+
   test('before live is upgraded it gets everything ready and changes nothing online', async (t) => {
     const w = world(t);
     w.set('live.json', JSON.stringify({ ...w.live, version: '1.0.0' }));
@@ -174,8 +256,7 @@ describe('pnpm release public', { concurrency: 4 }, () => {
     const done = await w.run();
     assert.equal(done.status, 0, done.stderr);
     assert.equal(w.calls().filter((call) => /hosted build|test:hosted|--local-target/.test(call)).length, built, 'not made again');
-    assert.match(done.stderr, /官网没有改动/);
-    assert.ok(!w.calls().some((call) => call.includes('workflow run')));
+    assert.deepEqual(w.website(), [w.announcing], 'also when the website has nothing new');
   });
 
   test('only the tree that was read goes out, and only when nothing else did in the meantime', async (t) => {

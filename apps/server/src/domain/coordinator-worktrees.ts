@@ -1,0 +1,52 @@
+import type { CoordinatorWorktrees } from '@vibench/coordinator';
+import type { CommandPayload } from '@vibench/protocol';
+import { and, eq, isNull, or } from 'drizzle-orm';
+import type { Db } from '../db/client.ts';
+import { issues, issueWorktrees, projects } from '../db/schema.ts';
+import type { DispatcherGateway } from '../gateway/gateway.ts';
+
+// The git worktrees of the Coordinators (kb/plans/2026-12-25-coordinator-worktrees.md): the device's own commands, as they
+// are. Which worktree is whose is recorded by the Coordinator package. The worktrees of Issues are domain/issue-sessions/worktrees.ts.
+
+export function coordinatorWorktrees(db: Db, gateway: Pick<DispatcherGateway, 'sendCommand'>): CoordinatorWorktrees {
+  return {
+    usable: ({ hostTag }) =>
+      db.select({ git: projects.git }).from(projects).where(eq(projects.id, hostTag)).get()?.git ?? false,
+    async create(deviceId, payload) {
+      // restore takes on what is there: an Issue's worktree would then have two that remove it.
+      const issue = payload.mode === 'restore' && issueWithWorktree(db, deviceId, payload);
+      if (issue)
+        return {
+          ok: false,
+          error: { code: 'worktree_of_issue', message: `That worktree or branch belongs to Issue #${issue.number}.` },
+        };
+      return gateway.sendCommand(deviceId, 'worktree.create', payload);
+    },
+    status: (deviceId, payload) => gateway.sendCommand(deviceId, 'worktree.status', payload),
+    remove: (deviceId, payload) => gateway.sendCommand(deviceId, 'worktree.remove', payload),
+  };
+}
+
+/** The Issue whose worktree is at this path, or on this branch of the repository. */
+function issueWithWorktree(
+  db: Db,
+  deviceId: string,
+  { repoPath, path, branch }: Pick<CommandPayload<'worktree.create'>, 'repoPath' | 'path' | 'branch'>,
+) {
+  return db
+    .select({ number: issues.number })
+    .from(issueWorktrees)
+    .innerJoin(issues, eq(issues.id, issueWorktrees.issueId))
+    .innerJoin(projects, eq(projects.id, issues.projectId))
+    .where(
+      and(
+        eq(issueWorktrees.deviceId, deviceId),
+        isNull(issueWorktrees.recycledAt),
+        or(
+          and(eq(projects.path, repoPath), eq(issueWorktrees.branch, branch)),
+          path === undefined ? undefined : eq(issueWorktrees.path, path),
+        ),
+      ),
+    )
+    .get();
+}

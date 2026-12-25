@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { storageResult } from '../src/domain/storage.ts';
 import { fullOverview } from './support/overview.ts';
 import { crdEntries, crdReplyFiles } from '@vibench/coordinator';
@@ -8,8 +9,8 @@ import type {
   CoordinatorMessageResponseVNext,
 } from '@vibench/http';
 import { expect, it } from '@vibench/test-kit';
-import { purgeExpiredArtifacts, coordinatorFile } from '../src/domain/coordinator-files.ts';
-import { attachmentUploads } from '../src/db/schema.ts';
+import { purgeExpiredArtifacts, coordinatorFile, coordinatorFilesHost } from '../src/domain/coordinator-files.ts';
+import { attachmentUploads, coordinatorFileBytes } from '../src/db/schema.ts';
 import { coordinatorProject, started } from './support/coordinator.ts';
 import { FAKE_ATTACHMENT_ROOT } from './support/fake-dispatcher.ts';
 import type { TestServer } from './support/harness.ts';
@@ -282,6 +283,65 @@ async function bundled() {
   dispatcher.files.clear();
   return { ...env, html, tree: env.path + '/artifacts/A1-1/tree/' };
 }
+
+it('keeps the same content once: a file goes and another still reads it, the bytes go with the last one', async () => {
+  const { server, id, other, path } = await setup();
+  const { db } = server.runtime;
+  const host = coordinatorFilesHost(db, () => server.clock.now());
+  const put = (coordinatorId: string, name: string, text: string) => {
+    const bytes = Buffer.from(text);
+    const sha256 = createHash('sha256').update(bytes).digest('hex');
+    return db.transaction((tx) => host.put(tx as never, coordinatorId, { name, bytes, sha256 })).id;
+  };
+  const kept = () => db.select().from(coordinatorFileBytes).all().map((row) => row.bytes.toString());
+  // As an Artifact is: purgeExpiredArtifacts goes by the package's rows.
+  const artifact = (coordinatorId: string, fileId: string, n: number) =>
+    db.$client
+      .prepare(`INSERT INTO crd_artifacts (coordinator_id, n, version, worker, file_id, title, path, name, mime, size, sha256, session_id, entry, created_at)
+        VALUES (?, ?, 1, 'w', ?, 't', '/p', 'p', 'text/plain', 4, 'x', 's', ?, '2026-12-25T00:00:00.000Z')`)
+      .run(coordinatorId, n, fileId, n);
+  const one = put(id, 'one.txt', 'same');
+  const two = put(other, 'two.txt', 'same');
+  const lone = put(id, 'lone.txt', 'lone');
+  expect(kept().sort()).toEqual(['lone', 'same']);
+  // The user gives the same content again, as an attachment.
+  const said = await server.api.post<CoordinatorMessageResponseVNext>(`${path}/messages`, {
+    text: 'see',
+    attachments: [await upload(server, 'three.txt', 'same')],
+  });
+  const three = said.body.entry.attachments![0]!.fileId;
+  expect(kept().sort()).toEqual(['lone', 'same']);
+  for (const [who, fileId, name] of [[id, one, 'one.txt'], [other, two, 'two.txt'], [id, three, 'three.txt']] as const)
+    expect(coordinatorFile(db, who, fileId)).toMatchObject({ name, size: 4, bytes: Buffer.from('same') });
+
+  artifact(id, one, 1);
+  artifact(id, lone, 2);
+  artifact(other, two, 1);
+  // On the storage page the content an Artifact has is the Artifact's; nobody is counted it twice.
+  const stored = storageResult(
+    db,
+    server.runtime.config,
+    'host',
+    true,
+    { root: '/root', diskTotalBytes: 5000, diskFreeBytes: 1024, store: null, entries: [] },
+    'now',
+  );
+  expect(stored.items.find((item) => item.kind === 'artifact')).toMatchObject({ count: 3 });
+  expect(stored.items.find((item) => item.kind === 'coordinatorAttachment')).toMatchObject({ count: 1, bytes: 0 });
+  expect(stored.largest.map((row) => [row.id, row.fileBytes]).sort()).toEqual([[id, 8], [other, 4]].sort());
+  const purge = (coordinatorId: string) => {
+    db.$client
+      .prepare("UPDATE crd_coordinators SET status = 'ended', ended_at = '2026-01-01T00:00:00.000Z' WHERE id = ?")
+      .run(coordinatorId);
+    return purgeExpiredArtifacts(db, server.clock.now(), 1);
+  };
+  expect(purge(id)).toEqual({ coordinators: 1, files: 2, bytes: 4 });
+  expect(coordinatorFile(db, id, one)).toBeUndefined();
+  expect(coordinatorFile(db, other, two)?.bytes.toString()).toBe('same');
+  expect(kept()).toEqual(['same']);
+  expect(purge(other)).toEqual({ coordinators: 1, files: 1, bytes: 0 });
+  expect(coordinatorFile(db, id, three)?.bytes.toString()).toBe('same');
+});
 
 it('rolls back the main file and all members together on a member write error', async () => {
   const { server, coordinators, id, dispatcher } = await bundled();

@@ -21,7 +21,7 @@ const STALE_MS = 3600_000;
 /** The order and the colours are fixed: the bar, the list and the chart all follow it, whatever the sizes. */
 export const CATEGORIES: ReadonlyArray<{ key: StorageCategory; name: string; note: string }> = [
   { key: 'backup', name: '备份', note: '数据库副本、手工备份和损坏的库文件' },
-  { key: 'worktree', name: 'Issue 的 worktree', note: 'Vibench 为 Issue 建的代码目录' },
+  { key: 'worktree', name: 'worktree', note: 'Vibench 为 Issue 和 Coordinator 建的代码目录' },
   { key: 'session', name: '会话', note: 'Coordinator 和 Issue 的对话记录' },
   { key: 'program', name: '程序', note: '安装的 Vibench 版本' },
   { key: 'file', name: '文件', note: 'Artifact、附件和 Issue 的产物' },
@@ -113,7 +113,7 @@ export interface ItemRow {
   problem: string | null;
   /** The backups, versions or small directories it stands for. */
   each: EachRow[];
-  /** The issue a worktree belongs to. */
+  /** The Issue a worktree belongs to, or the Coordinator that has it on record. */
   owner?: StorageOwner;
 }
 
@@ -220,7 +220,7 @@ function itemName(item: StorageItem, parts: number, owner: StorageOwner | undefi
     case 'deviceBackup':
       return '设备会话库的备份和旧文件';
     case 'worktree':
-      return owner ? ownerTitle(owner) : shortPath(item.path ?? '');
+      return owner ? (owner.worktree?.name ?? ownerTitle(owner)) : shortPath(item.path ?? '');
     case 'deviceStore':
       return '设备会话库';
     case 'replica':
@@ -274,16 +274,17 @@ function itemDetail(
     case 'version':
       return said(item.keepCount ? `只留最近 ${item.keepCount} 个，升级时自动清理` : null, folder(parts));
     case 'worktree':
-      if (owner) return said(owner.projectName, owner.ended ? '已结束' : null, outside);
-      return item.error ? '' : '没有对应的 Issue';
+      if (owner) return said(owner.projectName, worktreeMaker(owner), owner.ended ? '已结束' : null, outside);
+      return item.error ? '' : '没有对应的 Issue 或 Coordinator';
     case 'deviceStore': {
       if (!store) return '';
       if (item.count === 0) return '这台设备上还没有会话，只有空的数据库';
       const cleared = item.keepDays ? `，会话结束 ${item.keepDays} 天后清理` : '';
-      return `原始事件 ${formatBytes(store.eventBytes)}${cleared}；整理后的时间线 ${formatBytes(store.itemBytes)}`;
+      const lines = item.detailKeepDays ? `，${linesOnly(item.detailKeepDays)}` : '';
+      return `原始事件 ${formatBytes(store.eventBytes)}${cleared}；整理后的时间线 ${formatBytes(store.itemBytes)}${lines}`;
     }
     case 'replica':
-      return '网页显示用，不会自动清理';
+      return item.detailKeepDays ? `网页显示用。${linesOnly(item.detailKeepDays)}` : '网页显示用，不会自动清理';
     case 'legacy':
       return '改用设备会话库之前的会话，不会自动清理';
     case 'artifact':
@@ -300,6 +301,15 @@ function itemDetail(
       return outside && item.kind !== 'other' ? outside : '';
   }
 }
+
+/** Who made the worktree of a Coordinator; null: it is an Issue's. */
+function worktreeMaker({ worktree, title }: StorageOwner): string | null {
+  if (!worktree) return null;
+  const coordinator = `Coordinator「${title || '没有标题'}」`;
+  return worktree.worker === null ? `${coordinator}建的` : `${coordinator}的 ${worktree.worker} 建的`;
+}
+
+const linesOnly = (days: number) => `${days} 天没再用过的会话，只留每一步的摘要`;
 
 const PROBLEMS: Record<StorageError, (what: string) => string> = {
   timeout: (what) => `读取 ${what} 超过 60 秒，停下了`,

@@ -16,6 +16,7 @@ export interface Standing {
   version: number;
   requestEntry: number | null;
   stateEntry: number;
+  dueEntry: number | null;
 }
 
 type Entries = readonly CoordinatorEntryVNext[];
@@ -38,6 +39,7 @@ export function after(before: Standing | undefined, entry: CoordinatorEntryVNext
     version,
     requestEntry,
     stateEntry: entry.seq,
+    dueEntry: null,
   });
   const request = before?.requestEntry ?? null;
   if (entry.kind === 'router.call') {
@@ -97,6 +99,8 @@ export function reviewsOf(entries: Entries): CoordinatorReview[] {
         at: entry.at,
         comments: commentsOn(entry, n).count,
         reason: state === 'withdrawn' ? argsOf(entry).reason! : null,
+        due: null,
+        started: null,
       };
     });
 }

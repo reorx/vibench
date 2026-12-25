@@ -1,4 +1,10 @@
-import type { Issue, IssueRun, IssueWorktree, WorktreeObservation } from './api/types.ts';
+import type {
+  CoordinatorWorkerWorktree,
+  Issue,
+  IssueRun,
+  IssueWorktree,
+  WorktreeObservation,
+} from './api/types.ts';
 import { formatWhen } from './format.ts';
 import { agentWorking } from './session-state.ts';
 import { inToMerge } from './workflow-state.ts';
@@ -424,4 +430,25 @@ export function terminalCommand(path: string): string {
 
 function quoted(text: string): string {
   return `'${text.replaceAll("'", "'\\''")}'`;
+}
+
+/** Under the directory of a Coordinator's Worker whose session runs in a worktree: its branch, and what git last said. */
+export function workerWorktreeWords(worktree: CoordinatorWorkerWorktree, archived: boolean, now?: Date): string {
+  return [`分支 ${worktree.branch}`, ...workerWorktreeState(worktree, archived, now)].join(' · ');
+}
+
+function workerWorktreeState(worktree: CoordinatorWorkerWorktree, archived: boolean, now?: Date): string[] {
+  const { target, state, ahead, dirty, integrated, observedAt } = worktree;
+  if (state === 'recycled') return [archived ? '已回收，重新启用它时会在原处接回来' : worktreeStateLabel(state)];
+  if (state !== 'active') return [worktreeStateLabel(state)];
+  if (observedAt === null) return ['还没查看过'];
+  const commits =
+    ahead === null
+      ? `没能和 ${target} 比较`
+      : ahead > 0
+        ? `${ahead} 个提交还没合入 ${target}`
+        : integrated
+          ? `已合入 ${target}`
+          : '还没有提交';
+  return [commits, ...(dirty ? [`${dirty} 个文件没提交`] : []), `${formatWhen(observedAt, now)}查看`];
 }

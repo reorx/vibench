@@ -21,7 +21,6 @@ tags:
 | 3 | 运行中给 Worker 换 Model 或 Agent | D203 |
 | 4 | 接续一个已有的 Worker | D206 |
 | 5 | Worker group | D206 |
-| 6 | worktree 的支持 | D204 |
 | 7 | 检测 harness 层面的连续失败 | D197 |
 | 8 | Task 上更多种证据，和 Artifact 的关系 | D202，`brainstorm-11.md` D276 改写 |
 | 9 | 按 Worker 或 Task 过滤 Thread | D207 |
@@ -106,22 +105,6 @@ tags:
 **什么情况下再拿出来。** 真用起来，十几个 Worker 在列表里平铺看不过来。
 
 **做的时候要注意。** 未必要数据上的「组」：名字有共同的前缀，界面按前缀折起来可能就够了。先试这个。
-
-## 6. worktree 的支持
-
-**是什么。** 创建 Worker 时选它在共用的目录里工作，还是在系统托管的独立 worktree 里工作；worktree 由程序创建、观测和清理。
-
-**从哪来。** `archive/research-antigravity-swarm.md` 建议 5.1。同目录的几个 Worker 容易在测试、类型检查、lockfile、`.git/index.lock` 上互相撞；Worker 自己建的 worktree，Server 看不见也清不掉。
-
-**为什么现在不做。** Worker 有 Bash，自己就会开 worktree。按设计的纲领，Agent 自己会做的事不建抽象；要让用户在界面上看得见这个过程时才做成功能（`foundation/06-workspace.md`「以后」）。
-
-**什么情况下再拿出来。** 并行改代码时冲突频繁；或者用户要在界面上看到每个 Worker 在哪个 worktree、改动合入了没有。
-
-**做的时候要注意。**
-
-- **必须带上一条契约**：系统托管的 worktree，归档或清理它的 Worker 之前，程序先确认里面的改动已经提交并且合入或推送了；没有的话明确警告 Router，不悄悄丢代码，也不留下没人管的 worktree。
-- 复用 Vibench 在 Issue 上已有的 worktree 和 git 观测，以 git 为准。
-- 这个建议里有一件已经进了第一版：Worker 每次 turn end 时程序附上 git 的事实（`foundation/03-sessions.md`）。
 
 ## 7. 检测 harness 层面的连续失败
 

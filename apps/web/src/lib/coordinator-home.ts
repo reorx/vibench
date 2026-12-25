@@ -32,6 +32,9 @@ export interface CoordinatorRow {
   attention: HomeAttention[];
   /** How many wait in all: `attention` holds at most the first 20. */
   attentionCount: number;
+  autopilot: boolean;
+  /** What the deputy took that the user has not looked at; null: not known. */
+  deputyUnseen: number | null;
 }
 
 const activity = (row: CoordinatorRow) => row.lastActivityAt ?? row.createdAt;
@@ -59,6 +62,8 @@ export interface HomeRowLook {
   line: string;
   /** After the line: 「等你 N」 in amber, 「Coordinator 停下了」 in red. */
   wait: { text: string; tone: 'amber' | 'red' } | null;
+  /** Last on the line, in grey (`autopilotMarks`). */
+  marks: string[];
   ago: string;
 }
 
@@ -88,14 +93,19 @@ export function homeRow(row: CoordinatorRow, now: Date): HomeRowLook {
   const base = { title: row.title ?? untitled, untitled: row.title === null, ago: homeAgo(activity(row), now) };
   if (row.state === 'ended') {
     const when = row.endedAt ? `${dayLabel(new Date(row.endedAt), now)} ${formatClock(row.endedAt)} end` : '已 end';
-    return { ...base, icon: 'ended', line: `${row.project} · ${when}`, wait: null };
+    return { ...base, icon: 'ended', line: `${row.project} · ${when}`, wait: null, marks: [] };
   }
   // The Router's item comes first, so the cap of 20 never cuts it off.
   const router = routerWait(row);
   // Groups of open Questions, of files to review and blocking Flags, those past the 20 listed too.
   const asks = row.attention.length === 0 ? 0 : row.attentionCount - (router ? 1 : 0);
   const line = !row.started ? `${row.project} · 还没开始` : row.working > 0 ? `${row.project} · ${row.working} 个在工作` : row.project;
-  return { ...base, line, ...homeIndicator(router, asks, row.working) };
+  return { ...base, line, ...homeIndicator(router, asks, row.working), marks: autopilotMarks(row) };
+}
+
+/** What a list says of a Coordinator's autopilot: what the deputy took that the user has not looked at, and that it is on. */
+export function autopilotMarks({ autopilot, deputyUnseen }: Pick<CoordinatorRow, 'autopilot' | 'deputyUnseen'>): string[] {
+  return [...(deputyUnseen ? [`deputy 定了 ${deputyUnseen} 题`] : []), ...(autopilot ? ['autopilot'] : [])];
 }
 
 /** Shared by the summary-based home and Deck's unabridged counts. */

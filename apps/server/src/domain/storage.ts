@@ -51,9 +51,12 @@ function database(db: Db, config: Config, items: StorageItem[]) {
   const freeBytes = Math.floor(Number(pages.free) * scale);
   const sessionBytes = totals.replica + totals.legacy;
   const fileBytes = totals.issueFile + totals.artifact;
+  // The same content is kept once: its bytes are an attachment's only when no Artifact has them.
   const groups = sql
-    .prepare(`SELECT f.id IN (SELECT file_id FROM crd_artifacts UNION ALL SELECT file_id FROM crd_artifact_files) artifact,
-    count(*) n, sum(length(f.bytes)) bytes FROM coordinator_files f GROUP BY 1`)
+    .prepare(`WITH held AS (SELECT sha256, size,
+      id IN (SELECT file_id FROM crd_artifacts UNION ALL SELECT file_id FROM crd_artifact_files) artifact FROM coordinator_files),
+    content AS (SELECT max(size) size, max(artifact) artifact FROM held GROUP BY sha256)
+    SELECT artifact, count(*) n, (SELECT sum(size) FROM content c WHERE c.artifact = held.artifact) bytes FROM held GROUP BY 1`)
     .all();
   const attachment = groups.find((g) => !g.artifact),
     artifact = groups.find((g) => g.artifact);
@@ -64,6 +67,7 @@ function database(db: Db, config: Config, items: StorageItem[]) {
       kind: 'replica',
       bytes: totals.replica,
       count: Number(sql.prepare('SELECT count(*) n FROM as_replica_sessions').get()!.n),
+      detailKeepDays: config.stepDetailRetentionDays,
     },
     {
       category: 'session',
@@ -143,19 +147,14 @@ function directoryItems(db: Db, config: Config, id: string, local: boolean, repo
     item.count++;
     if (kind === 'deviceStore') {
       item.keepDays = DEVICE_RETENTION_MS / DAY;
+      item.detailKeepDays = config.stepDetailRetentionDays;
       item.count = report.store?.sessions.length ?? 0;
     }
     if (local && kind === 'upgradeBackup') item.keepCount = config.keepSnapshots;
     if (local && kind === 'version') item.keepCount = config.keepVersions;
     if (category === 'backup' || kind === 'version' || kind === 'worktree') {
       const owner =
-        kind === 'worktree'
-          ? db.$client
-              .prepare(`SELECT 'issue' kind,i.id,i.title,i.number,p.name projectName,p.id projectId,
-        i.endedAt FROM issue_worktrees w JOIN issues i ON i.id=w.issueId JOIN projects p ON p.id=i.projectId
-        WHERE w.deviceId=? AND w.path=?`)
-              .get(id, path)
-          : undefined;
+        kind === 'worktree' ? worktreeOwner(db, id, path) : undefined;
       (item.parts ??= []).push({
         path,
         bytes: entry.bytes,
@@ -184,6 +183,22 @@ function directoryItems(db: Db, config: Config, id: string, local: boolean, repo
   return [...result.values()];
 }
 
+/** The Issue whose worktree it is, or the Coordinator that has it on record. */
+function worktreeOwner(db: Db, deviceId: string, path: string) {
+  return (
+    db.$client
+      .prepare(`SELECT 'issue' kind,i.id,i.title,i.number,p.name projectName,p.id projectId,
+        i.endedAt FROM issue_worktrees w JOIN issues i ON i.id=w.issueId JOIN projects p ON p.id=i.projectId
+        WHERE w.deviceId=? AND w.path=?`)
+      .get(deviceId, path) ??
+    db.$client
+      .prepare(`SELECT 'coordinator' kind,c.id,c.title,p.name projectName,p.id projectId,c.ended_at endedAt,
+        w.name worktree,w.created_by createdBy FROM crd_worktrees w JOIN crd_coordinators c ON c.id=w.coordinator_id
+        JOIN projects p ON p.id=c.host_tag WHERE w.device_id=? AND w.path=? AND w.recycled_at IS NULL`)
+      .get(deviceId, path)
+  );
+}
+
 function ownerOf(row: Record<string, unknown>): StorageOwner {
   return {
     id: String(row.id),
@@ -193,6 +208,9 @@ function ownerOf(row: Record<string, unknown>): StorageOwner {
     projectId: String(row.projectId),
     projectName: String(row.projectName),
     ended: row.endedAt != null,
+    ...(row.worktree != null && {
+      worktree: { name: String(row.worktree), worker: row.createdBy === 'router' ? null : String(row.createdBy) },
+    }),
   };
 }
 
@@ -219,7 +237,7 @@ function largest(db: Db, local: boolean, report: Report) {
       .all())
       add(String(row.id), Number(row.n));
     for (const row of sql
-      .prepare(`SELECT coordinatorId id,sum(length(bytes)) n FROM coordinator_files GROUP BY coordinatorId
+      .prepare(`SELECT coordinatorId id,sum(size) n FROM (SELECT DISTINCT coordinatorId,sha256,size FROM coordinator_files) GROUP BY coordinatorId
       UNION ALL SELECT issueId,sum(length(bytes)) FROM files WHERE bytes IS NOT NULL GROUP BY issueId`)
       .all())
       files.set(String(row.id), Number(row.n));

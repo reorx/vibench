@@ -1,11 +1,20 @@
+import '@/features/coordinator/coordinator.css';
+import '@/features/setup-guide/setup-guide.css';
 import { FeedbackButton } from '@/app/FeedbackButton.tsx';
 import { API_VERSION } from '@vibench/connection/version';
 import { type ReactNode, useEffect, useSyncExternalStore } from 'react';
-import { useStreamState } from '@/app/queries.ts';
+import { Link } from 'react-router';
+import { useInterfacePaths } from '@/app/interface.ts';
+import { useSetupGuide, useStreamState } from '@/app/queries.ts';
 import { askHost, hosted, presence, version } from '@/app/runtime.ts';
 import { Page, TopBar } from '@/components/panel.tsx';
 import { Button } from '@/components/ui/button';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
+import { usePhone } from '@/features/coordinator/CoordinatorFrame.tsx';
+import { InstallApp } from '@/features/setup-guide/InstallApp.tsx';
+import { OtherDevices } from '@/features/setup-guide/OtherDevices.tsx';
+import { Group } from '@/features/setup-guide/parts.tsx';
+import { useTellInstalled } from '@/features/setup-guide/use-app-install.ts';
 import { useNow } from '@/features/workbench/use-now.ts';
 import type { ConnectionControl } from '@/lib/tunnel/connection.ts';
 import type { PathChoice } from '@/lib/tunnel/path.ts';
@@ -20,6 +29,7 @@ export function ConnectionPage() {
       <TopBar crumbs={[{ label: '连接' }]} phoneTitle />
       <Page>
         {connection ? <Hosted connection={connection} /> : <Local />}
+        <Elsewhere hostName={connection?.state.hostName} />
         <FeedbackButton className="mt-4" />
       </Page>
     </>
@@ -137,6 +147,33 @@ function Local() {
         <Versions />
       </Facts>
     </>
+  );
+}
+
+/** The last step of 设置向导 again, for whoever skipped it or was set up before there was one. */
+function Elsewhere({ hostName }: { hostName: string | null | undefined }) {
+  const phone = usePhone();
+  const paths = useInterfacePaths();
+  const guide = useSetupGuide().data;
+  const device = hostName ?? guide?.device?.name ?? '这台 Mac';
+  // Installed from here, the guide's last step is done too.
+  useTellInstalled();
+  return (
+    <div className="mt-8">
+      <div className={`crd sg-embed${phone ? ' mobile' : ''}`}>
+        <Group name="安装 App" about="自己的窗口和图标，内容和网页一样">
+          <InstallApp device={device} path={paths.connection()} />
+        </Group>
+        <OtherDevices
+          device={device}
+          join={
+            <Link className="sg-link" to={paths.account()}>
+              去账号页加入
+            </Link>
+          }
+        />
+      </div>
+    </div>
   );
 }
 

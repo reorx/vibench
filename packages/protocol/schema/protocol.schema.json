@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Vibench dispatcher protocol v51",
+  "title": "Vibench dispatcher protocol v52",
   "$defs": {
     "DispatcherMessage": {
       "anyOf": [
@@ -3618,6 +3618,11 @@
                 "idleTimeoutMs": {
                   "type": "number"
                 },
+                "stepDetailDays": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
                 "autoResume": {
                   "type": "boolean"
                 },
@@ -3671,6 +3676,7 @@
               },
               "required": [
                 "idleTimeoutMs",
+                "stepDetailDays",
                 "autoResume",
                 "declineWords"
               ],

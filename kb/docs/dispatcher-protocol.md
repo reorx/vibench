@@ -1,6 +1,6 @@
 ---
 created: 2026-09-28
-updated: 2026-12-22
+updated: 2026-12-25
 tags:
   - protocol
   - server
@@ -42,6 +42,12 @@ Dispatcher 主动连接 Server 的 WebSocket 地址 `/dispatcher/ws`。消息是
 
 线上没有 `session.*` 命令、`event` 和 `ack`：它们在 B10 删了（见「协议 v29」）。设备自己的 runner 调 Agent 驱动用的 `session.start` 一族和驱动产生的 `session.*` 事件还在，是设备内部的调用和事件，见「设备本地的调用和事件」。
 
+
+## 协议 v52：旧步骤的输入和输出到期清理
+
+`welcome.sessionsConfig` 多一个 `stepDetailDays`：会话停下满这么多天，设备就清掉它每一步的完整输入和输出，0 表示不清。值来自 Server 的 `VIBENCH_STEP_DETAIL_RETENTION_DAYS`（默认 7）。设备存进 `as_meta`（键 `step_detail_days`），没连上时沿用上一次的，从来没收到过就不清。
+
+清过的步骤 `detail` 是 `{"cleared":true}`，其余各列不变，照样经 `sessions.replica` 推给 Server。Server 按同一条规则清自己的副本，两边不互相等，最后一样。规则见[实现说明](dispatcher-internals.md)「到期清理」。
 
 ## 协议 v51：ChatGPT 应用自带的 codex
 
@@ -320,7 +326,7 @@ B10 把这些从协议里拿走了，设备上的会话包还在用：会话包�
 | hello | `sessionsStore` | `{ id?, state: 'ready' \| 'unavailable', reason? }`。`id` 区分一个设备库和另一个，库不可用时没有 |
 | hello | `sync` | `[{ sessionId, changeSeq }]`：设备库里 Server 可能要追的会话 |
 | welcome | `sync` | `[{ sessionId, known, replicaSeq, seenSeq, eventId }]` |
-| welcome | `sessionsConfig` | `{ serverUrl?, idleTimeoutMs, autoResume, declineWords }`。`serverUrl`、`idleTimeoutMs`、`autoResume` 设备放内存，每次连上换成最新的，v29 起另存进 `as_meta`（`server_url`、`idle_timeout_ms`、`auto_resume`），这次运行还没连上时用上一次的（不带 `serverUrl` 的 welcome 不改存下的地址）；`declineWords` 另存进设备库的 `as_meta`（键 `decline_words`），因为拒绝请求可能发生在这次运行的第一条 welcome 之前。`serverUrl` 和 `session.start` 的环境用的是同一个值，设备够不到 Server 的地址时不给 |
+| welcome | `sessionsConfig` | `{ serverUrl?, idleTimeoutMs, autoResume, stepDetailDays, declineWords }`。`serverUrl`、`idleTimeoutMs`、`autoResume`、`stepDetailDays`（v52）设备放内存，每次连上换成最新的，v29 起另存进 `as_meta`（`server_url`、`idle_timeout_ms`、`auto_resume`、`step_detail_days`），这次运行还没连上时用上一次的（不带 `serverUrl` 的 welcome 不改存下的地址）；`declineWords` 另存进设备库的 `as_meta`（键 `decline_words`），因为拒绝请求可能发生在这次运行的第一条 welcome 之前。`serverUrl` 和 `session.start` 的环境用的是同一个值，设备够不到 Server 的地址时不给 |
 
 `declineWords` 是拒绝请求时的几句话（`DeclineWords`）：`claude` 一句，`codex` 按原因五句，其中 `unsupported_request` 里的 `{name}` 换成请求的名字。设备侧不引用 `@vibench/prompts`，由 Server 拼好下发。
 
@@ -627,7 +633,7 @@ v9 为 `session.start` 加了可选的 `env`：Server 交给 Agent 进程的环�
 
 ## 协议 v8：worktree
 
-v8 重写了从未被 Server 用过的 `worktree.create`、`worktree.remove`，新增 `worktree.status`，供 worktree Issue 使用（[worktree Issue 的 plan](../plans/2026-10-22-worktree-issues.md)）。三个命令只发给项目的主设备，全部由 Dispatcher 直接调用 git 完成，不依赖 Worktrunk。字段以 `packages/protocol/src/commands.ts` 和 `fixtures/valid/*.worktree.*.json` 为准。
+v8 重写了从未被 Server 用过的 `worktree.create`、`worktree.remove`，新增 `worktree.status`，供 worktree Issue 使用（[worktree Issue 的 plan](../plans/2026-10-22-worktree-issues.md)）。三个命令只发给项目的主设备，全部由 Dispatcher 直接调用 git 完成，不依赖 Worktrunk。API 204 起 Coordinator 的 worktree 工具也用这三个命令，协议没有改（[方案](../plans/2026-12-25-coordinator-worktrees.md)）。字段以 `packages/protocol/src/commands.ts` 和 `fixtures/valid/*.worktree.*.json` 为准。
 
 | 命令 | payload | result |
 |---|---|---|
@@ -953,7 +959,7 @@ plan 文件的路径在退出 plan mode 请求的 `input.planFilePath` 里，pla
   - Dispatcher 只执行 git 和文件复制，报告 git 的事实，不判断该不该合并、该不该回收，不存任何 worktree 的状态。
   - Server 决定什么时候建、查、删，任务分支叫什么，`tmp/` 复制到项目目录的哪里（`preserveTmpTo`），以及要不要连已并入的分支一起删；领先、改动、是否已合并等显示和提醒都由 Server 根据 `worktree.status` 的结果和自己记下的 `baseCommit` 推出。
   - worktree 放在哪个目录默认由 Dispatcher 决定（Server 不了解那台机器的目录结构），创建后在 result 里返回路径，Server 记下它，重建时再原样传回。
-- Dispatcher 不串行化这些命令。同一个 Issue 的建、查、删由 Server 按 Issue 排队；不同 Issue 同时操作同一个仓库时，靠 git 自己的锁。
+- Dispatcher 不串行化这些命令。同一个 Issue 的建、查、删由 Server 按 Issue 排队；Coordinator 的按 worktree 排队；不同 Issue 同时操作同一个仓库时，靠 git 自己的锁。
 
 ## 兼容规则
 

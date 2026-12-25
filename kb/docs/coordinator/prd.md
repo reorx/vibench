@@ -1,6 +1,6 @@
 ---
 created: 2026-11-26
-updated: 2026-12-23
+updated: 2026-12-25
 tags:
   - coordinator
   - prd
@@ -78,7 +78,7 @@ tags:
 | 会话卡住没人发现 | 停了、出错了、在等一句「开始」，没人回头看 | 大半 | 界面上标 `stalled`、`error`，列表上看得到每个 Worker 正在做哪一步；Worker 没动静够久、空闲够久，或者没人在工作而 Task 还没做完，程序叫醒 Router 去看 |
 | 汇报看不懂 | 要追问两次才知道瓶颈在哪、要不要我决定 | 大半 | Flag 和 Question 都有「影响」；Router 每个 turn 的回复要把重要的事说清楚 |
 | 越走越偏 | 在一个方向上过度钻研，自己不觉得 | 不解决 | 复盘在「以后」 |
-| 人不在就停 | 因为等一个小问题全部停下 | 不解决 | Autopilot 在「以后」。但一个提问不挡别的 Worker；等久了系统再通知用户一次 |
+| 人不在就停 | 因为等一个小问题全部停下 | 部分解决 | 打开 autopilot 的 Coordinator，有把握、改得回来的题由 deputy 替用户选，其余照常等（[规划](../../plans/2026-12-24-autopilot/index.md)；页面上还没有开关）。一个提问不挡别的 Worker；等久了系统再通知用户一次 |
 
 ## 4. 目标
 
@@ -524,7 +524,7 @@ Thread、「等你回答」条和对 Router 说话的输入框；头部见 5.4�
 - 还有没做完的 Task 时不发：那归全局静默的时钟，它会叫醒 Router，Router 接着派，或者提 Question。
 - 事情已经停下来之后，Router 因为空闲的提醒又回复了一次（多半是把空闲的 Worker 归档）：不再发。
 
-每组新问题、每次请你审阅立即通知一次。还有题没答或文件没看时，每个 Coordinator 合并发一条再通知，写明有几个文件、几个问题和最久等了多久，点开到等得最久的那一个。搁置的文件不再提醒。从最近一次提问或请你审阅起等 10 分钟，之后间隔加倍，最长 24 小时（D198）。新提问让间隔回到 10 分钟，用户说话、答题或读到新内容只顺延当前间隔（[D305 调整](../../plans/2026-12-18-idle-reminder.md)）。这是程序直接发的，Router 不会因此被叫醒。Autopilot 打开之后，改成叫醒 Router 由它自己定（见第 7 节）。
+每组新问题、每次请你审阅立即通知一次。还有题没答或文件没看时，每个 Coordinator 合并发一条再通知，写明有几个文件、几个问题和最久等了多久，点开到等得最久的那一个。搁置的文件不再提醒。从最近一次提问或请你审阅起等 10 分钟，之后间隔加倍，最长 24 小时（D198）。新提问让间隔回到 10 分钟，用户说话、答题或读到新内容只顺延当前间隔（[D305 调整](../../plans/2026-12-18-idle-reminder.md)）。这是程序直接发的，Router 不会因此被叫醒。autopilot 开着时，题先给 deputy 看，看完才通知，只说留给用户的，全部由它定了就不通知（见第 7 节）。
 
 **离开后回来**
 
@@ -560,7 +560,7 @@ role 的名单可以在 coordinator.yaml 里改。下面写的 `execute` 泛指�
 - 用户说过的、记录和 Worker 回报里写的、Router 在附件或工具结果里亲眼看到的才算事实。注明消息或记录编号、文件等出处，说明哪些没查。推断出来的原因、解法或重点都算猜测。猜测不写进 Task、给 Worker 的话或 Status。用户问到时才说，并标明是猜测。
 - Worker 的名字说它管哪一块，不重复 role。Worker 身上没有别的描述（D282）。
 - 给它的话写这一次要它做什么。尽量转用户的原话，不自己转述。
-- 几个 Worker 同时改代码时，各自动哪些路径、共用的文件归谁，写在各自的 Task 里。知道两个 Worker 可能改到同一处时，建议后来的那个开 worktree。
+- 几个 Worker 同时改代码时，各自动哪些路径、共用的文件归谁，写在各自的 Task 里。知道两个 Worker 可能改到同一处时，后来的那个开在 worktree 里（`new_worktree`）。
 - Task 的内容不改。要大改就 `dropped` 了重建，并处理被清掉的 Task 手上的 Worker；`done` 之前的微调直接对那个 Worker 说。
 - `done` 是终点：之后再要改，建一个新 Task（`depends_on` 指向原来的），交给 Worker、验证、标 `done`，原来那个不动（D285）。
 - 把 Task 标成 `done` 要有人认可，而且不是做它的那个 Worker；带上认可它的那条 entry。认可是对最后一版的：`done` 之前又改了要重新验或由用户确认。这两条由 Router 自己判断，程序不查。
@@ -669,10 +669,9 @@ role 的名单可以在 coordinator.yaml 里改。下面写的 `execute` 泛指�
 
 | 以后做的 | 是什么 | 界面上放在哪 | 数据上已经留了什么 |
 |---|---|---|---|
-| Autopilot | 用户不在时由 Agent 代答、自主做决议并记下；用户回来时交一份汇报 | Router 输入框底下的开关 | Decision 的「谁定的」可以是 Agent；Question 上的时钟：打开后，问题没等到回答就叫醒 Router 由它自己定，时限从提问和打开 Autopilot 里较晚的那个算起（`foundation/12-sessions-clock-faults.md`） |
+| autopilot | 问用户的题先由 deputy 看：改得回来、有把握的当场选推荐的那一项，其余留给用户。替用户选的都看得到、改得了（[规划](../../plans/2026-12-24-autopilot/index.md)） | Router 输入框底下的开关 | 开关之外都做好了，规则见 `foundation/10-components.md`「deputy 先看」。原先「没等到回答就叫醒 Router 由它自己定」的设想不做了 |
 | 复盘 | 进展停滞时回头看一遍：瓶颈在哪、要不要用户决定、有没有走偏 | Thread 上的一张卡片，结果进 Flags | 停滞和全局静默的提醒；Flag |
 | 离开期间的摘要：自动给 | 你自己要的已经有了：点「Recap」或发 `/recap`（`ui/02-work.md`「Recap」）。还没做的是回来时自动给 | Router 栏，上次看到哪的分界那里 | 上次看到哪 |
-| 管理 worktree 的工具 | Router 创建、列出 worktree，派 Worker 进去 | Worker 的那一行和头部 | Worker 的目录 |
 | 接进现有的页面 | 首页的「轮到你」、项目页、Workbench 里出现 Coordinator | 那几个页面 | Coordinator 上 host 的标记（项目） |
 | 针对一个 Issue 开 Coordinator | Worker 显示在 Issue 的会话层级里 | Issue 页 | 同上 |
 | 用户直接改 component | 第一版只读，要改就告诉 Router | 左栏 | |

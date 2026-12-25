@@ -103,7 +103,7 @@ interface RowProps extends ExecutionListProps {
 }
 
 function CoordinatorLink({ row, scope, narrow, now, keep, prefetch }: RowProps) {
-  const { title, tags, icon, line, wait, ago } = coordinatorLine(row, now, !!keep);
+  const { title, tags, icon, line, wait, marks, ago } = coordinatorLine(row, now, !!keep);
   return (
     <Link
       className="row"
@@ -130,6 +130,11 @@ function CoordinatorLink({ row, scope, narrow, now, keep, prefetch }: RowProps) 
             {narrow && <span className="pj">{row.projectName}</span>}
             {narrow ? <span className="sep-dot">{line}</span> : line}
             {wait && <span className={'sep-dot ' + wait.tone}>{wait.text}</span>}
+            {marks.map((mark) => (
+              <span key={mark} className="sep-dot whitespace-nowrap">
+                {mark}
+              </span>
+            ))}
           </>
         }
       />

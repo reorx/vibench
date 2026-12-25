@@ -4,11 +4,13 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { page } from 'vitest/browser';
 import { userEvent, waitFor, within } from 'storybook/test';
 import { ConnectionGate } from '@/app/ConnectionGate.tsx';
-import { v1 } from '@/app/paths.ts';
+import { paths, v1 } from '@/app/paths.ts';
 import type { ConnectionControl, ConnectionState } from '@/lib/tunnel/connection.ts';
 import type { PathChoice } from '@/lib/tunnel/path.ts';
 import home from '@/pages/HomePage.stories.tsx';
+import type { World } from '@/storybook/fake-server.ts';
 import { hosted, server } from '@/storybook/runtime.ts';
+import { appWorld } from '@/storybook/scenes/setup-guide.ts';
 
 // The hosted page's way to its host on the page (kb/plans/2026-12-04-hosted-direct-connect/direct-connection.md
 // D5): the connection page's 中转 | 直连 switch, and 改用中转 on the whole page and the floating notice
@@ -121,6 +123,41 @@ async function openConnectionPage(): Promise<HTMLElement> {
 }
 
 const way = (name: '中转' | '直连') => body().getByRole('radio', { name });
+
+// ---- 安装 App (kb/plans/2026-12-25-install-app/index.md): the last step of 设置向导 again ----
+
+const openConnection = (world: World) =>
+  composeStory({ parameters: { url: paths.connection(), world } }, home).run();
+const told = () => server.setupDecisions.filter(({ action }) => action === 'app_installed');
+
+test('这台 Mac 自己的连接页：没加入中转时指向账号页；点「安装」装好，向导的那一步也算做完', async () => {
+  await page.viewport(1440, 900);
+  await openConnection(appWorld());
+  const here = await body().findByRole('region', { name: '安装 App' }, LONG);
+  const elsewhere = body().getByRole('region', { name: '在手机或另一台电脑上用' });
+  const join = await within(elsewhere).findByRole('link', { name: '去账号页加入' }, LONG);
+  expect(join.getAttribute('href')).toBe(paths.account());
+  await frames();
+  await shot('install-desktop');
+
+  await userEvent.click(within(here).getByRole('button', { name: '安装' }));
+  await within(here).findByText('App 已经安装好了');
+  await waitFor(() => expect(told()).toHaveLength(1));
+});
+
+test('托管页面的连接页：装的是手机上的 App，不告诉这台 Mac 它的 App 装好了', async () => {
+  await page.viewport(390, 844);
+  hostedConnection();
+  await openConnection(appWorld({ joined: true, install: { installed: true } }));
+  const here = await body().findByRole('region', { name: '安装 App' }, LONG);
+  await within(here).findByText('App 已经安装好了');
+  const elsewhere = body().getByRole('region', { name: '在手机或另一台电脑上用' });
+  await within(elsewhere).findByText('「Atlas」已加入', undefined, LONG);
+  expect(told()).toHaveLength(0);
+  expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(390);
+  await frames();
+  await shot('install-390');
+});
 
 test('点了直连、新隧道还没握手完：直连那段先亮，下面写正在切换；连上后这一行消失', async () => {
   await page.viewport(390, 844);

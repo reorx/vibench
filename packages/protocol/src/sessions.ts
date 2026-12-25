@@ -70,6 +70,8 @@ export const sessionsConfigSchema = z.object({
   serverUrl: z.url({ protocol: z.regexes.httpProtocol }).optional(),
   /** How long a quiet session keeps its process; 0 or less: always. */
   idleTimeoutMs: z.number(),
+  /** How many days after its session ended a step keeps its full input and output; 0: always. */
+  stepDetailDays: countSchema,
   autoResume: z.boolean(),
   declineWords: declineWordsSchema,
 });

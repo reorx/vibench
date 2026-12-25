@@ -1,7 +1,8 @@
-// The website's part of a stable release, the last step of `pnpm release switch-app` (switch.ts): its home page and
-// documents say the version, so they go out once the app site has it. Starts .github/workflows/site-deploy.yml in the
-// private repository, whose sources the website is made from, and waits for it. The run also holds everything public
-// against the version (kb/docs/deployment.md「公布前核对」). Published already, it is only that.
+// The website's part of a stable release, once the app site has the version: one of the last steps of `pnpm release
+// public` (public.ts) and of `switch-app` (switch.ts). Starts .github/workflows/site-deploy.yml in the private
+// repository, whose sources the website is made from, and waits for it. The run then holds everything public against
+// the version and announces it on Discord (kb/docs/deployment.md「公布前核对」「Discord 公告」). Published already, it is
+// only that.
 import { repository } from './published.ts';
 import { look, lookLong, run } from './shell.ts';
 import { sourceTag } from './snapshot.ts';
@@ -12,8 +13,15 @@ const workflow = 'site-deploy.yml';
 export const needs = { secrets: ['CLOUDFLARE_API_TOKEN'], variables: ['SITE_BINDINGS', 'CLOUDFLARE_ACCOUNT_ID'] };
 /** Builds, tests, publishes and reads back in a quarter of an hour; another run may be in front of it. */
 const patience = 60 * 60_000;
-/** The last job, by what it is called there. The website is out before it starts. */
-const announcement = 'Discord 公告';
+/** The last jobs, by what they are called there. The website is out before they start. */
+const [checkBefore, announcement] = ['公布前核对', 'Discord 公告'];
+const behindWebsite = (name: string) => name.startsWith(checkBefore) || name.startsWith(announcement);
+/** What only the announcement needs. */
+const botToken = 'DISCORD_RELEASE_BOT_TOKEN';
+const noBot = `专用 Bot 还没启用（私有仓库没有密钥 ${botToken}）`;
+
+/** The website is published. Only the announcement of the version did not get out. */
+export class NotAnnounced extends Error {}
 
 /** The private commit a public one is the snapshot of. */
 function websiteSource(build: string): string {
@@ -23,10 +31,10 @@ function websiteSource(build: string): string {
   return source;
 }
 
-function isPushed(source: string): boolean {
+/** Whether the private repository has the tag of the version, which the run is started from. */
+function isPushed(version: string, source: string): boolean {
   try {
-    look('gh', 'api', `repos/${sources}/commits/${source}`, '--jq', '.sha');
-    return true;
+    return look('gh', 'api', `repos/${sources}/commits/tags/${sourceTag(version)}`, '--jq', '.sha') === source;
   } catch (error) {
     if (/No commit found/.test((error as Error).message)) return false;
     throw error;
@@ -40,7 +48,7 @@ const settings = (list: string, line: string) =>
 /** What the website still needs before it can be published, each with what to do about it. Only reads. */
 function problemsOf(version: string, source: string): string[] {
   const problems: string[] = [];
-  if (!isPushed(source))
+  if (!isPushed(version, source))
     problems.push(`私有仓库里还没有 ${version} 的来源提交 ${source}。先推送：git push origin ${sourceTag(version)}`);
   const path = '.github/workflows/' + workflow;
   const state = settings('workflows', '.path+" "+.state')
@@ -83,36 +91,45 @@ interface Run {
   jobs: { name: string; status: string; conclusion: string }[];
 }
 
+/** The address of a run that has ended, when all of it went well. */
+function resultOf(version: string, url: string, { conclusion, jobs }: Run, bot: boolean): string {
+  const failed = jobs.filter((job) => !['success', 'skipped'].includes(job.conclusion)).map(({ name }) => name);
+  if (failed.length ? !failed.every(behindWebsite) : conclusion !== 'success')
+    throw Error(`官网的发布没有通过（${failed.join('、') || conclusion}）：${url}`);
+  if (failed.some((name) => name.startsWith(checkBefore)))
+    throw new NotAnnounced(`官网 ${version} 已发布，公布前核对没有通过，Discord 公告没有发：${url}`);
+  if (!jobs.some(({ name, conclusion }) => name.startsWith(announcement) && conclusion === 'success'))
+    throw new NotAnnounced(`官网 ${version} 已发布，Discord 公告没有发成${bot ? '' : '，' + noBot}：${url}`);
+  console.error(`官网 ${version} 已发布，公布前核对通过，Discord 公告已发出：${url}`);
+  return url;
+}
+
 /**
- * Starts the run for the version and waits for its end. Returns its address; one that is not green is an error. The run
- * holds everything public against the version and announces it on Discord only when it is told which one it is.
+ * Starts the run for the version and waits for its end. Returns its address; one that is not green is an error, a
+ * NotAnnounced when only the announcement is missing. The run knows which version to announce because it is told.
  */
-export function publishWebsite(version: string, build: string, announce = true): string {
+export function publishWebsite(version: string, build: string): string {
   const source = websiteSource(build);
   const problems = problemsOf(version, source);
   if (problems.length) throw Error(notReady(problems));
-  const inputs = ['action=all', 'commit=' + source, ...(announce ? ['version=' + version] : [])].flatMap((input) => ['-f', input]);
-  const said = run('gh', 'workflow', 'run', workflow, '--repo', sources, '--ref', 'master', ...inputs);
+  const bot = settings('secrets', '.name').includes(botToken);
+  if (!bot) console.error(noBot + '。官网照发，Discord 公告发不出去，要另外补');
+  const inputs = ['action=all', 'commit=' + source, 'version=' + version].flatMap((input) => ['-f', input]);
+  // From the tag: the scripts of the run are then the ones of this version, however old master is over there.
+  const said = run('gh', 'workflow', 'run', workflow, '--repo', sources, '--ref', sourceTag(version), ...inputs);
   const [url, id] = /https:\/\/github\.com\/\S+\/actions\/runs\/(\d+)/.exec(said) ?? [];
   if (!url || !id) throw Error('官网的发布触发了，但 gh 没有给出运行链接，到私有仓库的 Actions 页面看');
   console.error(`官网 ${version} 开始发布：${url}`);
   let shown = '';
   const end = Date.now() + patience;
   for (; ; run('sleep', '15')) {
-    const { status, conclusion, jobs }: Run = JSON.parse(
+    const now: Run = JSON.parse(
       lookLong('gh', 'run', 'view', id, '--repo', sources, '--json', 'status,conclusion,jobs'),
     );
-    if (status === 'completed') {
-      const failed = jobs.filter((job) => !['success', 'skipped'].includes(job.conclusion)).map(({ name }) => name);
-      if (failed.length && failed.every((name) => name.startsWith(announcement)))
-        throw Error(`官网 ${version} 已发布，公布前核对通过，但 Discord 公告没有发成：${url}`);
-      if (conclusion !== 'success') throw Error(`官网的发布没有通过（${failed.join('、') || conclusion}）：${url}`);
-      console.error(`官网 ${version} 已发布${announce ? '，公布前核对通过' : ''}：${url}`);
-      return url;
-    }
-    const now = jobs.find((job) => job.status === 'in_progress')?.name ?? '排队';
-    if (now !== shown) console.error('官网的发布：' + now);
-    shown = now;
+    if (now.status === 'completed') return resultOf(version, url, now, bot);
+    const job = now.jobs.find((job) => job.status === 'in_progress')?.name ?? '排队';
+    if (job !== shown) console.error('官网的发布：' + job);
+    shown = job;
     if (Date.now() > end) throw Error(`官网的发布过了 ${patience / 60_000} 分钟还没结束，不再等：${url}`);
   }
 }

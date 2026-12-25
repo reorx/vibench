@@ -15,7 +15,7 @@ export interface ModelSkip {
   problem: NonNullable<PreferredModel['problem']>;
   /** unsupported_effort: the model the words name now. Otherwise the one they named before. */
   model: string | null;
-  /** Who ran on it and now uses another entry, as the keys of defaults: router, default or a role. Empty for a spare. */
+  /** Who ran on it and now uses another entry: router, default, deputy or a role. Empty for a spare. */
   usedBy: string[];
 }
 
@@ -70,6 +70,7 @@ export function followPreference(current: Preference, catalog: AgentCatalog) {
     ...current,
     router: { ...current.router, models: follow(current.router.models, 'router') },
     worker: { models: follow(current.worker.models, 'default') },
+    ...(current.deputy && { deputy: { models: follow(current.deputy.models, 'deputy') } }),
     roles: current.roles.map((role) => ({ ...role, models: follow(role.models, role.name) })),
   };
   return { preference, moved: [...moved.values()], skipped: [...skipped.values()] };

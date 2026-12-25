@@ -1,5 +1,6 @@
 import { NO_ANSWER } from '../blocks/answers.ts';
 import { roleDescription } from './roles.ts';
+import { worktreeToolText } from './worktree.ts';
 
 export const callerRefusal = (reason: 'unknown' | 'ended' | 'mismatch' | 'archived' | 'replaced') =>
   ({
@@ -48,7 +49,8 @@ export const workToolsText = {
 };
 
 export type QuestionAnswerItem =
-  | { ref: string; question?: string; option?: string; text?: string; skipped?: false }
+  /** was: the option the deputy had taken before the user answered otherwise. */
+  | { ref: string; question?: string; option?: string; text?: string; was?: string; skipped?: false }
   | { ref: string; question?: string; skipped: true };
 
 function questionHeading(item: QuestionAnswerItem): string {
@@ -58,11 +60,15 @@ function questionHeading(item: QuestionAnswerItem): string {
 export function questionAnswersSummary(items: readonly QuestionAnswerItem[]): string {
   return items
     .flatMap((item) =>
-      item.skipped ? [questionHeading(item), NO_ANSWER] : [questionHeading(item), item.option, item.text],
+      item.skipped
+        ? [questionHeading(item), NO_ANSWER]
+        : [questionHeading(item), item.option, item.text, item.was && changedFrom(item.was)],
     )
     .filter(Boolean)
     .join(' · ');
 }
+
+const changedFrom = (option: string) => `(The deputy had taken: ${option})`;
 
 /** Before what the user wrote about a whole group of Questions. */
 export const GROUP_NOTE = 'Group note:';
@@ -72,7 +78,8 @@ export function questionAnswersText(items: readonly QuestionAnswerItem[], note?:
     .map((item) => {
       if (item.skipped) return `${questionHeading(item)}\n${NO_ANSWER}`;
       const option = item.option === undefined ? undefined : `Option: ${item.option}`;
-      return [questionHeading(item), option, item.text].filter((value) => value !== undefined).join('\n');
+      const was = item.was === undefined ? undefined : changedFrom(item.was);
+      return [questionHeading(item), option, item.text, was].filter((value) => value !== undefined).join('\n');
     })
     .join('\n\n');
   return note?.trim() ? `${answers}\n\n${GROUP_NOTE}\n${note}` : answers;
@@ -97,6 +104,8 @@ export const workParam: Record<string, string> = {
   messageTask:
     'Omit for follow-ups. Pass the Task ID (e.g. T1) to assign new work, switch back to another Task, reassign after reactivation or request independent verification of that Task.',
   cwd: 'Absolute working directory.',
+  worktree: worktreeToolText.worktree,
+  new_worktree: worktreeToolText.newWorktree,
   agent: 'Agent to run.',
   provider:
     'Claude only. Pass subscription or api only when the user explicitly requests that Provider. Omit the field to inherit the role default.',
@@ -192,10 +201,10 @@ export function workResult(action: 'archived' | 'ready' | 'dropped', items: stri
 export function readToolText(worker: boolean, fullContext: boolean) {
   const entries = !worker || fullContext;
   const what = !worker
-    ? 'tasks, decisions, flags, workers, questions, artifacts, reminders or entries'
+    ? 'tasks, decisions, flags, workers, questions, artifacts, worktrees, reminders or entries'
     : entries
-      ? 'tasks, decisions, flags, workers, questions, artifacts or entries'
-      : 'tasks, decisions, flags, workers, questions or artifacts';
+      ? 'tasks, decisions, flags, workers, questions, artifacts, worktrees or entries'
+      : 'tasks, decisions, flags, workers, questions, artifacts or worktrees';
   const records = 'Task, Decision, Flag, Question, Artifact' + (worker ? '' : ', reminder');
   const id =
     'Use the Worker name or a prefix followed by a positive integer without leading zeros. Prefixes: T for a Task, D for a Decision, F for a Flag, A for an Artifact, Q for a Question' +
@@ -203,11 +212,15 @@ export function readToolText(worker: boolean, fullContext: boolean) {
     (entries ? ' and E: for an entry.' : '.');
   return {
     what,
-    archived: 'Include archived Workers.',
+    archived: 'Include archived Workers, or recycled worktrees.',
     id,
     coordinator:
       'Another Coordinator of this project, by its ID: only its entries, Tasks, Decisions, Questions, Flags and Artifacts can be read.',
-    list: 'List ' + what + ', one per line.' + (worker ? '' : ' Reminders are pending only, earliest due first.'),
+    list:
+      'List ' +
+      what +
+      ', one per line. Worktrees are those of the whole project, also of its other Coordinators.' +
+      (worker ? '' : ' Reminders are pending only, earliest due first.'),
     read:
       'Read a ' +
       records +

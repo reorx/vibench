@@ -3,6 +3,9 @@ import {
   composeDeckStart,
   deckIssue,
   coordinatorComments,
+  guidelinesChangedText,
+  ownGuidelinesPrompt,
+  ownGuidelinesResult,
   questionAnswersText,
   withQuotes,
   workerFirst,
@@ -618,6 +621,19 @@ describe('Coordinator 的简报：用户的话原样放进去', () => {
       { seed: 0xb41ef },
     );
   });
+});
+
+it('the user\'s own guidelines stand numbered, each as written with the lines after its first indented', () => {
+  fc.assert(
+    fc.property(fc.array(userText, { minLength: 1, maxLength: 4 }), (lines) => {
+      const texts = [ownGuidelinesPrompt(lines)[0]!, ownGuidelinesResult(lines), guidelinesChangedText('user', lines)];
+      for (const text of texts) {
+        const list = text.slice(text.indexOf('\n1. ') + 1).replace(/(\r\n|[\r\n\u2028\u2029]) {2}/gu, '$1');
+        expect(list).toBe(lines.map((line, i) => `${i + 1}. ${line}`).join('\n'));
+      }
+    }),
+    { seed: 0x6f3a },
+  );
 });
 
 it('a new Worker session takes the messages still for it after the brief, each as sent, in order', () => {

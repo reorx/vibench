@@ -1,4 +1,4 @@
-import { BUILTIN_PREFERENCE_YAML } from '@vibench/prompts';
+import { BUILTIN_PREFERENCE_YAML, guidelineChanges, guidelinesProblem } from '@vibench/prompts';
 import { effectivePreference } from '../../../../../packages/coordinator/src/preference/effective.ts';
 import { followPreference } from '../../../../../packages/coordinator/src/preference/follow.ts';
 import { ROUTER_AGENTS } from '../../../../../packages/coordinator/src/preference/router-agents.ts';
@@ -28,7 +28,7 @@ import type {
 } from '@/lib/api/types.ts';
 import { artifactId, parseArtifactId } from '@/lib/coordinator-artifacts.ts';
 import { checkTitle } from '@/lib/coordinator-lifecycle.ts';
-import { answerInput } from '@/lib/coordinator-question.ts';
+import { answerInput, changeable, isJudging } from '@/lib/coordinator-question.ts';
 import { filesOf, refPictures, refSpot } from '@/lib/coordinator-annotations.ts';
 import { mentionedAtStart } from '@/lib/coordinator-refs.ts';
 import { canCancel, isCancelled, talkedInSession } from '@/lib/coordinator-thread.ts';
@@ -63,6 +63,7 @@ import {
   demoAnswer,
   demoEnd,
   demoInterruptRouter,
+  demoGuidelines,
   demoQuotaAlerts,
   demoRename,
   demoReopen,
@@ -96,6 +97,7 @@ type Calls = Pick<
   | 'getCoordinatorQuestionGroup'
   | 'markCoordinatorActive'
   | 'markCoordinatorRead'
+  | 'markCoordinatorDeputySeen'
   | 'inspectContext'
   | 'getCoordinatorThread'
   | 'searchCoordinator'
@@ -119,6 +121,7 @@ type Calls = Pick<
   | 'renameCoordinator'
   | 'getDeviceCoordinatorPreference'
   | 'updateCoordinator'
+  | 'setCoordinatorGuidelines'
   | 'switchCoordinatorRouterModel'
   | 'setCoordinatorRouterThreshold'
   | 'switchCoordinatorRouter'
@@ -196,11 +199,14 @@ export function coordinatorSessionItems(stage: Stage, sessionId: string): Item[]
   return undefined;
 }
 
+/** A push goes to every login: it says nothing of what one user has read. */
+const NOT_SHARED = { readSeq: null, deputySeenSeq: null, deputyUnseen: null };
+
 function pushCoordinator(stage: Stage, id: string): void {
   stage.push({
     type: 'coordinator.updated',
     rev: nextRev(),
-    summary: { ...structuredClone(summaryView(coordinatorOf(stage, id))), readSeq: null },
+    summary: { ...structuredClone(summaryView(coordinatorOf(stage, id))), ...NOT_SHARED },
   });
 }
 
@@ -236,6 +242,19 @@ export function playCoordinator(
     }
   }
   pushCoordinator(stage, id);
+}
+
+/** The Server's autopilotChange (apps/server/src/http/schemas.ts). */
+function autopilotChange(input: unknown): boolean {
+  if (typeof input !== 'object' || input === null) return false;
+  const { on, reviewMinutes: minutes, ...unknown } = input as Record<string, unknown>;
+  const whole = Number.isInteger(minutes) && (minutes as number) >= 1 && (minutes as number) <= 1_440;
+  return (
+    ['boolean', 'undefined'].includes(typeof on) &&
+    (minutes === undefined || minutes === null || whole) &&
+    (on !== undefined || minutes !== undefined) &&
+    !Object.keys(unknown).length
+  );
 }
 
 const ended = () => apiError({ status: 409, code: 'coordinator_ended', message: '这个 Coordinator 已经结束' });
@@ -350,7 +369,10 @@ function open(stage: Stage, id: string): DemoCoordinator {
   return record;
 }
 
-/** Every item is checked before any Question closes; those naming one no longer open are ignored. */
+/**
+ * Every item is checked before any Question closes; those naming one no longer open are ignored, but for one the
+ * deputy took: the user's answer takes its place.
+ */
 function acceptedAnswers(
   rows: readonly CoordinatorQuestion[],
   items: CoordinatorQuestionGroupAnswerInput['answers'],
@@ -360,7 +382,7 @@ function acceptedAnswers(
     const row = rows.find((each) => each.n === item.n);
     if (!row || seen.has(item.n)) throw invalid('Choose a different Question from this group for each answer');
     seen.add(item.n);
-    if (row.status !== 'open') return [];
+    if (row.status !== 'open' && !changeable(row)) return [];
     if (item.option !== undefined && !row.options.some((option) => option.name === item.option))
       throw invalid('Choose an option from this Question');
     const answer = answerInput(item.option, item.text ?? '');
@@ -774,6 +796,13 @@ export function coordinatorCalls(stage: Stage): Calls {
         record.readSeq = Math.max(record.readSeq ?? 0, seq);
         return { readSeq: record.readSeq };
       }),
+    markCoordinatorDeputySeen: (id, { seq }) =>
+      stage.answer('markCoordinatorDeputySeen', () => {
+        const record = coordinatorOf(stage, id);
+        if (!Number.isInteger(seq) || seq < 1 || seq >= nextSeq(record.demo)) throw invalid('Invalid seq');
+        record.deputySeenSeq = Math.max(record.deputySeenSeq ?? 0, seq);
+        return { deputySeenSeq: record.deputySeenSeq };
+      }),
     listCoordinatorWorkerItems: (id, name, ordinal, query) =>
       stage.answer('listCoordinatorWorkerItems', () => {
         const worker = coordinatorOf(stage, id).demo.work.workers.find((held) => held.name === name);
@@ -915,11 +944,15 @@ export function coordinatorCalls(stage: Stage): Calls {
             .sort((a, b) => a.n - b.n);
         const rows = asked();
         if (!rows.length) throw notFound();
-        if (!rows.some((row) => row.status === 'open'))
-          throw apiError({ status: 409, code: 'question_not_open', message: 'Question group is closed' });
         const accepted = acceptedAnswers(rows, input.answers);
+        const waiting = rows.filter((row) => row.status === 'open');
+        if (accepted.length === 0 && waiting.length === 0)
+          throw apiError({ status: 409, code: 'question_not_open', message: 'Question group is closed' });
         if (input.note !== undefined && typeof input.note !== 'string') throw invalid('Invalid note');
-        playCoordinator(stage, id, (demo) => demoAnswer(demo, group, accepted, input.note));
+        // Only what the deputy still has, and no words: there is nothing to record.
+        if (accepted.length === 0 && !input.note?.trim() && (input.change || waiting.every(isJudging)))
+          throw invalid('Answer at least one Question');
+        playCoordinator(stage, id, (demo) => demoAnswer(demo, group, accepted, input.note, input.change));
         return {
           rev: nextRev(),
           questions: questionViews(coordinatorOf(stage, id)).filter((q) => q.askedEntry === group),
@@ -1199,26 +1232,50 @@ export function coordinatorCalls(stage: Stage): Calls {
       });
     },
     updateCoordinator: (id, input) => {
-      const { title, quotaAlerts: on, ...unknown } = input;
+      const { title, quotaAlerts: on, autopilot, ...unknown } = input;
       stage.coordinatorWrites.push({
         call: 'update',
         id,
         ...(title !== undefined && { text: title }),
         ...(on !== undefined && { quotaAlerts: on }),
+        ...(autopilot !== undefined && { autopilot }),
       });
       return stage.answer('updateCoordinator', () => {
         const record = open(stage, id);
-        const none = title === undefined && on === undefined;
+        const none = title === undefined && on === undefined && autopilot === undefined;
         const typed = ['string', 'undefined'].includes(typeof title) && ['boolean', 'undefined'].includes(typeof on);
-        if (none || !typed || Object.keys(unknown).length) throw invalid('Give a title or quotaAlerts');
+        if (none || !typed || Object.keys(unknown).length || (autopilot !== undefined && !autopilotChange(autopilot)))
+          throw invalid('Give a title, quotaAlerts or autopilot');
         const problem = title === undefined ? null : checkTitle(title);
         if (problem) throw invalid(problem);
         const switched = on !== undefined && on !== (record.quotaAlerts ?? true);
         if (switched) record.quotaAlerts = on;
+        if (autopilot) record.autopilot = { ...(record.autopilot ?? { on: false, reviewMinutes: 30 }), ...autopilot };
         const { router: _router, ...updated } = act(id, (demo) => {
           const named = title === undefined ? demo : demoRename(demo, title);
           return switched ? demoQuotaAlerts(named, on, stage.world.user.id) : named;
         });
+        publishChange(stage, record);
+        return updated;
+      });
+    },
+    setCoordinatorGuidelines: (id, input) => {
+      stage.coordinatorWrites.push({ call: 'guidelines', id, guidelines: input });
+      return stage.answer('setCoordinatorGuidelines', () => {
+        const record = open(stage, id);
+        const { lines, was, ...unknown } = input;
+        const typed = [lines, was].every((list) => Array.isArray(list) && list.every((line) => typeof line === 'string'));
+        if (!typed || Object.keys(unknown).length) throw invalid('Give lines and was');
+        const held = record.ownGuidelines ?? [];
+        if (guidelineChanges(held, was).length)
+          throw apiError({ status: 409, code: 'guidelines_changed', message: '这些 Guidelines 刚在别处改过' });
+        const problem = guidelinesProblem(lines);
+        if (problem) throw invalid(`the guidelines cannot be kept: ${problem.kind}`);
+        const changes = guidelineChanges(held, lines);
+        record.ownGuidelines = [...lines];
+        const { router: _router, ...updated } = act(id, (demo) =>
+          changes.length ? demoGuidelines(demo, [...lines], changes) : demo,
+        );
         publishChange(stage, record);
         return updated;
       });
@@ -1325,7 +1382,8 @@ export function coordinatorCalls(stage: Stage): Calls {
     endCoordinator: (id) => {
       stage.coordinatorWrites.push({ call: 'end', id });
       return stage.answer('endCoordinator', () => {
-        open(stage, id);
+        const record = open(stage, id);
+        if (record.autopilot) record.autopilot = { ...record.autopilot, on: false };
         return act(id, demoEnd);
       });
     },

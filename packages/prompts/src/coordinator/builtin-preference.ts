@@ -1,3 +1,9 @@
+/**
+ * What the deputy runs on where the file has no `deputy`. Its judging was measured with the first only. Not in the
+ * file below until the page has the switch of autopilot: who saves the file would find a key for nothing they can use.
+ */
+export const BUILTIN_DEPUTY_MODELS = ['opus/high', 'fable/high', 'astra/high', 'gemini-neon/high', 'gemini-hydrogen/high'];
+
 /** In two parts, so that the file of the setup guide can say more under `coordinator`. */
 export const BUILTIN_PREFERENCE = {
   coordinator: `coordinator:

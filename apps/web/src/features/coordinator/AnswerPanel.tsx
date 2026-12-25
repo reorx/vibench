@@ -3,10 +3,12 @@ import { type KeyboardEvent, useContext, useEffect, useLayoutEffect, useRef, use
 import type { CoordinatorQuestion, CoordinatorQuestionGroupAnswerInput } from '../../lib/api/types.ts';
 import type { AnswerFailure } from '../../lib/coordinator-answer-draft.ts';
 import {
-  choiceOf, collapsedWords, groupInput, isAnswered, nextToExpand, type PanelDraft,
-  pick, progress, skip, submission, write,
+  choiceOf, collapsedWords, isAnswered, nextToExpand, type PanelDraft, panelQuestions, type PanelScope,
+  pick, progress, restNotes, skip, submission, submittable, write,
 } from '../../lib/coordinator-answers.ts';
-import { answerRange, answerWords, cancelWords, groupCancelled, type QuestionGroup } from '../../lib/coordinator-question.ts';
+import {
+  answerRange, answerWords, cancelWords, changeable, closedWords, deputyWords, groupCancelled, isJudging, type QuestionGroup,
+} from '../../lib/coordinator-question.ts';
 import { filesWait, type ReviewFile, waitingFiles } from '../../lib/coordinator-reviews.ts';
 import type { WorkerView } from '../../lib/coordinator-view.ts';
 import { KindIcon } from './Artifacts.tsx';
@@ -24,7 +26,7 @@ export interface GroupAnswering {
   sending: (group: number) => boolean;
   /** The groups whose last submission failed, with why. */
   failures: readonly AnswerFailure[];
-  /** Sends a group once; true when it went through. */
+  /** Sends a group once; true when it went through. With `change`, its draft for the other Questions stays. */
   submit: (group: number, input: CoordinatorQuestionGroupAnswerInput) => Promise<boolean>;
   readEntry?: ReadEntry;
   /** Runs once a cancelled group has been shown long enough; returns what calls it off. */
@@ -37,6 +39,8 @@ export interface AnswerPanelProps {
   onMaximize: (maximized: boolean) => void;
   blocked?: boolean;
   group: QuestionGroup;
+  /** Which of the group are on it (lib/coordinator-answers.ts `panelQuestions`). */
+  scope: PanelScope;
   /** The current Question, or null for review. */
   expanded: number | null;
   /** New each time the user opens the panel or a Question from outside it: the focus goes there. */
@@ -53,10 +57,15 @@ export interface AnswerPanelProps {
 }
 
 export function AnswerPanel(props: AnswerPanelProps) {
-  const { group, groups, answering, onClose, maximized, onMaximize } = props;
+  const { groups, answering, onClose, maximized, onMaximize, scope } = props;
+  // To change one, the panel is about that one: its number, its sources.
+  const group = scope.change === undefined ? props.group
+    : { ...props.group, questions: props.group.questions.filter((q) => q.n === scope.change) };
   const cancelled = groupCancelled(group);
-  const active = props.expanded !== null && !group.questions.some((q) => q.n === props.expanded && q.status === 'open')
-    ? nextToExpand(group.questions, answering.draft(group), props.expanded) : props.expanded;
+  const draft = answering.draft(props.group);
+  const asked = panelQuestions(group.questions, draft, scope);
+  const active = props.expanded !== null && !asked.some((q) => q.n === props.expanded)
+    ? nextToExpand(asked, draft, props.expanded) : props.expanded;
   const close = useRef(onClose);
   close.current = onClose;
   const { afterCancelled } = answering;
@@ -108,7 +117,7 @@ export function AnswerPanel(props: AnswerPanelProps) {
       <header className="qp-head">
         {maximized ? (
           <strong className="qp-number">{active === null ? groupRange(group) : 'Q' + active}</strong>
-        ) : <QuestionOrigin {...props} />}
+        ) : <QuestionOrigin {...props} group={group} />}
         <HoverTip tip={maximized ? '退出最大化' : '最大化，同时看完整消息'} named={maximized}>
           <button type="button" className="qp-ic" aria-label={maximized ? '退出最大化' : '最大化'}
             onClick={() => onMaximize(!maximized)}>
@@ -126,8 +135,8 @@ export function AnswerPanel(props: AnswerPanelProps) {
       ))}
       {cancelled ? <CancelledGroup {...props} /> : (
         <>
-          <QuestionSources {...props} />
-          <Questions {...props} expanded={active} />
+          <QuestionSources {...props} group={group} />
+          <Questions {...props} group={group} draft={draft} asked={asked} expanded={active} />
         </>
       )}
     </section>
@@ -175,21 +184,25 @@ function FilesWait() {
   );
 }
 
-/** What a submission of this group sends, as the draft stands. */
-export function answersOf(group: QuestionGroup, answering: GroupAnswering) {
-  return groupInput(group.questions, answering.draft(group));
+/** What the deputy made of a Question, over its words. */
+function deputyHint(question: CoordinatorQuestion): string | null {
+  if (changeable(question)) return `${closedWords(question, false)}。在这里重新回答，提交后按你的来。`;
+  return isJudging(question) ? 'deputy 在看。你可以先答，以你的为准。' : deputyWords(question);
 }
 
-function Questions(props: AnswerPanelProps) {
-  const { group, answering, token, expanded, onExpand, onSubmit, blocked, phone, workers, onWorker } = props;
+/** `asked`: the Questions on the panel, with the draft of their group. */
+function Questions(props: AnswerPanelProps & { draft: PanelDraft; asked: readonly CoordinatorQuestion[] }) {
+  const { group, scope, draft, asked, answering, token, expanded, onExpand, blocked, phone, workers, onWorker } = props;
   const { questions, askedEntry } = group;
-  const draft = answering.draft(group);
+  const changing = scope.change !== undefined;
   const sending = answering.sending(askedEntry);
-  const open = questions.filter((q) => q.status === 'open');
   const at = expanded;
-  const current = open.find((q) => q.n === at);
-  const { answered, total } = progress(questions, draft);
-  const missing = total - answered;
+  const current = asked.find((q) => q.n === at);
+  const counted = progress(asked, draft);
+  const { answered, total } = counted;
+  const rest = restNotes(counted);
+  const ready = !blocked && submittable(asked, draft, scope);
+  const onSubmit = () => ready && props.onSubmit();
   const failure = ownFailure(props);
   const [editing, setEditing] = useState<number>();
   const area = useRef<HTMLDivElement>(null);
@@ -205,8 +218,8 @@ function Questions(props: AnswerPanelProps) {
     focus.current = false;
     const page = area.current!.querySelector<HTMLElement>('[data-shown]')!;
     page.scrollTop = 0;
-    (at === null && !blocked ? submit.current : page)?.focus({ preventScroll: true });
-  }, [at, token, blocked, props.maximized]);
+    (at === null && ready ? submit.current : page)?.focus({ preventScroll: true });
+  }, [at, token, ready, props.maximized]);
 
   // The visual viewport can shrink after iOS has already focused the textarea.
   useLayoutEffect(() => {
@@ -222,14 +235,15 @@ function Questions(props: AnswerPanelProps) {
   }, []);
 
   const change = (next: PanelDraft, n = at) => {
-    answering.change(askedEntry, () => ({ ...next, current: n }));
+    // The page one is changed on is not where the whole group was left.
+    answering.change(askedEntry, () => (changing ? next : { ...next, current: n }));
     if (n === at) return;
     focus.current = true;
     setEditing(undefined);
     onExpand(n);
   };
   const go = (n: number | null) => change(draft, n);
-  const advance = (next: PanelDraft) => change(next, nextToExpand(questions, next, current!.n));
+  const advance = (next: PanelDraft) => change(next, nextToExpand(asked, next, current!.n));
   const keys = (event: KeyboardEvent<HTMLDivElement>) => {
     // Enter still down from the page before: the button that has the focus now (提交) is not pressed by it.
     if (event.key === 'Enter' && event.repeat && !(event.target instanceof HTMLTextAreaElement)) {
@@ -239,7 +253,7 @@ function Questions(props: AnswerPanelProps) {
     if (sending || event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
       event.preventDefault();
-      if (!blocked && !event.repeat) onSubmit();
+      if (!event.repeat) onSubmit();
       return;
     }
     if (event.target instanceof HTMLTextAreaElement || event.ctrlKey || event.metaKey || event.altKey) return;
@@ -247,7 +261,7 @@ function Questions(props: AnswerPanelProps) {
       const option = current.options[event.key.toUpperCase().charCodeAt(0) - 65];
       if (option) advance(pick(draft, current.n, option.name));
     } else if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
-      const pages = [...open.map((q) => q.n), null];
+      const pages = [...asked.map((q) => q.n), null];
       const n = pages[pages.indexOf(at) + (event.key === 'ArrowRight' ? 1 : -1)];
       event.preventDefault();
       if (n !== undefined) go(n);
@@ -260,8 +274,8 @@ function Questions(props: AnswerPanelProps) {
         <p className="qp-cancel" key={q.n}>Q{q.n} 已取消 · {cancelWords(q) || '不再需要回答'}</p>
       ))}
       <nav className="qp-tabs" aria-label="选择题目">
-        {open.map(({ n }) => (
-          <HoverTip key={n} tip={collapsedWords(draft, n) ?? '未答'}>
+        {asked.map((q) => ({ n: q.n, before: closedWords(q, false) ?? deputyWords(q) })).map(({ n, before }) => (
+          <HoverTip key={n} tip={collapsedWords(draft, n) ?? before ?? '未答'}>
             <button type="button" aria-label={'Q' + n}
               aria-current={at === n ? 'step' : undefined} disabled={sending} onClick={() => go(n)}>
               <span className="qp-tab-n">Q{n}{isAnswered(draft, n) && <Ic name="check" />}</span>
@@ -276,9 +290,10 @@ function Questions(props: AnswerPanelProps) {
       </nav>
       {/* Compact cards reserve the tallest page. The maximized drawer sizes only the visible page. */}
       <div className="qp-pages">
-        {open.map((q) => {
+        {asked.map((q) => {
           const held = choiceOf(draft, q.n);
           const writing = editing === q.n || held.text !== '';
+          const hint = deputyHint(q);
           return (
             <section key={q.n} className="qp-page scroll" aria-label={'Question Q' + q.n} tabIndex={-1}
               data-shown={at === q.n || undefined} inert={at !== q.n}>
@@ -286,6 +301,7 @@ function Questions(props: AnswerPanelProps) {
                 <button type="button" className="lnk qp-clear" disabled={sending}
                   onClick={() => change(write(skip(draft, q.n), q.n, held.text))}>清除选项</button>
               )}
+              {hint ? <p className="qp-deputy">{hint}</p> : null}
               <h3 className="qp-title">{q.question}</h3>
               <p className="qp-impact"><Inline text={q.impact} workers={workers} onWorker={onWorker} /></p>
               <div className="qp-opts" role="group" aria-label="选项">
@@ -309,9 +325,11 @@ function Questions(props: AnswerPanelProps) {
           );
         })}
         <div className="qp-page scroll" tabIndex={-1} data-shown={at === null || undefined} inert={at !== null}>
-          <Review questions={open} draft={draft} disabled={sending} onGo={go} />
-          <textarea className="qp-words" aria-label="整组补充" placeholder="对整组问题的补充（可选）"
-            rows={2} value={draft.note ?? ''} disabled={sending} onChange={(event) => change({ ...draft, note: event.target.value })} />
+          <Review questions={asked} draft={draft} disabled={sending} onGo={go} />
+          {changing ? null : (
+            <textarea className="qp-words" aria-label="整组补充" placeholder="对整组问题的补充（可选）"
+              rows={2} value={draft.note ?? ''} disabled={sending} onChange={(event) => change({ ...draft, note: event.target.value })} />
+          )}
         </div>
       </div>
       <footer className="qp-foot">
@@ -328,18 +346,23 @@ function Questions(props: AnswerPanelProps) {
               field.current!.scrollIntoView({ block: 'nearest' });
             }}>{choice.option === undefined ? '写一段话' : '补充说明'}</button>
             <button type="button" className="qp-btn plain" disabled={sending}
-              onClick={() => advance(skip(draft, current.n))}>跳过这题</button>
+              onClick={() => {
+                if (!changing) return advance(skip(draft, current.n));
+                change(skip(draft, current.n));
+                props.onClose();
+              }}>{changeable(current) ? '不改了' : '跳过这题'}</button>
             <span className="grow" />
             <button type="button" className="qp-btn solid" disabled={sending} onClick={() => go(null)}>核对答案</button>
           </div>
         ) : (
           <div className="qp-bar">
             <p className="qp-progress" role="status">
-              {missing ? <>已答 {answered} / {total}<small>还有 {missing} 题没答，提交后 Coordinator 会看到「没回答」，这些题将离开等待。</small></>
+              {changing ? (answered ? '提交后按你的来，已经照原来做的会改过来。' : '还没有改：选一项，或者写一段话。')
+                : rest.length ? <>已答 {answered} / {total}{rest.map((line) => <small key={line}>{line}</small>)}</>
                 : total + ' 题都已回答'}
             </p>
             <span className="grow" />
-            <button ref={submit} type="button" className="qp-btn solid" disabled={sending || blocked} onClick={onSubmit}>
+            <button ref={submit} type="button" className="qp-btn solid" disabled={sending || !ready} onClick={onSubmit}>
               {sending ? '正在提交' : '提交'}
             </button>
           </div>
@@ -368,7 +391,8 @@ function Review({
           <span className="id">Q{question.n}</span>
           <span>
             <small>{question.question}</small>
-            {answers.has(question.n) ? answerWords(question, answers.get(question.n)!) : <em>没回答</em>}
+            {answers.has(question.n) ? answerWords(question, answers.get(question.n)!)
+              : <em>{closedWords(question, false) ?? (isJudging(question) ? 'deputy 在看' : '没回答')}</em>}
           </span>
           <span className="qp-edit">改</span>
         </button>

@@ -27,6 +27,7 @@ import { queryKeys } from '@/lib/query-keys.ts';
 import { issueSessions } from '@/lib/session-state.ts';
 import { type BlockActivity, callStateLabel, isHandled, toolCallState } from '@/lib/timeline.ts';
 import type { RestartRun } from '@/lib/turns.ts';
+import { STEP_CLEARED } from '@/lib/worker-steps.ts';
 import { EditedTag, IssueContext, Row } from './parts.tsx';
 import { PlanCard } from './PlanCard.tsx';
 import { QuestionCard } from './QuestionCard.tsx';
@@ -469,6 +470,7 @@ function ToolCallDetail({ item, state }: { item: ToolCallItem; state: string }) 
   });
   if (detail.isPending) return <div className="mt-2 h-16 animate-pulse rounded-sm bg-muted" />;
   if (detail.error) return <ApiFault error={detail.error} title="读不到这次调用的详情" />;
+  if (detail.data.detail?.cleared) return <p className="mt-2 text-xs text-muted-foreground">{STEP_CLEARED}</p>;
   const { input, result } = detail.data.detail ?? {};
   return (
     <div className="mt-2 space-y-2">

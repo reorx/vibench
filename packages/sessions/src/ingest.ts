@@ -324,7 +324,8 @@ function writeItems(
       call,
       {
         data: { ...call.data, state: patch.state, summary: patch.summary ?? call.data.summary },
-        detail: { ...call.detail, result: patch.result },
+        // Cleared since (step-details.ts): it stays so, a result alone says nothing.
+        detail: call.detail?.cleared ? call.detail : { ...call.detail, result: patch.result },
       },
       now,
     );

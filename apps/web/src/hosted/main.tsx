@@ -3,6 +3,7 @@ import '@/lib/zod-jitless.ts';
 import type { PairingOffer } from '@vibench/http';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { appInstall } from '@/app/install-prompt.ts';
 import { ThemeProvider } from '@/app/theme.tsx';
 import { isProbePath } from '@/lib/hosted-shell.ts';
 import { NOTICE_PATH } from '@/lib/notice-intent.ts';
@@ -47,6 +48,8 @@ const opened = offerInAddress(window.location.href);
 if (opened) window.history.replaceState(window.history.state, '', opened.cleaned);
 
 applyKeptSignalCss();
+// Before the app's own chunk: the browser may offer to install the page while the pairing is read.
+appInstall.listen();
 
 const updates = new ShellUpdates(browserShellWorker(), WEB_BUILD.build);
 updates.listen();

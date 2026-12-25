@@ -426,18 +426,20 @@ describe('serverEnv', () => {
     });
   });
 
-  test('Artifact retention goes from config.toml through the launcher to Server', () => {
+  test.each([
+    ['server.artifact_retention_days', 'artifactRetentionDays', 60],
+    ['server.step_detail_retention_days', 'stepDetailRetentionDays', 7],
+  ] as const)('%s goes from config.toml through the launcher to Server', (key, field, fallback) => {
     const base = initialConfig({ agentKey: KEY });
     const days = (config: typeof base) =>
       loadConfig({
         ...serverEnv(parsed(serializeConfig(config)), release, build, '/h'),
         VIBENCH_WEB_DIST: undefined,
         VIBENCH_WEB_PORT: undefined,
-      }).artifactRetentionDays;
-    expect(days(base)).toBe(60);
-    for (const value of [0, 17])
-      expect(days(setValue(base, 'server.artifact_retention_days', String(value)))).toBe(value);
-    expect(() => setValue(base, 'server.artifact_retention_days', '-1')).toThrow();
+      })[field];
+    expect(days(base)).toBe(fallback);
+    for (const value of [0, 17]) expect(days(setValue(base, key, String(value)))).toBe(value);
+    expect(() => setValue(base, key, '-1')).toThrow();
   });
 
   test('every optional key, set', () => {

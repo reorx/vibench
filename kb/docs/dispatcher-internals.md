@@ -1,6 +1,6 @@
 ---
 created: 2026-11-15
-updated: 2026-12-23
+updated: 2026-12-25
 tags:
   - dispatcher
   - implementation
@@ -103,7 +103,14 @@ tags:
 - **MCP 凭据**（D20）：Server 在 `sessions.open` 里随命令下发，存进 `as_secrets`，启动和恢复时读。只在会话 `dead` 时删，30 天的清理不删：被清过事件的会话之后还会恢复，恢复要用它；这一把只能冒充这一条会话，库是 0600。
 - **开库后的维护**：写完 `markBoot` 后按 UTC 时间只留最近一份本目录的设备库迁移备份。开库、迁移或检查失败时不删。恢复会话之前，空闲页超过四分之一且磁盘可用空间至少是库大小的两倍才执行 `VACUUM`。删除失败、空间不足或整理失败都只记日志。
 - **原始事件**：先用完整事件生成时间线。保存时 Claude 消息和工具结果中的图片只留类型和字节数。Codex 的 `turn/diff/updated` 按会话和回合只留最后一份，保留原序号。旧事件按 `(session_id, seq)` 倒序，每秒一批，最多 256 条、约 2 MiB（单条超限时独自处理）。`as_meta.slim_events_v1` 记录进度，与当批改动一起提交。重启后继续，完成后记一行日志，空出的页面可在下次启动时收回。
-- **到期清理**：设备侧同步每 24 小时清一次。启动后的第一次等恢复队列空了再做：没有会话排着等恢复，也没有恢复的启动还没结果。一次清上万条要堵住整个 Dispatcher 近 1 秒。`status = 'ended'` 的会话从 `ended_at` 算起，满 7 天删 `as_events`，满 30 天删 `as_applied`。没结束的会话不清；`as_sessions`、`as_items`、`as_outbox` 不清。被清过的会话之后又恢复照常工作（包靠会话行上的 `lastSeq` 接着编号，不回读旧事件）。清过的事件就读不到了，仍可在设备和 Server 副本查看时间线（item）。
+- **到期清理**：设备侧同步每 24 小时清一次。启动后的第一次等恢复队列空了再做：没有会话排着等恢复，也没有恢复的启动还没结果。一次清上万条要堵住整个 Dispatcher 近 1 秒。`status = 'ended'` 的会话从 `ended_at` 算起，满 7 天删 `as_events`，满 30 天删 `as_applied`。没结束的会话不清；`as_sessions`、`as_outbox` 不清，`as_items` 只清旧步骤的输入和输出（下一条）。被清过的会话之后又恢复照常工作（包靠会话行上的 `lastSeq` 接着编号，不回读旧事件）。清过的事件就读不到了，仍可在设备和 Server 副本查看时间线（item）。
+- **旧步骤的输入和输出**（v52，会话包的 `src/step-details.ts`）：会话停下满 `stepDetailDays` 天，它的 `tool_call` 只留摘要、状态和时间，`detail` 换成 `{"cleared":true}`。要点：
+  - 设备清 `as_items`，Server 清 `as_replica_items`，规则和代码相同，各清各的。谁先清、中间断线或重启、哪边的库退回旧备份，最后两边都一样。
+  - 每秒一批，最多 16 条会话、256 步、约 2 MiB，单步超过 2 MiB 时独自一批。进度是 `(ended_at, id, item_id)` 的游标，和改动在同一个事务里写进 `as_meta`（Server 是 `as_replica_meta`）的 `step_detail_cursor`。设备等恢复队列空了才开始，每 24 小时和每次收到 welcome 后重新找一遍。
+  - 整行删掉再按原编号写回，不在原地改短：原地改短的页里会留着用不上的空位。`updated_at` 不变，工作报告拿它当命令结束的时刻。
+  - 会提交代码的命令整条留着（`makesCommit`：`git` 后面有 `commit`、`merge`、`cherry-pick`、`rebase`、`revert`、`am` 或 `pull`）。工作报告靠它们认提交，用的是同一个函数。**改这条正则等于改哪些内容会被永久清掉**。
+  - 一份库第一次运行带这条规则的版本时，在 `step_detail_from` 记下时刻，满 24 小时才开始清。
+  - 清过东西的一轮做完，记一行 `cleared the input and output of old steps`，带会话数、步数和字节数。空出来的页留给新数据用，文件不会马上变小。
 - **启动标记和对账**（D25）：开库后在别的写入之前，`markBoot` 把还没有标记的会话当时的变更序号记在 `as_sync` 的启动标记里（已经有标记的保持第一次的值，新建的会话没有），连上、对完账、Server 确认之后才清掉。库被回退（整机掉电、从备份恢复）后，设备靠它判断「我比 Server 旧」，整条重推副本、事件带新的 `uid`。不要在开库和 `markBoot` 之间加写库的步骤。
 - **启动目录不可用**：`state_dir` 缺少写权限、不是目录或无法创建时，Dispatcher 启动失败。进入目录后若设备库打不开或运行中写失败，按下述设备库故障处理。
 - **写库失败（D22）**：设备库或会话包在运行中抛错（同步的入口经 `DeviceSessions` 的 `guard`；在调用之后才跑的步骤，即 runner 的答复、git 的答复、包和同步的 microtask、监听和处理函数，经会话包和设备侧同步的 `onFailure`；本地 runner 自己读写库的几处经它的 `onFailure`），只停这一半：runner 不再交事件、不再接启动，进程在下一个 microtask 结束（不在事件回调的同步路径里调 `shutdownAll`），`sessions.*` 回 `store_unavailable`，连接断开重连，下一个 hello 报 `unavailable`（`write_failed: <SQLite 的原话>`，不带 drizzle 的 SQL 和参数：参数里可能有会话的 MCP 凭据）。库保持原样，`as_runs` 还在，下次启动补成 `lost`。Dispatcher 的其余部分（连接、探测、worktree、herdr）照常。

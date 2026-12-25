@@ -769,3 +769,59 @@ it('the purge failing half way, then a restart and a new phone: the next Questio
   expect(asked.id).toBe(3);
   expect(deliveries(again).map((d) => d.noticeId)).toEqual([2, 3]);
 });
+
+it('autopilot 开着：deputy 看完才推，只说留给用户的几题，定了的不推', async () => {
+  const push = pushService();
+  const server = await startTestServer(immediate, undefined, { ...options, pushSender: push.sender });
+  await subscribe(server, PHONE);
+  const { id, call, coordinators, dispatcher } = await asking(server, true);
+  expect(await server.api.patch(`/api/coordinators/${id}`, { autopilot: { on: true } })).toMatchObject({ status: 200 });
+  const routers = dispatcher.commandsNamed('session.start').length;
+  const judge = async (questions: string[], left: string[]) => {
+    expect(call('ask_user', { questions: questions.map(question) }).ok).toBe(true);
+    const deputy = (await dispatcher.waitForCommand('session.start', routers)).payload.sessionId as string;
+    const all = coordinators.questions(id).slice(-questions.length);
+    return coordinators.callTool({ coordinatorId: id, sessionId: deputy }, 'answer_questions', {
+      answers: all.map((q) => ({ id: `Q${q.n}`, why: 'Because.', leave: left.includes(q.question), sure: 90 })),
+    });
+  };
+  expect(await judge(['Which colour?', 'Release it?', 'Delete it?'], ['Release it?', 'Delete it?'])).toMatchObject({
+    ok: true,
+  });
+  await tick(server, 2 * MIN);
+  expect(push.notices()).toMatchObject([
+    { event: 'question', ref: 'Q2', text: 'Release it?', question: { count: 2, waitedMinutes: null } },
+  ]);
+  // 全由 deputy 定了：没有什么要用户看。
+  expect(await judge(['Which font?'], [])).toMatchObject({ ok: true });
+  await tick(server, 2 * MIN);
+  expect(push.sent).toHaveLength(1);
+});
+
+it('关着时问的，推送失败正等着重试时打开 autopilot：看完再推，说的是留给用户的那几题', async () => {
+  const push = pushService();
+  const server = await startTestServer(immediate, undefined, { ...options, pushSender: push.sender });
+  await subscribe(server, PHONE);
+  push.answers.set(PHONE, 500);
+  const { id, call, coordinators, dispatcher } = await asking(server);
+  expect(call('ask_user', { questions: ['Which colour?', 'Release it?', 'Delete it?'].map(question) }).ok).toBe(true);
+  await tick(server);
+  expect(push.notices()).toMatchObject([{ ref: 'Q1', text: 'Which colour?', question: { count: 3 } }]);
+  // The clock was moved: without this the device counts as away.
+  await dispatcher.heartbeat();
+  const routers = dispatcher.commandsNamed('session.start').length;
+  expect(await server.api.patch(`/api/coordinators/${id}`, { autopilot: { on: true } })).toMatchObject({ status: 200 });
+  const deputy = (await dispatcher.waitForCommand('session.start', routers)).payload.sessionId as string;
+  push.answers.delete(PHONE);
+  await tick(server, MIN);
+  expect(push.sent).toHaveLength(1);
+  const answers = [1, 2, 3].map((n) => ({ id: `Q${n}`, why: 'Because.', leave: n > 1, sure: 90 }));
+  expect(coordinators.callTool({ coordinatorId: id, sessionId: deputy }, 'answer_questions', { answers })).toMatchObject({
+    ok: true,
+  });
+  await tick(server, 2 * MIN);
+  expect(push.notices().slice(1)).toMatchObject([{ ref: 'Q2', text: 'Release it?', question: { count: 2 } }]);
+  await tick(server, HOUR);
+  expect(push.sent).toHaveLength(2);
+  expect(notices(server, id)).toMatchObject([{ ref: 'Q2', settledAs: 'delivered' }]);
+});

@@ -18,6 +18,7 @@ export {
   asCommands,
   asDeviceStores,
   asReplicaItems,
+  asReplicaMeta,
   asReplicaOutbox,
   asReplicaSessions,
   asReplicaSync,

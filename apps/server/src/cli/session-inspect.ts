@@ -142,7 +142,7 @@ export function readItems(db: Db, sessionId: string): Entry[] {
   return rows.map(itemEntry);
 }
 
-function readAgentItems(db: Db, sessionId: string): Entry[] {
+export function readAgentItems(db: Db, sessionId: string): Entry[] {
   const rows = db
     .select()
     .from(asReplicaItems)
@@ -218,7 +218,8 @@ function itemParts(row: Pick<typeof sessionItems.$inferSelect, 'data' | 'detail'
   if (data.kind === 'tool_call') {
     const { kind, toolUseId, name, summary, ...rest } = data;
     const tool = toolFields(name, toolUseId);
-    const call: Part = { kind: 'tool_use', ...tool, text: detail?.input ? plain(detail.input) : summary };
+    const cleared = detail?.cleared ? `${summary}（完整输入和输出已到期清理）` : summary;
+    const call: Part = { kind: 'tool_use', ...tool, text: detail?.input ? plain(detail.input) : cleared };
     const result: Part[] = detail?.result
       ? [{ kind: 'tool_result', ...tool, ...errorField(data.state === 'error'), text: detail.result.text }]
       : [];

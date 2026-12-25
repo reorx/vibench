@@ -118,6 +118,6 @@ describe('the seeds of the deep rollback run (VIBENCH_PROXY_SEEDS=60) that met K
     const apart = rows.replica.items
       .filter((item, at) => JSON.stringify(item) !== JSON.stringify(rows.device.items[at]))
       .map((item) => item.id);
-    expect(apart).toEqual([6, 10, 11]);
+    expect(apart).toEqual([6, 11, 12]);
   });
 });

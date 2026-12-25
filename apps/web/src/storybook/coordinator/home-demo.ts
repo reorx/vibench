@@ -10,6 +10,7 @@ import type {
 } from '../../lib/api/types.ts';
 import { flagWaits } from '../../lib/coordinator-flags.ts';
 import type { CoordinatorRow, HomeAttention, HomeTarget, InboxTarget } from '../../lib/coordinator-home.ts';
+import { deputyDecided } from '../../lib/coordinator-question.ts';
 import { flag, idle, itemsOf, routerCall, routerReply, task, userSays, worker, workerReply, working } from './build.ts';
 import {
   demoAdvance,
@@ -45,12 +46,18 @@ type Script = 'search' | 'halted' | 'fresh' | 'none';
 
 export interface DemoCoordinator {
   preference?: CoordinatorMeta['preference'];
+  /** The guidelines of its own; none: it has none. */
+  ownGuidelines?: string[];
   notifyRouter?: boolean;
   workerMessages?: boolean;
   /** Whether its quota alerts are on; none: they are. */
   quotaAlerts?: boolean;
+  /** Autopilot as the user set it; none: off, 30 minutes. */
+  autopilot?: CoordinatorMeta['autopilot'];
   issueIds?: string[];
   readSeq?: number;
+  /** Up to which entry the user looked at what the deputy took. */
+  deputySeenSeq?: number;
   settledReply?: CoordinatorSummary['settledReply'];
   id: string;
   projectId: string;
@@ -124,7 +131,7 @@ export function current(app: AppDemo): DemoCoordinator | null {
 
 /** What the server's list gives the home page, one row per Coordinator. */
 export function appRows(app: AppDemo): CoordinatorRow[] {
-  return app.coordinators.map(({ id, createdAt, demo }) => {
+  return app.coordinators.map(({ id, createdAt, demo, autopilot, deputySeenSeq }) => {
     const work = demo.work;
     const ended = work.life.state === 'ended';
     const last = work.entries.reduce<string | null>(
@@ -158,6 +165,8 @@ export function appRows(app: AppDemo): CoordinatorRow[] {
       router: work.router,
       attention,
       attentionCount: attention.length,
+      autopilot: autopilot?.on ?? false,
+      deputyUnseen: deputyDecided(work.questions, deputySeenSeq ?? null).questions.length,
     };
   });
 }

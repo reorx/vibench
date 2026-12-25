@@ -147,7 +147,7 @@ describe('带 Claude API Key 的答复只走受保护的连接', () => {
 
 describe('welcome 里给设备上的会话的内容', () => {
   it('没有要对账的会话；配置是 Server 现在的值，本机设备的地址是回环', async () => {
-    const server = await startTestServer({ idleTimeoutMs: 120_000, autoResume: false });
+    const server = await startTestServer({ idleTimeoutMs: 120_000, autoResume: false, stepDetailRetentionDays: 14 });
 
     const dispatcher = await server.connectDispatcher();
 
@@ -157,6 +157,7 @@ describe('welcome 里给设备上的会话的内容', () => {
       serverUrl: `http://127.0.0.1:${port}`,
       idleTimeoutMs: 120_000,
       autoResume: false,
+      stepDetailDays: 14,
       declineWords: declineWords(),
     });
   });

@@ -102,6 +102,34 @@
   overflow-y: auto;
 }
 .crd .pf-text b { font-weight: 600; }
+/* The guidelines of its own (OwnGuidelines.tsx), a line each. */
+.crd .og-list { margin-top: 8px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; }
+.crd .og-list li { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; column-gap: 0; align-items: baseline; padding: 8px 0; }
+.crd .og-list li + li { border-top: 1px solid var(--line); }
+.crd .og-list li > .pf-link { margin-left: 16px; }
+.crd .og-text { min-width: 0; text-align: left; white-space: pre-wrap; }
+.crd button.og-text { margin: -4px -6px; padding: 4px 6px; border-radius: 6px; cursor: text; }
+.crd button.og-text:hover { background: var(--fill-hover); color: var(--text-1); }
+.crd .og-edit { grid-column: 2 / -1; min-width: 0; margin-left: -6px; }
+.crd .og-edit textarea {
+  display: block;
+  width: 100%;
+  min-height: 30px;
+  max-height: 200px;
+  padding: 5px;
+  border: 1px solid var(--conn);
+  border-radius: 6px;
+  outline: 0;
+  background: var(--bg);
+  color: var(--text-1);
+  font: inherit;
+  resize: none;
+  field-sizing: content;
+}
+.crd .og-edit textarea:focus { border-color: var(--text-3); }
+.crd .og-acts { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: baseline; gap: 4px 16px; margin-top: 6px; }
+.crd .og-acts .red { margin-right: auto; }
+.crd .og-save:is(:enabled, :hover:enabled) { color: var(--blue); font-weight: 500; }
 .crd .pf-roles { border: 1px solid var(--line); border-radius: 10px; }
 .crd .pf-roles li {
   display: grid;
@@ -124,3 +152,7 @@
 .crd.mobile .pf-link::after { content: ''; position: absolute; inset: -9px -8px; }
 .crd.mobile .pf-info::after { content: ''; position: absolute; inset: -9px; }
 .crd.mobile .pf-rows { gap: 14px; }
+.crd.mobile .og-list li { padding: 11px 0; }
+/* 16px: iOS zooms the page into a field with smaller words. */
+.crd.mobile .og-edit textarea { font-size: 16px; line-height: 24px; min-height: 36px; }
+.crd.mobile .og-acts { gap: 8px 24px; margin-top: 10px; }

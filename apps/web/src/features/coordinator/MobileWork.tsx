@@ -28,6 +28,7 @@ import { Prose } from '@/components/Prose.tsx';
 import { FlagCardFoot } from './FlagReport.tsx';
 import { ItemRows, MoreItems } from './MobileInbox.tsx';
 import { onControl, Rich, WorkerIcon } from './parts.tsx';
+import { type DeputySeen, MobileDecided } from './DeputyDecided.tsx';
 import { MobileReviews } from './ReviewAsks.tsx';
 
 /** The state on a chip: the words longer than the others get a wider chip; a retry is amber as in the list. */
@@ -233,12 +234,14 @@ export function MobileActions({
   now,
   onShelve,
   onEntry,
+  deputySeen,
 }: {
   work: CoordinatorWork;
   mobile: MobileWork;
   now: Date;
   onShelve: CoordinatorActions['onShelve'];
   onEntry?: (seq: number) => void;
+  deputySeen?: DeputySeen;
 }) {
   const { round, following, inbox, local, summary, connected } = mobile;
   const { pending, lead, leadShown, other } = workActions(local, {
@@ -356,6 +359,9 @@ export function MobileActions({
           </span>
           <b>回答</b>
         </button>
+      )}
+      {deputySeen && summary.state === 'open' && (
+        <MobileDecided questions={work.questions} seen={deputySeen} mobile={mobile} />
       )}
       {lead && !leadShown && (lead.kind === 'flag' || lead.kind === 'reply') && (
         <button type="button" className="mob-need" onClick={() => mobile.target(lead.target)}>
@@ -487,6 +493,7 @@ export function MobileSurfaces({
       layer === 'record' ||
       layer === 'recap' ||
       layer === 'commands' ||
+      layer === 'decided' ||
       layer === 'issue'
     )
       return;

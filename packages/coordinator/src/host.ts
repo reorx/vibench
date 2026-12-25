@@ -1,5 +1,5 @@
 import type { CoordinatorRow } from './schema.ts';
-import type { AgentId, ClaudeRuntime } from '@vibench/protocol';
+import type { AgentId, ClaudeRuntime, CommandPayload, ProtocolError, ResultPayload } from '@vibench/protocol';
 import type { OpenOptions, SessionsApi } from '@vibench/sessions';
 import type { SQLiteAsyncDatabase } from 'drizzle-orm/sqlite-core';
 
@@ -53,6 +53,20 @@ export interface SessionProcess {
   /** When the host got the sample. */
   at: string;
 }
+type WorktreeCommand = 'worktree.create' | 'worktree.status' | 'worktree.remove';
+/** What the device answered, or why it did not do it. A code of the host's own is allowed beside the protocol's. */
+export type WorktreeAnswer<Name extends WorktreeCommand> =
+  | { ok: true; payload: ResultPayload<Name> }
+  | { ok: false; error: Omit<ProtocolError, 'code'> & { code: string } };
+/** The git worktrees of a device: the protocol's three commands, sent to the device given. */
+export interface CoordinatorWorktrees {
+  /** Whether the Coordinator's directory is a git repository, by what the host has at hand. */
+  usable(coordinator: Pick<CoordinatorRow, 'hostTag' | 'deviceId' | 'cwd'>): boolean;
+  /** Refuses a worktree that the host keeps for something else. */
+  create(deviceId: string, payload: CommandPayload<'worktree.create'>): Promise<WorktreeAnswer<'worktree.create'>>;
+  status(deviceId: string, payload: CommandPayload<'worktree.status'>): Promise<WorktreeAnswer<'worktree.status'>>;
+  remove(deviceId: string, payload: CommandPayload<'worktree.remove'>): Promise<WorktreeAnswer<'worktree.remove'>>;
+}
 export interface CoordinatorsHost {
   /** For a reader who looks into a Worker; null: no sample has the session. Only what is at hand: nothing is asked of the device. */
   sessionProcess?(sessionId: string): SessionProcess | null;
@@ -102,6 +116,8 @@ export interface CoordinatorsHost {
    * take attachments or Artifacts.
    */
   files?: CoordinatorFiles;
+  /** Without it there are no tools for worktrees. */
+  worktrees?: CoordinatorWorktrees;
   /** The device's $HOME (not Vibench's home), for paths that start with `~/`; undefined: not known. */
   deviceHome?(deviceId: string): string | undefined;
   /** The start the device is on, by its last hello (it calls deviceConnected then); undefined: not known. */
@@ -174,6 +190,10 @@ export interface CoordinatorsHost {
   muteFlagMaxMs?: number;
   /** How often the quotas are looked at for the alerts of the file (default 60 seconds). */
   quotaAlertEveryMs?: number;
+  /** A worktree nobody uses is recycled after this long, where the file has no `worktrees` (default 7 days). */
+  worktreeRecycleMs?: number;
+  /** A worktree nobody uses is looked at no more often than this (default 1 hour). */
+  worktreeLookMs?: number;
   /** The doubling spans of the clocks go no longer than this (default 24 hours). */
   backoffCapMs?: number;
   /** How often the clocks run a round, at most; 0: at every tick (default 5 s). */
@@ -182,6 +202,8 @@ export interface CoordinatorsHost {
   interruptHoldMs?: number;
   /** How long the Router's turn may go on after its interrupt before its session is replaced (default 15 s). */
   interruptGraceMs?: number;
+  /** With autopilot on, how long a Question may be with the deputy before it is the user's (default 5 minutes). */
+  deputyJudgeMs?: number;
   log?: CoordinatorsLog;
 }
 
@@ -238,10 +260,13 @@ export const DEFAULTS = {
   muteTaskMaxMs: 24 * 60 * 60 * 1000,
   muteFlagMaxMs: 7 * 24 * 60 * 60 * 1000,
   quotaAlertEveryMs: 60_000,
+  worktreeRecycleMs: 7 * 24 * 60 * 60 * 1000,
+  worktreeLookMs: 60 * 60 * 1000,
   backoffCapMs: 24 * 60 * 60 * 1000,
   clockEveryMs: 5_000,
   interruptHoldMs: 5 * 60 * 1000,
   interruptGraceMs: 15_000,
+  deputyJudgeMs: 5 * 60 * 1000,
 } as const;
 
 /** The owner of every session the package opens (the sessions package hands their events back by it). */
@@ -252,6 +277,7 @@ export const OWNER = 'coordinator';
  * (coordinator-interactions.md「直通和打断这一批的接口」): it is archived; words to a Worker carry no
  * attachments in this batch; its last turn's record is still on its way while its process is gone.
  * nothing_to_hand_back (not_allowed): the user has not taken over that Worker.
+ * deputy_unavailable (not_allowed): autopilot cannot be turned on, none of the deputy's models can be used.
  * worker_last_implementer (not_allowed): archiving would leave the listed Tasks without an implementer.
  * worker_not_working (not_allowed): the user's interrupt found no turn to interrupt (only background tasks
  * running, not working, archived; the message says which).
@@ -259,6 +285,8 @@ export const OWNER = 'coordinator';
  * message_already_sent (not_allowed): the words to cancel are with the Router or in the Worker's session;
  * message_not_sent (not_allowed): they were dropped for another reason; message_not_found (not_found): no
  * such entry, or not the user's words.
+ * worktree_unavailable (not_allowed): the archived Worker's session runs in a worktree that was recycled and is not
+ * back; the message says which, where, and why.
  */
 export type CoordinatorsRefusal =
   | 'coordinator_ended'
@@ -272,13 +300,16 @@ export type CoordinatorsRefusal =
   | 'takeover_changed'
   | 'worker_taken_over'
   | 'nothing_to_hand_back'
+  | 'deputy_unavailable'
   | 'worker_not_working'
   | 'router_not_processing'
+  | 'guidelines_changed'
   | 'message_already_sent'
   | 'message_not_sent'
   | 'message_not_found'
   | 'flag_not_found'
-  | 'review_not_open';
+  | 'review_not_open'
+  | 'worktree_unavailable';
 
 /** The package's own error: refused commands. */
 export class CoordinatorsError extends Error {
@@ -290,6 +321,7 @@ export class CoordinatorsError extends Error {
     | 'invalid_worker_display'
     | 'invalid_router_threshold'
     | 'invalid_title'
+    | 'invalid_guidelines'
     | 'invalid_answer'
     | 'invalid_defaults'
     | 'question_not_open'

@@ -27,6 +27,19 @@ import {
   releaseProposed,
   SUMMARY,
 } from '@/storybook/scenes/coordinator-questions.ts';
+import {
+  ASKED,
+  DEPUTY_ID,
+  deputyWorld,
+  EXPORTER,
+  judged,
+  LEAST_SURE,
+  LEFT_WHY,
+  overnight,
+  RETRY,
+  turnedOff,
+  undecided,
+} from '@/storybook/scenes/coordinator-deputy.ts';
 import { coordinatorWorld } from '@/storybook/scenes/coordinators.ts';
 import type { WorkDemo } from '@/storybook/coordinator/work-demo.ts';
 import { CoordinatorsPage } from './CoordinatorsPage.tsx';
@@ -858,5 +871,201 @@ export const ProposedOnPhone: Story = {
         ),
       LONG,
     );
+  },
+};
+
+// Autopilot (kb/plans/2026-12-24-autopilot/deputy.md 验收标准 2、4–8、10): the deputy has the Questions first, takes what it
+// is sure of and leaves the rest; the user can answer meanwhile, and change what was taken.
+
+type Work = WorkDemo['work'];
+const playDeputy = (next: (work: Work) => Work) =>
+  playCoordinator(server, DEPUTY_ID, (demo) => ({ ...demo, work: next(demo.work) }));
+const asks = (thread: HTMLElement) => within(thread).queryByRole('group', { name: '等你回答' });
+const deputyRow = (thread: HTMLElement, name: RegExp) => within(thread).findByRole('button', { name }, LONG);
+const taken = (n: number) => ({ name: `改 Q${n}` });
+
+export const DeputyJudging: Story = {
+  name: 'autopilot · deputy 在看：不算等你处理，用户能先答；同组还在看的题不变成没回答，答了的以用户为准',
+  parameters: { url: paths.deck(), world: deputyWorld() },
+  play: async ({ canvasElement }) => {
+    const list = await within(canvasElement).findByRole('region', { name: '进行中的 Coordinator' }, LONG);
+    const row = await within(list).findByRole('link', { name: /对话导出/ }, LONG);
+    await expect(row).toHaveTextContent('1 个在工作autopilot');
+    await expect(row).not.toHaveTextContent('等你');
+    await userEvent.click(row);
+
+    const page = await workPage(canvasElement);
+    const card = await page.card('Q1–Q3');
+    await expect(within(card).getAllByText('deputy 在看')).toHaveLength(3);
+    await expect(asks(page.thread)).toBeNull();
+    await userEvent.click(within(card).getByRole('button', { name: '去回答' }));
+    const panel = await page.panel();
+    await userEvent.click(tab(panel, 2));
+    await expect(await visibleQuestion(panel, 2)).toHaveTextContent('deputy 在看。你可以先答，以你的为准。');
+    await userEvent.click(option(await visibleQuestion(panel, 2), /标题菜单里/));
+    await userEvent.click(tab(panel, 1));
+    await userEvent.click(option(await visibleQuestion(panel, 1), /^B/));
+    await userEvent.click(within(panel).getByRole('button', { name: '核对' }));
+    await expect(panel).toHaveTextContent('Q3 deputy 还在看，不算没答。');
+    await userEvent.click(submit(panel));
+    await waitFor(() => expect(page.panels()).toHaveLength(0), LONG);
+    await expect(answerWrites()).toEqual([
+      expect.objectContaining({
+        answers: [
+          { n: 1, option: '不重试，直接写明原因' },
+          { n: 2, option: '标题菜单里' },
+        ],
+      }),
+    ]);
+    await waitFor(() => expect(within(card).getAllByText('deputy 在看')).toHaveLength(1), LONG);
+
+    // What it makes of them afterwards changes nothing of the user's.
+    playDeputy(judged);
+    await waitFor(() => expect(card).toHaveTextContent(`留给你定：${LEFT_WHY[1]}`), LONG);
+    await expect(card).toHaveTextContent('你选了 B：不重试，直接写明原因');
+    await expect(within(card).queryByRole('button', taken(1))).toBeNull();
+    await expect(within(page.thread).queryByText(/替你选了/)).toBeNull();
+  },
+};
+
+export const DeputyTook: Story = {
+  name: 'autopilot · 定了一题、留了两题：题目卡写明选了什么和为什么留，Thread 一行，只有留下的在等你',
+  parameters: { url: paths.coordinator(DEPUTY_ID), world: deputyWorld() },
+  play: async ({ canvasElement }) => {
+    const page = await workPage(canvasElement);
+    const card = await page.card('Q1–Q3');
+    await expect(asks(page.thread)).toBeNull();
+    playDeputy(judged);
+    await within(card).findByText(`deputy 选了 A：${RETRY}`, undefined, LONG);
+    for (const why of LEFT_WHY) await expect(card).toHaveTextContent(`留给你定：${why}`);
+    await expect(within(card).getAllByRole('button', { name: /^改 Q/ })).toHaveLength(1);
+    await page.row(`${EXPORTER} 问了 2 个问题：${ASKED[1]}`);
+    const line = (await within(page.thread).findByText('替你选了', { exact: false }, LONG)).closest('.th-row')!;
+    await expect(line).toHaveTextContent('deputy替你选了 Q1；Q2、Q3 留给你');
+    await deputyRow(page.thread, new RegExp(`deputy 替你定了 1 题：${ASKED[0]}`));
+    await userEvent.click(leftQuestions(canvasElement).getByRole('button', { name: /Q1–Q3/ }));
+    await expect(await visibleQuestion(await page.panel(), 2)).toHaveTextContent(`留给你定：${LEFT_WHY[0]}`);
+  },
+};
+
+/** Left for a person to walk. */
+export const DeputyMorning: Story = {
+  name: 'autopilot · 隔了一夜回来，自己走一遍',
+  parameters: { url: paths.coordinator(DEPUTY_ID), world: deputyWorld(overnight) },
+};
+
+export const DeputyList: Story = {
+  name: 'autopilot · 「deputy 替你定了 4 题」：最没把握的在前，看过就没了，左栏里还找得到',
+  parameters: { url: paths.coordinator(DEPUTY_ID), world: deputyWorld(overnight) },
+  play: async ({ canvasElement }) => {
+    const page = await workPage(canvasElement);
+    await userEvent.click(await deputyRow(page.thread, new RegExp(`替你定了 4 题：${LEAST_SURE}`)));
+    const list = await detail('deputy 替你定了 4 题');
+    await expect(within(list).getAllByRole('listitem').map((row) => row.dataset.question)).toEqual(['5', '6', '4', '1']);
+    await expect(within(list).getAllByRole('listitem')[0]).toHaveTextContent(
+      `${LEAST_SURE}A：先不带，只导出你和 Coordinator 的对话文件小得多`,
+    );
+    await waitFor(() => expect(coordinatorOf(server, DEPUTY_ID).deputySeenSeq).toBe(11), LONG);
+    await userEvent.click(within(list).getByRole('button', { name: '关闭' }));
+    await noDetail();
+    await expect(within(page.thread).queryByRole('button', { name: /替你定了/ })).toBeNull();
+    await expect(asks(page.thread)).toBeVisible();
+
+    const left = leftQuestions(canvasElement);
+    await userEvent.click(left.getByRole('button', { name: /已结束/ }));
+    await userEvent.click(left.getByRole('button', { name: /Q4–Q6/ }));
+    const shown = await detail('Questions Q4–Q6');
+    await expect(within(shown).getByRole('region', { name: 'Q5' })).toHaveTextContent('deputy 选的');
+  },
+};
+
+export const DeputyChange: Story = {
+  name: 'autopilot · 改一道已经定了的：面板里只有它，同组的草稿和没答的不动，记成「你改成了」',
+  parameters: { url: paths.coordinator(DEPUTY_ID), world: deputyWorld(judged) },
+  play: async ({ canvasElement }) => {
+    const page = await workPage(canvasElement);
+    const card = await page.card('Q1–Q3');
+    await userEvent.click(within(card).getByRole('button', { name: '去回答' }));
+    await userEvent.click(option(await visibleQuestion(await page.panel(), 2), /标题菜单里/));
+    await userEvent.click(within(await page.panel()).getByRole('button', { name: '收起' }));
+
+    await userEvent.click(within(card).getByRole('button', taken(1)));
+    const panel = await page.panel();
+    const first = await visibleQuestion(panel, 1);
+    await expect(first).toHaveTextContent(`deputy 选了 A：${RETRY}。在这里重新回答，提交后按你的来。`);
+    await expect(within(panel).queryByRole('button', { name: 'Q2' })).toBeNull();
+    await userEvent.click(option(first, /^B/));
+    await userEvent.click(submit(panel));
+    await waitFor(() => expect(page.panels()).toHaveLength(0), LONG);
+    await expect(answerWrites()).toEqual([
+      expect.objectContaining({ answers: [{ n: 1, option: '不重试，直接写明原因' }], change: true }),
+    ]);
+    await waitFor(() => expect(card).toHaveTextContent('你改成了 B：不重试，直接写明原因'), LONG);
+    await expect(within(card).queryByRole('button', taken(1))).toBeNull();
+    await waitFor(() => expect(within(page.thread).getByText('改成 B：不重试，直接写明原因')).toBeVisible(), LONG);
+    await expect(within(page.thread).queryByRole('button', { name: /替你定了/ })).toBeNull();
+
+    // The other two still wait, with what was chosen there.
+    await userEvent.click(await page.row(`${EXPORTER} 问了 2 个问题：${ASKED[1]}`));
+    await userEvent.click(tab(await page.panel(), 2));
+    await expect(option(await visibleQuestion(await page.panel(), 2), /标题菜单里/)).toHaveAttribute('aria-pressed', 'true');
+  },
+};
+
+export const DeputyTakesWhileWriting: Story = {
+  name: 'autopilot · 写到一半 deputy 定了：题留在面板里，写的还在，提交就算改',
+  parameters: { url: paths.coordinator(DEPUTY_ID), world: deputyWorld() },
+  play: async ({ canvasElement }) => {
+    const page = await workPage(canvasElement);
+    await userEvent.click(within(await page.card('Q1–Q3')).getByRole('button', { name: '去回答' }));
+    const panel = await page.panel();
+    const first = await visibleQuestion(panel, 1);
+    await write(panel);
+    await userEvent.type(words(first), '重试两次');
+    playDeputy(judged);
+    await waitFor(() => expect(first).toHaveTextContent(`deputy 选了 A：${RETRY}`), LONG);
+    await expect(words(first)).toHaveValue('重试两次');
+    await expect(words(first)).toHaveFocus();
+    await userEvent.click(within(panel).getByRole('button', { name: '核对' }));
+    await expect(panel).toHaveTextContent('还有 2 题没答');
+    await userEvent.click(submit(panel));
+    await waitFor(() => expect(page.panels()).toHaveLength(0), LONG);
+    await expect(answerWrites()).toEqual([expect.objectContaining({ answers: [{ n: 1, text: '重试两次' }] })]);
+    await waitFor(async () => expect(await page.card('Q1–Q3')).toHaveTextContent('你改成了：重试两次'), LONG);
+  },
+};
+
+export const DeputyCouldNot: Story = {
+  name: 'autopilot · deputy 没看成：等你定，和平时一样答；关掉以后定过的还能改，它的会话里没有接管和归档',
+  parameters: { url: paths.coordinator(DEPUTY_ID), world: deputyWorld() },
+  play: async ({ canvasElement }) => {
+    const page = await workPage(canvasElement);
+    const card = await page.card('Q1–Q3');
+    playDeputy(undecided);
+    await waitFor(() => expect(within(card).getAllByText('deputy 没看成，等你定')).toHaveLength(3), LONG);
+    await page.row(`${EXPORTER} 问了 3 个问题：${ASKED[0]}`);
+    await expect(within(page.thread).queryByText(/替你选了/)).toBeNull();
+
+    await userEvent.click(within(page.workers).getByRole('button', { name: /deputy/ }));
+    await within(page.workers).findByText(/只在这条会话里算数/, undefined, LONG);
+    await expect(within(page.workers).queryByRole('button', { name: '接管' })).toBeNull();
+    await userEvent.click(await within(page.workers).findByRole('button', { name: /Worker 信息|opus/i }));
+    const info = await within(page.workers).findByRole('dialog', { name: 'Worker 信息' }, LONG);
+    await expect(within(info).queryByRole('button', { name: '归档 Worker' })).toBeNull();
+  },
+};
+
+export const DeputyOff: Story = {
+  name: 'autopilot · 关掉：Thread 写明，在看的题变回一直等，定过的还能改',
+  parameters: { url: paths.coordinator(DEPUTY_ID), world: deputyWorld(judged) },
+  play: async ({ canvasElement }) => {
+    const page = await workPage(canvasElement);
+    const card = await page.card('Q1–Q3');
+    playDeputy(turnedOff);
+    await within(page.thread).findByText('你关掉了 autopilot', undefined, LONG);
+    await expect(within(card).getByRole('button', taken(1))).toBeVisible();
+    await expect(asks(page.thread)).toBeVisible();
+    await userEvent.click(within(card).getByRole('button', taken(1)));
+    await expect(await visibleQuestion(await page.panel(), 1)).toHaveTextContent('在这里重新回答');
   },
 };

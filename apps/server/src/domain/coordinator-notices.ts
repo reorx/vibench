@@ -118,6 +118,8 @@ export class CoordinatorNotices {
     const now = this.now();
     const { coordinatorId, id } = notice;
     const check = this.coordinators.notices.check(coordinatorId, id, now);
+    // Not even a retry: it says something else once the deputy is through.
+    if (check === 'judging') return;
     if (check !== 'live' && check !== 'hold') {
       this.coordinators.notices.settle(coordinatorId, id, check, now);
       return;

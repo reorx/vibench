@@ -6,8 +6,9 @@ import { refuse } from '../refusal.ts';
 import type { AutoInput, InterruptResult, LaunchOptions } from '@vibench/sessions';
 import type { AgentCatalog, CoordinatorsHost, Tx } from '../host.ts';
 import { coordinatorRow, type Ctx } from '../context.ts';
+import { DEPUTY, isDeputy } from '../components/deputy.ts';
 import { availableTask, assignedWorkerTasks, followUpInput, taskWorkers } from '../components/tasks.ts';
-import type { WorkerRow, TaskRow } from '../schema.ts';
+import type { CoordinatorRow, WorkerRow, WorktreeRow, TaskRow } from '../schema.ts';
 import {
   archiveRegistration,
   setHeld,
@@ -16,6 +17,7 @@ import {
   insertWorker,
   insertWorkerSession,
   recordWorkerInput,
+  recordWorktreeUse,
   updateTask,
 } from '../store.ts';
 import type { AgentChoice } from '../types.ts';
@@ -42,8 +44,11 @@ interface Message {
   message: string;
   task?: number;
 }
-interface NewWorker extends Message, Choice {
+export interface NewWorker extends Message, Choice {
+  /** Its directory; default: the project's. Not with a worktree. */
   cwd?: string;
+  /** Its session is opened in this one. */
+  worktree?: WorktreeRow;
   canWriteTasks?: boolean;
 }
 export interface WorkerComposer {
@@ -120,43 +125,24 @@ function deliver(
   }
   return sent;
 }
-export function openWorker(ctx: Ctx, tx: Tx, id: string, input: NewWorker, entry: number, composer: WorkerComposer) {
-  const host = ctx.host;
-  const coordinator = coordinatorRow(tx, id);
-  if (coordinator?.status !== 'open') refuse({ kind: 'coordinator_closed' });
-  const { name, message, role } = input;
-  if (!validName(name)) refuse({ kind: 'invalid_name' });
-  if (workerRow(tx, id, name)) refuse({ kind: 'duplicate_name' });
-  if (!message.trim()) refuse({ kind: 'empty_brief' });
-  const cwd = input.cwd ?? coordinator.cwd;
-  if (!cwd.startsWith('/')) refuse({ kind: 'relative_cwd' });
-  const task = input.task === undefined ? undefined : availableTask(tx, id, input.task);
-  const configured = coordinator.preference?.roles.find((r) => r.name === role);
-  const names: readonly string[] = coordinator.preference?.roles.map((r) => r.name) ?? WORKER_ROLES;
-  if (role !== undefined && !names.includes(role)) refuse({ kind: 'unknown_role', names: [...names] });
-  const choice = chooseAgent(
-    workerChoice(coordinator.defaults, role),
-    input,
-    (provider) => host.agentCatalog?.(coordinator.deviceId, coordinator.createdBy, provider) ?? {},
-    coordinator.defaults.default,
-  );
-  const at = host.now().toISOString();
-  const behavior = configured ?? workerRoleDefinition(role);
-  const worker: WorkerRow = {
-    coordinatorId: id,
-    name,
-    role: role ?? null,
-    roleDescription: configured?.description ?? null,
-    roleInstructions: configured?.instructions ?? null,
-    cwd,
+/** A Worker as it begins, with no role. */
+export function newWorker(
+  begins: Pick<WorkerRow, 'coordinatorId' | 'name' | 'cwd' | 'createdAt'> & { choice: AgentChoice },
+): WorkerRow {
+  const { choice, ...row } = begins;
+  return {
+    ...row,
     ...choice,
+    worktree: null,
     provider: choice.provider ?? null,
-    readOnly: behavior.readOnly,
-    independentCheck: behavior.independentCheck,
-    fullContext: behavior.fullContext,
-    canWriteTasks: input.canWriteTasks ?? behavior.canWriteTasks,
+    role: null,
+    roleDescription: null,
+    roleInstructions: null,
+    readOnly: false,
+    independentCheck: false,
+    fullContext: false,
+    canWriteTasks: false,
     status: 'active',
-    createdAt: at,
     archivedAt: null,
     pinnedAt: null,
     color: null,
@@ -175,16 +161,70 @@ export function openWorker(ctx: Ctx, tx: Tx, id: string, input: NewWorker, entry
     stallNextAt: null,
     idleRemindedFor: null,
   };
-  const { text, launch, autoInput } = composer.open({ worker, message, task });
-  const sessionId = openWorkerSession(host, tx, coordinator, worker, { launch, autoInput });
+}
+
+/** The Worker an open would make, and its Task: refuses what cannot be opened. Writes nothing. */
+export function workerToOpen(
+  { host }: Ctx,
+  tx: Tx,
+  id: string,
+  input: NewWorker,
+): { coordinator: CoordinatorRow; worker: WorkerRow; task?: TaskRow } {
+  const coordinator = coordinatorRow(tx, id);
+  if (coordinator?.status !== 'open') refuse({ kind: 'coordinator_closed' });
+  const { name, message, role } = input;
+  // The deputy's name is only kept from new Workers: one that has it already is still called by it (validName).
+  if (!validName(name) || name === DEPUTY) refuse({ kind: 'invalid_name' });
+  if (workerRow(tx, id, name)) refuse({ kind: 'duplicate_name' });
+  if (!message.trim()) refuse({ kind: 'empty_brief' });
+  const cwd = input.worktree?.path ?? input.cwd ?? coordinator.cwd;
+  if (!cwd.startsWith('/')) refuse({ kind: 'relative_cwd' });
+  const task = input.task === undefined ? undefined : availableTask(tx, id, input.task);
+  const configured = coordinator.preference?.roles.find((r) => r.name === role);
+  const names: readonly string[] = coordinator.preference?.roles.map((r) => r.name) ?? WORKER_ROLES;
+  if (role !== undefined && !names.includes(role)) refuse({ kind: 'unknown_role', names: [...names] });
+  const choice = chooseAgent(
+    workerChoice(coordinator.defaults, role),
+    input,
+    (provider) => host.agentCatalog?.(coordinator.deviceId, coordinator.createdBy, provider) ?? {},
+    coordinator.defaults.default,
+  );
+  const createdAt = host.now().toISOString();
+  const behavior = configured ?? workerRoleDefinition(role);
+  const worker: WorkerRow = {
+    ...newWorker({ coordinatorId: id, name, cwd, createdAt, choice }),
+    worktree: input.worktree?.name ?? null,
+    role: role ?? null,
+    roleDescription: configured?.description ?? null,
+    roleInstructions: configured?.instructions ?? null,
+    readOnly: behavior.readOnly,
+    independentCheck: behavior.independentCheck,
+    fullContext: behavior.fullContext,
+    canWriteTasks: input.canWriteTasks ?? behavior.canWriteTasks,
+  };
+  return { coordinator, worker, task };
+}
+
+export function openWorker(ctx: Ctx, tx: Tx, id: string, input: NewWorker, entry: number, composer: WorkerComposer) {
+  const { coordinator, worker, task } = workerToOpen(ctx, tx, id, input);
+  const { name, createdAt: at } = worker;
+  const { text, launch, autoInput } = composer.open({ worker, message: input.message, task });
+  const sessionId = openWorkerSession(ctx.host, tx, coordinator, worker, { launch, autoInput });
   insertWorker(tx, worker);
   insertWorkerSession(tx, { coordinatorId: id, name, n: 1, sessionId, startedAt: at, endedAt: null });
+  if (input.worktree) {
+    const { deviceId, repoPath, name: worktree } = input.worktree;
+    recordWorktreeUse(tx, { deviceId, repoPath, worktree, coordinatorId: id, worker: name, how: 'opened', at });
+  }
   const sent = deliver(ctx, tx, id, name, text, 'coordinator_first_input', entry, task);
   if ('refusal' in sent) refuse(sent.refusal);
   return { ...sent, worker };
 }
+/** The Router's to message, interrupt and archive: neither one the user has taken over nor the deputy. */
 function requireManaged(tx: Tx, id: string, name: string) {
-  if (workerRow(tx, id, name)?.takenOverAt) refuse({ kind: 'worker_taken_over' });
+  const worker = workerRow(tx, id, name);
+  if (worker && isDeputy(worker)) refuse({ kind: 'deputy_worker' });
+  if (worker?.takenOverAt) refuse({ kind: 'worker_taken_over' });
 }
 
 export function messageWorker(

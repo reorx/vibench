@@ -54,6 +54,7 @@ export interface Settings {
     autoResume?: boolean;
     idleTimeoutMinutes?: number;
     artifactRetentionDays?: number;
+    stepDetailRetentionDays?: number;
     claudeApiLocal: boolean;
   };
   devices: { publicUrl?: string; bind?: string; port: number; tlsCert?: string; tlsKey?: string; claudeApi: boolean };
@@ -172,6 +173,7 @@ const KEYS: KeySpec[] = [
   // Minutes a session may wait for the user before its process is released; 0 turns it off.
   { key: 'server.idle_timeout_minutes', type: 'integer', check: durationOrOff, shown: serverDefault('60') },
   { key: 'server.artifact_retention_days', type: 'integer', check: durationOrOff, shown: serverDefault('60') },
+  { key: 'server.step_detail_retention_days', type: 'integer', check: durationOrOff, shown: serverDefault('7') },
   {
     key: 'devices.public_url',
     type: 'string',
@@ -400,6 +402,7 @@ export function settings(config: HostConfig): Settings {
       autoResume: get('server.auto_resume'),
       idleTimeoutMinutes: get('server.idle_timeout_minutes'),
       artifactRetentionDays: get('server.artifact_retention_days'),
+      stepDetailRetentionDays: get('server.step_detail_retention_days'),
       claudeApiLocal: initial('server.claude_api_local'),
     },
     devices: {
@@ -530,6 +533,7 @@ export function serverEnv(
     ['VIBENCH_AUTO_RESUME', s.server.autoResume],
     ['VIBENCH_IDLE_TIMEOUT_MINUTES', s.server.idleTimeoutMinutes],
     ['VIBENCH_ARTIFACT_RETENTION_DAYS', s.server.artifactRetentionDays],
+    ['VIBENCH_STEP_DETAIL_RETENTION_DAYS', s.server.stepDetailRetentionDays],
     ['VIBENCH_PUBLIC_URL', s.devices.publicUrl],
     ['VIBENCH_DEVICE_BIND', s.devices.bind],
     ['VIBENCH_DEVICE_PORT', s.devices.bind ? s.devices.port : undefined],
@@ -564,6 +568,7 @@ const LIVE_TO_CONFIG: Record<string, string> = {
   VIBENCH_AUTO_RESUME: 'server.auto_resume',
   VIBENCH_IDLE_TIMEOUT_MINUTES: 'server.idle_timeout_minutes',
   VIBENCH_ARTIFACT_RETENTION_DAYS: 'server.artifact_retention_days',
+  VIBENCH_STEP_DETAIL_RETENTION_DAYS: 'server.step_detail_retention_days',
 };
 /**
  * The legacy import supplies two fixed values absent from live.env: its Portless name (the address the

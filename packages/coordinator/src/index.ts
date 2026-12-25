@@ -52,6 +52,8 @@ import {
   workTools,
 } from './tools/work-tools.ts';
 import { artifactTool } from './tools/artifact-tool.ts';
+import { restoreWorkerWorktree, restoreWorktrees } from './worktrees/restore.ts';
+import { createWorktreeTool, removeWorktreeTool, useWorktreeTool } from './tools/worktree-tools.ts';
 import { scheduleDeliveries } from './control/attachments.ts';
 import { scheduleReplyFiles } from './files/reply-files.ts';
 // @vibench/coordinator: the coordinator (kb/plans/coordinator/index.md). Phase 5
@@ -64,7 +66,7 @@ import { scheduleReplyFiles } from './files/reply-files.ts';
 // (src/components/).
 
 import { and, eq } from 'drizzle-orm';
-import { markActive, markRead, sentEntrySeq } from './store.ts';
+import { markActive, markDeputySeen, markRead, sentEntrySeq } from './store.ts';
 import {
   answerGroup,
   create,
@@ -91,7 +93,10 @@ import {
   type WorkerDisplay,
   switchWorkerSession,
   rename,
+  setGuidelines,
   setQuotaAlerts,
+  type AutopilotChange,
+  setAutopilot,
 } from './commands.ts';
 import { nextInputSwitch, workerCounts } from './workers/sessions.ts';
 import { checksInForce, type Ctx, type DeviceFiles, makeCtx, routerContextLimit } from './context.ts';
@@ -148,6 +153,7 @@ import {
   searchThread,
 } from './search.ts';
 import { routerTools } from './tools/router-tools.ts';
+import { answerQuestionsTool } from './tools/deputy-tool.ts';
 import { overviewTools } from './tools/overview-tools.ts';
 import { overviewCard } from './components/overview-card.ts';
 import { workReport } from './components/work-report.ts';
@@ -178,6 +184,7 @@ export {
 export type { DeliverableFile, DeliveredFile, DeviceFiles, FileError, FilesResult } from './context.ts';
 export { pageCounts, planMember } from './files/acceptance-page.ts';
 export { mentionedPaths } from './files/mentions.ts';
+export { deputyUnseenOf, isDeputy, notDeputy, waitsForUser } from './components/deputy.ts';
 export { type ReviewRequest, reviewRequestsOf } from './components/reviews.ts';
 export { resolvePath } from './files/paths.ts';
 export type {
@@ -202,6 +209,7 @@ export {
   type CoordinatorsHost,
   type CoordinatorsLog,
   type CoordinatorsRefusal,
+  type CoordinatorWorktrees,
   type AgentQuotaWindow,
   type DeviceBoot,
   type SessionProcess,
@@ -259,6 +267,9 @@ export interface CoordinatorsOptions {
   clocks?: readonly Clock[];
 }
 
+/** By Coordinator, how far a user got: read up to an entry, and looked at what the deputy took. Null: not yet. */
+export type ReadMarks = ReadonlyMap<string, { seq: number | null; deputySeq: number | null }>;
+
 export interface Coordinators {
   preparePreference(
     target: Pick<CreateInput, 'deviceId' | 'createdBy' | 'cwd'>,
@@ -279,16 +290,38 @@ export interface Coordinators {
   create(input: CreateInput, scope?: CoordinatorTransaction): string;
   question(id: string, n: number): ReturnType<typeof questionRow>;
   questions(id: string): ReturnType<typeof questions>;
-  answerGroup(id: string, group: number, items: readonly QuestionAnswerInput[], by: string, note?: string): number;
+  /** change: only the Questions listed, which the deputy took, and the others of the group stay as they are. */
+  answerGroup(
+    id: string,
+    group: number,
+    items: readonly QuestionAnswerInput[],
+    by: string,
+    note?: string,
+    change?: boolean,
+  ): number;
   markRead(id: string, user: string, seq: number): number | null;
+  /** The user looked at what the deputy took, up to this entry. Null: no such entry. */
+  markDeputySeen(id: string, user: string, seq: number): number | null;
   markActive(id: string, user: string, at: string): void;
-  readMarks(user: string, id?: string): Map<string, number>;
-  rename(id: string, title: string): void;
+  readMarks(user: string, id?: string): ReadMarks;
+  rename(id: string, title: string, scope?: CoordinatorTransaction): void;
   /** Turns the quota alerts of the Coordinator on or off (kb/plans/2026-12-23-quota-alert.md). by: the user. */
-  setQuotaAlerts(id: string, on: boolean, by: string): void;
+  setQuotaAlerts(id: string, on: boolean, by: string, scope?: CoordinatorTransaction): void;
+  /** Autopilot of the Coordinator, and how long a file waits while it is on (kb/plans/2026-12-24-autopilot). by: the user. */
+  setAutopilot(id: string, change: AutopilotChange, by: string, scope?: CoordinatorTransaction): void;
+  /** The user's own guidelines for the Coordinator (kb/plans/2026-12-24-autopilot/guidelines.md). was: the list they saw. */
+  setGuidelines(id: string, lines: readonly string[], was: readonly string[]): void;
   /** cause: the host ends it by itself, for this reason; the record on the Thread keeps it. */
   end(id: string, cause?: EndCause, scope?: CoordinatorTransaction): { at: string; seq: number };
+  /** After restoreWorktrees: the Router is told of a worktree that did not come back. */
   reopen(id: string, scope?: CoordinatorTransaction): { at: string; seq: number };
+  /** Before reopen: the worktrees that the sessions of its Workers run in and that were recycled, brought back. Never rejects. */
+  restoreWorktrees(id: string): Promise<void>;
+  /**
+   * Before say with reactivate: the worktree of the archived Worker, when it was recycled. say refuses the Worker
+   * (worktree_unavailable) when it did not come back. Never rejects.
+   */
+  restoreWorkerWorktree(id: string, name: string): Promise<void>;
   blocks(id: string, ns: number[]): BatchView[];
   tasksWithNotes(id: string): ReturnType<typeof tasksWithNotes>;
   workerMessage(id: string, name: string): ReturnType<typeof workerMessage>;
@@ -353,7 +386,7 @@ export interface Coordinators {
    * The user's words; the entry's seq, whom they went to its to. For the Router, unless to names a Worker
    * or they start with an @name that is one (coordinator-interactions.md「直通」); via session: said in that
    * Worker's own session, private only during takeover. Refused (CoordinatorsError): invalid_message (via or
-   * reactivate without to), worker_not_found (to names none), worker_archived,
+   * reactivate without to), worker_not_found (to names none), worker_archived, worktree_unavailable,
    * worker_settling; nothing is recorded then. With attachments they are held until
    * the files are on the device; tx: the host's transaction that moved their bytes.
    */
@@ -480,7 +513,15 @@ export function createCoordinators(host: CoordinatorsHost, options: Coordinators
         }
       : ctx.files);
   const work = workTools(ctx);
-  for (const tool of [...routerTools(ctx), ...recapTools, ...overviewTools(ctx), ...work, ...preferenceTools(ctx)])
+  for (const tool of [
+    ...routerTools(ctx),
+    ...recapTools,
+    ...overviewTools(ctx),
+    ...work,
+    createWorktreeTool(ctx, 'router'),
+    removeWorktreeTool(ctx),
+    ...preferenceTools(ctx),
+  ])
     ctx.tools.set(tool.name, tool);
   for (const tool of [
     workerNoteTool(ctx),
@@ -488,17 +529,22 @@ export function createCoordinators(host: CoordinatorsHost, options: Coordinators
     workerMessageTool(ctx),
     notifyRouterTool(ctx),
     artifactTool(ctx),
+    createWorktreeTool(ctx, 'worker'),
+    useWorktreeTool(ctx),
     ...routerTools(ctx, true).filter((t) => !t.sideEffect),
     ...workerTaskTools(ctx),
   ])
     ctx.workerTools.set(tool.name, tool);
   for (const tool of [...ctx.workerTools.values(), ...routerTools(ctx, true, true).filter((t) => !t.sideEffect)])
     ctx.fullContextTools.set(tool.name, tool);
+  for (const tool of [answerQuestionsTool(ctx), ...routerTools(ctx, true, true).filter((t) => !t.sideEffect)])
+    ctx.deputyTools.set(tool.name, tool);
   for (const { tool, for: audience } of options.tools ?? []) {
     if (audience !== 'workers') ctx.tools.set(tool.name, tool);
     if (audience !== 'router') {
       ctx.workerTools.set(tool.name, tool);
       ctx.fullContextTools.set(tool.name, tool);
+      if (!tool.sideEffect) ctx.deputyTools.set(tool.name, tool);
     }
   }
   const sessions = host.sessions;
@@ -530,21 +576,26 @@ export function createCoordinators(host: CoordinatorsHost, options: Coordinators
     },
     question: (id, n) => questionRow(ctx.db, id, n),
     questions: (id) => questions(ctx.db, id),
-    answerGroup: (id, group, items, by, note) => answerGroup(ctx, id, group, items, by, note),
+    answerGroup: (id, group, items, by, note, change) => answerGroup(ctx, id, group, items, by, note, change),
     markActive: (id, user, at) => markActive(ctx.db, id, user, at),
     markRead: (id, user, seq) => markRead(ctx.db, id, user, seq, ctx.now()),
+    markDeputySeen: (id, user, seq) => markDeputySeen(ctx.db, id, user, seq),
     readMarks(user, id) {
       const rows = ctx.db
         .select()
         .from(crdReadMarks)
         .where(and(eq(crdReadMarks.user, user), id === undefined ? undefined : eq(crdReadMarks.coordinatorId, id)))
         .all();
-      return new Map(rows.map((row) => [row.coordinatorId, row.seq]));
+      return new Map(rows.map(({ coordinatorId, seq, deputySeq }) => [coordinatorId, { seq: seq || null, deputySeq }]));
     },
-    rename: (id, title) => rename(ctx, id, title),
-    setQuotaAlerts: (id, on, by) => setQuotaAlerts(ctx, id, on, by),
+    rename: (id, title, scope) => rename(ctx, id, title, scope),
+    setQuotaAlerts: (id, on, by, scope) => setQuotaAlerts(ctx, id, on, by, scope),
+    setAutopilot: (id, change, by, scope) => setAutopilot(ctx, id, change, by, scope),
+    setGuidelines: (id, lines, was) => setGuidelines(ctx, id, lines, was),
     end: (id, cause, scope) => end(ctx, id, cause, scope),
     reopen: (id, scope) => reopen(ctx, id, scope),
+    restoreWorktrees: (id) => restoreWorktrees(ctx, id),
+    restoreWorkerWorktree: (id, name) => restoreWorkerWorktree(ctx, id, name),
     blocks: (id, ns) => readBlocks(ctx.db, id, ns),
     tasksWithNotes: (id) => tasksWithNotes(ctx.db, id, ctx.now()),
     workerMessage: (id, name) => workerMessage(ctx.db, id, name),

@@ -105,17 +105,17 @@ Web ──HTTP / SSE──> Server <──WS（Dispatcher 主动外连）── 
 
 ### 正式环境（live）
 
-用户真实在用的 Vibench，是安装版：根目录 `~/.vibench`，由 launchd 的 `com.vibench.server`、`com.vibench.dispatcher` 运行。Server 4630，入口 `https://vibench-live.localhost`（4638）。发布、升级、回滚见 `kb/docs/deployment.md`「一次发布全部」「安装版」。
+用户真实在用的安装版：根目录 `~/.vibench`，由 launchd 的 `com.vibench.server`、`com.vibench.dispatcher` 运行。Server 4630，入口 `https://vibench-live.localhost`（4638）。发布、升级、回滚见 `kb/docs/deployment.md`「一次发布全部」「安装版」。
 
 - **用 `~/.vibench/bin/vibench` 管它**：会话里可查 `status [--json]`。`logs [server|dispatcher]` 和 `config list`（密钥已遮住）在会话外运行。日志在 `~/.vibench/logs/`。
-- **经批准的命令行客户端读写 live 是正常用途**，不算下面的「改 live 的数据」。
+- **经批准的命令行客户端读写 live 是正常用途**，不算「改 live 的数据」。
 - **会结束会话的操作先问用户**：`./deploy_all.sh`、`vibench upgrade|rollback|setup|uninstall`、停止或重启 live 的 Dispatcher（`vibench service stop|restart|disable`）。会话里先加 `--dry-run` 查计划，用户同意后加 `--detach --yes`。
-- **合入 master 就等于可以公开**：谁发布都带上 master 的全部改动，没做完的、要等用户看过的先不合入。`./deploy_all.sh` 升级本机后就公开给所有用户，先运行 `pnpm release prepare`；只升级本机加 `--local-only`。用户同意公开，就包括推送公开快照和私有仓库的 `source/vX.Y.Z` 标签。见 `kb/docs/deployment.md`「发布稳定版」。
-- **live 的库可以直接读**：在 `apps/server` 里用 `pnpm coordinator:inspect <ID> thread --short --db ~/.vibench/data/vibench.sqlite` 看 Thread。辅助开发要看 live 数据就只读查 `~/.vibench/data/vibench.sqlite`（`sqlite3 -readonly 'file:<路径>?mode=ro'`，或在 `apps/server` 里 `pnpm session:inspect <会话 ID> --db <路径>`），不用先问。
-- **改 live 的数据先经用户明确同意**：直接写库、`vibench import-issues`、`remove-verification --apply`、`stop-session` 都算。先说清改哪些、为什么，同意后再做；直接写库前先 `VACUUM INTO` 备份一份。不删 `~/.vibench` 里的文件。
+- **合入 master 就等于可以公开**：谁发布都带上 master 的全部改动，没做完的、要等用户看过的先不合入。`./deploy_all.sh` 升级本机后就公开给所有用户，先运行 `pnpm release prepare`；只升级本机加 `--local-only`。用户同意公开，就包括推送公开快照、私有仓库的 `source/vX.Y.Z` 标签和自动发 Discord 公告。见 `kb/docs/deployment.md`「发布稳定版」。
+- **live 的库可以直接读，不用先问**：在 `apps/server` 里用 `pnpm coordinator:inspect <ID> thread --short --db ~/.vibench/data/vibench.sqlite` 看 Thread，`pnpm session:inspect <会话 ID> --db <路径>` 看会话，别的用 `sqlite3 -readonly 'file:<路径>?mode=ro'`。
+- **改 live 的数据先经用户明确同意**：直接写库、`vibench import-issues`、`remove-verification --apply`、`stop-session` 都算。先说清改哪些、为什么；直接写库前先用 `VACUUM INTO` 备份到外接备份盘（目录见 `kb/confidential/local-operations.md`「手工备份」），盘没接上就先问用户。`~/.vibench` 里不放备份，也不删文件。
 - **要在 live 页面上做验证**：用 agent 专用的通行密钥（`apps/e2e` 里 `pnpm live-browser open`），先读 `kb/docs/live-browser.md`。登不上、说主机不认识这把钥匙，是用户撤销了，不要自己重建。
 - **不读密钥和主机身份**：`config.toml`、`dispatcher.toml`、`live.env`、`relay/`、`backups/identity-*`。
-- **托管 Web 与中转**都在 vibench-hosted。app 站只随公开的版本切换。`pnpm hosted` 必须显式指定 `--profile app` 或 `--profile nightly`。按发布计划部署托管 Web 或中转无需单独确认。其他 VPS 改动仍先经用户确认。服务器配置在外部 deploy 仓库改，见 `kb/docs/deployment.md`「托管 Web 与中转的发布」。
+- **托管 Web 与中转**都在 vibench-hosted。app 站只随公开的版本切换。`pnpm hosted` 必须显式指定 `--profile app` 或 `--profile nightly`。按发布计划部署托管 Web 或中转无需单独确认。其他 VPS 改动仍先问用户。服务器配置在外部 deploy 仓库改，见 `kb/docs/deployment.md`「托管 Web 与中转的发布」。
 
 ## Documentation
 

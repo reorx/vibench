@@ -62,11 +62,12 @@ case "$*" in
  'run list --workflow devices.yml '*) cat $WORLD/devices-runs;;
  'run view 56 --json jobs --repo reorx/vibench') cat $WORLD/devices-jobs;;
  'api repos/reorx/vibench/commits/'*' --jq .commit.message') cat $WORLD/snapshot;;
- 'api repos/reorx/vibench-full/commits/'*' --jq .sha')
-   test -e $WORLD/pushed || { echo 'gh: No commit found for SHA (HTTP 422)' >&2; exit 1; };;
+ 'api repos/reorx/vibench-full/commits/tags/source/v1.1.0 --jq .sha')
+   test -e $WORLD/pushed || { echo 'gh: No commit found for SHA: tags/source/v1.1.0 (HTTP 422)' >&2; exit 1; }
+   sed -n 's/^Snapshot-Of: //p' $WORLD/snapshot;;
  'api repos/reorx/vibench-full/actions/'*'?per_page=100 --jq '*)
    list=\${2##*/}; jq -r "$4" "$WORLD/private-\${list%%\\?*}";;
- 'workflow run site-deploy.yml --repo reorx/vibench-full --ref master '*)
+ 'workflow run site-deploy.yml --repo reorx/vibench-full --ref source/v1.1.0 '*)
    echo https://github.com/reorx/vibench-full/actions/runs/90;;
  'run view 90 --repo reorx/vibench-full --json '*)
    cat $WORLD/website; test ! -e $WORLD/website-next || mv $WORLD/website-next $WORLD/website;;
@@ -173,9 +174,9 @@ export function worldIn(cwd: string) {
   };
   /** Runs one of our scripts in `cwd`. */
   const node = (script: string, args: string[], extra: Record<string, string> = {}) =>
-    new Promise<{ status: number; stderr: string; result: Record<string, unknown> }>((done) =>
+    new Promise<{ status: number; stdout: string; stderr: string; result: Record<string, unknown> }>((done) =>
       execFile(process.execPath, [script, ...args], { cwd, env: { ...env, ...extra } }, (error, stdout, stderr) =>
-        done({ status: error ? Number(error.code) : 0, stderr, result: stdout[0] === '{' ? JSON.parse(stdout) : {} }),
+        done({ status: error ? Number(error.code) : 0, stdout, stderr, result: stdout[0] === '{' ? JSON.parse(stdout) : {} }),
       ),
     );
   const cli = (args: string[], extra: Record<string, string> = {}) => node(releaseCli, args, extra);
@@ -299,14 +300,25 @@ async function publishOnce() {
   const named = (...names: string[]) => names.map((name) => ({ name }));
   const site = { path: '.github/workflows/site-deploy.yml', state: 'active' };
   f.set('private-workflows', JSON.stringify({ workflows: [site] }));
-  f.set('private-secrets', JSON.stringify({ secrets: named('CLOUDFLARE_API_TOKEN') }));
+  f.set('private-secrets', JSON.stringify({ secrets: named('CLOUDFLARE_API_TOKEN', 'DISCORD_RELEASE_BOT_TOKEN') }));
   f.set('private-variables', JSON.stringify({ variables: named('CLOUDFLARE_ACCOUNT_ID', 'SITE_BINDINGS') }));
-  f.set('website', JSON.stringify({ status: 'completed', conclusion: 'success', jobs: [] }));
+  f.set('website', JSON.stringify(websiteRun));
   writeFileSync(f.at('world/calls'), '');
   return { cwd: f.cwd, commit: f.commit };
 }
 
 let published: ReturnType<typeof publishOnce> | undefined;
+/** The run of the private repository that publishes the website and announces the version, when all goes well. */
+export const websiteRun = {
+  status: 'completed',
+  conclusion: 'success',
+  jobs: ['plan', 'build', 'publish', '公布前核对', 'Discord 公告 / 发公告'].map((name) => ({
+    name,
+    status: 'completed',
+    conclusion: 'success',
+  })),
+};
+
 /** 1.1.0 as the release workflow leaves it: the Release public, the page among the run's files, the app site at 1.0.0. */
 export async function publishedRelease(t: T) {
   // Made once for all tests of a file, each of which gets its own copy.

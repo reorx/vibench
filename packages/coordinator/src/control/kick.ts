@@ -6,6 +6,7 @@ import { runClocks } from '../clocks/index.ts';
 import { pendingForRouter } from './thread.ts';
 import { deliverHeld } from './attachments.ts';
 import { checkReplyFiles } from '../files/reply-files.ts';
+import { recycleWorktrees } from '../worktrees/recycle.ts';
 
 // "Look in a moment" (K11, kb/plans/coordinator/coordinator-loop.md「事务和「提交之后」」): a write only
 // registers it; the look runs after the current synchronous code and decides from the database, so a
@@ -78,7 +79,7 @@ export function makeKick(
  * replies' paths still to be looked up (B4 of kb/reviews/2026-12-08-rl-att-rev.md); one look at each
  * whose Router is idle and has something to wake it; the Router's clock (router-clock.ts) for each whose
  * Router is not idle, in a transaction of its own: one that throws is logged and holds up no other. Then
- * the clocks of 10b (clocks/index.ts), at the same now.
+ * the clocks of 10b (clocks/index.ts), at the same now, and the worktrees nobody uses, which goes on after it.
  */
 export function tick(ctx: Ctx, at?: Date): void {
   if (ctx.closed) return;
@@ -105,4 +106,5 @@ export function tick(ctx: Ctx, at?: Date): void {
     }
   }
   runClocks(ctx, now);
+  recycleWorktrees(ctx, now);
 }

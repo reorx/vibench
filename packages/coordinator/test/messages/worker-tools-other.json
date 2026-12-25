@@ -139,7 +139,7 @@
   },
   {
     "name": "list",
-    "description": "List tasks, decisions, flags, workers, questions or artifacts, one per line.",
+    "description": "List tasks, decisions, flags, workers, questions, artifacts or worktrees, one per line. Worktrees are those of the whole project, also of its other Coordinators.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -151,12 +151,13 @@
             "workers",
             "decisions",
             "questions",
-            "artifacts"
+            "artifacts",
+            "worktrees"
           ],
-          "description": "tasks, decisions, flags, workers, questions or artifacts"
+          "description": "tasks, decisions, flags, workers, questions, artifacts or worktrees"
         },
         "archived": {
-          "description": "Include archived Workers.",
+          "description": "Include archived Workers, or recycled worktrees.",
           "type": "boolean"
         }
       },

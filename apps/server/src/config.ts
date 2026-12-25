@@ -57,11 +57,14 @@ const coordinatorLimits = z
     quotaAlertEveryMs: z.number(),
     muteTaskMaxMs: z.number(),
     muteFlagMaxMs: z.number(),
+    worktreeRecycleMs: z.number(),
+    worktreeLookMs: z.number(),
     idleRemindMs: z.number(),
     interruptHoldMs: z.number(),
     interruptGraceMs: z.number(),
     conversationIdleMs: z.number(),
     questionRemindMs: z.number(),
+    deputyJudgeMs: z.number(),
     noticeGraceMs: z.number(),
     noticePresenceMs: z.number(),
     noticeConfirmMs: z.number(),
@@ -176,6 +179,7 @@ const envSchema = z
     VIBENCH_BACKGROUND_TIMEOUT_MINUTES: integer(20),
     VIBENCH_IDLE_TIMEOUT_MINUTES: durationOrOff(60),
     VIBENCH_ARTIFACT_RETENTION_DAYS: durationOrOff(60),
+    VIBENCH_STEP_DETAIL_RETENTION_DAYS: durationOrOff(7),
     VIBENCH_COORDINATOR_LIMITS: z
       .string()
       .transform((value, ctx): unknown => {
@@ -300,6 +304,11 @@ export interface Config {
    */
   idleTimeoutMs: number;
   artifactRetentionDays: number;
+  /**
+   * How many days after its session ended a step keeps its full input and output, here and on the devices (told in the
+   * welcome); kb/docs/server-api.md「旧步骤的输入输出」. 0: always.
+   */
+  stepDetailRetentionDays: number;
   coordinatorLimits?: z.output<typeof coordinatorLimits>;
   helloTimeoutMs: number;
   connectionTimeoutMs: number;
@@ -368,6 +377,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     backgroundTimeoutMs: parsed.VIBENCH_BACKGROUND_TIMEOUT_MINUTES * MINUTE_MS,
     idleTimeoutMs: parsed.VIBENCH_IDLE_TIMEOUT_MINUTES * MINUTE_MS,
     artifactRetentionDays: parsed.VIBENCH_ARTIFACT_RETENTION_DAYS,
+    stepDetailRetentionDays: parsed.VIBENCH_STEP_DETAIL_RETENTION_DAYS,
     coordinatorLimits: parsed.VIBENCH_COORDINATOR_LIMITS,
     helloTimeoutMs: HELLO_TIMEOUT_MS,
     connectionTimeoutMs: CONNECTION_TIMEOUT_MS,

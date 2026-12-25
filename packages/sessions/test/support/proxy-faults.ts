@@ -16,6 +16,8 @@ import { reply } from './requests.ts';
 // replica frames are lost before the store goes back. Seeds are fixed: a failure names the seed and the step.
 // Phase 6 (issue-on-sessions.md step A6) adds the six new commands to the user's moves (a Reporter's plan added and
 // answered with words, configure, compact, release, forget) and the three new events to what is told once.
+// Last, a week goes by with every session over: both sides clear the input and output of the steps (step-details.ts),
+// the faults of the group among it, and end with the same rows again.
 
 /** The script's own input ids: the same in every run of a seed. */
 const inputIdOf = (n: number) => `00000000-0000-4000-9000-${String(n).padStart(12, '0')}`;
@@ -38,6 +40,7 @@ export function seedsOf(first: number, count: number): number[] {
   return Array.from({ length: Number.isInteger(wanted) && wanted > 0 ? wanted : count }, (_, at) => first + at);
 }
 const STEPS = 40;
+const DAY = 24 * 60 * 60_000;
 
 function mulberry32(seed: number): () => number {
   let a = seed;
@@ -104,6 +107,10 @@ class Agent {
         .filter((input) => !this.answered.has(input));
       if (!inputs.length) continue;
       for (const input of inputs) this.answered.add(input);
+      w.emit(id, [
+        claude.toolCall(`tool-${inputs[0]}`, 'Bash', { command: `pnpm test ${inputs[0]}` }),
+        claude.toolResult(`tool-${inputs[0]}`, 'pass'),
+      ]);
       w.emit(id, claude.turn({ inputs, reply: `got ${inputs.length}` }));
     }
   }
@@ -120,6 +127,10 @@ interface Run {
   /** Per session, the device's last outbox id when a store or database went back: later ones must arrive. */
   marks: Map<string, number>;
   faults: Fault[];
+  /** Every session stopped and a week on: both sides clear the old steps, faults among it; then nothing goes wrong. */
+  clearSteps(): Promise<void>;
+  /** Every session used once more, stopped, and a week on again. */
+  useAll(): Promise<void>;
 }
 
 /** The device's last outbox id of a session (its store as it is now). */
@@ -153,7 +164,34 @@ async function script(seed: number, mode: Mode): Promise<Run> {
   w.connect();
   await w.settle();
   const agent = new Agent();
-  const run: Run = { w, sessions: [], inputs: [], plans: [], forgotten: [], marks: new Map(), faults: [] };
+  const run: Run = {
+    w,
+    sessions: [],
+    inputs: [],
+    plans: [],
+    forgotten: [],
+    marks: new Map(),
+    faults: [],
+    async clearSteps() {
+      w.stepDetailDays = 7;
+      w.restartServer();
+      await allOver();
+      await w.tick(8 * DAY);
+      for (let n = 0; n < 8; n++) {
+        w.clock.advance(1_000);
+        // Each at its own pace: a side may be done before the other starts.
+        if (faultRandom() < 0.5) w.device.tick();
+        else w.proxy.tick();
+        await fault(pickFault(mode === 'group1' ? GROUP1 : GROUP2));
+        await settled();
+      }
+      await weekOn();
+    },
+    async useAll() {
+      for (const id of run.sessions) if (!w.proxy.get(id)?.dead) w.send(id, 'a week on');
+      await weekOn();
+    },
+  };
   const asking = new Set<string>();
   const openOne = () => {
     // Every other session asks about its requests (an Issue's); the others refuse them (a Coordinator's).
@@ -271,6 +309,39 @@ async function script(seed: number, mode: Mode): Promise<Run> {
     }
   };
 
+  /** What is on the link gets there; lost acknowledgements come to their end. */
+  const settled = async () => {
+    await w.settle();
+    if (acksLostFor > 0 && --acksLostFor === 0) {
+      acksBack();
+      await w.settle();
+    }
+  };
+
+  /** No more faults: the link up, time goes by, the agent answers everything it got. */
+  const calm = async (rounds: number) => {
+    loseNext = false;
+    acksBack();
+    if (!w.connected) w.connect();
+    for (let round = 0; round < rounds; round++) {
+      await w.settle();
+      agent.play(w, run.sessions);
+      await w.tick(31_000);
+    }
+  };
+
+  const allOver = async () => {
+    await calm(2);
+    for (const id of run.sessions) w.stop(id);
+    await calm(2);
+  };
+
+  const weekOn = async () => {
+    await allOver();
+    for (let n = 0; n < 2; n++) await w.tick(8 * DAY);
+    await w.tick(1_000);
+  };
+
   /** The commands of phase 6, the user's: drawn from the script's numbers. */
   const phase6 = async () => {
     const what = random();
@@ -339,11 +410,7 @@ async function script(seed: number, mode: Mode): Promise<Run> {
       w.restartDevice();
       if (mode !== 'calm') run.faults.push('restartDevice');
     } else if (mode !== 'calm') await fault(pickFault(mode === 'group1' ? GROUP1 : GROUP2));
-    await w.settle();
-    if (acksLostFor > 0 && --acksLostFor === 0) {
-      acksBack();
-      await w.settle();
-    }
+    await settled();
     // Commits to go back to (group 2 only; the number is drawn in every mode, so the script is the same).
     if (random() < 0.3 && mode === 'group2') {
       servers.push(copyOf(w.server));
@@ -351,15 +418,7 @@ async function script(seed: number, mode: Mode): Promise<Run> {
     }
     if (run.sessions.length) checkPaging(w, pick(run.sessions), `seed ${seed} step ${step}`);
   }
-  // Calm: no more faults; the link up, time goes by, the agent answers everything it got.
-  loseNext = false;
-  acksBack();
-  if (!w.connected) w.connect();
-  for (let round = 0; round < 12; round++) {
-    await w.settle();
-    agent.play(w, run.sessions);
-    await w.tick(31_000);
-  }
+  await calm(12);
   return run;
 }
 
@@ -521,6 +580,19 @@ function toldTwice(run: Run): string[] {
   return twice;
 }
 
+/** The old steps cleared, whatever went wrong meanwhile: none left whole, the same rows on both sides. */
+function checkCleared(run: Run, seed: number): void {
+  checkCommon(run, seed);
+  const where = `seed ${seed} cleared (${run.faults.join(', ')})`;
+  for (const id of run.sessions) {
+    if (run.w.syncRow(id)?.lost) continue;
+    const { device, replica } = rowsOf(run.w, id);
+    expect([where, id, replica]).toEqual([where, id, device]);
+    const whole = replica.items.filter((item) => item.kind === 'tool_call' && !(item.detail as { cleared?: true }).cleared);
+    expect([where, id, whole]).toEqual([where, id, []]);
+  }
+}
+
 /** The seed's run without faults: what group 1 compares with. */
 export const calmOutcome = async (seed: number) => outcome(await script(seed, 'calm'));
 
@@ -538,6 +610,8 @@ export async function group1(seed: number, calm: Awaited<ReturnType<typeof calmO
     const rows = rowsOf(run.w, id);
     expect([where, id, rows.replica]).toEqual([where, id, rows.device]);
   }
+  await run.clearSteps();
+  checkCleared(run, seed);
 }
 
 /** Group 2's run with only the checks common to both groups (test/proxy-diverged.test.ts reads KI-152's case). */
@@ -588,4 +662,8 @@ export async function group2(seed: number): Promise<void> {
       .all();
     expect([where, id, unsent]).toEqual([where, id, []]);
   }
+  await run.clearSteps();
+  // A session behind since a database went back is caught by its next change (unlisted).
+  await run.useAll();
+  checkCleared(run, seed);
 }

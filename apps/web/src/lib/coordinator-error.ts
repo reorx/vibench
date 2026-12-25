@@ -82,6 +82,7 @@ export type CoordinatorCommand =
   | 'interrupt'
   | 'archive'
   | 'quotaAlerts'
+  | 'guidelines'
   | 'cancel';
 
 /** As each reads before 「没成功」: an English name with its space. */
@@ -99,6 +100,7 @@ const NAMES = {
   interrupt: '打断',
   archive: '归档',
   quotaAlerts: '改额度提醒',
+  guidelines: '改 Guidelines ',
   cancel: '取消发送',
 } as const;
 

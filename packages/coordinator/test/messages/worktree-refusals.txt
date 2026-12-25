@@ -1,0 +1,66 @@
+### worktree_unavailable
+There are no worktrees here: the project directory is not a git repository. Work in the project directory, or give cwd for another one.
+
+### worktree_name
+Invalid worktree name. Use at most 32 lowercase letters, digits or hyphens, starting with a letter and ending with a letter or digit. Name it after the work, such as export-page, not after a Task (T5 is another Task in another Coordinator), and not router, user or system.
+
+### worktree_place
+Give only one of worktree, new_worktree and cwd.
+
+### worktree_project_dir
+That is the project directory itself. Give the path of a worktree of it.
+
+### worktree_relative
+Give the absolute path of the worktree in existing.
+
+### worktree_exists
+There is a worktree export-page already, made by Worker coder. To work in it, call use_worktree. For other work choose another name.
+
+### worktree_exists
+There is a worktree export-page already, made by the Router of Coordinator crd_2 "Second". To have a Worker work in it, use worktree "export-page" in open_worker. For other work choose another name.
+
+### worktree_unknown
+No worktree export-page is recorded. List worktrees to see them. For a new one use new_worktree. One made by hand is taken on with create_worktree first.
+
+### worktree_unknown
+No worktree export-page is recorded. List worktrees to see them. For a new one call create_worktree. One made by hand is taken on with create_worktree first.
+
+### worktree_recycled
+Worktree export-page was recycled: its directory is gone. Use new_worktree "export-page" in open_worker, or create_worktree with that name, to bring it back at the same path.
+
+### worktree_recycled
+Worktree export-page was recycled: its directory is gone. Call create_worktree with the name export-page to bring it back at the same path.
+
+### worktree_missing
+The directory of worktree export-page is gone (/vb/worktrees/app/export-page). Use new_worktree "export-page" in open_worker, or create_worktree with that name, to bring it back at the same path.
+
+### worktree_removing
+Worktree export-page is being removed right now. Try again in a moment, or choose another name.
+
+### worktree_removed
+Worktree export-page is removed already.
+
+### worktree_taken
+/vb/worktrees/app/export-page is recorded as worktree other-page. Use that name.
+
+### worktree_not_there
+There is no worktree of this repository at /vb/worktrees/app/export-page. Omit existing to make a new one.
+
+### worktree_in_use
+Worktree export-page is still in use: Worker coder has its session in it; Worker checker of Coordinator crd_2 "Second" uses it. Nothing was removed. It can go once these Workers are archived.
+
+### worktree_dirty
+Worktree export-page has uncommitted changes, so nothing was removed.
+ M src/page.ts
+?? notes.txt
+Have a Worker commit or move what is worth keeping. Pass discard_uncommitted only after the user said that these changes may be lost.
+
+### worktree_failed
+The device could not make worktree export-page: target branch does not exist: gone
+
+### worktree_failed
+The device did not say whether it could remove worktree export-page: the device is offline
+Ask again with the same name: what it made is then recorded.
+
+### after a refusal of open_worker
+Worktree export-page was made for it and stays: use worktree "export-page", not new_worktree, when you open the Worker again.

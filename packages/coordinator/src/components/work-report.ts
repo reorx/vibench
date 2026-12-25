@@ -1,5 +1,6 @@
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { notCancelled } from '../entries.ts';
+import { notDeputy } from './deputy.ts';
 import type { Tx } from '../host.ts';
 import {
   crdCoordinators as c,
@@ -76,7 +77,8 @@ function workerRows(db: Tx, id: string) {
   const workers = db
     .select({ name: w.name, role: w.role, agent: w.agent, createdAt: w.createdAt, archivedAt: w.archivedAt })
     .from(w)
-    .where(eq(w.coordinatorId, id))
+    // It does none of the work: what it took shows on the Questions.
+    .where(and(eq(w.coordinatorId, id), notDeputy()))
     .orderBy(w.createdAt)
     .all()
     .map((row) => ({ ...row, open: [] as Interval[], spans: [] as (Interval & { tasks: number[] })[] }));

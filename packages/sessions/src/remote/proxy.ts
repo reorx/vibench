@@ -64,12 +64,14 @@ import type {
 } from '../types.ts';
 import type { RequestBody } from '../items.ts';
 import { readSeen } from '../seen.ts';
+import { createStepClearing } from '../step-details.ts';
 import { waitOf } from '../wait.ts';
 import { itemRowProblem, reportProblem, sessionRowProblem } from './check.ts';
 import {
   asCommands,
   asDeviceStores,
   asReplicaItems,
+  asReplicaMeta,
   asReplicaOutbox,
   asReplicaSessions,
   asReplicaSync,
@@ -133,6 +135,8 @@ export interface SessionsProxyHost {
   resolveClaudeApi?(deviceId: string, userId: string | null, sessionId: string): ClaudeApiAuthOutcome;
   /** How long a device may be away from a session's open or send before the proxy reports it (default 30 s). */
   offlineGraceMs?: number;
+  /** How many days after its session ended a step keeps its full input and output here; 0: always. */
+  stepDetailDays: number;
   log?: SessionsLog;
   /**
    * The device said sessions.synced on its connection: the replica has what it did while away and its commands may
@@ -348,6 +352,9 @@ export function createSessionsProxy(host: SessionsProxyHost): SessionsProxy {
   const files: FilesEnv = { runner: host.files, isClosed: () => closed, now: () => host.now() };
   let closed = false;
   let clearedAt: number | undefined;
+  const clearSteps = createStepClearing({ db, tables: R, meta: asReplicaMeta, log });
+  /** Old steps may be left to clear. */
+  let clearing = false;
 
   /** Devices that said sessions.synced on their current connection: the commands may go. */
   const synced = new Set<string>();
@@ -1822,7 +1829,10 @@ export function createSessionsProxy(host: SessionsProxyHost): SessionsProxy {
       if (clearedAt === undefined || now.getTime() - clearedAt >= CLEAR_EVERY_MS) {
         clearedAt = now.getTime();
         clearOld(now);
+        clearing = true;
       }
+      // Nobody is told: a page that has a step open keeps what it read.
+      if (clearing) clearing = clearSteps(now, host.stepDetailDays);
     },
     close() {
       closed = true;

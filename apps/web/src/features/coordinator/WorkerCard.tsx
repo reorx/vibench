@@ -11,6 +11,7 @@ import { canSwitchWorker, workerContextCard, workerModel, workerSessionOption } 
 import { agentLabel } from '../../lib/labels.ts';
 import { ClaudeAuthObservation } from '../session/ClaudeAuthObservation.tsx';
 import { workerTimes } from '../../lib/session-facts.ts';
+import { workerWorktreeWords } from '../../lib/worktree.ts';
 import { useNow } from '../workbench/use-now.ts';
 import { SessionFacts, TimingNote } from './SessionFacts.tsx';
 import { ModelFace } from './Models.tsx';
@@ -432,7 +433,14 @@ export function WorkerCard({
             <dt>目录</dt>
             <dd>
               <code>{worker.cwd}</code>
-              {/\/worktrees\/[^/]+\/[^/]+\/?$/.test(worker.cwd) && <span className="wc-tag">worktree</span>}
+              {worker.worktree && (
+                <>
+                  <span className="wc-tag">worktree</span>
+                  <span className="wc-worktree">
+                    {workerWorktreeWords(worker.worktree, worker.status === 'archived')}
+                  </span>
+                </>
+              )}
             </dd>
           </dl>
         </section>

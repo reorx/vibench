@@ -1,11 +1,14 @@
 import { reportedText } from './flags.ts';
 import { backgroundText, processText, waitingText, type BackgroundInput, type ProcessInput } from './background.ts';
+import { deputyNote, type DeputyStanding } from './deputy.ts';
 import { DIRECT_TALK_TEXT } from './direct.ts';
+import { NO_WORKTREES, worktreeLine, type WorktreeLine } from './worktree.ts';
 
 export const proposedHeading = 'Proposed Questions';
 export const boardGroups = ['tasks', 'workers', 'flags', 'questions', 'artifacts'] as const;
 
 type BoardList =
+  | { kind: 'worktrees'; rows: WorktreeLine[] }
   | {
       kind: 'tasks';
       finished?: { shown: number; total: number };
@@ -32,6 +35,9 @@ type BoardList =
         note?: boolean;
         /** The Decisions linked with it. */
         decisions?: string[];
+        /** What the deputy made of it, told until the user answers. */
+        deputy?: DeputyStanding | null;
+        answeredBy?: string | null;
       }[];
     }
   | {
@@ -114,6 +120,8 @@ export function taskApprovalWarning(task: number, approval: number): string {
 }
 function lines(list: BoardList): [string, string][] {
   switch (list.kind) {
+    case 'worktrees':
+      return list.rows.map((w) => [w.name, worktreeLine(w)]);
     case 'tasks':
       return list.rows.map((t) => [
         'T' + t.n,
@@ -135,6 +143,7 @@ function lines(list: BoardList): [string, string][] {
             q.status,
             q.forWorker,
             q.question,
+            q.deputy && (q.status === 'open' || q.answeredBy === 'deputy') ? deputyNote(q.deputy) : '',
             answer && 'answer: ' + answer,
             q.note ? 'with a note' : '',
             q.decisions?.length ? 'see ' + q.decisions.join(', ') : '',
@@ -192,8 +201,10 @@ export function composeBoardList(list: BoardList) {
       : [];
   if (list.kind === 'tasks' && list.finished && list.finished.shown < list.finished.total)
     more.push(finishedTasksNote(list.finished.shown, list.finished.total));
+  if (list.kind === 'worktrees' && !rows.length) more.push(NO_WORKTREES);
   return {
     text: [...rows.map(([id, line]) => id + ' ' + line), ...more].join('\n'),
-    links: rows.map(([id]) => id),
+    // A worktree has no ID: its name may be a Worker's too.
+    links: list.kind === 'worktrees' ? [] : rows.map(([id]) => id),
   };
 }

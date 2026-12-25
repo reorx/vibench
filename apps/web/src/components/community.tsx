@@ -1,7 +1,7 @@
 /** Where 「Discord 社区」 leads: the site's /discord redirects to the current invite, so a new invite only needs a site release. */
 export const COMMUNITY_URL = 'https://vibench.dev/discord';
 
-/** Discord's mark in one colour (currentColor), for the menu item and the 「设置完成」 strip. */
+/** Discord's mark in one colour (currentColor), for the menu item and the strip of the first Coordinator. */
 export function DiscordMark({ size }: { size: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">

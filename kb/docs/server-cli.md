@@ -1,6 +1,6 @@
 ---
 created: 2026-10-03
-updated: 2026-12-09
+updated: 2026-12-25
 tags:
   - server
   - debugging
@@ -127,7 +127,7 @@ pnpm session:inspect <id> transcript --type attachment                     # cla
 | 来源 | 内容 | 序号 |
 |---|---|---|
 | `events` | 原生事件，包括 thinking、子 agent 内部的消息、claude 的系统消息：设备上的会话读设备库（上面）；升级前的 Issue 会话读库里的 `session_events`，这张表在第 6 期的切换（B9）里删了，所以要用 `--db` 指向升级前的备份（`<库文件>.bak-<时间>-before-<…>_issue_sessions_switch`，安装版是升级前的快照），否则说明读不到。 | `seq` |
-| `items` | 时间线（设备上的会话读 `as_replica_items`，升级前的读 `session_items`）。工具调用带着输入和结果。 | 条目的 id |
+| `items` | 时间线（设备上的会话读 `as_replica_items`，升级前的读 `session_items`）。工具调用带着输入和结果。会话停下满 7 天的（期限可改）只剩摘要，标「完整输入和输出已到期清理」，会提交代码的命令除外。 | 条目的 id |
 | `transcript` | claude 自己的记录，即会话的 `transcriptPath` 指向的文件（用户发过 `/clear` 的是清空后的那份，要找清空前的路径，查设备库的 `events`，其中最早的 `session.started` 报告初始路径）。事件里没有的都在这里：claude 收到的每条消息、Claude Code 附加给它的内容（`attachment/instructions` 是 AGENTS.md 和 memory，`attachment/plan_mode` 是 plan mode 的提示，`attachment/prompt_snapshot` 是系统提示）。 | 行号 |
 
 | 选项 | 作用 |

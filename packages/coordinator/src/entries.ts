@@ -65,12 +65,20 @@ export function notCancelled(): SQL {
   return sql`coalesce(json_extract(${crdEntries.heldDetail}, '$.kind'), '') <> 'cancelled'`;
 }
 
-const HIDABLE_EVENTS = ['input_failed', 'input_unknown', 'worker_idle', 'quota_alerts_switched'] as const;
+const HIDABLE_EVENTS = [
+  'input_failed',
+  'input_unknown',
+  'worker_idle',
+  'quota_alerts_switched',
+  'guidelines_changed',
+  'question_decided',
+] as const;
 
 /**
  * Not there for the Router's and Workers' tools: the words said in a Worker's session and the turns only
  * they caused, including failures to deliver those inputs, words the user cancelled, idle records for
- * Workers with unfinished Tasks, and the quota alerts turned on, or off with none in force. The host's reads show them.
+ * Workers with unfinished Tasks, the quota alerts turned on, or off with none in force, the guidelines the Router
+ * changed itself, the deputy's turns, and its judgements of a group of which it took none. The host's reads show them.
  */
 export function hiddenFromRouter(
   entry: Pick<EntryRow, 'kind' | 'expects' | 'content' | 'held' | 'heldDetail'>,

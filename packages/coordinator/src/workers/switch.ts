@@ -2,18 +2,31 @@ import { entryId } from '../entry-id.ts';
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import { WORKER_HANDBACK, workerMessage, workerPeerMessage, workerSwitchInput } from '@vibench/prompts';
 import type { SessionState } from '@vibench/sessions';
+import { giveUp, isDeputy, judgingQuestions } from '../components/deputy.ts';
 import { taskRow } from '../components/tasks.ts';
 import { batchSuffix, userWords } from '../composer/batch.ts';
 import { workerBrief } from '../composer/brief.ts';
+import { deputyFirstInput } from '../composer/deputy.ts';
 import { workerComposer } from '../composer/first-input.ts';
+import { deputyLaunch } from '../composer/launch.ts';
 import { coordinatorRow, type Ctx } from '../context.ts';
 import type { Tx } from '../host.ts';
-import { crdAssignments, crdEntries, crdWorkerSessions, type WorkerSessionRow } from '../schema.ts';
+import { deputyChoice } from '../preference/runtime.ts';
+import {
+  type CoordinatorRow,
+  crdAssignments,
+  crdEntries,
+  crdWorkerSessions,
+  type EntryRow,
+  type WorkerRow,
+  type WorkerSessionRow,
+} from '../schema.ts';
 import {
   endWorkerSession,
   insertEntry,
   insertWorkerSession,
   recordWorkerInput,
+  setWorkerChoice,
   setWorkerSwitch,
   takeSettlingRefused,
   updateCoordinator,
@@ -64,7 +77,8 @@ function keptWords(ctx: Ctx, tx: Tx, id: string, session: WorkerSessionRow, fact
     if (input?.delivery === 'unknown') continue;
     // The tasks it asks about went with the old session's process.
     if (input?.origin === 'coordinator_wait_check') continue;
-    if (input?.origin === 'coordinator_first_input') {
+    // The Questions sent to the deputy: its brief has those it still looks at.
+    if (input?.origin === 'coordinator_first_input' || input?.origin === 'coordinator_questions') {
       kept.relink.push(...seqs);
       continue;
     }
@@ -100,6 +114,7 @@ function followed(ctx: Ctx, tx: Tx, id: string, seq: number): string | null {
     .where(and(eq(crdEntries.coordinatorId, id), eq(crdEntries.seq, seq)))
     .get()!;
   if (entry.kind === 'router.call' && entry.content.tool === 'open_worker') return null;
+  if (asksDeputy(entry)) return null;
   if (entry.kind === 'worker.message' && entry.to !== 'router')
     return workerPeerMessage(entry.from, String(entry.content.text));
   if (entry.kind === 'user.message') return userWords(tx, entry);
@@ -127,6 +142,11 @@ function followed(ctx: Ctx, tx: Tx, id: string, seq: number): string | null {
       )
       .get();
   return workerMessage(String(args.message ?? ''), assignment ? taskRow(tx, id, assignment.task) : undefined);
+}
+
+/** The entries the deputy's Questions come with (workers/deputy.ts askDeputy). */
+function asksDeputy({ kind, content }: EntryRow): boolean {
+  return kind === 'router.call' ? content.tool === 'ask_user' : content.event === 'autopilot_switched';
 }
 
 /**
@@ -174,23 +194,97 @@ export interface SwitchHow {
   send?: { text: string; seq?: number };
 }
 
+interface Switching {
+  coordinator: CoordinatorRow;
+  worker: WorkerRow;
+  old: WorkerSessionRow;
+  /** The state of the old session. */
+  facts: SessionState | undefined;
+  kept: Kept;
+}
+
 /**
  * Switches the Worker's current session for a new one: stops the old one unless dead, carries its words
  * not delivered, ends it with the reason, opens the new one as the Worker is registered and sends the
  * brief with the words, clears the request, records session_switched (for the Router when the old one
  * died, for the user only otherwise). The calls refused while the old session's record was on its way are
  * named on it, for the Router to act on: no later record of the old session comes to the Router. null:
- * `from` is not the current session (it was switched already).
+ * `from` is not the current session (it was switched already), or the deputy has nothing to be told.
  */
 export function switchWorkerSession(ctx: Ctx, tx: Tx, id: string, name: string, how: SwitchHow) {
   const worker = workerRow(tx, id, name);
   const old = currentSession(tx, id, name);
   const coordinator = coordinatorRow(tx, id);
   if (!worker || worker.status !== 'active' || !old || old.sessionId !== how.from || !coordinator) return null;
-  const sessions = workerSessions(ctx.host);
-  const facts = sessions.get(old.sessionId, tx);
-  if (facts && !facts.dead) sessions.stop(tx, old.sessionId);
+  const facts = workerSessions(ctx.host).get(old.sessionId, tx);
   const kept = keptWords(ctx, tx, id, old, facts);
+  const switching = { coordinator, worker, old, facts, kept };
+  return isDeputy(worker) ? switchDeputy(ctx, tx, switching, how) : switchWorker(ctx, tx, switching, how);
+}
+
+function stopOld(ctx: Ctx, tx: Tx, { old, facts }: Switching): void {
+  if (facts && !facts.dead) workerSessions(ctx.host).stop(tx, old.sessionId);
+}
+
+/** The session after the old one, with its first input, which stands for these entries too. */
+function openNext(
+  ctx: Ctx,
+  tx: Tx,
+  { coordinator, worker, old, kept }: Switching,
+  how: SwitchHow,
+  start: Parameters<typeof openWorkerSession>[4],
+  input: { text: string; origin: string },
+) {
+  const { coordinatorId: id, name } = worker;
+  const at = ctx.now();
+  endWorkerSession(tx, id, name, old.n, at, how.reason);
+  const sessionId = openWorkerSession(ctx.host, tx, coordinator, worker, start);
+  insertWorkerSession(tx, { coordinatorId: id, name, n: old.n + 1, sessionId, startedAt: at, endedAt: null });
+  const inputId = workerSessions(ctx.host).send(tx, sessionId, input.text, { origin: input.origin });
+  for (const seq of kept.relink) recordWorkerInput(tx, id, seq, sessionId, inputId);
+  setWorkerSwitch(tx, id, name, false);
+  updateCoordinator(tx, id, { updatedAt: at });
+  ctx.kick(id);
+  return { sessionId, inputId, working: false };
+}
+
+/**
+ * The deputy's: on the model its list gives now, with what it still looks at and the user's words to it. No
+ * session_switched: its sessions are not the Router's, and a record of each would be all the Thread has of them. Lost
+ * with nothing to tell the next one, it stays so until there is. Without a model that can be used, no session could look
+ * at them: they are the user's now.
+ */
+function switchDeputy(ctx: Ctx, tx: Tx, switching: Switching, how: SwitchHow) {
+  const { coordinator, worker, kept } = switching;
+  const { coordinatorId: id, name } = worker;
+  const choice = deputyChoice(ctx, coordinator);
+  if (!choice) {
+    giveUp(tx, id, judgingQuestions(tx, id), ctx.now());
+    ctx.changed(id);
+  }
+  const judging = judgingQuestions(tx, id);
+  // Without an entry it is Questions, which the brief has.
+  const words = [...kept.carried.map(({ text }) => text), ...(how.send?.seq === undefined ? [] : [how.send.text])];
+  if (!judging.length && !words.length) return null;
+  stopOld(ctx, tx, switching);
+  if (choice) setWorkerChoice(tx, id, name, choice);
+  return openNext(
+    ctx,
+    tx,
+    { ...switching, worker: workerRow(tx, id, name)! },
+    how,
+    deputyLaunch(tx, coordinator, worker),
+    {
+      text: deputyFirstInput(ctx, tx, coordinator, { judging, words }),
+      origin: words.length ? 'coordinator_brief' : 'coordinator_questions',
+    },
+  );
+}
+
+function switchWorker(ctx: Ctx, tx: Tx, switching: Switching, how: SwitchHow) {
+  const { worker, old, facts, kept } = switching;
+  const { coordinatorId: id, name } = worker;
+  stopOld(ctx, tx, switching);
   const exclude = new Set([
     ...kept.carried.flatMap((c) => c.seqs),
     ...(how.send?.seq === undefined ? [] : [how.send.seq]),
@@ -201,19 +295,10 @@ export function switchWorkerSession(ctx: Ctx, tx: Tx, id: string, name: string, 
     undelivered: undelivered(ctx, tx, id, name),
   });
   const text = workerSwitchInput(brief, [...kept.carried.map((c) => c.text), ...(how.send ? [how.send.text] : [])]);
-  const at = ctx.now();
-  endWorkerSession(tx, id, name, old.n, at, how.reason);
-  const sessionId = openWorkerSession(
-    ctx.host,
-    tx,
-    coordinator,
-    worker,
-    workerComposer(tx, id, ctx.host).launch(worker),
-  );
-  insertWorkerSession(tx, { coordinatorId: id, name, n: old.n + 1, sessionId, startedAt: at, endedAt: null });
-  const inputId = sessions.send(tx, sessionId, text, { origin: 'coordinator_brief' });
-  for (const seq of kept.relink) recordWorkerInput(tx, id, seq, sessionId, inputId);
-  setWorkerSwitch(tx, id, name, false);
+  const opened = openNext(ctx, tx, switching, how, workerComposer(tx, id, ctx.host).launch(worker), {
+    text,
+    origin: 'coordinator_brief',
+  });
   const dead = how.reason === 'dead';
   const refused = takeSettlingRefused(tx, old.sessionId);
   const error = dead ? (facts?.recoveryFailed?.error ?? facts?.error ?? null) : null;
@@ -226,9 +311,9 @@ export function switchWorkerSession(ctx: Ctx, tx: Tx, id: string, name: string, 
     ...(error ? { error } : {}),
     ...(refused.length ? { settlingRefused: refused.map((seq) => entryId(seq)) } : {}),
   };
-  // As control/thread.ts appendEntry does, which this layer may not import: the entry, the time, a look.
+  // As control/thread.ts appendEntry does, which this layer may not import; the time and the look are openNext's.
   insertEntry(tx, id, {
-    at,
+    at: ctx.now(),
     kind: 'system.event',
     from: 'system',
     to: dead || refused.length ? 'router' : null,
@@ -241,7 +326,5 @@ export function switchWorkerSession(ctx: Ctx, tx: Tx, id: string, name: string, 
     turn: null,
     source: null,
   });
-  updateCoordinator(tx, id, { updatedAt: at });
-  ctx.kick(id);
-  return { sessionId, inputId, working: false };
+  return opened;
 }

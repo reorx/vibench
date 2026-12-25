@@ -1,7 +1,9 @@
+import type { SetupGuideAction } from '@vibench/http';
 import { storeTurnReport } from '../report-fixture.ts';
 import type { SaveAgentPresetInput } from '@/lib/api/types.ts';
 import { type ApiClient, ApiError, type ItemsQuery, OutcomeUnknownError } from '@/lib/api/client.ts';
 import type {
+  CoordinatorGuidelinesInput,
   AgentSelection,
   Category,
   CoordinatorMessageReview,
@@ -30,6 +32,7 @@ import type {
   SaveSideAgentSettingsInput,
   Session,
   StartIssueInput,
+  UpdateCoordinatorInput,
 } from '@/lib/api/types.ts';
 import { currentSelection } from '@/lib/agent-picker.ts';
 import type { EventSourceLike } from '@/lib/stream.ts';
@@ -158,6 +161,8 @@ export class Stage {
   /** Add-project bodies at API entry, including failed attempts, for device-routing stories. */
   readonly receivedProjects: Array<Parameters<ApiClient['addProject']>[0]> = [];
   deviceReads = 0;
+  /** Every decision on 设置向导 at API entry, failed ones included. */
+  readonly setupDecisions: SetupGuideAction[] = [];
   /** Every write to a device at API entry (SSH address, check, removal, access, pairing), failed ones included. */
   readonly deviceWrites: DeviceWrite[] = [];
   logoutCalls = 0;
@@ -193,6 +198,8 @@ export class Stage {
     via?: string;
     reactivate?: boolean;
     quotaAlerts?: boolean;
+    autopilot?: UpdateCoordinatorInput['autopilot'];
+    guidelines?: CoordinatorGuidelinesInput;
     /** The names of the uploads sent with the words, when there are any. */
     files?: string[];
     /** What the words point at, when they do. */
@@ -272,6 +279,7 @@ export class Stage {
     this.receivedProjects.length = 0;
     this.deviceReads = 0;
     this.deviceWrites.length = 0;
+    this.setupDecisions.length = 0;
     this.heldResponses.clear();
     const ids = Object.values(this.world.items).flatMap((items) => items.map((item) => item.id));
     this.nextId = Math.max(0, ...ids) + 1;

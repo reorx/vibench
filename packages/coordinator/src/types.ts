@@ -1,4 +1,4 @@
-import type { PageMark, PageResult } from '@vibench/prompts';
+import type { GuidelineChange, PageMark, PageResult } from '@vibench/prompts';
 import type { TaskRow } from './schema.ts';
 import type { BackgroundTaskDetail, OpenOptions } from '@vibench/sessions';
 import type { AgentId } from '@vibench/protocol';
@@ -10,6 +10,39 @@ import type { AgentId } from '@vibench/protocol';
 export type CoordinatorStatus = 'open' | 'ended';
 export type RouterMode = 'isolated' | 'in-project';
 export type TitleSetBy = 'router' | 'user';
+
+/**
+ * What the deputy made of a Question while autopilot is on (kb/plans/2026-12-24-autopilot/deputy.md). left without why
+ * and sure: it came to nothing. entry: the question_decided that says it took the recommended option.
+ */
+export type QuestionDeputy =
+  | { state: 'judging'; since: string }
+  | { state: 'left'; why: string | null; sure: number | null }
+  | { state: 'decided'; why: string; sure: number; entry: number };
+
+/** A Question the deputy took: always with the recommended option. */
+export interface DeputyDecision {
+  n: number;
+  option: string;
+  why: string;
+  sure: number;
+}
+
+/** What the deputy made of a group of Questions. For the Router once it took any, else for nobody. */
+export interface QuestionDecidedContent {
+  event: 'question_decided';
+  /** The askedEntry of the group. */
+  group: number;
+  decided: DeputyDecision[];
+  left: number[];
+}
+
+/** by: the user, or `system` when the Coordinator ends with it on. */
+export interface AutopilotSwitchedContent {
+  event: 'autopilot_switched';
+  on: boolean;
+  by: string;
+}
 
 /** Why the host ended a coordinator by itself, kept on the coordinator_ended record; none: the user did. */
 export type EndCause = 'system_upgrade';
@@ -331,6 +364,12 @@ export interface QuestionAnswerInput {
 
 export type QuestionAnswer = (QuestionAnswerInput & { skipped?: false }) | { n: number; skipped: true };
 
+/** A Question the deputy had taken and the user answered otherwise. from: the option it took. */
+export interface ChangedAnswer {
+  n: number;
+  from: string;
+}
+
 export interface SystemEventContent {
   /** router_waiting, router_stopped. */
   event: 'router_waiting' | 'router_stopped';
@@ -597,6 +636,58 @@ export interface QuotaAlertsSwitchedContent {
   inForce: AlertInForce[];
 }
 
+/** The user's own guidelines for this Coordinator, as they are after the changes. By the user: for the Router too. */
+export interface GuidelinesChangedContent {
+  event: 'guidelines_changed';
+  by: 'user' | 'router';
+  lines: string[];
+  changes: GuidelineChange[];
+}
+
+/** How a Worker or the Router has to do with a worktree: made it, had its session opened in it, or registered to use it. */
+export type WorktreeUse = 'created' | 'opened' | 'used';
+
+/** The system removed a worktree nobody used, with nothing lost (worktrees/recycle.ts). */
+export interface WorktreeRecycledContent {
+  event: 'worktree_recycled';
+  name: string;
+  path: string;
+  branch: string;
+  target: string;
+  branchDeleted: boolean;
+  /** Where its tmp/ was copied to; null: it had none. */
+  preservedPath: string | null;
+  /** Since when nobody used it. */
+  since: string;
+}
+
+/** Nobody uses a worktree, and something in it is not merged or not committed: told once. */
+export interface WorktreeIdleContent {
+  event: 'worktree_idle';
+  name: string;
+  path: string;
+  branch: string;
+  target: string;
+  /** What git said then. */
+  seen: {
+    exists: boolean;
+    branchExists: boolean;
+    ahead: number | null;
+    dirty: number | null;
+    integrated: boolean | null;
+  };
+  since: string;
+}
+
+/** On reopening: the sessions of these Workers run in a worktree that was recycled and could not be brought back. */
+export interface WorktreeRestoreFailedContent {
+  event: 'worktree_restore_failed';
+  name: string;
+  path: string;
+  workers: string[];
+  problem: string;
+}
+
 export type ClockRecordContent =
   | ReminderDueContent
   | WorkerStalledContent
@@ -607,7 +698,10 @@ export type ClockRecordContent =
   | FlagCheckContent
   | QuotaAlertContent
   | QuotaRecoveredContent
-  | QuotaAlertsSwitchedContent;
+  | QuotaAlertsSwitchedContent
+  | WorktreeRecycledContent
+  | WorktreeIdleContent
+  | WorktreeRestoreFailedContent;
 
 export function isBuiltinCall(content: unknown): content is RouterBuiltinCallContent {
   return typeof content === 'object' && content !== null && (content as { builtin?: unknown }).builtin === true;

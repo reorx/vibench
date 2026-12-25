@@ -8,12 +8,14 @@ import { firstStep, neighbour, STATUS_WORDS, STEP_IDS, stepIcon, stepIn, stepNam
 import { CoordinatorFrame, usePhone } from '../coordinator/CoordinatorFrame.tsx';
 import { Ic } from '../coordinator/parts.tsx';
 import { AgentsStep } from './AgentsStep.tsx';
+import { AppStep } from './AppStep.tsx';
 import { DefaultsStep } from './DefaultsStep.tsx';
 import { FirstRunStep } from './FirstRunStep.tsx';
 import { Btn, Guide, LinkButton } from './parts.tsx';
 import { PermissionsStep } from './PermissionsStep.tsx';
 import { PhoneStep } from './PhoneStep.tsx';
 import { ProjectStep } from './ProjectStep.tsx';
+import { useTellInstalled } from './use-app-install.ts';
 import '../coordinator/coordinator.css';
 import '../coordinator/mobile.css';
 import '../deck/deck.css';
@@ -29,6 +31,7 @@ const STEPS: Record<SetupStepId, ComponentType> = {
   phone: PhoneStep,
   project: ProjectStep,
   first_run: FirstRunStep,
+  app: AppStep,
 };
 
 export function SetupGuidePage() {
@@ -58,8 +61,12 @@ function Walk({ guide }: { guide: SetupGuide }) {
   const navigate = useNavigate();
   const decide = useSetupDecision();
   const step = stepIn(search.get('step'));
+  useTellInstalled();
+  // Installing the App on the last step ends the guide there: the user still reads how to open it, and goes home by hand.
+  const [endsHere, setEndsHere] = useState(false);
+  if (!guide.completedAt && endsHere !== (step === 'app')) setEndsHere(step === 'app');
   // Over for good: the menu no longer has it, and an old address goes home.
-  if (guide.completedAt) return <Navigate replace to={paths.home()} />;
+  if (guide.completedAt && !endsHere) return <Navigate replace to={paths.home()} />;
   // Named in the address from here on: a step that gets done while it is read does not take the page away.
   if (!step) return <Navigate replace to={paths.welcome(firstStep(guide.steps))} />;
   const Step = STEPS[step];
@@ -109,14 +116,16 @@ function Shell({
     <div className={`crd dk sg${phone ? ' mobile' : ''}`}>
       {!phone && (
         <>
-          <aside className="sg-left" aria-label="设置向导的六步">
+          <aside className="sg-left" aria-label="设置向导的七步">
             <div className="dk-head">
               <span className="sg-brand">Vibench</span>
             </div>
             <div className="scroll">
               <div className="sg-hello">
                 <h2>欢迎用 Vibench</h2>
-                <p>六步设好 {guide.device?.name ?? '这台 Mac'}，最后一步会真的跑起一个 Coordinator。</p>
+                <p>
+                  七步设好 {guide.device?.name ?? '这台 Mac'}。第 6 步会真的跑起一个 Coordinator，最后一步安装 App。
+                </p>
               </div>
               {list}
             </div>
@@ -170,7 +179,7 @@ function Shell({
           </div>
           {listed && phone && (
             <>
-              <button type="button" className="sg-back" aria-label="收起六步" onClick={() => setListed(false)} />
+              <button type="button" className="sg-back" aria-label="收起七步" onClick={() => setListed(false)} />
               <div className="sg-pop">{list}</div>
             </>
           )}
@@ -195,7 +204,7 @@ function StepList({ guide, step, onGo }: { guide: SetupGuide; step: SetupStepId;
             >
               <span className={`si si-${stepIcon(status, id === step)}`} role="img" aria-label={STATUS_WORDS[status]} />
               <b>{stepName(id)}</b>
-              {id === 'phone' && status === 'todo' && <small>可以跳过</small>}
+              {(id === 'phone' || id === 'app') && status === 'todo' && <small>可以跳过</small>}
             </button>
           </li>
         );

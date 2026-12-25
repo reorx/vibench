@@ -1,5 +1,6 @@
 import type { CoordinatorWorkReport, CoordinatorWorkReportCommits, ReportCommit } from '@vibench/http';
 import type { ResultPayload } from '@vibench/protocol';
+import { makesCommit } from '@vibench/sessions';
 
 type Commit = ResultPayload<'repo.commits'>['commits'][number];
 export interface CommandRecord {
@@ -59,7 +60,7 @@ export function attributeCommits(
   history: Commit[],
   records: CommandRecord[],
 ): CoordinatorWorkReportCommits {
-  const calls = records.filter((r) => /\bgit\b.*\b(commit|merge|cherry-pick|rebase|revert|am|pull)\b/s.test(r.command));
+  const calls = records.filter((r) => makesCommit(r.command));
   const spans = work(report);
   const groups = new Map<string, Commit[]>();
   for (const item of history) {

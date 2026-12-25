@@ -7,11 +7,13 @@ const DEFAULT_CHECKS: CoordinatorChecks = {
   flagEveryMs: 3 * 3_600_000,
   muteTaskMaxMs: 24 * 3_600_000,
   muteFlagMaxMs: 7 * 24 * 3_600_000,
+  worktreeAfterMs: 7 * 24 * 3_600_000,
 };
 
 /** What the checks of a Coordinator go by, as the server works it out from its settings. */
 export function checksInForce(preference: CoordinatorPreference | null | undefined): CoordinatorChecks {
   const { workHours, checks } = preference?.router ?? {};
-  const written = Object.entries({ workHours, ...checks }).filter(([, value]) => value != null);
+  const worktreeAfterMs = preference?.worktrees?.recycleAfterMs;
+  const written = Object.entries({ workHours, ...checks, worktreeAfterMs }).filter(([, value]) => value != null);
   return { ...structuredClone(DEFAULT_CHECKS), ...Object.fromEntries(written) };
 }

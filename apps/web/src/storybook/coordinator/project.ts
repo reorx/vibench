@@ -19,7 +19,7 @@ import {
   storedId,
 } from '../../lib/coordinator-artifacts.ts';
 import { flagWaits } from '../../lib/coordinator-flags.ts';
-import { openGroups, replySeq } from '../../lib/coordinator-question.ts';
+import { deputyDecided, groupWaiting, openGroups, replySeq } from '../../lib/coordinator-question.ts';
 import type { CoordinatorWork } from '../../features/coordinator/CoordinatorWorkPage.tsx';
 import { isCancelled, talkedInSession } from '../../lib/coordinator-thread.ts';
 import { taskPages } from './acceptance-pages.ts';
@@ -83,11 +83,10 @@ export function summaryView(record: DemoCoordinator, full = false): CoordinatorS
       since: flag.blockingSince ?? flag.statusSince,
     }))
     .sort((a, b) => a.since.localeCompare(b.since) || a.n - b.n);
-  // One per group still waiting: those of it still open, the first one's number and words.
-  const questions = openGroups(work.questions).map(({ askedEntry, questions: all, forWorker, since }) => {
-    const open = all.filter((question) => question.status === 'open');
-    const { n, question, impact } = open[0]!;
-    return { kind: 'question' as const, n, askedEntry, count: open.length, question, impact, forWorker, since };
+  // One per group still waiting: those of it the user is asked, the first one's number and words.
+  const questions = openGroups(work.questions).map((group) => {
+    const { askedEntry, since } = group;
+    return { kind: 'question' as const, askedEntry, since, ...groupWaiting(group) };
   });
   const reviews = requestsOf(work.entries, work.artifacts).map(({ entry, at, note, artifacts }) => ({
     kind: 'review' as const,
@@ -95,6 +94,7 @@ export function summaryView(record: DemoCoordinator, full = false): CoordinatorS
     artifacts: artifacts.map((each) => ({ id: artifactId(each), title: each.title, forUser: each.forUser })),
     note,
     since: at,
+    due: null,
   }));
   const asked = [...questions, ...reviews].sort((a, b) => a.since.localeCompare(b.since));
   const attention: CoordinatorSummary['attention'] =
@@ -119,6 +119,9 @@ export function summaryView(record: DemoCoordinator, full = false): CoordinatorS
     workingWorkerCount: active.filter((worker) => worker.state?.state === 'working').length,
     attention: full ? attention : attention.slice(0, 20),
     attentionCount: attention.length,
+    autopilot: record.autopilot?.on ?? false,
+    deputySeenSeq: record.deputySeenSeq ?? null,
+    deputyUnseen: deputyDecided(work.questions, record.deputySeenSeq ?? null).questions.length,
   };
 }
 
@@ -143,6 +146,7 @@ export function metaView(record: DemoCoordinator): CoordinatorDetail['meta'] {
     titleSetBy: work.titleSetBy,
     routerMode: record.routerMode ?? 'isolated',
     preference: record.preference ?? null,
+    ownGuidelines: record.ownGuidelines ?? [],
     features: {
       notify_router: record.notifyRouter ?? false,
       worker_messages: record.workerMessages ?? true,
@@ -150,6 +154,7 @@ export function metaView(record: DemoCoordinator): CoordinatorDetail['meta'] {
     },
     defaults: structuredClone(defaultsHeld(record)),
     checks: checksInForce(record.preference),
+    autopilot: record.autopilot ?? { on: false, reviewMinutes: 30 },
   };
 }
 

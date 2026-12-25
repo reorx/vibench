@@ -44,7 +44,9 @@ import type {
   CoordinatorQuestionGroupAnswerInput,
   CoordinatorQuestionGroupAnswerResponse,
   CoordinatorQuestionGroupDetail,
+  CoordinatorDeputySeenResponse,
   CoordinatorReadResponse,
+  CoordinatorGuidelinesInput,
   CoordinatorRenameResponse,
   CoordinatorRetryResponseVNext,
   CoordinatorRouterModelInput,
@@ -90,6 +92,7 @@ import { vibenchHomeOf } from './devices.ts';
 import type { MonitorDirectory } from './monitor.ts';
 import { coordinatorFile, coordinatorFilesHost, takeAttachments, typeByName } from './coordinator-files.ts';
 import type { ServedFile } from './file-serving.ts';
+import { coordinatorWorktrees } from './coordinator-worktrees.ts';
 import { requireProject } from './queries.ts';
 import {
   blockView,
@@ -171,6 +174,7 @@ export class CoordinatorService {
         },
         claudeRuntime: (createdBy) => accountClaudeRuntime(db, createdBy),
         files: coordinatorFilesHost(db, now),
+        worktrees: coordinatorWorktrees(db, options.gateway),
         // The device's $HOME, for ~/ in Workers' paths (B5): not the Vibench home.
         deviceHome: (deviceId) =>
           db.select({ home: devices.home }).from(devices).where(eq(devices.id, deviceId)).get()?.home ?? undefined,
@@ -376,7 +380,7 @@ export class CoordinatorService {
 
   list(user: string): CoordinatorListResponse {
     const api = this.coordinators;
-    const coordinators = coordinatorSummaries(this.options.db, api, api.list(), api.readMarks(user));
+    const coordinators = coordinatorSummaries(this.options.db, api, api.list(), { user, marks: api.readMarks(user) });
     coordinators.sort(
       (a, b) =>
         Number(a.state === 'ended') - Number(b.state === 'ended') ||
@@ -393,7 +397,7 @@ export class CoordinatorService {
       this.options.sessions,
       this.require(id),
       ++revision,
-      this.coordinators.readMarks(user, id),
+      { user, marks: this.coordinators.readMarks(user, id) },
     );
   }
 
@@ -432,6 +436,13 @@ export class CoordinatorService {
     return { readSeq };
   }
 
+  markDeputySeen(id: string, user: string, seq: number): CoordinatorDeputySeenResponse {
+    this.require(id);
+    const deputySeenSeq = this.coordinators.markDeputySeen(id, user, seq);
+    if (deputySeenSeq === null) throw invalidRequest('看过的位置必须在第一条和最后一条消息之间。');
+    return { deputySeenSeq };
+  }
+
   answerGroup(
     id: string,
     group: number,
@@ -439,7 +450,8 @@ export class CoordinatorService {
     by: string,
   ): CoordinatorQuestionGroupAnswerResponse {
     const api = this.coordinators;
-    const seq = coordinatorCommand(() => api.answerGroup(id, group, input.answers, by, input.note));
+    const { answers, note, change } = input;
+    const seq = coordinatorCommand(() => api.answerGroup(id, group, answers, by, note, change));
     const entry = api.entry(id, seq);
     const references = api.questionReferences(id);
     const questions = api
@@ -520,6 +532,15 @@ export class CoordinatorService {
     );
     this.publishChange(id, hostTag);
     return this.entryCommandResponse(id, seq);
+  }
+
+  /** Before say: the directory of an archived Worker that the words bring back, when its worktree was recycled. */
+  async prepareSay(id: string, { to, reactivate, sendId }: CoordinatorMessageInput): Promise<void> {
+    if (!reactivate || to === undefined) return;
+    this.require(id);
+    // Sent again, it brings nobody back.
+    if (sendId && this.coordinators.sentEntry(id, sendId) !== null) return;
+    await this.coordinators.restoreWorkerWorktree(id, to);
   }
 
   /** The user's words at seq, not given to the Router or a Worker yet. */
@@ -716,12 +737,25 @@ export class CoordinatorService {
     return { rev: ++revision };
   }
 
-  /** The title first: one that is refused leaves both as they were. */
-  update(id: string, { title, quotaAlerts }: UpdateCoordinatorInput, by: string): CoordinatorRenameResponse {
-    coordinatorCommand(() => {
-      if (title !== undefined) this.coordinators.rename(id, title);
-      if (quotaAlerts !== undefined) this.coordinators.setQuotaAlerts(id, quotaAlerts, by);
-    });
+  /** The title first: one that is refused leaves the rest as it was. */
+  update(id: string, { title, quotaAlerts, autopilot }: UpdateCoordinatorInput, by: string): CoordinatorRenameResponse {
+    // All of it or nothing: autopilot can be refused where the rest is not.
+    coordinatorCommand(() =>
+      coordinatorTransaction(this.options.db, (scope) => {
+        if (title !== undefined) this.coordinators.rename(id, title, scope);
+        if (quotaAlerts !== undefined) this.coordinators.setQuotaAlerts(id, quotaAlerts, by, scope);
+        if (autopilot !== undefined) this.coordinators.setAutopilot(id, autopilot, by, scope);
+      }),
+    );
+    return this.settingsChanged(id, by);
+  }
+
+  setGuidelines(id: string, { lines, was }: CoordinatorGuidelinesInput, by: string): CoordinatorRenameResponse {
+    coordinatorCommand(() => this.coordinators.setGuidelines(id, lines, was));
+    return this.settingsChanged(id, by);
+  }
+
+  private settingsChanged(id: string, by: string): CoordinatorRenameResponse {
     const row = this.require(id);
     this.publishChange(id, row.hostTag);
     return { rev: ++revision, summary: this.summary(row, by), meta: coordinatorMeta(this.coordinators, row) };
@@ -797,6 +831,12 @@ export class CoordinatorService {
     return { rev: ++revision, summary: this.summary(row, user), meta, router: this.router(row) };
   }
 
+  async reopen(id: string, user: string): Promise<CoordinatorLifecycleResponse> {
+    this.require(id);
+    await this.coordinators.restoreWorktrees(id);
+    return this.lifecycle(id, 'reopen', user);
+  }
+
   updated(id: string): CoordinatorUpdatedEvent | null {
     const row = this.coordinators.get(id);
     return row ? { type: 'coordinator.updated', rev: ++revision, summary: this.summary(row) } : null;
@@ -804,8 +844,8 @@ export class CoordinatorService {
 
   private summary(row: ReturnType<CoordinatorService['require']>, user?: string): CoordinatorSummary {
     // coordinator.updated is broadcast to every login. Never put a user's private cursor on it.
-    const readSeqs = user === undefined ? new Map() : this.coordinators.readMarks(user, row.id);
-    return coordinatorSummaries(this.options.db, this.coordinators, [row], readSeqs)[0]!;
+    const reader = user === undefined ? null : { user, marks: this.coordinators.readMarks(user, row.id) };
+    return coordinatorSummaries(this.options.db, this.coordinators, [row], reader)[0]!;
   }
 
   private router(row: ReturnType<CoordinatorService['require']>) {
@@ -840,6 +880,7 @@ export class CoordinatorService {
   }
 }
 
+
 function coordinatorCommand<T>(run: () => T): T {
   try {
     return run();
@@ -860,8 +901,12 @@ function coordinatorCommand<T>(run: () => T): T {
         throw new AppError(409, 'coordinator_switch_refused', error.message);
       case 'router_threshold_changed':
         throw new AppError(409, error.refusal, error.message);
+      case 'guidelines_changed':
+        throw new AppError(409, error.refusal, '这些 Guidelines 刚在别处改过');
       case 'pin_archived':
         throw new AppError(409, 'worker_archived', '已归档，不能置顶');
+      case 'deputy_unavailable':
+        throw new AppError(409, error.refusal, '没有能运行 deputy 的模型，autopilot 没有打开');
       case 'worker_last_implementer':
         throw new AppError(
           409,
@@ -870,6 +915,7 @@ function coordinatorCommand<T>(run: () => T): T {
         );
       case 'worker_archived':
       case 'worker_settling':
+      case 'worktree_unavailable':
       case 'worker_not_working':
       case 'worker_taken_over':
       case 'takeover_changed':
@@ -891,6 +937,7 @@ function coordinatorCommand<T>(run: () => T): T {
       case 'invalid_worker_display':
       case 'invalid_router_threshold':
       case 'invalid_title':
+      case 'invalid_guidelines':
       case 'invalid_message':
         throw invalidRequest(error.message);
       case 'coordinator_not_ended':

@@ -114,7 +114,7 @@ describe('quota_alerts of an open Coordinator', () => {
       expect(text).toContain(`${agent} below ${below}%`);
       expect(text).toContain(instructions.split('\n')[0]!);
     }
-    expect(await set({ guidelines: 'changed' })).toMatchObject({ ok: true });
+    expect(await set({ worker: { models: ['opus'] } })).toMatchObject({ ok: true });
     expect(rules()).toEqual(RULES);
   });
 
@@ -124,7 +124,7 @@ describe('quota_alerts of an open Coordinator', () => {
       ok: false,
       reason: expect.stringContaining('quota_alerts'),
     });
-    expect(await set({ guidelines: 'x', quota_alerts: [] })).toMatchObject({ ok: false });
+    expect(await set({ guideline: { text: 'x' }, quota_alerts: [] })).toMatchObject({ ok: false });
     expect(rules()).toEqual(RULES);
   });
 
@@ -143,7 +143,7 @@ describe('quota_alerts of an open Coordinator', () => {
     const { quotaAlerts: _, ...before } = w.coordinator(id).preference!;
     w.db.transaction((tx) => updateCoordinator(tx, id, { preference: before }));
     expect((w.call(id, 'read_status') as { text: string }).text).not.toContain('Quota alerts');
-    expect(await set({ guidelines: 'changed' })).toMatchObject({ ok: true });
+    expect(await set({ worker: { models: ['opus'] } })).toMatchObject({ ok: true });
     expect(w.coordinator(id).preference?.quotaAlerts ?? []).toEqual([]);
   });
 });

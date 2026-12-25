@@ -105,11 +105,11 @@
 <p>在终端里让 Agent 或脚本读写 Vibench 的 <code>vibench</code> 命令行，比如看项目和 Issue、新建 Issue。运行 <code>vibench login</code> 会打印验证码和链接，在 Vibench 网页上批准后才能用；已批准的列在「登录与通知」页，可以改权限或撤销。它不是用来登录网页的，也不问用户名和密码；只用网页和手机时不需要它。</p>
 <h2 id="设置和运行">设置和运行</h2>
 <h3 id="设置向导">设置向导</h3>
-<p>装完 Vibench 后在浏览器里走的六步（系统授权、Agent、默认配置、手机、第一个 Project、跑第一个 Coordinator），和终端里的 <code>vibench setup</code> 不是一回事。没走完时，首页有「设置还差 N 步」的卡片，菜单里有「设置向导」。</p>
+<p>装完 Vibench 后在浏览器里走的七步（系统授权、Agent、默认配置、手机、第一个 Project、跑第一个 Coordinator、安装 App），和终端里的 <code>vibench setup</code> 不是一回事。没走完时，首页有「设置还差 N 步」的卡片，菜单里有「设置向导」。</p>
 <h3 id="系统授权">系统授权</h3>
 <p>macOS「隐私与安全性」里给 Vibench（<code>Vibench.app</code>）的权限，包括完全磁盘访问、辅助功能、屏幕录制、控制其他 App、本地网络和开发者工具，详见<a href="/docs/setup#第-1-步系统授权">第一次设置第 1 步</a>。</p>
 <h3 id="配置文件">配置文件</h3>
-<p><code>~/.agents/coordinator.yaml</code>，写着 Coordinator 和各角色用什么模型；项目里的 <code>.agents/coordinator.yaml</code> 会整份替换它。都没有就用内置配置，删掉也会回到内置配置；平时想改，直接跟 Coordinator 说就行。</p>
+<p><code>~/.agents/coordinator.yaml</code>，写着 Coordinator 和各角色用什么模型；项目里的 <code>.agents/coordinator.yaml</code> 会整份替换它。都没有就用内置配置，删掉也会回到内置配置；平时想改，直接跟 Coordinator 说就行。只给一个 Coordinator 定的规矩不写在这里，在它的<a href="/docs/coordinator-ui#顶栏与标题菜单">标题菜单</a>里加。</p>
 <h3 id="额度">额度</h3>
 <p>你那家 Agent 订阅的用量限制，页面上会显示剩余。用完时 Claude Code 和 Codex 会等恢复后自动接着做；Antigravity 自动重试两次后停下来，等你回来点「重试」或「换一条会话再试」（手机端在可以换会话时只保留「换一条会话再试」）。</p>
 <h3 id="会话自己停了">会话自己停了</h3>

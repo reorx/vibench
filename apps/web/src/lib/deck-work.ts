@@ -1,6 +1,13 @@
 import type { CoordinatorDetail, CoordinatorSummary, DeckAttentionRow, DeckCoordinatorRow } from './api/types.ts';
-import { homeAgo, homeIndicator, routerWaitTitle, type HomeTarget } from './coordinator-home.ts';
-import { answerRange, groupCancelled, groupWaits, questionGroups, type QuestionGroup } from './coordinator-question.ts';
+import { autopilotMarks, homeAgo, homeIndicator, routerWaitTitle, type HomeTarget } from './coordinator-home.ts';
+import {
+  answerRange,
+  changeable,
+  groupCancelled,
+  groupWaits,
+  questionGroups,
+  type QuestionGroup,
+} from './coordinator-question.ts';
 import type { ThreadEntry } from './coordinator-thread.ts';
 import { dayLabel, formatClock } from './format.ts';
 import { askWords, reviewTitle } from './review-words.ts';
@@ -79,8 +86,10 @@ function questionFocus(group: QuestionGroup | undefined, ended: boolean): FocusS
   const ids = answerRange(group.questions.map((question) => `Q${question.n}`));
   if (groupWaits(group)) return ended ? handled(`Coordinator 已经结束了，${ids} 不用再回答`) : WAITS;
   if (groupCancelled(group)) return handled(`${ids} 已经取消了，不用再回答`);
+  const answered = group.questions.filter((question) => question.status === 'answered');
+  if (answered.length > 0 && answered.every(changeable)) return handled(`${ids} 已经由 deputy 替你定了`);
   return handled(
-    group.questions.some((question) => question.status === 'answered')
+    answered.length > 0
       ? `${ids} 已经回答过了`
       : `${ids} 已经提交过了，当时没有回答`,
   );
@@ -209,6 +218,7 @@ export function coordinatorLine(row: DeckCoordinatorRow, now: Date, justEnded = 
             ? row.workingWorkerCount + ' 个在工作'
             : '没有在工作的',
     ...(ended ? { icon: 'ended', wait: null } : homeIndicator(router, row.attentionCount, row.workingWorkerCount)),
+    marks: ended ? [] : autopilotMarks(row),
   };
 }
 

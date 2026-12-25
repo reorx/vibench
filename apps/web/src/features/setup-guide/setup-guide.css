@@ -4,7 +4,7 @@
 .crd.sg .dk-head { padding-inline: 20px 16px; }
 .crd .sg-brand { font-size: 15px; font-weight: 600; letter-spacing: 0.01em; }
 
-/* 左栏：六步。和工作页左栏的 Tasks 同一种行、同一套圆角方形图标 */
+/* 左栏：七步。和工作页左栏的 Tasks 同一种行、同一套圆角方形图标 */
 .crd .sg-left { display: grid; grid-template-rows: 52px minmax(0, 1fr) auto; min-height: 0; }
 .crd .sg-left .scroll { padding: 22px 20px 24px; }
 .crd .sg-hello h2 { margin: 0; font-size: 17px; line-height: 26px; font-weight: 600; }
@@ -185,7 +185,7 @@
 .crd .sg-plan li > span:first-child { display: grid; place-items: center; width: 22px; height: 22px; color: var(--text-2); background: var(--bg); z-index: 1; }
 .crd .sg-plan li:not(:last-child)::before { content: ''; position: absolute; left: 10.5px; top: 22px; bottom: 0; width: 1.5px; background: var(--conn); }
 
-/* 第 6 步：真的工作页上面多的一条。在跑是灰底一行，做完是一条黑的，出错是红底 */
+/* 第 6 步：真的工作页上面多的一条。在跑是灰底一行，跑通了是一条黑的，出错是红底 */
 .crd .col.center:has(> .sg-strip) { grid-template-rows: 52px auto minmax(0, 1fr) auto; }
 .crd .col.center:has(> .sg-strip):has(> .rmd) { grid-template-rows: 52px auto auto minmax(0, 1fr) auto; }
 .crd .sg-strip { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 1px 10px; align-items: center; padding: 10px 14px 11px 20px; border-bottom: 1px solid var(--line); background: var(--fill); font-size: 13px; line-height: 20px; }
@@ -231,7 +231,7 @@
 .crd.mobile .sg-bar .where small { font-size: 13px; font-weight: 400; color: var(--text-3); font-variant-numeric: tabular-nums; }
 .crd.mobile .sg-bar .where .ic { width: 14px; height: 14px; -webkit-mask-size: 14px; mask-size: 14px; color: var(--text-3); }
 .crd.mobile .sg-bar .sg-btn { min-height: 40px; font-size: 14px; }
-.crd.mobile .sg-track { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; padding: 0 16px 10px; }
+.crd.mobile .sg-track { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; padding: 0 16px 10px; }
 .crd.mobile .sg-track i { height: 3px; border-radius: 2px; background: var(--fill-hover); }
 .crd.mobile .sg-track i.done { background: var(--text-1); }
 .crd.mobile .sg-track i.now { background: linear-gradient(90deg, var(--text-1) 50%, var(--conn) 50%); }
@@ -285,7 +285,7 @@
 .crd .sg-row > .mark svg { width: 18px; height: 18px; }
 .crd .sg-foot code { padding: 0; background: none; font: 12.5px/19px var(--mono); }
 .crd .sg-note a, .crd .sg-row a { color: inherit; }
-/* 手机上点步骤名展开的六步 */
+/* 手机上点步骤名展开的七步 */
 .crd .sg-pop { position: absolute; z-index: 5; top: 0; left: 0; right: 0; padding: 8px 16px 14px; border-bottom: 1px solid var(--line); background: var(--bg); box-shadow: 0 12px 24px rgb(0 0 0 / 8%); }
 .crd .sg-pop .sg-steps { margin: 0; }
 .crd .sg-pop .sg-step { min-height: 44px; align-items: center; }
@@ -303,6 +303,80 @@
 /* 首页的卡片不在 .sg 里，也不总在 .dk-dock 里 */
 .crd .lbody > .sg-card { margin: 14px 0 4px; }
 .dk .dk-dock > .sg-card:not(:last-child) { margin-bottom: 12px; }
-/* 设备页里的系统授权一块：复用 .crd 变量与 .sg-* 行样式，取消 size containment、最小宽度和整屏三栏 */
+/* 设备页里的系统授权一块、「连接」页里的安装 App：复用 .crd 变量与 .sg-* 行样式，取消 size containment、最小宽度和整屏三栏 */
 .crd.sg-embed:not(.home) { container-type: normal; display: block; height: auto; min-height: 0; min-width: 0; overflow: visible; background: transparent; }
 .crd.sg-embed .sg-group:first-child { margin-top: 0; }
+
+/* 第 7 步，也在「连接」页上（kb/plans/2026-12-25-install-app/mockups/src/install.css）。
+   上半：在这台 Mac 上装。左边说做什么，右边画出它装好的样子或要点的那一处 */
+.crd .sg-app { display: grid; grid-template-columns: minmax(0, 1fr) 292px; gap: 28px; align-items: center; margin-top: 14px; padding: 22px 22px 22px 24px; border-radius: 16px; background: var(--fill); }
+.crd .sg-app:not(:has(figure)) { grid-template-columns: minmax(0, 1fr); }
+.crd .sg-app h3 { margin: 0; font-size: 16px; line-height: 24px; font-weight: 600; }
+.crd .sg-app p { margin-top: 5px; font-size: 13.5px; line-height: 21px; color: var(--text-2); text-wrap: pretty; }
+.crd .sg-app p b { font-weight: 600; color: var(--text-1); }
+.crd .sg-app .go-row { display: flex; align-items: center; gap: 12px; margin-top: 16px; }
+.crd .sg-app .go-row .sg-btn { min-height: 38px; padding-inline: 22px; border-radius: 10px; font-size: 14.5px; }
+.crd .sg-app .go-row small { font-size: 12.5px; line-height: 18px; color: var(--text-3); }
+.crd .sg-app .sg-cmd { background: var(--bg); }
+.crd .sg-app .sg-cmd .sg-btn { background: var(--fill); box-shadow: none; }
+.crd .sg-app ol { display: grid; gap: 7px; margin: 10px 0 0; padding: 0; list-style: none; counter-reset: n; }
+.crd .sg-app li { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 9px; font-size: 13.5px; line-height: 21px; color: var(--text-1); counter-increment: n; }
+.crd .sg-app li::before { content: counter(n); display: grid; place-items: center; width: 19px; height: 19px; margin-top: 1px; border-radius: 50%; background: var(--text-1); color: var(--bg); font-size: 11.5px; line-height: 1; font-weight: 600; }
+.crd .sg-app.on h3 { display: flex; align-items: center; gap: 8px; }
+.crd .sg-app.on h3 .ic { color: var(--green); }
+.crd .sg-app figure { margin: 0; }
+
+/* 示意图：一小块 Mac 桌面 */
+.crd .sg-desk { position: relative; height: 172px; overflow: hidden; border-radius: 12px; background: linear-gradient(160deg, #cfe0da, #e7eee6 62%, #d5e2e6); box-shadow: inset 0 0 0 1px rgb(0 0 0 / 7%); cursor: default; user-select: none; color: #1d1d1d; }
+.crd .sg-desk .win { position: absolute; left: 36px; right: 36px; top: 16px; height: 104px; border-radius: 9px; background: #fff; box-shadow: 0 0 0 0.5px rgb(0 0 0 / 18%), 0 8px 22px rgb(0 0 0 / 16%); overflow: hidden; }
+.crd .sg-desk .win header { display: flex; align-items: center; gap: 4.5px; height: 20px; padding: 0 8px; border-bottom: 1px solid #ececec; font-size: 9.5px; font-weight: 600; }
+.crd .sg-desk .win header i { width: 7px; height: 7px; border-radius: 50%; background: #ff5f57; }
+.crd .sg-desk .win header i:nth-child(2) { background: #febc2e; }
+.crd .sg-desk .win header i:nth-child(3) { background: #28c840; }
+.crd .sg-desk .win header span { margin: 0 auto; padding-right: 30px; }
+.crd .sg-desk .win > div { display: grid; grid-template-columns: 52px 1fr 46px; height: 84px; }
+.crd .sg-desk .win > div > span { display: grid; align-content: start; gap: 6px; padding: 9px 8px; border-right: 1px solid #efefef; }
+.crd .sg-desk .win > div > span:last-child { border: 0; }
+.crd .sg-desk .win b { display: block; height: 4px; border-radius: 2px; background: #e4e4e4; }
+.crd .sg-desk .win b.k { background: #bdbdbd; width: 62%; }
+.crd .sg-desk .win b.s { width: 74%; }
+.crd .sg-desk .sg-dock { position: absolute; left: 50%; bottom: 7px; display: flex; align-items: flex-end; gap: 6px; padding: 5px 7px 6px; border-radius: 11px; background: rgb(255 255 255 / 55%); box-shadow: 0 0 0 0.5px rgb(0 0 0 / 12%); transform: translateX(-50%); }
+.crd .sg-desk .sg-dock i { position: relative; width: 24px; height: 24px; border-radius: 6px; background: rgb(255 255 255 / 80%); box-shadow: inset 0 0 0 0.5px rgb(0 0 0 / 10%); }
+.crd .sg-desk .sg-dock i.us { width: 30px; height: 30px; border-radius: 7px; background: url('/icons/icon-192.png') center / cover; box-shadow: 0 2px 6px rgb(0 0 0 / 22%); }
+.crd .sg-desk .sg-dock i.us::after { content: ''; position: absolute; left: 50%; bottom: -4.5px; width: 3px; height: 3px; border-radius: 50%; background: #333; transform: translateX(-50%); }
+
+/* 示意图：Safari 的「文件」菜单、Chrome 的地址栏 */
+.crd .sg-desk .bar { position: absolute; inset: 0 0 auto; display: flex; align-items: center; gap: 12px; height: 23px; padding: 0 12px; background: rgb(255 255 255 / 62%); font-size: 11.5px; }
+.crd .sg-desk .bar b { font-weight: 700; }
+.crd .sg-desk .bar .open { margin: 0 -6px; padding: 1px 6px; border-radius: 4px; background: rgb(0 0 0 / 12%); }
+.crd .sg-desk .mnu { position: absolute; left: 52px; top: 26px; width: 178px; padding: 5px; border-radius: 8px; background: rgb(255 255 255 / 94%); box-shadow: 0 0 0 0.5px rgb(0 0 0 / 16%), 0 8px 22px rgb(0 0 0 / 18%); font-size: 12px; line-height: 21px; }
+.crd .sg-desk .mnu span { display: block; padding: 0 9px; border-radius: 5px; color: #8b8b8b; }
+.crd .sg-desk .mnu .hit { background: #1f6feb; color: #fff; }
+.crd .sg-desk .mnu hr { margin: 4px 9px; border: 0; border-top: 1px solid #e2e2e2; }
+.crd .sg-desk .tabbar { position: absolute; left: 0; right: 0; top: 22px; display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 10px; background: #fff; box-shadow: 0 0 0 0.5px rgb(0 0 0 / 14%); }
+.crd .sg-desk .omni { flex: 1; display: flex; align-items: center; justify-content: space-between; height: 25px; padding: 0 5px 0 11px; border-radius: 13px; background: #eef1f3; font-size: 11px; color: #555; }
+.crd .sg-desk .kebab { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; font-size: 15px; line-height: 1; }
+.crd .sg-desk .ring { box-shadow: 0 0 0 2px #1f6feb; }
+.crd .sg-desk .mnu.right { left: auto; right: 8px; top: 64px; width: 214px; }
+
+/* 下半：别的设备 */
+.crd .sg-site { display: flex; align-items: center; gap: 10px; padding: 14px 0 0; }
+.crd .sg-site code { padding: 0; background: none; font: 17px/26px var(--mono); font-weight: 600; color: var(--text-1); }
+.crd .sg-site .sg-btn { min-height: 28px; padding-inline: 11px; font-size: 12.5px; }
+.crd .sg-site ~ p { margin-top: 4px; font-size: 13.5px; line-height: 21px; color: var(--text-2); text-wrap: pretty; }
+.crd .sg-ways { display: grid; grid-template-columns: 1fr 1fr; gap: 0 26px; margin-top: 16px; }
+.crd .sg-ways > div { padding: 12px 0 0; border-top: 1px solid var(--line); }
+.crd .sg-ways h4 { height: 21px; display: flex; align-items: baseline; gap: 8px; margin: 0; font-size: 14px; line-height: 21px; font-weight: 600; }
+.crd .sg-ways h4 small { font-size: 12.5px; line-height: 21px; font-weight: 400; color: var(--text-3); }
+.crd .sg-ways h4 small.on { color: var(--green); font-weight: 500; }
+.crd .sg-ways p { margin-top: 3px; font-size: 13.5px; line-height: 21px; color: var(--text-2); text-wrap: pretty; }
+.crd .sg-ways code { white-space: nowrap; padding: 1px 5px; border-radius: 5px; background: var(--fill); font: 12px/18px var(--mono); }
+
+.crd.mobile .sg-app { grid-template-columns: minmax(0, 1fr); gap: 18px; padding: 18px; }
+.crd.mobile .sg-app figure { order: 2; }
+.crd.mobile .sg-app .go-row .sg-btn { flex: 1; min-height: 46px; font-size: 15.5px; }
+.crd.mobile .sg-app .go-row { flex-wrap: wrap; }
+.crd.mobile .sg-app .go-row small { flex: 1 0 100%; }
+.crd.mobile .sg-ways { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.crd.mobile .sg-site { flex-wrap: wrap; }
+.crd.mobile .sg-site .sg-btn { min-height: 36px; }

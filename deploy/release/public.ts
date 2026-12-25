@@ -26,7 +26,7 @@ import { current, gh, isStable, priorBuild, releases, stableVersions, trialRepos
 import { ask, read, run } from './shell.ts';
 import { releaseSnapshot, sourceTag } from './snapshot.ts';
 import { runStep } from './stable-steps.ts';
-import { publishWebsite } from './website.ts';
+import { NotAnnounced, publishWebsite } from './website.ts';
 
 /** In order, and what each is called when the release stops there. */
 export const titles = {
@@ -59,6 +59,8 @@ export interface State {
   /** The version everybody has until the app site is switched. */
   previous?: string;
   done?: Step;
+  /** Why the version was not announced on Discord when it was made public. */
+  unannounced?: string;
 }
 
 export interface PublicOptions {
@@ -181,14 +183,27 @@ function removeLarge(version: string): void {
     rmSync(path, { recursive: true, force: true });
 }
 
-/** The website goes out only with something new in it: it names no version. Announcing one is up to the user. */
-function website({ version, target, previous }: Candidate, source: string): void {
-  if (!previous) return;
+/** Whether the website of this version is another one than people see now. */
+function websiteChanged({ previous }: Candidate, source: string): boolean {
+  if (!previous) return true;
   const { build } = priorBuild(previous.version);
   const before = snapshotSource(build) ?? build;
-  if (!run('git', 'diff', '--name-only', before, source, '--', 'landing-design'))
-    return console.error('官网没有改动，不用发布');
-  publishWebsite(version, target, false);
+  return !!run('git', 'diff', '--name-only', before, source, '--', 'landing-design');
+}
+
+/**
+ * Publishes the website, by which every version is announced on Discord, also when nothing in the website is new.
+ * Everybody has the version by then: an announcement that does not get out holds nothing up, a new website does.
+ */
+function website(candidate: Candidate, state: State): void {
+  delete state.unannounced;
+  try {
+    publishWebsite(candidate.version, candidate.target);
+  } catch (error) {
+    if (!(error instanceof NotAnnounced) && websiteChanged(candidate, state.source!)) throw error;
+    state.unannounced = (error as Error).message.trim().replaceAll(/\s*\n\s*/g, ' ');
+    console.error('Discord 公告没有确认发出：' + state.unannounced);
+  }
 }
 
 async function execute(step: Step, dir: string, options: PublicOptions, state: State): Promise<void> {
@@ -197,7 +212,7 @@ async function execute(step: Step, dir: string, options: PublicOptions, state: S
   if (step === 'verify') verify(dir, options, state);
   else if (step === 'snapshot') pushSnapshot(dir, version, source, confirm);
   else if (step === 'source') run('git', 'push', '--no-follow-tags', 'origin', 'refs/tags/' + sourceTag(version));
-  else if (step === 'website') website(readCandidate(dir, version), source);
+  else if (step === 'website') website(readCandidate(dir, version), state);
   else if (step === 'cleanup') removeLarge(version);
   else {
     if (step === 'draft') dropOlderDrafts(version);
@@ -240,6 +255,9 @@ function confirmed(dir: string, { version, confirm }: PublicOptions, state: Stat
     throw Error(`--confirm ${confirm} 不是 ${version} 准备好的那棵树 ${short(state.tree!)}`);
 }
 
+const silence = ({ unannounced }: State) =>
+  unannounced ? `。Discord 公告没有确认发出：${unannounced} 。补法见 kb/docs/deployment.md「Discord 公告」` : '';
+
 async function publicSteps(options: PublicOptions): Promise<void> {
   const { version } = options;
   const dir = folderOf(version);
@@ -268,7 +286,7 @@ async function publicSteps(options: PublicOptions): Promise<void> {
   }
   if (options.beforeLive) console.log(`${version} 的安装包和手机网页已备好，本机演练通过，还没有公开任何东西`);
   else if (trialRepository) console.log(`${version} 在试跑的仓库 ${trialRepository} 上已公开，到此为止`);
-  else console.log(`${version} 已公开，本机、GitHub、手机网页一致`);
+  else console.log(`${version} 已公开，本机、GitHub、手机网页一致${silence(state)}`);
 }
 
 export async function releasePublic(options: PublicOptions): Promise<void> {

@@ -91,13 +91,14 @@ export const asMeta = sqliteTable('as_meta', {
 });
 
 /** The keys of as_meta that hold the configuration the last welcome gave (the sixth period; no migration writes them). */
-export const SERVER_META_KEYS = ['server_url', 'idle_timeout_ms', 'auto_resume'] as const;
+export const SERVER_META_KEYS = ['server_url', 'idle_timeout_ms', 'auto_resume', 'step_detail_days'] as const;
 
 /**
  * The triggers that keep as_sync, as_changes and as_outbox_uid (D12, D25). They only write those side tables,
  * never the table they fire on, so none sets another off. They avoid any conflict clause of their own: a
- * statement's OR IGNORE or OR REPLACE would override it inside the trigger. The package never deletes a
- * session, an item nor an event, so only inserts and updates are watched.
+ * statement's OR IGNORE or OR REPLACE would override it inside the trigger. Only inserts and updates are watched:
+ * the package deletes no session nor event the server still has, and an item only to insert it again under its
+ * number in the same transaction (step-details.ts), which the trigger of the insert lists.
  *
  * Copied by hand into the device's migration (drizzle/): test/device-store.test.ts checks that an empty store
  * migrated with DEVICE_MIGRATIONS has exactly the tables, indexes and triggers the tests make. A migration

@@ -127,9 +127,13 @@ export function deckExample(projectId = 'prj_a', id = 'iss_12', coordinatorId = 
         endedAt: null,
         lastActivityAt: asOf,
         attention: [],
+        autopilot: false,
+        deputySeenSeq: null,
+        deputyUnseen: null,
       },
       meta: {
         projectId,
+        ownGuidelines: [],
         deviceId: project.deviceId,
         cwd: project.path,
         state: 'open',
@@ -140,6 +144,7 @@ export function deckExample(projectId = 'prj_a', id = 'iss_12', coordinatorId = 
         routerMode: start.routerMode,
         preference: null,
         features: { ...start.features, worker_messages: true, quota_alerts: true },
+        autopilot: { on: false, reviewMinutes: 30 },
         defaults: { router: { ...model, provider: start.provider }, default: { ...model, provider: 'subscription' } },
         checks: {
           workHours: ['09:00-13:00', '15:00-23:00'],
@@ -147,6 +152,7 @@ export function deckExample(projectId = 'prj_a', id = 'iss_12', coordinatorId = 
           flagEveryMs: 10_800_000,
           muteTaskMaxMs: 86_400_000,
           muteFlagMaxMs: 604_800_000,
+          worktreeAfterMs: 604_800_000,
         },
       },
       status: { goal: null, summary: null, next: null, updatedAt: null },
@@ -264,6 +270,8 @@ export function deckExample(projectId = 'prj_a', id = 'iss_12', coordinatorId = 
         endedAt: null,
         issues: [ref],
         quotaAlerts: null,
+        autopilot: false,
+        deputyUnseen: null,
       },
     ],
   } satisfies DeckCoordinatorsResponse;

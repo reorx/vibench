@@ -7,7 +7,7 @@ import { coordinatorProject, deviceId, hello, inspect, userId } from './support/
 import { startTestServer, type TestServer } from './support/harness.ts';
 import { hostedServer, registerDevice } from './support/passkeys.ts';
 
-// 设置向导 (kb/plans/2026-12-17-onboarding/setup-guide.md): the facts behind the six steps and the user's
+// 设置向导 (kb/plans/2026-12-17-onboarding/setup-guide.md): the facts behind the seven steps and the user's
 // decisions. The rule from facts to steps is setup-guide-steps.property.test.ts.
 
 const PATH = '/api/setup-guide';
@@ -21,11 +21,11 @@ const pushes = (server: TestServer) => {
 };
 
 describe('GET /api/setup-guide', () => {
-  it('刚装好：六步都没做，自动打开，有卡片；没有设备时 device 为 null', async () => {
+  it('刚装好：七步都没做，自动打开，有卡片；没有设备时 device 为 null', async () => {
     const server = await startTestServer();
     const read = await guide(server);
     expect(read).toMatchObject({
-      remaining: 6,
+      remaining: 7,
       completedAt: null,
       shouldOpen: true,
       showCard: true,
@@ -72,7 +72,7 @@ describe('POST /api/setup-guide', () => {
     const server = await startTestServer();
     const seen = pushes(server);
     expect((await decide(server, { action: 'close' })).body).toMatchObject({ shouldOpen: false, showCard: true });
-    expect((await decide(server, { action: 'dismiss_card' })).body).toMatchObject({ showCard: false, remaining: 6 });
+    expect((await decide(server, { action: 'dismiss_card' })).body).toMatchObject({ showCard: false, remaining: 7 });
     expect(seen).toEqual(['setup_guide.updated', 'setup_guide.updated']);
   });
 
@@ -81,7 +81,7 @@ describe('POST /api/setup-guide', () => {
     await decide(server, { action: 'skip', step: 'phone' });
     const { body } = await decide(server, { action: 'skip', step: 'phone' });
     expect(status(body).phone).toBe('skipped');
-    expect(body.remaining).toBe(5);
+    expect(body.remaining).toBe(6);
     expect(server.runtime.db.select().from(setupGuide).get()!.skipped).toEqual(['phone']);
     expect(status((await decide(server, { action: 'unskip', step: 'phone' })).body).phone).toBe('todo');
   });
@@ -91,10 +91,30 @@ describe('POST /api/setup-guide', () => {
     { action: 'skip' },
     { action: 'finish' },
     { action: 'close', step: 'phone' },
+    { action: 'app_installed', step: 'app' },
   ])('不收：%j', async (body) => {
     const server = await startTestServer();
     expect((await decide(server, body)).status).toBe(400);
     expect(server.runtime.db.select().from(setupGuide).all()).toEqual([]);
+  });
+
+  it('第 7 步：跳过、取消跳过；报了装好就是已完成并推送，再报一次时间不变，跳过也盖不掉', async () => {
+    const server = await startTestServer();
+    expect(status((await decide(server, { action: 'skip', step: 'app' })).body).app).toBe('skipped');
+    expect(status((await decide(server, { action: 'unskip', step: 'app' })).body).app).toBe('todo');
+    const seen = pushes(server);
+    const installedAt = () => server.runtime.db.select().from(setupGuide).get()!.appInstalledAt;
+    server.clock.freeze();
+    const first = server.clock.now().toISOString();
+    const { body } = await decide(server, { action: 'app_installed' });
+    expect(status(body).app).toBe('done');
+    expect(body.remaining).toBe(6);
+    expect(seen).toEqual(['setup_guide.updated']);
+    expect(installedAt()).toBe(first);
+    server.clock.advance(60_000);
+    await decide(server, { action: 'app_installed' });
+    expect(installedAt()).toBe(first);
+    expect(status((await decide(server, { action: 'skip', step: 'app' })).body).app).toBe('done');
   });
 
   it('start_first_run：没有这个 Coordinator 是 404；重来一次换成新的', async () => {
@@ -198,7 +218,7 @@ describe('第 3 步：就用这些', () => {
   });
 });
 
-describe('第 6 步和完成', () => {
+describe('第 6、7 步和完成', () => {
   async function running() {
     const { server, project } = await coordinatorProject();
     const { db } = server.runtime;
@@ -280,10 +300,13 @@ describe('第 6 步和完成', () => {
     await decide(server, { action: 'skip', step: 'phone' });
     result(2);
     reply(2);
-    expect(await guide(server)).toMatchObject({ remaining: 1, completedAt: null });
+    expect(await guide(server)).toMatchObject({ remaining: 2, completedAt: null });
     const { db } = server.runtime;
     server.clock.freeze();
-    const { body: done } = await decide(server, { action: 'confirm_defaults' });
+    const { body: left } = await decide(server, { action: 'confirm_defaults' });
+    // The first Coordinator is done, the App is not: the card says so, the home page does not lead back here.
+    expect(left).toMatchObject({ remaining: 1, completedAt: null, shouldOpen: false, showCard: true });
+    const { body: done } = await decide(server, { action: 'app_installed' });
     expect(done).toMatchObject({
       remaining: 0,
       completedAt: server.clock.now().toISOString(),

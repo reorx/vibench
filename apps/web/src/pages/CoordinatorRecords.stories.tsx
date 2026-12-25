@@ -465,6 +465,72 @@ export const QuotaAlerts: Story = {
   },
 };
 
+const EXPORT_PLACE = {
+  name: 'export-page',
+  path: '/Users/me/.vibench/worktrees/vibench/export-page',
+  branch: 'vibench/export-page',
+  target: 'master',
+};
+
+/** What the system said of worktrees: one recycled, one it left to the Coordinator, one that could not come back. */
+function worktreesWorld() {
+  const world = coordinatorWorld();
+  const index = world.coordinators!.findIndex((row) => row.id === 'c-search');
+  const record = alerting(world.coordinators![index]!, []);
+  record.preference!.worktrees = { recycleAfterMs: 3 * 24 * 3_600_000 };
+  world.coordinators![index] = record;
+  const { work } = record.demo;
+  const at = (minute: number) => new Date(LOADED - (30 - minute) * 60_000).toISOString();
+  const since = new Date(LOADED - 3 * 24 * 3_600_000 - 1_800_000).toISOString();
+  work.entries = [
+    ...work.entries,
+    systemEvent(13, at(0), {
+      event: 'worktree_recycled',
+      name: 'search-index',
+      path: '/Users/me/.vibench/worktrees/vibench/search-index',
+      branch: 'vibench/search-index',
+      target: 'master',
+      branchDeleted: true,
+      preservedPath: '/Users/me/.vibench/preserved/vibench/search-index',
+      since,
+    }),
+    systemEvent(14, at(1), {
+      event: 'worktree_idle',
+      ...EXPORT_PLACE,
+      seen: { exists: true, branchExists: true, ahead: 3, dirty: 2, integrated: false },
+      since,
+    }),
+    systemEvent(15, at(20), {
+      event: 'worktree_restore_failed',
+      name: EXPORT_PLACE.name,
+      path: EXPORT_PLACE.path,
+      workers: ['search-index', 'search-api'],
+      problem: '分支 vibench/export-page 已经不在了',
+    }),
+  ];
+  return world;
+}
+
+export const Worktrees: Story = {
+  name: 'worktree 回收了、没回收、没接回来在 Thread 上各一条；配置里能看到多久回收',
+  parameters: { world: worktreesWorld() },
+  play: async () => {
+    const thread = within(await page().findByRole('main', { name: 'Thread' }));
+    const line = async (words: RegExp) => (await thread.findByText(words)).closest<HTMLElement>('.th-row')!;
+    // A worktree is often called what the Worker who made it is: its name is no link to that Worker.
+    const recycled = await line(/已合入 master，系统回收了它/);
+    expect(recycled).toHaveTextContent(/worktree search-index 有 3 天没人用，.*里面的 tmp\/ 存到了 ~\/\.vibench\/preserved/);
+    expect(within(recycled).queryByRole('button', { name: /search-index/ })).toBeNull();
+    expect(await line(/3 个提交还没合入 master、2 个文件没提交/)).toHaveTextContent('已让 Coordinator 处理');
+    const lost = await line(/没能在原处/);
+    expect(within(lost).getByRole('button', { name: /search-index/ })).toBeVisible();
+    expect(lost).toHaveTextContent(/search-api 的会话开不了/);
+    await userEvent.click(thread.getByRole('button', { name: /^Issue 全文搜索/ }));
+    const settings = within(await page().findByRole('region', { name: '配置' }));
+    expect(settings.getByText('worktree 回收').closest('.pf-row')).toHaveTextContent('3 天没人用就回收');
+  },
+};
+
 export const Phone: Story = {
   name: '手机点编号直达详情，后退回到全局或 Thread',
   globals: { viewport: { value: 'phone', isRotated: false } },

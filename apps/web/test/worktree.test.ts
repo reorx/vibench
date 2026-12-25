@@ -18,7 +18,9 @@ import {
   worktreeFault,
   worktreeStateLabel,
   worktreeTag,
+  workerWorktreeWords,
 } from '../src/lib/worktree.ts';
+import type { CoordinatorWorkerWorktree } from '../src/lib/api/types.ts';
 import { issue, observation, session, worktree } from '../src/storybook/fixtures.ts';
 
 // What the web says about a worktree issue's worktree (worktree PRD「worktree 的显示」): the mark on
@@ -574,5 +576,49 @@ describe('终端命令', () => {
       "cd '/Users/me/.vibench/worktrees/shop-api/vibench-iss_1'",
     );
     expect(terminalCommand("/Users/me/it's here")).toBe("cd '/Users/me/it'\\''s here'");
+  });
+});
+
+describe('Worker 卡片上，会话开在的 worktree', () => {
+  const now = new Date(2026, 11, 25, 16, 30);
+  const words = (fields: Partial<CoordinatorWorkerWorktree>, archived = false) =>
+    workerWorktreeWords(
+      {
+        name: 'announce',
+        branch: 'vibench/announce',
+        target: 'master',
+        state: 'active',
+        ahead: 3,
+        dirty: 2,
+        integrated: false,
+        observedAt: new Date(2026, 11, 25, 16, 2).toISOString(),
+        ...fields,
+      },
+      archived,
+      now,
+    );
+
+  it('写分支、没合入和没提交的数量、什么时候查看的', () => {
+    expect(words({})).toBe('分支 vibench/announce · 3 个提交还没合入 master · 2 个文件没提交 · 28 分钟前查看');
+    expect(words({ dirty: 0 })).toBe('分支 vibench/announce · 3 个提交还没合入 master · 28 分钟前查看');
+  });
+
+  it('已合入、还没有提交、和目标分支比较不出来，各说各的', () => {
+    expect(words({ ahead: 0, dirty: 0, integrated: true })).toBe('分支 vibench/announce · 已合入 master · 28 分钟前查看');
+    expect(words({ ahead: 0, dirty: 1, integrated: null })).toBe(
+      '分支 vibench/announce · 还没有提交 · 1 个文件没提交 · 28 分钟前查看',
+    );
+    expect(words({ ahead: null, dirty: null, integrated: null })).toBe(
+      '分支 vibench/announce · 没能和 master 比较 · 28 分钟前查看',
+    );
+  });
+
+  it('目录丢失、已回收、还没查看过的不写数量', () => {
+    expect(words({ state: 'missing' })).toBe('分支 vibench/announce · 目录丢失');
+    expect(words({ state: 'recycled' }, true)).toBe('分支 vibench/announce · 已回收，重新启用它时会在原处接回来');
+    expect(words({ state: 'recycled' })).toBe('分支 vibench/announce · 已回收');
+    expect(words({ ahead: null, dirty: null, integrated: null, observedAt: null })).toBe(
+      '分支 vibench/announce · 还没查看过',
+    );
   });
 });

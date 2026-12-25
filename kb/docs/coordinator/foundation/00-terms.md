@@ -21,7 +21,10 @@ tags:
 | role | | Worker 在分工里干哪类活。名单、说明和行为由 coordinator.yaml 定，也可以不带。见 `07-coordinator-worker.md`「role」 |
 | coordinator.yaml | 配置文件 | 定 Router 的设置、Worker 的默认模型、各 role 和 guidelines。项目的 `.agents/coordinator.yaml` 整份替换主机的 `~/.agents/coordinator.yaml`，都没有就用内置的 |
 | guidelines | | coordinator.yaml 里用户写给 Router 的要求，原样放在系统提示词最后，和前面的说明冲突时以它为准 |
+| 自己的 guidelines | | 用户给一个 Coordinator 单独定的几条，一条一条加减，不在文件里，接在 coordinator.yaml 的 guidelines 后面，冲突时以它为准。跟着这个 Coordinator，重新读取、换会话、End 再 Reopen 都还在 |
 | advisor | | 只读项目，给 Router 答疑的 Worker。可以没有，也可以同时有几个。原来叫 Leader |
+| autopilot | | 一个 Coordinator 的开关，默认关，只有用户能切。开着时，问用户的题先交给 deputy。开着不等于用户不在 |
+| deputy | | 替用户答 Question 的 Worker，autopilot 开着时才有，一个 Coordinator 一个。只读项目，看得到整个 Thread，不接 Router 和别的 Worker 的活。见 `10-components.md`「deputy 先看」 |
 | plan | | 调查需求和问题、写计划、按需拆 Task 的 Worker。默认能建 Task，不动手实现 |
 | name | 名字 | Worker 的标识，也是界面上那个简短的称呼。说它管哪一块，不重复 role。在 Coordinator 里永久唯一 |
 | message | 话 | Router 写给 Worker 的那一段：这一次要它做什么。原样送，开 Worker 和给它发话时都必须有 |
@@ -38,7 +41,7 @@ tags:
 | component | 组件 | Coordinator 运作中数据层面的一块：Status、Tasks、Decisions、Flags、Questions、Artifacts |
 | Panel | 面板 | UI 的词：一个 component 在界面上的展示。设计界面时才用 |
 | Status | 现状 | 恢复工作时第一个看的：Router 写的 `goal`、`summary`、`next`，加现算的全貌 |
-| Decision | 决议 | Router 记下后续工作要遵守的用户决定（在聊天、直聊或答题的整组补充里说的），以及改变或结束旧决定的 Question 答案。Autopilot 的自主决议另见 `10-components.md` |
+| Decision | 决议 | Router 记下后续工作要遵守的用户决定（在聊天、直聊或答题的整组补充里说的），以及改变或结束旧决定的 Question 答案。deputy 替用户答的不算，见 `10-components.md` |
 | Flag | 提请注意的事 | Router 认为用户迟早要知道的事，或只有用户能执行的操作。`blocking` 的那些是瓶颈。Router 写 |
 | Question | 提问 | Worker 或 Router 写的问题。由 Router 用 `ask_user` 原样放行或新写，能按题取消 |
 | Question group | 一组提问 | Router 一次 `ask_user` 放行或新写的 1 到 6 个 Question（D301）。这几题是一起问的：替同一个 Worker 问，或都不替；一起通知、一起看、一次提交，Router 为这一组只醒一次。组不是新的 component，没有自己的状态：每题仍有自己的短 ID 和 `status`，取消也按题。一个 Question 也可以是一组里唯一的一题。界面上叫答题面板（组的作答）和组卡（Thread 上代表它）|

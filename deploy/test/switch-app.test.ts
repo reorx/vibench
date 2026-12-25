@@ -6,7 +6,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import { sha256File } from '../release/manifest.ts';
-import { oldBuild, privateSource, publishedRelease, uploadPage } from './public-release-fixture.ts';
+import { oldBuild, privateSource, publishedRelease, uploadPage, websiteRun } from './public-release-fixture.ts';
 
 type World = Awaited<ReturnType<typeof publishedRelease>>;
 const uploads = (f: World) =>
@@ -225,13 +225,13 @@ describe('the website after the switch', { concurrency: 3 }, () => {
   test('is published from the private commit of the version, and waited for', async (t) => {
     const f = await publishedRelease(t);
     f.set('website', JSON.stringify({ status: 'in_progress', jobs: [job('build', 'in_progress')] }));
-    f.set('website-next', JSON.stringify({ status: 'completed', conclusion: 'success', jobs: [] }));
+    f.set('website-next', JSON.stringify(websiteRun));
     const { status, stderr, result } = await f.cli(['switch-app', '1.1.0']);
     assert.equal(status, 0, stderr);
     assert.equal(result.website, url);
-    assert.match(stderr, new RegExp(`${url}\\n官网的发布：build\\n官网 1\\.1\\.0 已发布，公布前核对通过：${url}`));
+    assert.match(stderr, new RegExp(`${url}\\n官网的发布：build\\n官网 1\\.1\\.0 已发布，公布前核对通过，Discord 公告已发出：${url}`));
     assert.deepEqual(started(f), [
-      'gh workflow run site-deploy.yml --repo reorx/vibench-full --ref master ' +
+      'gh workflow run site-deploy.yml --repo reorx/vibench-full --ref source/v1.1.0 ' +
         `-f action=all -f commit=${privateSource} -f version=1.1.0`,
     ]);
     const calls = f.calls();
@@ -255,10 +255,10 @@ describe('the website after the switch', { concurrency: 3 }, () => {
     f.set('website', JSON.stringify({ status: 'completed', conclusion: 'failure', jobs: announced }));
     const silent = await f.cli(['switch-app', '1.1.0']);
     assert.equal(silent.status, 1);
-    assert.match(silent.stderr, /官网 1\.1\.0 已发布，公布前核对通过，但 Discord 公告没有发成：https.*\/90/);
+    assert.match(silent.stderr, /官网 1\.1\.0 已发布，Discord 公告没有发成：https.*\/90/);
     assert.doesNotMatch(silent.stderr, /官网的发布没有通过/);
 
-    f.set('website', JSON.stringify({ status: 'completed', conclusion: 'success', jobs: [] }));
+    f.set('website', JSON.stringify(websiteRun));
     const again = await f.cli(['switch-app', '1.1.0']);
     assert.deepEqual([again.status, again.result.switched, again.result.website], [0, false, url], again.stderr);
     assert.deepEqual(f.switches(), ['deploy ' + f.commit]);

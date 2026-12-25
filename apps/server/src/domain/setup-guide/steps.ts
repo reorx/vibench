@@ -15,7 +15,7 @@ export function permissionsGranted(report: Pick<DevicePermissionReport, 'items'>
 }
 
 /** The only steps 设置向导 lets the user skip. */
-type SkippableStep = 'permissions' | 'phone';
+export type SkippableStep = 'permissions' | 'phone' | 'app';
 
 /** What is so now; asked again at every read, never stored (G1). */
 export interface Facts {
@@ -39,6 +39,8 @@ export interface Facts {
 export interface Decisions {
   skipped: readonly SkippableStep[];
   defaultsConfirmedAt: string | null;
+  /** When a page first said it is installed as an App on the Server's device; null: never. */
+  appInstalledAt: string | null;
   completedAt: string | null;
 }
 
@@ -48,9 +50,9 @@ export interface GuideState {
   complete: boolean;
 }
 
-const SKIPPABLE: readonly SetupStepId[] = ['permissions', 'phone'];
+const SKIPPABLE: readonly SetupStepId[] = ['permissions', 'phone', 'app'];
 
-/** The six steps and whether the guide is over. Completed once is completed for good. */
+/** The seven steps and whether the guide is over. Completed once is completed for good. */
 export function guideState(facts: Facts, decisions: Decisions): GuideState {
   const done: [SetupStepId, boolean][] = [
     ['permissions', facts.permissionsGranted === true],
@@ -59,6 +61,7 @@ export function guideState(facts: Facts, decisions: Decisions): GuideState {
     ['phone', facts.phoneLinked],
     ['project', facts.projects > 0],
     ['first_run', facts.firstRunDelivered],
+    ['app', decisions.appInstalledAt !== null],
   ];
   const skipped = (id: SetupStepId) =>
     SKIPPABLE.includes(id) && (decisions.skipped as readonly SetupStepId[]).includes(id);

@@ -3,11 +3,13 @@ import { routerNotice } from './coordinator-lifecycle.ts';
 import { workerKey } from './coordinator-work.ts';
 import type { WorkerView } from './coordinator-view.ts';
 
-// The one line 设置向导 leaves on the work page of the Coordinator its last step opened
+// The one line 设置向导 leaves on the work page of the Coordinator its sixth step opened
 // (kb/plans/2026-12-17-onboarding/setup-guide.md「第 6 步」): what is being waited for, why it did not run,
-// or that the setup is over. Whether it is over is the Server's word (completedAt).
+// or that it answered. Whether it has is the Server's word (the step first_run); what is left of the setup then is
+// setup-guide.ts's afterFirstRun.
 
 export interface FirstRunFacts {
+  /** A Worker handed in a result and the Coordinator answered. */
   completed: boolean;
   ended: boolean;
   router: Pick<CoordinatorRouter, 'state' | 'reason'> & { autoRetries?: number };

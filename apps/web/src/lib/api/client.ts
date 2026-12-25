@@ -44,6 +44,7 @@ import type {
   CoordinatorOverviewRead,
   CoordinatorTaskDetail,
   CoordinatorReadInput,
+  CoordinatorDeputySeenResponse,
   CoordinatorReadResponse,
   CoordinatorEntryResponse,
   CoordinatorLifecycleResponse,
@@ -55,6 +56,7 @@ import type {
   CoordinatorQuestionGroupAnswerInput,
   CoordinatorQuestionGroupAnswerResponse,
   CoordinatorQuestionGroupDetail,
+  CoordinatorGuidelinesInput,
   CoordinatorRenameResponse,
   CoordinatorRetryResponse,
   CoordinatorRouterModelInput,
@@ -673,6 +675,9 @@ export function createApiClient(options: ApiClientOptions = {}) {
       request<Record<string, never>>('PUT', `${coordinatorPath(id)}/presence`, input),
     markCoordinatorRead: (id: string, input: CoordinatorReadInput) =>
       request<CoordinatorReadResponse>('PUT', `${coordinatorPath(id)}/read`, input),
+    /** The user looked at what the deputy took, up to this entry. */
+    markCoordinatorDeputySeen: (id: string, input: CoordinatorReadInput) =>
+      request<CoordinatorDeputySeenResponse>('PUT', `${coordinatorPath(id)}/deputy-seen`, input),
     inspectContext: (id: string, signal: AbortSignal) => {
       const base = coordinatorPath(id) + '/context';
       const session = (sid: string) => base + '/sessions/' + encodeURIComponent(sid);
@@ -788,6 +793,9 @@ export function createApiClient(options: ApiClientOptions = {}) {
     /** The title, and whether it is given quota alerts; the other settings come from the file and the Router. */
     updateCoordinator: (id: string, input: UpdateCoordinatorInput) =>
       request<CoordinatorRenameResponse>('PATCH', coordinatorPath(id), input),
+    /** Its own guidelines, all of them; 409 guidelines_changed when `was` is not the list any more. */
+    setCoordinatorGuidelines: (id: string, input: CoordinatorGuidelinesInput) =>
+      request<CoordinatorRenameResponse>('PUT', `${coordinatorPath(id)}/guidelines`, input),
     /** A new Router session: now when it stopped on a batch, else at its next batch; none before it started. */
     switchCoordinatorRouterModel: (id: string, input: CoordinatorRouterModelInput) =>
       post<CoordinatorRouterSwitchResponse>(`${coordinatorPath(id)}/router/switch-model`, input),

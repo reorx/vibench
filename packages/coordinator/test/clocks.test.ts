@@ -25,12 +25,13 @@ function probes(throws: (name: string, id: string) => boolean = () => false) {
 }
 
 describe('the round of clocks', () => {
-  it('runs them in order: reminders, stalls, waits for background tasks, idle Workers, Questions, the quiet, the Tasks, the Flags, the quota', () => {
+  it('runs them in order: reminders, stalls, waits for background tasks, idle Workers, the deputy, Questions, the quiet, the Tasks, the Flags, the quota', () => {
     expect(CLOCKS.map((clock) => clock.name)).toEqual([
       'reminders',
       'stall',
       'wait',
       'idle',
+      'deputy',
       'questions',
       'quiet',
       'taskCheck',
@@ -95,6 +96,7 @@ describe('the round of clocks', () => {
       'reminders',
       'wait',
       'idle',
+      'deputy',
       'questions',
       'quiet',
       'taskCheck',
@@ -161,15 +163,17 @@ describe('the round of clocks', () => {
       ['stall', null],
       ['wait', 'written'],
       ['idle', 'written'],
+      ['deputy', 'written'],
       ['questions', 'written'],
       ['quiet', 'written'],
       ['taskCheck', 'written'],
       ['flagCheck', 'written'],
       ['quotaAlert', 'written'],
     ]);
-    const [reminders, stall, wait, idle, questions, quiet, taskCheck, flagCheck, quotaAlert] = seen.map(({ workers }) => workers);
+    const [reminders, stall, wait, idle, deputy, questions, quiet, taskCheck, flagCheck, quotaAlert] = seen.map(({ workers }) => workers);
     expect(stall).toBe(reminders);
     expect(idle).toBe(wait);
+    expect(deputy).toBe(idle);
     expect(questions).toBe(idle);
     expect(quiet).not.toBe(questions);
     expect(taskCheck).toBe(quiet);

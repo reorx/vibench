@@ -386,7 +386,8 @@ export type Delivery = 'pending' | 'delivered' | 'failed' | 'unknown';
  * waits for, or rendering the merge prompt as the first message of a merge session (merge), or the
  * rebase prompt as the first message of a rebase session (rebase), or the verification prompt as the first message of a verification session (verification), or telling the agent
  * that its background tasks ran too long after its turn ended and were stopped (background_timeout), or asking
- * a Coordinator's Worker what shows that its background tasks get on (coordinator_wait_check).
+ * a Coordinator's Worker what shows that its background tasks get on (coordinator_wait_check), or giving its
+ * deputy a group of Questions (coordinator_questions, API 200).
  */
 export type MessageOrigin =
   | 'planning'
@@ -408,7 +409,8 @@ export type MessageOrigin =
   | 'coordinator_first_input'
   | 'coordinator_brief'
   | 'coordinator_handback'
-  | 'coordinator_wait_check';
+  | 'coordinator_wait_check'
+  | 'coordinator_questions';
 
 /** unfinished: the call never got to the end, e.g. its turn, process or session ended or the user interrupted it. */
 export type ToolCallState = 'running' | 'done' | 'error' | 'unfinished';
@@ -634,6 +636,8 @@ export interface ItemDetail {
   /** The tool's full input. */
   input?: Record<string, unknown>;
   result?: ToolResult;
+  /** The input and the result are past their days and gone (StorageItem.detailKeepDays); neither is there then. */
+  cleared?: true;
 }
 
 export type ItemWithDetail = Item & { detail: ItemDetail | null };

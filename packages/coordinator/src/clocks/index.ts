@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm';
 import type { Ctx } from '../context.ts';
 import type { Tx } from '../host.ts';
 import { crdCoordinators } from '../schema.ts';
+import { deputyClock } from './deputy.ts';
 import { flagCheckClock } from './flag-check.ts';
 import { idleClock } from './idle.ts';
 import { quotaAlertClock } from './quota-alert.ts';
@@ -14,8 +15,8 @@ import { taskCheckClock } from './task-check.ts';
 import { waitClock } from './wait.ts';
 
 // The clocks of 10b (kb/plans/coordinator/clocks-and-recovery.md「时钟」): reminders, stalls, Workers waiting for
-// background tasks, idle Workers, Questions waiting, nothing moving, Tasks nobody works on, Flags nobody updates, a quota
-// that runs low. tick (control/kick.ts) runs a round after the Router's clock; a round
+// background tasks, idle Workers, Questions the deputy did not judge, Questions waiting, nothing moving, Tasks nobody
+// works on, Flags nobody updates, a quota that runs low. tick (control/kick.ts) runs a round after the Router's clock; a round
 // runs at most every clockEveryMs, whatever tick's pace: when the last one ran is this instance's own, in
 // memory (ctx.clocksRanAt), and losing it only runs a round early, each clock keeping its next time in the
 // data (K12). A round runs each open coordinator's clocks in order, each in a transaction of its own: one
@@ -28,6 +29,7 @@ export type ClockName =
   | 'stall'
   | 'wait'
   | 'idle'
+  | 'deputy'
   | 'questions'
   | 'quiet'
   | 'taskCheck'
@@ -48,6 +50,8 @@ export const CLOCKS: readonly Clock[] = [
   { name: 'stall', run: stallClock },
   { name: 'wait', run: waitClock },
   { name: 'idle', run: idleClock },
+  // Before the Questions: what it leaves waits for the user from this round.
+  { name: 'deputy', run: deputyClock },
   { name: 'questions', run: questionClock },
   { name: 'quiet', run: quietClock },
   { name: 'taskCheck', run: taskCheckClock },

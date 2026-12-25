@@ -160,6 +160,111 @@ function sessionWorld(facts: object, life?: { state: string; endedAt: string }) 
   return world;
 }
 
+const OWN = '只在这个 Coordinator 的 Guidelines';
+const RULES = ['测试怎么跑不用问我', '涉及界面文案的都留给我定'];
+
+function ownWorld() {
+  const world = configuredWorld();
+  const record = world.coordinators!.find((row) => row.id === 'c-search')!;
+  record.ownGuidelines = [...RULES];
+  record.preference = { ...record.preference!, overrides: [] };
+  return world;
+}
+
+const rules = (section: HTMLElement) =>
+  [...section.querySelectorAll('li')].map((row) => row.querySelector('.og-text, textarea')!).map((held) =>
+    held instanceof HTMLTextAreaElement ? held.value : held.textContent,
+  );
+
+export const OwnGuidelines: Story = {
+  name: '标题菜单：这个 Coordinator 自己的 Guidelines，加、改、去掉一条，别处同时改过也不丢写的',
+  parameters: { world: ownWorld() },
+  play: async ({ canvasElement }) => {
+    const menu = await openMenu(canvasElement);
+    const section = menu.getByRole('region', { name: OWN });
+    const own = within(section);
+    await expect(rules(section)).toEqual(RULES);
+    const settings = menu.getByText(/^以下来自项目配置文件/);
+    await expect(section.compareDocumentPosition(settings) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    // Enter saves; the line is at the end, and the Thread says so.
+    await userEvent.click(own.getByRole('button', { name: '加一条' }));
+    await userEvent.type(own.getByRole('textbox', { name: '新的一条' }), '界面改动先给我看截图{Enter}');
+    await waitFor(() => expect(own.queryByRole('textbox')).toBeNull());
+    await expect(rules(section)).toEqual([...RULES, '界面改动先给我看截图']);
+    const thread = canvasElement.querySelector('main')!;
+    await waitFor(() => expect(thread).toHaveTextContent('Guidelines 加了 1 条：界面改动先给我看截图'));
+
+    // What is being written is not lost by a click beside the menu, nor to a change from another device.
+    await userEvent.click(own.getByRole('button', { name: `改第 1 条：${RULES[0]}` }));
+    const editor = own.getByRole('textbox', { name: '第 1 条' });
+    await userEvent.type(editor, '，除非要花钱');
+    await userEvent.click(canvasElement.querySelector('.menu-back')!);
+    await expect(own.getByText('先保存或取消正在写的这一条')).toBeVisible();
+    await expect(editor).toHaveFocus();
+    const record = server.world.coordinators!.find((row) => row.id === 'c-search')!;
+    record.ownGuidelines = ['先说结论', ...RULES];
+    await userEvent.click(own.getByRole('button', { name: '保存' }));
+    await expect(await own.findByRole('alert')).toHaveTextContent('刚在别处改过，已经显示最新的。你写的还在，看过再保存');
+    await waitFor(() => expect(rules(section)).toEqual(['先说结论', `${RULES[0]}，除非要花钱`, RULES[1]]));
+    await userEvent.click(own.getByRole('button', { name: '保存' }));
+    await waitFor(() => expect(own.queryByRole('textbox')).toBeNull());
+    await expect(record.ownGuidelines).toEqual(['先说结论', `${RULES[0]}，除非要花钱`, RULES[1]]);
+
+    await userEvent.click(own.getByRole('button', { name: '去掉第 1 条' }));
+    await waitFor(() => expect(rules(section)).toEqual([`${RULES[0]}，除非要花钱`, RULES[1]]));
+    await waitFor(() => expect(thread).toHaveTextContent('Guidelines 去掉了 1 条：先说结论'));
+
+    // A failure keeps the words too; Esc gives them up and leaves the menu open.
+    server.world.answers = {
+      setCoordinatorGuidelines: { fail: { status: 500, code: 'internal', message: '主机出错了' } },
+    };
+    await userEvent.click(own.getByRole('button', { name: '加一条' }));
+    await userEvent.type(own.getByRole('textbox'), '晚上不要开新任务{Enter}');
+    await expect(await own.findByRole('alert')).toHaveTextContent('改 Guidelines 没成功：主机出错了');
+    await expect(own.getByRole('textbox')).toHaveValue('晚上不要开新任务');
+    delete server.world.answers.setCoordinatorGuidelines;
+    await userEvent.type(own.getByRole('textbox'), '{Escape}');
+    await expect(own.queryByRole('textbox')).toBeNull();
+    await expect(section).toBeVisible();
+
+    // The file's settings read again: these stay.
+    await userEvent.click(menu.getByRole('button', { name: '重新读取' }));
+    await expect(await menu.findByText('已重新读取')).toBeVisible();
+    await expect(rules(section)).toEqual([`${RULES[0]}，除非要花钱`, RULES[1]]);
+  },
+};
+
+export const OwnGuidelinesPhone: Story = {
+  name: '手机上加、改、去掉自己的 Guidelines；没有时只有标题和「加一条」',
+  globals: { viewport: { value: 'phone', isRotated: false } },
+  parameters: { world: configuredWorld() },
+  play: async ({ canvasElement }) => {
+    const section = (await openMenu(canvasElement)).getByRole('region', { name: OWN });
+    const own = within(section);
+    await expect(section).toHaveTextContent(new RegExp(`^${OWN}加一条$`));
+    const write = async (words: string) => {
+      const editor = own.getByRole('textbox');
+      // Smaller than this and iOS zooms the page into it.
+      await expect(getComputedStyle(editor).fontSize).toBe('16px');
+      await userEvent.type(editor, words);
+      await userEvent.click(own.getByRole('button', { name: '保存' }));
+      await waitFor(() => expect(own.queryByRole('textbox')).toBeNull());
+    };
+    await userEvent.click(own.getByRole('button', { name: '加一条' }));
+    await write('界面改动先给我看截图');
+    await userEvent.click(own.getByRole('button', { name: '加一条' }));
+    await write('晚上不要开新任务');
+    await userEvent.click(own.getByRole('button', { name: /^改第 1 条/ }));
+    await write('，再开工');
+    await expect(rules(section)).toEqual(['界面改动先给我看截图，再开工', '晚上不要开新任务']);
+    await userEvent.click(own.getByRole('button', { name: '去掉第 2 条' }));
+    await waitFor(() => expect(rules(section)).toEqual(['界面改动先给我看截图，再开工']));
+    for (const control of section.querySelectorAll('button'))
+      await expect(control.getBoundingClientRect().right).toBeLessThanOrEqual(innerWidth);
+  },
+};
+
 export const SessionClock: Story = {
   name: '标题菜单：Last 每秒走；effort 和 Context 不知道时照实说',
   parameters: { world: sessionWorld({ observedEffort: null, contextUsage: null }) },
@@ -185,7 +290,7 @@ export const EndedMenu: Story = {
     await expect(menu.getByRole('button', { name: '复制 Coordinator ID' })).toBeEnabled();
     await expect(menu.queryByText('Last')).toBeNull();
     await expect(menu.getByText('Total').nextElementSibling).toHaveTextContent('2 小时');
-    for (const name of ['改名', 'End', '换个模型', '换一条会话', '重新读取'])
+    for (const name of ['改名', 'End', '换个模型', '换一条会话', '重新读取', '加一条'])
       await expect(menu.queryByRole('button', { name })).toBeNull();
     await expect(menu.getByRole('button', { name: 'Reopen' })).toBeEnabled();
   },

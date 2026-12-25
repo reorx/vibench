@@ -14,8 +14,10 @@ export const asReplicaSessions = sqliteTable('as_replica_sessions', sessionColum
   index('as_replica_sessions_device').on(table.deviceId, table.status),
 ]);
 
-// 工作报告靠这里的命令记录认提交，清理或只留摘要前先看 kb/plans/2026-12-17-work-report/index.md。
-/** The device's items: keyed by the session and the device's number, which a whole push may reuse (D25). */
+/**
+ * The device's items: keyed by the session and the device's number, which a whole push may reuse (D25). The detail of
+ * old steps is cleared (step-details.ts), but for the commands the work report tells the commits by.
+ */
 export const asReplicaItems = sqliteTable(
   'as_replica_items',
   { id: integer('id').notNull(), ...itemColumns() },
@@ -144,6 +146,12 @@ export const asCommands = sqliteTable(
     index('as_commands_open').on(table.state, table.sessionId, table.id),
   ],
 );
+
+/** The replica's own values: how far the clearing of old steps has got (step-details.ts). */
+export const asReplicaMeta = sqliteTable('as_replica_meta', {
+  key: text('key').primaryKey(),
+  value: text('value').notNull(),
+});
 
 /** Which store each device had last (question 7: another one means its sessions are lost). */
 export const asDeviceStores = sqliteTable('as_device_stores', {

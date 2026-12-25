@@ -26,6 +26,8 @@ import {
 import { blockedReader, stalledOf, stallReading, workersWithHiddenText } from './workers/stall.ts';
 import { backgroundInput } from './composer/clocks.ts';
 import { lastPrivateSpeeches } from './workers/direct.ts';
+import { workerWorktree } from './worktrees/lines.ts';
+import { projectWorktrees } from './worktrees/records.ts';
 import {
   crdRouterSessions,
   crdTaskNotes,
@@ -50,6 +52,7 @@ import {
 import { attachmentRows, picturesOf } from './components/attachments.ts';
 import type { Ctx } from './context.ts';
 import { and, asc, count, desc, eq, gt, inArray, isNull, lt, max, min, or, sql } from 'drizzle-orm';
+import { isDeputy } from './components/deputy.ts';
 import { among } from '@vibench/sessions';
 import { visibleToRouter, waitingEntry } from './entries.ts';
 import { pendingPredicate } from './control/thread.ts';
@@ -472,13 +475,19 @@ export function readWorker(ctx: ReadCtx, tx: Tx, id: string, name: string, now?:
   return row ? readRows(ctx, tx, id, [row], now)[0]!.worker : null;
 }
 
+/** Without the deputy, which is nobody's to give work to or to wait for. */
 export function readWorkers(ctx: ReadCtx, tx: Tx, id: string, archived = false, now?: string) {
-  return readRows(ctx, tx, id, workerRows(tx, id, archived), now).map(({ worker }) => worker);
+  const rows = workerRows(tx, id, archived).filter((row) => !isDeputy(row));
+  return readRows(ctx, tx, id, rows, now).map(({ worker }) => worker);
 }
 
-/** The active Workers for the clocks, each with the reading of its session its stalls are told from (null: none). */
+/**
+ * The active Workers for the clocks, each with the reading of its session its stalls are told from (null: none). The
+ * deputy has a clock of its own.
+ */
 export function readActiveWorkers(ctx: ReadCtx, tx: Tx, id: string, now: string) {
-  return readRows(ctx, tx, id, workerRows(tx, id, false), now).map(({ worker, reading, facts }) => ({
+  const rows = workerRows(tx, id, false).filter((row) => !isDeputy(row));
+  return readRows(ctx, tx, id, rows, now).map(({ worker, reading, facts }) => ({
     worker,
     reading,
     turnStartedAt: facts?.turnStartedAt ?? null,
@@ -486,7 +495,7 @@ export function readActiveWorkers(ctx: ReadCtx, tx: Tx, id: string, now: string)
 }
 
 /**
- * Every Worker, archived ones too, as readWorkers has it, and what a screen shows beside it: the state of its
+ * Every Worker, the deputy and archived ones too, as readWorker has it, and what a screen shows beside it: the state of its
  * current session, whether its next input would go to a new one (nextInputSwitch) and what it was last told.
  */
 export function workerViews(ctx: ReadCtx & Pick<Ctx, 'now'>, tx: Tx, id: string) {
@@ -560,6 +569,11 @@ function workerSources({ host }: ReadCtx, tx: Tx, id: string, rows: WorkerRow[])
     reviews: reviewsWaitingSince(tx, id),
     hidden: workersWithHiddenText(tx, id, withBackground),
     blocked: blockedReader(host),
+    worktrees: new Map(
+      rows.some((row) => row.worktree !== null)
+        ? projectWorktrees(tx, coordinatorRow(tx, id)!, true).map((row) => [row.name, row])
+        : [],
+    ),
   };
 }
 
@@ -615,8 +629,11 @@ function workerDetails(
     : null;
   const stalled = stalledOf(reading);
   const longTurnSince = reading?.duration.kind === 'stalled' && !reading.backgroundOnly ? reading.duration.since : null;
+  const worktree = row.worktree === null ? undefined : sources.worktrees.get(row.worktree);
   const worker = {
     ...row,
+    /** How the worktree stands that its session runs in (worktree has its name). */
+    inWorktree: worktree ? workerWorktree(worktree, row.cwd) : null,
     contextSwitch: row.fullContext
       ? { tokens: ctx.limits.advisorContextLimit, cacheTokens: ctx.limits.advisorCacheContextLimit }
       : null,
@@ -629,7 +646,8 @@ function workerDetails(
     longTurnSince,
     takeover: row.takenOverAt ? { since: row.takenOverAt, talked: speech !== null } : null,
     // Whether an interrupt now would find a turn (G4): the sessions package's own test, the same as interrupt()'s.
-    interruptible: facts?.interruptible ?? false,
+    // Never the deputy's: who does not want to wait for it answers the Question.
+    interruptible: !isDeputy(row) && (facts?.interruptible ?? false),
     replyInFlight: replyInFlight(session, facts),
     sessions: history,
   };

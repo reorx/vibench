@@ -97,7 +97,7 @@ brainstorm-9 改了两个词（2026-11-30）。`foundation/`、`prd.md`、`ui/` 
 - **D303 可以跳过**：没答的题不挡提交，Router 收到时那题写着没有回答；跳过的题离开等待，Thread 上标「没回答」，要不要再问由 Router 定。
 - **D304 的选择器已替换**。开工只覆盖 Router 各项。名字卡片展示配置并提供重新读取。
 
-- **D305 Question 的时钟**：每组提问立即记一条通知，何时发见 D420，Autopilot 开时到点仍按组处理。2026-12-18 起，再通知改为每个 Coordinator 一条，从最近一次提问算起，用户有动作时顺延，全部题都不再 `open` 才停。见 [调整方案](../../plans/2026-12-18-idle-reminder.md) 和 `foundation/12-sessions-clock-faults.md`。
+- **D305 Question 的时钟**：每组提问立即记一条通知，何时发见 D420。autopilot 开着时题先由 deputy 看，看完才记，只记留给用户的（[规划](../../plans/2026-12-24-autopilot/deputy.md)），取代原先「到点叫 Router 自己定」。2026-12-18 起，再通知改为每个 Coordinator 一条，从最近一次提问算起，用户有动作时顺延，全部题都不再 `open` 才停。见 [调整方案](../../plans/2026-12-18-idle-reminder.md) 和 `foundation/12-sessions-clock-faults.md`。
 - **D306 跟着 Worker**。没有写列表的 role 才跟随。列表全不可用时先问用户。包括 advisor 在内的 Worker 均可使用 Codex。
 - **D420 工作页操作与通知**（Q204）。D239 的「不做有人开着页面就不发」保留，提问和回复从记下就发改为等 5 秒，前一分钟内有动作则等到通知后 60 秒。通知之后在同一 Coordinator 工作页操作、说话或答题才算看到。落库一次、尽力投递、可能重复的承诺不变。见[调整方案第三节](../../plans/2026-12-18-idle-reminder.md)。
 

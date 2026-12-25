@@ -144,6 +144,7 @@ it('serves one Question group in attention and one atomic answer in the Thread',
     answeredBy: null,
     cancelReason: null,
     cancelledBy: null,
+    deputy: null,
     createdAt: expect.any(String),
     updatedAt: expect.any(String),
     statusSince: expect.any(String),
@@ -599,16 +600,23 @@ it('selects one project file, preserves explicit Router choices and reloads atom
   const defaults = { workHours: ['09:00-13:00', '15:00-23:00'], taskAfterMs: 1_200_000, flagEveryMs: 10_800_000 };
   expect(created.body.meta).toMatchObject({
     preference: { router: { workHours: null, checks: { taskAfterMs: null, flagEveryMs: null } } },
-    checks: { ...defaults, muteTaskMaxMs: 86_400_000, muteFlagMaxMs: 604_800_000 },
+    checks: { ...defaults, muteTaskMaxMs: 86_400_000, muteFlagMaxMs: 604_800_000, worktreeAfterMs: 604_800_000 },
   });
-  write('router: {models: [opus/max], work_hours: ["22:00-02:00"], checks: {flag_every: 90m}}');
+  write(
+    'router: {models: [opus/max], work_hours: ["22:00-02:00"], checks: {flag_every: 90m}}\nworktrees: {recycle_after: 12h}',
+  );
   expect(await reload()).toMatchObject({
     status: 200,
     body: {
       dropped: [],
       meta: {
         preference: { router: { workHours: ['22:00-02:00'], checks: { taskAfterMs: null, flagEveryMs: 5_400_000 } } },
-        checks: { workHours: ['22:00-02:00'], taskAfterMs: 1_200_000, flagEveryMs: 5_400_000 },
+        checks: {
+          workHours: ['22:00-02:00'],
+          taskAfterMs: 1_200_000,
+          flagEveryMs: 5_400_000,
+          worktreeAfterMs: 43_200_000,
+        },
         routerMode: 'in-project',
         features: { notify_router: false },
         defaults: { router: { model: 'claude-opus-5-5' } },

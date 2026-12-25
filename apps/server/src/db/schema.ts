@@ -947,11 +947,20 @@ export const coordinatorFiles = sqliteTable(
     /** Images only, as the browser measured them; null otherwise. */
     width: integer(),
     height: integer(),
-    bytes: blob({ mode: 'buffer' }).notNull(),
     createdAt: text().notNull(),
   },
-  (table) => [index('coordinator_files_coordinator').on(table.coordinatorId)],
+  (table) => [
+    index('coordinator_files_coordinator').on(table.coordinatorId),
+    index('coordinator_files_sha256').on(table.sha256),
+  ],
 );
+
+/** The bytes of coordinator_files, each content once however many files have it (domain/coordinator-files.ts). */
+export const coordinatorFileBytes = sqliteTable('coordinator_file_bytes', {
+  /** Of the bytes, hex. */
+  sha256: text().primaryKey(),
+  bytes: blob({ mode: 'buffer' }).notNull(),
+});
 
 /**
  * What a session submitted in one turn for one purpose (kb/plans/2026-11-10-submission-model/unified-submissions.md):
@@ -1460,10 +1469,12 @@ export const setupGuide = sqliteTable('setup_guide', {
   userId: text()
     .primaryKey()
     .references(() => users.id, { onDelete: 'cascade' }),
-  skipped: text({ mode: 'json' }).$type<('permissions' | 'phone')[]>().notNull(),
+  skipped: text({ mode: 'json' }).$type<('permissions' | 'phone' | 'app')[]>().notNull(),
   /** 就用这些 was pressed. */
   defaultsConfirmedAt: text(),
-  /** The Coordinator opened in the last step. Not a foreign key: it may be gone. */
+  /** When a page of the host's own entrance first said it runs as an App, or was just installed as one. */
+  appInstalledAt: text(),
+  /** The Coordinator opened in the step first_run. Not a foreign key: it may be gone. */
   firstCoordinatorId: text(),
   /** 以后再说 was pressed: the guide no longer opens by itself. */
   closedAt: text(),
@@ -1639,10 +1650,11 @@ export const storageLatest = sqliteTable('storage_latest', {
 
 // dbstat names indexes separately. Charge them to their table, including implicit indexes.
 const storageTables = {
-  replica: 'as_commands as_device_stores as_replica_items as_replica_outbox as_replica_sessions as_replica_sync',
+  replica:
+    'as_commands as_device_stores as_replica_items as_replica_meta as_replica_outbox as_replica_sessions as_replica_sync',
   legacy: 'sessions session_items',
   issueFile: 'files attachment_uploads session_report_files submission_files issue_attachments',
-  artifact: 'coordinator_files',
+  artifact: 'coordinator_files coordinator_file_bytes',
   serverOther: `sqlite_schema sqlite_sequence __drizzle_migrations storage_samples storage_latest
     issue_dependencies logins usage_daily projects users issue_item_versions issue_items categories agent_presets
     device_access device_agents pairing_codes project_workspaces devices issue_worktrees prompts session_templates
@@ -1653,7 +1665,7 @@ const storageTables = {
     crd_questions claude_api_credentials crd_artifacts crd_artifact_files crd_attachments crd_reply_files removed_plan_requests
     crd_reminders crd_read_marks crd_reviews issue_revisions issue_runs kanban_placements issues issue_attention_spans
     issue_run_activities issue_timeline_counter issue_activities coordinator_issues coordinator_notice_deliveries
-    coordinator_report_labels coordinator_report_rewrites`,
+    coordinator_report_labels coordinator_report_rewrites crd_worktrees crd_worktree_uses`,
 } as const;
 export const storageTableKinds = new Map(
   Object.entries(storageTables).flatMap(([kind, names]) =>

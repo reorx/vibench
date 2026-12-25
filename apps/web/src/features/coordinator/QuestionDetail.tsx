@@ -6,6 +6,8 @@ import type { CoordinatorQuestion } from '@/lib/api/types.ts';
 import {
   answerRange,
   cancelWords,
+  changeable,
+  deputyNote,
   groupLines,
   groupState,
   questionState,
@@ -37,7 +39,13 @@ interface Props {
   still?: boolean;
   /** Closes it, and on the phone what is open under it. */
   leave: () => void;
-  lead: { entry: (seq: number) => void; card: (n: number) => void; answer?: (n: number) => void };
+  lead: {
+    entry: (seq: number) => void;
+    card: (n: number) => void;
+    answer?: (n: number) => void;
+    /** Answers one the deputy took otherwise. */
+    change?: (n: number) => void;
+  };
   /** Shows another record in its place. */
   select: (id: string, whole: boolean) => void;
   links: { phone: boolean; previews: ReadonlyMap<string, Preview> };
@@ -101,7 +109,11 @@ export function QuestionDialog({
           <div key={ids} className="crd qd">
             <From question={shown[0]!} work={work} onTask={(id) => select(id, false)} />
             {shown.map((question) => (
-              <QuestionWords key={question.n} {...{ question, single, ended }}>
+              <QuestionWords
+                key={question.n}
+                {...{ question, single, ended }}
+                onChange={lead.change && (() => leaveFor(() => lead.change!(question.n)))}
+              >
                 <Inline text={question.impact ?? ''} workers={work.workers} onWorker={visit} />
               </QuestionWords>
             ))}
@@ -194,15 +206,19 @@ function QuestionWords({
   question,
   single,
   ended,
+  onChange,
   children,
 }: {
   question: CoordinatorQuestion;
   single: boolean;
   ended: boolean;
+  onChange?: () => void;
   children: ReactNode;
 }) {
   const { option, text } = question.answer ?? {};
   const state = questionState(question, ended);
+  const took = changeable(question);
+  const deputy = deputyNote(question);
   const why = state === 'cancelled' ? cancelWords(question) : state === 'skipped' ? '你提交时这题空着' : null;
   return (
     <section className="qd-q" aria-label={`Q${question.n}`}>
@@ -210,12 +226,25 @@ function QuestionWords({
         {single ? null : <span className="id">Q{question.n}</span>}
         <Words text={question.question} />
       </h3>
-      {state === 'answered' || (single && !why) ? null : (
+      {['answered', 'decided', 'judging'].includes(state) || (single && !why) ? null : (
         <p className="gone">
           <b className={state === 'open' ? 'amber' : undefined}>{STATE_WORDS[state]}</b>
           {why ? `　${why}` : null}
         </p>
       )}
+      {deputy ? (
+        <div className="qd-deputy">
+          <p>
+            <b>{deputy.words}</b>
+            {deputy.why ? `　${deputy.why}` : null}
+          </p>
+          {took && onChange ? (
+            <button type="button" className="g-change" aria-label={`改 Q${question.n}`} onClick={onChange}>
+              改
+            </button>
+          ) : null}
+        </div>
+      ) : null}
       {question.impact ? <p className="impact">{children}</p> : null}
       <ul className="qd-opts" aria-label="选项">
         {question.options.map(({ name }, index) => (
@@ -224,7 +253,7 @@ function QuestionWords({
             {name === option ? (
               <span className="qd-mine">
                 <Ic name="check" />
-                你选的
+                {took ? 'deputy 选的' : '你选的'}
               </span>
             ) : null}
           </li>

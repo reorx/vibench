@@ -42,23 +42,30 @@ export function LinkButton({ children, ...rest }: Omit<React.ComponentProps<'but
   );
 }
 
-/** A command to run in a terminal, with 复制. */
-export function Cmd({ text }: { text: string }) {
+/** 复制, and how that went. */
+export function CopyBtn({ text }: { text: string }) {
   const [state, setState] = useState('复制');
+  return (
+    <Btn
+      aria-label={`复制 ${text}`}
+      onClick={() =>
+        void copyText(text).then(
+          () => setState('已复制'),
+          () => setState(COPY_FAILED),
+        )
+      }
+    >
+      {state}
+    </Btn>
+  );
+}
+
+/** A command to run in a terminal or an address to open elsewhere, with 复制. */
+export function Cmd({ text }: { text: string }) {
   return (
     <div className="sg-cmd wide">
       <code className="select-all">{text}</code>
-      <Btn
-        aria-label={`复制 ${text}`}
-        onClick={() =>
-          void copyText(text).then(
-            () => setState('已复制'),
-            () => setState(COPY_FAILED),
-          )
-        }
-      >
-        {state}
-      </Btn>
+      <CopyBtn text={text} />
     </div>
   );
 }

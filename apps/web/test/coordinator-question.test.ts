@@ -741,6 +741,16 @@ describe('整组回答和同步', () => {
     expect(h.statuses()).toEqual(['answered', 'cancelled', 'skipped']);
   });
 
+  it('只改一道：带上 change，别的题不在里面也不动', async () => {
+    const h = await opened([settled(1, 'answered'), open(2)]);
+    const done = h.sync.answerGroup(ID, 7, [{ n: 1, option: '分词扩展' }], undefined, true);
+    const call = await h.take('answer');
+    expect(call.args).toEqual([ID, 7, { answers: [{ n: 1, option: '分词扩展' }], change: true }]);
+    call.resolve({ rev: 5, questions: [settled(1, 'answered'), open(2)], entry: response(5).entry });
+    await done;
+    expect(h.statuses()).toEqual(['answered', 'open']);
+  });
+
   it('一题都没答也发得出去', async () => {
     const h = await opened();
     void h.sync.answerGroup(ID, 7, []);

@@ -208,11 +208,22 @@ export const UNSEARCHED_CALLS: Record<'router' | 'worker', readonly string[]> = 
     'cancel_reminder',
     'set_preference',
     'set_issue_state',
+    'create_worktree',
+    'remove_worktree',
     'initial_instructions',
     'get_recap_materials',
     'get_overview_materials',
   ],
-  worker: [...READS, 'set_issue_state', 'message_worker', 'notify_router', 'add_task_note'],
+  worker: [
+    ...READS,
+    'set_issue_state',
+    'message_worker',
+    'notify_router',
+    'add_task_note',
+    'answer_questions',
+    'create_worktree',
+    'use_worktree',
+  ],
 };
 
 /** Written after every few steps: found by its words, not listed without any. */

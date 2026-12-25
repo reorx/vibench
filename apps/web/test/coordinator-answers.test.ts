@@ -75,10 +75,10 @@ describe('面板里的选择', () => {
 
   it('进度只数还 open 的题', () => {
     const questions = group(['open', 'open', 'cancelled']);
-    expect(progress(questions, {})).toEqual({ answered: 0, total: 2 });
-    expect(progress(questions, pick({}, 1, '是'))).toEqual({ answered: 1, total: 2 });
+    expect(progress(questions, {})).toMatchObject({ answered: 0, total: 2 });
+    expect(progress(questions, pick({}, 1, '是'))).toMatchObject({ answered: 1, total: 2 });
     // What was chosen for a Question cancelled since counts for nothing.
-    expect(progress(questions, pick({}, 3, '是'))).toEqual({ answered: 0, total: 2 });
+    expect(progress(questions, pick({}, 3, '是'))).toMatchObject({ answered: 0, total: 2 });
   });
 
   it('收起的一行说选了什么或写了什么、跳过、还没动', () => {

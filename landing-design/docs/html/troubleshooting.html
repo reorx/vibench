@@ -64,6 +64,12 @@ vibench logs
 <li><strong>原因</strong>：多半是后台服务没有在运行。</li>
 <li><strong>怎么办</strong>：在 Mac 的终端里运行上面这条命令（不写服务名会同时启动两个后台服务）。如果还是打不开，运行 <code>vibench logs</code> 看具体报错。</li>
 </ul>
+<h2 id="安装好的-app-打不开">安装好的 App 打不开</h2>
+<ul>
+<li><strong>你看到</strong>：从程序坞打开 Vibench，窗口里是浏览器的错误页，但用浏览器能打开 Vibench。</li>
+<li><strong>原因</strong>：App 记着安装时的地址。你后来改过网页端口或本机地址，它就找不到了。</li>
+<li><strong>怎么办</strong>：卸载这个 App，用现在的地址打开网页，从右上角菜单的「连接方式」里重新安装。如果浏览器也打不开，先照<a href="#浏览器打不开-vibench">上一节</a>启动后台服务。</li>
+</ul>
 <h2 id="忘了用户名或密码">忘了用户名或密码</h2>
 <p>不用卸载重装。在装 Vibench 的那台 Mac 上打开终端，就能查用户名、重设密码，项目和 Coordinator 都不受影响。</p>
 <pre><code class="language-sh">vibench user
@@ -216,6 +222,7 @@ vibench diagnostics --events
 <a href="#先看一眼状态">先看一眼状态</a>
 <a href="#页面上说后台没在运行">页面上说后台没在运行</a>
 <a href="#浏览器打不开-vibench">浏览器打不开 Vibench</a>
+<a href="#安装好的-app-打不开">安装好的 App 打不开</a>
 <a href="#忘了用户名或密码">忘了用户名或密码</a>
 <a href="#换一台-mac">换一台 Mac</a>
 <a href="#agent-一直不动">Agent 一直不动</a>

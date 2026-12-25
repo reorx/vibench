@@ -29,11 +29,11 @@ export function composeStatus(
   view: StatusView,
   worker = false,
   sections?: { name: string; text: string }[],
-  preference?: CoordinatorRow['preference'],
+  settings: Partial<Pick<CoordinatorRow, 'preference' | 'ownGuidelines'>> = {},
 ): Composed {
   return {
     text: composeRouterStatus({
-      preference,
+      ...settings,
       title: view.title,
       goal: view.goal,
       summary: view.summary,

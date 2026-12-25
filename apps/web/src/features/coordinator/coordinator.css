@@ -394,6 +394,8 @@
 .crd .th-row .sub .tid { margin-right: 6px; }
 /* A system record's words beyond its line (the due reminders'), each whole as written. */
 .crd .th-row .full, .crd .th-sys .full { display: block; margin-top: 2px; color: var(--text-1); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* What a guideline said before: behind what it says now. */
+.crd :is(.th-row, .th-sys) .full.before { color: var(--text-3); }
 /* A Worker's long words mid-turn: their first six lines, a link under them for the rest. */
 .crd .th-row .full.clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden; }
 .crd .th-row .more { display: block; width: fit-content; margin-top: 2px; color: var(--blue); font-size: 12px; line-height: 20px; }
@@ -618,6 +620,7 @@
 .crd .wk-card .wc-model { display: block; color: var(--text-2); }
 .crd .wk-card .wc-tag { display: inline-block; padding: 0 6px; border-radius: 5px; background: var(--fill); font-size: 12px; line-height: 18px; color: var(--text-2); }
 .crd .wk-card .wc-tag { margin-left: 6px; }
+.crd .wk-card .wc-worktree { display: block; color: var(--text-2); text-wrap: pretty; }
 .crd .wk-card code { font-size: 12px; background: none; padding: 0; }
 .crd .rh-t { font-size: 15px; color: var(--text-2); }
 .crd .bc { display: flex; align-items: center; gap: 6px; font-size: 15px; min-width: 0; }
@@ -818,6 +821,12 @@
 .crd button.g-row:focus-visible { outline: 2px solid var(--text-1); outline-offset: -2px; }
 .crd .g-go { align-self: flex-end; padding: 5px 12px; border-radius: 9px; border: 1px solid var(--line); background: var(--bg); font-size: 13px; color: var(--text-1); }
 .crd .g-go:hover { background: var(--row-hover); }
+/* A Question the deputy took: the button to answer it otherwise stands beside its row. */
+.crd .g-took { display: flex; align-items: flex-start; gap: 8px; padding-right: 6px; }
+.crd .g-took > .g-row { flex: 1; min-width: 0; padding-right: 0; }
+.crd .g-change { flex: none; margin-top: 2px; padding: 2px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); font-size: 13px; line-height: 18px; color: var(--text-1); }
+.crd .g-change:hover { background: var(--row-hover); }
+.crd .g-change:focus-visible { outline: 2px solid var(--text-1); outline-offset: 1px; }
 
 /* A group of Questions in the left column (QuestionSection.tsx): whose, what work, what was asked first. */
 .crd .qg .main { grid-column: 2 / 4; }
@@ -861,6 +870,10 @@
 .crd .qd-q h3 .id { margin-right: 8px; font-weight: 500; }
 .crd .qd-q .impact { color: var(--text-2); white-space: pre-wrap; }
 .crd .qd-q .gone { color: var(--text-2); }
+.crd .qd-deputy { display: flex; align-items: flex-start; gap: 12px; padding: 8px 10px 8px 12px; border-radius: 10px; background: var(--fill); color: var(--text-2); }
+.crd .qd-deputy p { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.crd .qd-deputy b { font-weight: 550; color: var(--text-1); }
+.crd .qd-deputy .g-change { margin-top: 0; }
 .crd .qd-q .gone b { font-weight: 550; }
 .crd .qd-q .gone b:not(.amber) { color: var(--text-1); }
 .crd .qd-opts { list-style: none; display: flex; flex-direction: column; gap: 2px; margin: 0 -8px; padding: 0; }
