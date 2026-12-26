@@ -56,7 +56,15 @@ vibench logs
 <ul>
 <li><strong>你看到</strong>：页面上方出现红条，写着「『设备名』上的 Vibench 后台没在运行，现在查不了也改不了。在终端里运行下面这条，这一页会自己恢复。」</li>
 <li><strong>原因</strong>：负责运行 Agent 的后台服务停了（比如手动停过，或异常退出）。正常情况下它会在登录 Mac 后自动启动。</li>
-<li><strong>怎么办</strong>：在 Mac 的终端里运行上面这条命令，服务起来后页面会自动恢复。</li>
+<li><strong>怎么办</strong>：在 Mac 的终端里运行上面这条命令，服务起来后页面会自动恢复。没有恢复的话，运行 <code>vibench status</code>：写着「反复退出」时，原因在 <code>vibench logs dispatcher</code> 的最后几行。</li>
+</ul>
+<h2 id="页面上说这台-mac-还没有设置完">页面上说这台 Mac 还没有设置完</h2>
+<pre><code class="language-sh">vibench setup
+</code></pre>
+<ul>
+<li><strong>你看到</strong>：设置向导里的红条写着「这台 Mac 还没有设置完，Vibench 的后台还不能运行。」，或者 <code>vibench status</code> 写着同样的意思。</li>
+<li><strong>原因</strong>：安装时的设置中途停了，这台 Mac 还没和自己配对；在网页的「设备」里移除过这台 Mac 也会这样。这时启动后台服务没有用。</li>
+<li><strong>怎么办</strong>：在 Mac 的终端里运行上面这条命令，按提示做完，页面会自动恢复。做过的步骤会自动跳过。</li>
 </ul>
 <h2 id="浏览器打不开-vibench">浏览器打不开 Vibench</h2>
 <pre><code class="language-sh">vibench service start
@@ -99,6 +107,8 @@ vibench logs
 <li><strong>原来的数据</strong>：Vibench 没有把数据搬到另一台 Mac 的功能，数据只留在原来那台 Mac 上。确定不再需要之前，不要在那台 Mac 上运行 <code>vibench uninstall --full</code>，它会把数据一起删掉，没有另外备份就找不回来。</li>
 <li><strong>手机和官方中转</strong>：准入码只能用于一台 Mac，换机要先联系维护者，见<a href="/docs/phone#更换-mac">在手机上用 · 更换 Mac</a>。新 Mac 加入中转后，手机要重新配对。</li>
 </ul>
+<h2 id="mac-很忙想知道是谁在占">Mac 很忙，想知道是谁在占</h2>
+<p>从右上角菜单进「设备」，点这台 Mac，看「进程」。清单按 CPU 从高到低排，每个 Worker 和 Coordinator 下面写着这段时间里最占 CPU 的命令和它跑了多久，点标题就打开那一个。清单每 30 秒更新一次，很快跑完的命令看不到，脱离了会话的后台命令也看不到。</p>
 <h2 id="agent-一直不动">Agent 一直不动</h2>
 <ul>
 <li><strong>你看到</strong>：右栏或时间线上显示「停滞 · N 分钟没有输出」，或者任务停在某一步很久没有动静。用 Codex 时也可能显示「连不上 ChatGPT，正在重连」。</li>
@@ -229,10 +239,12 @@ vibench diagnostics --events
   <nav id="page-toc" class="toc-nav">
 <a href="#先看一眼状态">先看一眼状态</a>
 <a href="#页面上说后台没在运行">页面上说后台没在运行</a>
+<a href="#页面上说这台-mac-还没有设置完">页面上说这台 Mac 还没有设置完</a>
 <a href="#浏览器打不开-vibench">浏览器打不开 Vibench</a>
 <a href="#安装好的-app-打不开">安装好的 App 打不开</a>
 <a href="#忘了用户名或密码">忘了用户名或密码</a>
 <a href="#换一台-mac">换一台 Mac</a>
+<a href="#mac-很忙想知道是谁在占">Mac 很忙，想知道是谁在占</a>
 <a href="#agent-一直不动">Agent 一直不动</a>
 <a href="#额度用完了">额度用完了</a>
 <a href="#coordinator-停下了要你处理">Coordinator 停下了，要你处理</a>

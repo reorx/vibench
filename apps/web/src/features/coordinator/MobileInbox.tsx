@@ -6,6 +6,8 @@ import { paths } from '@/app/paths.ts';
 import { sync } from '@/app/runtime.ts';
 import { errorWords } from '@/lib/coordinator-error.ts';
 import { fullAttention, mobileInbox, startRound, type MobileItem } from '@/lib/coordinator-mobile.ts';
+import { KindMark } from './KindMark.tsx';
+import { MutedLine } from './NoticeMute.tsx';
 import { middleButton } from './window.ts';
 import type { CoordinatorList } from '@/lib/coordinator-sync.ts';
 
@@ -82,7 +84,7 @@ export function ItemRows({
         {item.kind === 'flag' ? (
           <Flag className="amber" size={17} />
         ) : item.kind === 'review' ? (
-          <FileText className="amber" size={17} />
+          item.report ? <KindMark kind={item.report} waits named /> : <FileText className="amber" size={17} />
         ) : item.kind === 'reply' ? (
           <MessageCircle size={17} />
         ) : (
@@ -92,7 +94,11 @@ export function ItemRows({
       <span className="mob-copy">
         <strong>{item.title}</strong>
         <span>{item.sub}</span>
-        {owners && <small>{item.owner}</small>}
+        {owners && (
+          <small>
+            <MutedLine mute={item.noticeMute} name={item.name} rest={` · ${item.project}`} />
+          </small>
+        )}
       </span>
       <span className="mob-ago">
         {item.ago}

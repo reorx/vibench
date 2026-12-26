@@ -1,4 +1,6 @@
-import { cpSync, lstatSync, mkdirSync, realpathSync } from 'node:fs';
+import { lstatSync, mkdirSync, realpathSync, renameSync } from 'node:fs';
+import { cp, readdir, rm } from 'node:fs/promises';
+import { agentEnvironment } from '../agents/environment.ts';
 import { basename, dirname, join, resolve } from 'node:path';
 import type { CommandPayload, ResultPayload } from '@vibench/protocol';
 import { CommandError } from '../errors.ts';
@@ -130,7 +132,8 @@ export async function worktreeFastForward({
   const repo = await gitRootOf(repoPath);
   await requireBranchName(repo.path, branch);
   await requireBranchName(repo.path, target);
-  if (!lstatSync(path, { throwIfNoEntry: false })) throw new CommandError('path_not_found', `no such worktree: ${path}`);
+  if (!lstatSync(path, { throwIfNoEntry: false }))
+    throw new CommandError('path_not_found', `no such worktree: ${path}`);
   if (!(await isWorktreeOf(repo.path, path)) || (await checkedOutRef(path)) !== `refs/heads/${branch}`)
     throw new CommandError('path_occupied', `not the worktree of ${branch} in ${repo.path}: ${path}`);
   const changes = await statusEntries(path);
@@ -141,7 +144,8 @@ export async function worktreeFastForward({
       changes.slice(0, DIRTY_DETAIL_LINES).join('\n'),
     );
   const targetCommit = await branchCommit(repo.path, target);
-  if (!targetCommit) throw new CommandError('worktree_no_target', `target branch does not exist or has no commits: ${target}`);
+  if (!targetCommit)
+    throw new CommandError('worktree_no_target', `target branch does not exist or has no commits: ${target}`);
   const before = await headOf(path);
   if (!(await isAncestor(repo.path, before, targetCommit)))
     throw new CommandError('not_fast_forward', `${branch} has commits ${target} does not have`);
@@ -158,37 +162,65 @@ export async function worktreeFastForward({
  * Removes the worktree directory, first copying its tmp/ to preserveTmpTo, and with deleteMergedBranch
  * also the branch once it is merged into target. Refuses uncommitted changes unless forced.
  */
-export async function worktreeRemove({
-  repoPath,
-  path,
-  branch,
-  target,
-  force,
-  deleteMergedBranch,
-  preserveTmpTo,
-}: CommandPayload<'worktree.remove'>): Promise<ResultPayload<'worktree.remove'>> {
+export async function worktreeRemove(
+  { repoPath, path, branch, target, force, deleteMergedBranch, preserveTmpTo }: CommandPayload<'worktree.remove'>,
+  worktreeRoot: string,
+  {
+    move = renameSync,
+    copy = cp,
+    cleanup = cleanRemovals,
+  }: {
+    move?: (from: string, to: string) => void;
+    copy?: typeof cp;
+    cleanup?: (root: string) => void;
+  } = {},
+): Promise<ResultPayload<'worktree.remove'>> {
   const repo = await gitRootOf(repoPath);
   await requireBranchName(repo.path, branch);
   await requireBranchName(repo.path, target);
   const exists = await isWorktreeOf(repo.path, path);
   if (!exists && lstatSync(path, { throwIfNoEntry: false }))
     throw new CommandError('path_occupied', `not a worktree of ${repo.path}: ${path}`);
-  if (exists && !force) {
-    const changes = await statusEntries(path);
-    if (changes.length)
-      throw new CommandError(
-        'worktree_dirty',
-        `worktree has uncommitted changes: ${path}`,
-        changes.slice(0, DIRTY_DETAIL_LINES).join('\n'),
-      );
+  if (exists && !force) await requireClean(path);
+  let preserved: string | null = null;
+  if (preserveTmpTo && !exists && directory(preserveTmpTo)) preserved = preserveTmpTo;
+  if (preserveTmpTo && exists && directory(join(path, 'tmp'))) {
+    await copy(join(path, 'tmp'), preserveTmpTo, { recursive: true, force: false, errorOnExist: false });
+    preserved = preserveTmpTo;
+    if (!force) await requireClean(path);
   }
 
-  const preserved = exists && preserveTmpTo ? preserveTmp(path, preserveTmpTo) : null;
-  const removed = await git(
-    repo.path,
-    exists ? ['worktree', 'remove', ...(force ? ['--force'] : []), path] : ['worktree', 'prune'],
-  );
-  if (removed.exitCode) throw new CommandError('git_failed', 'git worktree remove failed', removed.stderr);
+  let moved: string | undefined;
+  if (exists && (await movable(path, !!force))) {
+    const bin = join(worktreeRoot, '.removing');
+    mkdirSync(bin, { recursive: true });
+    if (!directory(bin)) throw new CommandError('path_occupied', 'not a directory: ' + bin);
+    const destination = join(bin, crypto.randomUUID());
+    try {
+      move(path, destination);
+      moved = destination;
+      pending.add(moved);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error;
+    }
+  }
+  try {
+    const removed = await git(
+      repo.path,
+      exists ? ['worktree', 'remove', ...(force ? ['--force'] : []), path] : ['worktree', 'prune'],
+    );
+    if (removed.exitCode) throw new CommandError('git_failed', 'git worktree remove failed', removed.stderr);
+  } catch (error) {
+    if (moved) {
+      renameSync(moved, path);
+      pending.delete(moved);
+    }
+    throw error;
+  }
+  if (moved) {
+    pending.delete(moved);
+    cleanup(worktreeRoot);
+  }
 
   const head = await branchCommit(repo.path, branch);
   if (!head) return { branchDeleted: true, preserved };
@@ -200,12 +232,57 @@ export async function worktreeRemove({
   return { branchDeleted: deleted.exitCode === 0, preserved };
 }
 
-/** Copies <path>/tmp into `to`, keeping files already there. null when there is no tmp/ directory. */
-function preserveTmp(path: string, to: string): string | null {
-  const tmp = join(path, 'tmp');
-  if (!lstatSync(tmp, { throwIfNoEntry: false })?.isDirectory()) return null;
-  cpSync(tmp, to, { recursive: true, force: false, errorOnExist: false });
-  return to;
+const directory = (path: string) => lstatSync(path, { throwIfNoEntry: false })?.isDirectory();
+
+async function requireClean(path: string) {
+  const changes = await statusEntries(path);
+  if (changes.length)
+    throw new CommandError(
+      'worktree_dirty',
+      `worktree has uncommitted changes: ${path}`,
+      changes.slice(0, DIRTY_DETAIL_LINES).join('\n'),
+    );
+}
+
+// Git skips some checks on absent directories. Leave locked worktrees and submodules in place for git to inspect.
+async function movable(path: string, force: boolean) {
+  const result = await gitQuery(path, ['rev-parse', '--absolute-git-dir']);
+  if (result.exitCode) throw new CommandError('git_failed', 'cannot find the worktree git directory', result.stderr);
+  const dir = result.stdout.trim();
+  return (
+    !!lstatSync(join(dir, 'gitdir'), { throwIfNoEntry: false }) &&
+    !lstatSync(join(dir, 'locked'), { throwIfNoEntry: false }) &&
+    (force || !directory(join(dir, 'modules')))
+  );
+}
+
+// A scan triggered by another removal must leave rollback possible until git has answered.
+const pending = new Set<string>();
+let cleaning = Promise.resolve();
+export function cleanRemovals(root: string): Promise<void> {
+  const bin = join(root, '.removing');
+  cleaning = cleaning
+    .then(async () => {
+      if (!directory(bin)) return;
+      for (const entry of await readdir(bin, { withFileTypes: true })) {
+        if (!entry.isDirectory() || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(entry.name)) continue;
+        const path = join(bin, entry.name);
+        if (pending.has(path)) continue;
+        await clearDirectory(path).catch((error) => console.warn('worktree cleanup failed', path, error));
+      }
+    })
+    .catch((error) => console.warn('cannot scan removed worktrees', bin, error));
+  return cleaning;
+}
+
+async function clearDirectory(path: string) {
+  // Only directories need write permission. Files may be hard links to a package cache outside the worktree.
+  const proc = Bun.spawn(
+    ['/usr/bin/find', path, '-type', 'd', '!', '-perm', '-200', '-exec', '/bin/chmod', 'u+w', '{}', '+'],
+    { env: agentEnvironment(), stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' },
+  );
+  if (await proc.exited) throw Error('cannot make directories writable');
+  await rm(path, { recursive: true, force: true });
 }
 
 async function requireBranchName(repo: string, name: string): Promise<void> {

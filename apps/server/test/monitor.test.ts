@@ -139,6 +139,8 @@ describe('进程清单', () => {
       members: 3,
       rssBytes: 500_000_000,
       cpuPercent: null,
+      command: null,
+      commandSince: null,
       session: {
         id: idle.sessionId,
         name: idleRow.name,
@@ -162,13 +164,30 @@ describe('进程清单', () => {
     });
   });
 
-  it('断线后保留最后一份，stale 为 true', async () => {
+  it('带上最占 CPU 的命令和它的启动时间；都闲着是 null，旧设备不报这两项也是 null', async () => {
     const s = await startTestServer();
     const { dispatcher, sessionId } = await startSession(s);
-    await sample(s, dispatcher, [group({ sessionId })]);
+    const busy = { busyCommand: 'bun test --isolate', busyStartedAt: '2026-11-15T09:55:00.000Z' };
+    const seen = async (changes: Partial<MonitoredProcess>) => {
+      await sample(s, dispatcher, [group({ sessionId, ...changes })]);
+      const { command, commandSince } = (await monitorOf(s))!.processes[0]!;
+      return { command, commandSince };
+    };
+    expect(await seen(busy)).toEqual({ command: busy.busyCommand, commandSince: busy.busyStartedAt });
+    expect(await seen({ busyCommand: null, busyStartedAt: null })).toEqual({ command: null, commandSince: null });
+    expect(await seen({})).toEqual({ command: null, commandSince: null });
+  });
+
+  it('断线后保留最后一份，连同在跑的命令，stale 为 true', async () => {
+    const s = await startTestServer();
+    const { dispatcher, sessionId } = await startSession(s);
+    const busy = { busyCommand: 'bun test --isolate', busyStartedAt: '2026-11-15T09:55:00.000Z' };
+    await sample(s, dispatcher, [group({ sessionId, ...busy })]);
     await dispatcher.close();
     await waitFor(async () => (await monitorOf(s))?.stale || undefined, 'stale monitor');
-    expect((await monitorOf(s))!.processes).toHaveLength(1);
+    expect((await monitorOf(s))!.processes).toMatchObject([
+      { command: busy.busyCommand, commandSince: busy.busyStartedAt },
+    ]);
   });
 });
 

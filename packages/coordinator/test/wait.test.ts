@@ -10,6 +10,7 @@ import { DEVICE, seam, type WorldOptions } from './support/world.ts';
 // The wait check (kb/plans/2026-12-22-background-wait-check.md, acceptance criteria 1 to 8): a Worker whose
 // turn is over is asked to look at its background tasks by the age of the oldest, not by its own activity.
 // The Thread records it without waking the Router, which reads it with the Worker's reply.
+// One Router, the scripted: that the harness does the same is both.test.ts.
 
 const MIN = 60_000;
 const FAR = 100_000 * MIN;
@@ -76,15 +77,9 @@ const listed = (tasks: Task[]) => ({
   },
 });
 
-const ROUTERS = ['the harness', 'the scripted Router'] as const;
-
 /** A Worker in its first turn since T0; the Router opened it and is done. Only the stalls and the checks are near. */
-async function working(
-  kind: (typeof ROUTERS)[number],
-  options: WorldOptions = {},
-  agent: 'claude' | 'codex' = 'claude',
-) {
-  const scripted = kind === 'the scripted Router' ? new ScriptedRouter() : undefined;
+async function working(options: WorldOptions = {}, agent: 'claude' | 'codex' = 'claude') {
+  const scripted = new ScriptedRouter();
   const w = await seam(
     { clockEveryMs: 0, idleRemindMs: FAR, conversationIdleMs: FAR, quietMs: FAR, questionRemindMs: FAR, ...options },
     scripted,
@@ -92,12 +87,10 @@ async function working(
   const id = w.create();
   w.say(id, 'Start');
   await w.settle();
-  if (!scripted) await w.started(id);
   /** The Router reads what it was sent and does nothing. */
   const answer = async () => {
     while (w.attempts(id).some((attempt) => attempt.endedAt === null)) {
-      if (scripted) scripted.play();
-      else await w.turn(id);
+      scripted.play();
       await w.settle();
     }
   };
@@ -162,17 +155,17 @@ async function working(
 }
 
 /** The same with its turn over at once, waiting for the tasks. */
-async function waiting(kind: (typeof ROUTERS)[number], tasks: Task[] = [['ci', 0]], options: WorldOptions = {}) {
-  const t = await working(kind, options);
+async function waiting(tasks: Task[] = [['ci', 0]], options: WorldOptions = {}) {
+  const t = await working(options);
   await t.list(...tasks);
   await t.end();
   await t.answer();
   return t;
 }
 
-describe.each(ROUTERS)('the wait check, with %s', (kind) => {
+describe('the wait check', () => {
   it('asks the Worker at 20 minutes, records it, and leaves the Router alone until the reply', async () => {
-    const t = await waiting(kind);
+    const t = await waiting();
     await t.until(19);
     expect(t.inputs()).toHaveLength(1);
     expect(t.checks()).toEqual([]);
@@ -212,7 +205,7 @@ describe.each(ROUTERS)('the wait check, with %s', (kind) => {
   });
 
   it('asks again every 30 minutes and says which time it is', async () => {
-    const t = await waiting(kind);
+    const t = await waiting();
     await t.until(20);
     await t.reply();
     await t.until(50);
@@ -228,7 +221,7 @@ describe.each(ROUTERS)('the wait check, with %s', (kind) => {
   });
 
   it('doubles the span for a session whose cache lasts 5 minutes', async () => {
-    const t = await waiting(kind);
+    const t = await waiting();
     t.w.client
       .prepare("UPDATE as_sessions SET context_usage = json_set(coalesce(context_usage, '{}'), '$.cacheTtlMinutes', 5)")
       .run();
@@ -241,7 +234,7 @@ describe.each(ROUTERS)('the wait check, with %s', (kind) => {
   });
 
   it("keeps the time and the count through the Worker's own turns", async () => {
-    const t = await waiting(kind);
+    const t = await waiting();
     for (const minute of [12, 25, 41]) {
       await t.until(minute);
       expect(t.w.call(t.id, 'message_worker', { name, message: 'How is it going?' }).ok).toBe(true);
@@ -256,7 +249,7 @@ describe.each(ROUTERS)('the wait check, with %s', (kind) => {
   });
 
   it('goes on with the time and the count when the oldest ends and the next one ran at the last check', async () => {
-    const t = await waiting(kind, [
+    const t = await waiting([
       ['ci', 0],
       ['deploy', 15],
     ]);
@@ -273,7 +266,7 @@ describe.each(ROUTERS)('the wait check, with %s', (kind) => {
   });
 
   it('starts again from the oldest left when that began after the last check', async () => {
-    const t = await waiting(kind);
+    const t = await waiting();
     await t.until(20);
     await t.reply();
     await t.until(30);
@@ -288,7 +281,7 @@ describe.each(ROUTERS)('the wait check, with %s', (kind) => {
   });
 
   it('waits for a turn to end, then asks once and counts from then', async () => {
-    const t = await waiting(kind);
+    const t = await waiting();
     await t.until(15);
     t.w.call(t.id, 'message_worker', { name, message: 'Look at this.' });
     await t.w.settle();
@@ -306,7 +299,7 @@ describe.each(ROUTERS)('the wait check, with %s', (kind) => {
   });
 
   it('leaves a Worker the user has taken over alone until it is handed back', async () => {
-    const t = await waiting(kind);
+    const t = await waiting();
     await t.until(10);
     t.w.coordinators.takeOver(t.id, name);
     await t.until(40);
@@ -317,7 +310,7 @@ describe.each(ROUTERS)('the wait check, with %s', (kind) => {
   });
 
   it.each(['offline', 'halted'] as const)('does not ask over a device that cannot be reached (%s)', async (how) => {
-    const t = await waiting(kind);
+    const t = await waiting();
     await t.until(10);
     if (how === 'halted') t.w.device.halted = true;
     else t.w.device.disconnect();
@@ -331,7 +324,7 @@ describe.each(ROUTERS)('the wait check, with %s', (kind) => {
   });
 
   it('waits for a usage limit to pass', async () => {
-    const t = await working(kind);
+    const t = await working();
     await t.list(['ci', 0]);
     t.w.device.emit(t.sessionId, claude.rateLimit(new Date(at(60))));
     t.w.device.emit(t.sessionId, claude.result({ inputs: [t.inputs()[0]!.inputId], end: 'usage_limit' }));
@@ -345,7 +338,7 @@ describe.each(ROUTERS)('the wait check, with %s', (kind) => {
   });
 
   it('tells the Router of no stall while only background tasks run, and still of one in a turn', async () => {
-    const t = await waiting(kind);
+    const t = await waiting();
     await t.until(125);
     expect(t.stalls()).toEqual([]);
     expect(t.checks()).toHaveLength(4);
@@ -357,7 +350,7 @@ describe.each(ROUTERS)('the wait check, with %s', (kind) => {
   it('would have asked once at 17:31 on 2026-12-22, where the Router was told of three stalls', async () => {
     // T0 is 16:56. The script the Worker waited with began at 17:11; its own turns kept clearing the stall.
     const clock = (time: string) => (Number(time.slice(0, 2)) - 16) * 60 + Number(time.slice(3)) - 56;
-    const t = await waiting(kind);
+    const t = await waiting();
     const turn = async (time: string, reply: string, tasks: Task[]) => {
       await t.until(clock(time));
       t.w.call(t.id, 'message_worker', { name, message: 'Go on.' });
@@ -377,7 +370,7 @@ describe.each(ROUTERS)('the wait check, with %s', (kind) => {
   });
 
   it('leaves a Codex Worker as it was: told of a stall in its turn, never asked', async () => {
-    const t = await working(kind, {}, 'codex');
+    const t = await working({}, 'codex');
     await t.until(70);
     expect(t.stalls().map((entry) => entry.content.line)).toContain('silent');
     expect(t.stalls().map((entry) => entry.content.line)).toContain('turn');
@@ -385,7 +378,7 @@ describe.each(ROUTERS)('the wait check, with %s', (kind) => {
   });
 
   it('shows the wait as past its line from the time of the first check, counted from the oldest task', async () => {
-    const t = await waiting(kind, [['ci', 0]], { waitCheckMs: 5 * MIN });
+    const t = await waiting([['ci', 0]], { waitCheckMs: 5 * MIN });
     await t.until(4);
     expect(t.worker().stalled).toBeNull();
     await t.until(5);
@@ -394,7 +387,7 @@ describe.each(ROUTERS)('the wait check, with %s', (kind) => {
 
   it('keeps a description that may tell of a private file out of the record, not out of the question', async () => {
     const files = new FakeFiles();
-    const t = await waiting(kind, [['ci', 0]], { files, deviceFiles: new FakeDeviceFiles() });
+    const t = await waiting([['ci', 0]], { files, deviceFiles: new FakeDeviceFiles() });
     const file = files.keep(t.id, 'private-name.md', 'private');
     t.w.coordinators.takeOver(t.id, name);
     t.w.coordinators.say(t.id, 'Read it.', { to: name, via: 'session', takenOver: true, attachments: [file] });
@@ -407,7 +400,7 @@ describe.each(ROUTERS)('the wait check, with %s', (kind) => {
   });
 
   it('does not carry a check over to a new session: its tasks went with the old one', async () => {
-    const t = await waiting(kind);
+    const t = await waiting();
     await t.until(20);
     const check = t.inputs().at(-1)!;
     changeFacts(t.w.host.sessions!, () => ({
@@ -438,8 +431,8 @@ describe.each(ROUTERS)('the wait check, with %s', (kind) => {
 });
 
 /** Three commands in the background as claude tells of them, begun at T0: one prints, one does not, one's file is gone. */
-async function commands(kind: (typeof ROUTERS)[number], options: WorldOptions = {}) {
-  const t = await working(kind, options);
+async function commands(options: WorldOptions = {}) {
+  const t = await working(options);
   const names = ['printing', 'silent', 'lost'];
   const path = (task: string) => `/tmp/tasks/${task}.output`;
   const message = (body: Record<string, unknown>) => ({ name: 'session.message' as const, payload: { message: body } });
@@ -481,10 +474,10 @@ const PROCESS = {
   at: at(19.8),
 };
 
-describe.each(ROUTERS)('what there is to look into a wait with (criterion 9), with %s', (kind) => {
+describe('what there is to look into a wait with (criterion 9)', () => {
   it('a Worker read, alone and in the list: each command, how far its output has got, the process', async () => {
     const seen: string[] = [];
-    const t = await commands(kind, {
+    const t = await commands({
       waitCheckMs: FAR,
       sessionProcess: (sessionId) => {
         seen.push(sessionId);
@@ -512,14 +505,14 @@ describe.each(ROUTERS)('what there is to look into a wait with (criterion 9), wi
   });
 
   it('no sample, or no host that has one: no line of a process', async () => {
-    const none = await commands(kind, { waitCheckMs: FAR, sessionProcess: () => null });
+    const none = await commands({ waitCheckMs: FAR, sessionProcess: () => null });
     expect(none.read()).not.toContain('Process:');
     expect(none.list()).not.toContain('Process:');
-    expect((await commands(kind, { waitCheckMs: FAR })).read()).not.toContain('Process:');
+    expect((await commands({ waitCheckMs: FAR })).read()).not.toContain('Process:');
   });
 
   it('asked to look, the Worker is told which of its tasks has printed nothing', async () => {
-    const t = await commands(kind);
+    const t = await commands();
     await t.until(20);
     const told = t.inputs().at(-1)!.text.split('\n').filter((line) => line.startsWith('- '));
     expect(told).toEqual([
@@ -542,7 +535,7 @@ describe.each(ROUTERS)('what there is to look into a wait with (criterion 9), wi
 
   it.each(['taken over', 'sent a private file'] as const)('%s: neither command nor path, anywhere', async (how) => {
     const files = new FakeFiles();
-    const t = await commands(kind, { files, deviceFiles: new FakeDeviceFiles(), sessionProcess: () => PROCESS });
+    const t = await commands({ files, deviceFiles: new FakeDeviceFiles(), sessionProcess: () => PROCESS });
     t.w.coordinators.takeOver(t.id, name);
     if (how === 'sent a private file') {
       const file = files.keep(t.id, 'private-name.md', 'private');
@@ -564,7 +557,7 @@ describe.each(ROUTERS)('what there is to look into a wait with (criterion 9), wi
   });
 
   it('a record from before has none of it, and reads as it did', async () => {
-    const t = await waiting(kind, [['ci', 0]], { waitCheckMs: FAR });
+    const t = await waiting([['ci', 0]], { waitCheckMs: FAR });
     await t.until(20);
     const text = (t.w.call(t.id, 'read', { id: name }) as { text: string }).text;
     expect(text).toContain(`Background tasks: 1\n- Wait for ci · running for 20 minutes (since ${T0})`);

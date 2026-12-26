@@ -15,6 +15,7 @@ import {
 } from '../../lib/coordinator-home.ts';
 import type { ProjectChoice } from '../../lib/coordinator-view.ts';
 import { HoverTip } from './HoverTip.tsx';
+import { KindMark } from './KindMark.tsx';
 import { Ic } from './parts.tsx';
 import { routerOverrides } from '../../lib/deck-composer.ts';
 import { useCoordinatorPrefetch } from '../../app/coordinator-prefetch.ts';
@@ -23,6 +24,7 @@ import { modelRow } from '../../lib/start-preference.ts';
 import { useAgentDirectory } from '../session/AgentSelector.tsx';
 import { CoordinatorModelPicker } from './Models.tsx';
 import { FeatureChoice, RouterModeChoice } from './RouterModeChoice.tsx';
+import { MutedName, MuteWords } from './NoticeMute.tsx';
 import { middleButton } from './window.ts';
 import './coordinator.css';
 import './mobile.css';
@@ -254,7 +256,7 @@ export function CoordinatorHomePage({
                               <span className="si si-waiting_user" role="img" aria-label="等你回答" />
                             ) : item.kind === 'review' ? (
                               <span className="amber" role="img" aria-label="等你审阅">
-                                <Ic name="doc" />
+                                {item.report ? <KindMark kind={item.report} waits named /> : <Ic name="doc" />}
                               </span>
                             ) : (
                               <span className="si si-error" role="img" aria-label="出错" />
@@ -468,6 +470,7 @@ function HomeRow({
   prefetch: ReturnType<typeof useCoordinatorPrefetch>;
 }) {
   const look = homeRow(row, now);
+  const mute = row.state === 'ended' ? null : row.noticeMute;
   return (
     <button
       type="button"
@@ -480,7 +483,9 @@ function HomeRow({
         <span className={`si si-${look.icon}`} aria-hidden="true" />
       </span>
       <span className="main">
-        <span className={`t1${look.untitled || look.icon === 'ended' ? ' c2' : ''}`}>{look.title}</span>
+        <span className={`t1${look.untitled || look.icon === 'ended' ? ' c2' : ''}`}>
+          <MutedName mute={mute}>{look.title}</MutedName>
+        </span>
         <span className="t2">
           {look.line}
           {look.wait ? <span className={`sep-dot ${look.wait.tone}`}>{look.wait.text}</span> : null}
@@ -489,6 +494,7 @@ function HomeRow({
               {mark}
             </span>
           ))}
+          <MuteWords mute={mute} />
         </span>
       </span>
       <span className="tm">{look.ago}</span>

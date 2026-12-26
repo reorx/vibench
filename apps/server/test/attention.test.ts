@@ -3,12 +3,14 @@ import { eq } from 'drizzle-orm';
 import { describe, expect, it, vi } from '@vibench/test-kit';
 import { issueRunActivities, issueAttentionSpans, issueRuns, sessions, type AttentionAction, type AttentionReason } from '../src/db/schema.ts';
 import { clearAttention, raiseAttention } from '../src/domain/issue-sessions/attention.ts';
+import { runOf } from '../src/domain/issue-sessions/runs.ts';
 import { latestActivity, planTitle, recordActivity } from '../src/domain/issue-sessions/activities.ts';
-import { getIssue, getItems, startSession, startTestServer, waitFor, type TestServer } from './support/harness.ts';
+import { createIssue, createProject, getIssue, getItems, startSession, startTestServer, waitFor, type TestServer } from './support/harness.ts';
 import { emitQuestion, livePlanQuestion, REQUEST_ID } from './support/questions.ts';
 import { emitPlan, planVersionPath } from './support/plans.ts';
 import { sleep } from './support/wait.ts';
 import { byEngine } from './support/differences.ts';
+import { Limits } from './support/issue-bench.ts';
 import { issueService, replicated, runEngine, settlesThere, startedBy } from './support/engine.ts';
 import { restartDispatcher } from './support/restart.ts';
 import { loadFixture } from './support/fixtures.ts';
@@ -23,8 +25,8 @@ function activities(server: TestServer, issueId: string) {
     }));
 }
 
-async function asked() {
-  const server = await startTestServer();
+async function asked(limits?: Limits) {
+  const server = await startTestServer({}, undefined, limits ? { issueSessions: { timers: limits } } : {});
   server.clock.freeze();
   const running = await startSession(server, { planMode: true });
   emitQuestion(running.dispatcher, running.sessionId, livePlanQuestion());
@@ -50,6 +52,12 @@ async function turnOver(dispatcher: Awaited<ReturnType<typeof startSession>>['di
   await replicated(dispatcher, sessionId);
 }
 
+/** The request under way has come to its wait on the device, whose time limit then runs out. */
+async function runsOut(limits: Limits) {
+  await waitFor(() => limits.waiting > 0, 'the wait on the device');
+  limits.expire();
+}
+
 const answer = { answers: [{ question: 0, labels: ['先只做映射（推荐）'] }] };
 const clears: [AttentionReason, AttentionAction[]][] = [
   ['question', ['answer']], ['plan', ['revise', 'execute']], ['error', ['retry', 'resume', 'message']],
@@ -57,39 +65,77 @@ const clears: [AttentionReason, AttentionAction[]][] = [
 ];
 
 describe('关注规则：事务内置位和清除', () => {
-  it('同一时间的活动按写入顺序找最近一条，不能按随机 ID 排序', async () => {
+  it('Issue 映射总是包含三个字段，事务回滚不留下活动或关注；同一时间的活动按写入顺序找最近一条，不能按随机 ID 排序；turn_end → error → plan → question 只升级原因，不重置区间；draft、done、cancelled 不置位', async () => {
     const server = await startTestServer();
     const { issue, sessionId } = await startSession(server);
-    const timestamp = server.clock.now().toISOString();
+    expect(await getIssue(server, issue.id)).toMatchObject({ endedAt: null, run: { attention: null, shelf: null } });
+    const before = activities(server, issue.id);
+    expect(() => server.runtime.db.transaction(tx => {
+      const activity = recordActivity(tx, { issueId: issue.id, kind: 'error', data: { text: 'rollback' } }, server.clock.now().toISOString());
+      raiseAttention(tx, issue.id, 'error', { activityId: activity.id }, server.clock.now().toISOString());
+      throw new Error('rollback');
+    })).toThrow('rollback');
+    expect((await getIssue(server, issue.id)).run.attention).toBeNull();
+    expect(activities(server, issue.id)).toEqual(before);
+
+    const now = server.clock.now().toISOString();
     server.runtime.db.insert(issueRunActivities).values([
-      { position: nextPosition(server.runtime.db), id: 'act_zzz', issueId: issue.id, sessionId, kind: 'interrupt', data: {}, createdAt: timestamp, updatedAt: timestamp },
-      { position: nextPosition(server.runtime.db), id: 'act_aaa', issueId: issue.id, sessionId, kind: 'interrupt', data: {}, createdAt: timestamp, updatedAt: timestamp },
+      { position: nextPosition(server.runtime.db), id: 'act_zzz', issueId: issue.id, sessionId, kind: 'interrupt', data: {}, createdAt: now, updatedAt: now },
+      { position: nextPosition(server.runtime.db), id: 'act_aaa', issueId: issue.id, sessionId, kind: 'interrupt', data: {}, createdAt: now, updatedAt: now },
     ]).run();
     expect(latestActivity(server.runtime.db, sessionId, 'interrupt')?.id).toBe('act_aaa');
-  });
-  it.each(clears.flatMap(([reason, actions]) => actions.map(action => [reason, action] as const)))('%s 在 %s 成功后清除，并结束活动关注区间', async (reason, action) => {
-    const server = await startTestServer();
-    const { issue, sessionId } = await startSession(server);
-    const timestamp = server.clock.now().toISOString();
-    server.runtime.db.transaction(tx => {
-      const activity = recordActivity(tx, { issueId: issue.id, sessionId, kind: 'agent_reply', data: { excerpt: '完成', length: 2 } }, timestamp);
-      raiseAttention(tx, issue.id, reason, { activityId: activity.id }, timestamp);
-      clearAttention(tx, issue.id, { by: 'user', actions: [action] }, timestamp);
-    });
-    expect((await getIssue(server, issue.id)).run.attention).toBeNull();
-    expect(activities(server, issue.id).find(row => row.kind === 'agent_reply')).toMatchObject({ attentionSince: timestamp, attentionUntil: timestamp, attentionOutcome: 'handled' });
+
+    server.clock.freeze();
+    const since = server.clock.now().toISOString();
+    server.runtime.db.transaction(tx => raiseAttention(tx, issue.id, 'turn_end', {}, since));
+    for (const reason of ['error', 'plan', 'question'] as const) {
+      server.clock.advance(1000);
+      server.runtime.db.transaction(tx => {
+        // Keep the old high-priority reason valid while testing an upgrade.
+        tx.update(issueRuns).set({ status: 'error' }).where(eq(issueRuns.issueId, issue.id)).run();
+        raiseAttention(tx, issue.id, reason, {}, server.clock.now().toISOString());
+      });
+      expect((await getIssue(server, issue.id)).run.attention).toMatchObject({ reason, since });
+    }
+
+    server.runtime.db.transaction(tx => clearAttention(tx, issue.id, { by: 'ended' }, server.clock.now().toISOString()));
+    for (const status of ['draft', 'done', 'cancelled'] as const) {
+      server.runtime.db.transaction(tx => {
+        tx.update(issueRuns).set({ status }).where(eq(issueRuns.issueId, issue.id)).run();
+        expect(raiseAttention(tx, issue.id, 'error', {}, server.clock.now().toISOString()), status).toEqual([]);
+      });
+      expect((await getIssue(server, issue.id)).run.attention, status).toBeNull();
+    }
   });
 
-  it.each(clears)('%s 不被无关操作清除', async (reason, allowed) => {
+  // Rules in one transaction each: one Server and one Issue, its attention cleared between the rows.
+  it('每种原因：自己的操作成功后清除并结束活动关注区间，无关操作不清除', async () => {
     const server = await startTestServer();
-    const { issue } = await startSession(server);
-    const timestamp = server.clock.now().toISOString();
-    const actions = (['answer', 'revise', 'execute', 'retry', 'resume', 'message'] as AttentionAction[]).filter(action => !allowed.includes(action));
-    server.runtime.db.transaction(tx => {
-      raiseAttention(tx, issue.id, reason, {}, timestamp);
-      clearAttention(tx, issue.id, { by: 'user', actions }, timestamp);
-    });
-    expect((await getIssue(server, issue.id)).run.attention).toMatchObject({ reason, since: timestamp });
+    const { issue, sessionId } = await startSession(server);
+    const all: AttentionAction[] = ['answer', 'revise', 'execute', 'retry', 'resume', 'message'];
+    for (const [reason, allowed] of clears) {
+      for (const action of allowed) {
+        const timestamp = server.clock.now().toISOString();
+        let id = '';
+        server.runtime.db.transaction(tx => {
+          const activity = recordActivity(tx, { issueId: issue.id, sessionId, kind: 'agent_reply', data: { excerpt: '完成', length: 2 } }, timestamp);
+          id = activity.id;
+          raiseAttention(tx, issue.id, reason, { activityId: id }, timestamp);
+          expect(runOf(tx, issue.id).attentionReason).toBe(reason);
+          clearAttention(tx, issue.id, { by: 'user', actions: [action] }, timestamp);
+        });
+        expect((await getIssue(server, issue.id)).run.attention, `${reason} ${action}`).toBeNull();
+        expect(activities(server, issue.id).find(row => row.id === id), `${reason} ${action}`).toMatchObject({ kind: 'agent_reply', attentionSince: timestamp, attentionUntil: timestamp, attentionOutcome: 'handled' });
+      }
+      const timestamp = server.clock.now().toISOString();
+      server.runtime.db.transaction(tx => {
+        raiseAttention(tx, issue.id, reason, {}, timestamp);
+        clearAttention(tx, issue.id, { by: 'user', actions: all.filter(action => !allowed.includes(action)) }, timestamp);
+      });
+      expect((await getIssue(server, issue.id)).run.attention, reason).toMatchObject({ reason, since: timestamp });
+      server.runtime.db.transaction(tx => clearAttention(tx, issue.id, { by: 'ended' }, timestamp));
+      expect((await getIssue(server, issue.id)).run.attention, reason).toBeNull();
+    }
   });
 
   it('高优先级升级保留第一次 since 和活动锚点；相同原因和较低优先级不修改', async () => {
@@ -104,24 +150,6 @@ describe('关注规则：事务内置位和清除', () => {
     expect(activities(server, issue.id).find(row => row.id === anchor.id)?.attentionSince).toBe(before.run.attention.since);
   });
 
-  it('turn_end → error → plan → question 只升级原因，不重置区间', async () => {
-    const server = await startTestServer();
-    const { issue, sessionId } = await startSession(server);
-    server.clock.freeze();
-    const since = server.clock.now().toISOString();
-    server.runtime.db.transaction(tx => raiseAttention(tx, issue.id, 'turn_end', {}, since));
-    for (const reason of ['error', 'plan', 'question'] as const) {
-      server.clock.advance(1000);
-      server.runtime.db.transaction(tx => {
-        // Keep the old high-priority reason valid while testing an upgrade.
-        tx.update(issueRuns).set({ status: 'error' }).where(eq(issueRuns.issueId, issue.id)).run();
-        raiseAttention(tx, issue.id, reason, {}, server.clock.now().toISOString());
-      });
-      expect((await getIssue(server, issue.id)).run.attention).toMatchObject({ reason, since });
-    }
-    expect(sessionId).toBeTruthy();
-  });
-
   it('旧请求已不在等待时允许降级，保留 since', async () => {
     const { server, issue } = await asked();
     const before = await getIssue(server, issue.id);
@@ -133,17 +161,7 @@ describe('关注规则：事务内置位和清除', () => {
     expect((await getIssue(server, issue.id)).run.attention).toMatchObject({ reason: 'turn_end', since: before.run.attention.since });
   });
 
-  it.each(['draft', 'done', 'cancelled'] as const)('%s 不置位', async status => {
-    const server = await startTestServer();
-    const { issue } = await startSession(server);
-    server.runtime.db.transaction(tx => {
-      tx.update(issueRuns).set({ status }).where(eq(issueRuns.issueId, issue.id)).run();
-      expect(raiseAttention(tx, issue.id, 'error', {}, server.clock.now().toISOString())).toEqual([]);
-    });
-    expect((await getIssue(server, issue.id)).run.attention).toBeNull();
-  });
-
-  it('搁置保留状态类别、记录 shelved 区间；Agent 工作保留标签，成功用户操作去掉标签', async () => {
+  it('搁置保留状态类别、记录 shelved 区间；Agent 工作保留标签，成功用户操作、新停止事件和结束去掉标签', async () => {
     const { server, issue, sessionId } = await asked();
     const before = await getIssue(server, issue.id);
     const now = server.clock.now().toISOString();
@@ -154,23 +172,22 @@ describe('关注规则：事务内置位和清除', () => {
     expect((await getIssue(server, issue.id)).run.shelf).not.toBeNull();
     await issueService(server).sendMessage(sessionId, '继续');
     await waitFor(async () => (await getIssue(server, issue.id)).run.shelf === null || undefined, 'the shelf emptied');
-  });
 
-  it('结束清除搁置；新停止事件清除搁置并重新计时', async () => {
-    const { server, issue } = await asked();
-    const now = server.clock.now().toISOString();
+    // A new stop ends the shelf too, and the time starts again; so does the issue's end.
+    server.runtime.db.transaction(tx => raiseAttention(tx, issue.id, 'question', {}, now));
+    expect((await getIssue(server, issue.id)).run.attention).not.toBeNull();
     server.runtime.db.transaction(tx => {
       clearAttention(tx, issue.id, { by: 'shelved' }, now);
       raiseAttention(tx, issue.id, 'turn_end', {}, now);
     });
-    expect((await getIssue(server, issue.id)).run.shelf).toBeNull();
+    expect((await getIssue(server, issue.id)).run).toMatchObject({ shelf: null, attention: { reason: 'turn_end' } });
     server.runtime.db.transaction(tx => clearAttention(tx, issue.id, { by: 'ended' }, now));
     expect((await getIssue(server, issue.id)).run).toMatchObject({ attention: null, shelf: null });
   });
 });
 
 describe('关注接线：真实 HTTP + 假 Dispatcher', () => {
-  it('agent_reply 活动摘要前 300 个字符，长度和会话条目保留完整回复', async () => {
+  it('活动摘要前 300 个字符，长度和会话条目保留全文：agent_reply 和 user_message', async () => {
     const server = await startTestServer();
     const { dispatcher, issue, sessionId } = await startSession(server);
     const text = '长回复内容'.repeat(80) + '结尾';
@@ -180,18 +197,14 @@ describe('关注接线：真实 HTTP + 假 Dispatcher', () => {
     const reply = activities(server, issue.id).find(row => row.kind === 'agent_reply')!;
     expect(reply.data).toEqual({ excerpt: text.slice(0, 300), length: text.length });
     expect((await getItems(server, sessionId)).find(item => item.id === reply.sessionItemId)).toMatchObject({ kind: 'assistant_text', text });
-  });
 
-  it('user_message 活动摘要前 300 个字符，长度和会话条目保留完整消息', async () => {
-    const server = await startTestServer();
-    const { issue, sessionId } = await startSession(server);
-    const text = '长消息内容'.repeat(80) + '结尾';
-    const { item } = await issueService(server).sendMessage(sessionId, text);
+    const words = '长消息内容'.repeat(80) + '结尾';
+    const { item } = await issueService(server).sendMessage(sessionId, words);
     if (!item) throw new Error('expected delivered input');
     const message = activities(server, issue.id).find(row => row.kind === 'user_message')!;
-    expect(message.data).toEqual({ excerpt: text.slice(0, 300), length: text.length });
+    expect(message.data).toEqual({ excerpt: words.slice(0, 300), length: words.length });
     expect(message.sessionItemId).toBe(item.id);
-    expect((await getItems(server, sessionId)).find(row => row.id === item.id)).toMatchObject({ kind: 'user_message', text });
+    expect((await getItems(server, sessionId)).find(row => row.id === item.id)).toMatchObject({ kind: 'user_message', text: words });
   });
 
   it('新回合结束抢在消息成功回执前到达时，不清除新停止的关注', async () => {
@@ -215,20 +228,6 @@ describe('关注接线：真实 HTTP + 假 Dispatcher', () => {
       'the message delivered',
     );
     expect((await getIssue(server, issue.id)).run.attention).toEqual(before);
-  });
-
-  it('Issue 映射总是包含三个字段，事务回滚不留下活动或关注', async () => {
-    const server = await startTestServer();
-    const { issue } = await startSession(server);
-    expect(await getIssue(server, issue.id)).toMatchObject({ endedAt: null, run: { attention: null, shelf: null } });
-    const before = activities(server, issue.id);
-    expect(() => server.runtime.db.transaction(tx => {
-      const activity = recordActivity(tx, { issueId: issue.id, kind: 'error', data: { text: 'rollback' } }, server.clock.now().toISOString());
-      raiseAttention(tx, issue.id, 'error', { activityId: activity.id }, server.clock.now().toISOString());
-      throw new Error('rollback');
-    })).toThrow('rollback');
-    expect((await getIssue(server, issue.id)).run.attention).toBeNull();
-    expect(activities(server, issue.id)).toEqual(before);
   });
 
   it('消息失败不清除关注或搁置，成功之后才清除；记录消息送达状态', async () => {
@@ -263,29 +262,6 @@ describe('关注接线：真实 HTTP + 假 Dispatcher', () => {
     expect(messages.map(row => row.data)).toEqual([
       { excerpt: '失败消息', length: 4 }, { excerpt: '再失败', length: 3 }, { excerpt: '成功消息', length: 4 },
     ]);
-  });
-
-  it('执行 plan 停止失败保留关注，启动成功清除', async () => {
-    // Not the whole wait for the end the device engine gives a stop (spec 时限表).
-    const server = await startTestServer({}, undefined, { issueSessions: { stopWaitMs: 300 } });
-    const { dispatcher, issue, sessionId } = await startSession(server, { planMode: true });
-    emitPlan(dispatcher, sessionId);
-    await dispatcher.waitForAck(sessionId, 2);
-    const before = (await getIssue(server, issue.id)).run.attention;
-    const path = await planVersionPath(server, issue.id);
-    dispatcher.timeOut('session.stop');
-    expect((await server.api.post(`${path}/execute`)).status).toBe(byEngine('stop-waits-for-end', { legacy: 504, device: 409 }));
-    expect((await getIssue(server, issue.id)).run.attention).toEqual(before);
-    dispatcher.on('session.stop', command => {
-      dispatcher.emit('event.session.ended.stopped', { sessionId });
-      return { kind: 'result', name: command.name, ok: true, payload: {} };
-    });
-    expect((await server.api.post(`${path}/execute`)).status).toBe(200);
-    expect((await getIssue(server, issue.id)).run.attention).toBeNull();
-    // Superseded plan events remain history, but cannot resurrect planning attention.
-    emitPlan(dispatcher, sessionId, { requestId: 'late-plan' });
-    await dispatcher.waitForAck(sessionId, 4);
-    expect((await getIssue(server, issue.id)).run.attention).toBeNull();
   });
 
   it('自动恢复失败记 error，活动锚点与原始错误一同写入', async () => {
@@ -389,19 +365,21 @@ describe('关注接线：真实 HTTP + 假 Dispatcher', () => {
   });
 
   it('回答超时不清除，since 和活动 outcome 不变', async () => {
-    const { server, dispatcher, issue, sessionId } = await asked();
+    const limits = new Limits();
+    const { server, dispatcher, issue, sessionId } = await asked(limits);
     const before = (await getIssue(server, issue.id)).run.attention;
     dispatcher.timeOut('session.answer');
     // A command that outlives its time limit goes on at the device and is answered as sent (stop-ack-later).
-    expect((await server.api.post(`/api/sessions/${sessionId}/requests/${REQUEST_ID}/answer`, answer)).status).toBe(
-      byEngine('stop-ack-later', { legacy: 504, device: 200 }),
-    );
+    const answered = server.api.post(`/api/sessions/${sessionId}/requests/${REQUEST_ID}/answer`, answer);
+    await runsOut(limits);
+    expect((await answered).status).toBe(byEngine('stop-ack-later', { legacy: 504, device: 200 }));
     expect((await getIssue(server, issue.id)).run.attention).toEqual(before);
     expect(activities(server, issue.id).find(row => row.kind === 'question')?.attentionOutcome).toBeNull();
   });
 
-  it('plan 批注成功清除；V2 重新计时', async () => {
-    const server = await startTestServer();
+  it('plan 批注成功清除；V2 重新计时；执行它：停止失败保留关注，启动成功清除', async () => {
+    const limits = new Limits();
+    const server = await startTestServer({}, undefined, { issueSessions: { timers: limits } });
     server.clock.freeze();
     const { dispatcher, issue, sessionId } = await startSession(server, { planMode: true });
     emitPlan(dispatcher, sessionId);
@@ -414,17 +392,38 @@ describe('关注接线：真实 HTTP + 假 Dispatcher', () => {
     emitPlan(dispatcher, sessionId, { requestId: 'plan-v2' });
     await dispatcher.waitForAck(sessionId, 3);
     expect((await getIssue(server, issue.id)).run.attention).toMatchObject({ reason: 'plan', since: server.clock.now().toISOString() });
+
+    const before = (await getIssue(server, issue.id)).run.attention;
+    const second = path.replace(/1$/, '2');
+    dispatcher.timeOut('session.stop');
+    const refused = server.api.post(`${second}/execute`);
+    await runsOut(limits);
+    expect((await refused).status).toBe(byEngine('stop-waits-for-end', { legacy: 504, device: 409 }));
+    expect((await getIssue(server, issue.id)).run.attention).toEqual(before);
+    dispatcher.on('session.stop', command => {
+      dispatcher.emit('event.session.ended.stopped', { sessionId });
+      return { kind: 'result', name: command.name, ok: true, payload: {} };
+    });
+    expect((await startedBy(server, server.api.post(`${second}/execute`), dispatcher)).status).toBe(200);
+    expect((await getIssue(server, issue.id)).run.attention).toBeNull();
+    // Superseded plan events remain history, but cannot resurrect planning attention.
+    emitPlan(dispatcher, sessionId, { requestId: 'late-plan' });
+    await dispatcher.waitForAck(sessionId, 5);
+    expect((await getIssue(server, issue.id)).run.attention).toBeNull();
   });
 
   it('plan 批注失败保留关注', async () => {
-    const server = await startTestServer();
+    const limits = new Limits();
+    const server = await startTestServer({}, undefined, { issueSessions: { timers: limits } });
     const { dispatcher, issue, sessionId } = await startSession(server, { planMode: true });
     emitPlan(dispatcher, sessionId);
     await dispatcher.waitForAck(sessionId, 2);
     const path = await planVersionPath(server, issue.id);
     dispatcher.timeOut('session.answer');
     // A command that outlives its time limit goes on at the device and is answered as sent (stop-ack-later).
-    expect((await server.api.post(`${path}/revise`, { annotations: [], comment: '修改' })).status).toBe(byEngine('stop-ack-later', { legacy: 504, device: 200 }));
+    const revised = server.api.post(`${path}/revise`, { annotations: [], comment: '修改' });
+    await runsOut(limits);
+    expect((await revised).status).toBe(byEngine('stop-ack-later', { legacy: 504, device: 200 }));
     expect((await getIssue(server, issue.id)).run.attention?.reason).toBe('plan');
     // The old way's version is still waiting and can be sent back again; the device's is on its way.
   });
@@ -486,14 +485,20 @@ describe('关注接线：真实 HTTP + 假 Dispatcher', () => {
     expect((await getIssue(server, issue.id)).run.attention).toBeNull();
   });
 
-  it.each(['failed', 'exited', 'stopped'] as const)('进程 %s 的关注规则', async reason => {
+  it('进程 failed、exited、stopped 的关注规则', async () => {
     const server = await startTestServer();
-    const { dispatcher, issue, sessionId } = await startSession(server);
-    const event = dispatcher.emit('event.session.ended.failed', { sessionId, payload: { reason } } as never);
-    await dispatcher.waitForAck(sessionId, event.seq);
-    // A process that exits at work is brought back by the device, once (restart-lost-twice): the turn did not end.
-    const exited = byEngine('restart-lost-twice', { legacy: 'turn_end', device: null });
-    expect((await getIssue(server, issue.id)).run.attention?.reason ?? null).toBe(reason === 'failed' ? 'error' : reason === 'exited' ? exited : null);
+    const dispatcher = await server.connectDispatcher();
+    for (const reason of ['failed', 'exited', 'stopped'] as const) {
+      const project = await createProject(server, `/Users/me/Code/${reason}`);
+      const issue = await startedBy(server, createIssue(server, project.id, { start: true }), dispatcher);
+      const sessionId: string = issue.run.session.id;
+      await dispatcher.waitForAck(sessionId, 1);
+      const event = dispatcher.emit('event.session.ended.failed', { sessionId, payload: { reason } } as never);
+      await dispatcher.waitForAck(sessionId, event.seq);
+      // A process that exits at work is brought back by the device, once (restart-lost-twice): the turn did not end.
+      const exited = byEngine('restart-lost-twice', { legacy: 'turn_end', device: null });
+      expect((await getIssue(server, issue.id)).run.attention?.reason ?? null, reason).toBe(reason === 'failed' ? 'error' : reason === 'exited' ? exited : null);
+    }
   });
 
   it('Issue 正在结束时（quiet）仍写活动但不置位，旧会话的事件不能改当前关注', async () => {

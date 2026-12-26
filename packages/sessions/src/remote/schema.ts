@@ -144,6 +144,7 @@ export const asCommands = sqliteTable(
   (table) => [
     uniqueIndex('as_commands_key').on(table.sessionId, table.key),
     index('as_commands_open').on(table.state, table.sessionId, table.id),
+    index('as_commands_word').on(table.sessionId, table.kind, table.state, table.key, table.createdAt),
   ],
 );
 

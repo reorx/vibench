@@ -61,3 +61,6 @@ export-page /vb/worktrees/app/export-page · vibench/export-page from master · 
 import-page /vb/worktrees/app/import-page · vibench/import-page from master · made by Worker importer of Coordinator crd_2 "Second" · everything committed is in master, nothing uncommitted (seen 2026-12-01T10:02:00.000Z)
 notes /vb/worktrees/app/notes · vibench/notes from master · made by the Router · recycled 2026-12-01T10:12:00.000Z, branch deleted, its tmp/ is in /work/app/tmp/2026-12-01-notes
 old-page /code/app-t160 · t160-page from master · made by the Router · recycled 2026-12-01T10:09:00.000Z, branch t160-page kept
+
+### removal in progress
+Worktree export-page is still being removed. The result will be recorded automatically. Check list with what "worktrees" and archived true. No need to call remove_worktree again.

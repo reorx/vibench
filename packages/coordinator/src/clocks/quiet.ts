@@ -120,8 +120,8 @@ function ballFacts(
 
 /**
  * Whether an entry after the watermark is one for the Router to act on or reply to. Words cancelled are not, nor are the
- * checks of the Tasks and the Flags (task-check.ts, flag-check.ts): they too say that nothing moves, and would have the
- * quiet count from the start.
+ * checks of the Tasks, the Flags and the files (task-check.ts, flag-check.ts, file-check.ts): they too say that nothing
+ * moves, and would have the quiet count from the start.
  */
 function stirredAfter(tx: Tx, coordinatorId: string, watermark: number): boolean {
   return (
@@ -134,7 +134,7 @@ function stirredAfter(tx: Tx, coordinatorId: string, watermark: number): boolean
           gt(crdEntries.seq, watermark),
           inArray(crdEntries.expects, ['act', 'reply']),
           notCancelled(),
-          sql`coalesce(json_extract(${crdEntries.content}, '$.event'), '') not in ('task_check', 'flag_check')`,
+          sql`coalesce(json_extract(${crdEntries.content}, '$.event'), '') not in ('task_check', 'flag_check', 'file_check')`,
         ),
       )
       .limit(1)

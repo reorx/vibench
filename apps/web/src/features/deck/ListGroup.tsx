@@ -2,6 +2,8 @@ import { ArrowDownNarrowWide, ArrowDownWideNarrow, ChevronRight, ListTree } from
 import { type ReactNode, useRef } from 'react';
 import { flushSync } from 'react-dom';
 import { HoverTip } from '@/features/coordinator/HoverTip.tsx';
+import { MuteMark } from '@/features/coordinator/NoticeMute.tsx';
+import type { CoordinatorNoticeMute } from '@/lib/api/types.ts';
 
 // What 「等你处理」 and 「进行中的 Coordinator」 have in common: the two buttons at the end of the title, and a group.
 
@@ -46,9 +48,10 @@ export function ListOrder<View extends ListView>({
   );
 }
 
-/** `count`: said once it is folded. `note`: at the right end of the name. */
+/** `mute`: of the Coordinator the group is. `count`: said once it is folded. `note`: at the right end of the name. */
 export function ListGroup({
   name,
+  mute,
   count,
   note,
   open,
@@ -56,6 +59,7 @@ export function ListGroup({
   children,
 }: {
   name: string;
+  mute?: CoordinatorNoticeMute | null;
   count: number;
   note?: string;
   open: boolean;
@@ -72,6 +76,7 @@ export function ListGroup({
     <div ref={box} className="dk-group" role="group" aria-label={name}>
       <button type="button" className="dk-group-name" aria-expanded={open} onClick={press}>
         <span className="nm">{name}</span>
+        <MuteMark mute={mute} />
         {!open && <span className="n">· {count}</span>}
         <ChevronRight aria-hidden size={12} />
         {note !== undefined && <span className="pj">{note}</span>}

@@ -80,20 +80,20 @@ export function observeWorktree(
 }
 
 /** One that can be worked in now, as far as is known; nothing is asked of the device. */
-export function usableWorktree(
-  ctx: Ctx,
-  tx: Tx,
-  { coordinator, by }: WorktreeMaker,
-  name: string,
-): WorktreeRow {
+export function usableWorktree(ctx: Ctx, tx: Tx, { coordinator, by }: WorktreeMaker, name: string): WorktreeRow {
   if (!worktreesFor(ctx, coordinator)) refuse({ kind: 'worktree_unavailable' });
   const caller = callerOf(by);
   const row = worktreeRow(tx, worktreeKey(coordinator, name));
   if (!row) refuse({ kind: 'worktree_unknown', name, caller });
   if (row.recycledAt) refuse({ kind: 'worktree_recycled', name, caller });
+  checkDirectory(ctx, row, caller);
+  return row;
+}
+
+export function checkDirectory(ctx: Ctx, row: WorktreeRow, caller: 'worker' | 'router'): void {
+  const { name } = row;
   if (ctx.worktrees.removing.has(worktreeId(row))) refuse({ kind: 'worktree_removing', name });
   if (row.observation?.exists === false) refuse({ kind: 'worktree_missing', name, path: row.path, caller });
-  return row;
 }
 
 /** After a turn of a Worker: what git says of every worktree it has to do with, once this transaction is over. */
@@ -294,11 +294,12 @@ export function removeWorktree(
   { by, discard, may }: { by: string; discard: boolean; may(row: WorktreeRow, uses: RelatedUse[]): void },
 ): Promise<WorktreeRow> {
   return oneByOne(ctx, key, async () => {
+    if (ctx.closed) refuse({ kind: 'worktree_unavailable' });
     const id = worktreeId(key);
     const row = worktreeRow(ctx.db, key);
     if (!row || !ctx.host.worktrees) refuse({ kind: 'worktree_unavailable' });
     if (row.recycledAt) refuse({ kind: 'worktree_removed', name: row.name });
-    may(row, usesOf(ctx.db, key));
+    may(row, usesOf(ctx.db, row));
     const { deviceId, repoPath, name, path, branch, target } = row;
     ctx.worktrees.removing.add(id);
     const answer = await ctx.host.worktrees
@@ -312,10 +313,12 @@ export function removeWorktree(
         preserveTmpTo: preservedPath(ctx, key),
       })
       .finally(() => ctx.worktrees.removing.delete(id));
+    if (ctx.closed) refuse({ kind: 'worktree_unavailable' });
     if (!answer.ok) {
       patchWorktree(ctx.db, key, { problem: problemText(answer.error) });
       if (answer.error.code === 'worktree_dirty') refuse({ kind: 'worktree_dirty', name, files: answer.error.detail });
-      refuse({ kind: 'worktree_failed', action: 'remove', name, problem: problemText(answer.error) });
+      const unanswered = answer.error.code === 'command_timeout' || answer.error.code === 'dispatcher_disconnected';
+      refuse({ kind: 'worktree_failed', action: 'remove', name, problem: problemText(answer.error), unanswered });
     }
     const { branchDeleted, preserved } = answer.payload;
     patchWorktree(ctx.db, key, {
@@ -325,7 +328,7 @@ export function removeWorktree(
       branchDeleted,
       preservedPath: preserved,
     });
-    tellUsers(ctx, row, usesOf(ctx.db, key));
+    tellUsers(ctx, row, usesOf(ctx.db, row));
     return worktreeRow(ctx.db, key)!;
   });
 }

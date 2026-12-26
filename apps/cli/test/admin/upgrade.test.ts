@@ -1,15 +1,16 @@
-// `vibench upgrade` (spec C3): the transaction on fake packages, with the real service-run starting the fake
-// Server and Dispatcher. Success, a package whose Server does not start, one that migrates and then fails, a
-// preflight that fails, the downgrade guard, test packages and the same version.
+// `vibench upgrade` (spec C3): the transaction on fake packages. Success, a package whose Server does not start, one that
+// migrates and then fails, a preflight that fails, the downgrade guard, test packages and the same version. The first two
+// also with the real service-run starting the fake Server and Dispatcher; the others in this process (support/instant.ts).
 import { afterAll, describe, expect, test } from 'bun:test';
-import { existsSync, readdirSync, readFileSync, readlinkSync } from 'node:fs';
+import { writeFileSync, existsSync, readdirSync, readFileSync, readlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import type { FileSignature } from '../../src/admin/signature.ts';
 import { readState } from '../../src/admin/state.ts';
 import { upgrade } from '../../src/admin/upgrade-command.ts';
 import { fixedSystem, SW_VERS } from './support/context.ts';
 import { readDb, serverStarts, testRuntime } from './support/fake-package.ts';
-import { healthy, installedHost } from './support/host.ts';
+import { failureOf, healthy, installedHost } from './support/host.ts';
+import { instantInstalled, type InstantOptions } from './support/instant.ts';
 import { tempDir } from '../support/run.ts';
 
 const work = tempDir('vb-up-');
@@ -32,7 +33,7 @@ test('stable pointer checks, refuses an incomplete download, upgrades and stops 
       return new Response(data);
     },
   });
-  const host = await installedHost(root(), {
+  const host = await instantInstalled(root(), {
     env: { http_proxy: 'http://127.0.0.1:1', NO_PROXY: '', no_proxy: '' },
     config: { 'update.manifest_url': server.url.href + 'release.json' },
     system: {
@@ -110,37 +111,15 @@ test('stable pointer checks, refuses an incomplete download, upgrades and stops 
   }
 });
 
-describe.concurrent('upgrade', () => {
-  test('below macOS 15: refused before anything is downloaded, unpacked or stopped; --check still answers', async () => {
-    let requests = 0;
-    let manifest: unknown;
-    const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => (requests++, Response.json(manifest)) });
-    const host = await installedHost(root(), {
-      system: fixedSystem({ outputs: { [SW_VERS]: '14.8.3' } }),
-      config: { 'update.manifest_url': server.url.href + 'release.json' },
-      running: false,
-    });
-    try {
-      const b = host.build({ version: '1.2.3', migrations: 3 });
-      manifest = { ...JSON.parse(readFileSync(b.release, 'utf8')), channel: 'stable' };
-      const tree = () => readdirSync(host.home, { recursive: true }).sort();
-      const before = tree();
-      for (const from of [undefined, b.archive])
-        for (const force of [false, true])
-          await expect(upgrade(host.ctx, { from, yes: true, force })).rejects.toThrow(
-            new Error('Vibench 需要 macOS 15 或更新版本，这台是 macOS 14.8.3'),
-          );
-      expect(requests).toBe(0);
-      expect(tree()).toEqual(before);
-      await upgrade(host.ctx, { check: true, json: true, yes: false, force: false });
-      expect(JSON.parse(host.io.stdout)).toMatchObject({ latest: '1.2.3', available: true });
-    } finally {
-      server.stop(true);
-    }
-  });
+/** What the stand-in is measured by: these run on both. */
+const HOSTS = [
+  ['in processes', installedHost],
+  ['in this process', instantInstalled],
+] as const;
 
+describe.concurrent.each(HOSTS)('upgrade, the services %s', (_where, hostOf) => {
   test('success: stop, snapshot, switch, start with the new version; one copy of the database only', async () => {
-    const host = await installedHost(root());
+    const host = await hostOf(root());
     try {
       const b = host.build({ version: B, migrations: 3 });
       await upgrade(host.ctx, { from: b.archive, yes: true, force: false });
@@ -154,12 +133,13 @@ describe.concurrent('upgrade', () => {
       expect(readDb(host.home)).toEqual({ migrations: 3, rows: ['a', 'b'] });
       expect(readdirSync(paths.data).filter((name) => name.includes('.bak'))).toEqual([]);
       const starts = serverStarts(host.home);
-      expect(starts.map((start) => [start.version, start.migrationBackup])).toEqual([
-        [host.a.version, null],
-        [B, 'off'],
-      ]);
-      // The installed host's Server has the agent key and no shared secret (T9).
-      expect(starts.every((start) => start.agentKey && start.dispatcherSecret === null)).toBe(true);
+      expect(starts.map((start) => start.version)).toEqual([host.a.version, B]);
+      if (hostOf === installedHost) {
+        // What a real service-run gives the Server.
+        expect(starts.map((start) => start.migrationBackup)).toEqual([null, 'off']);
+        // The installed host's Server has the agent key and no shared secret (T9).
+        expect(starts.every((start) => start.agentKey && start.dispatcherSecret === null)).toBe(true);
+      }
       const [snapshot] = readdirSync(paths.backups);
       expect(snapshot).toMatch(new RegExp(`^\\d{8}T\\d{6}\\.\\d{3}Z-${host.a.version.replaceAll('.', '\\.')}$`));
       expect(readdirSync(join(paths.backups, snapshot!)).sort()).toEqual([
@@ -195,15 +175,14 @@ describe.concurrent('upgrade', () => {
   }, 30_000);
 
   test('a package whose Server does not start (--test-break): back to the old version, database untouched', async () => {
-    const host = await installedHost(root(), {
+    const host = await hostOf(root(), {
       config: { 'service.health_seconds': '2' },
       env: { VIBENCH_ALLOW_TEST_PACKAGE: '1' },
     });
     try {
       const b = host.build({ version: B, migrations: 3, start: 'exit', testOnly: true });
-      await expect(upgrade(host.ctx, { from: b.archive, yes: true, force: false })).rejects.toThrow(
-        '升级没有成功（Server 2 秒内没有起来',
-      );
+      const failure = await failureOf(upgrade(host.ctx, { from: b.archive, yes: true, force: false }));
+      expect(failure.message).toContain('升级没有成功（Server 2 秒内没有起来');
       const { paths } = host.ctx;
       expect(host.io.stderr).toContain('!!! 警告：');
       expect(host.io.stderr).toContain('VIBENCH_ALLOW_TEST_PACKAGE=1');
@@ -221,9 +200,52 @@ describe.concurrent('upgrade', () => {
       await host.services.stopAll();
     }
   }, 30_000);
+});
+
+describe('upgrade', () => {
+  test('proxy alone does not require a Dispatcher to come online', async () => {
+    const host = await instantInstalled(root(), { running: false });
+    try {
+      writeFileSync(host.ctx.paths.dispatcherToml, 'claude_proxy = "none"\n');
+      const b = host.build({ version: B });
+      await upgrade(host.ctx, { from: b.archive, yes: true, force: false });
+      expect(readlinkSync(host.ctx.paths.current)).toContain(B);
+      expect(host.services.loaded('dispatcher')).toBe(false);
+    } finally {
+      await host.services.stopAll();
+    }
+  });
+
+  test('below macOS 15: refused before anything is downloaded, unpacked or stopped; --check still answers', async () => {
+    let requests = 0;
+    let manifest: unknown;
+    const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => (requests++, Response.json(manifest)) });
+    const host = await instantInstalled(root(), {
+      system: fixedSystem({ outputs: { [SW_VERS]: '14.8.3' } }),
+      config: { 'update.manifest_url': server.url.href + 'release.json' },
+      running: false,
+    });
+    try {
+      const b = host.build({ version: '1.2.3', migrations: 3 });
+      manifest = { ...JSON.parse(readFileSync(b.release, 'utf8')), channel: 'stable' };
+      const tree = () => readdirSync(host.home, { recursive: true }).sort();
+      const before = tree();
+      for (const from of [undefined, b.archive])
+        for (const force of [false, true])
+          await expect(upgrade(host.ctx, { from, yes: true, force })).rejects.toThrow(
+            new Error('Vibench 需要 macOS 15 或更新版本，这台是 macOS 14.8.3'),
+          );
+      expect(requests).toBe(0);
+      expect(tree()).toEqual(before);
+      await upgrade(host.ctx, { check: true, json: true, yes: false, force: false });
+      expect(JSON.parse(host.io.stdout)).toMatchObject({ latest: '1.2.3', available: true });
+    } finally {
+      server.stop(true);
+    }
+  });
 
   test('a Server that migrates and then fails: the snapshot goes back, the migrated database is kept aside', async () => {
-    const host = await installedHost(root(), { config: { 'service.health_seconds': '2' } });
+    const host = await instantInstalled(root());
     try {
       const b = host.build({ version: B, migrations: 3, start: 'migrate-then-exit' });
       await expect(upgrade(host.ctx, { from: b.archive, yes: true, force: false })).rejects.toThrow('已退回');
@@ -238,10 +260,10 @@ describe.concurrent('upgrade', () => {
     } finally {
       await host.services.stopAll();
     }
-  }, 30_000);
+  });
 
   test('a preflight that fails (the new migrations fail on a copy): nothing stopped or changed, the copy removed', async () => {
-    const host = await installedHost(root());
+    const host = await instantInstalled(root(), { ownDbTools: true });
     try {
       const b = host.build({ version: B, migrations: 3, brokenMigration: true });
       await expect(upgrade(host.ctx, { from: b.archive, yes: true, force: false })).rejects.toThrow(
@@ -258,12 +280,12 @@ describe.concurrent('upgrade', () => {
     } finally {
       await host.services.stopAll();
     }
-  }, 30_000);
+  });
 });
 
-describe.concurrent('upgrade refuses before changing anything', () => {
+describe('upgrade refuses before changing anything', () => {
   test('a package with fewer migrations than the database has, --force or not', async () => {
-    const host = await installedHost(root(), {
+    const host = await instantInstalled(root(), {
       installed: { migrations: 3 },
       db: { migrations: 3, rows: [] },
       running: false,
@@ -274,19 +296,19 @@ describe.concurrent('upgrade refuses before changing anything', () => {
         `${B} 比现在的库旧：库已经有 3 条迁移，${B} 只有 2 条`,
       );
     expect(readdirSync(host.ctx.paths.versions)).toEqual([host.a.version]);
-  }, 30_000);
+  });
 
   test('a test package without VIBENCH_ALLOW_TEST_PACKAGE', async () => {
-    const host = await installedHost(root(), { running: false });
+    const host = await instantInstalled(root(), { running: false });
     const b = host.build({ version: B, migrations: 2, start: 'exit', testOnly: true });
     await expect(upgrade(host.ctx, { from: b.archive, yes: true, force: false })).rejects.toThrow(
       'VIBENCH_ALLOW_TEST_PACKAGE=1',
     );
     expect(readdirSync(host.ctx.paths.versions)).toEqual([host.a.version]);
-  }, 30_000);
+  });
 
   test('the version already current, unless --force; another package under the same version never', async () => {
-    const host = await installedHost(root(), { running: false });
+    const host = await instantInstalled(root(), { running: false });
     await expect(upgrade(host.ctx, { from: host.a.archive, yes: true, force: false })).rejects.toThrow(
       `已经是 ${host.a.version} 了`,
     );
@@ -295,23 +317,23 @@ describe.concurrent('upgrade refuses before changing anything', () => {
     const twin = buildPackage(other, { version: host.a.version, migrations: 3 });
     await expect(upgrade(host.ctx, { from: twin.archive, yes: true, force: true })).rejects.toThrow('已经有另一个也叫');
     expect(readdirSync(host.ctx.paths.versions)).toEqual([host.a.version]);
-  }, 30_000);
+  });
 
   test('without --yes and nobody at a terminal to confirm', async () => {
-    const host = await installedHost(root(), { interactive: false, running: false });
+    const host = await instantInstalled(root(), { interactive: false, running: false });
     const b = host.build({ version: B, migrations: 2 });
     await expect(upgrade(host.ctx, { from: b.archive, yes: false, force: false })).rejects.toThrow('要继续就加 --yes');
     expect(readdirSync(host.ctx.paths.versions)).toEqual([host.a.version]);
-  }, 30_000);
+  });
 
   test('answered no at the terminal', async () => {
-    const host = await installedHost(root(), { answers: ['n'], running: false });
+    const host = await instantInstalled(root(), { answers: ['n'], running: false });
     const b = host.build({ version: B, migrations: 2 });
     await expect(upgrade(host.ctx, { from: b.archive, yes: false, force: false })).rejects.toThrow(
       '没有确认，什么都没有改',
     );
     expect(readdirSync(host.ctx.paths.versions)).toEqual([host.a.version]);
-  }, 30_000);
+  });
 });
 
 const T = 'ABCDE12345';
@@ -338,7 +360,7 @@ const signing = (teamId: string) => ({ identity: `Developer ID Application: Some
 async function signedHost(
   current: string | null,
   incoming: (file: string) => FileSignature,
-  more: Parameters<typeof installedHost>[1] = {},
+  more: InstantOptions = {},
 ) {
   const asked: string[] = [];
   const system = fixedSystem({
@@ -347,13 +369,13 @@ async function signedHost(
       return file.includes('/versions/.incoming-') ? incoming(file) : signedBy(current)(file);
     },
   });
-  const host = await installedHost(root(), { system, ...more });
+  const host = await instantInstalled(root(), { system, ...more });
   const ran: string[] = [];
-  host.ctx.runtime = { ...testRuntime, binary: (path) => (ran.push(path), testRuntime.binary(path)) };
+  host.ctx.runtime = { ...host.ctx.runtime, binary: (path) => (ran.push(path), testRuntime.binary(path)) };
   return { ...host, asked, ran };
 }
 
-describe.concurrent('upgrade checks who signed the new package (P19)', () => {
+describe('upgrade checks who signed the new package (P19)', () => {
   test('another team: refused before the new bin/vibench runs; nothing stopped, switched or snapshotted', async () => {
     const host = await signedHost(T, signedBy(U));
     try {
@@ -383,7 +405,7 @@ describe.concurrent('upgrade checks who signed the new package (P19)', () => {
     } finally {
       await host.services.stopAll();
     }
-  }, 30_000);
+  });
 
   test('VIBENCH_ALLOW_SIGNER_CHANGE=1 lets it through with a warning; --force does not', async () => {
     const refused = await signedHost(T, signedBy(null), { running: false });
@@ -403,7 +425,7 @@ describe.concurrent('upgrade checks who signed the new package (P19)', () => {
     } finally {
       await host.services.stopAll();
     }
-  }, 30_000);
+  });
 
   test('a broken signature is refused even with the variable; the same team passes without a word', async () => {
     const broken = await signedHost(T, (file) => ({ ...signedBy(T)(file), invalid: `${file}: invalid signature` }), {
@@ -429,5 +451,5 @@ describe.concurrent('upgrade checks who signed the new package (P19)', () => {
     } finally {
       await same.services.stopAll();
     }
-  }, 30_000);
+  });
 });

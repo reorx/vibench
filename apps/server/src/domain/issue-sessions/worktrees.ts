@@ -10,6 +10,7 @@ import type { Db, Tx } from '../../db/client.ts';
 import { type IssueWorktreeRow, type StoredWorktreeProblem, issueWorktrees } from '../../db/schema.ts';
 import { AppError, commandFailed } from '../../errors.ts';
 import type { DispatcherGateway } from '../../gateway/gateway.ts';
+import { WORKTREE_REMOVE_TIMEOUT_MS } from '../worktree-removal.ts';
 import type { Logger } from '../../logger.ts';
 import { factsOf } from './facts.ts';
 import { issueChanged, revisionOf, startRevisionOf } from '../issues/changes.ts';
@@ -406,15 +407,20 @@ export class WorktreeService {
       return;
     }
     const repoPath = this.projectPath(issueId);
-    const outcome = await this.gateway.sendCommand(row.deviceId, 'worktree.remove', {
-      repoPath,
-      path: row.path,
-      branch: row.branch,
-      target: row.target,
-      ...(force ? { force: true } : {}),
-      deleteMergedBranch: true,
-      preserveTmpTo: preservedTmpPath(repoPath, row.branch, this.now()),
-    });
+    const outcome = await this.gateway.sendCommand(
+      row.deviceId,
+      'worktree.remove',
+      {
+        repoPath,
+        path: row.path,
+        branch: row.branch,
+        target: row.target,
+        ...(force ? { force: true } : {}),
+        deleteMergedBranch: true,
+        preserveTmpTo: preservedTmpPath(repoPath, row.branch, this.now()),
+      },
+      WORKTREE_REMOVE_TIMEOUT_MS,
+    );
     if (this.closed) return;
     this.update(
       issueId,

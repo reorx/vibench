@@ -4,6 +4,7 @@ import { useCoordinatorPrefetch } from '@/app/coordinator-prefetch.ts';
 import { useEntryState } from '@/app/entry-memory.ts';
 import { useDeckAttention } from '@/app/queries.ts';
 import { KeyCap } from '@/features/cmd-bar/KeyCap.tsx';
+import { MutedName, MuteMark } from '@/features/coordinator/NoticeMute.tsx';
 import { useNow } from '@/features/workbench/use-now.ts';
 import type { DeckAttentionRow } from '@/lib/api/types.ts';
 import { shortSpan } from '@/lib/coordinator-work.ts';
@@ -45,6 +46,7 @@ export function AttentionGroups({ scope, narrow }: ExecutionListProps) {
           <ListGroup
             key={group.id}
             name={group.title}
+            mute={group.noticeMute}
             count={group.rows.length}
             note={scope === null ? group.projectName : undefined}
             open={!folded.has(group.id)}
@@ -101,6 +103,9 @@ function WaitRow({
   const item = attentionItem(row);
   const { target, label, title, icon } = item;
   const ask = 'ask' in item ? item.ask : null;
+  const waits = 'waits' in item ? item.waits : null;
+  // What the files are stands first, whoever they are for.
+  const kind = waits && <span className="kw">{waits}</span>;
   const coordinator = row.coordinatorTitle ?? '新的 Coordinator';
   const whose = grouped ? null : coordinator;
   const words = (
@@ -114,7 +119,7 @@ function WaitRow({
       className="row"
       title={
         narrow &&
-        `${[label, title].filter(Boolean).join(' ')}\n${ask ? ask + '\n' : ''}${coordinator} · ${row.projectName}`
+        `${[label, title].filter(Boolean).join(' ')}\n${[waits, ask].flatMap((each) => (each ? [each, '\n'] : [])).join('')}${coordinator} · ${row.projectName}`
       }
       {...(narrow ? narrow.link(row.coordinatorId, target) : deckCoordinatorLink(row.coordinatorId, scope, target))}
       {...prefetch(row.coordinatorId)}
@@ -122,7 +127,30 @@ function WaitRow({
       <RowContent
         icon={icon}
         title={grouped ? <span>{words}</span> : words}
-        detail={narrow ? whose && <span className="pj">{whose}</span> : [whose, ask].filter(Boolean).join(' · ')}
+        detail={
+          !whose ? (
+            !narrow &&
+            (kind || ask) && (
+              <>
+                {kind}
+                {kind && ask && ' · '}
+                {ask}
+              </>
+            )
+          ) : narrow ? (
+            <>
+              <span className="pj">{whose}</span>
+              <MuteMark mute={row.noticeMute} />
+            </>
+          ) : (
+            <>
+              {kind}
+              {kind && ' · '}
+              <MutedName mute={row.noticeMute}>{whose}</MutedName>
+              {ask && ` · ${ask}`}
+            </>
+          )
+        }
         time={shortSpan(row.since, now)}
         project={scope === null && !narrow && !grouped ? row.projectName : null}
       />

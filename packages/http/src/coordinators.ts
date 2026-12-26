@@ -464,6 +464,26 @@ type SystemEvent =
         finished: { id: string; status: string }[];
       }[];
     }
+  /**
+   * API 212: files submitted for the user that they have not opened and nobody has asked them to look at, for the
+   * Router; expects act. Each version is told once.
+   */
+  | {
+      event: 'file_check';
+      /** The working time since its submission a file may go unopened. */
+      everyMs: number;
+      files: {
+        /** A<n>-<version>. */
+        id: string;
+        /** As CoordinatorArtifact.page of that version; null: another file. */
+        page: CoordinatorArtifact['page'];
+        /** The Task it was submitted for and its status then; null: none. */
+        task: { id: string; status: string } | null;
+        submittedAt: string;
+        /** The earlier version the user gave LGTM or commented on last; null: none. */
+        dealt: { id: string; state: 'lgtm' | 'comments' } | null;
+      }[];
+    }
   /** API 189: a 7-day quota of an Agent went below a line of the file's `quota_alerts`, for the Router; expects info. */
   | {
       event: 'quota_alert';
@@ -674,6 +694,9 @@ export interface CoordinatorArtifactAnnotationsResponse {
 /** API 187. acceptance: what a Task changed for the user; plan: what a plan, which goes along with it, will change. */
 export type CoordinatorPageKind = 'acceptance' | 'plan';
 
+/** API 214: purpose of a report, independent of file format. */
+export type CoordinatorReportKind = 'plan' | 'result';
+
 /**
  * API 182. done: what the user now has; needs_user: what only they can judge. API 187, a plan page: planned, what they
  * will have; needs_user, what was decided for them and they may want otherwise; unsure, what the plan relies on and
@@ -696,6 +719,7 @@ export type CoordinatorPageShown = { image: string } | { text: string };
  * API 187: or a plan page, a file named *.plan.json. The limits are checked when it is submitted.
  */
 export interface CoordinatorAcceptancePage {
+  follows?: string;
   /** API 187. */
   kind: CoordinatorPageKind;
   format: 1;
@@ -904,7 +928,7 @@ type CoordinatorAttention =
       /** The seq of the Router's request_review. */
       entry: number;
       /** Those still waiting, at least one, as asked: the latest version of each. */
-      artifacts: { id: string; title: string; forUser: string | null }[];
+      artifacts: { id: string; title: string; forUser: string | null; kind: CoordinatorReportKind | null }[];
       /** What starts after LGTM, in the Router's words. */
       note: string | null;
       since: string;
@@ -913,6 +937,14 @@ type CoordinatorAttention =
     }
   | { kind: 'router'; since: string }
   | { kind: 'flag'; n: number; title: string; impact: string; since: string };
+
+/** API 213: the user is told of none of this Coordinator's notices, on any device. */
+export interface CoordinatorNoticeMute {
+  /** null: until it is turned off. May be in the past, and it is over then: the reader compares. */
+  until: string | null;
+  /** When it was set. */
+  since: string;
+}
 
 export interface CoordinatorSummary {
   /** Shared stream events omit personal progress by sending null. */
@@ -939,6 +971,8 @@ export interface CoordinatorSummary {
   attentionCount: number;
   /** API 200: whether autopilot is on. */
   autopilot: boolean;
+  /** API 213. null: its notices are not muted. */
+  noticeMute: CoordinatorNoticeMute | null;
   /** API 200: up to which entry the user looked at what the deputy took. Null: never, and on shared events. */
   deputySeenSeq: number | null;
   /** API 200: how many Questions the deputy took since. Null on shared events. */
@@ -1000,13 +1034,15 @@ export interface CoordinatorMeta {
   autopilot: { on: boolean; reviewMinutes: number | null };
 }
 
-/** API 184: what the checks of Tasks and Flags go by now, the file's or the defaults. */
+/** API 184: what the checks of Tasks, Flags and files go by now, the file's or the defaults. */
 export interface CoordinatorChecks {
-  /** Spans of every day in the time zone of the Vibench host, such as "09:00-13:00"; empty: the Flags are not checked. */
+  /** Spans of every day in the time zone of the Vibench host, such as "09:00-13:00"; empty: neither the Flags nor the files are checked. */
   workHours: string[];
   taskAfterMs: number;
   /** Working time. */
   flagEveryMs: number;
+  /** API 212: working time. */
+  fileEveryMs: number;
   muteTaskMaxMs: number;
   muteFlagMaxMs: number;
   /** API 204: how long a worktree nobody uses stays before the system recycles it. */
@@ -1129,6 +1165,11 @@ export interface CoordinatorTaskDetail extends Omit<CoordinatorTask, 'note'> {
  * A file a Worker submitted (A<n>-<version> including version one, legacy bare IDs pin version one), a snapshot taken then. Its bytes: GET /api/coordinators/:id/files/:fileId.
  */
 export interface CoordinatorArtifact {
+  kind: CoordinatorReportKind | null;
+  /** The plan page this acceptance page implements, approved on this version or a later one. */
+  follows: { artifact: string; approved: boolean } | null;
+  /** Latest acceptance pages implementing any version of this plan page, in submission order. */
+  followedBy: string[];
   /** Snapshot members relative to the main file's directory. Kept after clearing. */
   files: { path: string; fileId: string; name: string; mime: string; size: number }[];
   n: number;
@@ -1154,6 +1195,11 @@ export interface CoordinatorArtifact {
   forUser: string | null;
   /** API 182: how many items of each result a page has, those its kind (API 187) does not know 0; null: another file. */
   page: ({ kind: CoordinatorPageKind } & Record<CoordinatorPageResult, number>) | null;
+  /**
+   * API 212: the latest version of a file submitted for the user (a report or one with forUser), its content there, that
+   * the user has not opened (PUT …/artifacts/:n/versions/:version/opened).
+   */
+  unopened: boolean;
   /**
    * API 178: the Task (T<n>) the Worker had when it submitted the file, text its title. Without a Task, the first
    * line of what the turn was given. null: neither is known.
@@ -1524,6 +1570,11 @@ export interface UpdateCoordinatorInput {
    * no model the deputy can run on, so it cannot be turned on.
    */
   autopilot?: { on?: boolean; reviewMinutes?: number | null };
+  /**
+   * API 213: mutes its notices until then, until null: until turned off; null turns that off. Nothing is written on the
+   * Thread. 400 invalid_request: `until` is not to come.
+   */
+  noticeMute?: { until: string | null } | null;
 }
 
 /** One line of a Coordinator's own guidelines that changed. n: its number, of a removed one the number it had. */
@@ -1634,6 +1685,8 @@ export interface CoordinatorPreference {
       taskAfterMs: number | null;
       /** API 184. */
       flagEveryMs?: number | null;
+      /** API 212. */
+      fileEveryMs?: number | null;
       muteTaskMaxMs: number | null;
       muteFlagMaxMs: number | null;
     };

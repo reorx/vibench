@@ -1,13 +1,20 @@
 // The user's working hours (`work_hours` in coordinator.yaml): spans of the day such as 09:00-13:00, the same every
 // day, by the clock on the wall in the zone of the machine the host runs on. Pure functions; times are ms since the
 // epoch. A day on which the clock is set has the hours the wall shows: a span over the skipped hour is that much
-// shorter. Only the check of the Flags goes by them so far (flag-check.ts).
+// shorter. The checks of the Flags and of the files go by them (flag-check.ts, file-check.ts).
 
 export const DEFAULT_WORK_HOURS: readonly string[] = ['09:00-13:00', '15:00-23:00'];
 
 const MINUTE_MS = 60_000;
 const DAY = 24 * 60;
 const DAY_MS = DAY * MINUTE_MS;
+
+/** When the user works, and by which clock. */
+export interface WorkTime {
+  /** As the file has them. */
+  workHours: readonly string[];
+  timeZone: string;
+}
 
 /** Both in minutes of the day. end up to 24:00; before start: on the next day. */
 export interface WorkSpan {
@@ -110,4 +117,21 @@ export function workMsBetween(from: number, to: number, hours: readonly string[]
 
 export function inWorkHours(at: number, hours: readonly string[], timeZone: string): boolean {
   return workMsBetween(at, at + 1, hours, timeZone) > 0;
+}
+
+/** Whether to look now at what is looked at every `everyMs` of working time, the last look being at `last`. */
+export function lookDue(last: string, now: string, everyMs: number, { workHours, timeZone }: WorkTime): boolean {
+  const at = Date.parse(now);
+  const from = Date.parse(last);
+  return (
+    at - from >= everyMs &&
+    inWorkHours(at, workHours, timeZone) &&
+    workMsBetween(from, at, workHours, timeZone) >= everyMs
+  );
+}
+
+/** What the next look is counted from: the last one, the start before there was any, or a reopening since. */
+export function lastLook({ createdAt, reopenedAt }: { createdAt: string; reopenedAt: string | null }, looked: string | null): string {
+  const last = looked ?? createdAt;
+  return reopenedAt && Date.parse(reopenedAt) > Date.parse(last) ? reopenedAt : last;
 }

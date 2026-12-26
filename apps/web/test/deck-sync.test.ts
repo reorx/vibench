@@ -453,6 +453,23 @@ it('额度提醒的开关：只发开还是关，成没成都重读这个项目'
   client.clear();
 });
 
+it('静音一个 Coordinator 走同一个 PATCH，成没成都重读列表', async () => {
+  const { api, client, deck } = setup();
+  const { summary, meta, router, rev } = s.started.coordinator;
+  const sent = vi.spyOn(api, 'updateCoordinator').mockResolvedValueOnce({ rev, summary, meta, router } as never);
+  const refresh = vi.spyOn(deck, 'refresh');
+  const until = '2026-12-25T11:27:00.000Z';
+  await deck.setNoticeMute('crd_1', 'p', { until });
+  sent.mockRejectedValueOnce(new ApiError(400, 'invalid_request', '选的时间已经过了'));
+  await expect(deck.setNoticeMute('crd_1', 'p', null)).rejects.toMatchObject({ code: 'invalid_request' });
+  expect(sent.mock.calls).toEqual([
+    ['crd_1', { noticeMute: { until } }],
+    ['crd_1', { noticeMute: null }],
+  ]);
+  expect(refresh.mock.calls).toEqual([['p'], ['p']]);
+  client.clear();
+});
+
 it('离线不排队，结果未知或冲突只补读，绝不补发，写成功不等重读', async () => {
   const { api, client, deck, sync } = setup();
   const start = vi.spyOn(api, 'startDeck').mockRejectedValue(new OutcomeUnknownError());

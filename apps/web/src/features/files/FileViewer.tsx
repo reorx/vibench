@@ -646,7 +646,7 @@ export function SourceDialog({
                     onClick={() => setTrail({ index, paths: paths.slice(0, -1) })}
                   >
                     <ArrowLeft aria-hidden />
-                    返回 {body && back === tree?.main ? body.name : back.path}
+                    {body && back === tree?.main ? `返回${body.name}` : `返回 ${back.path}`}
                   </button>
                 </div>
               )}

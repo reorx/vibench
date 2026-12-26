@@ -21,9 +21,12 @@ export type HeldUpload = AttachmentUpload & { url: string };
 
 export function attachmentCalls(stage: Stage): Pick<ApiClient, 'uploadAttachment'> {
   return {
-    uploadAttachment: (file, meta) => {
+    uploadAttachment: async (file, meta, { signal, onProgress } = {}) => {
+      signal?.throwIfAborted();
+      onProgress?.(50);
       stage.receivedUploads.push({ ...meta, size: file.size, type: file.type });
-      return stage.answer('uploadAttachment', () => {
+      const result = stage.answer('uploadAttachment', () => {
+        signal?.throwIfAborted();
         const held = Object.values(stage.world.uploads ?? {});
         if (held.length >= HELD_MAX_COUNT || held.reduce((sum, upload) => sum + upload.size, file.size) > HELD_MAX_BYTES) {
           throw apiError({
@@ -48,6 +51,11 @@ export function attachmentCalls(stage: Stage): Pick<ApiClient, 'uploadAttachment
         const { url: _url, ...answer } = upload;
         return answer;
       });
+      if (!signal) return result;
+      const stopped = Promise.withResolvers<never>();
+      const abort = () => stopped.reject(signal.reason);
+      signal.addEventListener('abort', abort, { once: true });
+      return Promise.race([result, stopped.promise]).finally(() => signal.removeEventListener('abort', abort));
     },
   };
 }

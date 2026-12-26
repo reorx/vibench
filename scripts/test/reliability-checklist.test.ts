@@ -56,7 +56,7 @@ test('output gives reasons and a pointer; no matches says so', () => {
   assert.match(out, /R11.*发布和安装/);
   assert.match(out, /deploy\/install.sh/);
   assert.ok(out.endsWith('kb/docs/reliability-checklist.md'));
-  assert.match(formatChecklist([]), /没有命中/);
+  assert.match(formatChecklist([]), /没有命中\n.*要不要写复盘：kb\/docs\/reliability-checklist.md$/);
 });
 
 test('awaiting close during cleanup alone does not imply an immediate peer-state assertion', () => {

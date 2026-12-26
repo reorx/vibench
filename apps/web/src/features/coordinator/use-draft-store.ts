@@ -32,6 +32,7 @@ export function draftFiles(store: DraftStore, key: string, draft: ComposerDraft,
     {
       get: () => store.get(key).attachments,
       set: (change) => store.attach(key, change),
+      editText: (change) => store.edit(key, change(store.get(key).text)),
       reserved: () => outbox?.rows(key).flatMap((row) => row.attachments.map((item) => item.name)) ?? [],
     },
     MESSAGE_PLACE,

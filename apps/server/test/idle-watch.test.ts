@@ -1,6 +1,3 @@
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { composeReply } from '@vibench/prompts';
 import { eq } from 'drizzle-orm';
 import { describe, expect, it } from '@vibench/test-kit';
@@ -18,7 +15,7 @@ import {
   startsWhenOnDevice,
 } from './support/engine.ts';
 import { type FakeDispatcher, timedOut } from './support/fake-dispatcher.ts';
-import { type TestServer, getIssue, getItems, startSession, startTestServer, waitFor, removeAfter } from './support/harness.ts';
+import { type TestServer, getIssue, getItems, startSession, startTestServer, waitFor } from './support/harness.ts';
 import { PLAN_REQUEST_ID, emitPlan, exitPlanMode, planVersion, planVersionPath } from './support/plans.ts';
 import { REQUEST_ID, emitQuestion, livePlanQuestion } from './support/questions.ts';
 import { stopsSessions } from './support/queue.ts';
@@ -171,7 +168,7 @@ async function restartedWith(f: Watch, start: Record<string, unknown>, words: st
 }
 
 describe('在等你的会话过了时限：释放进程，暂停连接', () => {
-  it('等 plan 审阅：发出 session.stop，会话暂停连接；plan 仍在等你审阅（detached），说明写空闲超时，没有新的关注', async () => {
+  it('等 plan 审阅：发出 session.stop，会话暂停连接；plan 仍在等你审阅（detached），说明写空闲超时，没有新的关注；之后发回批注，带着批注恢复会话，仍以 plan mode', async () => {
     const f = await planWaits();
     const before = await f.attention();
     expect(before).toMatchObject({ reason: 'plan' });
@@ -190,28 +187,8 @@ describe('在等你的会话过了时限：释放进程，暂停连接', () => {
     expect(await planVersion(f.server, f.issue.id)).toMatchObject({ state: 'pending' });
     expect(await f.view()).toMatchObject({ waitingForUser: 'plan' });
     expect((await getIssue(f.server, f.issue.id)).run).toMatchObject({ status: 'running' });
-  });
-
-  it('释放之后执行 plan：不用再停，直接另起执行会话', async () => {
-    const f = await planWaits();
-    await f.after(LIMIT);
-    await f.released();
-
-    const executed = await startedBy(f.server, f.server.api.post(`${f.path}/execute`), f.dispatcher);
-
-    expect(executed.status).toBe(200);
-    const start = await f.dispatcher.waitForCommand('session.start', 1);
-    expect(start.payload.sessionId).toBe(executed.body.version.executionSessionId);
-    expect(f.stops()).toBe(1);
-  });
-
-  it('释放之后发回批注：带着批注恢复会话，仍以 plan mode', async () => {
-    const f = await planWaits();
-    await f.after(LIMIT);
-    await f.released();
 
     const revised = await f.server.api.post(`${f.path}/revise`, REVIEW);
-
     expect(revised.status).toBe(200);
     await f.ready();
     await restartedWith(
@@ -263,9 +240,12 @@ describe('在等你的会话过了时限：释放进程，暂停连接', () => {
 });
 
 describe('不释放', () => {
-  /** Arranged on a session whose turn is over; past the time limit it is still running and nothing was stopped. */
-  const cases: [string, (f: Watch) => Promise<void> | void][] = [
-    ['回合进行中', (f) => f.emit(assistantText('还在改'))],
+  /**
+   * Arranged on a session whose turn is over; past the time limit it is still running and nothing was stopped. Those
+   * with an undo run one after another on one session, which is released at the end: nothing of theirs is left.
+   */
+  const cases: [string, (f: Watch) => Promise<void> | void, ((f: Watch) => Promise<void> | void)?][] = [
+    ['回合进行中', (f) => f.emit(assistantText('还在改')), () => {}],
     [
       '有后台任务在跑',
       (f) =>
@@ -274,6 +254,7 @@ describe('不释放', () => {
           subtype: 'background_tasks_changed',
           tasks: [{ task_id: 'b1', task_type: 'local_bash', description: 'sleep 3600' }],
         }),
+      (f) => f.emit({ type: 'system', subtype: 'background_tasks_changed', tasks: [] }),
     ],
     [
       '在等额度重置',
@@ -281,6 +262,7 @@ describe('不释放', () => {
         await f.emit({ type: 'result', subtype: 'success', is_error: true, result: "You've hit your session limit" });
         expect((await f.view()).usageLimit).toMatchObject({ phase: 'waiting' });
       },
+      () => {},
     ],
     [
       '有送达未知的消息',
@@ -315,31 +297,43 @@ describe('不释放', () => {
     ],
     [
       'Claude 保护暂停',
-      async (f) => {
-        f.dispatcher.send({
-          kind: 'claude.guard',
-          guard: { state: 'halted', reason: 'pause', changedAt: new Date().toISOString() },
-        } as never);
-        await waitFor(
-          async () =>
-            (await f.server.api.get('/api/devices')).body.devices[0].claudeGuard?.state === 'halted' || undefined,
-          'halted',
-        );
-      },
+      (f) => guard(f, 'halted'),
+      (f) => guard(f, 'clear'),
     ],
   ];
-  for (const [name, arrange] of cases) {
+  async function guard(f: Watch, state: 'halted' | 'clear') {
+    f.dispatcher.send({ kind: 'claude.guard', guard: { state, reason: 'pause', changedAt: new Date().toISOString() } } as never);
+    await waitFor(
+      async () => (await f.server.api.get('/api/devices')).body.devices[0].claudeGuard?.state === state || undefined,
+      state,
+    );
+  }
+  async function stays(f: Watch, name: string) {
+    await f.after(LIMIT + 1);
+    await f.after(LIMIT + 1);
+    expect(f.stops(), name).toBe(0);
+    expect(await f.view(), name).toMatchObject({ status: 'running', paused: false });
+  }
+  const undone = cases.filter(([, , undo]) => undo);
+  it(`${undone.map(([name]) => name).join('、')}：都不释放；都过去以后照样释放`, async () => {
+    const f = await turnOver();
+    for (const [name, arrange, undo] of undone) {
+      await arrange(f);
+      await stays(f, name);
+      await undo!(f);
+      await f.emit(assistantText('好了'), completed);
+    }
+    await f.after(LIMIT);
+    await f.released();
+    expect(f.stops()).toBe(1);
+  });
+  for (const [name, arrange] of cases.filter(([, , undo]) => !undo)) {
     it(name, async () => {
       const f = await turnOver();
       await arrange(f);
-      await f.after(LIMIT + 1);
-      await f.after(LIMIT + 1);
-      expect(f.stops()).toBe(0);
-      expect(await f.view()).toMatchObject({ status: 'running', paused: false });
+      await stays(f, name);
     });
   }
-
-
 
   it('plan 在等你、同时有后台任务在跑：不释放（停掉进程会连后台任务一起停）', async () => {
     const f = await planWaits();
@@ -367,16 +361,6 @@ describe('时限', () => {
     expect(await f.view()).toMatchObject({ status: 'running', paused: false });
   });
 
-  it('不是 0：检查自己定时运行', async () => {
-    const f = await planWaits({}, {});
-    f.server.clock.advance((LIMIT + 1) * MINUTE);
-    await f.dispatcher.heartbeat();
-    // The device's own check runs every second of its clock: this is that second.
-    f.dispatcher.tick();
-    await f.released();
-    expect(f.stops()).toBe(1);
-  });
-
   it('说明里的时长是配置的时限', async () => {
     const f = await turnOver({ idleTimeoutMs: 90 * MINUTE });
     await f.after(90);
@@ -386,14 +370,16 @@ describe('时限', () => {
 });
 
 describe('空闲的起点', () => {
-  it('等 plan 期间不断有不改变状态的事件进来：起点不变，照样到时限', async () => {
+  it('等 plan 期间不断有不改变状态的事件进来：起点不变，照样到时限；检查自己定时运行', async () => {
     const f = await planWaits();
-    const since = null;
     for (let i = 0; i < 5; i++) {
       f.server.clock.advance(10 * MINUTE);
       await f.emit(commandsChanged);
     }
-    await f.after(LIMIT - 50);
+    f.server.clock.advance((LIMIT - 50) * MINUTE);
+    await f.dispatcher.heartbeat();
+    // The device's own check runs every second of its clock: this is that second.
+    f.dispatcher.tick();
     await f.released();
     expect(f.stops()).toBe(1);
   });
@@ -483,12 +469,6 @@ describe('stop 超时、撤回标记之后进程才停下（KI-128）', () => {
     await dispatcher.waitForAck(sessionId, ended.seq);
   }
 
-  async function expectEnded(f: Watch) {
-    expect(await f.view()).toMatchObject({ status: 'ended', paused: false });
-    expect((await f.items()).at(-1)).toMatchObject({ kind: 'session_ended' });
-    expect(await f.interruptions()).toEqual([]);
-  }
-
   it('晚到的 stopped 仍是暂停连接：提问仍在等你（detached），回答时带着回答自动恢复', async () => {
     const f = await questionWaits();
     const before = await f.attention();
@@ -506,15 +486,6 @@ describe('stop 超时、撤回标记之后进程才停下（KI-128）', () => {
     await f.ready();
     await restartedWith(f, {}, detachedAnswerText(f.input, answers));
   });
-
-  it('没被释放过的会话：你停止它，仍是已结束', async () => {
-    const f = await turnOver();
-    await issueService(f.server).stopSession(f.sessionId);
-    await expectEnded(f);
-  });
-
-
-
 
 
 });
@@ -583,33 +554,6 @@ describe('和别的操作撞上', () => {
   });
 });
 
-// The device keeps the idle time and the release mark in its own store: a Server restart leaves them alone.
-describe('Server 重启', () => {
-  /**
-   * session.stop on a dispatcher that connected after the restart, going on from the session's seq
-   * (a new fake starts counting at 1): the requests cancelled, then the end.
-   */
-  function stopsFrom(dispatcher: FakeDispatcher, lastSeq: number, requestIds: string[] = []): void {
-    dispatcher.on('session.stop', (command) => {
-      const { sessionId } = command.payload;
-      let seq = lastSeq;
-      for (const requestId of requestIds)
-        dispatcher.emit('event.session.request_cancelled', { sessionId, seq: ++seq, payload: { requestId, reason: 'stopped' } } as never);
-      dispatcher.emit('event.session.ended.stopped', { sessionId, seq: ++seq });
-      return { kind: 'result', name: command.name, ok: true, payload: {} };
-    });
-  }
-
-  function databasePath(): string {
-    const dir = mkdtempSync(join(tmpdir(), 'vibench-idle-'));
-    removeAfter(dir);
-    return join(dir, 'vibench.sqlite');
-  }
-
-
-
-});
-
 describe('手动释放（二期的按钮调同一个方法）', () => {
   it('空闲的会话：不看时限，释放成功，说明是你释放的', async () => {
     const f = await turnOver();
@@ -624,7 +568,7 @@ describe('手动释放（二期的按钮调同一个方法）', () => {
     expect(await f.interruptions()).toEqual([{ paused: true, pausedBy: 'manual' }]);
   });
 
-  it('正在工作的会话：409 session_not_idle，什么都不发', async () => {
+  it('正在工作的会话：409 session_not_idle，什么都不发；你停止它，是已结束，不是暂停连接', async () => {
     const f = await turnOver();
     await f.emit(assistantText('还在改'));
     await expect(issueService(f.server).release(f.sessionId, 'manual')).rejects.toMatchObject({
@@ -632,6 +576,11 @@ describe('手动释放（二期的按钮调同一个方法）', () => {
       code: 'session_not_idle',
     });
     expect(f.stops()).toBe(0);
+    await f.emit(completed);
+    await issueService(f.server).stopSession(f.sessionId);
+    expect(await f.view()).toMatchObject({ status: 'ended', paused: false });
+    expect((await f.items()).at(-1)).toMatchObject({ kind: 'session_ended' });
+    expect(await f.interruptions()).toEqual([]);
   });
 
   // 审阅组 6 B3：在等你回答提问、审阅 plan 的会话不算在工作，手动释放不拦。
@@ -645,7 +594,7 @@ describe('手动释放（二期的按钮调同一个方法）', () => {
     expect((await f.items()).at(-1)).toMatchObject({ kind: 'session_interrupted', pausedBy: 'manual' });
   });
 
-  it('等 plan 审阅：释放成功，plan 仍在等你审阅', async () => {
+  it('等 plan 审阅：释放成功，plan 仍在等你审阅；之后执行 plan 不用再停，直接另起执行会话', async () => {
     const f = await planWaits();
     await issueService(f.server).release(f.sessionId, 'manual');
     await f.released();
@@ -653,6 +602,12 @@ describe('手动释放（二期的按钮调同一个方法）', () => {
     expect(f.stops()).toBe(1);
     expect(await planVersion(f.server, f.issue.id)).toMatchObject({ state: 'pending' });
     expect(await f.view()).toMatchObject({ waitingForUser: 'plan', paused: true });
+
+    const executed = await startedBy(f.server, f.server.api.post(`${f.path}/execute`), f.dispatcher);
+    expect(executed.status).toBe(200);
+    const start = await f.dispatcher.waitForCommand('session.start', 1);
+    expect(start.payload.sessionId).toBe(executed.body.version.executionSessionId);
+    expect(f.stops()).toBe(1);
   });
 });
 

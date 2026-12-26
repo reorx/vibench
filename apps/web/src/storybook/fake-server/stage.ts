@@ -207,6 +207,7 @@ export class Stage {
     reactivate?: boolean;
     quotaAlerts?: boolean;
     autopilot?: UpdateCoordinatorInput['autopilot'];
+    noticeMute?: UpdateCoordinatorInput['noticeMute'];
     guidelines?: CoordinatorGuidelinesInput;
     /** The names of the uploads sent with the words, when there are any. */
     files?: string[];

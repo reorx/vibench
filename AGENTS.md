@@ -16,18 +16,18 @@ Web ──HTTP / SSE──> Server <──WS（Dispatcher 主动外连）── 
 | `packages/protocol` | Node | **协议**：Server 与 Dispatcher 之间的消息定义（zod）、示例消息、JSON Schema。 |
 | `packages/http` | Node | **HTTP 契约**（`@vibench/http`）：Server 与 Web 共用的 HTTP JSON 与推送类型，只有类型。 |
 | `packages/work-report` | Node / 浏览器 / Bun | **工作报告**：Server 和 Web 共用的统计、公开转换、填模板和文件名规则。 |
-| `packages/connection` | Node / 浏览器 | **连接契约**：Web 与 Server 共用的运行时契约（API 与隧道协议版本、中转外层协议、隧道帧、Web Push 信封）。 |
+| `packages/connection` | Node / 浏览器 | **连接契约**：Web 与 Server 共用的运行时契约。 |
 | `packages/noise` | Node / 浏览器 | **Noise**：隧道的加密层，托管 Web 与主机共用。 |
 | `packages/prompts` | Node / 浏览器 / Bun | **Prompts**：Server 发给 Agent 的全部文字和渲染规则，只有纯函数。 |
 | `packages/home` | Node / Bun | **Home**：Vibench 根目录（`VIBENCH_HOME`，默认 `~/.vibench`）的解析、布局和守卫，根目录下的路径都从这里拼。 |
-| `packages/test-kit` | Node / Bun | **测试工具**：各包测试从它引入 `vi`、`expect` 等（Vitest 下原样转出，`bun test` 下补齐 Bun 缺的）。只给测试用。 |
-| `packages/sessions` | Bun | **会话包**：一条 Agent 会话的全部逻辑（开、送输入、打断、停、恢复，原生消息读成 item、额度、context 占用）。Issue 和 Coordinator 的会话跑在设备上（设备库），Server 里是它的代理；不引用 `apps/` 和 `@vibench/prompts`。 |
-| `packages/coordinator` | Bun | **Coordinator 包**：Thread、batch、Router 的运行、工具表、给 host 的读取；引用会话包和 `@vibench/prompts`，不引用 `apps/`。 |
-| `apps/server` | **Bun** | **Server**：Web 的 API、全部数据和业务逻辑。Hono + SQLite + Drizzle。Issue 本身、Issue 执行会话、看板和合成读取分别在 `src/domain/` 的 `issues/`、`issue-sessions/`、`kanban/` 和 `issue-views/`。**改表结构前先读 `apps/server/AGENTS.md`「迁移」**：dev 的 Server 启动时执行迁移。 |
+| `packages/test-kit` | Node / Bun | **测试工具**：各包测试从它引入 `vi`、`expect` 等。只给测试用。 |
+| `packages/sessions` | Bun | **会话包**：一条 Agent 会话的全部逻辑（开、送输入、打断、停、恢复，原生消息读成 item、额度、context 占用）。 |
+| `packages/coordinator` | Bun | **Coordinator 包**：Thread、batch、Router 的运行、工具表、给 host 的读取。 |
+| `apps/server` | **Bun** | **Server**：Web 的 API、全部数据和业务逻辑。Hono + SQLite + Drizzle。**改表结构前先读 `apps/server/AGENTS.md`「迁移」**：dev 的 Server 启动时执行迁移。 |
 | `apps/relay` | Node | **中转**（`relay.vibench.dev`）：连接准入与配对、原样转发密文帧、限流。不解密，没有业务接口。 |
-| `apps/dispatcher` | **Bun** | **Dispatcher**：运行在用户机器上，执行 Server 的命令，经 Claude Agent SDK 或 Codex app-server 驱动 Agent；会话在设备库（`sessions.sqlite`）上运行，向 Server 同步副本和业务通知。编译成单个二进制。 |
+| `apps/dispatcher` | **Bun** | **Dispatcher**：运行在用户机器上，执行 Server 的命令，经 Claude Agent SDK 或 Codex app-server 驱动 Agent。 |
 | `apps/web` | Node | **Web**：Coordinator（新版）在 `/`，桌面用 Deck，手机用 Coordinator 列表。Signal Box（旧版）在 `/v1`，包含 Workbench。React + Vite + Tailwind + shadcn/ui。只经 Server 的 HTTP 接口和推送取数据；同一套代码另构建托管 Web（`app.vibench.dev`）。 |
-| `apps/cli` | **Bun** | **CLI**（`vibench`）：会话里是 Agent 读 Issue、写评论、交 `report` 的命令行；还提供安装版管理命令（会话内限制见下文「正式环境」）和经 Web 批准登录的客户端（仅会话外）。安装版的 Server 也编在它里面（隐藏入口 `__server`）。 |
+| `apps/cli` | **Bun** | **CLI**（`vibench`）：会话里是 Agent 读 Issue、写评论、交 `report` 的命令行；还提供安装版管理命令（会话内限制见下文「正式环境」）和经 Web 批准登录的客户端（仅会话外）。 |
 | `apps/e2e` | Node | **联调检查**：真实的 Server、编译出的 Dispatcher 和真实的 claude。`pnpm stack` 起一套给人走查的环境。 |
 | `video/` | macOS 26 / Swift | 介绍视频的剧本、演示环境和独立提词器，公开快照不含。构建、测试和运行提词器见 `video/teleprompter/AGENTS.md`。 |
 | `experiments` | — | 一次性实验，不在 pnpm workspace 里。 |
@@ -51,42 +51,34 @@ Web ──HTTP / SSE──> Server <──WS（Dispatcher 主动外连）── 
 
 ## 开发
 
-- Node 24、Bun 1.4 固定在 `mise.toml`。`apps/server`、`apps/dispatcher`、`apps/cli` 运行在 Bun 上，它们和 `packages/{protocol,home,sessions,coordinator}` 的测试只跑 `bun test`，`packages/{http,connection,noise,prompts,work-report}` 两个都跑；装依赖一律 `pnpm add`。
+- **改代码、写 plan 之前先查老坑**：`pnpm pitfalls <要改的文件或目录>`。
+- Node 24、Bun 1.4 固定在 `mise.toml`。`apps/server`、`apps/dispatcher`、`apps/cli` 运行在 Bun 上，它们和 `packages/{protocol,home,http,prompts,work-report,sessions,coordinator}` 的测试只跑 `bun test`，`packages/{connection,noise}` 两个都跑；装依赖一律 `pnpm add`。
 - 包之间直接引用 TypeScript 源码，没有构建步骤，import 路径带 `.ts` 后缀。
 - 改了 Server 的会话逻辑、Dispatcher、协议，或升级了 Claude Code、Agent SDK，plan 的验证一节要写明按 `kb/docs/verification-steps.md` 对着真实的 claude 走哪几步（用 `pnpm stack`，不用 `dev` 组）。
-- **改代码的提交带 `Verified:` 尾注**：照测试命令通过时打印的建议值写。只改文档的提交和 merge 不用带，其余见 `kb/docs/testing.md`。
 - 压缩连续的 docs 提交用 `squash-docs` skill，加 `--files-pattern '(?:\.md$|^kb/)'`。
 - **协议是 AGPL-3.0-only，另有 Claude Agent SDK 的第 7 条例外**（`LICENSE`）。新增依赖先看协议：会打进 Dispatcher、CLI 二进制或 Web 的必须和 AGPL 兼容，专有的先问用户、在 `LICENSE` 里加例外。收费的企业功能文件开头标 `@license Enterprise`，外部贡献按 `.github/CLA.md`。
 
 ## 测试
 
-- **按代码的形状选测试，不求多**（选法见 `kb/docs/testing.md`，写测试前读）。界面只测核心页面（`kb/docs/storybook.md`）。新功能先写测试再实现，修 bug 先写复现；**新写的测试要见过它失败一次**。
-- 开发时在本机包目录跑 `pnpm test test/<文件>`（1–3 个相关文件）。收尾按下表跑，类型检查在本机根目录跑 `pnpm typecheck`，逐项核对命令提示。**总结固定三行**：验证（命令和结果）、核对（命中项和结果）、没验证（内容和原因），没有写「无」。
-- 同一失败改三轮还不过，停下报告。偶发失败不 skip、不加 sleep、不放宽时限、不加重试、不靠连跑，见 `kb/docs/testing.md`「修偶发失败」。
-- **同一任务的连跑和全量命令一次只跑一组**。未改文件的失败只报告，偶发的记进 `kb/flaky-tests.md`。验证复用同一份代码的结果。
+测试的规矩只写在这一节，别处不重复。测试怎么写、偶发失败怎么修，动手前读 `kb/docs/testing.md`。
+
+- **开发时**在包目录跑 `pnpm test test/<文件>`，只跑 1–3 个相关文件。
+- **收尾**在根目录跑下表的命令和 `pnpm typecheck`。命令结尾会说还要跑什么、核对什么，照做。
 
 | 根目录命令 | 什么时候跑 |
 |---|---|
-| `pnpm test:remote unit --changed` | 每次收尾。查术语、改动包及依赖它们的包。只改文档只查术语，根配置改动跑全部。平时保留 `--changed` |
-| `pnpm test:remote stories` | 改核心页面或相关交互 |
-| `pnpm test:remote hosted --changed` | 仅当改动涉及托管专属代码，见 `kb/docs/testing.md` |
-| `pnpm test:deploy` | 改 `deploy/` 或 `deploy_all.sh`，单独在本机跑 |
-| `pnpm test:remote all` | 只在分期工作的最终验证跑 |
+| `pnpm test --changed` | 每次收尾。提交以后再跑要带基准：`--changed <改动前的提交>` |
+| `pnpm test:stories` | 改了核心页面或相关交互 |
+| `pnpm test:all` | 只在分期工作的最终验证跑 |
 
-**19:00–24:00 照常放到测试机**：这些测试都在后台跑，不弹窗口。那时一次只跑一组，排队就等，不回本机。
-
-退出 75 表示没有结果，按提示回本机排队。**all 等测试机恢复，急用先问用户**。失败读末尾的本机日志，只补跑失败文件。排队、日志和本机命令见 `kb/docs/testing.md`。
+- **测试不能把这台 Mac 占满**：整组测试由命令自己发到测试机，晚上也一样；没有要跑的测试时（如只改文档）在本机几秒查完。放后台跑，一个任务一次只跑一组，不连跑，不叠着跑。`--local` 会占满这台 Mac，先问用户。退出 75 是没有结果，照它打印的做。
+- **失败**照摘要打印的命令在本机补跑那个文件，改好后再跑原来那条命令，只会跑没通过的包。没改过的文件失败、单独补跑通过，记进 `kb/flaky-tests.md`，不排查。同一失败改三轮还不过，停下报告。
+- **不跳过测试，不加等待，不放宽时限，不加重试。**
+- **总结固定三行**：验证（命令和结果）、核对（命中项和结果）、没验证（内容和原因），没有写「无」。改代码的提交带 `Verified:` 尾注，照命令通过时打印的写；只改文档的提交和 merge 不用带。
 
 ## 本地开发环境
 
-本地进程写在根目录的 `process-compose.yaml`，分两组，端口固定、只监听 127.0.0.1：
-
-| 组 | 进程 | 入口 | 说明 |
-|---|---|---|---|
-| `dev` | `server`（4620）、`dispatcher`、`web`（4621） | `https://vibench-dev.localhost`，登录 `dev` / `vibench-dev` | 真实的 Server 和 Dispatcher，启动 Issue 会运行真实的 claude。库在 `apps/server/data/dev.sqlite`，根目录 `~/.vibench.dev`。 |
-| `storybook` | `storybook`（4610） | `https://storybook.vibench-dev.localhost` | 核心页面的故事，不连 Server、不运行 claude。 |
-
-起停、更新、日志等见 `kb/docs/dev-env.md`。
+本地进程写在根目录的 `process-compose.yaml`，分 `dev`（真实的 Server 和 Dispatcher，启动 Issue 会运行真实的 claude）和 `storybook` 两组。端口、入口、登录、起停和日志见 `kb/docs/dev-env.md`，用之前读。
 
 - **agent 只用 `process-compose up -D`**：不带 `-D` 是全屏界面，会卡住会话。
 - **已经在运行就直接用**（`process-compose process list`）。自己启动的用完 `down`，原来就在运行的不要停。
@@ -104,21 +96,21 @@ Web ──HTTP / SSE──> Server <──WS（Dispatcher 主动外连）── 
 
 ### 多设备
 
-开发主机上有 dev 和 live。接入子设备先问用户，实机测试前先核对当前配对。操作其他机器、授权访问本机或改 `tailscale serve` 前读 `kb/docs/multi-device.md`「现有的机器」。
+开发主机上有 dev 和 live。接入子设备先问用户，实机测试前先核对当前配对。接入新 Mac、安装或升级 Dispatcher、排查设备离线、操作其他机器、授权访问主设备或本机、改 `tailscale serve` 前读 `kb/docs/multi-device.md`。
 
 ### 正式环境（live）
 
 用户真实在用的安装版：根目录 `~/.vibench`，由 launchd 的 `com.vibench.server`、`com.vibench.dispatcher` 运行。Server 4630，入口 `https://vibench-live.localhost`（4638）。发布、升级、回滚见 `kb/docs/deployment.md`「一次发布全部」「安装版」。
 
-- **用 `~/.vibench/bin/vibench` 管它**：会话里可查 `status [--json]`。`logs [server|dispatcher]` 和 `config list`（密钥已遮住）在会话外运行。日志在 `~/.vibench/logs/`。
+- **用 `~/.vibench/bin/vibench` 管它**：会话里可查 `status [--json]`。`logs [server|dispatcher]` 和 `config list`（密钥已遮住）在会话外运行。
 - **经批准的命令行客户端读写 live 是正常用途**，不算「改 live 的数据」。
 - **会结束会话的操作先问用户**：`./deploy_all.sh`、`vibench upgrade|rollback|setup|uninstall`、停止或重启 live 的 Dispatcher（`vibench service stop|restart|disable`）。会话里先加 `--dry-run` 查计划，用户同意后加 `--detach --yes`。
-- **合入 master 就等于可以公开**：谁发布都带上 master 的全部改动，没做完的、要等用户看过的先不合入。`./deploy_all.sh` 升级本机后就公开给所有用户，先运行 `pnpm release prepare`；只升级本机加 `--local-only`。用户同意公开，就包括推送公开快照、私有仓库的 `source/vX.Y.Z` 标签和自动发 Discord 公告。见 `kb/docs/deployment.md`「发布稳定版」。
+- **合入 master 就等于可以公开**：谁发布都带上 master 的全部改动，没做完的、要等用户看过的先不合入。`./deploy_all.sh` 升级本机后就公开给所有用户，先运行 `pnpm release prepare`；只升级本机加 `--local-only`。见 `kb/docs/deployment.md`「发布稳定版」。
 - **live 的库可以直接读，不用先问**：在 `apps/server` 里用 `pnpm coordinator:inspect <ID> thread --short --db ~/.vibench/data/vibench.sqlite` 看 Thread，`pnpm session:inspect <会话 ID> --db <路径>` 看会话，别的用 `sqlite3 -readonly 'file:<路径>?mode=ro'`。
 - **改 live 的数据先经用户明确同意**：直接写库、`vibench import-issues`、`remove-verification --apply`、`stop-session` 都算。先说清改哪些、为什么；直接写库前先用 `VACUUM INTO` 备份到外接备份盘（目录见 `kb/confidential/local-operations.md`「手工备份」），盘没接上就先问用户。`~/.vibench` 里不放备份，也不删文件。
 - **要在 live 页面上做验证**：用 agent 专用的通行密钥（`apps/e2e` 里 `pnpm live-browser open`），先读 `kb/docs/live-browser.md`。登不上、说主机不认识这把钥匙，是用户撤销了，不要自己重建。
 - **不读密钥和主机身份**：`config.toml`、`dispatcher.toml`、`live.env`、`relay/`、`backups/identity-*`。
-- **托管 Web 与中转**都在 vibench-hosted。app 站只随公开的版本切换。`pnpm hosted` 必须显式指定 `--profile app` 或 `--profile nightly`。按发布计划部署托管 Web 或中转无需单独确认。其他 VPS 改动仍先问用户。服务器配置在外部 deploy 仓库改，见 `kb/docs/deployment.md`「托管 Web 与中转的发布」。
+- **托管 Web 与中转**都在 vibench-hosted。按发布计划部署托管 Web 或中转无需单独确认。其他 VPS 改动仍先问用户。服务器配置在外部 deploy 仓库改，见 `kb/docs/deployment.md`「托管 Web 与中转的发布」。
 
 ## Documentation
 
@@ -134,10 +126,9 @@ Web ──HTTP / SSE──> Server <──WS（Dispatcher 主动外连）── 
 - `kb/docs/server-cli.md` — 分析 Coordinator、Router 或 Thread（在 `apps/server` 用 `pnpm coordinator:inspect`）、排查一条会话里 claude 为什么这样做（`pnpm session:inspect`），导出导入 Issue、停掉会话之前读。
 - `kb/docs/dev-env.md` — 起停、更新、排查本机 dev、storybook 进程之前读。
 - `kb/docs/verification.md` — 派验证任务、写验证 brief 或做验证之前读。走查各步在 `verification-steps.md`，`pnpm stack` 在 `stack.md`。
-- `kb/docs/testing.md` — 写测试、修偶发失败、给开发任务收尾之前读。
-- `kb/docs/reliability-checklist.md` — 开发任务收尾、写 plan 的验证一节或填验证 brief 之前，按改动对一遍。
+- `kb/docs/testing.md` — 写测试、修偶发失败、写 `Verified:` 尾注之前读。
+- `kb/docs/reliability-checklist.md` — 开发任务收尾、写 plan 的验证一节或填验证 brief 之前，按改动对一遍。修完难查的 bug，看要不要写短复盘。
 - `kb/docs/deployment.md` — 发布、回滚、排查 live，改 `deploy/`、`deploy_all.sh`，发布托管 Web 或中转，处理主机身份文件的备份或设备库之前读。
-- `kb/docs/multi-device.md` — 接入新 Mac、安装或升级 Dispatcher、授权子设备访问主设备，排查设备离线之前读。
 - `kb/docs/live-browser.md` — 在 live 页面上做验证之前读。
 - `kb/docs/worktrunk.md` — 在终端里用 `wt` 接手 Vibench 建的 worktree，或设计 worktree 初始化阶段之前读。
 - `kb/known-issues.md` — 当前已知的问题和有意的简化。

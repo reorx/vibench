@@ -17,12 +17,11 @@ import {
 } from '@/lib/coordinator-annotations.ts';
 import { artifactId } from '@/lib/coordinator-artifacts.ts';
 import { markPlace } from '@/lib/coordinator-marks.ts';
-import { fileCount, leaveWords, pileMark, sendTip, sendWords } from '@/lib/coordinator-reviews.ts';
+import { fileCount, leaveWords, sendTip, sendWords } from '@/lib/coordinator-reviews.ts';
 import { PictureLine } from './CommentPictures.tsx';
 import { HoverTip } from './HoverTip.tsx';
 import { PhoneSheet } from './PhoneSheet.tsx';
-import { ReviewIcon } from './ReviewIcon.tsx';
-import { Did } from './ReviewViewer.tsx';
+import { Did, FileIcon } from './ReviewViewer.tsx';
 import type { Reviewing } from './use-reviewing.ts';
 import './annotations.css';
 import './review.css';
@@ -216,11 +215,10 @@ function Row({
   onPick: () => void;
 }) {
   const hold = draft && draftHold(draft);
-  const mark = draft && pileMark(draft, null);
   return (
     <button type="button" className={`r${draft ? '' : ' none'}`} onClick={onPick}>
       <span className="top">
-        <ReviewIcon state={mark?.state ?? 'waiting'} unsent={!!mark} named />
+        <FileIcon of={artifact} waits={!draft} />
         <span className="num">{artifactId(artifact)}</span>
         <span className="tt">{artifact.title}</span>
         {draft ? <Did draft={draft} /> : null}
@@ -316,7 +314,7 @@ export function LeaveBox({
             <ul className="kept">
               {files.map(({ artifact, draft }) => (
                 <li key={artifactId(artifact)}>
-                  <ReviewIcon state={pileMark(draft, null)!.state} unsent named />
+                  <FileIcon of={artifact} />
                   <span className="num">{artifactId(artifact)}</span>
                   <span className="tt">{artifact.title}</span>
                   <Did draft={draft} />

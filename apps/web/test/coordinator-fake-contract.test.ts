@@ -22,6 +22,7 @@ import {
   questionGroupDetail,
   questionMaterials,
   questionViews,
+  unopenedNow,
 } from '../src/storybook/coordinator/project.ts';
 import { reviewsOf } from '../src/storybook/coordinator/reviews.ts';
 import {
@@ -56,7 +57,9 @@ import {
 import { freshCoordinator } from '../src/storybook/coordinator/home-demo.ts';
 import { coordinatorOf, playCoordinator } from '../src/storybook/fake-server/coordinators.ts';
 import { replyAdvance, takeQueued, type WorkDemo } from '../src/storybook/coordinator/work-demo.ts';
+import { artifactId } from '../src/lib/coordinator-artifacts.ts';
 import { ARTIFACTS_ID, artifactsWorld } from '../src/storybook/scenes/coordinator-artifacts.ts';
+import { UNOPENED_ID, unopenedWorld } from '../src/storybook/scenes/coordinator-unopened.ts';
 import { coordinatorWorld } from '../src/storybook/scenes/coordinators.ts';
 
 // The samples the pretend server and the real one are held to (kb/plans/coordinator/first-ui.md
@@ -145,10 +148,14 @@ it('同批多个回复和明确链接的题，真实 questionReferences 和假 S
   ];
   const asked = [4, 5].map((seq) => routerCall(seq, AT, 1, 'ask_user', {}));
   record.demo = withWork(record.demo, { questions, entries: [...turns.slice(0, 3), ...asked, turns[3]!] });
+  const replies = turns.map((entry) => ({ ...entry, ...entry.placement }));
   const rows = [
     questions,
     asked.map(({ seq }) => ({ seq, batch: 1 })),
-    turns.map((entry) => ({ ...entry, ...entry.placement })),
+    // Explicitly linked replies, replies in the batch (including the linked one), then the Router's turn.
+    [replies[1]!],
+    replies.slice(0, 3),
+    replies.slice(3),
     record.demo.work.artifacts,
     record.demo.work.tasks,
     assignmentsOf(record),
@@ -235,6 +242,7 @@ it('任意的提问、交回和分派：真实的 questionReferences 和假 Serv
           questions,
           entries.map((entry) => ({ seq: entry.seq, batch: entry.placement.byBatch })),
           entries.filter(({ kind }) => kind === 'worker.turn_end').map((entry) => ({ ...entry, ...entry.placement })),
+          [], // No Router turns. With no explicit links, the first lookup is skipped.
           [],
           tasks,
           assignmentsOf(record),
@@ -789,8 +797,8 @@ describe('请用户审阅的文件', () => {
         kind: 'review',
         entry: 1,
         artifacts: [
-          { id: 'A2-2', title: '文件 2', forUser: null },
-          { id: PLAN, title: '文件 1', forUser: '看第三节' },
+          { id: 'A2-2', title: '文件 2', kind: null, forUser: null },
+          { id: PLAN, title: '文件 1', kind: null, forUser: '看第三节' },
         ],
         note: '先看 plan',
         since: AT,
@@ -1003,6 +1011,59 @@ describe('验收页', () => {
       ).rejects.toMatchObject({ status: 400, message: `${to} 上没有 C2 这一项` });
   });
 
+  // The real side of `approved`: packages/coordinator/test/report-kind.test.ts.
+  it('方案和结果互相指到：批准过那一版或更新的就算批准，每份结果只算最新一版', async () => {
+    const plan: CoordinatorAcceptancePage = {
+      kind: 'plan',
+      format: 1,
+      plan: 'plan/new.md',
+      summary: '以后',
+      items: [{ id: 'C1', title: '以后有', result: 'planned' }],
+    };
+    const made = (follows: string) => ({ ...page(['C1']), follows });
+    const pages = {
+      'A1-1': plan,
+      'A1-2': plan,
+      'A2-1': made('A1-1'),
+      'A2-2': made('A1-2'),
+      'A3-1': made('A1-1'),
+      'A4-1': page(['C1']),
+    };
+    const files = Object.entries(pages).map(([id, held]) => {
+      const [n, version] = id.slice(1).split('-').map(Number) as [number, number];
+      return { ...file(version, held, n), path: `/${n}` };
+    });
+    const read = async (said: CoordinatorMessageReview[][]) => {
+      const fake = server((demo) =>
+        withWork(demo, {
+          tasks: [task(5, '搜索')],
+          artifacts: files,
+          entries: said.map((each, at) => userReviews(userSays(at + 1, AT, '看过了', 1), each)),
+        }),
+      );
+      coordinatorOf(fake, ID).pages = pages;
+      const { artifacts } = assembleOverview(await fake.api.getCoordinator(ID));
+      return new Map(artifacts.map((each) => [artifactId(each), each]));
+    };
+    const rows = files.map((each) => {
+      const held: CoordinatorAcceptancePage = pages[artifactId(each) as keyof typeof pages];
+      return { ...each, page: { ...held, plan: held.plan } };
+    });
+    const real = realArtifacts.followedBy(rows);
+    const before = await read([]);
+    for (const row of rows) expect(before.get(artifactId(row))!.followedBy).toEqual(real(row));
+    expect(before.get('A1-1')!.followedBy).toEqual(['A2-2', 'A3-1']);
+    expect([...before.values()].map(({ kind }) => kind)).toEqual(['plan', 'plan', 'result', 'result', 'result', 'result']);
+
+    const approved = async (...verdicts: [string, 'lgtm' | 'shelved'][]) => {
+      const held = await read(verdicts.map(([artifact, verdict]) => [{ artifact, verdict }]));
+      return ['A2-2', 'A3-1', 'A4-1'].map((id) => held.get(id)!.follows?.approved ?? null);
+    };
+    expect(await approved()).toEqual([false, false, null]);
+    expect(await approved(['A1-1', 'lgtm'])).toEqual([false, true, null]);
+    expect(await approved(['A1-2', 'lgtm'], ['A1-2', 'shelved'])).toEqual([true, true, null]);
+  });
+
   // The real side: packages/coordinator/test/plan-page.test.ts.
   it('plan 页：没有验收页时才算 Task 的那一页，没有谁验的；附带的 Markdown 能选一段写批注，别的退回', async () => {
     const plan: CoordinatorAcceptancePage = {
@@ -1070,6 +1131,7 @@ it('同一份记录送给真实 coordinatorSummaries 和 FakeServer，比较个�
   record.readSeq = 1;
   record.deputySeenSeq = 2;
   record.autopilot = { on: true, reviewMinutes: 30 };
+  record.noticeMute = { until: AT, since: AT };
   const row = {
     ...record,
     hostTag: record.projectId,
@@ -1748,8 +1810,12 @@ describe('生命周期和拒绝', () => {
       files: [],
       turnEndEntry: null,
       forUser: null,
+      kind: null,
+      follows: null,
+      followedBy: [],
       about: null,
       page: null,
+      unopened: false,
       entry: 2,
       path: '/Users/me/code/vibench/kb/plan.md',
       name: 'plan.md',
@@ -1772,6 +1838,52 @@ describe('生命周期和拒绝', () => {
     // An address is no read: a page's is its text, same-origin; an image's a picture.
     expect(fake.api.coordinatorPageUrl(ARTIFACTS_ID, 'cfl_a7')).toMatch(/^blob:/);
     expect(fake.api.coordinatorFileUrl(ARTIFACTS_ID, 'cfl_a5')).toMatch(/^data:text\/x-diff/);
+  });
+
+  // As the server's (apps/server/test/coordinator-unopened.test.ts): the latest version of a file for the user, until
+  // the viewer has shown that very version.
+  it('没打开过的文件：只有最新版是；打开旧版不算，打开这一版就不是了，再开什么都不变；没有的是 404', async () => {
+    const fake = new FakeServer(unopenedWorld());
+    const open = (n: number, version: number) => fake.api.markCoordinatorArtifactOpened(UNOPENED_ID, { n, version });
+    const unopened = async () => {
+      const { artifacts } = assembleOverview(await fake.api.getCoordinator(UNOPENED_ID));
+      return artifacts.filter((each) => each.unopened).map(({ n, version }) => `A${n}-${version}`);
+    };
+    const before = ['A4-1', 'A5-1', 'A6-1', 'A7-2', 'A8-1', 'A3-2', 'A9-1'];
+    expect(await unopened()).toEqual(before);
+    await expect(open(7, 1)).resolves.toEqual({});
+    expect(await unopened()).toEqual(before);
+    for (const _ of [1, 2]) {
+      await expect(open(7, 2)).resolves.toEqual({});
+      expect(await unopened()).toEqual(before.filter((id) => id !== 'A7-2'));
+    }
+    await expect(open(7, 3)).rejects.toMatchObject({ status: 404 });
+    await expect(open(99, 1)).rejects.toMatchObject({ status: 404 });
+  });
+
+  it('没打开过的规则和 Coordinator 包的一样：任意几版、有没有要看的、清没清理', async () => {
+    const { unopened, latestVersions } = await load('packages/coordinator/src/components/unopened.ts');
+    const versions = fc.uniqueArray(
+      fc.record({
+        n: fc.integer({ min: 1, max: 3 }),
+        version: fc.integer({ min: 1, max: 3 }),
+        unopened: fc.boolean(),
+        forUser: fc.constantFrom(null, '看这一段'),
+        kind: fc.constantFrom(null, 'plan', 'result'),
+        page: fc.constantFrom(null, { kind: 'plan' }),
+        clearedAt: fc.constantFrom(null, '2026-12-25T00:00:00.000Z'),
+      }),
+      { selector: ({ n, version }) => `${n}-${version}`, maxLength: 9 },
+    );
+    fc.assert(
+      fc.property(versions, (rows) => {
+        const latest = latestVersions(rows);
+        expect(unopenedNow(rows as never).map((each) => each.unopened)).toEqual(
+          rows.map((row) => unopened({ ...row, openedAt: row.unopened ? null : 'then' }, latest.get(row.n))),
+        );
+      }),
+      { seed: 20261225 },
+    );
   });
 
   it('改名裁掉首尾空白，用户的名字优先；纯空白的话和空名字是 400', async () => {
@@ -1869,6 +1981,44 @@ describe('Router 的模式和换会话（10a）', () => {
     await expect(api.updateCoordinator(ID, { autopilot: { on: true } })).rejects.toMatchObject({ status: 409 });
     await api.reopenCoordinator(ID);
     expect(await held()).toEqual({ on: false, reviewMinutes: null, row: false });
+  });
+
+  // Same rules as packages/coordinator's setNoticeMute (its test/notice-mute.test.ts and apps/server's of that name).
+  it('静音通知：记下到什么时候和从什么时候起，不记进 Thread；过去的时间、已经结束的不收', async () => {
+    // Something waits in it, as on every page that shows the mark.
+    const { api } = server((demo) => withWork(demo, { questions: [question(1, 'Which?')] }));
+    const held = async () => {
+      const [detail, rows, waits] = await Promise.all([
+        api.getCoordinator(ID),
+        api.listDeckCoordinators(),
+        api.getDeckAttention(),
+      ]);
+      return [
+        assembleOverview(detail).summary.noticeMute,
+        ...rows.rows.filter(({ id }) => id === ID).map(({ noticeMute }) => noticeMute),
+        ...waits.rows.filter(({ coordinatorId }) => coordinatorId === ID).map(({ noticeMute }) => noticeMute),
+      ];
+    };
+    const { lastSeq } = await api.getCoordinatorThread(ID);
+    const none = await held();
+    expect(none).toEqual([null, null, null]);
+    const until = new Date(Date.now() + 3_600_000).toISOString();
+    const east = new Date(Date.parse(until) + 8 * 3_600_000).toISOString().replace('Z', '+08:00');
+    const { noticeMute } = (await api.updateCoordinator(ID, { noticeMute: { until: east } })).summary;
+    expect(noticeMute).toEqual({ until, since: expect.any(String) });
+    expect(await held()).toEqual(none.map(() => noticeMute));
+    const past = { until: new Date(Date.now() - 1000).toISOString() };
+    const zoneless = { until: until.slice(0, -1) };
+    for (const wrong of [past, zoneless, {}, { until: 'tomorrow' }, { until: 5 }, { until: null, since: until }, true])
+      await expect(api.updateCoordinator(ID, { title: '别的', noticeMute: wrong } as never)).rejects.toMatchObject({
+        status: 400,
+      });
+    expect(await held()).toEqual(none.map(() => noticeMute));
+    expect((await api.updateCoordinator(ID, { noticeMute: { until: null } })).summary.noticeMute?.until).toBeNull();
+    expect((await api.updateCoordinator(ID, { noticeMute: null })).summary.noticeMute).toBeNull();
+    expect((await api.getCoordinatorThread(ID)).lastSeq).toBe(lastSeq);
+    await api.endCoordinator(ID);
+    await expect(api.updateCoordinator(ID, { noticeMute: null })).rejects.toMatchObject({ status: 409 });
   });
 
   it('自己的 Guidelines：整个列表换，旧列表对不上不收，和 Server 一样记一条', async () => {

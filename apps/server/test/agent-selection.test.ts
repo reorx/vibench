@@ -5,9 +5,19 @@ import { AppError } from '../src/errors.ts';
 import { eq } from 'drizzle-orm';
 import { issueRuns, sessions } from '../src/db/schema.ts';
 import { issueService, startPayloadOf } from './support/engine.ts';
-import { createIssue, createProject, getIssue, startTestServer } from './support/harness.ts';
+import type { FakeDispatcher } from './support/fake-dispatcher.ts';
+import { createIssue, createProject, getIssue, startTestServer, waitFor } from './support/harness.ts';
+import { Limits } from './support/issue-bench.ts';
 import { stopsSessions, turnEnds } from './support/queue.ts';
 import { emitPlan, executeText, planVersionPath } from './support/plans.ts';
+
+/** What the request answers once the device has not said started in time. */
+async function notStarted<T>(limits: Limits, dispatcher: FakeDispatcher, request: Promise<T>): Promise<T> {
+  const before = dispatcher.commandsNamed('session.start').length;
+  await waitFor(() => dispatcher.commandsNamed('session.start').length > before && limits.waiting > 0, 'the answer to wait for the device');
+  limits.expire();
+  return request;
+}
 
 const selections = [
   { agent: 'claude', model: 'claude-opus-5-5', effort: 'high' },
@@ -16,7 +26,8 @@ const selections = [
 
 for (const resumed of [false, true]) {
   it(`rechecks the planning session after preflight when recovery is ${resumed ? 'complete' : 'starting'}`, async () => {
-    const { server, dispatcher, project } = await setup();
+    const limits = new Limits();
+    const { server, dispatcher, project } = await setup({ issueSessions: { timers: limits } });
     const issue = await startedBy(server, createIssue(server, project.id, { ...selections[0], planMode: true, start: true }));
     const sessionId = issue.run.session.id;
     emitPlan(dispatcher, sessionId);
@@ -40,19 +51,19 @@ for (const resumed of [false, true]) {
       const executing = server.api.post(`${path}/execute`);
       await entered.promise;
       // With words: without them the device engine refuses (resume-without-text).
-      const recovery = await server.api.post(`/api/sessions/${sessionId}/resume`, { text: '继续' });
+      const recovery = await notStarted(limits, dispatcher, server.api.post(`/api/sessions/${sessionId}/resume`, { text: '继续' }));
       expect(recovery.status).toBe(200);
       expect(recovery.body.startError).toBeNull();
       if (resumed) {
         const started = dispatcher.emit('event.session.started', { sessionId });
         await dispatcher.waitForAck(sessionId, started.seq);
-      }
+      } else await expect.poll(async () => (await getIssue(server, issue.id)).run.session.status).toBe('starting');
       dispatcher.on('session.stop', command => {
         dispatcher.emit('event.session.ended.stopped', { sessionId });
         return { kind: 'result', id: command.id, name: command.name, ok: true, payload: {} };
       });
       release.resolve();
-      const result = await executing;
+      const result = await (resumed ? notStarted(limits, dispatcher, executing) : executing);
       if (resumed) {
         expect(result.status).toBe(200);
         // The first stop is the user's, that let the process go.
@@ -123,8 +134,9 @@ for (const selection of selections) {
     expect(startPayloadOf(dispatcher)).toEqual(expect.objectContaining({...selection,effort:'high',prompt:'  原文\n'}));
   });
   it(`${selection.agent}: resolves default effort once, retry and resume never read changed issue defaults`, async () => {
-    const {server, dispatcher, project} = await setup();
-    const issue = await createIssue(server, project.id, {...selection,effort:null,start:true});
+    const limits = new Limits();
+    const {server, dispatcher, project} = await setup({issueSessions:{timers:limits}});
+    const issue = await notStarted(limits, dispatcher, createIssue(server, project.id, {...selection,effort:null,start:true}));
     expect(issue.run.session).toMatchObject({...selection,effort:'low'});
     const id = issue.run.session.id;
     server.runtime.db.update(issueRuns).set({agent:selection.agent==='claude'?'codex':'claude',model:'changed',effort:'changed'}).where(eq(issueRuns.issueId,issue.id)).run();
@@ -190,17 +202,21 @@ it('invalid configurations preserve drafts and never start a driver', async () =
 });
 
 
-for(const [inspection,code] of [
- [{installed:false,authenticated:false},'agent_not_found'],
- [{installed:true,authenticated:false},'agent_not_authenticated'],
- [{installed:true,authenticated:true,error:{code:'unsupported_agent_version',message:'Unsupported CLI',detail:'version 999'}},'unsupported_agent_version'],
-] as const) it(`rejects ${code} before opening, retaining input`,async()=>{
+it('rejects agent_not_found, agent_not_authenticated and unsupported_agent_version before opening, retaining input',async()=>{
  const {server,dispatcher,project}=await setup();
- dispatcher.on('agent.inspect',c=>({kind:'result',id:c.id,name:c.name,ok:true,payload:{agent:c.payload.agent,models:[],...inspection}}));
- const issue=await createIssue(server,project.id,{...selections[1],start:true,description:'  原文\n'});
- expect(issue).toMatchObject({ description:'  原文\n', run: { status:'draft', session:null, ...selections[1] } });
- const result=await server.api.post(`/api/issues/${issue.id}/start`);
- expect(result.body.startError.code).toBe(code);
+ for(const [inspection,code] of [
+  [{installed:false,authenticated:false},'agent_not_found'],
+  [{installed:true,authenticated:false},'agent_not_authenticated'],
+  [{installed:true,authenticated:true,error:{code:'unsupported_agent_version',message:'Unsupported CLI',detail:'version 999'}},'unsupported_agent_version'],
+ ] as const) {
+  dispatcher.on('agent.inspect',c=>({kind:'result',id:c.id,name:c.name,ok:true,payload:{agent:c.payload.agent,models:[],...inspection}}));
+  // Past what the last check is kept for.
+  server.clock.advance(61_000);await dispatcher.heartbeat();
+  const issue=await createIssue(server,project.id,{...selections[1],start:true,description:'  原文\n'});
+  expect(issue,code).toMatchObject({ description:'  原文\n', run: { status:'draft', session:null, ...selections[1] } });
+  const result=await server.api.post(`/api/issues/${issue.id}/start`);
+  expect(result.body.startError.code).toBe(code);
+ }
  expect(dispatcher.commandsNamed('session.start')).toHaveLength(0);
 });
 
@@ -252,10 +268,9 @@ const refusedAs = (code: string) =>
       }
     : { code, message: 'Probe expired' };
 
-it.each([...unanswered, 'dispatcher_disconnected'])(
-  'the check ends in %s and the device was never checked: refused as before',
-  async (code) => {
-    const { server, dispatcher, project } = await setup();
+it('the check ends without an answer and the device was never checked: refused as before', async () => {
+  const { server, dispatcher, project } = await setup();
+  for (const code of [...unanswered, 'dispatcher_disconnected']) {
     dispatcher.on('agent.inspect', (c) => ({
       kind: 'result',
       name: c.name,
@@ -263,12 +278,12 @@ it.each([...unanswered, 'dispatcher_disconnected'])(
       error: { code, message: 'Probe expired' },
     }));
     const issue = await createIssue(server, project.id, { ...selections[0], start: true });
-    expect(issue.run.session).toBeNull();
+    expect(issue.run.session, code).toBeNull();
     const result = await server.api.post(`/api/issues/${issue.id}/start`);
-    expect(result.body.startError).toEqual(refusedAs(code));
-    expect(dispatcher.commandsNamed('session.start')).toHaveLength(0);
-  },
-);
+    expect(result.body.startError, code).toEqual(refusedAs(code));
+  }
+  expect(dispatcher.commandsNamed('session.start')).toHaveLength(0);
+});
 
 // ri-tcc-back: macOS is waiting for someone to allow access; the last answer would only start a session
 // that hangs on the same prompt. The device's error goes back as it is, the paths in detail.

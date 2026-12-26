@@ -16,7 +16,7 @@ import { coordinatorWorld } from './coordinators.ts';
 // - `REVISED`: a second version, with what the user said of the first: on an item, on the whole page, on one gone, and
 //   on a passage of the plan.
 // - `QUIET`: nothing for the user, nothing unsure; it waits for their LGTM all the same.
-// - `CLEARED`: its files were deleted since; the user gave it LGTM.
+// - `CLEARED`: its files were deleted since; the user gave it LGTM, and `MADE` is the result page of what was made by it.
 //
 // `one` has SEARCH alone, waiting for the user; `all` every one of them.
 
@@ -29,6 +29,7 @@ export const SQLITE = 'A9-1';
 export const REVISED = 'A12-2';
 export const QUIET = 'A15-1';
 export const CLEARED = 'A2-1';
+export const MADE = 'A16-1';
 
 const TASKS = {
   T2: '规划：空列表的说明',
@@ -345,6 +346,22 @@ const EMPTY_PAGE = pageOf('empty-lists.md', '现在列表是空的时候只有�
   },
 ]);
 
+const EMPTY_RESULT: CoordinatorAcceptancePage = {
+  kind: 'acceptance',
+  format: 1,
+  follows: CLEARED,
+  summary: '列表是空的时候写着为什么空、下一步点哪里。还没有发布，你现在用的版本里看不到。',
+  items: [
+    {
+      id: 'C1',
+      title: '没有 Issue 时写着「还没有 Issue」和怎么建一个',
+      result: 'done',
+      now: { text: '还没有 Issue\n按 C 新建一个，或者从命令行运行 vibench issue create' },
+    },
+    { id: 'C2', title: '筛选后没有结果时，不放「新建 Issue」', result: 'done' },
+  ],
+};
+
 const FLOW = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(
   '<svg xmlns="http://www.w3.org/2000/svg" width="560" height="96" font-family="-apple-system,PingFang SC,sans-serif" font-size="14" fill="#17181a"><g fill="#f3f4f6" stroke="#7d858f"><rect x="1" y="28" width="130" height="40" rx="8"/><rect x="215" y="28" width="130" height="40" rx="8"/><rect x="429" y="28" width="130" height="40" rx="8"/></g><path d="M133 48h76M347 48h76" stroke="#7d858f" stroke-width="2"/><text x="24" y="53">输入几个字</text><text x="238" y="53">Server 里搜</text><text x="452" y="53">跳到那一条</text></svg>',
 )}`;
@@ -482,6 +499,13 @@ function plansCoordinator(scene: PlanScene) {
     replies(379, '空列表的方案请你看（A2-1）。');
     says(370, '', [], [{ artifact: CLEARED, verdict: 'lgtm' }]);
     replies(369, '好，开始做了。');
+    submits(300, '做完了。', [
+      [16, 1, { worker: 'empty-lists', task: 'T2', title: '列表是空的时候，写着为什么空', name: 'empty-lists.acceptance.json', page: EMPTY_RESULT, text: '' }],
+    ]);
+    asks(299, [MADE]);
+    replies(299, '空列表的说明做完了，请你看（A16-1）。');
+    says(290, '', [], [{ artifact: MADE, verdict: 'lgtm' }]);
+    replies(289, '好，T2 完成了。');
 
     submits(150, '方案写好了。', [submission(12, 1, 'T12', 'silent-worker', 'Worker 太久没动静时告诉你', SILENT_PAGE)]);
     asks(149, ['A12-1']);
@@ -506,7 +530,7 @@ function plansCoordinator(scene: PlanScene) {
     replies(39, '两份方案请你看：没人管的 Task 怎么提醒（A7-1），自带 SQLite（A9-1）。');
   }
 
-  submits(20, '方案写好了，完整的 plan 附在里面。', [
+  submits(20, '方案写好了，完整的方案附在里面。', [
     submission(4, 1, 'T4', 'message-search', '在整个历史里搜消息，点一条就跳过去', SEARCH_PAGE),
   ]);
   asks(19, [SEARCH]);

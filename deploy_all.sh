@@ -381,6 +381,8 @@ if has live; then
   fi
 fi
 
+# cli-binary 编译命令行再走一遍升级，日常的单测大多不跑它，所以发布 live 前总要跑，--skip-* 也不跳过。早于它的提交
+# 没有这一组，那时日常的单测都跑它。
 # 中转或托管 Web 要发布，构建前默认跑一次全部托管检查（含 Web 的 test:build 和中转的慢测试）。日常开发的
 # `pnpm test:hosted --changed` 只认托管专属的代码，页面、导航这类改动弄坏托管检查要在这里拦下。
 # 见 kb/docs/deployment.md。
@@ -388,6 +390,8 @@ fi
 # 运行时，别人可能在里面合入新提交。
 check=""
 check_command=()
+cli_binary=""
+! git grep -q "'cli-binary'" "$TARGET" -- scripts/test-run.ts || cli_binary=cli-binary
 if [ "$PUBLIC" = 1 ]; then
   # 这个提交通过一次就够了：公开做到一半重来时不再等一遍。
   checks_file="tmp/release/$VERSION/checks.json"
@@ -395,18 +399,21 @@ if [ "$PUBLIC" = 1 ]; then
     check_command=(pnpm test:hosted)
     check="pnpm test:hosted 和 pnpm typecheck（全部，约 10 分钟），在 $(short "$TARGET") 的临时 worktree 里跑（tmp/deploy-all/ 下，先装依赖，跑完删掉）"
   fi
-elif has relay || has hosted; then
-  if [ ${#skip_checks[@]} -eq 0 ]; then
+elif has relay || has hosted || { has live && [ -n "$cli_binary" ]; }; then
+  if { has relay || has hosted; } && [ ${#skip_checks[@]} -eq 0 ]; then
     check_command=(pnpm test:hosted)
-    check="pnpm test:hosted（hosted-e2e、web-build、relay-slow 全部，约 8 分钟）"
+    check="pnpm test:hosted（hosted-e2e、web-build、relay-slow${cli_binary:+、$cli_binary} 全部，约 8 分钟）"
   else
     selected=()
-    for suite in hosted-e2e web-build relay-slow; do
-      [[ " ${skip_checks[*]} " == *" $suite "* ]] || selected+=("$suite")
-    done
-    check="跳过 ${skip_checks[*]}"
+    if has relay || has hosted; then
+      for suite in hosted-e2e web-build relay-slow; do
+        [[ " ${skip_checks[*]} " == *" $suite "* ]] || selected+=("$suite")
+      done
+      check="跳过 ${skip_checks[*]}"
+    fi
+    ! has live || [ -z "$cli_binary" ] || selected+=("$cli_binary")
     if [ ${#selected[@]} -gt 0 ]; then
-      check="运行 ${selected[*]}，${check}"
+      check="运行 ${selected[*]}${check:+，$check}"
       # 要发布的提交早于这个脚本时，用主 checkout 里的。
       runner=scripts/deploy-checks.ts
       git cat-file -e "$TARGET:$runner" 2>/dev/null || runner="$PWD/$runner"
@@ -452,7 +459,8 @@ check_in_worktree() {
   for f in "${ENV_FILES[@]}"; do
     [ ! -f "$f" ] || cp -p "$f" "$WT/$f"
   done
-  (cd "$WT" && pnpm install --frozen-lockfile && "${check_command[@]}" && { [ "$PUBLIC" != 1 ] || pnpm typecheck; })
+  # 发布的检查在本机跑，不发到这个仓库配的测试机（LOCAL）；以前在同样的代码上通过过也重跑（FRESH）。
+  (cd "$WT" && pnpm install --frozen-lockfile && VIBENCH_TEST_LOCAL=1 VIBENCH_TEST_FRESH=1 "${check_command[@]}" && { [ "$PUBLIC" != 1 ] || pnpm typecheck; })
   if [ "$PUBLIC" = 1 ]; then
     mkdir -p "$(dirname "$checks_file")"
     jq -n --arg build "$TARGET" '{$build, by: "deploy_all.sh：pnpm test:hosted 和 pnpm typecheck"}' >"$checks_file"

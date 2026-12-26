@@ -95,6 +95,7 @@ export const pageFormatText = `A file named *.acceptance.json is an acceptance p
   {"id": "C1", "title": "The main result", "result": "done", "before": {"image": "before.png"}, "now": {"image": "now.png"}},
   {"id": "C2", "title": "What you chose, for them to judge", "result": "needs_user", "note": "Why you chose it.", "now": {"text": "The exact words the product shows"}},
   {"id": "C3", "title": "Something nobody could check", "result": "not_checked"}]}
+If this work implements a plan page, add its versioned ID at the top level as "follows": "A5-1".
 result is done, not_done, not_checked or needs_user. note, before and now are optional, but a needs_user item needs a note, and the first item needs a now and is done or needs_user. before and now are each one picture (png, jpg, webp or gif, shown once) or one text. Limits, a Latin letter counting as half a character: title ${L.title}, summary ${L.summary}, item title ${L.itemTitle}, note ${L.note}, a text ${L.textLines} lines and ${L.textCharacters} characters; ${most('acceptance', 'done')} done, ${most('acceptance', 'needs_user')} needs_user and ${L.items} items in all. Leave for_user out: the needs_user items say it. To revise a page, edit the file and submit the same path. It stays the page of the whole result, not of this change: keep its items and their ids, and keep a needs_user item until the user has judged it.
 
 A file named *.plan.json is a plan page, which the user reads to approve a plan. The plan, a Markdown file wherever it is, goes along with the page, and so do the local files it references:
@@ -115,7 +116,7 @@ const PAGE_GUIDE = [
   '- The title says what is different for them, without Task numbers. The summary adds what the title leaves out, in a sentence or two, and says whether they have it yet: not until it is released, even when it is merged.',
   '- The first item is what the title says, with something to look at: a picture, a before and now, or the exact text the product shows, copied from a run. After it, at most four more results they would accept or reject. Fewer is better.',
   '- Mark as needs_user only what you would otherwise have to ask: looks, wording or a choice that they left open, even when the Task leaves it to you or a plan has settled it since, unless they said in their own words that you decide, anything that differs from what they approved, or what the Task says they want to see. One matter per item, showing the very thing. The title is what you chose (“The hint reads …”, not “Hint wording”), as the page lists these titles at the top, and the note says why. Most pages have none.',
-  '- List everything promised but not done and everything you could not check, such as new text you could not copy from a run. The page labels these and puts them first, so the title names the thing itself, in full. If the user approved a plan page for this work, everything its planned and needs_user items say is promised: account for each of them. Where the plan contradicts that page, stop and ask.',
+  '- List everything promised but not done and everything you could not check, such as new text you could not copy from a run. The page labels these and puts them first, so the title names the thing itself, in full. If the user approved a plan page for this work, everything its planned and needs_user items say is promised: account for each of them and name the plan page in follows. Where the plan contradicts that page, stop and ask.',
   '- Leave tests, commands, paths, commits and how you checked for your reply.',
   PICTURES,
   '- Before you change something the user already sees, keep how it was: a picture of the same place in the same state, its text, or the screenshot they sent. If you did not, take it from the commit before your change. An earlier step of the new flow is not a before.',
@@ -166,7 +167,7 @@ export function pageGuides(worker: { readOnly?: boolean; independentCheck?: bool
 
 /** For the Router. */
 export const PAGE_REPORT =
-  'Before you mention an acceptance page, read it in the Worker’s record as someone who has not followed the work. If it says more than the user needs, or uses words they would have to look up, have its Worker revise it once instead of reporting. Do not repeat what the page shows. Request a review of the page only when it has something for the user to judge, and after any independent check you planned. When something is visible to the user and no page came, ask the Worker for one if the user should see it.';
+  'Before you mention an acceptance page, read it in the Worker’s record as someone who has not followed the work. If it says more than the user needs, or uses words they would have to look up, have its Worker revise it once instead of reporting. Do not repeat what the page shows. Request a review of the page when it has something for the user to judge, or when the user never approved a plan or design for the work, so that the page is their first sight of the result. Do so after any independent check you planned, and mark the Task done as usual without waiting for their answer. Otherwise only give its ID in your reply. When something is visible to the user and no page came, ask the Worker for one if the user should see it.';
 
 /** For the Router, after PAGE_REPORT. */
 export const PLAN_REPORT =
@@ -181,6 +182,8 @@ export interface PagePlace {
 /** Why a picture could not be taken along, as the snapshot says it. */
 export type PagePictureReason = 'path_not_found' | 'not_a_file' | 'changed' | 'timeout' | 'unreadable' | 'too_large';
 
+export const invalidFollows = 'follows must name a version of a plan page in this Coordinator (for example A5-1).';
+
 export type PageProblem = { at: PagePlace } & (
   | { kind: 'too_large' | 'not_an_object' | 'format' | 'missing' | 'blank' }
   | { kind: 'not_json'; error: string }
@@ -192,7 +195,7 @@ export type PageProblem = { at: PagePlace } & (
   | { kind: 'id' | 'result' | 'side' | 'same_sides' | 'shown_missing' }
   | { kind: 'note_missing'; result: PageResult }
   | { kind: 'repeated_id'; count: number }
-  | { kind: 'first_shown' | 'first_result' | 'nothing_flagged' }
+  | { kind: 'first_shown' | 'first_result' | 'nothing_flagged' | 'invalid_follows' }
   | { kind: 'plan_type'; name: string }
   | { kind: 'plan_unread'; name: string; reason: PagePictureReason | 'home_unknown' }
   | { kind: 'picture_type' | 'picture_elsewhere' | 'not_a_picture'; name: string }
@@ -271,6 +274,8 @@ function problemText(problem: PageProblem, kind: PageKind): string {
       return `is missing. The first item is the main result and ${firstShows[kind]}`;
     case 'first_result':
       return `must be ${either(first)}: the first item is the main result.`;
+    case 'invalid_follows':
+      return invalidFollows;
     case 'nothing_flagged':
       return 'is set, but no item is needs_user. Mark the item the user is to judge and leave for_user out.';
     case 'plan_type':
@@ -391,6 +396,7 @@ export function pageSubmitted(
 
 /** A page as a Worker's turn records it: what it shows only as a picture or a text. */
 export interface PageRecord {
+  follows?: { artifact: string; approved: boolean };
   /** Only of a plan page: where the complete plan is on the device. */
   plan?: string;
   summary: string;
@@ -420,6 +426,9 @@ function pageMarked(items: PageRecord['items'], marks: readonly PageMark[]): str
   return told.length ? [`The page tells the user that its Workers ${told.join(' and ')}.`] : [];
 }
 
+export const followsText = ({ artifact, approved }: NonNullable<PageRecord['follows']>) =>
+  'follows ' + artifact + (approved ? ', approved by the user' : ', not approved by the user');
+
 /** The page as the Router reads it, under the Artifact's line. */
 export function pageLines(page: PageRecord, marks: readonly PageMark[] = []): string[] {
   const { plan, summary, items } = page;
@@ -427,6 +436,7 @@ export function pageLines(page: PageRecord, marks: readonly PageMark[] = []): st
   const flagged = items.filter((item) => item.result === 'needs_user').map((item) => item.id);
   return [
     `${name}, ${flagged.length ? `for the user to judge: ${flagged.join(', ')}` : 'nothing for the user to judge'}. ${line(summary)}`,
+    ...(page.follows ? [followsText(page.follows)] : []),
     ...items.map(({ id, title, result, note, before, ...sides }) => {
       const kind = shownOf(sides);
       const shown = kind && (before ? `${kindOf[before]} before, ${kindOf[kind]} ${shows}` : kindOf[kind]);

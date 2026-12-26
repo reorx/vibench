@@ -54,6 +54,37 @@ const ops = (home: string) =>
     );
 
 describe.concurrent('vibench service', () => {
+  test('unpaired: reject explicit Dispatcher before confirmation, start only Server otherwise', async () => {
+    const host = await launchdHost({ interactive: false });
+    const { ctx } = host;
+    writeFileSync(ctx.paths.dispatcherToml, 'claude_proxy = "none"');
+    for (const action of ['start', 'enable', 'restart'])
+      await expect(serviceCommand(ctx, action, 'dispatcher', false)).rejects.toThrow('运行 vibench setup');
+    expect(existsSync(join(host.launchctlDir, 'launchctl.log'))).toBe(false);
+    await serviceCommand(ctx, 'start', 'server', false);
+    expect(host.io.stdout).toBe('已启动。\n');
+    await ctx.services.start('dispatcher');
+    await serviceCommand(ctx, 'restart', undefined, true);
+    expect(host.log()).toEqual([
+      'bootstrap server',
+      'bootstrap dispatcher',
+      'bootout dispatcher',
+      'bootout server',
+      'bootstrap server',
+    ]);
+    expect(host.io.stdout).toContain('server 已重启。\n没有启动 dispatcher');
+    for (const action of ['start', 'enable']) {
+      await serviceCommand(ctx, 'stop', undefined, true);
+      await serviceCommand(ctx, action, undefined, false);
+      expect(host.log().slice(-2)).toEqual(['bootout server', 'bootstrap server']);
+      expect(host.io.stdout).toEndWith(
+        'server 已启动。\n没有启动 dispatcher：这台 Mac 还没有设置完。运行 vibench setup，做过的步骤会自动跳过。\n',
+      );
+    }
+    await serviceCommand(ctx, 'disable', undefined, true);
+    expect(host.log().at(-1)).toBe('bootout server');
+  });
+
   test('start and restart: the Server first up, the Dispatcher first down; restart asks first', async () => {
     const host = await launchdHost({ interactive: false });
     const { ctx } = host;

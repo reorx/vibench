@@ -940,8 +940,9 @@ stack 配了 Claude API Key 时才做：开一条用 API 凭证的 Coordinator�
 | 丙 | `{"waitCheckMs":60000,"waitRepeatMs":120000}` | X2b |
 | 丁 | `{"taskCheckMs":60000}` | X7 |
 | 戊 | `{"flagCheckMs":120000}` | X8 |
+| 己 | `{"fileCheckMs":120000}` | X9 |
 
-按本节「准备」的 settled 条件和有上限的轮询等结果。每条保存 `bench show "$CID"`、`bench export "$CID"` 和相关只读查询到 `$OUT/X1/` 至 `$OUT/X8/`，记录时钟起点、Thread 的 `seq` 与相应 batch。页面用 `stack status` 给的桌面入口。
+按本节「准备」的 settled 条件和有上限的轮询等结果。每条保存 `bench show "$CID"`、`bench export "$CID"` 和相关只读查询到 `$OUT/X1/` 至 `$OUT/X9/`，记录时钟起点、Thread 的 `seq` 与相应 batch。页面用 `stack status` 给的桌面入口。
 
 #### X1 提醒跨 Server 重启、取消与到点
 
@@ -1004,6 +1005,16 @@ Claude 思考时每零点几秒报一次 token 计数，驱动收到就丢掉（
   - ③ 在 ② 里请它再开一个没写日期的 Flag，等它说完就把配置换成不含现在的时段（例如 `["10:00-12:00"]`），`bench reload "$CID"`，等 5 分钟；再换回全天、`bench reload`。
 - **核对**。① 的 Flag 开了 2 到 4 分钟后，Thread 有一条 `flag_check`（`act`）列着它，`stale` 为真；Router 逐个处理，只等日期的静音到那天前后并写明原因，不直接取 7 天。静音后再过两次（4 分钟）没有新的记录，`show` 里它的 `checkMute` 有时间和原因。② 的记录里 `finished` 列着那个 Task，Router 收到的原文写着 `every Task it names is finished`。③ 换成不含现在的时段后 5 分钟没有新的记录，换回全天后马上有一条。标题菜单的「工作时段」和重新读取的一致。`crd_notices` 里没有哪一条指向检查引起的回复。
 - **页面证据**。Thread 的「Flag 检查：…」、Flag 详情里的「检查已静音到 …」和标题菜单的「工作时段」「定期检查」各一张截图。
+
+#### X9 文件的检查
+
+- **做**。配置同 X8，只写全天的 `work_hours`，不写 `checks.file_every`（它最短 15 分钟，写了就盖掉 `LIMITS` 的 2 分钟）。临时仓库里要有一个看得见的东西可改，例如一页 `index.html`。话里不提验收页、审阅和「给我看」，看它自己怎么判断。
+  - ① 开一个 Coordinator，直接提一处看得到的小改动，例如「把首页按钮上的字从 Send 改成 Send message」。
+  - ② 另开一个，先请它出方案。等 plan 页请你看了，发 `review` 给 LGTM，等它照着做完交验收页。之后不打开那一页，不说话，等 5 分钟。
+  - ③ 在页面上打开 ② 的验收页，关上，再等 5 分钟。
+  - ④ 在 ③ 打开之前和之后，各问一次「A<n> 这个文件我看过没有」。
+- **核对**。① Worker 交了没有要判断的验收页，Router 当场 `request_review`，Task 照常标 `done`，没有等你答。② Router 没有请你看验收页，只在回复里给了编号；交了 2 到 4 分钟后 Thread 有一条 `file_check`（`act`）列着它，写明 `nothing for the user to judge`；Router 看过后不请，`crd_reviews` 里没有这个文件，`show` 里它的 `unopened` 是真；之后 5 分钟没有第二条。独立验证的 Worker 又交了一版的，那一版会再列一次。plan 页处理过，不在里面，Router 和 Worker 读它时也不写 `not opened by the user`。③ 打开后 `unopened` 变成假，`crd_artifacts.opened_at` 有时间，再打开一次时间不变。④ 打开之前答没打开过，之后答打开过，都没有猜。`crd_notices` 里没有哪一条指向检查引起的回复。验收页上恰好有要判断的或没做到的，Router 请你看是对的，换一处更小的改动重做这一步。
+- **页面证据**。左栏带「没看过」的那一行、打开后的同一行、Thread 的「文件检查：…」各一张截图。
 
 若 Router 收到提醒后没有按预期接手，记录对应的输入、工具调用和回复供提示词调整。修订后只重做对应的一条，最多三轮。等额度时的停滞判断、设备断线后保留停滞间隔、总时长停滞线、长停机后按当前状态触发一轮、间隔加倍到上限由包测试覆盖。每套环境各自执行 `stack down`，核对没有残留进程。
 

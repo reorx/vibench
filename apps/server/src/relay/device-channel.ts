@@ -25,6 +25,19 @@ export interface DeviceChannelOptions {
   logger?: Logger;
 }
 
+const PROTOCOL_ERRORS = new Set([
+  'invalid_id',
+  'invalid_body',
+  'invalid_credit',
+  'invalid_length',
+  'invalid_end',
+  'invalid_frame',
+  'invalid_pong',
+  'version_mismatch',
+  'control_rate',
+  'queue_limit',
+]);
+
 /** ChaChaPoly tag each sealed record adds to its plaintext. */
 const NOISE_TAG_BYTES = 16;
 
@@ -55,6 +68,7 @@ export class DeviceChannel {
   private deadline?: NodeJS.Timeout;
   private tick: NodeJS.Timeout;
   private nonce?: string;
+  private readonly startedAt = Date.now();
   private pongAt = Date.now();
   private progressAt = Date.now();
   private inFlight = 0;
@@ -83,7 +97,7 @@ export class DeviceChannel {
         hasRoom,
         bound: (login) => {
           // Revoking the login (passkey deleted, password reset, host left, expiry) closes this channel like an SSE stream.
-          this.unregister = options.streams.register(login, () => this.close());
+          this.unregister = options.streams.register(login, () => this.close('revoked'));
           onBound();
         },
         loggedOut: () => {
@@ -91,7 +105,7 @@ export class DeviceChannel {
           this.unregister?.();
           this.unregister = undefined;
         },
-        close: () => this.close(),
+        close: () => this.close('auth'),
       },
       this.budget,
     );
@@ -107,9 +121,10 @@ export class DeviceChannel {
     return this.auth.authenticated;
   }
 
-  close(): void {
+  close(reason = 'peer_closed'): void {
     if (this.closed) return;
     this.closed = true;
+    this.options.logger?.info('tunnel closed', { reason, durationMs: Date.now() - this.startedAt });
     this.auth.closed = true;
     clearTimeout(this.deadline);
     clearInterval(this.tick);
@@ -124,17 +139,27 @@ export class DeviceChannel {
 
   private restartDeadline(ms: number): void {
     clearTimeout(this.deadline);
-    this.deadline = setTimeout(() => this.close(), ms);
+    this.deadline = setTimeout(() => this.close(this.blocked ? 'version_mismatch' : 'handshake_timeout'), ms);
   }
 
   /** Records are opened strictly in wire order; any failure closes the channel (caller catches). */
   receive(record: Uint8Array): void {
+    try {
+      this.read(record);
+    } catch (error) {
+      const code = error instanceof Error ? error.message : '';
+      this.close(PROTOCOL_ERRORS.has(code) ? code : 'invalid_record');
+      throw error;
+    }
+  }
+
+  private read(record: Uint8Array): void {
     if (!this.transport) {
       const { reply, transport } = this.responder.accept(record);
       this.transport = transport;
       // The reply goes out before any transport record; every send below stays synchronous.
       this.socket.send(reply, (error) => {
-        if (error) this.close();
+        if (error) this.close('send_failed');
       });
       this.enqueue(encodeDiscovery(this.options.versions), true);
       this.restartDeadline(this.limits.discoveryMs);
@@ -157,7 +182,7 @@ export class DeviceChannel {
         context: this.auth,
         budget: this.budget,
         send: (metadata, body) => this.queueFrame(metadata, body),
-        close: () => this.close(),
+        close: () => this.close('http_failed'),
         logger: this.options.logger,
       });
       return;
@@ -198,7 +223,7 @@ export class DeviceChannel {
     try {
       this.queueFrame(metadata);
     } catch {
-      this.close();
+      this.close('send_failed');
     }
   }
 
@@ -216,7 +241,7 @@ export class DeviceChannel {
     try {
       this.flush();
     } catch {
-      this.close();
+      this.close('send_failed');
     }
   }
 
@@ -234,7 +259,7 @@ export class DeviceChannel {
       this.socket.send(sealed, (error) => {
         this.inFlight--;
         this.budget.release(sealed.byteLength);
-        if (error) return this.close();
+        if (error) return this.close('send_failed');
         this.progressAt = Date.now();
         // Room freed: streams that stopped for want of it go on.
         this.http?.resume();
@@ -246,11 +271,12 @@ export class DeviceChannel {
     try {
       if (this.closed) return;
       const now = Date.now();
-      if (now - this.pongAt >= TUNNEL_LIMITS.pongTimeoutMs) return this.close();
-      if ((this.queue.length || this.inFlight) && now - this.progressAt >= this.limits.stalledMs) return this.close();
+      if (now - this.pongAt >= TUNNEL_LIMITS.pongTimeoutMs) return this.close('pong_timeout');
+      if ((this.queue.length || this.inFlight) && now - this.progressAt >= this.limits.stalledMs)
+        return this.close('send_stalled');
       // After logout the device closes the channel; if it does not, the host does.
       const loggedOutAt = this.auth.loggedOutAt;
-      if (loggedOutAt !== undefined && now - loggedOutAt >= this.limits.lingerMs) return this.close();
+      if (loggedOutAt !== undefined && now - loggedOutAt >= this.limits.lingerMs) return this.close('logged_out');
       if (this.ready && !this.nonce && now - this.pongAt >= TUNNEL_LIMITS.pingMs) {
         this.nonce = randomUUID();
         this.send({ kind: 'ping', nonce: this.nonce });
@@ -258,7 +284,7 @@ export class DeviceChannel {
       if (this.socket.bufferedAmount <= this.limits.lowWater) this.flush();
       this.http?.resume();
     } catch {
-      this.close();
+      this.close('send_failed');
     }
   }
 }

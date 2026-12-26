@@ -61,9 +61,9 @@ Worker 交上来给你看的文件（方案、报告、设计稿、截图等）�
 <!-- 事实：coordinator-ui.md「审阅文件」；LGTM 是 Looks Good To Me 的缩写 -->
 Coordinator 请你看一份文件，等你表态。`LGTM`（Looks Good To Me）表示同意，可以照着做；也可以写意见让它改；「搁置」表示先不看，不算同意，等这份文件的工作会先停着。见[Coordinator 界面 · 审阅文件](coordinator-ui.md#审阅文件)。
 
-### 验收页
-<!-- 事实：coordinator-ui.md「验收页」 -->
-Worker 做完一件你能看到效果的 Task 后交的一页说明：现在有什么不同，哪些没做到、没验到，哪些要你看。见[Coordinator 界面 · 验收页](coordinator-ui.md#验收页)。
+### 方案、结果
+<!-- 事实：apps/web/src/lib/report-kinds.ts；coordinator-ui.md「Artifacts」「结果页和方案页」 -->
+交给你看的文件分两种。方案是还没开始做、等你点头的事；结果是已经做完、给你看的事。一件你能看到效果的 Task 做完，Worker 交的那一页叫结果页：现在有什么不同，哪些没做到、没验到，哪些要你看。见[Coordinator 界面 · 结果页和方案页](coordinator-ui.md#结果页和方案页)。
 
 ### Status（现状）
 <!-- 事实：这个 Coordinator 的目标、做到哪了、接下来做什么，由 Coordinator 写（foundation 00-terms.md Status；facts: U-work-1） -->

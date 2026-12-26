@@ -319,11 +319,12 @@ it('reads the spans of the checks as a number and m, h or d', () => {
   const spans = {
     task_after: [5, 24 * 60],
     flag_every: [60, 24 * 60],
+    file_every: [15, 24 * 60],
     mute_task_max: [1, 30 * 24 * 60],
     mute_flag_max: [1, 30 * 24 * 60],
   } as const;
   const file = fc.record({
-    name: fc.constantFrom('task_after', 'flag_every', 'mute_task_max', 'mute_flag_max'),
+    name: fc.constantFrom('task_after', 'flag_every', 'file_every', 'mute_task_max', 'mute_flag_max'),
     count: fc.integer({ min: 0, max: 50_000 }),
     unit: fc.constantFrom('m', 'h', 'd'),
   });
@@ -342,10 +343,17 @@ it('reads the spans of the checks as a number and m, h or d', () => {
       const key = {
         task_after: 'taskAfterMs',
         flag_every: 'flagEveryMs',
+        file_every: 'fileEveryMs',
         mute_task_max: 'muteTaskMaxMs',
         mute_flag_max: 'muteFlagMaxMs',
       }[name];
-      const none = { taskAfterMs: null, flagEveryMs: null, muteTaskMaxMs: null, muteFlagMaxMs: null };
+      const none = {
+        taskAfterMs: null,
+        flagEveryMs: null,
+        fileEveryMs: null,
+        muteTaskMaxMs: null,
+        muteFlagMaxMs: null,
+      };
       expect(made.router.checks).toEqual({ ...none, [key]: minutes * 60_000 });
     }),
   );

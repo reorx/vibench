@@ -1,13 +1,23 @@
 import { describe, expect, it } from '@vibench/test-kit';
-import {
-  answerable,
-  idleSince,
-  type RelatedUse,
-  removalBlockers,
-  safeToRecycle,
-} from '../src/worktrees/usage.ts';
+import { answerable, idleSince, type RelatedUse, removalBlockers, safeToRecycle } from '../src/worktrees/usage.ts';
 import type { WorktreeRow } from '../src/schema.ts';
 import { workerWorktree } from '../src/worktrees/lines.ts';
+import { containsCwd } from '../src/worktrees/records.ts';
+import { fc } from './support/property.ts';
+
+it('matches the directory and its descendants, never ancestors or similarly named siblings', () => {
+  const part = fc.stringMatching(/^[a-zA-Z0-9 _-]{1,20}$/);
+  const path = fc.array(part, { minLength: 1 }).map((parts) => '/' + parts.join('/'));
+  fc.assert(
+    fc.property(path, part, path, (parent, name, child) => {
+      const root = parent + '/' + name;
+      expect(containsCwd(root, root)).toBe(true);
+      expect(containsCwd(root, root + child)).toBe(true);
+      expect(containsCwd(root, parent)).toBe(false);
+      expect(containsCwd(root, root + '-2' + child)).toBe(false);
+    }),
+  );
+});
 
 // Who uses a worktree and since when nobody does (kb/plans/2026-12-25-coordinator-worktrees.md「删除和定期回收」).
 
@@ -30,7 +40,9 @@ function use(of: Partial<RelatedUse> & { ended?: string } = {}): RelatedUse {
 describe('idleSince', () => {
   it('is null while a Worker that is not archived, of an open Coordinator, has to do with it', () => {
     expect(idleSince(row, [use()])).toBeNull();
-    expect(idleSince(row, [use({ archivedAt: day(3) }), use({ worker: 'checker', coordinatorId: 'crd_2' })])).toBeNull();
+    expect(
+      idleSince(row, [use({ archivedAt: day(3) }), use({ worker: 'checker', coordinatorId: 'crd_2' })]),
+    ).toBeNull();
   });
 
   it('counts from the latest of its making, the last use and the last Worker that stopped', () => {
@@ -48,7 +60,8 @@ describe('idleSince', () => {
 });
 
 describe('removalBlockers', () => {
-  const names = (uses: RelatedUse[]) => removalBlockers(uses, 'crd_1').map((u) => [u.coordinatorId, u.worker, u.opened]);
+  const names = (uses: RelatedUse[]) =>
+    removalBlockers(uses, 'crd_1').map((u) => [u.coordinatorId, u.worker, u.opened]);
 
   it('are the active Workers opened in it, of any open Coordinator, and those of another one that only use it', () => {
     expect(names([use({ how: 'opened' })])).toEqual([['crd_1', 'coder', true]]);
@@ -73,7 +86,9 @@ describe('answerable', () => {
     const third = use({ coordinatorId: 'crd_3', at: day(4) });
     expect(answerable(row, [made(), second, third])).toBe('crd_1');
     expect(answerable(row, [made(day(5)), second, third])).toBe('crd_3');
-    expect(answerable(row, [made(day(5)), second, use({ coordinatorId: 'crd_3', at: day(4), ended: day(6) })])).toBe('crd_2');
+    expect(answerable(row, [made(day(5)), second, use({ coordinatorId: 'crd_3', at: day(4), ended: day(6) })])).toBe(
+      'crd_2',
+    );
     expect(answerable(row, [made(day(5))])).toBeNull();
   });
 });
@@ -95,7 +110,9 @@ describe('safeToRecycle', () => {
   it('only when all of it is committed and in its target, or nothing of it is left', () => {
     expect(safeToRecycle(seen({}))).toBe(true);
     expect(safeToRecycle(seen({ exists: false, dirty: null }))).toBe(true);
-    expect(safeToRecycle(seen({ exists: false, dirty: null, branchExists: false, ahead: null, integrated: null }))).toBe(true);
+    expect(
+      safeToRecycle(seen({ exists: false, dirty: null, branchExists: false, ahead: null, integrated: null })),
+    ).toBe(true);
     expect(safeToRecycle(seen({ dirty: 1 }))).toBe(false);
     expect(safeToRecycle(seen({ ahead: 2, integrated: false }))).toBe(false);
     // Its branch or its target is gone: git cannot say.

@@ -1,3 +1,4 @@
+import { largePhoto, loaded, PHOTO_EDGE } from '@/lib/photo.ts';
 import type { Box } from '@vibench/connection/page-marks';
 import { INK } from '@vibench/connection/strokes';
 import { cutAround } from '@/lib/mark-places.ts';
@@ -16,33 +17,25 @@ export interface ReadyPicture extends Size {
   name: string;
 }
 
-
 /** Those Claude and Codex can look at. One of another type goes as a PNG. */
 const KNOWN = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 /** Over this Claude is not shown it at once, only told where it is. */
 const SHOWN_LIMIT = 3.75 * 1024 * 1024;
 
 /** Fails for one the browser cannot show. */
-export async function openPicture(file: File): Promise<ReadyPicture> {
+export async function openPicture(file: File, throughTunnel = false): Promise<ReadyPicture> {
   const url = URL.createObjectURL(file);
   try {
     const image = await loaded(url);
     const size = { width: image.naturalWidth, height: image.naturalHeight };
     if (size.width === 0 || size.height === 0) throw new Error('a picture without a size');
-    if (KNOWN.has(file.type)) return { picture: file, name: file.name, ...size };
+    // Preserve a decodable HEIC until Send so photoToSend can shrink it like any other photo.
+    const convertOnSend = throughTunnel && largePhoto(file) && Math.max(size.width, size.height) > PHOTO_EDGE;
+    if (KNOWN.has(file.type) || convertOnSend) return { picture: file, name: file.name, ...size };
     return await drawnOn(image, [], size, { name: file.name, mime: 'image/png' });
   } finally {
     URL.revokeObjectURL(url);
   }
-}
-
-function loaded(url: string): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
-    const image = new Image();
-    image.onload = () => resolve(image);
-    image.onerror = () => reject(new Error('not a picture this browser can show'));
-    image.src = url;
-  });
 }
 
 /** The picture with what was drawn on it, as it looked while it was `shown` so large. */

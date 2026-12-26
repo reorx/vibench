@@ -99,7 +99,7 @@ export function PreferenceSection({
       )
       .finally(() => setPending(false));
   };
-  const { hours, checks, mute, worktree } = checkWords(meta.checks);
+  const { hours, checks, files, mute, worktree } = checkWords(meta.checks);
   const alertRules = preference?.quotaAlerts ?? [];
   const model = coordinatorModel(modelRow(settings.router.models), {
     session,
@@ -146,8 +146,8 @@ export function PreferenceSection({
         about={COORDINATOR_ABOUT}
         note={
           <CoordinatorNote>
-            <b>定期检查</b>：系统定时看一遍没做完的 Task 和开着的 Flag，把停了太久的告诉 Coordinator。Flag
-            只在工作时段里看，时间按运行 Vibench 的那台电脑算。<b>额度提醒</b>：Agent 的 7
+            <b>定期检查</b>：系统定时看一遍没做完的 Task、开着的 Flag 和交给你看的文件，把停了太久的、你一直没打开过的告诉
+            Coordinator。Flag 和文件只在工作时段里看，时间按运行 Vibench 的那台电脑算。<b>额度提醒</b>：Agent 的 7
             天额度低于你定的线时，把你写的要求告诉 Coordinator，配置文件里写了才有。<b>worktree 回收</b>：这个 Coordinator
             建的 worktree 太久没人用，系统就删掉它的目录和分支，里面的 tmp/ 会留一份。想改这几项，改配置文件里的{' '}
             <code>work_hours</code>、<code>checks</code>、<code>quota_alerts</code> 和 <code>worktrees</code>
@@ -181,10 +181,11 @@ export function PreferenceSection({
           hint={mark('router.workerMessages')}
         />
         <Row name="工作时段">
-          {hours ? <span className="pf-value">{hours}</span> : <Hint words={['没有设，不检查 Flag']} />}
+          {hours ? <span className="pf-value">{hours}</span> : <Hint words={['没有设，不检查 Flag 和文件']} />}
         </Row>
         <Row name="定期检查">
           <span className="pf-value">{checks}</span>
+          {files && <span className="pf-value">{files}</span>}
           <Hint words={[mute]} />
         </Row>
         <Row name="worktree 回收">

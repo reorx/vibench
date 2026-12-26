@@ -689,7 +689,7 @@ function turnEnd(reply: Reply): RouterTurnEndContent {
 
 const DEVICE_WAITS: RouterReason['code'][] = ['device_offline', 'claude_halted'];
 /** The clocks' records a turn on which alone decides nothing new for the user. */
-const HOUSEKEEPING = ['worker_idle', 'conversation_idle', 'task_check', 'flag_check'];
+const HOUSEKEEPING = ['worker_idle', 'conversation_idle', 'task_check', 'flag_check', 'file_check'];
 
 export function createReports(ctx: Ctx): RouterReports {
   return {

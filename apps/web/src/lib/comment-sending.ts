@@ -15,7 +15,7 @@ type Meta = Pick<DraftPicture, 'name' | 'width' | 'height'>;
 export interface CommentSenderOptions<Entry> {
   /** Undefined when this browser no longer has it. */
   read: (coordinatorId: string, picture: DraftPicture) => Promise<Blob | undefined>;
-  upload: (picture: Blob, meta: Meta) => Promise<{ id: string }>;
+  upload: (picture: Blob, meta: Meta, taken: readonly string[]) => Promise<{ id: string; name?: string }>;
   say: (
     coordinatorId: string,
     attachments: string[],
@@ -49,11 +49,11 @@ export function createCommentSender<Entry>({ read, upload, say, newId }: Comment
       });
       if (!bytes) throw new PictureNotSent(`图片 ${picture.name} 在这个浏览器里找不到了，去掉它才能发`);
       const name = uniqueAttachmentName(attachmentName(picture.name), taken);
-      const held = await upload(bytes, { name, width, height }).catch((error: unknown) => {
+      const held = await upload(bytes, { name, width, height }, taken).catch((error: unknown) => {
         throw new PictureNotSent(`图片 ${picture.name} 没传成，${reason(error)}`, error);
       });
-      taken.push(name);
-      uploads.set(picture.id, { id: held.id, name });
+      taken.push(held.name ?? name);
+      uploads.set(picture.id, { id: held.id, name: held.name ?? name });
     }
     return pictures.map((picture) => uploads.get(picture.id)!.id);
   };

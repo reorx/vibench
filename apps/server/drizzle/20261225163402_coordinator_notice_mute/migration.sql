@@ -1,0 +1,1 @@
+ALTER TABLE `crd_coordinators` ADD `notice_mute` text;

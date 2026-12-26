@@ -17,7 +17,7 @@ import {
 import { type AttemptKey, putReview, recordNotice } from '../store.ts';
 import type { MessageReview, RequestReviewArgs, ReviewState, WithdrawReviewArgs } from '../types.ts';
 import { artifactAbout } from './artifact-about.ts';
-import { allArtifacts, artifactId, parseArtifactId, resolveArtifact } from './artifacts.ts';
+import { allArtifacts, artifactId, commonKind, reportKind, parseArtifactId, resolveArtifact } from './artifacts.ts';
 import type { MessageRef } from './message-refs.ts';
 import { assignedWorkerTasks } from './tasks.ts';
 
@@ -34,6 +34,10 @@ type Said = Pick<EntryRow, 'seq' | 'kind' | 'content'>;
 interface File {
   n: number;
   version: number;
+}
+
+export function reviewsByNumber(tx: Tx, id: string) {
+  return new Map(reviewRows(tx, id).map((row) => [row.n, row]));
 }
 
 const stored = (id: string) => parseArtifactId(id) as File;
@@ -176,6 +180,7 @@ export function requestReview(tx: Tx, id: string, args: RequestReviewArgs, entry
     payload: {
       entry,
       note: args.note?.trim() ? args.note : null,
+      kind: commonKind(files.map(({ latest }) => ({ kind: reportKind(latest) }))),
       artifacts: files.map(({ latest }) => ({
         id: artifactId(latest.n, latest.version),
         title: latest.title,
@@ -297,7 +302,14 @@ export interface ReviewRequest {
   at: string;
   note: string | null;
   /** As the user sees them: the latest version of each. */
-  artifacts: { n: number; id: string; title: string; forUser: string | null; worker: string }[];
+  artifacts: {
+    n: number;
+    id: string;
+    title: string;
+    forUser: string | null;
+    kind: ReturnType<typeof reportKind>;
+    worker: string;
+  }[];
 }
 
 /**
@@ -317,6 +329,8 @@ export function reviewRequestsOf(tx: Tx, ids: string[]): ReviewRequest[] {
       version: crdArtifacts.version,
       title: crdArtifacts.title,
       forUser: crdArtifacts.forUser,
+      page: crdArtifacts.page,
+      kind: crdArtifacts.kind,
       worker: crdArtifacts.worker,
     })
     .from(crdReviews)
@@ -340,7 +354,14 @@ export function reviewRequestsOf(tx: Tx, ids: string[]): ReviewRequest[] {
       note: noteOf(content),
       artifacts: asked
         .flatMap((n) => waiting.get(n) ?? [])
-        .map(({ n, version, title, forUser, worker }) => ({ n, id: artifactId(n, version), title, forUser, worker })),
+        .map(({ n, version, title, forUser, worker, page, kind }) => ({
+          n,
+          id: artifactId(n, version),
+          title,
+          forUser,
+          worker,
+          kind: reportKind({ page, kind }),
+        })),
     };
   });
 }
@@ -366,6 +387,28 @@ function wordsOn(content: EntryRow['content']): { artifact: string; says: Messag
     says: verdict,
   }));
   return [...verdicts, ...comments];
+}
+
+/**
+ * The latest version of each file the user ever gave LGTM, by its number. It stands whatever became of the file since: a
+ * newer version asked for, more words on it, put off. What a file stands at now is `reviewsByNumber`'s. Read only when
+ * one of these files names the plan it follows.
+ */
+export function approvedVersions(tx: Tx, id: string, files: Pick<ArtifactRow, 'page'>[]): Map<number, number> {
+  const versions = new Map<number, number>();
+  if (!files.some(({ page }) => page?.follows)) return versions;
+  const e = crdEntries;
+  const review = sql<string>`json_extract(${e.content}, '$.review')`;
+  const said = tx
+    .select({ review })
+    .from(e)
+    .where(and(eq(e.coordinatorId, id), eq(e.kind, 'user.message'), reached, isNotNull(review)))
+    .all();
+  for (const { artifact, verdict } of said.flatMap(({ review }) => JSON.parse(review) as MessageReview[])) {
+    const { n, version } = stored(artifact);
+    if (verdict === 'lgtm') versions.set(n, Math.max(versions.get(n) ?? 0, version));
+  }
+  return versions;
 }
 
 /**

@@ -2,6 +2,77 @@ import { StatementSync } from 'node:sqlite';
 import { expect, it, vi } from '@vibench/test-kit';
 import { scripted } from './support/world.ts';
 
+it('详情、列表、推送摘要、Thread 首页和时钟不按主键翻整条 Thread', async () => {
+  const w = await scripted();
+  const id = w.create();
+  w.say(id, 'go');
+  await w.settle();
+  const api = w.coordinators;
+  // Several distinct batches: SQLite chooses differently for an IN list of length one.
+  for (let n = 10; n < 16; n++) {
+    w.client
+      .prepare(`insert into crd_entries (coordinator_id,seq,at,kind,"from",links,content,by_batch)
+      values (?,?,'','router.call','router','[]','{}',?)`)
+      .run(id, n, n);
+    w.client
+      .prepare(`insert into crd_questions
+      (coordinator_id,n,question,impact,options,recommend,links,asked_entry,status,status_since,created_at,updated_at)
+      values (?,?,'?','','[]','','["E:1","E:2"]',?,'open','','','')`)
+      .run(id, n, n);
+  }
+  // The fallback for an Artifact without a Task looks up what started the Worker's turn.
+  w.client.exec(`insert into crd_artifacts
+    (coordinator_id,n,version,worker,session_id,entry,title,path,name,mime,size,sha256,file_id,created_at)
+    values ('${id}',1,1,'maker','s',16,'file','/a','a','text/plain',0,'','f','')`);
+  w.clock.advance(60_000);
+  const reads = executedDuring(() => {
+    api.workerCounts(api.list().map((row) => row.id));
+    api.workerCounts([id]);
+    api.readMarks('alice');
+    api.get(id);
+    api.threadState(id);
+    api.threadPage(id, { limit: 50 });
+    api.workerViews(id);
+    api.tasksWithNotes(id);
+    api.questionReferences(id);
+    api.overviewCard(id);
+    api.recap(id);
+    api.artifacts(id);
+    api.reviews(id);
+    api.reminders(id);
+    api.tick();
+  });
+  const scans = reads.filter((sql) => {
+    if (!sql.includes('crd_entries') || /\blimit\b/i.test(sql)) return false;
+    // max(seq) alone is a single seek to the last entry.
+    if (/^select max\("seq"\) from "crd_entries" where "crd_entries"."coordinator_id" = \?$/.test(sql)) return false;
+    return w.client
+      .prepare(`EXPLAIN QUERY PLAN ${sql}`)
+      .all()
+      .some(({ detail }) =>
+        /sqlite_autoindex_crd_entries_\d+ \(coordinator_id=\?\)$|^SCAN crd_entries$/.test(String(detail)),
+      );
+  });
+  expect(scans).toEqual([]);
+  // A kind-only lookup still reads every turn instead of the batches named by the questions.
+  const turns = reads.filter((sql) =>
+    sql.startsWith('select "seq", "kind", "from", "content", "in_batch", "by_batch"'),
+  );
+  const plans = turns.flatMap((sql) =>
+    w.client
+      .prepare(`EXPLAIN QUERY PLAN ${sql}`)
+      .all()
+      .map((row) => row.detail),
+  );
+  expect(plans).toEqual(
+    expect.arrayContaining([
+      expect.stringContaining('AND seq=?)'),
+      expect.stringContaining('AND in_batch=?)'),
+      expect.stringContaining('AND by_batch=?)'),
+    ]),
+  );
+});
+
 /** The SQL run executes, each text once. */
 function executedDuring(run: () => void): string[] {
   const texts = new Set<string>();

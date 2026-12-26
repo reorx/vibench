@@ -45,6 +45,11 @@ export function processStateParts(process: DeviceProcess, now: number): [string]
   return waiting ? [idle, waiting] : [idle];
 }
 
+/** The most CPU first, so what keeps the machine busy is on top; without a reading yet last, by memory. */
+export function byCpu(a: DeviceProcess, b: DeviceProcess): number {
+  return (b.cpuPercent ?? -1) - (a.cpuPercent ?? -1) || b.rssBytes - a.rssBytes || a.pid - b.pid;
+}
+
 /** The CPU of the last sample interval, 100% being one core; — on a group's first sample. */
 export function cpuText(cpuPercent: number | null): string {
   if (cpuPercent === null) return '—';

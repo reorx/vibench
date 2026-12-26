@@ -18,6 +18,7 @@ import { pathSnapshot } from '../../src/admin/services.ts';
 import { portlessStep, setup, type SetupRecord } from '../../src/admin/setup.ts';
 import { fixedSystem, SW_VERS, testContext } from './support/context.ts';
 import { buildPackage, freePorts, installFake, writeTestConfig } from './support/fake-package.ts';
+import { failureOf } from './support/host.ts';
 import { tempDir } from '../support/run.ts';
 
 const work = tempDir('vb-setup-');
@@ -88,7 +89,7 @@ describe.concurrent('vibench setup', () => {
         [null, '读不出这台 Mac 的系统版本（sw_vers -productVersion 输出「」），Vibench 需要 macOS 15 或更新版本'],
       ] as const) {
         host.ctx.system = fixedSystem({ outputs: { [SW_VERS]: answer } });
-        await expect(setup(host.ctx, { yes: false })).rejects.toThrow(new Error(message));
+        expect((await failureOf(setup(host.ctx, { yes: false }))).message).toBe(message);
       }
       expect(tree()).toEqual(before);
       expect(host.io.stdout).toBe('');
@@ -225,7 +226,7 @@ describe.concurrent('vibench setup', () => {
   test('with nobody answering it stops at the account instead of asking for ever', async () => {
     const host = await freshHost({ answers: [] });
     try {
-      await expect(setup(host.ctx, { yes: false })).rejects.toThrow('没有设置账号');
+      expect((await failureOf(setup(host.ctx, { yes: false }))).message).toContain('没有设置账号');
       expect(host.services.starts.dispatcher).toBe(0);
     } finally {
       await host.services.stopAll();
@@ -253,13 +254,36 @@ describe.concurrent('vibench setup', () => {
     const taken = createServer().listen(host.ports[1], '127.0.0.1');
     try {
       await new Promise((resolve) => taken.once('listening', resolve));
-      await expect(setup(host.ctx, { yes: false })).rejects.toThrow(
+      expect((await failureOf(setup(host.ctx, { yes: false }))).message).toContain(
         `端口 ${host.ports[1]} 已经被占用：换一个（vibench config set server.web_port <端口>）`,
       );
       expect(host.services.starts).toEqual({ server: 0, dispatcher: 0 });
     } finally {
       taken.close();
       await host.services.stopAll();
+    }
+  }, 30_000);
+
+  test('removed device: replace only local credentials', async () => {
+    for (const local of [true, false]) {
+      const host = await freshHost({ answers: ['me', 'password1', 'password1', '3'] });
+      try {
+        const file = host.ctx.paths.dispatcherToml;
+        const url = local ? `http://127.0.0.1:${host.ports[0]}` : 'http://other:4631';
+        const original = `server_url = "${url}"\ntoken = "old"\ndispatcher_id = "dsp_removed"\nclaude_proxy = "${claudeProxy}"\n`;
+        writeFileSync(file, original);
+        if (local) {
+          await setup(host.ctx, { yes: false });
+          expect(host.io.stdout).toContain('之前的配对已经失效');
+          expect(readDispatcherToml(file)).toMatchObject({ dispatcher_id: 'dsp_host', claude_proxy: claudeProxy });
+        } else {
+          expect((await failureOf(setup(host.ctx, { yes: false }))).message).toContain('没有连上 Server');
+          expect(readFileSync(file, 'utf8')).toBe(original);
+          expect(pairCodes(host.home)).toEqual([]);
+        }
+      } finally {
+        await host.services.stopAll();
+      }
     }
   }, 30_000);
 

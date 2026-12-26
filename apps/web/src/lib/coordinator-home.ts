@@ -3,6 +3,7 @@ import { routerNotice } from './coordinator-lifecycle.ts';
 import { groupHead } from './coordinator-question.ts';
 import { shortSpan } from './coordinator-work.ts';
 import { dayLabel, formatClock } from './format.ts';
+import { bunchOf, type ReportKind, waitWords } from './report-kinds.ts';
 import { askWords, reviewTitle } from './review-words.ts';
 
 // The Coordinator home page (kb/docs/coordinator/ui/01-home.md): the list of every Coordinator, open
@@ -33,6 +34,7 @@ export interface CoordinatorRow {
   /** How many wait in all: `attention` holds at most the first 20. */
   attentionCount: number;
   autopilot: boolean;
+  noticeMute: CoordinatorSummary['noticeMute'];
   /** What the deputy took that the user has not looked at; null: not known. */
   deputyUnseen: number | null;
 }
@@ -132,6 +134,8 @@ export type InboxTarget = HomeTarget | { kind: 'review'; artifact: string };
 export interface InboxItem {
   key: string;
   kind: InboxTarget['kind'];
+  /** What the files to review all are, for the icon; null for everything else. */
+  report: ReportKind | null;
   /** The short ID, none for the Router. */
   id: string | null;
   title: string;
@@ -175,6 +179,7 @@ export function inboxItem(row: CoordinatorRow, item: HomeAttention, now: Date): 
     return {
       key: 'router',
       kind: 'router',
+      report: null,
       id: null,
       title: routerWait(row) ?? 'Coordinator 停下了',
       // The bar's words, which already say what to click.
@@ -188,6 +193,7 @@ export function inboxItem(row: CoordinatorRow, item: HomeAttention, now: Date): 
     return {
       key: `Q${item.n}`,
       kind: 'question',
+      report: null,
       id: item.count > 1 ? null : `Q${item.n}`,
       title: `${head.who}${head.question}`,
       sub: item.impact,
@@ -197,12 +203,15 @@ export function inboxItem(row: CoordinatorRow, item: HomeAttention, now: Date): 
   }
   if (item.kind === 'review') {
     const first = item.artifacts[0]!;
+    const files = bunchOf(item.artifacts);
+    const said = first.forUser ? askWords(first) : item.note;
     return {
       key: `E${item.entry}`,
       kind: 'review',
+      report: files.kind,
       id: first.id,
       title: reviewTitle(first.title, item.artifacts.length),
-      sub: first.forUser ? askWords(first) : (item.note ?? '等你审阅'),
+      sub: files.kind ? [waitWords(files), said].filter(Boolean).join(' · ') : (said ?? '等你审阅'),
       ago: shortSpan(item.since, now),
       target: { kind: 'review', artifact: first.id },
     };
@@ -210,6 +219,7 @@ export function inboxItem(row: CoordinatorRow, item: HomeAttention, now: Date): 
   return {
     key: `F${item.n}`,
     kind: 'flag',
+    report: null,
     id: `F${item.n}`,
     title: item.title,
     sub: `挡着工作 · ${item.impact}`,

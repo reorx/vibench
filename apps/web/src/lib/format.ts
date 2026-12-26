@@ -104,3 +104,9 @@ export function formatSpan(ms: number): string {
   const days = Math.floor(hours / 24);
   return hours % 24 === 0 ? `${days} 天` : `${days} 天 ${hours % 24} 小时`;
 }
+
+/** 「1 个工作小时」: a length of working time, which passes only in the user's working hours. */
+export function formatWorkSpan(ms: number): string {
+  const hours = ms / 3_600_000;
+  return hours >= 1 && Number.isInteger(hours) ? `${hours} 个工作小时` : `${formatSpan(ms)}工作时间`;
+}

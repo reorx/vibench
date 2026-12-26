@@ -52,8 +52,12 @@ export interface AdminContext {
   hooks?: Hooks;
   /** How often an upgrade looks whether a service is up; services.ts waitFor's own without (tests look more often). */
   pollMs?: number;
-  /** Test-only: shorter ones than an update takes: before each new try of a download, for a stalled one, before the services stop. */
-  waits?: { retries?: number[]; stallSeconds?: number; beforeStop?: number };
+  /**
+   * Test-only: shorter ones than an update takes: before each new try of a download, for a stalled one, before the services
+   * stop. `stallBytes`: fewer in a second than this is standing still (curl goes by the last seconds' average, so with the
+   * one byte of an update it takes several seconds to see it).
+   */
+  waits?: { retries?: number[]; stallSeconds?: number; stallBytes?: number; beforeStop?: number };
 }
 
 /** Before setup or upgrade changes or downloads anything. */

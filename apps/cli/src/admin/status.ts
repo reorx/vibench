@@ -9,7 +9,8 @@ import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { UpdateRun } from '@vibench/http';
 import { programsFor, updateRunOf } from '@vibench/home';
-import { readConfig } from './config.ts';
+import { parseRestartState, STABLE_SECONDS } from './launcher.ts';
+import { readConfig, settings } from './config.ts';
 import type { AdminContext } from './context.ts';
 import { LABELS, SERVICES, type ServiceName } from './launchd.ts';
 import { readBuild, readRelease } from './manifest.ts';
@@ -19,12 +20,14 @@ import { serverStatus, type ServerStatus } from './owner.ts';
 import { deviceStorePath, failedStores, COPY_DIR } from './device-store.ts';
 import { readUpdateNow } from './progress.ts';
 import { startProblem } from './recovery.ts';
-import { foreignJob, foreignNotice } from './services.ts';
+import { dispatcherConfigured, foreignJob, foreignNotice } from './services.ts';
 import { readyVersion } from './staged.ts';
 import { changeOf, interruptedNotice, linkedVersion, lockHeld, readMarker, readState, type Marker } from './state.ts';
-import { unattended, type UnattendedReport } from './unattended.ts';
+import { lastBoot, unattended, type UnattendedReport } from './unattended.ts';
 
 interface ServiceStatus {
+  paired?: boolean;
+  failing: boolean;
   loaded: boolean;
   /** launchctl's word for it (`running`, `not running`, …), when it knows the job. */
   state: string | null;
@@ -121,36 +124,57 @@ function update(ctx: AdminContext, version: string): HostStatus['update'] {
   return { run: run ? updateRunOf(run) : null, ready: readyVersion(ctx.paths, version)?.info.version ?? null };
 }
 
-export function restartRecord(
-  ctx: AdminContext,
-  service: ServiceName,
-): { autoRestarts: number; lastAutoRestart: string | null } {
+export function repeatedlyExiting(streak: number, lastStart: number, ok: boolean | null | undefined, now: number) {
+  return streak >= 2 && (ok === null || now - lastStart < STABLE_SECONDS);
+}
+
+export function restartRecord(ctx: AdminContext, service: ServiceName, loaded = false) {
   const file = join(ctx.paths.restart, service);
-  if (!existsSync(file)) return { autoRestarts: 0, lastAutoRestart: null };
-  const values = Object.fromEntries(
-    readFileSync(file, 'utf8')
-      .trim()
-      .split('\n')
-      .map((line) => line.split('=') as [string, string]),
-  );
-  const last = Number(values.last_auto_restart ?? 0);
+  const state = existsSync(file) ? parseRestartState(readFileSync(file, 'utf8'), true) : undefined;
+  const last = state?.lastAutoRestart ?? 0;
   return {
-    autoRestarts: Number(values.auto_restarts ?? 0),
+    autoRestarts: state?.autoRestarts ?? 0,
     lastAutoRestart: last > 0 ? new Date(last * 1000).toISOString() : null,
+    failing:
+      loaded &&
+      !!state &&
+      repeatedlyExiting(state.streak, state.lastStart, lastBoot(ctx, service)?.ok, Date.now() / 1000),
   };
 }
 
-function serviceStatus(ctx: AdminContext, service: ServiceName): ServiceStatus {
+export function serviceStatus(
+  ctx: AdminContext,
+  service: ServiceName,
+  server?: ServerStatus,
+  port?: number,
+): ServiceStatus {
   const job = ctx.launchctl.print(LABELS[service]);
   const foreign = foreignJob(job, service, ctx) ?? null;
   const printed = foreign ? undefined : job;
+  const loaded = !foreign && ctx.services.loaded(service);
   return {
     foreign,
-    loaded: !foreign && ctx.services.loaded(service),
+    loaded,
+    ...(service === 'dispatcher' && { paired: dispatcherConfigured(ctx, server, port) }),
     state: printed?.state ?? null,
     pid: printed?.pid ?? null,
-    ...restartRecord(ctx, service),
+    ...restartRecord(ctx, service, loaded),
   };
+}
+
+export async function statusSource(ctx: AdminContext) {
+  const { paths } = ctx;
+  let warnings: string[] = [];
+  let port: number | undefined;
+  try {
+    const parsed = readConfig(paths.config);
+    warnings = parsed.warnings;
+    port = settings(parsed.config).server.port;
+  } catch (error) {
+    warnings = [(error as Error).message];
+  }
+  const server = await serverStatus(paths.relay, 1500).catch((error: Error) => ({ error: error.message }));
+  return { warnings, port, server };
 }
 
 export async function hostStatus(ctx: AdminContext): Promise<HostStatus> {
@@ -160,14 +184,14 @@ export async function hostStatus(ctx: AdminContext): Promise<HostStatus> {
   try {
     build = readBuild(paths.build).build;
   } catch {}
-  let warnings: string[] = [];
-  try {
-    warnings = readConfig(paths.config).warnings;
-  } catch (error) {
-    warnings = [(error as Error).message];
-  }
   const marker = readMarker(paths);
-  const server = await serverStatus(paths.relay, 1500).catch((error: Error) => ({ error: error.message }));
+  const { server, port, warnings } = await statusSource(ctx);
+  const services = {
+    server: serviceStatus(ctx, 'server'),
+    dispatcher: serviceStatus(ctx, 'dispatcher', 'error' in server ? undefined : server, port),
+  };
+  const failures: Partial<Record<ServiceName, string>> = {};
+  for (const name of SERVICES) if (services[name].failing) failures[name] = serviceLine(name, services[name]);
   return {
     permissionHolder: 'error' in server ? null : (server.devices.find((d) => d.loopback)?.permissions?.holder ?? null),
     home: ctx.home,
@@ -179,15 +203,12 @@ export async function hostStatus(ctx: AdminContext): Promise<HostStatus> {
     interruption: interruption(ctx, marker),
     undone: undone(ctx),
     update: update(ctx, release.version),
-    services: Object.fromEntries(SERVICES.map((service) => [service, serviceStatus(ctx, service)])) as Record<
-      ServiceName,
-      ServiceStatus
-    >,
+    services,
     relay: relayStatus(ctx, 1500),
     server,
     snapshot: latestSnapshot(ctx),
     storage: storage(ctx),
-    unattended: unattended(ctx),
+    unattended: unattended(ctx, services.dispatcher.paired, failures),
     warnings,
   };
 }
@@ -215,7 +236,10 @@ export function updateLines({ run, ready }: HostStatus['update']): string[] {
 
 const MB = (bytes: number) => `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 
-function serviceLine(service: ServiceName, s: ServiceStatus): string {
+export function serviceLine(service: ServiceName, s: ServiceStatus): string {
+  if (s.paired === false) return 'dispatcher：没有运行，这台 Mac 还没有设置完。运行 vibench setup';
+  if (s.failing)
+    return `${service}：反复退出，没有正常运行（已自动重启 ${s.autoRestarts} 次，最近 ${s.lastAutoRestart ?? '未知'}）。原因在 vibench logs ${service} 的最后几行`;
   if (s.foreign) return `${service}：没有运行。${foreignNotice(service, s.foreign)}`;
   const state = s.loaded ? `运行中${s.pid ? `（pid ${s.pid}）` : ''}` : '没有运行';
   const restarts = s.autoRestarts ? `，自动重启过 ${s.autoRestarts} 次（最近 ${s.lastAutoRestart ?? '未知'}）` : '';

@@ -406,31 +406,44 @@ describe('请用户审阅文件', () => {
 
   it('写几个文件、第一个是什么、要看什么；点开是那次请看的文件', () => {
     expect(show(review)).toMatchObject({
-      title: '结账页改版 · 请你审阅 2 个文件',
+      title: '请你审阅 2 个文件 · 结账页改版',
       body: '窄屏结账页的截图，另有 1 个文件\n要你看：按钮的文字，和没有优惠券时的样子',
       tag: `vibench:${PUSH_FIXTURE_HOST_ID}:crd:${id}:review:E:70`,
       data: opens,
     });
     expect(show({ ...review, review: { ...review.review, count: 1, forUser: null } })).toMatchObject({
-      title: '结账页改版 · 请你审阅 1 个文件',
+      title: '请你审阅 1 个文件 · 结账页改版',
       body: '窄屏结账页的截图',
     });
   });
 
+  it('都是方案或都是结果的写是哪一种', () => {
+    const title = (count: number, kind: unknown) => show({ ...review, review: { ...review.review, count, kind } }).title;
+    expect(title(1, 'plan')).toBe('方案等你批准 · 结账页改版');
+    expect(title(2, 'plan')).toBe('2 份方案等你批准 · 结账页改版');
+    expect(title(1, 'result')).toBe('结果等你看 · 结账页改版');
+    expect(title(1, 'other')).toBe('Vibench');
+    const again = (count: number, files: number, filesKind: unknown) =>
+      show({ ...reminder, question: { ...reminder.question, count, files, filesKind } }).title;
+    expect(again(0, 2, 'plan')).toBe('2 份方案还在等你批准 · 结账页改版');
+    expect(again(0, 1, 'result')).toBe('结果还在等你看 · 结账页改版');
+    expect(again(3, 1, 'result')).toBe('1 个文件和 3 个问题还在等你 · 结账页改版');
+  });
+
   it('和没答的问题合成一次提醒，写最久的是哪一个、等了多久', () => {
     expect(show(reminder)).toMatchObject({
-      title: '结账页改版 · 2 个文件和 3 个问题还在等你',
+      title: '2 个文件和 3 个问题还在等你 · 结账页改版',
       body: '最久的已经等了 60 分钟：窄屏结账页的截图',
       tag: `vibench:${PUSH_FIXTURE_HOST_ID}:crd:${id}:question_reminder`,
       data: opens,
     });
     expect(show({ ...reminder, question: { ...reminder.question, count: 0, files: 1 } })).toMatchObject({
-      title: '结账页改版 · 1 个文件还在等你审阅',
+      title: '1 个文件还在等你审阅 · 结账页改版',
       body: '窄屏结账页的截图\n已经等了 60 分钟',
       data: opens,
     });
     expect(show({ ...reminder, question: { ...reminder.question, count: 0 } })).toMatchObject({
-      title: '结账页改版 · 2 个文件还在等你审阅',
+      title: '2 个文件还在等你审阅 · 结账页改版',
       body: '最久的已经等了 60 分钟：窄屏结账页的截图',
     });
     expect(show({ ...reminder, ref: 'Q6', text: '何时发？' })).toMatchObject({
@@ -451,7 +464,7 @@ describe('Question 的再通知', () => {
   const initial = {
     ...coordinatorNotices.question,
     occurrence: 1,
-    question: { forWorker: 'checkout', count: 2, files: 0, askedEntry: 41, waitedMinutes: null },
+    question: { forWorker: 'checkout', count: 2, files: 0, filesKind: null, askedEntry: 41, waitedMinutes: null },
   };
   const reminder = {
     ...initial,
@@ -465,13 +478,13 @@ describe('Question 的再通知', () => {
 
   it('每组首次各占一条，再通知换组后沿用同一个 tag，点开到当前最早一组', () => {
     expect(show(initial)).toMatchObject({
-      title: '结账页改版 · 2 个问题等你回答',
+      title: '2 个问题等你回答 · 结账页改版',
       body: 'checkout 问：' + initial.text,
       tag: tag + ':question:Q2',
       data: { path: paths.coordinator(id, { target: { kind: 'question', n: 2 } }) },
     });
     expect(show(reminder)).toMatchObject({
-      title: '结账页改版 · 5 个问题等你回答',
+      title: '5 个问题等你回答 · 结账页改版',
       body: 'checkout 问：' + initial.text + '\n最久的已经等了 70 分钟',
       tag: tag + ':question_reminder',
       renotify: true,
@@ -482,10 +495,10 @@ describe('Question 的再通知', () => {
         ...reminder,
         ref: 'Q6',
         text: '何时发？',
-        question: { forWorker: null, count: 1, files: 0, askedEntry: 55, waitedMinutes: 32 },
+        question: { forWorker: null, count: 1, files: 0, filesKind: null, askedEntry: 55, waitedMinutes: 32 },
       }),
     ).toMatchObject({
-      title: '结账页改版 · 有问题等你回答',
+      title: '有问题等你回答 · 结账页改版',
       body: '何时发？\n已经等了 32 分钟',
       tag: tag + ':question_reminder',
       data: { path: paths.coordinator(id, { target: { kind: 'question', n: 6 } }) },
@@ -506,6 +519,7 @@ describe('Question 的再通知', () => {
         { waitedMinutes: -1 },
         { files: undefined },
         { files: -1 },
+        { filesKind: 'other' },
       ].map((fields) => ({ ...reminder.question, ...fields })),
     ])
       expect(show({ ...reminder, question })).toMatchObject(GENERIC_TEXT);

@@ -1,4 +1,4 @@
-import type { GuidelineChange, PageMark, PageResult } from '@vibench/prompts';
+import type { GuidelineChange, PageKind, PageMark, PageResult } from '@vibench/prompts';
 import type { TaskRow } from './schema.ts';
 import type { BackgroundTaskDetail, OpenOptions } from '@vibench/sessions';
 import type { AgentId } from '@vibench/protocol';
@@ -7,6 +7,7 @@ import type { AgentId } from '@vibench/protocol';
 // (kb/plans/coordinator/coordinator-loop.md「数据变动」). The stored values are listed in
 // kb/docs/glossary.md「Coordinator」: a value added, removed or changed changes it in the same commit.
 
+export type ReportKind = 'plan' | 'result';
 export type CoordinatorStatus = 'open' | 'ended';
 export type RouterMode = 'isolated' | 'in-project';
 export type TitleSetBy = 'router' | 'user';
@@ -137,16 +138,25 @@ export interface RouterReason {
 export type NoticeEvent = 'question' | 'review' | 'question_reminder' | 'router_stopped' | 'reply' | 'flag';
 
 /**
- * How a notice was settled (11b): told, user active after the notice, no longer so, too old, nobody to tell, or
- * nobody wants this type (off).
+ * How a notice was settled (11b): told, user active after the notice, no longer so, too old, nobody to tell,
+ * nobody wants this type (off), or its Coordinator is muted.
  */
-export type NoticeSettlement = 'delivered' | 'seen' | 'obsolete' | 'expired' | 'no_targets' | 'off';
+export type NoticeSettlement = 'delivered' | 'seen' | 'obsolete' | 'expired' | 'no_targets' | 'off' | 'muted';
+
+/** crd_coordinators.notice_mute: the user is told of none of its notices. */
+export interface NoticeMute {
+  /** null: until it is turned off. May be over: the reader compares (isNoticeMuted). */
+  until: string | null;
+  /** When it was set: the pages show by it which of their choices this is. */
+  since: string;
+}
 
 /**
  * crd_notices.payload of a new group or a reminder for all open Questions and files to review: of the oldest
  * of them, a file's title taking the place of the question.
  */
 export interface QuestionNoticePayload {
+  filesKind?: ReportKind | null;
   question: string;
   forWorker: string | null;
   askedEntry: number;
@@ -162,6 +172,7 @@ export interface QuestionNoticePayload {
 
 /** crd_notices.payload of a request to review files: each as the user sees it then. */
 export interface ReviewNoticePayload {
+  kind?: ReportKind | null;
   entry: number;
   note: string | null;
   artifacts: { id: string; title: string; forUser: string | null }[];
@@ -230,6 +241,7 @@ export interface AcceptancePage {
   format: 1;
   /** What makes it a plan page (pageKind): where the complete plan was on the device, made absolute when submitted. */
   plan?: string;
+  follows?: string;
   summary: string;
   items: PageItem[];
 }
@@ -598,6 +610,27 @@ export interface FlagCheckContent {
   }[];
 }
 
+/**
+ * What a look at the files submitted for the user found (clocks/file-check.ts): their latest versions, which the user has
+ * not opened and nobody asked them to look at.
+ */
+export interface FileCheckContent {
+  event: 'file_check';
+  /** The working time a file may go unopened before it is told, and between two looks. */
+  everyMs: number;
+  files: {
+    /** A<n>-<version>. */
+    id: string;
+    /** How many items of each result the page has; null: another file, submitted with what the user is to check. */
+    page: ({ kind: PageKind } & Record<PageResult, number>) | null;
+    /** The Task its Worker had in hand then (T<n>), as it was at the look; null: none. */
+    task: { id: string; status: string } | null;
+    submittedAt: string;
+    /** The earlier version the user gave LGTM to or commented on last; null: none. */
+    dealt: { id: string; state: 'lgtm' | 'comments' } | null;
+  }[];
+}
+
 /** crd_coordinators.quota_alerted: the quota alerts in force, by `<agent>/<below>/<window>`. */
 export type AlertsInForce = Record<string, { at: string; seq: number; resetsAt: string | null }>;
 
@@ -699,6 +732,7 @@ export type ClockRecordContent =
   | QuietContent
   | TaskCheckContent
   | FlagCheckContent
+  | FileCheckContent
   | QuotaAlertContent
   | QuotaRecoveredContent
   | QuotaAlertsSwitchedContent

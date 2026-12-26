@@ -11,7 +11,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import { api, draftPictures } from '@/app/runtime.ts';
+import { api, draftPictures, hosted } from '@/app/runtime.ts';
 import type { CoordinatorAttachment } from '@/lib/api/types.ts';
 import { classifyPaste, pickedAttachments } from '@/lib/attachments.ts';
 import { choosePictures, type DraftPicture, newPictureId } from '@/lib/comment-pictures.ts';
@@ -209,7 +209,7 @@ export function usePictureField(
     setRefused(refused);
     setReading((count) => count + chosen.length);
     for (const file of chosen) {
-      const held = await openPicture(file).then(keep, () => null);
+      const held = await openPicture(file, !!hosted.connection).then(keep, () => null);
       if (held) change((now) => [...now, held]);
       else setRefused((now) => [...now, `浏览器打不开，没放进来：${file.name}`]);
       setReading((count) => count - 1);

@@ -22,7 +22,7 @@ import type { Tx } from '../host.ts';
 import type { AcceptancePage, PageItem } from '../types.ts';
 import { insertArtifact, insertArtifactFile, nextArtifact, setArtifactForUser } from '../store.ts';
 import { pageMarks } from '../workers/page-marks.ts';
-import type { Prepared, ToolDef } from './table.ts';
+import { ToolRejection, type Prepared, type ToolDef } from './table.ts';
 
 // submit_artifact (kb/plans/coordinator/artifacts.md, D266–D276): a Worker's file as a snapshot. The
 // file is read from the device before the transaction (prepare, at most artifactReadMs); the bytes, the
@@ -30,6 +30,7 @@ import type { Prepared, ToolDef } from './table.ts';
 // does not (B2 of kb/reviews/2026-12-08-rl-att-rev.md).
 
 const args = z.object({
+  kind: z.enum(['plan', 'result', 'other']).optional().describe(artifactParam.kind),
   path: z.string().min(1).describe(artifactParam.path),
   title: z.string().trim().min(1).describe(artifactParam.title),
   for_user: z
@@ -101,6 +102,9 @@ export function artifactTool(ctx: Ctx): ToolDef {
         if ((a.path === '~' || a.path.startsWith('~/')) && home === undefined) return refuse({ kind: 'home_unknown' });
         const path = resolvePath(a.path, { cwd: worker.cwd, ...(home === undefined ? {} : { home }) });
         if (!path) return refuse({ kind: 'not_a_file' });
+        const kind = pageKindOf(baseName(path));
+        if (kind && a.kind) return refuse({ kind: 'page_kind' });
+        if (!kind && !a.kind) return refuse({ kind: 'missing_kind' });
         const left = deadline - Date.parse(ctx.now());
         if (left <= 0) return refuse({ kind: 'timeout' });
         const read = await ctx.files.readFile(coordinator.deviceId, path, {
@@ -122,7 +126,6 @@ export function artifactTool(ctx: Ctx): ToolDef {
           });
         }
         const main = { ...read.value, path, name: baseName(path) };
-        const kind = pageKindOf(main.name);
         if (!kind) return { ok: true, value: await readBundle(ctx, coordinator.deviceId, deadline, main) };
         const { page, pictures, plan, problems } = checkPage(main.bytes, kind, a.title, a.for_user);
         const named = pictures.map(({ name }) => name);
@@ -149,6 +152,9 @@ export function artifactTool(ctx: Ctx): ToolDef {
     handler(tx, { caller, worker, seq, turn }, a, prepared) {
       const snapshot = prepared as Snapshot;
       const id = caller.coordinatorId;
+      const follows = snapshot.page?.follows;
+      if (follows !== undefined && !pageAt(tx, id, follows)?.page.plan)
+        throw new ToolRejection(artifactRefusalText({ kind: 'invalid_follows' }));
       // The same file submitted again in the same turn (a retry after the reply was lost to a timeout or
       // an interrupt: the model calls again with the same arguments, rl-att-mcp「对设计的结论」3): the
       // Artifact it already made. Only in the same turn, so the turn_end's list stays right.
@@ -160,6 +166,7 @@ export function artifactTool(ctx: Ctx): ToolDef {
         last.sha256 === snapshot.sha256 &&
         last.bundleSha256 === snapshot.bundleSha256 &&
         last.title === a.title &&
+        last.kind === (a.kind ?? null) &&
         !last.clearedAt;
       const n = last?.n ?? nextArtifact(tx, id);
       const version = last ? (last.version ?? 1) + (same ? 0 : 1) : 1;
@@ -205,6 +212,7 @@ export function artifactTool(ctx: Ctx): ToolDef {
         turn,
         entry: seq,
         title: a.title,
+        kind: a.kind ?? null,
         forUser: page ? pageForUser(page) : (a.for_user ?? null),
         page: page ?? null,
         pageChecks: page ? { changedAt, unmatched: null } : null,
@@ -216,6 +224,8 @@ export function artifactTool(ctx: Ctx): ToolDef {
         bundleSha256: snapshot.bundleSha256,
         bundleSize: snapshot.bundleSize,
         fileId: file.id,
+        openedAt: null,
+        checkListedAt: null,
         createdAt: ctx.now(),
       });
       for (const { path: relPath, name, bytes, sha256, size } of snapshot.files) {

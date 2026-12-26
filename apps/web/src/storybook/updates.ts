@@ -51,12 +51,6 @@ export const unfinished = {
   command: RECOVER,
 } as const;
 
-export const ownBuild = {
-  code: 'own_build',
-  message: '这是自己编译的版本，不能从网页更新。',
-  command: null,
-} as const;
-
 type Words = Pick<NonNullable<UpdateRun['failure']>, 'code' | 'outcome' | 'message'> & { kind?: UpdateRun['kind'] };
 
 /** How an update ends that does not go through. */

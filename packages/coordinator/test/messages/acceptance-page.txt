@@ -13,7 +13,7 @@ The page tells the user what is still so when your turn ends.
 ---
 
 Artifacts:
-A1-1 (+3 files) 能看到新版本: /work/app/result.acceptance.json
+A1-1 [result] (+3 files) 能看到新版本: /work/app/result.acceptance.json
   Acceptance page, for the user to judge: C5, C7. 现在能看出有没有新版本。还没有发布。
   - C1 done (picture): Title of C1
   - C2 done (picture before, picture now): 版本旁写明有没有新版本

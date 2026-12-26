@@ -1,3 +1,4 @@
+import type { CoordinatorReportKind } from './coordinators.ts';
 import type { IssueCore, IssueRun } from './issues.ts';
 import type { Session, UsageLimitView } from './sessions.ts';
 import type { SessionVerification } from './verification.ts';
@@ -99,9 +100,16 @@ export interface CoordinatorPushNotice {
    * files of all files waiting for review (API 178, 0 for question). When a file waited longest, text is its title,
    * forWorker the Worker that submitted it, askedEntry its request, and count can be 0.
    */
-  question?: { forWorker: string | null; count: number; files: number; askedEntry: number; waitedMinutes: number | null };
+  question?: {
+    forWorker: string | null;
+    count: number;
+    files: number;
+    filesKind: CoordinatorReportKind | null;
+    askedEntry: number;
+    waitedMinutes: number | null;
+  };
   /** event review (API 178): how many files; of the first, the version and what to check, at most 200 characters. */
-  review?: { count: number; artifact: string; forUser: string | null };
+  review?: { kind: CoordinatorReportKind | null; count: number; artifact: string; forUser: string | null };
   /** event reply: the user talked to the Router, everything stopped after it (D245), a Worker answered in its session (D249). */
   reply?: { why: 'answer' | 'settled' | 'worker'; worker: string | null };
   /** event router_stopped: the reason's code; waiting: on a usage limit only a person continues. */

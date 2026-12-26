@@ -59,6 +59,12 @@ export function reviewStateText(state: ReviewState, version?: string): string {
   return version ? `${text} (${version})` : text;
 }
 
+/** On the line of a file submitted for the user, and in its record: they have not opened its latest version. */
+export const NOT_OPENED = 'not opened by the user';
+
+/** In the record of a version they have: that it no longer says they have not leaves the Router to guess. */
+export const OPENED = 'opened by the user';
+
 export const reviewsHeading = 'Files waiting for the user or shelved by them';
 
 /** A file in the Status that waits for the user, or that they shelved: which, and the Task it holds up. */

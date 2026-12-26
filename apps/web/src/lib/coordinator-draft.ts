@@ -1,3 +1,4 @@
+import { uploads } from '../features/attachments/uploads.ts';
 import type { DraftAttachment } from '../features/attachments/use-attachment-draft.ts';
 import { type KeptAttachment, keptAttachments } from './attachments.ts';
 import { keptTarget, replyHold, type ReplyTarget } from './coordinator-refs.ts';
@@ -69,8 +70,15 @@ export interface DraftStore {
 
 /** Why the draft cannot go yet though it has files, as the input says it; undefined when nothing holds it. */
 export function sendHold(draft: Pick<ComposerDraft, 'attachments'>): string | undefined {
-  if (draft.attachments.some((item) => item.status === 'uploading')) return '附件上传中，传完才能发';
-  if (draft.attachments.some((item) => item.status === 'failed')) return '有附件上传失败：重试或删掉之后才能发';
+  return attachmentHold(draft.attachments, '发');
+}
+
+export function attachmentHold(items: readonly DraftAttachment[], action: '发' | '保存') {
+  const failed = items.find((item) => item.status === 'failed');
+  if (failed) return `有附件上传失败：${failed.error ? failed.error + '。' : ''}重试或删掉之后才能${action}`;
+  if (items.some((item) => item.held === 'connection')) return `连接断了，连上后自动重传；传完才能${action}`;
+  if (items.some((item) => item.status === 'uploading'))
+    return action === '发' ? '附件上传中，传完才能发' : '附件上传中';
   return undefined;
 }
 
@@ -167,7 +175,10 @@ export function keptOf(attachments: readonly DraftAttachment[]): KeptAttachment[
 
 /** Lets go of the page's copies of files that leave the draft. */
 export function release(attachments: readonly DraftAttachment[]) {
-  for (const item of attachments) if (item.url) URL.revokeObjectURL(item.url);
+  for (const item of attachments) {
+    uploads.cancel(item.key);
+    if (item.url) URL.revokeObjectURL(item.url);
+  }
 }
 
 export function createDraftStore(): DraftStore {

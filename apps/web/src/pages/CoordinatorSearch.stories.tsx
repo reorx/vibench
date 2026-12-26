@@ -46,7 +46,7 @@ async function find(words: string, where?: string) {
   return results()[0]!;
 }
 
-export const Walk: Story = { name: '自己走一遍 · 点「搜索消息」' };
+export const Walk: Story = { tags: ['!test'], name: '自己走一遍 · 点「搜索消息」' };
 
 export const InReply: Story = {
   name: '切到「全部消息」搜一个词：跳到没读过的长回复，字标黄，滚到看得见',

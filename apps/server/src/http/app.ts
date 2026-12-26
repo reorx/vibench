@@ -1110,6 +1110,12 @@ export function createHttpApp(deps: HttpDeps): Hono<Env> {
   app.get('/api/coordinators/:id/artifacts/:key/page', (c) =>
     c.json(deps.coordinator.artifactPage(c.req.param('id'), c.req.param('key'))),
   );
+  app.put('/api/coordinators/:id/artifacts/:n/versions/:version/opened', (c) => {
+    const n = parse(coordinatorOrdinalParam, c.req.param('n'));
+    const version = parse(coordinatorOrdinalParam, c.req.param('version'));
+    deps.coordinator.markArtifactOpened(c.req.param('id'), n, version);
+    return c.json({});
+  });
   // A relative path is only a key in this version's saved tree, never a path on a device.
   app.get('/api/coordinators/:id/artifacts/:key/tree/:path{.+}', (c) =>
     deps.fileServer.serveFile(

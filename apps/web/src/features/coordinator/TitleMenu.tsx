@@ -33,6 +33,7 @@ import { CoordinatorModelPicker, ModelFace } from './Models.tsx';
 import type { HoldsWords } from './OwnGuidelines.tsx';
 import { useDebug } from './DebugCalls.tsx';
 import { HoverTip } from './HoverTip.tsx';
+import { useTitleMute } from './NoticeMute.tsx';
 import { SessionFacts, TimingNote } from './SessionFacts.tsx';
 import { SwitchThreshold } from './SwitchThreshold.tsx';
 import { Line, useNote } from './preference.tsx';
@@ -48,6 +49,7 @@ interface Props
     | 'onReopen'
     | 'onReloadPreference'
     | 'onQuotaAlerts'
+    | 'onNoticeMute'
     | 'onGuidelines'
     | 'onSwitchRouterModel'
     | 'onSwitchRouter'
@@ -124,6 +126,7 @@ export function TitleMenu({
   onReopen,
   onReloadPreference,
   onQuotaAlerts,
+  onNoticeMute,
   onGuidelines,
   onSwitchRouterModel,
   onSwitchRouter,
@@ -145,6 +148,7 @@ export function TitleMenu({
     networkMode: 'always',
     retry: false,
   });
+  const mute = useTitleMute(work.noticeMute, onNoticeMute);
   // A click beside the menu does not lose a guideline that is being written.
   const holds = useRef<HoldsWords>(null);
   const leave = () => {
@@ -233,6 +237,7 @@ export function TitleMenu({
                       {quotaAlertsAct(alerts === 'on')}
                     </button>
                   )}
+                  {mute.link}
                   {!ended && onEnd && (
                     <button type="button" className="pf-link end" onClick={() => setMode('end')}>
                       End
@@ -250,6 +255,7 @@ export function TitleMenu({
               {where.device} · <code>{homePath(where.cwd, meta?.preference?.files ?? [])}</code>
               {coordinatorId && <CopyId key={coordinatorId} id={coordinatorId} />}
             </Line>
+            {mute.line}
             {switching.error && (
               <p className="pf-say red" role="alert">
                 {commandFailure('quotaAlerts', switching.error, { name: quotaAlertsAct(!switching.variables) })}

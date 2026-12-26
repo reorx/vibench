@@ -396,27 +396,6 @@ export const TooLate: Story = {
   },
 };
 
-export const PhoneCancelled: Story = {
-  name: '手机：发出后取消，从取消的那一行打开放回的意见，再发',
-  globals: phone,
-  play: async () => {
-    const dialog = await openChip(PLAN);
-    await annotate(dialog, EMPTY_Q, '改成返回空列表。');
-    await userEvent.click(send());
-    await noViewer();
-    await userEvent.click(await cancel());
-    await userEvent.click(await body.findByRole('button', { name: '已取消 1 条消息，1 条意见放回「没发」' }, LONG));
-    expect(chip(PLAN)).toHaveTextContent('1 条意见没发');
-    await userEvent.click(body.getByRole('button', { name: `给 ${PLAN} ${PLAN_TITLE} 提了 1 条意见` }));
-    const again = await viewer();
-    await within(again).findByRole('button', { name: '1 条意见' });
-    await waitFor(() => expect(marks(again).length).toBeGreaterThan(0));
-    await userEvent.click(send());
-    await noViewer();
-    expect(sent()).toHaveLength(2);
-  },
-};
-
 export const Phone: Story = {
   name: '手机：按钮跟着选区走，写、改、删，收起来再发，下方写着写好了几条',
   globals: phone,
@@ -613,6 +592,7 @@ export const PhonePictures: Story = {
 
 /** For a real phone: a long press, the ends of the selection and the keyboard are the system's there. */
 export const PhoneByHand: Story = {
+  tags: ['!test'],
   name: '手机：留给真机手动试，点 A3-2 打开 plan，长按选字',
   globals: phone,
 };

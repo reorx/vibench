@@ -14,7 +14,7 @@
 | 命令（在本目录） | 跑什么 |
 |---|---|
 | `pnpm test [test/<文件>]` | 不启动 Agent 的测试（`check-transcripts`、Agent 选择、启动环境、中继、PNG 等）；真实 Agent 的场景和托管文件都跳过。根目录 `pnpm test` 里的就是这一份。 |
-| `pnpm test:hosted [test/<文件>]` | 设备隧道和托管 Web 的浏览器检查（清单是 `vitest.config.ts` 的 `HOSTED`）：真实的中转和 Server、构建出的托管 Web、Playwright，不要 Agent，要几分钟。日常开发不跑，什么时候跑、`--changed` 怎么挑见 `kb/docs/testing.md`「托管检查什么时候跑」。 |
+| `pnpm test:hosted [test/<文件>]` | 设备隧道和托管 Web 的浏览器检查（清单是 `vitest.config.ts` 的 `HOSTED`）：真实的中转和 Server、构建出的托管 Web、Playwright，不要 Agent，要几分钟。日常开发不跑，要跑时根目录的 `pnpm test --changed` 会说；`--changed` 按 `src/hosted-changes.ts` 挑。 |
 | `pnpm e2e [-t "S12"]` | 全部文件，包括真实 claude 的场景和托管文件。`-t` 只跑名字里带 S12 的场景，启动和清理照常。 |
 | `VIBENCH_CODEX_E2E=1 pnpm test test/codex.e2e.test.ts test/codex-stack.e2e.test.ts` | Codex 的真实检查，默认跳过。C1、C4 还要 Claude。 |
 | `VIBENCH_SKIP_CLAUDE_E2E=1 VIBENCH_CODEX_E2E=1 mise exec -- pnpm e2e` | 没有 Claude 额度时：不用 Agent 的检查加纯 Codex 的 C2、C3、C5 和 Codex stack。 |

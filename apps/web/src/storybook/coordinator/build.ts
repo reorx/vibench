@@ -517,6 +517,10 @@ export function workerSubmit(seq: number, at: string, name: string, ids: string[
 }
 
 /** An Artifact a Worker submitted: a page of `home.html`, unless said otherwise. */
+/** A page says itself what it is; `fields.kind` is what the Worker said of any other file. */
+const kindOf = (page: CoordinatorArtifact['page'] | undefined) =>
+  page ? (page.kind === 'plan' ? ('plan' as const) : ('result' as const)) : null;
+
 export function artifact(n: number, title: string, fields: Partial<CoordinatorArtifact> = {}): CoordinatorArtifact {
   const name = fields.name ?? 'home.html';
   return {
@@ -530,8 +534,12 @@ export function artifact(n: number, title: string, fields: Partial<CoordinatorAr
     files: [],
     turnEndEntry: null,
     forUser: null,
+    kind: kindOf(fields.page),
+    follows: null,
+    followedBy: [],
     about: null,
     page: null,
+    unopened: false,
     entry: n,
     path: `/Users/me/code/vibench/design/${name}`,
     name,
@@ -678,6 +686,7 @@ export function coordRow(id: string, fields: Partial<CoordinatorRow> = {}): Coor
     attention: [],
     attentionCount: fields.attention?.length ?? 0,
     autopilot: false,
+    noticeMute: null,
     deputyUnseen: null,
     ...fields,
   };
@@ -722,6 +731,7 @@ export function summaryOf(id: string, fields: Partial<CoordinatorSummary> = {}):
     attention: [],
     attentionCount: 0,
     autopilot: false,
+    noticeMute: null,
     deputySeenSeq: null,
     deputyUnseen: null,
     ...fields,

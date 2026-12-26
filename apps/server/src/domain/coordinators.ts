@@ -447,6 +447,11 @@ export class CoordinatorService {
     return { readSeq };
   }
 
+  markArtifactOpened(id: string, n: number, version: number): void {
+    this.require(id);
+    if (!this.coordinators.markArtifactOpened(id, n, version)) throw notFound('Artifact');
+  }
+
   markDeputySeen(id: string, user: string, seq: number): CoordinatorDeputySeenResponse {
     this.require(id);
     const deputySeenSeq = this.coordinators.markDeputySeen(id, user, seq);
@@ -749,13 +754,15 @@ export class CoordinatorService {
   }
 
   /** The title first: one that is refused leaves the rest as it was. */
-  update(id: string, { title, quotaAlerts, autopilot }: UpdateCoordinatorInput, by: string): CoordinatorRenameResponse {
+  update(id: string, input: UpdateCoordinatorInput, by: string): CoordinatorRenameResponse {
+    const { title, quotaAlerts, autopilot, noticeMute } = input;
     // All of it or nothing: autopilot can be refused where the rest is not.
     coordinatorCommand(() =>
       coordinatorTransaction(this.options.db, (scope) => {
         if (title !== undefined) this.coordinators.rename(id, title, scope);
         if (quotaAlerts !== undefined) this.coordinators.setQuotaAlerts(id, quotaAlerts, by, scope);
         if (autopilot !== undefined) this.coordinators.setAutopilot(id, autopilot, by, scope);
+        if (noticeMute !== undefined) this.coordinators.setNoticeMute(id, noticeMute, scope);
       }),
     );
     return this.settingsChanged(id, by);
@@ -964,6 +971,9 @@ function coordinatorCommand<T>(run: () => T): T {
       case 'invalid_guidelines':
       case 'invalid_message':
         throw invalidRequest(error.message);
+      // The page works the time out by its own clock.
+      case 'invalid_notice_mute':
+        throw invalidRequest('选的时间已经过了，请核对这台设备的时间');
       case 'coordinator_not_ended':
         throw new AppError(409, 'coordinator_not_ended', error.message);
       case 'not_allowed':

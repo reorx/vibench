@@ -287,6 +287,87 @@ describe('ProcessMonitor', () => {
   });
 });
 
+describe('最占 CPU 的成员', () => {
+  const START = '2026-11-15T09:00:00.000Z';
+  const AT = Date.parse('2026-11-15T10:00:00.000Z');
+
+  /** A group led by a process of a made-up table; each sample takes the CPU seconds and commands given for it. */
+  function madeUp(members: Array<{ command: string; startedAt?: string }>) {
+    const state = stateDir();
+    let table: ProcessInfo[] = [];
+    let clock = AT;
+    const infos = (seconds: number[]) =>
+      members.slice(0, seconds.length).map(({ command, startedAt = START }, index) => ({
+        pid: 900_001 + index,
+        ppid: index ? 900_001 : process.pid,
+        pgid: 900_001,
+        startedAt,
+        cpuSeconds: seconds[index]!,
+        rssBytes: 1024,
+        command,
+      }));
+    recordAgentProcess(
+      state,
+      { pid: 900_001, agent: 'claude', sessionId: 'ses_a' },
+      {
+        moment: () => ({ at: Date.now() }),
+        find: (pid) => infos([0]).find((info) => info.pid === pid),
+        table: () => table,
+        read: async () => table,
+      },
+    );
+    const monitor = new ProcessMonitor({
+      stateDir: state,
+      vibenchHome: state,
+      running: () => new Map([[900_001, 'ses_a']]),
+      machine: async () => MACHINE,
+      processTable: async () => table,
+      now: () => clock,
+    });
+    return async (...seconds: number[]) => {
+      table = infos(seconds);
+      const { processes: rows } = await monitor.sample();
+      clock += 30_000;
+      return { busyCommand: rows[0]!.busyCommand, busyStartedAt: rows[0]!.busyStartedAt };
+    };
+  }
+  const NONE = { busyCommand: null, busyStartedAt: null };
+
+  it('报这段间隔里 CPU 增量最大的成员，不是累计最多的；第一次采样没有，停下后变回空', async () => {
+    const testStart = '2026-11-15T09:55:00.000Z';
+    const sample = madeUp([
+      { command: 'claude --verbose' },
+      { command: 'node mcp-server.js' },
+      { command: 'bun test --isolate', startedAt: testStart },
+    ]);
+    expect(await sample(500, 100, 10)).toEqual(NONE);
+    expect(await sample(502, 100, 35)).toEqual({ busyCommand: 'bun test --isolate', busyStartedAt: testStart });
+    expect(await sample(502, 100, 35)).toEqual(NONE);
+  });
+
+  it('间隔里才启动的成员算它的全部 CPU 时间', async () => {
+    const startedAt = new Date(AT + 10_000).toISOString();
+    const sample = madeUp([{ command: 'claude' }, { command: 'pnpm typecheck', startedAt }]);
+    await sample(5);
+    expect(await sample(6, 12)).toEqual({ busyCommand: 'pnpm typecheck', busyStartedAt: startedAt });
+  });
+
+  it('谁都没用到间隔的 5% 就报空，正好 5% 报出来', async () => {
+    const sample = madeUp([{ command: 'claude' }, { command: 'node server.js' }, { command: 'tail -f log' }]);
+    await sample(0, 0, 0);
+    expect(await sample(1.4, 1.4, 1.4)).toEqual(NONE);
+    expect((await sample(1.4, 2.9, 1.4)).busyCommand).toBe('node server.js');
+  });
+
+  it('先遮掉密钥参数的值，再截到 200 字', async () => {
+    const sample = madeUp([{ command: `deploy --token=${'s'.repeat(300)} --region eu ${'x'.repeat(300)}` }]);
+    await sample(0);
+    const { busyCommand } = await sample(20);
+    expect(busyCommand).toStartWith('deploy --token=*** --region eu xxx');
+    expect(busyCommand).toHaveLength(200);
+  });
+});
+
 describe('整机', () => {
   it('核数、内存总量来自 os；已用内存在 0 和总量之间；压力是三种之一；磁盘是这个目录所在的卷', async () => {
     const machine = await readMachine(dir);

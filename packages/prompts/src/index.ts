@@ -165,6 +165,7 @@ export {
   quietText,
   reminderDueText,
   spanText,
+  fileCheckText,
   flagCheckText,
   quotaAlertsOffText,
   quotaAlertText,
@@ -187,7 +188,7 @@ export {
   routerInterruptedText,
 } from './coordinator/direct.ts';
 export type { RouterInterruptedInput } from './coordinator/direct.ts';
-export type { FlagCheckInput, QuietInput, TaskCheckInput, WorkerIdleInput, WorkerStalledInput } from './coordinator/clocks.ts';
+export type { FileCheckInput, FlagCheckInput, QuietInput, TaskCheckInput, WorkerIdleInput, WorkerStalledInput } from './coordinator/clocks.ts';
 export {
   LIST_ERRORS,
   ROUTER_TOOL_TEXT,

@@ -110,6 +110,7 @@ function Shown({
       )}
       onIndex={(index, artifact) => show(artifact ?? artifactId(files[index]!))}
       onVersion={show}
+      onArtifact={show}
       member={member}
       onMember={(path) => {
         if (path !== member) to(paths.coordinatorArtifact(id, artifactId(file), path));

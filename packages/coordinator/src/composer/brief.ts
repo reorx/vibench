@@ -247,8 +247,9 @@ export function commandTraces(rows: readonly TraceRow[]): Set<number> {
 }
 
 function forRouter(entry: EntryRow): boolean {
-  // What was so then: an idle Worker, the Tasks nobody worked on, the Flags nobody updated. The brief says how things are now.
-  const then = ['worker_idle', 'task_check', 'flag_check'];
+  // What was so then: an idle Worker, the Tasks nobody worked on, the Flags nobody updated, the files not opened. The
+  // brief says how things are now.
+  const then = ['worker_idle', 'task_check', 'flag_check', 'file_check'];
   if (entry.kind === 'system.event' && then.includes(String(entry.content.event))) return false;
   if (entry.kind === 'worker.call' || entry.held !== null) return false;
   if (entry.kind === 'router.call' && !isBuiltinCall(entry.content) && skippedCalls.has(String(entry.content.tool)))

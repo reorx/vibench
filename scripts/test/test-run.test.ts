@@ -1,13 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, globSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   acquireLock,
+  addedCases,
   changedPaths,
+  failedFiles,
   failureLines,
+  fileTimes,
   groupsFor,
   hostedChanged,
   hostedSteps,
@@ -17,6 +20,7 @@ import {
   pnpmScope,
   quietGroup,
   releaseLock,
+  rerunCommands,
   ROOT,
   runStep,
   unitChanged,
@@ -66,6 +70,7 @@ function fakeRun(plan: object, env: Record<string, string> = {}) {
       VIBENCH_TEST_LIMIT_SECONDS: '',
       // A root run in quiet mode passes these to this file's tests too.
       VIBENCH_TEST_QUIET: '',
+      VIBENCH_TEST_FRESH: '',
       VITEST_MAX_WORKERS: undefined,
       BUN_OPTIONS: undefined,
       VIBENCH_TEST_WORKERS: undefined,
@@ -110,6 +115,55 @@ test('failure lines come from vitest, bun and node --test output, without colour
     'apps/dispatcher test: (fail) shutdown > waits [5002.10ms]',
     'not ok 3 - lock waits for a live owner',
   ]);
+});
+
+test('a passing case with × in its name is no failure; the runners that mark a failure with it still are', () => {
+  const output = [
+    '   ✓ grid > keeps a 3 × 4 layout 2ms',
+    'apps/web test:    ✓ zoom ×2 stays sharp 1ms',
+    'apps/server test: (pass) 2 × 2 workers [1.00ms]',
+    '   × grid > breaks 3ms',
+    'apps/web test:      × zoom > breaks 3ms',
+  ].join('\n');
+  assert.deepEqual(failureLines(output), ['   × grid > breaks 3ms', 'apps/web test:      × zoom > breaks 3ms']);
+});
+
+test('failed files: named by Vitest and node in the line, by bun test in the header before it; one command each', () => {
+  const pnpmOutput = [
+    'apps/dispatcher test: test/ok.test.ts:',
+    'apps/web test:  FAIL   logic  test/a.test.ts > case > breaks',
+    'apps/dispatcher test: (pass) fine [1.00ms]',
+    'apps/dispatcher test: test/worktree.test.ts:',
+    'apps/web test:  FAIL   logic  test/a.test.ts > case > breaks too',
+    'apps/dispatcher test: (fail) one [1.00ms]',
+    'apps/dispatcher test: (fail) two [1.00ms]',
+    'packages/sessions test: test/late.test.ts:',
+    'packages/sessions test: # Unhandled error between tests',
+    // Bun lists every failure once more at the end, under the last file's header.
+    'apps/dispatcher test: test/last.test.ts:',
+    'apps/dispatcher test: (pass) fine [1.00ms]',
+    'apps/dispatcher test: ',
+    'apps/dispatcher test: 2 tests failed:',
+    'apps/dispatcher test: (fail) one [1.00ms]',
+    'apps/dispatcher test: (fail) two [1.00ms]',
+    'apps/relay test:  FAIL  test/b.test.ts [ test/b.test.ts ]',
+  ].join('\n');
+  const pnpmStep = groupsFor('unit')![0].steps[0];
+  assert.deepEqual(rerunCommands(pnpmStep, failedFiles(pnpmOutput)), [
+    'pnpm --dir apps/web test test/a.test.ts',
+    'pnpm --dir apps/dispatcher test test/worktree.test.ts',
+    'pnpm --dir packages/sessions test test/late.test.ts',
+    'pnpm --dir apps/relay test test/b.test.ts',
+  ]);
+
+  const [stories] = groupsFor('stories')![0].steps;
+  assert.deepEqual(rerunCommands(stories, failedFiles(' FAIL   stories (chromium)  src/Deck.stories.tsx > Deck > Default')), [
+    'pnpm --dir apps/web test:stories src/Deck.stories.tsx',
+  ]);
+  const scripts = groupsFor('unit')![0].steps[1];
+  const nodeOutput = '✖ breaks (1ms)\n✖ failing tests:\n\ntest at scripts/test/x.test.ts:12:1\n✖ breaks (1ms)';
+  assert.deepEqual(rerunCommands(scripts, failedFiles(nodeOutput)), ['mise exec -- node --test scripts/test/x.test.ts']);
+  assert.deepEqual(failedFiles('test/a.test.ts:\n(pass) names test/b.test.ts and FAIL [1ms]'), []);
 });
 
 test('failure lines stop at 40', () => {
@@ -165,8 +219,13 @@ test('commands: unit runs every package without bailing plus the scripts tests; 
   );
   assert.equal(unit.limitSeconds, 8 * 60);
   assert.deepEqual(
-    groupsFor('hosted')![0].steps.map((s) => s.label),
-    ['pnpm --dir apps/e2e test:hosted', 'pnpm --dir apps/web test:build', 'pnpm --dir apps/relay test:slow'],
+    groupsFor('hosted')![0].steps.map((s) => [s.command, ...s.args].join(' ')),
+    [
+      'pnpm --dir apps/e2e test:hosted',
+      'pnpm --dir apps/web test:build',
+      'pnpm --dir apps/relay test:slow',
+      'pnpm --dir apps/cli test test/binary.test.ts',
+    ],
   );
   assert.deepEqual(
     groupsFor('all')!.map((g) => [g.name, g.limitSeconds]),
@@ -955,6 +1014,127 @@ test('pnpm test --changed: a package added for its references by path is there o
   assert.equal(changedOnly(r, 'packages/connection/src/d.ts').command, `${UNIT} --filter ...{./packages/connection} test`);
 });
 
+// The packages of this repository and what they declare, to see what a change picks as it is today.
+function thisRepository(t: { after: (fn: () => void) => void }) {
+  const files = globSync('{apps,packages}/*/package.json', { cwd: ROOT }).map((path) => [
+    path,
+    readFileSync(join(ROOT, path), 'utf8'),
+  ]);
+  return repo(t, {
+    ...Object.fromEntries(files),
+    'packages/connection/src/version.ts': VERSION,
+    'packages/connection/contracts/api-history.json': '[]',
+  });
+}
+const CLI_FILES = 'test/entries.test.ts test/build.test.ts test/admin/config.test.ts';
+
+test('pnpm test --changed: API_VERSION alone, with its recorded contract, runs only the connection package', (t) => {
+  const r = thisRepository(t);
+  r.write('packages/connection/src/version.ts', VERSION.replace('41', '42'));
+  r.write('packages/connection/contracts/api-history.json', '[1]');
+  const { group, lines } = unitChanged(r.dir, 'HEAD');
+  assert.equal(group!.steps.length, 1);
+  assert.deepEqual(pnpmScope(ROOT, group!.steps[0].args), ['packages/connection']);
+  assert.ok(lines.some((line) => /^ {2}packages\/connection（.*只加了接口版本号/.test(line)), lines.join('\n'));
+
+  // Changed packages bring theirs along as always.
+  r.write('packages/http/src/x.ts', '');
+  const http = pnpmScope(ROOT, unitChanged(r.dir, 'HEAD').group!.steps[0].args)!;
+  for (const dir of ['packages/http', 'packages/connection', 'apps/web']) assert.ok(http.includes(dir), http.join(' '));
+
+  // Anything else in the package is a change like any other.
+  r.write('packages/connection/src/other.ts', '');
+  const all = pnpmScope(ROOT, unitChanged(r.dir, 'HEAD').group!.steps[0].args)!;
+  assert.ok(all.includes('apps/relay'), all.join(' '));
+});
+
+test('pnpm test --changed: the prompts and the connection package do not bring the Dispatcher along', (t) => {
+  for (const dir of ['packages/prompts', 'packages/connection']) {
+    const r = thisRepository(t);
+    r.write(`${dir}/src/x.ts`, '');
+    const picked = pnpmScope(ROOT, unitChanged(r.dir, 'HEAD').group!.steps[0].args)!;
+    assert.ok(picked.includes(dir) && picked.includes('apps/server'), picked.join(' '));
+    assert.ok(!picked.includes('apps/dispatcher'), picked.join(' '));
+  }
+});
+
+test('pnpm test --changed: the cli runs only the files that use the Server when the Server alone brings it along', (t) => {
+  const r = thisRepository(t);
+  r.write('apps/server/src/x.ts', '');
+  const { group, lines } = unitChanged(r.dir, 'HEAD');
+  const picked = pnpmScope(ROOT, group!.steps[0].args)!;
+  for (const dir of ['apps/server', 'apps/web', 'packages/connection']) assert.ok(picked.includes(dir), picked.join(' '));
+  assert.ok(!picked.includes('apps/cli'), picked.join(' '));
+  assert.deepEqual(group!.steps.slice(1).map(commandLine), [`pnpm --dir apps/cli test ${CLI_FILES}`]);
+  assert.ok(lines.includes('  apps/cli（只跑用到 Server 的 3 个文件）'), lines.join('\n'));
+  for (const file of CLI_FILES.split(' ')) assert.ok(existsSync(join(ROOT, 'apps/cli', file)), file);
+
+  // Its own change, or one in something else it depends on, runs all of it.
+  for (const path of ['apps/cli/src/x.ts', 'packages/prompts/src/x.ts']) {
+    r.git('clean', '-fdq');
+    r.write('apps/server/src/x.ts', '');
+    r.write(path, '');
+    const whole = unitChanged(r.dir, 'HEAD').group!;
+    assert.equal(whole.steps.length, 1, path);
+    assert.ok(pnpmScope(ROOT, whole.steps[0].args)!.includes('apps/cli'), path);
+  }
+});
+
+const BINARY = 'pnpm --dir apps/cli test test/binary.test.ts';
+
+test('pnpm test --changed: the compiled command line is tested only for a change that can break it, alone or with its package', (t) => {
+  const r = thisRepository(t);
+  r.write('apps/cli/test/binary.test.ts', '');
+  r.write('apps/cli/src/main.ts', '');
+  r.git('add', '-A');
+  r.git('commit', '-qm', 'files');
+  const steps = (change: () => void) => {
+    r.git('checkout', '--', '.');
+    r.git('clean', '-fdq');
+    change();
+    return unitChanged(r.dir, 'HEAD');
+  };
+  const pkg = JSON.parse(readFileSync(join(ROOT, 'apps/cli/package.json'), 'utf8'));
+  const packageJson = (json: object) => () => r.write('apps/cli/package.json', JSON.stringify(json));
+
+  // Its package without it, and a line that says so.
+  for (const change of [
+    () => r.write('apps/cli/test/login.test.ts', ''),
+    () => r.write('apps/cli/src/render.ts', ''),
+    () => r.write('packages/prompts/src/x.ts', ''),
+    packageJson({ ...pkg, version: '99.0.0' }),
+  ]) {
+    const { group, lines } = steps(change);
+    assert.deepEqual(group!.steps.map((s) => s.env), [{ VIBENCH_TEST_BINARY: 'skip' }], change.toString());
+    assert.ok(pnpmScope(ROOT, group!.steps[0].args)!.includes('apps/cli'));
+    assert.ok(lines.some((line) => /binary\.test\.ts 不跑/.test(line)), lines.join('\n'));
+  }
+
+  // With its package.
+  for (const change of [
+    ...['main', 'args', 'update', 'entries'].map((name) => () => r.write(`apps/cli/src/${name}.ts`, '2')),
+    () => r.write('apps/cli/test/binary.test.ts', '2'),
+    packageJson({ ...pkg, scripts: { ...pkg.scripts, build: 'other' } }),
+  ]) {
+    const { group } = steps(change);
+    assert.deepEqual(group!.steps.map((s) => s.env), [undefined], change.toString());
+  }
+
+  // Alone, or next to the files that the Server's change runs.
+  const deploy = steps(() => r.write('deploy/release/x.ts', ''));
+  assert.deepEqual(deploy.group!.steps.map(commandLine), [BINARY]);
+  assert.ok(deploy.lines.some((line) => /binary\.test\.ts（deploy\/release\/x\.ts）/.test(line)), deploy.lines.join('\n'));
+  assert.equal(steps(() => r.write('deploy/README.md', '')).group, null);
+  const both = steps(() => {
+    r.write('deploy/release/x.ts', '');
+    r.write('apps/server/src/x.ts', '');
+  });
+  assert.deepEqual(both.group!.steps.slice(1).map(commandLine), [`pnpm --dir apps/cli test ${CLI_FILES}`, BINARY]);
+  // Neither has to do with it.
+  const relay = steps(() => r.write('apps/relay/src/x.ts', ''));
+  assert.ok(!relay.lines.some((line) => line.includes('binary')), relay.lines.join('\n'));
+});
+
 test('pnpm test --changed: only the root scripts run their own tests', (t) => {
   const r = repo(t, PACKAGES);
   r.write('scripts/test-run.ts', '2');
@@ -988,21 +1168,242 @@ test('pnpm test --changed with nothing to test: exit 0, no lock, no log', async 
   assert.match(quiet.out, /没有要跑单元测试的改动/);
 });
 
+// ---- what passed before ----
+
+test('after a failure the same command runs only what did not pass; a changed dependency and --fresh run it again', async (t) => {
+  const r = repo(t, {
+    '.gitignore': 'tmp/\npassed/\npnpm-exec-summary.json\n',
+    'packages/c/package.json': '{"name":"c"}',
+    'packages/c/src/c.ts': '1',
+    'apps/a/package.json': '{"name":"a","dependencies":{"c":"workspace:*"}}',
+    'apps/b/package.json': '{"name":"b"}',
+    'apps/b/src/b.ts': 'broken',
+  });
+  const step = { label: 'packages', command: 'pnpm', args: ['-r', 'test'], pnpmSummary: true };
+  const other = { label: 'others', command: 'pnpm', args: ['--dir', 'x', 'test'], unit: 'stories' };
+  const failing = 'apps/b test: test/b.test.ts:\napps/b test: (fail) breaks [1.00ms]';
+  const lock = join(r.dir, 'passed', 'heavy.lock');
+  const go = (packages: Record<string, boolean>, o: { extra?: string[]; timedOut?: boolean } = {}) => {
+    const ok = Object.values(packages).every(Boolean) && !o.timedOut;
+    const plan = {
+      command: 'unit',
+      root: r.dir,
+      lock,
+      extra: o.extra,
+      passed: join(r.dir, 'passed', 'records'),
+      scope: ['apps/a', 'apps/b'],
+      groups: [{ name: 'unit', limitSeconds: 60, steps: [step, other] }],
+      results: {
+        packages: { output: ok ? '' : failing, code: ok ? 0 : 1, timedOut: o.timedOut, ...(!o.timedOut && { packages }) },
+        others: { output: '', code: 0 },
+      },
+    };
+    return fakeRun(plan, { VIBENCH_TEST_VERBOSE: '1' }).done;
+  };
+  const skipped = (out: string) => [...out.matchAll(/^(\S+)：同一份代码 \d\d:\d\d 在本机通过，跳过$/gm)].map((m) => m[1]);
+  const AGAIN = '再跑同一条命令只会重跑没通过的包。';
+
+  // Ended by its time limit, the step says nothing about its packages: neither is on record.
+  const late = await go({}, { timedOut: true });
+  assert.equal(late.code, 1, late.out);
+  assert.ok(!late.out.includes(AGAIN), late.out);
+
+  const first = await go({ 'apps/a': true, 'apps/b': false });
+  assert.equal(first.code, 1, first.out);
+  assert.deepEqual(skipped(first.out), ['stories']);
+  assert.match(first.out, /fake args: -r test\n/);
+  assert.match(first.out, /只补跑失败的文件：\n +pnpm --dir apps\/b test test\/b\.test\.ts\n/);
+  assert.ok(first.out.trimEnd().endsWith(AGAIN), first.out);
+
+  const second = await go({ 'apps/b': false });
+  assert.deepEqual(skipped(second.out), ['apps/a', 'stories']);
+  assert.match(second.out, /fake args: -r --filter !\.\/apps\/a test\n/);
+  assert.equal(second.code, 1);
+
+  r.write('apps/b/src/b.ts', 'mended');
+  const third = await go({ 'apps/b': true });
+  assert.equal(third.code, 0, third.out);
+  // The stories' key has every package.
+  assert.deepEqual(skipped(third.out), ['apps/a']);
+
+  const logs = readdirSync(join(r.dir, 'tmp', 'test-runs')).length;
+  const nothing = await go({});
+  assert.equal(nothing.code, 0, nothing.out);
+  assert.deepEqual(skipped(nothing.out), ['apps/a', 'apps/b', 'stories']);
+  assert.match(nothing.out, /Verified: unit\n/);
+  assert.doesNotMatch(nothing.out, /fake args/);
+  assert.equal(readdirSync(join(r.dir, 'tmp', 'test-runs')).length, logs, 'no log: nothing ran');
+
+  const fresh = await go({ 'apps/a': true, 'apps/b': true }, { extra: ['--fresh'] });
+  assert.deepEqual(skipped(fresh.out), []);
+  assert.match(fresh.out, /fake args: -r test\n/);
+
+  r.write('packages/c/src/c.ts', '2');
+  const dependency = await go({ 'apps/a': true });
+  assert.deepEqual(skipped(dependency.out), ['apps/b']);
+});
+
+test('a pass of a package without the compiled command line does not stand for one with it, but the other way round', async (t) => {
+  const r = repo(t, { '.gitignore': 'tmp/\npassed/\npnpm-exec-summary.json\n', 'apps/cli/package.json': '{"name":"c"}' });
+  const go = (env?: Record<string, string>) =>
+    fakeRun({
+      command: 'unit',
+      root: r.dir,
+      passed: join(r.dir, 'passed'),
+      scope: ['apps/cli'],
+      groups: [
+        {
+          name: 'unit',
+          limitSeconds: 60,
+          steps: [{ label: 'p', command: 'pnpm', args: ['-r', 'test'], pnpmSummary: true, env }],
+        },
+      ],
+      results: { p: { output: '', code: 0, packages: { 'apps/cli': true } } },
+    }).done;
+  const skip = { VIBENCH_TEST_BINARY: 'skip' };
+  const ran = async (env?: Record<string, string>) => /▶ p/.test((await go(env)).out);
+  assert.equal(await ran(skip), true);
+  assert.equal(await ran(skip), false);
+  assert.equal(await ran(), true, 'the whole package has not passed yet');
+  r.write('apps/cli/x.ts', '');
+  assert.equal(await ran(), true);
+  assert.equal(await ran(skip), false, 'the whole package has it all');
+});
+
+// ---- what grows ----
+
+test('added cases: the it( and test( lines that the change adds to test files, by package, new files included', (t) => {
+  const r = repo(t, {
+    'apps/server/test/a.test.ts': "it('old', () => {});\n",
+    'apps/web/test/b.test.tsx': "test('gone', () => {});\n",
+    'apps/server/src/c.ts': '',
+  });
+  assert.deepEqual(addedCases(r.dir, 'HEAD'), []);
+  r.write(
+    'apps/server/test/a.test.ts',
+    [
+      "it('old', () => {});",
+      "it('one', () => {});",
+      "  test('two', () => {});",
+      "  it.each([1, 2])('three %d', () => {});",
+      "  test.skipIf(!mac)('four', () => {});",
+      '  it.each<[string]>([])(',
+      "  await submit('no case');",
+      "  // it('is not one');",
+      '',
+    ].join('\n'),
+  );
+  r.write('apps/web/test/b.test.tsx', '');
+  r.write('apps/web/test/new.test.ts', "test('five', () => {});\ntest('six', () => {});\n");
+  r.write('apps/server/src/c.ts', "test('not a test file');\n");
+  r.write('scripts/test/d.test.ts', "test('seven', () => {});\n");
+  assert.deepEqual(addedCases(r.dir, 'HEAD'), [
+    { where: 'apps/server', count: 5 },
+    { where: 'apps/web', count: 2 },
+    { where: 'scripts', count: 1 },
+  ]);
+  r.git('add', '-A');
+  r.git('commit', '-qm', 'later');
+  assert.deepEqual(addedCases(r.dir, 'HEAD'), []);
+  assert.equal(addedCases(r.dir, 'HEAD~1').length, 3);
+});
+
+const SLOW_OUTPUT = [
+  'apps/server test: test/slow.test.ts:',
+  'apps/web test:  ✓  logic  test/quick.test.ts (10 tests) 4847ms',
+  'apps/server test: (pass) one [3000.50ms]',
+  'apps/server test: test/other.test.ts:',
+  'apps/server test: (pass) between [10.00ms]',
+  'apps/web test:  ❯  logic  test/failed.test.ts (17 tests | 1 failed) 10390ms',
+  'apps/server test: test/slow.test.ts:',
+  'apps/server test: (fail) two [3000.50ms]',
+  // Listed once more at the end.
+  'apps/server test: 1 tests failed:',
+  'apps/server test: (fail) two [3000.50ms]',
+  'apps/web test:      × a case of its own 9999ms',
+].join('\n');
+
+test('file times: one line per file from Vitest, the cases of a file added up from bun test and from Vitest case by case', () => {
+  assert.deepEqual(fileTimes(SLOW_OUTPUT), [
+    { dir: 'apps/web', file: 'test/quick.test.ts', ms: 4847 },
+    { dir: 'apps/server', file: 'test/slow.test.ts', ms: 6001 },
+    { dir: 'apps/server', file: 'test/other.test.ts', ms: 10 },
+    { dir: 'apps/web', file: 'test/failed.test.ts', ms: 10390 },
+  ]);
+  const cases = [
+    ' ✓  stories (chromium)  test/x.browser.test.tsx > draws 260ms',
+    ' ×  stories (chromium)  test/x.browser.test.tsx > moves > far 1300ms',
+  ].join('\n');
+  assert.deepEqual(fileTimes(cases), [{ file: 'test/x.browser.test.tsx', ms: 1560 }]);
+});
+
+test('the summary says how many cases the change adds and which files took over 5 seconds, the changed ones first; it fails nothing', async (t) => {
+  const r = repo(t, {
+    '.gitignore': 'tmp/\n',
+    'apps/server/test/slow.test.ts': '',
+    'apps/web/test/failed.test.ts': '',
+  });
+  const plan = (output: string, step = {}) => ({
+    command: 'unit',
+    root: r.dir,
+    groups: [
+      { name: 'unit', limitSeconds: 60, steps: [{ label: 'p', command: 'pnpm', args: ['-r', 'test'], pnpmSummary: true, ...step }] },
+    ],
+    results: { p: { output, code: 0, packages: { 'apps/server': true } } },
+  });
+  const nothing = await fakeRun(plan('')).done;
+  assert.doesNotMatch(nothing.out, /新增|超过 5 秒/);
+
+  r.write('apps/server/test/slow.test.ts', "it('a', () => {});\nit('b', () => {});\n");
+  r.write('apps/web/test/new.test.ts', "test('c', () => {});\n");
+  const { code, out } = await fakeRun(plan(SLOW_OUTPUT)).done;
+  assert.equal(code, 0, out);
+  assert.match(out, /\n这次改动新增 3 条用例（apps\/server 2、apps\/web 1）。\n/);
+  assert.match(
+    out,
+    /\n超过 5 秒的文件：apps\/server\/test\/slow\.test\.ts 6\.0s（本次改动过）、apps\/web\/test\/failed\.test\.ts 10\.4s\n/,
+  );
+
+  // So has a run of only one package, by its result.
+  const bare = SLOW_OUTPUT.split('\n').flatMap((line) => line.match(/^apps\/server test: (.*)/)?.[1] ?? []).join('\n');
+  const one = plan(bare);
+  one.results.p.code = 1;
+  one.results.p.packages['apps/server'] = false;
+  const alone = await fakeRun(one).done;
+  assert.match(alone.out, /超过 5 秒的文件：apps\/server\/test\/slow\.test\.ts 6\.0s（本次改动过）\n/);
+  assert.match(alone.out, /只补跑失败的文件：\n +pnpm --dir apps\/server test test\/slow\.test\.ts\n/);
+
+  // A step in one package has no prefix; a long list is cut; the file that draws every story says nothing.
+  const many = Array.from({ length: 14 }, (_, i) => ` ✓ test/f${i}.test.ts (1 test) ${6000 + i}ms`);
+  const single = await fakeRun(
+    plan([...many, ' ✓ test/stories.test.tsx > all 200000ms'].join('\n'), {
+      args: ['--dir', 'apps/web', 'test:stories'],
+      pnpmSummary: false,
+    }),
+  ).done;
+  assert.match(single.out, /超过 5 秒的文件：apps\/web\/test\/f13\.test\.ts 6\.0s、.* 等 14 个\n/);
+  assert.doesNotMatch(single.out, /stories\.test\.tsx/);
+});
+
 // ---- --quiet ----
 
 const QUIET_UNIT = 'pnpm -r --no-bail --no-sort --workspace-concurrency=1 --stream --report-summary';
 const QUIET_ENV = { VITEST_MAX_WORKERS: '1', BUN_OPTIONS: '--max-concurrency=1', VIBENCH_TEST_WORKERS: '2' };
 
-test('arguments: --quiet goes anywhere, alone or with --changed [<base>]; VIBENCH_TEST_QUIET=1 does the same', () => {
-  assert.deepEqual(parseArgs('unit', [], {}), { quiet: false, base: null });
-  assert.deepEqual(parseArgs('unit', ['--quiet'], {}), { quiet: true, base: null });
-  assert.deepEqual(parseArgs('unit', ['--changed', '--quiet'], {}), { quiet: true, base: 'HEAD' });
-  assert.deepEqual(parseArgs('unit', ['--quiet', '--changed', 'main'], {}), { quiet: true, base: 'main' });
-  assert.deepEqual(parseArgs('unit', ['--changed', 'main', '--quiet'], {}), { quiet: true, base: 'main' });
-  assert.deepEqual(parseArgs('hosted', ['--changed'], {}), { quiet: false, base: 'HEAD' });
-  assert.deepEqual(parseArgs('all', ['--quiet'], {}), { quiet: true, base: null });
-  assert.deepEqual(parseArgs('unit', [], { VIBENCH_TEST_QUIET: '1' }), { quiet: true, base: null });
-  assert.deepEqual(parseArgs('unit', ['--changed'], { VIBENCH_TEST_QUIET: '' }), { quiet: false, base: 'HEAD' });
+test('arguments: --quiet and --fresh go anywhere, alone or with --changed [<base>]; their variables do the same', () => {
+  const fresh = (extra: string[], env = {}) => parseArgs('unit', extra, env);
+  assert.deepEqual(fresh(['--fresh']), { quiet: false, fresh: true, base: null });
+  assert.deepEqual(fresh(['--changed', '--fresh', 'main', '--quiet']), { quiet: true, fresh: true, base: 'main' });
+  assert.deepEqual(fresh(['--changed'], { VIBENCH_TEST_FRESH: '1' }), { quiet: false, fresh: true, base: 'HEAD' });
+  assert.deepEqual(parseArgs('unit', [], {}), { quiet: false, fresh: false, base: null });
+  assert.deepEqual(parseArgs('unit', ['--quiet'], {}), { quiet: true, fresh: false, base: null });
+  assert.deepEqual(parseArgs('unit', ['--changed', '--quiet'], {}), { quiet: true, fresh: false, base: 'HEAD' });
+  assert.deepEqual(parseArgs('unit', ['--quiet', '--changed', 'main'], {}), { quiet: true, fresh: false, base: 'main' });
+  assert.deepEqual(parseArgs('unit', ['--changed', 'main', '--quiet'], {}), { quiet: true, fresh: false, base: 'main' });
+  assert.deepEqual(parseArgs('hosted', ['--changed'], {}), { quiet: false, fresh: false, base: 'HEAD' });
+  assert.deepEqual(parseArgs('all', ['--quiet'], {}), { quiet: true, fresh: false, base: null });
+  assert.deepEqual(parseArgs('unit', [], { VIBENCH_TEST_QUIET: '1' }), { quiet: true, fresh: false, base: null });
+  assert.deepEqual(parseArgs('unit', ['--changed'], { VIBENCH_TEST_QUIET: '' }), { quiet: false, fresh: false, base: 'HEAD' });
 });
 
 test('arguments: anything else is refused, saying what the command takes', () => {
@@ -1011,8 +1412,8 @@ test('arguments: anything else is refused, saying what the command takes', () =>
     assert.ok('error' in r, `${command} ${extra.join(' ')}`);
     return r.error;
   };
-  assert.match(refused('unit', ['--quiet', 'test/x.test.ts']), /（test\/x\.test\.ts）.*只接受 --changed \[<基准>\] 和 --quiet/);
-  assert.match(refused('all', ['--changed']), /pnpm test:all 不接受参数（--changed），只接受 --quiet/);
+  assert.match(refused('unit', ['--quiet', 'test/x.test.ts']), /（test\/x\.test\.ts）.*只接受 --changed \[<基准>\]、--fresh、--local 和 --quiet/);
+  assert.match(refused('all', ['--changed']), /pnpm test:all 不接受参数（--changed），只接受 --fresh、--local 和 --quiet/);
   assert.match(refused('stories', ['--quiet', 'Home']), /（Home）/);
   refused('unit', ['--changed', 'HEAD', 'x']);
 });

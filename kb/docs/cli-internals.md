@@ -298,6 +298,10 @@ tags:
 - `VIBENCH_LAUNCHCTL` 指向 `support/fake-tool` 的符号链接，另起的进程也要给它，漏了会报错而不是去用真的；要测 plist 和 launchctl 的调用顺序时用真的 `launchdServices` 加这个假 launchctl，要测服务真的起来时用 `processServices`。
 - 假包的程序经解释器运行（`testRuntime`）：每个新的可执行文件第一次运行都要等 XProtect 扫描。
 - owner socket 的路径不能超过 104 字节，`installedHost()` 的根目录要短。
-- `support/instant.ts` 的主机把服务和 db-tools 放在测试进程里跑，给要走遍每个中断点的测试用（起真的进程每条要几秒）；`interrupt.test.ts` 有一条在两种主机上各跑一次，核对它们一致。
+- **升级、回滚、恢复的新用例写在 `support/instant.ts` 的主机上**：服务、`launchctl` 和 db-tools 都在测试进程里，一条约 0.1 秒，起真的进程要几秒。`instantInstalled()` 的参数和 `installedHost()` 一样；`instantHost()` 复制一份装好的根目录，给要走遍每个中断点的测试用。要看跑的是哪个版本的 db-tools、或者它说了什么，加 `ownDbTools: true`。
+- 主机的目录用 `support/instant.ts` 的 `hostFolders()` 取，每条用例结束就删：攒到文件末尾一次删几千个文件，磁盘忙时会超过钩子的 5 秒。只给逐个跑的文件用，并行的用例还在用自己的目录。
+- 真的 `service-run` 只留三条：成功升级、Server 起不来后退回（`upgrade.test.ts`）、中断后恢复（`rollback.test.ts`）。它们在两种主机上各跑一次，核对替身和真的一致；服务的环境变量只有真的那边能看。
+- 只要 launchd 里列着任务、不用真的跑起来时，用 `support/listed-launchd.ts`：假 `launchctl` 每次 `bootstrap` 要起十来个进程。两者的回答由 `launchd.test.ts` 核对。
+- 真进程的用例并行跑，失败用 `failureOf()` 取，不写 `expect(还没结束的 promise).rejects`：Bun 会丢掉别的用例的子进程通知（`apps/dispatcher/AGENTS.md`）。
 - 进程级信号测试经 `support/service-run-entry.ts`；在真实 launchd 上做探针只能用 `dev.vibench.p3a-probe.*` 标签，用完 bootout 并删 plist。
 - Bun 在 `$HOME/Library/Caches/bun` 写转译缓存，要数临时 HOME 里有什么，就给子进程设 `BUN_RUNTIME_TRANSPILER_CACHE_PATH=0`（`refusal.test.ts`）。

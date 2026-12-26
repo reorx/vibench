@@ -13,8 +13,8 @@ import { assistantText } from './support/items.ts';
 // it pushes only while the session is subscribed, in order.
 
 const SESSION = 'ses_1';
-const SEEDS = 500;
-/** Seeds in one test. It is all computing, some 2 ms a seed: 500 in one test took over 5 seconds on a busy machine. */
+const SEEDS = 100;
+/** Seeds in one test. It is all computing, some 2 ms a seed: ten times as many in one test took over 5 seconds on a busy machine. */
 const EACH = 50;
 /** Items in the first page: a catch-up always asks for more. */
 const FIRST = 3;

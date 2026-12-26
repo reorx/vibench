@@ -226,7 +226,7 @@ export class HttpTunnel {
   }
 
   /**
-   * Upload credit is granted only when the handler reads, one chunk at a time, and never for more than
+   * Upload credit is granted only when the handler reads, and never for more than
    * the request's cap and one byte (security review #3): the byte past the cap tells the handler the
    * body is too large (the API answers 413), and a handler that still asks for more fails the stream.
    */
@@ -235,11 +235,21 @@ export class HttpTunnel {
     this.budget.release(flow.consumed);
     flow.inputBytes -= flow.consumed;
     flow.consumed = 0;
-    if (flow.requestEnd || flow.requestCredit > 0) return;
+    const { requestCredit: outstanding, requestExpected: length, received } = flow;
+    if (flow.requestEnd || outstanding >= TUNNEL_LIMITS.credit / 2) return;
+    if (length !== undefined && received + outstanding >= length) return;
     // Judged when the handler reads: by then the API has bound the channel to this request's login, if it has one.
     const cap = this.options.context.loginHash === undefined ? BODY_LIMITS.anonymous : BODY_LIMITS.authenticated;
-    const bytes = Math.min(TUNNEL_LIMITS.body, cap + 1 - flow.received);
-    if (bytes <= 0) return this.fail(flow, 'request_limit');
+    const remaining = Math.min(length ?? Infinity, cap + 1) - received - outstanding;
+    if (remaining <= 0) {
+      if (!outstanding) this.fail(flow, 'request_limit');
+      return;
+    }
+    // Spare room buys fewer round trips. Never compete for the last half with other streams.
+    const refill = Math.min(remaining, TUNNEL_LIMITS.credit - outstanding);
+    const wide = length !== undefined && this.budget.room() - refill >= TUNNEL_LIMITS.queue / 2;
+    if (!wide && outstanding) return;
+    const bytes = wide ? refill : Math.min(remaining, TUNNEL_LIMITS.body);
     try {
       this.budget.reserve(bytes);
     } catch (error) {
@@ -422,7 +432,7 @@ export class HttpTunnel {
   }
 
   /** One line per request, as the browser entrance has (http/web-entry.ts), by its route: the raw path has IDs. */
-  private log({ request, startedAt, timing, status, sent, answered }: Flow): void {
+  private log({ request, startedAt, timing, status, sent, received, input, answered }: Flow): void {
     const route = timing.route ?? `${request.method} (no route)`;
     if (route.endsWith(' /api/usage/pages')) return;
     const round = (ms: number | undefined) => ms && Math.round(ms);
@@ -431,6 +441,7 @@ export class HttpTunnel {
       handleMs: round(timing.handleMs),
       gzipMs: round(timing.gzipMs),
       bytes: sent,
+      ...(input && { received }),
       ...(answered ? {} : { cut: true }),
     });
   }

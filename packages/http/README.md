@@ -30,5 +30,5 @@ not implement the Workbench routes or emit those fields: Server projections and 
 must be connected separately. Keep unknown string values readable, as with the existing contract.
 
 Run `pnpm test` for the package boundary checks and `pnpm typecheck` for the compile-time contract
-assertions in `test/workbench.test.ts`. `pnpm test` runs Vitest and then `bun test`; neither validates the
+assertions in `test/workbench.test.ts`. `pnpm test` runs `bun test`, which does not validate the
 `expectTypeOf` assertions.

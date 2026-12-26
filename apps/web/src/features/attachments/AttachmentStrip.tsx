@@ -1,7 +1,8 @@
+import { uploads } from './uploads.ts';
 import { cn } from 'cn';
 import { File as FileIcon, FileCode, FileText, FileType2, Plus, RotateCw, TextCursorInput, X } from 'lucide-react';
 import { Dialog } from 'radix-ui';
-import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from 'react';
+import { createContext, type ReactNode, useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { api, artifacts } from '@/app/runtime.ts';
 import { FaultBox } from '@/components/panel.tsx';
 import { Button } from '@/components/ui/button';
@@ -139,6 +140,7 @@ export function AttachmentStrip({
               disabled={disabled}
               onOpen={() => open(item)}
               onRemove={() => onRemove(item.key)}
+              onOriginal={() => draft.useOriginal(item.key)}
               onRetry={() => draft.retry(item.key)}
               onInsert={() => onInsert(item.name)}
             />
@@ -174,6 +176,9 @@ export function AttachmentStrip({
                   <X aria-hidden />
                 </span>
               </button>
+              {item.status === 'done' && item.original && (
+                <Original file={item.original} disabled={disabled} onClick={() => draft.useOriginal(item.key)} />
+              )}
               {item.status === 'failed' && item.file ? (
                 <TileAction icon={<RotateCw />} onClick={() => draft.retry(item.key)} disabled={disabled}>
                   重试
@@ -279,7 +284,8 @@ function Tile({
   place: AttachmentPlace;
   onOpen: () => void;
 }) {
-  const note = tileNote(item, loose, place);
+  const progress = useProgress(item);
+  const note = tileNote(item, loose, place, progress);
   const opens = tileOpens(item, issueId, place);
   const face = (
     <>
@@ -291,7 +297,15 @@ function Tile({
       >
         <Face issueId={issueId} item={item} />
       </span>
-      <Caption file={item} note={note} />
+      {item.original && item.status === 'done' ? (
+        <span className="flex min-w-0 flex-col gap-0.5 px-1 py-1.5">
+          <TileName name={item.name} />
+          <span className="text-xs text-muted-foreground">{note}</span>
+        </span>
+      ) : (
+        <Caption file={item} note={note} />
+      )}
+      <Progress value={progress} />
     </>
   );
   return opens ? (
@@ -300,29 +314,66 @@ function Tile({
       onClick={onOpen}
       aria-label={`查看附件 ${item.name}`}
       data-status={item.status}
-      className={cn(TILE, item.status === 'failed' && 'border-danger-ink')}
+      className={cn(TILE, 'relative', item.status === 'failed' && 'border-danger-ink')}
     >
       {face}
     </button>
   ) : (
     <div
       data-status={item.status}
-      className={cn(TILE, 'hover:bg-card', item.status === 'failed' && 'border-danger-ink')}
+      className={cn(TILE, 'relative', 'hover:bg-card', item.status === 'failed' && 'border-danger-ink')}
     >
       {face}
     </div>
   );
 }
 
-/** What a tile says after its size: uploading, failed, or not in the words. */
-function tileNote(item: DraftAttachment, loose: boolean, place: AttachmentPlace): string | undefined {
-  return item.status === 'uploading'
-    ? '上传中…'
-    : item.status === 'failed'
-      ? `上传失败：${item.error ?? ''}`
-      : loose
-        ? place.loose
-        : undefined;
+function useProgress(item: DraftAttachment) {
+  const percent = useSyncExternalStore(
+    (listener) => uploads.watch(item.key, listener),
+    () => uploads.progress(item.key),
+  );
+  return item.status === 'uploading' && !item.held ? (percent ?? item.progress) : undefined;
+}
+
+function Progress({ value }: { value?: number }) {
+  return value === undefined ? null : (
+    <span
+      role="progressbar"
+      aria-label="上传进度"
+      aria-valuenow={value}
+      className="absolute bottom-0 left-0 h-[3px] rounded-full bg-blue-600"
+      style={{ width: value + '%' }}
+    />
+  );
+}
+
+function Original({ file, disabled, onClick }: { file: File; disabled: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onClick}
+      style={{
+        fontSize: '0.75rem',
+        fontWeight: 600,
+        paddingInline: '0.5rem',
+        borderTop: '1px solid var(--color-input)',
+      }}
+      className="min-h-7 text-left hover:bg-secondary disabled:opacity-50"
+    >
+      改传原图 {formatSize(file.size)}
+    </button>
+  );
+}
+
+function tileNote(item: DraftAttachment, loose: boolean, place: AttachmentPlace, progress?: number) {
+  if (item.status === 'failed') return '上传失败';
+  if (item.held === 'connection') return '等待重传';
+  if (item.held === 'queue') return '排队中';
+  if (item.status === 'uploading') return progress === undefined ? '上传中…' : `上传中 ${progress}%`;
+  if (item.original) return '已缩小 ' + formatSize(item.size);
+  return loose ? place.loose : undefined;
 }
 
 /** Whether pressing a tile can show its file here. */
@@ -344,6 +395,7 @@ function RowTile({
   onOpen,
   onRemove,
   onRetry,
+  onOriginal,
   onInsert,
 }: {
   issueId?: string;
@@ -354,9 +406,11 @@ function RowTile({
   onOpen: () => void;
   onRemove: () => void;
   onRetry: () => void;
+  onOriginal: () => void;
   onInsert: () => void;
 }) {
-  const note = tileNote(item, loose, place);
+  const progress = useProgress(item);
+  const note = tileNote(item, loose, place, progress);
   const failed = item.status === 'failed';
   const face = (
     <span className="flex min-w-0 items-center gap-2 p-1 pr-8">
@@ -411,6 +465,10 @@ function RowTile({
       >
         <X aria-hidden />
       </button>
+      <Progress value={progress} />
+      {item.original && item.status === 'done' && (
+        <Original file={item.original} disabled={disabled} onClick={onOriginal} />
+      )}
       {action && (
         <button
           type="button"

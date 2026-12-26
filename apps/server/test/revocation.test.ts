@@ -10,7 +10,8 @@ import { callManagement } from '../src/relay/rpc.ts';
 import { acquireOwner } from '../src/relay/state.ts';
 import { PASSWORD, SECRET, USERNAME, type TestServer } from './support/harness.ts';
 import { OTHER_HOST_ID, joinedHost, runCli, stateDir, writeRegistration } from './support/host.ts';
-import { count, hostedServer, loginDevice, registerDevice } from './support/passkeys.ts';
+import { PASSKEY, count, hostedServer, loginDevice, makeLink, registerDevice } from './support/passkeys.ts';
+import { SoftAuthenticator } from './support/soft-authenticator.ts';
 import { TunnelClient } from './support/tunnel-client.ts';
 import { waitFor } from './support/wait.ts';
 
@@ -90,7 +91,7 @@ describe('删除通行密钥', () => {
 });
 
 describe('退出', () => {
-  it('只结束这一个登录：同一登录的其他通道和它们的推送立即关闭，发起退出的通道留着送完 204；配对和推送订阅不动', async () => {
+  it('只结束这一个登录：同一登录的其他通道和它们的推送立即关闭，发起退出的通道留着送完 204；同一把钥匙的另一次登录、配对和推送订阅不动', async () => {
     const server = await hostedServer();
     const a = await registerDevice(server, undefined, 'A');
     const twin = new TunnelClient(server);
@@ -98,6 +99,7 @@ describe('退出', () => {
     expect((await twin.request('GET', '/api/projects')).status).toBe(200);
     expect(twin.bound).toBe(1);
     const twinStream = await tunnelStream(twin);
+    const sameKey = await loginDevice(server, a.authenticator);
     const b = await registerDevice(server, undefined, 'B');
     const response = await a.device.request('POST', '/api/auth/logout');
     expect(response.status).toBe(204);
@@ -105,6 +107,8 @@ describe('退出', () => {
     expect(a.device.auth.loggedOutAt).toBeTypeOf('number');
     expect(twin.closed).toBe(1);
     await expect(twinStream.read()).rejects.toThrow('stream_closed');
+    expect(sameKey.device.closed).toBe(0);
+    expect((await sameKey.device.request('GET', '/api/projects')).status).toBe(200);
     expect(b.device.closed).toBe(0);
     expect(count(server, 'passkeys')).toBe(2);
   });
@@ -118,6 +122,22 @@ describe('退出', () => {
     expect((await server.api.post('/api/auth/logout')).status).toBe(204);
     expect(await own.ended()).toBe(true);
     expect(await others.ended()).toBe(false);
+  });
+});
+
+describe('还没登录的通道', () => {
+  it('取选项之后通道断了：新通道带着预认证 cookie，用同一份选项注册成功', async () => {
+    const server = await hostedServer();
+    const token = await makeLink(server);
+    const lost = new TunnelClient(server);
+    const options = (await lost.json('POST', `${PASSKEY}/register/options`, { token })).body;
+    const next = new TunnelClient(server);
+    next.cookies.set('vibench_preauth_register', lost.cookies.get('vibench_preauth_register')!);
+    const response = new SoftAuthenticator().register(options);
+    const result = await next.json('POST', `${PASSKEY}/register`, { token, name: 'phone', response });
+    expect(result.status, JSON.stringify(result.body)).toBe(200);
+    expect(next.bound).toBe(1);
+    expect(count(server, 'passkeys')).toBe(1);
   });
 });
 
@@ -176,29 +196,6 @@ describe('改密码', () => {
     expect((await server.anonymous().login(USERNAME, PASSWORD)).status).toBe(401);
     expect((await server.anonymous().login(USERNAME, 'new password 123')).status).toBe(200);
     expect(count(server, 'passkeys')).toBe(1);
-  });
-
-  it('Server 停着时拿 owner 锁直接改库；锁被占且 socket 不在就报错不改', async () => {
-    const dir = joinedHost();
-    const dbPath = join(stateDir(), 'db.sqlite');
-    const server = await hostedServer({ relayStateDir: dir, dbPath });
-    await server.close();
-    const lock = acquireOwner(dir);
-    try {
-      const busy = await runCli('set-user.ts', [USERNAME], env(dir, dbPath), 'busy password 1\n');
-      expect(busy.code).toBe(1);
-      expect(busy.stderr).toContain('state_busy');
-    } finally {
-      lock.close();
-    }
-    const offline = await runCli('set-user.ts', [USERNAME], env(dir, dbPath), 'offline password\n');
-    expect(offline.code, offline.stderr).toBe(0);
-    const db = new DatabaseSync(dbPath);
-    const hash = String(db.prepare('SELECT passwordHash FROM users').get()?.passwordHash);
-    expect(db.prepare('SELECT COUNT(*) AS n FROM logins').get()?.n).toBe(0);
-    db.close();
-    expect(await verifyPassword('offline password', hash)).toBe(true);
-    expect(await verifyPassword('busy password 1', hash)).toBe(false);
   });
 
   it('命令行的 state dir 和 Server 的不同，找不到 owner socket 就直接改了库，绕过进程内的撤销（安全审阅第 13 条）：存量的通道和推送在一个复查周期内关闭', async () => {
@@ -287,20 +284,39 @@ describe('查看用户名、改名', () => {
     expect((await again.device.json('GET', '/api/auth/me')).body.user).toMatchObject({ id: before.id, username: 'bob' });
   });
 
-  it('Server 停着时改名直接改库；不带 --rename 仍是 user_exists，什么都不改', async () => {
+  it('Server 停着时拿 owner 锁直接改库，密码和名字都能改；锁被占且 socket 不在就报错不改；不带 --rename 仍是 user_exists，什么都不改', async () => {
     const dir = joinedHost();
     const dbPath = join(stateDir(), 'db.sqlite');
     const server = await hostedServer({ relayStateDir: dir, dbPath });
     await server.close();
     const before = user(dbPath);
+    const lock = acquireOwner(dir);
+    try {
+      const busy = await runCli('set-user.ts', [USERNAME], env(dir, dbPath), 'busy password 1\n');
+      expect(busy.code).toBe(1);
+      expect(busy.stderr).toContain('state_busy');
+    } finally {
+      lock.close();
+    }
     const refused = await runCli('set-user.ts', ['bob'], env(dir, dbPath), 'offline password\n');
     expect(refused).toMatchObject({ code: 1, stderr: 'user_exists\n' });
     expect(user(dbPath)).toEqual(before);
-    const renamed = await runCli('set-user.ts', ['bob', '--rename'], env(dir, dbPath), 'offline password\n');
+
+    const offline = await runCli('set-user.ts', [USERNAME], env(dir, dbPath), 'offline password\n');
+    expect(offline.code, offline.stderr).toBe(0);
+    const db = new DatabaseSync(dbPath);
+    expect(db.prepare('SELECT COUNT(*) AS n FROM logins').get()?.n).toBe(0);
+    db.close();
+    const changed = user(dbPath);
+    expect(changed).toMatchObject({ id: before.id, username: USERNAME });
+    expect(await verifyPassword('offline password', changed.passwordHash)).toBe(true);
+    expect(await verifyPassword('busy password 1', changed.passwordHash)).toBe(false);
+
+    const renamed = await runCli('set-user.ts', ['bob', '--rename'], env(dir, dbPath), 'renamed password\n');
     expect(renamed.code, renamed.stderr).toBe(0);
     const after = user(dbPath);
     expect(after).toMatchObject({ id: before.id, username: 'bob' });
-    expect(await verifyPassword('offline password', after.passwordHash)).toBe(true);
+    expect(await verifyPassword('renamed password', after.passwordHash)).toBe(true);
   });
 });
 

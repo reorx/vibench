@@ -44,7 +44,7 @@ const SUFFIXES = ['-wal', '-shm', '.clean', ''];
 
 /** Where the Dispatcher of this installation keeps its store; undefined before it is set up. */
 export function deviceStorePath(ctx: Pick<AdminContext, 'home' | 'osHome' | 'paths'>): string | undefined {
-  const toml = readDispatcherToml(ctx.paths.dispatcherToml);
+  const toml = readDispatcherToml(ctx.paths.dispatcherToml, {});
   if (typeof toml?.server_url !== 'string' || !URL.canParse(toml.server_url)) return undefined;
   const text = (key: string) => (typeof toml[key] === 'string' ? (toml[key] as string) : undefined);
   const place = {

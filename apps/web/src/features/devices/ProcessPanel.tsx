@@ -2,17 +2,18 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { TriangleAlert } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
-import { v1 } from '@/app/paths.ts';
+import { paths, v1 } from '@/app/paths.ts';
 import { useDeviceMonitor, useDeviceMonitorHistory } from '@/app/queries.ts';
 import { api } from '@/app/runtime.ts';
 import { ApiFault, CautionBox, Lamp, RowsSkeleton } from '@/components/panel.tsx';
 import { Button } from '@/components/ui/button';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { SESSION_BESIDE, useMediaQuery } from '@/components/use-media-query.ts';
-import type { DeviceDetail, DeviceMonitor, IssueDeviceProcess, MonitorRange, UnattributedProcess } from '@/lib/api/types.ts';
+import type { DeviceDetail, DeviceMonitor, DeviceProcess, MonitorRange, UnattributedProcess } from '@/lib/api/types.ts';
 import { isMac, memoryNote } from '@/lib/devices.ts';
 import { formatSpan, formatWhen } from '@/lib/format.ts';
 import {
+  byCpu,
   cpuText,
   formatBytes,
   gapText,
@@ -85,7 +86,7 @@ function Processes({ device, monitor, now }: { device: DeviceDetail; monitor: De
     onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.deviceMonitor(device.id) }),
   });
   const { machine } = monitor;
-  const processes = monitor.processes.filter((row) => row.session !== undefined);
+  const processes = [...monitor.processes].sort(byCpu);
   const total = processes.reduce((sum, row) => sum + row.rssBytes, 0);
   return (
     <div className="space-y-3">
@@ -153,8 +154,8 @@ function Processes({ device, monitor, now }: { device: DeviceDetail; monitor: De
                   row={row}
                   now={now}
                   disabled={monitor.stale || !device.online || release.isPending}
-                  releasing={release.isPending && release.variables === row.session.id}
-                  onRelease={() => release.mutate(row.session.id)}
+                  releasing={release.isPending && release.variables === row.session?.id}
+                  onRelease={release.mutate}
                 />
               ))}
             </ul>
@@ -173,28 +174,32 @@ function ProcessRow({
   releasing,
   onRelease,
 }: {
-  row: IssueDeviceProcess;
+  row: DeviceProcess;
   now: number;
   disabled: boolean;
   releasing: boolean;
-  onRelease: () => void;
+  onRelease: (sessionId: string) => void;
 }) {
-  const beside = useMediaQuery(SESSION_BESIDE);
   const { session } = row;
   const working = row.state === 'working';
   return (
     <li className="border-b border-rule px-3 py-2.5 last:border-b-0">
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
-          <Link
-            to={beside ? v1.issue(session.issueId, session.id) : v1.issueSession(session.issueId, session.id)}
-            className="block truncate text-[0.9375rem] font-semibold underline decoration-input underline-offset-4"
-          >
-            {session.projectName} · #{session.issueNumber} {session.issueTitle}
-          </Link>
-          <p className="truncate text-xs text-muted-foreground">
-            <span className="font-mono">{session.name}</span> · {row.agent}
-          </p>
+          <ProcessOwner row={row} />
+          {row.command !== null && (
+            <p className="mt-0.5 flex text-xs">
+              <span className="truncate font-mono" title={row.command}>
+                {row.command}
+              </span>
+              {row.commandSince !== null && (
+                <span className="shrink-0 whitespace-pre text-muted-foreground tabular">
+                  {' · '}
+                  {formatSpan(now - Date.parse(row.commandSince))}
+                </span>
+              )}
+            </p>
+          )}
         </div>
         <span className="inline-flex shrink-0 items-start gap-1.5 text-[0.8125rem]">
           <Lamp tone={working ? 'work' : 'idle'} breathe={working} className="mt-1" />
@@ -213,14 +218,51 @@ function ProcessRow({
         <span>CPU {cpuText(row.cpuPercent)}</span>
         <span>{`${row.members} 个进程`}</span>
         <span className="ml-auto">
-          {!working && (
-            <Button variant="secondary" size="sm" disabled={disabled} onClick={onRelease}>
+          {/* Only an Issue's session can be released by hand. */}
+          {!working && session && (
+            <Button variant="secondary" size="sm" disabled={disabled} onClick={() => onRelease(session.id)}>
               {releasing ? '释放中…' : '释放'}
             </Button>
           )}
         </span>
       </div>
     </li>
+  );
+}
+
+/** Whose process it is: an Issue's session, or a Coordinator's own or one of its Workers. */
+function ProcessOwner({ row }: { row: DeviceProcess }) {
+  const beside = useMediaQuery(SESSION_BESIDE);
+  const link = 'block truncate text-[0.9375rem] font-semibold underline decoration-input underline-offset-4';
+  const { session, coordinator } = row;
+  if (coordinator) {
+    const own = coordinator.who === 'router';
+    return (
+      <>
+        <Link
+          to={paths.coordinator(coordinator.id) + (own ? '' : `?${new URLSearchParams({ worker: coordinator.who })}`)}
+          className={link}
+        >
+          {coordinator.title ?? '新的 Coordinator'}
+        </Link>
+        <p className="truncate text-xs text-muted-foreground">
+          {own ? 'Coordinator' : <>Worker <span className="font-mono">{coordinator.who}</span></>} · {row.agent}
+        </p>
+      </>
+    );
+  }
+  return (
+    <>
+      <Link
+        to={beside ? v1.issue(session.issueId, session.id) : v1.issueSession(session.issueId, session.id)}
+        className={link}
+      >
+        {session.projectName} · #{session.issueNumber} {session.issueTitle}
+      </Link>
+      <p className="truncate text-xs text-muted-foreground">
+        <span className="font-mono">{session.name}</span> · {row.agent}
+      </p>
+    </>
   );
 }
 

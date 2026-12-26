@@ -139,6 +139,7 @@ describe('写进新文件的内容', () => {
       checks: {
         taskAfterMs: DEFAULTS.taskCheckMs,
         flagEveryMs: DEFAULTS.flagCheckMs,
+        fileEveryMs: DEFAULTS.fileCheckMs,
         muteTaskMaxMs: DEFAULTS.muteTaskMaxMs,
         muteFlagMaxMs: DEFAULTS.muteFlagMaxMs,
       },

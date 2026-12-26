@@ -27,14 +27,14 @@ import { cancel, run, start, webRequest } from '../../src/admin/updater.ts';
 import { upgrade } from '../../src/admin/upgrade-command.ts';
 import { rollback } from '../../src/admin/upgrade.ts';
 import { buildPackage, readDb, readStore, type FakePackageOptions } from './support/fake-package.ts';
-import { installedOnce, instantHost } from './support/instant.ts';
+import { hostFolders, installedOnce, instantHost } from './support/instant.ts';
 import { jobLaunchd, type Running } from './support/job-launchd.ts';
 import { ourPrograms, releaseSite, SIGNING } from './support/release-site.ts';
 import { tempDir } from '../support/run.ts';
 
 const work = tempDir('vb-upd-');
 afterAll(() => work.remove());
-let count = 0;
+const root = hostFolders(work.path);
 
 const A = '1.3.1';
 const B = '1.4.0';
@@ -60,7 +60,7 @@ interface HostOptions {
 async function updatable(offered = b, { env, answers }: HostOptions = {}) {
   const site = releaseSite();
   site.offer(offered);
-  const host = await instantHost(join(work.path, String(++count)), installed, before, {
+  const host = await instantHost(root(), installed, before, {
     system: ourPrograms(),
     config: { 'update.manifest_url': `${site.url}release.json` },
     env: { VIBENCH_UPGRADE_FOREGROUND: undefined, ...env },

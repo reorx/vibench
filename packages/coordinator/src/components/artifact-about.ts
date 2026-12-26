@@ -1,4 +1,4 @@
-import { and, asc, eq, isNotNull } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 import type { Tx } from '../host.ts';
 import { type ArtifactRow, crdAssignments, crdEntries, type EntryRow, type TaskRow } from '../schema.ts';
 import { allTasks } from './tasks.ts';
@@ -52,24 +52,35 @@ export function artifactAbout(tx: Tx, id: string): (artifact: ArtifactRow) => Ar
 function turnStarts(tx: Tx, id: string) {
   const e = crdEntries;
   const of = eq(e.coordinatorId, id);
-  const inputs = tx
-    .select({ seq: e.seq, session: e.inputSession, kind: e.kind, content: e.content })
-    .from(e)
-    .where(and(of, isNotNull(e.inputSession)))
-    .orderBy(asc(e.seq))
-    .all()
-    .flatMap((row) => {
-      const line = firstLine(inputText(row));
-      return line ? [{ ...row, line }] : [];
-    });
+  // Only sessions with a submission without a Task need their inputs. ORDER BY seq would make SQLite
+  // scan the Thread instead of looking up input_session in crd_entries_told. Keep only the first lines.
+  const inputs = new Map<string, { seq: number; line: string }[]>();
+  const forSession = (sessionId: string) => {
+    let lines = inputs.get(sessionId);
+    if (!lines) {
+      lines = tx
+        .select({ seq: e.seq, kind: e.kind, content: e.content })
+        .from(e)
+        .where(and(of, eq(e.inputSession, sessionId)))
+        .all()
+        .flatMap((row) => {
+          const line = firstLine(inputText(row));
+          return line ? [{ seq: row.seq, line }] : [];
+        })
+        .sort((a, b) => a.seq - b.seq);
+      inputs.set(sessionId, lines);
+    }
+    return lines;
+  };
+  // Read the small covering index once for all sessions.
   const ends = tx
     .select({ seq: e.seq, session: e.sessionId })
     .from(e)
     .where(and(of, eq(e.kind, 'worker.turn_end')))
-    .orderBy(asc(e.seq))
-    .all();
+    .all()
+    .sort((a, b) => a.seq - b.seq);
   return ({ entry, sessionId }: ArtifactRow) => {
-    const before = inputs.filter((input) => input.session === sessionId && input.seq < entry);
+    const before = forSession(sessionId).filter((input) => input.seq < entry);
     const lastEnd = ends.findLast((end) => end.session === sessionId && end.seq < entry)?.seq ?? 0;
     // One sent while the turn before still ran is older than its end: then it is the latest that started this one.
     return (before.find((input) => input.seq > lastEnd) ?? before.at(-1))?.line;

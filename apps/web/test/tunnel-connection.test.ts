@@ -705,6 +705,7 @@ describe('结果未确认', () => {
     ['取登录选项', '/api/auth/passkey/login/options', undefined],
     ['取注册选项', '/api/auth/passkey/register/options', '{"token":"t"}'],
     ['取补验选项', '/api/auth/passkey/verify/options', '{}'],
+    ['暂存附件', '/api/attachments?name=test.jpg', 'photo'],
     ['读配对链接', '/api/auth/passkey/link', '{"token":"t"}'],
   ])(
     '%s的 POST 不改状态：断了照样是 OutcomeUnknownError（页面说连接断了），但不记未确认',

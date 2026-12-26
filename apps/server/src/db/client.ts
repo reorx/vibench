@@ -102,6 +102,9 @@ export function openMigratedDatabase(path: string, options: OpenOptions = {}): {
     // Every commit reaches the disk. Node's default already; Bun's in WAL mode is NORMAL, which can lose the last
     // transactions when the Mac loses power.
     client.exec('PRAGMA synchronous = FULL');
+    // Other I/O can evict macOS's file cache. 128 MiB keeps the reads of a dozen open Coordinators
+    // and the regular checks in SQLite itself (64 MiB thrashed). Allocated as needed.
+    client.exec('PRAGMA cache_size = -131072');
     const applied = migrateSafely(client, path, {
       migrationsFolder: options.migrationsFolder ?? migrationsDir(),
       backup: options.backup ?? true,

@@ -12,6 +12,7 @@ import { seam, type WorldOptions } from './support/world.ts';
 // The check of every unfinished Task on its own (kb/plans/2026-12-22-coordinator-self-check.md, acceptance criteria 1
 // to 10, 14, 15 and 17), through the whole package. The rule itself, for any facts: task-check.property.test.ts.
 // The mute and the quiet (16): quiet.test.ts.
+// One Router, the scripted: that the harness does the same is both.test.ts.
 
 const MIN = 60_000;
 const HOUR = 60;
@@ -19,8 +20,6 @@ const STEP = 5 * MIN;
 const FAR = 100_000 * MIN;
 const T0 = '2026-12-01T10:00:00.000Z';
 const at = (minutes: number) => new Date(Date.parse(T0) + minutes * MIN).toISOString();
-const ROUTERS = ['the harness', 'the scripted Router'] as const;
-type Kind = (typeof ROUTERS)[number];
 
 const question = (words = 'Which?') => ({
   question: words,
@@ -30,8 +29,8 @@ const question = (words = 'Which?') => ({
 });
 
 /** A Coordinator at T0 whose Router has answered. The other clocks are far away. */
-async function world(kind: Kind, options: WorldOptions = {}) {
-  const scripted = kind === 'the scripted Router' ? new ScriptedRouter() : undefined;
+async function world(options: WorldOptions = {}) {
+  const scripted = new ScriptedRouter();
   const w = await seam(
     {
       clockEveryMs: 0,
@@ -49,12 +48,10 @@ async function world(kind: Kind, options: WorldOptions = {}) {
   const id = w.create();
   w.say(id, 'Start');
   await w.settle();
-  if (!scripted) await w.started(id);
   /** The Router reads what it was sent, says that and does nothing. */
   const answer = async (reply = 'done') => {
     while (w.attempts(id).some((attempt) => attempt.endedAt === null)) {
-      if (scripted) scripted.play({ end: { replied: reply } });
-      else await w.turn(id, { reply });
+      scripted.play({ end: { replied: reply } });
       await w.settle();
     }
   };
@@ -135,9 +132,9 @@ async function world(kind: Kind, options: WorldOptions = {}) {
   };
 }
 
-describe.each(ROUTERS)('the check of every Task, with %s', (kind) => {
+describe('the check of every Task', () => {
   it('1: an idle Worker with its Task, the Router busy with another: told at 20 minutes, read with the next batch', async () => {
-    const t = await world(kind);
+    const t = await world();
     t.task('Build');
     await t.worker('builder', 'T1');
     const other = await t.worker('other', undefined, { working: true });
@@ -178,7 +175,7 @@ describe.each(ROUTERS)('the check of every Task, with %s', (kind) => {
   });
 
   it('several due in the same round share a record; one due later has its own', async () => {
-    const t = await world(kind);
+    const t = await world();
     t.task('One');
     t.task('Two');
     await t.until(5);
@@ -238,7 +235,7 @@ describe.each(ROUTERS)('the check of every Task, with %s', (kind) => {
   it.each(blocked)(
     '2: not while something open explains it (%s); once settled, 20 minutes from there',
     async (_, block) => {
-      const t = await world(kind);
+      const t = await world();
       t.task('Build');
       await t.worker('builder', 'T1');
       const settle = await block(t);
@@ -253,7 +250,7 @@ describe.each(ROUTERS)('the check of every Task, with %s', (kind) => {
   );
 
   it('2: what is open about something else explains nothing: another Task, T12, no Task at all', async () => {
-    const t = await world(kind);
+    const t = await world();
     for (let n = 1; n <= 12; n++) t.task('Task ' + n);
     for (let n = 2; n <= 11; n++) t.call('drop_task', { id: 'T' + n });
     t.call('open_flag', { title: 'Key', impact: 'No deploy', blocking: true, links: ['T12'] });
@@ -264,7 +261,7 @@ describe.each(ROUTERS)('the check of every Task, with %s', (kind) => {
   });
 
   it('2: a Flag that never blocked: the Router rewriting it counts as looking, from there and from the first time', async () => {
-    const t = await world(kind);
+    const t = await world();
     t.task('Build');
     t.call('open_flag', { title: 'Slow', impact: 'Later', blocking: false, links: ['T1'] });
     await t.until(30);
@@ -279,7 +276,7 @@ describe.each(ROUTERS)('the check of every Task, with %s', (kind) => {
   });
 
   it('3: not while a Task it depends on is unfinished: that one is told; then 20 minutes from its end', async () => {
-    const t = await world(kind);
+    const t = await world();
     t.task('First');
     t.task('Second', { depends_on: ['T1'] });
     await t.until(30);
@@ -296,7 +293,7 @@ describe.each(ROUTERS)('the check of every Task, with %s', (kind) => {
   });
 
   it('3: not while a part of it is unfinished: the part is told; a part that waits for the whole holds nothing up', async () => {
-    const t = await world(kind);
+    const t = await world();
     t.task('Whole');
     t.task('Part', { parent: 'T1' });
     t.task('Loop');
@@ -309,7 +306,7 @@ describe.each(ROUTERS)('the check of every Task, with %s', (kind) => {
   });
 
   it('4: not while its Worker is in a turn; 20 minutes from its end', async () => {
-    const t = await world(kind);
+    const t = await world();
     t.task('Build');
     const builder = await t.worker('builder', 'T1', { working: true });
     await t.until(60);
@@ -336,7 +333,7 @@ describe.each(ROUTERS)('the check of every Task, with %s', (kind) => {
   });
 
   it('4: not while its Worker waits for background tasks', async () => {
-    const t = await world(kind);
+    const t = await world();
     t.task('Build');
     const builder = await t.worker('builder', 'T1', { working: true });
     t.w.device.emit(builder.sessionId, background('ci'));
@@ -346,7 +343,7 @@ describe.each(ROUTERS)('the check of every Task, with %s', (kind) => {
   });
 
   it('17: its Worker leaves the question about its background tasks unanswered for 15 minutes: told', async () => {
-    const t = await world(kind, { waitCheckMs: 20 * MIN, waitRepeatMs: 10 * MIN, stallSilentMs: 12 * MIN });
+    const t = await world({ waitCheckMs: 20 * MIN, waitRepeatMs: 10 * MIN, stallSilentMs: 12 * MIN });
     t.task('Build');
     const builder = await t.worker('builder', 'T1', { working: true });
     t.w.device.emit(builder.sessionId, background('ci'));
@@ -369,7 +366,7 @@ describe.each(ROUTERS)('the check of every Task, with %s', (kind) => {
   });
 
   it('4: not while the user talks to its Worker; 20 minutes from the hand-back', async () => {
-    const t = await world(kind);
+    const t = await world();
     t.task('Build');
     await t.worker('builder', 'T1');
     await t.until(10);
@@ -385,7 +382,7 @@ describe.each(ROUTERS)('the check of every Task, with %s', (kind) => {
   });
 
   it('not while the device of its Worker cannot be reached', async () => {
-    const t = await world(kind);
+    const t = await world();
     t.task('Build');
     await t.worker('builder', 'T1');
     await t.until(10);
@@ -399,7 +396,7 @@ describe.each(ROUTERS)('the check of every Task, with %s', (kind) => {
   });
 
   it('5: submitted, its Worker archived: 20 minutes from the archiving', async () => {
-    const t = await world(kind);
+    const t = await world();
     t.task('Report');
     // The last implementer of an unfinished Task cannot be archived, a verifier can.
     await t.worker('builder', 'T1', { role: 'verify' });
@@ -414,7 +411,7 @@ describe.each(ROUTERS)('the check of every Task, with %s', (kind) => {
   });
 
   it('6: muted for two hours: not told, then 20 minutes from its end; the reads say it while it lasts', async () => {
-    const t = await world(kind);
+    const t = await world();
     t.task('Build');
     await t.worker('builder', 'T1');
     await t.until(20);
@@ -434,7 +431,7 @@ describe.each(ROUTERS)('the check of every Task, with %s', (kind) => {
   });
 
   it('6: a new status ends the mute, and so does a turn of its Worker', async () => {
-    const t = await world(kind);
+    const t = await world();
     t.task('Build');
     t.task('Test');
     await t.worker('builder', 'T1');
@@ -455,7 +452,7 @@ describe.each(ROUTERS)('the check of every Task, with %s', (kind) => {
   });
 
   it('6: a second mute replaces the first, and 0 takes it back: 20 minutes from there', async () => {
-    const t = await world(kind);
+    const t = await world();
     t.task('Build');
     t.call('mute_check', { id: 'T1', minutes: 600, reason: 'Long.' });
     t.call('mute_check', { id: 'T1', minutes: 30, reason: 'Shorter.' });
@@ -469,7 +466,7 @@ describe.each(ROUTERS)('the check of every Task, with %s', (kind) => {
   });
 
   it('7: nothing done: after 40 minutes, then 80, up to 24 hours; a new status and it is 20 again', async () => {
-    const t = await world(kind, { backoffCapMs: 100 * MIN });
+    const t = await world({ backoffCapMs: 100 * MIN });
     t.task('Build');
     await t.until(340);
     expect(t.told()).toEqual([
@@ -487,7 +484,7 @@ describe.each(ROUTERS)('the check of every Task, with %s', (kind) => {
   });
 
   it('7: a restart of the server keeps the count and the time', async () => {
-    const t = await world(kind);
+    const t = await world();
     t.task('Build');
     await t.until(30);
     t.w.restart();
@@ -500,7 +497,7 @@ describe.each(ROUTERS)('the check of every Task, with %s', (kind) => {
   });
 
   it('8: a mute past the longest lasts the longest, and the receipt says so', async () => {
-    const t = await world(kind);
+    const t = await world();
     t.task('Build');
     t.call('open_flag', { title: 'Slow', impact: 'Later', blocking: false });
     const day = 24 * HOUR;
@@ -516,7 +513,7 @@ describe.each(ROUTERS)('the check of every Task, with %s', (kind) => {
   });
 
   it('8: nothing to mute: a Task that is not there or finished, a closed Flag, no reason', async () => {
-    const t = await world(kind);
+    const t = await world();
     t.task('Build');
     t.call('open_flag', { title: 'Slow', impact: 'Later', blocking: false });
     t.call('drop_task', { id: 'T1' });
@@ -529,7 +526,7 @@ describe.each(ROUTERS)('the check of every Task, with %s', (kind) => {
   });
 
   it('9: a blocking Flag has to name a Task there is, from the start or when it comes to block', async () => {
-    const t = await world(kind);
+    const t = await world();
     t.task('Build');
     const open = (blocking: boolean, links?: string[]) =>
       t.w.call(t.id, 'open_flag', { title: 'Key', impact: 'No deploy', blocking, ...(links ? { links } : {}) });
@@ -549,7 +546,7 @@ describe.each(ROUTERS)('the check of every Task, with %s', (kind) => {
   });
 
   it('10: a Question the Router asks on what a Worker handed in holds up the Tasks of that Worker only', async () => {
-    const t = await world(kind);
+    const t = await world();
     t.task('Build');
     t.task('Test');
     await t.worker('tester', 'T2');
@@ -571,7 +568,7 @@ describe.each(ROUTERS)('the check of every Task, with %s', (kind) => {
 
   it('14: the file says 10 minutes and two hours at most: from the next reading of it on', async () => {
     const files = new FakeDeviceFiles();
-    const t = await world(kind, { deviceFiles: files, deviceHome: '/home' });
+    const t = await world({ deviceFiles: files, deviceHome: '/home' });
     t.w.host.agentCatalog = () => ({ claude: { sonnet: [] }, codex: false });
     t.task('Build');
     await t.until(5);
@@ -598,7 +595,7 @@ describe.each(ROUTERS)('the check of every Task, with %s', (kind) => {
   });
 
   it('15: what the Router says to a check is no notice, even when it was the last Task', async () => {
-    const t = await world(kind);
+    const t = await world();
     t.task('Build');
     const notices = () => t.w.db.select().from(crdNotices).where(eq(crdNotices.coordinatorId, t.id)).all();
     const before = notices();
@@ -611,9 +608,9 @@ describe.each(ROUTERS)('the check of every Task, with %s', (kind) => {
   });
 });
 
-describe.each(ROUTERS)('what happened on the live Coordinators, with %s', (kind) => {
+describe('what happened on the live Coordinators', () => {
   it('the Worker of the docs page kept for nine hours while the rest went on', async () => {
-    const t = await world(kind);
+    const t = await world();
     t.task('The docs page');
     await t.worker('docs-page', 'T1');
     t.task('Something longer');
@@ -629,7 +626,7 @@ describe.each(ROUTERS)('what happened on the live Coordinators, with %s', (kind)
   });
 
   it('the recap report submitted for 27 hours: told until it is accepted', async () => {
-    const t = await world(kind);
+    const t = await world();
     t.task('The recap report');
     await t.worker('recap', 'T1');
     await t.until(3);
@@ -643,7 +640,7 @@ describe.each(ROUTERS)('what happened on the live Coordinators, with %s', (kind)
   });
 
   it('a Question the user answered nine minutes later: never told while it goes on from there', async () => {
-    const t = await world(kind);
+    const t = await world();
     t.task('Build');
     const builder = await t.worker('builder', 'T1', { working: true });
     await t.until(15);

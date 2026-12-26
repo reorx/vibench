@@ -5,6 +5,7 @@ const DEFAULT_CHECKS: CoordinatorChecks = {
   workHours: ['09:00-13:00', '15:00-23:00'],
   taskAfterMs: 20 * 60_000,
   flagEveryMs: 3 * 3_600_000,
+  fileEveryMs: 3_600_000,
   muteTaskMaxMs: 24 * 3_600_000,
   muteFlagMaxMs: 7 * 24 * 3_600_000,
   worktreeAfterMs: 7 * 24 * 3_600_000,

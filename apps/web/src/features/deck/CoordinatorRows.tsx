@@ -9,9 +9,10 @@ import { useCoordinatorPrefetch } from '@/app/coordinator-prefetch.ts';
 import { useDeckCoordinators } from '@/app/queries.ts';
 import { sync } from '@/app/runtime.ts';
 import { KeyCap } from '@/features/cmd-bar/KeyCap.tsx';
+import { type MuteChoice, MutedName, MuteItem, MuteWords } from '@/features/coordinator/NoticeMute.tsx';
 import { useNow } from '@/features/workbench/use-now.ts';
 import type { DeckCoordinatorRow } from '@/lib/api/types.ts';
-import { commandFailure } from '@/lib/coordinator-error.ts';
+import { commandFailure, muteFailure } from '@/lib/coordinator-error.ts';
 import { endConfirm } from '@/lib/coordinator-lifecycle.ts';
 import { quotaAlertsAct } from '@/lib/coordinator-quota.ts';
 import { type CoordinatorView, orderCoordinators, projectGroups } from '@/lib/deck-coordinators.ts';
@@ -162,6 +163,7 @@ interface RowProps extends ExecutionListProps {
 
 function CoordinatorLink({ row, scope, narrow, now, keep, grouped, prefetch }: RowProps) {
   const { title, tags, icon, line, wait, marks, ago } = coordinatorLine(row, now, !!keep);
+  const mute = row.state === 'ended' ? null : row.noticeMute;
   return (
     <Link
       className="row"
@@ -178,10 +180,10 @@ function CoordinatorLink({ row, scope, narrow, now, keep, grouped, prefetch }: R
         time={narrow && row.state === 'ended' && !keep ? '' : ago}
         project={scope === null && !narrow && !grouped ? row.projectName : null}
         title={
-          <>
+          <MutedName mute={mute}>
             {title}
             {tags && <span className="dk-numbers">{tags}</span>}
-          </>
+          </MutedName>
         }
         detail={
           <>
@@ -193,6 +195,7 @@ function CoordinatorLink({ row, scope, narrow, now, keep, grouped, prefetch }: R
                 {mark}
               </span>
             ))}
+            {!narrow && <MuteWords mute={mute} />}
           </>
         }
       />
@@ -259,6 +262,12 @@ function CoordinatorRow(props: RowProps) {
     mutationFn: (on: boolean) => sync.deck.setQuotaAlerts(row.id, row.projectId, on),
     ...ONCE,
   });
+  const mute = useMutation({
+    mutationFn: (next: MuteChoice) => sync.deck.setNoticeMute(row.id, row.projectId, next),
+    ...ONCE,
+  });
+  // The words of what failed before go with the next thing done here.
+  const forget = () => [reopen, end, alerts, mute].forEach((each) => each.reset());
   const { title } = coordinatorLine(row, props.now);
   const ended = row.state === 'ended';
   const label = end.ending
@@ -277,7 +286,8 @@ function CoordinatorRow(props: RowProps) {
   const failure =
     end.failure ??
     (reopen.error && commandFailure('reopen', reopen.error, { name: '重新打开' })) ??
-    (alerts.error && commandFailure('quotaAlerts', alerts.error, { name: quotaAlertsAct(!alerts.variables) }));
+    (alerts.error && commandFailure('quotaAlerts', alerts.error, { name: quotaAlertsAct(!alerts.variables) })) ??
+    (mute.error && muteFailure(mute.error, mute.variables === null));
   // In the narrow list the second line of an ended one is full: its button is on the first.
   const folded = narrow && !keep;
   const place = folded ? 'dk-ended-row' : 'dk-act-row' + (!ended ? '' : keep ? ' is-held' : ' is-ended');
@@ -308,12 +318,19 @@ function CoordinatorRow(props: RowProps) {
                 if (!dialog.current) back();
               }}
             >
+              <MuteItem
+                mute={row.noticeMute}
+                disabled={mute.isPending}
+                choose={(next) => {
+                  forget();
+                  mute.mutate(next);
+                }}
+              />
               {row.quotaAlerts !== null && (
                 <Drop.Item
                   disabled={alerts.isPending}
                   onSelect={() => {
-                    reopen.reset();
-                    end.reset();
+                    forget();
                     alerts.mutate(row.quotaAlerts === 'off');
                   }}
                 >
@@ -322,8 +339,7 @@ function CoordinatorRow(props: RowProps) {
               )}
               <Drop.Item
                 onSelect={() => {
-                  reopen.reset();
-                  alerts.reset();
+                  forget();
                   end.start();
                 }}
               >
@@ -339,7 +355,7 @@ function CoordinatorRow(props: RowProps) {
             aria-disabled={!idle}
             onClick={() => {
               if (!idle) return;
-              end.reset();
+              forget();
               reopen.mutate();
             }}
             {...ofButton}

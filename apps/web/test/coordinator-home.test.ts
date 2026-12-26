@@ -119,6 +119,7 @@ describe('inboxGroups：等你处理', () => {
       {
         key: 'router',
         kind: 'router',
+        report: null,
         id: null,
         title: 'Coordinator 停下了',
         sub: '这一批没有得到回复：overloaded_error（529）。程序不再自动重试。',
@@ -128,6 +129,7 @@ describe('inboxGroups：等你处理', () => {
       {
         key: 'F2',
         kind: 'flag',
+        report: null,
         id: 'F2',
         title: 'F2 的标题',
         sub: '挡着工作 · 挡着 T3',
@@ -180,17 +182,30 @@ describe('Router 要不要人管看 attention 里有没有它（10a）', () => {
     ]);
   });
 
-  it('请你审阅的一条：标题写第一个，另外几个写个数；第二行写要看什么，没写就用 Coordinator 补的那句', () => {
-    const asked = (forUser: string | null, note: string | null, ...more: string[]) => {
-      const artifacts = ['截图', ...more].map((title, index) => ({ id: `A${index + 3}-1`, title, forUser }));
+  it('请你审阅的一条：标题写第一个，另外几个写个数；第二行写要看什么，没写就用 Coordinator 补的那句；同一种的前面写是哪一种', () => {
+    const kinded = (kind: 'plan' | 'result' | null, forUser: string | null, note: string | null, ...more: string[]) => {
+      const artifacts = ['截图', ...more].map((title, index) => ({
+        id: `A${index + 3}-1`,
+        title,
+        kind,
+        forUser,
+      }));
       const review = { kind: 'review', entry: 12, artifacts, note, since: at(15), due: null } as const;
       const [item] = inboxGroups([coordRow('c1', { attention: [review] })], NOW)[0]!.items;
       return [item!.title, item!.sub, item!.target];
     };
+    const asked = (...of: [string | null, string | null, ...string[]]) => kinded(null, ...of);
     const target = { kind: 'review', artifact: 'A3-1' };
     expect(asked('按钮的文字', '看完就发', '说明', '日志')).toEqual(['截图，另有 2 个文件', '要你看：按钮的文字', target]);
     expect(asked(null, '看完就发')).toEqual(['截图', '看完就发', target]);
     expect(asked(null, null)).toEqual(['截图', '等你审阅', target]);
+    expect(kinded('result', '按钮的文字', '看完就发')).toEqual(['截图', '结果等你看 · 要你看：按钮的文字', target]);
+    expect(kinded('plan', null, '看完就发', '说明')).toEqual([
+      '截图，另有 1 个文件',
+      '2 份方案等你批准 · 看完就发',
+      target,
+    ]);
+    expect(kinded('plan', null, null)).toEqual(['截图', '方案等你批准', target]);
   });
 
   it('final 的停下：红色「Coordinator 停下了」，等你的数字不含它', () => {

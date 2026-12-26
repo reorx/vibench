@@ -5,6 +5,7 @@ import {
   quotaAlertText,
   quotaRecoveredText,
   reminderDueText,
+  fileCheckText,
   flagCheckText,
   taskCheckText,
   workerIdleText,
@@ -73,6 +74,11 @@ export function clockRecordText(entry: EntryRow): string | null {
           updatedMs: updatedAt === openedAt ? null : lasted(entry, updatedAt),
           finished,
         })),
+      });
+    case 'file_check':
+      return fileCheckText({
+        everyMs: content.everyMs,
+        files: content.files.map(({ submittedAt, ...file }) => ({ ...file, submittedMs: lasted(entry, submittedAt) })),
       });
     case 'quota_alert':
       return quotaAlertText({ ...content, quota: content.window });

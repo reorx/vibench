@@ -37,7 +37,10 @@ async function told(worktrees: CoordinatorWorktrees, hand: Hand) {
   type Answer = { ok: true; payload: object } | { ok: false; error: { code: string } };
   const say = async (what: string, asked: Promise<Answer>) => {
     const answer = await asked;
-    const { head, baseCommit, mergeBase, behind, ...payload } = (answer.ok ? answer.payload : {}) as Record<string, unknown>;
+    const { head, baseCommit, mergeBase, behind, ...payload } = (answer.ok ? answer.payload : {}) as Record<
+      string,
+      unknown
+    >;
     const facts = { ...payload, ...(head === undefined ? {} : { head: head !== null }) };
     answers.push([what, answer.ok ? JSON.parse(plain(JSON.stringify(facts))) : answer.error.code]);
   };
@@ -70,6 +73,7 @@ async function told(worktrees: CoordinatorWorktrees, hand: Hand) {
   await say('not with what is uncommitted', remove());
   await say('with it lost, the branch kept', remove({ force: true }));
   await say('gone', status());
+  await say('retry after a lost reply', remove());
   await say('back on its branch', create('restore', { path: at, base: 'master' }));
   await say('with its commits', status());
   await hand.lose(at);
@@ -126,12 +130,30 @@ describe('the commands the package relies on', () => {
       'with work': { ahead: 1, dirty: 1, integrated: false },
       'not with what is uncommitted': 'worktree_dirty',
       'with it lost, the branch kept': { branchDeleted: false },
+      'retry after a lost reply': { preserved: '<repo>/tmp/kept' },
       'merged: the branch too': { branchDeleted: true },
     });
   });
 });
 
 describe('the host’s part', () => {
+  it('gives only removal ten minutes', async () => {
+    const server = await startTestServer();
+    const calls: unknown[] = [];
+    const sendCommand = async (_device: string, name: string, _payload: unknown, timeout?: number) => {
+      calls.push([name, timeout]);
+      return { ok: false, error: { code: 'dispatcher_offline', message: 'offline' } };
+    };
+    const device = coordinatorWorktrees(server.runtime.db, { sendCommand } as never);
+    const tree = { repoPath: '/repo', path: '/wt', branch: 'page', target: 'main' };
+    await device.status(deviceId, tree);
+    await device.remove(deviceId, { ...tree, deleteMergedBranch: true });
+    expect(calls).toEqual([
+      ['worktree.status', undefined],
+      ['worktree.remove', 600_000],
+    ]);
+  });
+
   it('usable: only for a project that is a git repository', async () => {
     const server = await startTestServer();
     await server.connectDispatcher();

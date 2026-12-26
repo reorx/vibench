@@ -10,6 +10,7 @@ import {
 } from './coordinator-question.ts';
 import type { ThreadEntry } from './coordinator-thread.ts';
 import { dayLabel, formatClock } from './format.ts';
+import { bunchOf, waitWords } from './report-kinds.ts';
 import { askWords, reviewTitle } from './review-words.ts';
 
 export function deckOrigin<T extends string | null | undefined>(state: unknown, fallback: T): string | null | T {
@@ -121,10 +122,14 @@ export function attentionItem(row: DeckAttentionRow) {
       } as const;
     case 'review': {
       const first = row.artifacts[0]!;
+      const files = bunchOf(row.artifacts);
       return {
         label: first.id,
         title: reviewTitle(first.title, row.artifacts.length),
-        icon: 'review',
+        icon: files.kind ?? 'review',
+        /** What the files all are, and that they wait: nothing where they differ. */
+        report: files.kind,
+        waits: files.kind && waitWords(files),
         /** What to check in it, beside whose it is. */
         ask: first.forUser && askWords(first),
         target: { kind: row.kind, artifact: first.id },

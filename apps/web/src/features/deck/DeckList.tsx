@@ -1,5 +1,6 @@
 import { ChevronRight, CircleDot, FileText, Flag, Waypoints } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { KindMark } from '@/features/coordinator/KindMark.tsx';
 import type { DeckCounts } from '@/lib/api/types.ts';
 import './lists.css';
 
@@ -17,6 +18,8 @@ export function RowIcon({ icon }: { icon: string }) {
     <span className="ico" aria-hidden>
       {icon === 'flag' ? (
         <Flag className="amber" size={16} fill="currentColor" />
+      ) : icon === 'plan' || icon === 'result' ? (
+        <KindMark kind={icon} waits named />
       ) : icon === 'review' ? (
         <FileText className="amber" size={16} />
       ) : (

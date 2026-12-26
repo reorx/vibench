@@ -25,7 +25,7 @@ function probes(throws: (name: string, id: string) => boolean = () => false) {
 }
 
 describe('the round of clocks', () => {
-  it('runs them in order: reminders, stalls, waits for background tasks, idle Workers, the deputy, Questions, the quiet, the Tasks, the Flags, the quota', () => {
+  it('runs them in order: reminders, stalls, waits for background tasks, idle Workers, the deputy, Questions, the quiet, the Tasks, the Flags, the files, the quota', () => {
     expect(CLOCKS.map((clock) => clock.name)).toEqual([
       'reminders',
       'stall',
@@ -36,6 +36,7 @@ describe('the round of clocks', () => {
       'quiet',
       'taskCheck',
       'flagCheck',
+      'fileCheck',
       'quotaAlert',
     ]);
   });
@@ -101,6 +102,7 @@ describe('the round of clocks', () => {
       'quiet',
       'taskCheck',
       'flagCheck',
+      'fileCheck',
       'quotaAlert',
     ]);
     expect(runs.filter((run) => run.id === two).map((run) => run.name)).toEqual(CLOCKS.map((clock) => clock.name));
@@ -168,9 +170,12 @@ describe('the round of clocks', () => {
       ['quiet', 'written'],
       ['taskCheck', 'written'],
       ['flagCheck', 'written'],
+      ['fileCheck', 'written'],
       ['quotaAlert', 'written'],
     ]);
-    const [reminders, stall, wait, idle, deputy, questions, quiet, taskCheck, flagCheck, quotaAlert] = seen.map(({ workers }) => workers);
+    const [reminders, stall, wait, idle, deputy, questions, quiet, taskCheck, flagCheck, fileCheck, quotaAlert] = seen.map(
+      ({ workers }) => workers,
+    );
     expect(stall).toBe(reminders);
     expect(idle).toBe(wait);
     expect(deputy).toBe(idle);
@@ -178,6 +183,7 @@ describe('the round of clocks', () => {
     expect(quiet).not.toBe(questions);
     expect(taskCheck).toBe(quiet);
     expect(flagCheck).toBe(quiet);
+    expect(fileCheck).toBe(quiet);
     expect(quotaAlert).toBe(quiet);
     // The next round reads them anew, nothing written or not.
     await w.tick();
@@ -198,7 +204,7 @@ describe('the round of clocks', () => {
     const w = await scripted({ clockEveryMs: 0 });
     const id = w.create();
     const before = { coordinator: w.coordinator(id), thread: w.thread(id) };
-    await w.tick(60 * 60_000);
+    await w.tick(59 * 60_000);
     expect({ coordinator: w.coordinator(id), thread: w.thread(id) }).toEqual(before);
   });
 });

@@ -42,6 +42,7 @@ export interface WaitGroup {
   /** The Coordinator's. */
   id: string;
   title: string;
+  noticeMute: DeckAttentionRow['noticeMute'];
   projectId: string;
   projectName: string;
   rows: DeckAttentionRow[];
@@ -56,8 +57,9 @@ const names = new Intl.Collator('zh-CN', { numeric: true });
 export function waitGroups(rows: readonly DeckAttentionRow[], order: WaitView['order']): WaitGroup[] {
   const groups = new Map<string, WaitGroup>();
   for (const row of orderWaits(rows, order)) {
-    const { coordinatorId: id, projectId, projectName } = row;
-    const group = groups.get(id) ?? { id, title: row.coordinatorTitle ?? '新的 Coordinator', projectId, projectName, rows: [] };
+    const { coordinatorId: id, noticeMute, projectId, projectName } = row;
+    const title = row.coordinatorTitle ?? '新的 Coordinator';
+    const group = groups.get(id) ?? { id, title, noticeMute, projectId, projectName, rows: [] };
     group.rows.push(row);
     groups.set(id, group);
   }

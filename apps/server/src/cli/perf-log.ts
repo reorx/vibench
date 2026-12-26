@@ -190,9 +190,14 @@ function recordedStalls(lines: LogLine[]): LogReport['recorded'] {
       at,
       ms: line.ms,
       names: [
+        [
+          `CPU ${line.cpuMs}ms`,
+          ...(line.diskReadMb == null ? [] : [`读盘 ${line.diskReadMb} MB`]),
+          ...(line.coreWaitMs == null ? [] : [`等 CPU ${line.coreWaitMs}ms`]),
+          `换页 ${line.pageReads}，负载 ${line.load}`,
+        ].join('，'),
         ...line.work.map(({ name, ms, count }) => `${name} ${ms}ms${count > 1 ? ` ×${count}` : ''}`),
         ...(line.unnamedMs > 100 ? [`没有名字 ${line.unnamedMs}ms`] : []),
-        `CPU ${line.cpuMs}ms，换页 ${line.pageReads}，负载 ${line.load}`,
       ],
     })),
     byName: [...byName.values()].sort((a, b) => b.ms - a.ms),
@@ -234,9 +239,11 @@ function spread(stalls: Stall[], hours: number): string {
     const to = BUCKETS[i + 1]?.[1] ?? Infinity;
     return [label, stalls.filter(({ ms }) => ms >= from && ms < to).length] as const;
   });
+  const seconds = stalls.filter(({ ms }) => ms >= 1000).length;
   const long = stalls.filter(({ ms }) => ms >= 400).length;
   return [
     `0.4 秒以上 ${long} 次，每小时 ${(long / hours).toFixed(1)} 次`,
+    `1 秒以上 ${seconds} 次，每小时 ${(seconds / hours).toFixed(1)} 次`,
     ...counts.filter(([, n]) => n).map(([label, n]) => `${label} ${n} 次`),
   ].join('；');
 }

@@ -384,7 +384,10 @@ describe('16 · versions', () => {
     const c = await h.release(API_VERSION + 2);
     h.site.publish(c);
     h.site.withdraw(h.web);
-    const opened = await h.open({ session: await h.enrol() });
+    // The page's own clock, running as usual until the check moves it.
+    const context = await (await h.browser()).newContext({ viewport: { width: 1280, height: 860 } });
+    await context.clock.install();
+    const opened = await h.open({ session: await h.enrol(), context });
     await opened.page.getByRole('heading', { name: '暂时不能使用' }).waitFor(SHORT);
     const loads = opened.navigations.length;
     await banner(opened.page, '这台 Mac 上的 Vibench 太久没更新').waitFor({ timeout: 8000 });
@@ -392,7 +395,9 @@ describe('16 · versions', () => {
     const details = opened.page.locator('[aria-label="版本提示"] details');
     expect(await details.getAttribute('open')).toBeNull();
     await h.tunnel.restartServer(c.apiVersion);
-    await opened.page.getByRole('heading', { name: '暂时不能使用' }).waitFor({ state: 'detached', ...LONG });
+    // The page asks the host again every 30 seconds (version-control.ts, watchUpgrade): that long passes at once.
+    await opened.page.clock.fastForward(30_000);
+    await opened.page.getByRole('heading', { name: '暂时不能使用' }).waitFor({ state: 'detached', ...SHORT });
     await home(opened.page);
     expect(opened.navigations.length).toBe(loads);
     expect((await h.tunnel.localApi('GET', '/api/projects')).status).toBe(200);

@@ -1,3 +1,4 @@
+import { release } from '@/lib/coordinator-draft.ts';
 import { useEffect, useSyncExternalStore, type SetStateAction } from 'react';
 import type { DraftData } from '@/lib/form-dock.ts';
 
@@ -26,7 +27,7 @@ export function createDraftHandle(seed: DraftData) {
       return () => {
         if (--owners) return;
         disposal = setTimeout(() => {
-          for (const item of current.attachments) if (item.url) URL.revokeObjectURL(item.url);
+          release(current.attachments);
         }, 0);
       };
     },

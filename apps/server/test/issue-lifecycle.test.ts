@@ -3,7 +3,7 @@ import { describe, expect, it } from '@vibench/test-kit';
 import type { WebEvent } from '../src/bus.ts';
 import { issues, sessions } from '../src/db/schema.ts';
 import { setRunStatus } from '../src/domain/issue-sessions/runs.ts';
-import { createIssue, createProject, getIssue, startSession, startTestServer } from './support/harness.ts';
+import { createIssue, createProject, getIssue, startSession, startTestServer, waitFor } from './support/harness.ts';
 import { emitQuestion, livePlanQuestion, REQUEST_ID } from './support/questions.ts';
 import { emitPlan, planVersionPath } from './support/plans.ts';
 import { stopsSessions, turnEnds } from './support/queue.ts';
@@ -11,6 +11,11 @@ import { Limits } from './support/issue-bench.ts';
 import { byEngine } from './support/differences.ts';
 import { issueService, startedBy, startPayloadOf, replicated } from './support/engine.ts';
 import { factsOf } from '../src/domain/issue-sessions/facts.ts';
+
+async function endedData(s: Awaited<ReturnType<typeof startTestServer>>, issueId: string, kind: string) {
+  const activities = (await s.api.get(`/api/issues/${issueId}/activities`)).body.activities;
+  return activities.filter((a: any) => a.kind === kind).map((a: any) => a.data);
+}
 
 describe('Issue 生命周期', () => {
   it('Codex 在结束后的合成 plan/started/shutdown 迟到只留历史，不恢复业务或请求', async () => {
@@ -47,38 +52,37 @@ describe('Issue 生命周期', () => {
     expect(s.runtime.db.select().from(sessions).where(eq(sessions.id, sessionId)).get()?.autoResume).toBeNull();
   });
 
-  it.each(['messages', 'interrupt', 'answer', 'execute'])('在途 %s 与结束互斥，结束中拒绝新输入', async (action) => {
+  it('在途的消息、打断、回答、执行 plan 与结束互斥，结束中拒绝新输入', async () => {
     const s = await startTestServer();
     const { dispatcher, issue, sessionId } = await startSession(s, { planMode: true });
-    let path = `/api/sessions/${sessionId}/${action}`;
-    let body: any = { text: '继续' };
-    let name: any = action === 'messages' ? 'session.send' : 'session.interrupt';
-    if (action === 'answer') {
-      emitQuestion(dispatcher, sessionId, livePlanQuestion());
-      await dispatcher.waitForAck(sessionId, 2);
-      path = `/api/sessions/${sessionId}/requests/${REQUEST_ID}/answer`;
-      body = { answers: [{ question: 0, labels: ['先只做映射（推荐）'] }] };
-      name = 'session.answer';
-    }
-    if (action === 'execute') {
-      emitPlan(dispatcher, sessionId);
-      await dispatcher.waitForAck(sessionId, 2);
-      path = `${await planVersionPath(s, issue.id)}/execute`;
-      body = {};
-      name = 'session.stop';
-    }
-    const release = dispatcher.hold(name);
-    const input = s.api.post(path, body);
-    await dispatcher.waitForCommand(name);
-    expect((await s.api.post(`/api/issues/${issue.id}/accept`, { interrupt: true })).body.error.code).toBe(
-      'issue_lifecycle_busy',
-    );
-    release();
-    if (action === 'execute') await startedBy(s, input, dispatcher);
-    else await input;
+    const refusedWhile = async (name: 'session.send' | 'session.interrupt' | 'session.answer' | 'session.stop', path: string, body: unknown) => {
+      // A message is answered at its item, before the device has the command: nothing to wait for there.
+      const before = name === 'session.send' ? 0 : dispatcher.commandsNamed(name).length;
+      const release = dispatcher.hold(name);
+      const input = s.api.post(path, body as never);
+      await dispatcher.waitForCommand(name, before);
+      expect((await s.api.post(`/api/issues/${issue.id}/accept`, { interrupt: true })).body.error.code, name).toBe(
+        'issue_lifecycle_busy',
+      );
+      release();
+      if (name === 'session.stop') await startedBy(s, input, dispatcher);
+      else await input;
+    };
+    const waits = (reason: string) =>
+      waitFor(async () => (await getIssue(s, issue.id)).run.attention?.reason === reason || undefined, reason);
+    await refusedWhile('session.send', `/api/sessions/${sessionId}/messages`, { text: '继续' });
+    emitQuestion(dispatcher, sessionId, livePlanQuestion());
+    await waits('question');
+    await refusedWhile('session.answer', `/api/sessions/${sessionId}/requests/${REQUEST_ID}/answer`, {
+      answers: [{ question: 0, labels: ['先只做映射（推荐）'] }],
+    });
+    await refusedWhile('session.interrupt', `/api/sessions/${sessionId}/interrupt`, { text: '继续' });
+    emitPlan(dispatcher, sessionId);
+    await waits('plan');
+    await refusedWhile('session.stop', `${await planVersionPath(s, issue.id)}/execute`, {});
   });
 
-  it('启动的预检尚未完成时不能结束；停止期间拒绝所有会话输入', async () => {
+  it('启动的预检尚未完成时不能结束；停止期间拒绝所有会话输入，也不能再结束、重开或启动，不发送第二条停止命令', async () => {
     const s = await startTestServer();
     const d = await s.connectDispatcher();
     const p = await createProject(s);
@@ -102,6 +106,12 @@ describe('Issue 生命周期', () => {
         'issue_lifecycle_busy',
       );
     }
+    for (const action of ['cancel', 'accept', 'reopen', 'start'])
+      expect(
+        (await s.api.post(`/api/issues/${issue.id}/${action}`, action === 'start' ? {} : { interrupt: true })).status,
+        action,
+      ).toBe(409);
+    expect(d.commandsNamed('session.stop')).toHaveLength(1);
     releaseStop();
     await ending;
   });
@@ -137,39 +147,18 @@ describe('Issue 生命周期', () => {
     );
   });
 
-  it.each(['accept', 'cancel'])('%s 要求忙碌确认，停止后进入 Done 并清除关注', async (action) => {
-    const s = await startTestServer();
-    const { dispatcher, issue, sessionId } = await startSession(s);
-    const path = `/api/issues/${issue.id}/${action}`;
-    expect((await s.api.post(path)).body.error.code).toBe('issue_busy');
-    expect(dispatcher.commandsNamed('session.stop')).toHaveLength(0);
-    dispatcher.on('session.stop', () => {
-      dispatcher.emit('event.session.message.result-error', { sessionId });
-      dispatcher.emit('event.session.ended.stopped', { sessionId });
-      return { kind: 'result', name: 'session.stop', ok: true, payload: {} };
-    });
-    const result = await s.api.post(path, { interrupt: true });
-    expect(result.status).toBe(200);
-    expect(result.body.issue.run).toMatchObject({
-      status: action === 'accept' ? 'done' : 'cancelled',
-      attention: null,
-      shelf: null,
-    });
-    expect(result.body.issue.endedAt).toBeTruthy();
-    const categories = (await s.api.get(`/api/projects/${issue.projectId}/categories`)).body.categories;
-    expect(categories.find((c: any) => c.id === result.body.issue.board.categoryId).type).toBe('done');
-    expect((await s.api.post(path)).body.error.code).toBe('issue_not_endable');
-  });
-
   it('停止失败保留状态、关注与请求，解除保护后可再次操作', async () => {
-    // Not the whole wait for the end the device engine gives a stop (spec 时限表).
-    const s = await startTestServer({}, undefined, { issueSessions: { stopWaitMs: 300 } });
+    const limits = new Limits();
+    const s = await startTestServer({}, undefined, { issueSessions: { timers: limits } });
     const { dispatcher, issue, sessionId } = await startSession(s, { planMode: true });
     emitQuestion(dispatcher, sessionId, livePlanQuestion());
     await dispatcher.waitForAck(sessionId, 2);
     const before = await getIssue(s, issue.id);
     dispatcher.timeOut('session.stop');
-    expect((await s.api.post(`/api/issues/${issue.id}/accept`, { interrupt: true })).status).toBe(
+    const refused = s.api.post(`/api/issues/${issue.id}/accept`, { interrupt: true });
+    await waitFor(() => limits.waiting > 0 || undefined, 'the wait for the end');
+    limits.expire();
+    expect((await refused).status).toBe(
       byEngine('stop-waits-for-end', { legacy: 504, device: 409 }),
     );
     expect(await getIssue(s, issue.id)).toMatchObject({
@@ -212,7 +201,7 @@ describe('Issue 生命周期', () => {
     expect(s.runtime.db.select().from(sessions).where(eq(sessions.id, sessionId)).get()?.autoResume).toBeNull();
   });
 
-  it.each(['accept', 'cancel'])('草稿可以 %s，无会话的结束记录重新打开回 Backlog 且能编辑', async (action) => {
+  it.each(['accept', 'cancel'])('草稿可以 %s（完成记 direct），无会话的结束记录重新打开回 Backlog 且能编辑', async (action) => {
     const s = await startTestServer();
     const dispatcher = await s.connectDispatcher();
     const p = await createProject(s);
@@ -248,20 +237,42 @@ describe('Issue 生命周期', () => {
     expect(activities.map((a: any) => a.kind)).toEqual(
       expect.arrayContaining([action === 'accept' ? 'accepted' : 'cancelled', 'reopened']),
     );
+    // Not a confirmed verdict: 完成 (see 结束时记的动态 below).
+    if (action === 'accept') expect(await endedData(s, issue.id, 'accepted')).toEqual([{ direct: true }]);
     expect((await s.api.post('/api/issues/missing/accept')).status).toBe(404);
   });
 
   it.each(['accept', 'cancel'])(
-    '%s 之后不能改设置：409 issue_ended，什么都不改、不推送；重新打开后又能改',
+    '%s 要求忙碌确认，停止后进入 Done 并清除关注；之后不能改设置：409 issue_ended，什么都不改、不推送；重新打开后又能改',
     async (action) => {
       const s = await startTestServer();
       const { dispatcher, issue, sessionId } = await startSession(s, { extraRequirements: '有测试' });
       const draft = await createIssue(s, issue.projectId);
       expect((await s.api.patchCurrentIssue(`/api/issues/${draft.id}`, { title: '草稿照旧' })).body.issue.title).toBe('草稿照旧');
       expect((await s.api.patchCurrentIssue(`/api/issues/${issue.id}`, { autoReview: true })).body.issue.run.autoReview).toBe(true);
-      dispatcher.emit('event.session.message.result', { sessionId });
-      await dispatcher.waitForAck(sessionId, 2);
-      expect((await s.api.post(`/api/issues/${issue.id}/${action}`)).status).toBe(200);
+      const path = `/api/issues/${issue.id}/${action}`;
+      expect((await s.api.post(path)).body.error.code).toBe('issue_busy');
+      expect(dispatcher.commandsNamed('session.stop')).toHaveLength(0);
+      dispatcher.on('session.stop', () => {
+        dispatcher.emit('event.session.message.result-error', { sessionId });
+        dispatcher.emit('event.session.ended.stopped', { sessionId });
+        return { kind: 'result', name: 'session.stop', ok: true, payload: {} };
+      });
+      const result = await s.api.post(path, { interrupt: true });
+      expect(result.status).toBe(200);
+      expect(result.body.issue.run).toMatchObject({
+        status: action === 'accept' ? 'done' : 'cancelled',
+        attention: null,
+        shelf: null,
+      });
+      expect(result.body.issue.endedAt).toBeTruthy();
+      const categories = (await s.api.get(`/api/projects/${issue.projectId}/categories`)).body.categories;
+      expect(categories.find((c: any) => c.id === result.body.issue.board.categoryId).type).toBe('done');
+      expect((await s.api.post(path)).body.error.code).toBe('issue_not_endable');
+      // Completed while running, not a confirmed verdict: direct (see 结束时记的动态 below).
+      expect(await endedData(s, issue.id, action === 'accept' ? 'accepted' : 'cancelled')).toEqual([
+        action === 'accept' ? { direct: true } : {},
+      ]);
       // On the device engine the stopped session's last rows come up after the answer: the snapshot is taken after them.
       await replicated(dispatcher, sessionId);
       const ended = await getIssue(s, issue.id);
@@ -362,21 +373,6 @@ describe('Issue 生命周期', () => {
     expect((await getIssue(s, issue.id)).run.shelf).toBeNull();
   });
 
-  it('结束与重开互斥，停止等待期间不发送第二条命令', async () => {
-    const s = await startTestServer();
-    const { dispatcher, issue } = await startSession(s);
-    const release = dispatcher.hold('session.stop');
-    const first = s.api.post(`/api/issues/${issue.id}/accept`, { interrupt: true });
-    await dispatcher.waitForCommand('session.stop');
-    for (const action of ['cancel', 'reopen', 'start'])
-      expect(
-        (await s.api.post(`/api/issues/${issue.id}/${action}`, action === 'start' ? {} : { interrupt: true })).status,
-      ).toBe(409);
-    expect(dispatcher.commandsNamed('session.stop')).toHaveLength(1);
-    release();
-    await first;
-  });
-
   it('启动预检/恢复期间不能结束；结束的 strict body 与认证有效', async () => {
     const s = await startTestServer();
     const { dispatcher, issue, sessionId } = await startSession(s);
@@ -400,37 +396,19 @@ describe('Issue 生命周期', () => {
 // 确认通过 is the user confirming a verification verdict (In Review); ending an issue from any other
 // state is 完成, recorded as accepted with direct (kb/plans/2026-11-17-accept-vs-complete.md).
 describe('结束时记的动态：确认通过还是完成', () => {
-  async function endedData(s: Awaited<ReturnType<typeof startTestServer>>, issueId: string, kind: string) {
-    const activities = (await s.api.get(`/api/issues/${issueId}/activities`)).body.activities;
-    return activities.filter((a: any) => a.kind === kind).map((a: any) => a.data);
-  }
-
-  it.each([
-    ['pending_acceptance', {}],
-    ['running', { direct: true }],
-    ['needs_attention', { direct: true }],
-  ] as const)('主工作区 %s 时结束为完成，accepted 记 %j', async (status, data) => {
+  it('主工作区 needs_attention 时结束为完成，accepted 记 direct；pending_acceptance 时是确认通过，不记', async () => {
     const s = await startTestServer();
     const { issue } = await startSession(s);
-    s.runtime.db.transaction((tx) => setRunStatus(tx, issue.id, { status, errorText: null }, s.clock.now().toISOString()));
-    const ended = await s.api.post(`/api/issues/${issue.id}/accept`, { interrupt: true });
-    expect(ended.body.issue.run.status).toBe('done');
-    expect(await endedData(s, issue.id, 'accepted')).toEqual([data]);
-  });
-
-  it('草稿标记为完成记 direct', async () => {
-    const s = await startTestServer();
-    await s.connectDispatcher();
-    const p = await createProject(s);
-    const issue = await createIssue(s, p.id);
-    expect((await s.api.post(`/api/issues/${issue.id}/accept`)).body.issue.run.status).toBe('done');
-    expect(await endedData(s, issue.id, 'accepted')).toEqual([{ direct: true }]);
-  });
-
-  it('取消不受影响', async () => {
-    const s = await startTestServer();
-    const { issue } = await startSession(s);
-    await s.api.post(`/api/issues/${issue.id}/cancel`, { interrupt: true });
-    expect(await endedData(s, issue.id, 'cancelled')).toEqual([{}]);
+    const end = async (status: 'needs_attention' | 'pending_acceptance') => {
+      s.runtime.db.transaction((tx) => setRunStatus(tx, issue.id, { status, errorText: null }, s.clock.now().toISOString()));
+      const ended = await s.api.post(`/api/issues/${issue.id}/accept`, { interrupt: true });
+      expect(ended.body.issue.run.status, status).toBe('done');
+      return endedData(s, issue.id, 'accepted');
+    };
+    expect(await end('needs_attention')).toEqual([{ direct: true }]);
+    expect((await s.api.post(`/api/issues/${issue.id}/reopen`)).status).toBe(200);
+    const data = await end('pending_acceptance');
+    expect(data).toHaveLength(2);
+    expect(data).toEqual(expect.arrayContaining([{ direct: true }, {}]));
   });
 });

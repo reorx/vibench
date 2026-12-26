@@ -54,6 +54,7 @@ const coordinatorLimits = z
     waitRepeatMs: z.number(),
     taskCheckMs: z.number(),
     flagCheckMs: z.number(),
+    fileCheckMs: z.number(),
     quotaAlertEveryMs: z.number(),
     muteTaskMaxMs: z.number(),
     muteFlagMaxMs: z.number(),

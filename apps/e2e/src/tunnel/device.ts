@@ -141,7 +141,15 @@ export class TestDevice {
     method: TunnelRequest['method'] = 'GET',
     body?: unknown,
     extra: [string, string][] = [],
-    { onProgress, timeoutMs = 15000 }: { onProgress?: (received: number) => void; timeoutMs?: number } = {},
+    {
+      onProgress,
+      beforeUpload,
+      timeoutMs = 15000,
+    }: {
+      beforeUpload?: (credit: number) => Promise<void>;
+      onProgress?: (received: number) => void;
+      timeoutMs?: number;
+    } = {},
   ): Promise<TunnelResponse> {
     if (this.closed || !this.transport) throw new TransportError('not_sent');
     const id = this.nextId();
@@ -186,6 +194,7 @@ export class TestDevice {
       for (let offset = 0; offset < bytes.length; ) {
         await waitFor('request credit', () => settled() || credited() > offset, { timeoutMs: 10000, everyMs: 2 });
         if (mine().some((frame) => frame.metadata.kind === 'end' || frame.metadata.kind === 'cancel')) break;
+        if (!offset && beforeUpload) await beforeUpload(credited());
         const chunk = bytes.subarray(offset, offset + Math.min(TUNNEL_LIMITS.body, credited() - offset));
         this.send({ kind: 'body', id, direction: 'request', size: chunk.length }, chunk);
         offset += chunk.length;

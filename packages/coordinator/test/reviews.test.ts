@@ -24,8 +24,8 @@ describe('the request', () => {
         at: entry(seq).at,
         note: '同意后开始写接口。',
         artifacts: [
-          { n: 2, id: 'A2-1', title: 'Page', forUser: null, worker: NAME },
-          { n: 1, id: 'A1-1', title: 'Plan', forUser: '顺序对不对', worker: NAME },
+          { n: 2, id: 'A2-1', title: 'Page', forUser: null, worker: NAME, kind: null },
+          { n: 1, id: 'A1-1', title: 'Plan', forUser: '顺序对不对', worker: NAME, kind: null },
         ],
       },
     ]);
@@ -45,6 +45,7 @@ describe('the request', () => {
         ref: 'E:' + seq,
         occurrence: 1,
         payload: {
+          kind: null,
           entry: seq,
           note: '同意后开始写接口。',
           artifacts: [
@@ -495,7 +496,12 @@ describe('what goes with it', () => {
     const caller = { coordinatorId: id, sessionId: w.coordinators.worker(id, NAME)!.sessions.at(-1)!.sessionId };
     for (const for_user of [' ', 'a\nb', '字'.repeat(201)])
       expect(
-        await w.coordinators.callToolAsync(caller, 'submit_artifact', { path: 'a.md', title: 'a.md', for_user }),
+        await w.coordinators.callToolAsync(caller, 'submit_artifact', {
+          kind: 'other',
+          path: 'a.md',
+          title: 'a.md',
+          for_user,
+        }),
       ).toMatchObject({ ok: false });
   });
 

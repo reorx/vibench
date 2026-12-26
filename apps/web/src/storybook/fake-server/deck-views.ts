@@ -247,6 +247,7 @@ export function coordinatorList(stage: Stage, q?: DeckScopeQuery) {
         issues,
         quotaAlerts,
         autopilot: summary.autopilot,
+        noticeMute: summary.noticeMute,
         deputyUnseen: summary.deputyUnseen,
       };
     });
@@ -270,7 +271,13 @@ export function attentionList(stage: Stage, q?: DeckScopeQuery) {
   const { base, coordinators } = scoped(stage, q);
   const rows: DeckAttentionRow[] = [];
   for (const { record, summary: s } of coordinators) {
-    const source = { ...label(stage, s.projectId), coordinatorId: s.id, coordinatorTitle: s.title, router: s.router };
+    const source = {
+      ...label(stage, s.projectId),
+      coordinatorId: s.id,
+      coordinatorTitle: s.title,
+      noticeMute: s.noticeMute,
+      router: s.router,
+    };
     for (const a of s.attention) {
       if (a.kind !== 'question') rows.push({ ...source, ...a });
       else {

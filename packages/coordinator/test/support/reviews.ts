@@ -11,6 +11,7 @@ import { FakeDeviceFiles, FakeFiles } from './files.ts';
 export const CWD = '/work/app/';
 
 export interface SubmitOptions {
+  kind?: 'plan' | 'result' | 'other';
   title?: string;
   for_user?: string;
 }
@@ -30,7 +31,12 @@ export async function reviewWorld(options: DirectOptions = {}) {
   ): Promise<string> => {
     device.write(CWD + path, text);
     const caller = { coordinatorId: id, sessionId };
-    const result = await w.coordinators.callToolAsync(caller, 'submit_artifact', { path, title, ...more });
+    const result = await w.coordinators.callToolAsync(caller, 'submit_artifact', {
+      kind: 'other',
+      path,
+      title,
+      ...more,
+    });
     expect(result).toMatchObject({ ok: true });
     return /^A\d+-\d+/.exec(result.ok ? result.text : '')![0];
   };

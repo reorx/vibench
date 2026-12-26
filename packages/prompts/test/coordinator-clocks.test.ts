@@ -4,6 +4,7 @@ import {
   processText,
   quietText,
   spanText,
+  fileCheckText,
   flagCheckText,
   taskCheckText,
   workerIdleText,
@@ -168,6 +169,28 @@ describe('the clocks’ records', () => {
     expect(text).toMatch(/^Flag check: .*1 hour 30 minutes of working time/);
     // The way out for a Flag that is as it should be, in the record itself.
     expect(text).toContain('mute_check');
+  });
+
+  it('file check: what each file is, its Task, what the page leaves to the user and what they said of it before', () => {
+    const page = { kind: 'acceptance' as const, needs_user: 0, not_done: 0, not_checked: 0 };
+    const file = { id: 'A7-1', page, task: { id: 'T3', status: 'done' }, submittedMs: 80 * 60_000, dealt: null };
+    const line = (more: Partial<Parameters<typeof fileCheckText>[0]['files'][number]>) =>
+      fileCheckText({ everyMs: 3_600_000, files: [{ ...file, ...more }] }).split('\n')[1]!;
+    expect(line({})).toBe('- A7-1 · acceptance page · T3 (done) · nothing for the user to judge · submitted 1 hour 20 minutes ago');
+    expect(line({ page: { ...page, needs_user: 2, not_done: 1, not_checked: 3 } })).toContain(
+      ' · 2 items for the user to judge · 1 not done · 3 not checked · ',
+    );
+    expect(line({ page: { ...page, needs_user: 1 } })).toContain(' · 1 item for the user to judge · ');
+    // A plan waits for approval whether or not something in it is the user's to judge.
+    expect(line({ page: { ...page, kind: 'plan' } })).toBe('- A7-1 · plan page · T3 (done) · submitted 1 hour 20 minutes ago');
+    expect(line({ page: null, task: null })).toBe(
+      '- A7-1 · file with something for the user to check · submitted 1 hour 20 minutes ago',
+    );
+    expect(line({ dealt: { id: 'A7-1', state: 'lgtm' } })).toContain(' · new version since the user’s LGTM on A7-1 · ');
+    expect(line({ dealt: { id: 'A7-1', state: 'comments' } })).toContain(' · new version since the user’s comments on A7-1 · ');
+    const text = fileCheckText({ everyMs: 90 * 60_000, files: [file] });
+    expect(text).toMatch(/^File check: .*1 hour 30 minutes of working time ago/);
+    expect(text).toContain('request_review');
   });
 
   it('quiet: the Tasks not done and the Workers; again, which time', () => {

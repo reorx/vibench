@@ -40,6 +40,21 @@ async function world() {
 }
 
 describe('a worktree nobody uses', () => {
+  it('starts seven days at archive even if only the cwd connects the Worker to it', async () => {
+    const { w, id, git, does, openWorker, passes } = await world();
+    await does('create_worktree', { name: 'export-page' });
+    await openWorker('coder', { cwd: AT + '/src' });
+    await passes(8 * DAY, DAY);
+    expect(git.of('remove')).toEqual([]);
+    w.say(id, 'archive it');
+    await w.settle();
+    await does('archive_worker', { name: 'coder' });
+    await passes(7 * DAY - HOUR, DAY);
+    expect(git.of('remove')).toEqual([]);
+    await passes(2 * HOUR);
+    expect(git.directories.has(AT)).toBe(false);
+  });
+
   it('is removed after seven days when it is merged and clean, and the Router is told for its reference', async () => {
     const { w, git, id, does, openWorker, row, events, passes } = await world();
     await openWorker('coder', { new_worktree: 'export-page' });

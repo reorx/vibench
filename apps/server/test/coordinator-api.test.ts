@@ -597,24 +597,35 @@ it('selects one project file, preserves explicit Router choices and reloads atom
   dispatcher.files.delete(globalPath);
   expect((await fullOverview(server.api, path)).body.meta).toEqual(created.body.meta);
   // What the checks go by: the file's where it has them, the defaults for the rest.
-  const defaults = { workHours: ['09:00-13:00', '15:00-23:00'], taskAfterMs: 1_200_000, flagEveryMs: 10_800_000 };
+  const defaults = {
+    workHours: ['09:00-13:00', '15:00-23:00'],
+    taskAfterMs: 1_200_000,
+    flagEveryMs: 10_800_000,
+    fileEveryMs: 3_600_000,
+  };
   expect(created.body.meta).toMatchObject({
-    preference: { router: { workHours: null, checks: { taskAfterMs: null, flagEveryMs: null } } },
+    preference: { router: { workHours: null, checks: { taskAfterMs: null, flagEveryMs: null, fileEveryMs: null } } },
     checks: { ...defaults, muteTaskMaxMs: 86_400_000, muteFlagMaxMs: 604_800_000, worktreeAfterMs: 604_800_000 },
   });
   write(
-    'router: {models: [opus/max], work_hours: ["22:00-02:00"], checks: {flag_every: 90m}}\nworktrees: {recycle_after: 12h}',
+    'router: {models: [opus/max], work_hours: ["22:00-02:00"], checks: {flag_every: 90m, file_every: 30m}}\nworktrees: {recycle_after: 12h}',
   );
   expect(await reload()).toMatchObject({
     status: 200,
     body: {
       dropped: [],
       meta: {
-        preference: { router: { workHours: ['22:00-02:00'], checks: { taskAfterMs: null, flagEveryMs: 5_400_000 } } },
+        preference: {
+          router: {
+            workHours: ['22:00-02:00'],
+            checks: { taskAfterMs: null, flagEveryMs: 5_400_000, fileEveryMs: 1_800_000 },
+          },
+        },
         checks: {
           workHours: ['22:00-02:00'],
           taskAfterMs: 1_200_000,
           flagEveryMs: 5_400_000,
+          fileEveryMs: 1_800_000,
           worktreeAfterMs: 43_200_000,
         },
         routerMode: 'in-project',

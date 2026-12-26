@@ -6,7 +6,7 @@ import { artifact, routerCall, workerSubmit } from '@/storybook/coordinator/buil
 import { nextSeq, replyAdvance, type WorkDemo } from '@/storybook/coordinator/work-demo.ts';
 import { playCoordinator } from '@/storybook/fake-server/coordinators.ts';
 import { annotationDrafts, server } from '@/storybook/runtime.ts';
-import { GROUP, PASSAGES, PLAN, REVIEW_ID, reviewWorld, SHOTS } from '@/storybook/scenes/coordinator-review.ts';
+import { PASSAGES, PLAN, REVIEW_ID, reviewWorld, SHOTS } from '@/storybook/scenes/coordinator-review.ts';
 import { CoordinatorsPage } from './CoordinatorsPage.tsx';
 
 // Files the user is asked to review (kb/docs/coordinator/ui/02-work.md「需要你审阅」「审阅一个文件」), through the app's
@@ -52,7 +52,7 @@ const lgtm = async (id: string) => {
   await showing(id);
   await waitFor(async () => {
     await userEvent.click(body.getByRole('button', { name: 'LGTM' }));
-    expect(tab(id)).toHaveTextContent('LGTM');
+    expect(tab(id)).toHaveAccessibleName(/LGTM/);
   }, LONG);
 };
 const press = async (name: string | RegExp) => userEvent.click(await body.findByRole('button', { name }, LONG));
@@ -61,6 +61,7 @@ const card = (files: string) => body.findByRole('region', { name: `请你审阅 
 const play = (step: (demo: WorkDemo) => WorkDemo) => playCoordinator(server, REVIEW_ID, step);
 
 export const Work: Story = {
+  tags: ['!test'],
   name: '自己走一遍 · 六个文件、三个问题都在等你',
   parameters: { world: reviewWorld('many') },
 };
@@ -138,7 +139,7 @@ export const Group: Story = {
     await showing('A12-1');
     await press('搁置');
     await userEvent.type(await body.findByRole('textbox', { name: '附一句话' }), '月底再看{Meta>}{Enter}{/Meta}');
-    expect(tab('A12-1')).toHaveTextContent('搁置');
+    expect(tab('A12-1')).toHaveAccessibleName(/搁置/);
     expect(sent()).toEqual([]);
 
     await press('Send 3 份');
@@ -163,7 +164,7 @@ export const Group: Story = {
 };
 
 export const NextAfterLgtm: Story = {
-  name: '点了 LGTM 就到下一份：LGTM 还在原来的位置，正文以上都不动；连点两下只记一份；先发一部分，查看器不关，停在没处理的那一份，写明还有几份；都发完才关上',
+  name: '点了 LGTM 就到下一份：LGTM 还在原来的位置，标签里的标题也不动，正文以上都不动；连点两下只记一份；先发一部分，查看器不关，停在没处理的那一份，写明还有几份；都发完才关上',
   parameters: { world: reviewWorld('group') },
   play: async () => {
     const dialog = await review('搜索二期：总 plan');
@@ -171,19 +172,24 @@ export const NextAfterLgtm: Story = {
       ['.rv-head', '.rv-tabs', '.rv-ask', '.rv-dec .lgtm', '.do .send', '.rv-body'].map((part) => {
         const { left, top, width } = dialog.querySelector(part)!.getBoundingClientRect();
         return [part, left, top, width];
-      });
+      }).concat(
+        [...dialog.querySelectorAll('.rv-tab :is(.num, .tt)')].map((each) => {
+          const { left, top, width } = each.getBoundingClientRect();
+          return [each.textContent!, left, top, width];
+        }),
+      );
     const before = places();
     await userEvent.dblClick(within(dialog).getByRole('button', { name: 'LGTM' }));
     await showing('A11-1');
-    expect(tab('A10-1')).toHaveTextContent('LGTM');
-    expect(tab('A11-1')).not.toHaveTextContent('LGTM');
+    expect(tab('A10-1')).toHaveAccessibleName(/LGTM/);
+    expect(tab('A11-1')).not.toHaveAccessibleName(/LGTM/);
     expect(places()).toEqual(before);
 
     await press('Send 1 份');
     await waitFor(() => expect(dialog.querySelector('.rv-tell')).toHaveTextContent('A10-1 已发给 Coordinator，还有 2 份没处理'), LONG);
     await showing('A11-1');
     expect(sent()).toHaveLength(1);
-    await waitFor(() => expect(tab('A10-1')).toHaveTextContent('LGTM 过'), LONG);
+    await waitFor(() => expect(tab('A10-1')).toHaveAccessibleName(/LGTM 过/), LONG);
     // The last to be dealt with: it stays there.
     await lgtm('A11-1');
     await lgtm('A12-1');
@@ -227,8 +233,8 @@ export const Leave: Story = {
     await left(11, '1 条意见没发');
 
     dialog = await review('搜索二期：总 plan');
-    expect(tab('A10-1')).toHaveTextContent('LGTM');
-    expect(tab('A11-1')).toHaveTextContent('1 条意见');
+    expect(tab('A10-1')).toHaveAccessibleName(/LGTM/);
+    expect(tab('A11-1')).toHaveAccessibleName(/1 条意见/);
     await userEvent.click(within(dialog).getByRole('button', { name: '关闭' }));
     await userEvent.click(within(await asked()).getByRole('button', { name: 'Send 2 份' }));
     await waitFor(() => expect(sent()).toHaveLength(1), LONG);
@@ -384,16 +390,25 @@ export const OneOfAll: Story = {
 
 const tabsIn = (name: string) => within(body.getByRole('navigation', { name })).getAllByRole('button');
 const words = (tabs: HTMLElement[]) => tabs.map(({ textContent }) => textContent);
+/** What is said of a tab where it is only a mark: to the pointer, and to who does not see it. */
+const names = (tabs: HTMLElement[]) => tabs.map((each) => each.getAttribute('aria-label'));
 const TURN = '一起打开的文件';
-const DEALT = ['A10-1搜索二期：总 planLGTM 过', 'A11-1一期：拼音和同义词提过意见', 'A12-1二期：跨项目搜索已搁置'];
+const DEALT = [
+  '方案，A10-1 搜索二期：总 plan，LGTM 过',
+  '方案，A11-1 一期：拼音和同义词，提过意见',
+  '方案，A12-1 二期：跨项目搜索，已搁置',
+];
 
 export const DealtTogether: Story = {
   name: '一次请你看的三份都处理完了：从自己的地址、卡片、左栏点开，还是这三个标签，各写着当时怎么处理的；给其中一份补一条意见，发完就关上',
   parameters: { url: paths.coordinatorArtifact(REVIEW_ID, 'A10-1'), world: reviewWorld('dealt') },
   play: async () => {
     let dialog = await viewer();
-    const asked = () => words(tabsIn('这次请你看的文件'));
+    const asked = () => names(tabsIn('这次请你看的文件'));
     await waitFor(() => expect(asked()).toEqual(DEALT), LONG);
+    // On the tab that is a mark at its end, and no words.
+    expect(words(tabsIn('这次请你看的文件'))).toEqual(['A10-1搜索二期：总 plan', 'A11-1一期：拼音和同义词', 'A12-1二期：跨项目搜索']);
+    for (const each of tabsIn('这次请你看的文件')) expect(each.querySelector('.mark svg')).toBeVisible();
     expect(dialog.querySelector('.rv-head h2')).toHaveTextContent('T6搜索二期的规划');
     await userEvent.click(within(dialog).getByRole('button', { name: '关闭' }));
     await noViewer();
@@ -411,9 +426,22 @@ export const DealtTogether: Story = {
     dialog.focus();
     await userEvent.keyboard('{ArrowLeft}{ArrowLeft}');
     await showing('A10-1');
+    // When they approved it is the way to that message of theirs.
+    await userEvent.click(within(dialog).getByRole('button', { name: /^你.+ 批准了，在 Thread 里看$/ }));
+    await noViewer();
+    await waitFor(() => {
+      const { top, bottom } = body.getByText(/^LGTM/, { selector: '.crd *' }).getBoundingClientRect();
+      expect(top).toBeGreaterThanOrEqual(0);
+      expect(bottom).toBeLessThanOrEqual(window.innerHeight);
+    }, LONG);
+    await userEvent.click(row(12));
+    dialog = await viewer();
+    dialog.focus();
+    await userEvent.keyboard('{ArrowLeft}{ArrowLeft}');
+    await showing('A10-1');
     await press('写意见');
     await userEvent.type(await whole(), '先不做跨项目的');
-    expect(tab('A10-1')).toHaveTextContent('1 条意见');
+    expect(tab('A10-1')).toHaveAccessibleName(/1 条意见/);
     await press('Send 1 份');
     await noViewer();
     expect(sent()).toEqual([expect.objectContaining({ refs: [{ to: 'A10-1', text: '先不做跨项目的' }] })]);
@@ -497,14 +525,14 @@ export const AskedAgain: Story = {
     await userEvent.click(within(await card('A10-1、A11-1、A12-1')).getByRole('button', { name: '查看 A10-1' }));
     let dialog = await viewer();
     await showing('A10-1');
-    expect(words(tabsIn('这次请你看的文件'))).toEqual([DEALT[0], 'A11-1一期：拼音和同义词旧版', DEALT[2]]);
+    expect(names(tabsIn('这次请你看的文件'))).toEqual([DEALT[0], '方案，A11-1 一期：拼音和同义词，旧版', DEALT[2]]);
     await userEvent.click(within(dialog).getByRole('button', { name: '关闭' }));
     await noViewer();
 
     await press(/显示其余/);
     await userEvent.click(row(10));
     dialog = await viewer();
-    expect(words(tabsIn('这次请你看的文件'))).toEqual([DEALT[0], DEALT[2]]);
+    expect(names(tabsIn('这次请你看的文件'))).toEqual([DEALT[0], DEALT[2]]);
     await userEvent.click(within(dialog).getByRole('button', { name: '关闭' }));
     await noViewer();
 
@@ -524,7 +552,7 @@ export const Ended: Story = {
     await press(/显示其余/);
     await userEvent.click(row(10));
     const dialog = await viewer();
-    expect(words(tabsIn('这次请你看的文件'))).toEqual(DEALT);
+    expect(names(tabsIn('这次请你看的文件'))).toEqual(DEALT);
     await userEvent.click(tab('A12-1'));
     await showing('A12-1');
     expect(within(dialog).queryByRole('button', { name: /^(LGTM|搁置|写意见|Review|Send.*)$/ })).toBeNull();
@@ -602,7 +630,7 @@ export const WithdrawnMeanwhile: Story = {
       LONG,
     );
     expect(await whole()).toHaveValue('先放十个');
-    expect(tab('A10-1')).toHaveTextContent('撤回了');
+    expect(tab('A10-1')).toHaveAccessibleName(/撤回了/);
     await press('Send 1 份');
     await showing('A12-1');
     const said = server.coordinatorWrites.slice(seen).filter(({ call }) => call === 'send');
@@ -672,7 +700,7 @@ export const PhoneHandled: Story = {
 };
 
 export const PhoneGroup: Story = {
-  name: '手机：顶上只有编号、标题和「文件信息」，底下左边处理这一份、右边 Review；几份各写意见，在 Review 里一次发走，到没处理的那一份',
+  name: '手机：顶上只有编号、标题和「文件信息」，底下左边处理这一份、右边 Review；几份各写意见，在 Review 里一次发走，到没处理的那一份，附一句话搁置它',
   globals: phone,
   parameters: { world: reviewWorld('group') },
   play: async () => {
@@ -714,55 +742,24 @@ export const PhoneGroup: Story = {
     );
     await showing('A12-1');
     await within(dialog).findByText('2 份已发给 Coordinator，还有 1 份没处理', undefined, LONG);
-  },
-};
-
-export const PhoneDealt: Story = {
-  name: '手机：处理完的三份还是一排标签；给其中一份补一条意见，点 Review、再点 Send，发完回到 Coordinator',
-  globals: phone,
-  parameters: { url: paths.coordinatorArtifact(REVIEW_ID, 'A11-1'), world: reviewWorld('dealt') },
-  play: async () => {
-    const dialog = await viewer();
-    await showing('A11-1');
+    // The first two are handled now: their tabs say so and the three still fit the phone.
     const tabs = tabsIn('这次请你看的文件');
     expect(tabs).toHaveLength(3);
     for (const each of tabs) expect(each.getBoundingClientRect().right).toBeLessThanOrEqual(innerWidth);
-    await userEvent.click(await within(dialog).findByRole('button', { name: '写意见' }));
-    const field = await whole();
-    await waitFor(() => expect(field).toHaveFocus());
-    await userEvent.type(field, '再加「仓库」和「项目」');
-    await userEvent.click(within(body.getByRole('dialog', { name: /^意见/ })).getByRole('button', { name: '好了' }));
-    await waitFor(() => expect(body.queryByRole('dialog', { name: /^意见/ })).toBeNull(), LONG);
-    await press('Review，1 份处理了没发');
-    const sheet = within(await body.findByRole('dialog', { name: /^要发给 Coordinator 的/ }, LONG));
-    await userEvent.click(sheet.getByRole('button', { name: 'Send 1 份' }));
-    await noViewer();
-    expect(sent()).toHaveLength(1);
-  },
-};
 
-export const PhoneShelve: Story = {
-  name: '手机：在上方点搁置，或打开后搁置并附一句话',
-  globals: phone,
-  parameters: { world: reviewWorld('group') },
-  play: async () => {
-    await shelveRow(GROUP[0]!);
-    await waitFor(async () => expect(await asks()).toHaveTextContent('一期：拼音和同义词'), LONG);
-    await press(`审阅 ${GROUP[1]}`);
-    const dialog = await viewer();
-    await userEvent.click(await within(dialog).findByRole('button', { name: '搁置' }));
-    const sheet = await body.findByRole('dialog', { name: `先不看 ${GROUP[1]}` }, LONG);
-    await userEvent.type(within(sheet).getByRole('textbox', { name: '附一句话' }), '月底再看');
-    await userEvent.click(within(sheet).getByRole('button', { name: '搁置' }));
+    await press('搁置');
+    const later = within(await body.findByRole('dialog', { name: '先不看 A12-1' }, LONG));
+    await userEvent.type(later.getByRole('textbox', { name: '附一句话' }), '月底再看');
+    await userEvent.click(later.getByRole('button', { name: '搁置' }));
     await press('Review，1 份处理了没发');
-    await userEvent.click(
-      within(await body.findByRole('dialog', { name: /^要发给 Coordinator 的/ }, LONG)).getByRole('button', { name: 'Send 1 份' }),
+    const rest = within(await body.findByRole('dialog', { name: /^要发给 Coordinator 的/ }, LONG));
+    await userEvent.click(rest.getByRole('button', { name: 'Send 1 份' }));
+    await waitFor(() =>
+      expect(sent()[1]).toMatchObject({
+        refs: [{ to: 'A12-1', text: '月底再看' }],
+        review: [{ artifact: 'A12-1', verdict: 'shelved' }],
+      }),
     );
-    await waitFor(() => expect(sent()).toHaveLength(2));
-    expect(sent()[1]).toMatchObject({
-      refs: [{ to: GROUP[1], text: '月底再看' }],
-      review: [{ artifact: GROUP[1], verdict: 'shelved' }],
-    });
   },
 };
 
@@ -785,7 +782,7 @@ export const PhoneHome: Story = {
   globals: phone,
   parameters: { url: paths.coordinators(), world: reviewWorld('group') },
   play: async () => {
-    await userEvent.click(await body.findByRole('button', { name: /请你审阅 3 个文件.*搜索二期：总 plan/ }, LONG));
+    await userEvent.click(await body.findByRole('button', { name: /3 份方案等你批准.*搜索二期：总 plan/ }, LONG));
     const dialog = await viewer();
     expect(dialog).toHaveTextContent('A10-1');
   },

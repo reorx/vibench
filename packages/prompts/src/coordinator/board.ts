@@ -1,7 +1,9 @@
+import { followsText, type PageRecord } from './acceptance-page.ts';
 import { reportedText } from './flags.ts';
 import { backgroundText, processText, waitingText, type BackgroundInput, type ProcessInput } from './background.ts';
 import { deputyNote, type DeputyStanding } from './deputy.ts';
 import { DIRECT_TALK_TEXT } from './direct.ts';
+import { NOT_OPENED } from './reviews.ts';
 import { NO_WORKTREES, worktreeLine, type WorktreeLine } from './worktree.ts';
 
 export const proposedHeading = 'Proposed Questions';
@@ -50,12 +52,16 @@ type BoardList =
       rows: {
         id: string;
         version: number;
+        kind?: 'plan' | 'result' | 'other' | null;
+        follows?: PageRecord['follows'] | null;
         files?: string[];
         title: string;
         worker: string;
         createdAt: string;
         /** Where the file stands with the user (reviewStateText); not there: nothing was asked or said of it. */
         review?: string;
+        /** Submitted for the user, who has not opened this version, the latest. */
+        unopened?: boolean;
       }[];
       total?: number;
     }
@@ -163,7 +169,10 @@ function lines(list: BoardList): [string, string][] {
           a.worker,
           a.createdAt,
           a.version + (a.version === 1 ? ' version' : ' versions'),
+          a.kind,
+          a.follows && followsText(a.follows),
           a.review,
+          a.unopened ? NOT_OPENED : '',
           a.files?.length ? JSON.stringify(a.files) : undefined,
         ]),
       ]);

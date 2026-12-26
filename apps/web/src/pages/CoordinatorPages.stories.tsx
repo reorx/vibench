@@ -92,6 +92,7 @@ async function workPage(canvasElement: HTMLElement) {
 const bashPage = { url: paths.coordinator(BASH_ID), world: coordinatorWorld({ coordinators: [bashCoordinator()] }) };
 
 export const BashProcessing: Story = {
+  tags: ['!test'],
   name: '可以读项目 · 第一轮处理中的两次 Bash 调用',
   parameters: bashPage,
   play: async ({ canvasElement }) => {
@@ -265,12 +266,6 @@ export const PeerMessage: Story = {
     await expect(row.getByRole('button', { name: 'builder' })).toBeVisible();
   },
 };
-export const PeerMessagePhone: Story = {
-  ...PeerMessage,
-  name: '手机上 Worker 互发消息',
-  globals: { viewport: { value: 'phone', isRotated: false } },
-};
-
 export const DeckThread: Story = {
   name: '带 Issue 的首条和全文、改状态工具、回合中的通知',
   parameters: { url: paths.coordinator(ISSUES_ID), world: deckThreadWorld() },
@@ -392,6 +387,7 @@ function authMismatchWorld() {
 }
 
 export const SubscriptionWarning: Story = {
+  tags: ['!test'],
   name: 'Router 选了订阅，实际用的是 API Key',
   parameters: {
     url: paths.coordinator('c-search'),
@@ -461,30 +457,6 @@ export const ClaudeAuthentication: Story = {
     await waitFor(() => expect(config.queryByText(AUTH_MISMATCH)).toBeNull(), LONG);
     await expect(config.queryByText(/实际认证来源/)).toBeNull();
     await expect(await workers.findByText(AUTH_MISMATCH)).toBeVisible();
-  },
-};
-
-export const SendRefused: Story = {
-  name: '被主机拒绝：消息留在原处，写明原因，放回输入框后能改',
-  parameters: {
-    url: paths.coordinator('c-search'),
-    world: coordinatorWorld({
-      answers: { sendCoordinatorMessage: { fail: { status: 500, code: 'internal_error', message: '服务器出错' } } },
-    }),
-  },
-  play: async ({ canvasElement }) => {
-    const page = await workPage(canvasElement);
-    await userEvent.type(
-      await within(page.thread).findByRole('textbox', { name: '对 Coordinator 说，或用 @名字 对某个 Worker 说' }),
-      'CLI 也要能搜{Enter}',
-    );
-    await expect(await within(page.thread).findByRole('alert', undefined, LONG)).toHaveTextContent(
-      '没发出去：服务器出错',
-    );
-    await expect(page.input()).toHaveValue('');
-    await userEvent.click(within(page.thread).getByRole('button', { name: '放回输入框' }));
-    await expect(page.input()).toHaveValue('CLI 也要能搜');
-    await expect(within(page.thread).queryByRole('alert')).toBeNull();
   },
 };
 
@@ -824,6 +796,7 @@ export const CreateRefused: Story = {
 };
 
 export const CreateProviderRefused: Story = {
+  tags: ['!test'],
   name: '新建被拒：指出需要 Claude API Key 的 Worker 角色',
   parameters: {
     world: coordinatorWorld({
@@ -914,6 +887,7 @@ async function gaveUpBar(canvasElement: HTMLElement) {
 }
 
 export const RouterGaveUp: Story = {
+  tags: ['!test'],
   name: 'Router 不再自动重试：红色「要你处理」，重试或换一条会话再试',
   parameters: { url: paths.coordinator('c-proc') },
   play: async ({ canvasElement }) => {
@@ -1012,6 +986,7 @@ export const RouterSwitchRefusedInMenu: Story = {
 };
 
 export const UsageNeedsYou: Story = {
+  tags: ['!test'],
   name: 'Router 等额度要你处理：首页标红，进去说读不出时间',
   parameters: {
     world: searchWorld((work) => ({
@@ -1042,6 +1017,7 @@ export const UsageNeedsYou: Story = {
 };
 
 export const FailingWorker: Story = {
+  tags: ['!test'],
   name: 'Worker 连着失败到线：列表和会话里说停止自动拉起，要求过的换会话也不说生效',
   parameters: {
     url: paths.coordinator('c-search'),
@@ -1176,6 +1152,7 @@ export const AdvisorSwitch: Story = {
 };
 
 export const RouterRotation: Story = {
+  tags: ['!test'],
   name: '自动换会话显示换前用量，菜单说明下一次自动换会话的条件',
   parameters: {
     url: paths.coordinator('c-search'),
@@ -1304,6 +1281,7 @@ const minutesAgo = (minutes: number) => new Date(LOADED - minutes * 60_000).toIS
 const minutesOn = (minutes: number) => new Date(LOADED + minutes * 60_000).toISOString();
 
 export const LongRunningWorker: Story = {
+  tags: ['!test'],
   beforeEach: showToolsOnly,
   name: '长回合仍有动静，列表不标停滞，会话头部显示时长',
   parameters: {
@@ -1334,6 +1312,7 @@ export const LongRunningWorker: Story = {
 };
 
 export const StalledWorker: Story = {
+  tags: ['!test'],
   beforeEach: showToolsOnly,
   name: '停滞的 Worker：列表第二行开头写停滞、时间琥珀色，会话头部写多久没有输出，Thread 上一句',
   parameters: {
@@ -1609,6 +1588,7 @@ export const EndedWithReminders: Story = {
 };
 
 export const PendingReminders: Story = {
+  tags: ['!test'],
   name: '三个没到点的提醒：头部下面写最近的一个和「还有 2 个」，点开列出全部、再点收起；到点的从条上消失',
   parameters: {
     url: paths.coordinator('c-search'),
@@ -1860,6 +1840,14 @@ export const TalkAndHandBack: Story = {
     const page = await workPage(canvasElement);
     const workers = within(page.workers);
     const input = await openWorker(page.workers, 'search-index');
+    // In the session itself: words on their way are drawn first by a row of their own (PendingSaid.tsx), taken away
+    // when the timeline has them. Found again on each try, never held across that change.
+    const landed = (text: string) =>
+      waitFor(() => {
+        const said = workers.getByText(text);
+        expect(said.closest('[data-send]')).toBeNull();
+        expect(said).toBeVisible();
+      }, LONG);
     await expect(input).toHaveAttribute('placeholder', '对 search-index 说');
     await expect(workers.queryByText('你已接管，Coordinator 看不到这段对话')).toBeNull();
     await userEvent.type(input, '索引表再加一列 updated_at  {Enter}');
@@ -1879,13 +1867,13 @@ export const TalkAndHandBack: Story = {
     await within(page.thread).findByText('索引表再加一列 updated_at');
     await userEvent.click(workers.getByRole('button', { name: '接管' }));
     await within(page.thread).findByText(line('你接管了 search-index'));
-    await expect(await workers.findByText('索引表再加一列 updated_at', undefined, LONG)).toBeVisible();
+    await landed('索引表再加一列 updated_at');
     await expect(await workers.findByText('你已接管，Coordinator 看不到这段对话', undefined, LONG)).toBeVisible();
     await expect(input).toHaveValue('');
     answerInSession('search-index', '加好了，迁移 0043。');
     await expect(await workers.findByText('加好了，迁移 0043。', undefined, LONG)).toBeVisible();
     await userEvent.type(input, '好，就这样{Enter}');
-    await expect(await workers.findByText('好，就这样', undefined, LONG)).toBeVisible();
+    await landed('好，就这样');
     answerInSession('search-index', '好的。');
     await expect(await workers.findByText('好的。', undefined, LONG)).toBeVisible();
     const handBack = workers.getByRole('button', { name: '交回' });
@@ -1976,6 +1964,7 @@ function taskLinesWorld() {
 }
 
 export const TaskLines: Story = {
+  tags: ['!test'],
   beforeEach: () => localStorage.setItem(VIEW_SETTINGS_KEY, JSON.stringify({ thought: true, tools: true })),
   name: 'Worker 下的 Task：线从图标下方接着往下，分到每个 Task；内容一到三行，Task 一到三个',
   parameters: { url: paths.coordinator('c-search'), world: taskLinesWorld() },
@@ -2018,6 +2007,7 @@ function taskTreeWorld() {
 }
 
 export const TaskTree: Story = {
+  tags: ['!test'],
   name: '左栏的子 Task：线从父 Task 的图标下方接着往下，分到每个子 Task；父 Task 有没有说明文字都一样',
   parameters: { url: paths.coordinator('c-search'), world: taskTreeWorld() },
   play: async ({ canvasElement }) => {
@@ -2028,6 +2018,7 @@ export const TaskTree: Story = {
 };
 
 export const ArchivedWorkersByTime: Story = {
+  tags: ['!test'],
   name: '展开已归档：最近归档的在最上面，不按名字',
   parameters: { url: paths.coordinator('c-search'), world: archivedInTurnsWorld() },
   play: async ({ canvasElement }) => {

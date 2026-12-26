@@ -14,6 +14,7 @@ function setup() {
   const sent: Array<{ metadata: TunnelMetadata; body: Uint8Array }> = [];
   const wire = {
     broken: false,
+    buffered: () => 0,
     send(metadata: TunnelMetadata, body?: Uint8Array) {
       if (wire.broken) throw new Error('closed');
       sent.push({ metadata, body: body ?? new Uint8Array() });
@@ -75,6 +76,44 @@ it('gzip 按帧计数，解压交给上层，取消和断开穿过解压流', as
       expect(await new Response(result.body).text()).toBe(data);
       expect(result.wireBytes()).toBe(compressed.length);
     }
+  }
+});
+
+it('大文件等积压消退，小正文先走，进度不回退，取消和关闭都停掉计时', async () => {
+  vi.useFakeTimers();
+  try {
+    for (const abort of [true, false]) {
+      const { http, wire, kinds } = setup();
+      const controller = new AbortController();
+      const progress: number[] = [];
+      const init = { method: 'POST' as const, headers: [], signal: controller.signal };
+      const upload = http.fetch('/api/attachments', { ...init, body: bytes(200000), onSent: (n) => progress.push(n) });
+      const small = http.fetch('/api/message', { ...init, body: bytes(1) });
+      const ended = Promise.allSettled([upload, small]);
+      let queued = 40000;
+      wire.buffered = () => queued;
+      const send = wire.send;
+      wire.send = (frame, data) => {
+        send(frame, data);
+        queued += data?.length ?? 0;
+      };
+      for (const id of [1, 2]) http.receive({ kind: 'credit', direction: 'request', id, bytes: 200000 });
+      expect(kinds(1)).toHaveLength(2);
+      expect(kinds(2)).toContain('end request');
+      for (const n of [0, 200000, 0, 0]) {
+        queued = n;
+        vi.advanceTimersByTime(50);
+      }
+      expect(kinds(1)).toHaveLength(5);
+      expect(progress.at(-1)).toBe(65536);
+      expect(progress).toEqual([...progress].sort((a, b) => a - b));
+      if (abort) controller.abort();
+      http.close();
+      await ended;
+      expect(vi.getTimerCount()).toBe(0);
+    }
+  } finally {
+    vi.useRealTimers();
   }
 });
 

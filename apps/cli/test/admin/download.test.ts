@@ -9,6 +9,7 @@ import { createServer as createTlsServer } from 'node:https';
 import { connect, type AddressInfo, type Socket } from 'node:net';
 import { join } from 'node:path';
 import { updateDispatcherToml } from '../../src/admin/config.ts';
+import type { AdminContext } from '../../src/admin/context.ts';
 import {
   downloadPackage,
   fetchRelease,
@@ -81,9 +82,10 @@ function context(manifestUrl: string, options: TestContextOptions = {}, config: 
   return { ctx, io };
 }
 
-async function get(answers: Answer[], signal?: AbortSignal) {
+async function get(answers: Answer[], signal?: AbortSignal, waits: AdminContext['waits'] = {}) {
   const there = await site(...answers);
   const { ctx } = context(`${there.url}release.json`);
+  Object.assign(ctx.waits!, waits);
   const seen: number[] = [];
   const release = await fetchRelease(ctx);
   const got = await downloadPackage(ctx, release, { progress: (received) => void seen.push(received), signal }).then(
@@ -109,14 +111,15 @@ describe.concurrent('a download', () => {
   });
 
   test('that stands still is given up after a while and taken up', async () => {
-    const { got, asked } = await get([
+    const answers: Answer[] = [
       (_, response, from) => send(response, from, HALF, 'stalls'),
       (_, response, from) => send(response, from),
-    ]);
+    ];
+    // What came at first is slower than this as well: curl does not have to forget it before it sees the standstill.
+    const { got, asked } = await get(answers, undefined, { stallBytes: 1e9 });
     expect(PACKAGE.equals(got as Buffer)).toBe(true);
     expect(asked).toEqual([undefined, `bytes=${HALF}-`]);
-    // curl goes by the last few seconds' average.
-  }, 20_000);
+  });
 
   test('from a host that does not go on from the middle starts over', async () => {
     const { got, asked } = await get([

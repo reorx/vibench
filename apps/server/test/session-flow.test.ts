@@ -1,6 +1,6 @@
 import { BUILT_IN_CLAUDE_RUNTIME } from '../src/domain/claude-runtime.ts';
 import { describe, expect, it } from '@vibench/test-kit';
-import { eq, max } from 'drizzle-orm';
+import { and, eq, gt, max } from 'drizzle-orm';
 import { asReplicaItems } from '@vibench/sessions';
 import { sessionItems } from '../src/db/schema.ts';
 import type { ItemData } from '@vibench/sessions';
@@ -29,6 +29,7 @@ import {
   startedThere,
   startPayloadOf,
 } from './support/engine.ts';
+import { Limits } from './support/issue-bench.ts';
 import { restartDispatcher } from './support/restart.ts';
 import { stopsSessions, turnEnds } from './support/queue.ts';
 import { byEngine } from './support/differences.ts';
@@ -146,7 +147,7 @@ describe('追加消息（PRD 5.2）', () => {
     expect((await getIssue(server, issue.id)).run).toMatchObject({ status: 'error', errorText: failed.run.errorText });
   });
 
-  it('消息原样发送，不裁剪首尾空白', async () => {
+  it('消息原样发送，不裁剪首尾空白；空消息被拒绝；运行中的会话不能恢复', async () => {
     const server = await startTestServer();
     const { dispatcher, sessionId } = await startSession(server);
     const text = '  第一行\n\n第二行\t\n';
@@ -156,23 +157,27 @@ describe('追加消息（PRD 5.2）', () => {
 
     expect((await waitFor(() => given(dispatcher, sessionId)[before], 'the message given')).text).toBe(text);
     expect((await getItems(server, sessionId)).at(-1)).toMatchObject({ kind: 'user_message', text });
+
+    const count = given(dispatcher, sessionId).length;
+    const refused = await server.api.post(`/api/sessions/${sessionId}/messages`, { text: '' });
+
+    expect(refused.status).toBe(400);
+    expect(given(dispatcher, sessionId)).toHaveLength(count);
+
+    const response = await server.api.post(`/api/sessions/${sessionId}/resume`);
+
+    expect(response.status).toBe(409);
+    expect(response.body.error.code).toBe('session_not_resumable');
   });
 
-  it('空消息被拒绝', async () => {
+  it('会话正常结束不算出错；结束后不能发消息（提示先恢复），也不能打断', async () => {
     const server = await startTestServer();
-    const { dispatcher, sessionId } = await startSession(server);
-
-    const before = given(dispatcher, sessionId).length;
-    const response = await server.api.post(`/api/sessions/${sessionId}/messages`, { text: '' });
-
-    expect(response.status).toBe(400);
-    expect(given(dispatcher, sessionId)).toHaveLength(before);
-  });
-
-  it('会话已结束时不能发消息，提示先恢复', async () => {
-    const server = await startTestServer();
-    const { dispatcher, sessionId } = await startSession(server);
+    const { dispatcher, issue, sessionId } = await startSession(server);
     await stoppedByUser(server, dispatcher, sessionId);
+    const current = await getIssue(server, issue.id);
+    expect(current.run).toMatchObject({ status: 'running', errorText: null });
+    expect(current.run.session).toMatchObject({ status: 'ended', endReason: 'stopped', exitCode: 0 });
+
     const before = given(dispatcher, sessionId).length;
 
     const response = await server.api.post(`/api/sessions/${sessionId}/messages`, { text: '继续' });
@@ -180,6 +185,11 @@ describe('追加消息（PRD 5.2）', () => {
     expect(response.status).toBe(409);
     expect(response.body.error.code).toBe('session_not_running');
     expect(given(dispatcher, sessionId)).toHaveLength(before);
+
+    const interrupted = await server.api.post(`/api/sessions/${sessionId}/interrupt`);
+
+    expect(interrupted.status).toBe(409);
+    expect(interrupted.body.error.code).toBe('session_not_running');
   });
 
   it('Dispatcher 不在线时发送失败，不留下消息记录', async () => {
@@ -212,23 +222,15 @@ describe('追加消息（PRD 5.2）', () => {
 });
 
 describe('打断（PRD 5.2）', () => {
-  it('会话不在运行时不能打断', async () => {
+
+  it('用户打断造成的那条 result 不算出错，打断之后下一个回合出的错仍然算出错', async () => {
     const server = await startTestServer();
-    const { dispatcher, sessionId } = await startSession(server);
-    await stoppedByUser(server, dispatcher, sessionId);
-
-    const response = await server.api.post(`/api/sessions/${sessionId}/interrupt`);
-
-    expect(response.status).toBe(409);
-    expect(response.body.error.code).toBe('session_not_running');
-  });
-
-  it('打断之后下一个回合出的错仍然算出错', async () => {
-    const server = await startTestServer();
-    const { dispatcher, sessionId } = await startSession(server);
+    const { dispatcher, issue, sessionId } = await startSession(server);
     await server.api.post(`/api/sessions/${sessionId}/interrupt`);
     const interruptedTurn = { type: 'result', subtype: 'error_during_execution', is_error: true };
     dispatcher.emitMessage(sessionId, interruptedTurn);
+    await dispatcher.waitForAck(sessionId, 2);
+    expect((await getIssue(server, issue.id)).run).toMatchObject({ status: 'running', errorText: null });
     await server.api.post(`/api/sessions/${sessionId}/messages`, { text: '继续' });
 
     dispatcher.emitMessage(sessionId, { ...interruptedTurn, errors: ['boom'] });
@@ -255,60 +257,26 @@ describe('打断（PRD 5.2）', () => {
 });
 
 describe('会话是否在忙', () => {
-  it('回合结束但还有后台任务时，会话仍然在忙', async () => {
+  it('还有后台任务就在忙，清空就空闲；claude 自己开始下一个回合又忙；ambient 的后台任务（例如监视器）不算在工作', async () => {
     const server = await startTestServer();
     const { dispatcher, issue, sessionId } = await startSession(server);
+    const busyAfter = async (seq: number) => {
+      await dispatcher.waitForAck(sessionId, seq);
+      return (await getIssue(server, issue.id)).run.session.busy;
+    };
+    const tasks = (tasks: object[]) => dispatcher.emitMessage(sessionId, { type: 'system', subtype: 'background_tasks_changed', tasks }).seq;
 
     dispatcher.emit('event.session.message.background-tasks', { sessionId, seq: 2 });
-    dispatcher.emit('event.session.message.result', { sessionId, seq: 3 });
-    await dispatcher.waitForAck(sessionId, 3);
-
-    expect((await getIssue(server, issue.id)).run.session.busy).toBe(true);
-  });
-
-  it('ambient 的后台任务（例如监视器）不算在工作', async () => {
-    const server = await startTestServer();
-    const { dispatcher, issue, sessionId } = await startSession(server);
-
-    dispatcher.emitMessage(sessionId, {
-      type: 'system',
-      subtype: 'background_tasks_changed',
-      tasks: [{ task_id: 'w1', task_type: 'monitor', description: 'watch the build', ambient: true }],
-    });
-    dispatcher.emit('event.session.message.result', { sessionId });
-    await dispatcher.waitForAck(sessionId, 3);
-
-    expect((await getIssue(server, issue.id)).run.session.busy).toBe(false);
-  });
-
-  it('后台任务清空并且回合已结束时，会话空闲', async () => {
-    const server = await startTestServer();
-    const { dispatcher, issue, sessionId } = await startSession(server);
-    dispatcher.emitMessage(sessionId, { type: 'system', subtype: 'background_tasks_changed', tasks: [{ id: 't' }] });
-    dispatcher.emit('event.session.message.result', { sessionId });
-
-    dispatcher.emitMessage(sessionId, { type: 'system', subtype: 'background_tasks_changed', tasks: [] });
-    await dispatcher.waitForAck(sessionId, 4);
-
-    expect((await getIssue(server, issue.id)).run.session.busy).toBe(false);
-  });
-
-  it('claude 在后台任务完成后自己开始下一个回合时，会话重新变忙', async () => {
-    const server = await startTestServer();
-    const { dispatcher, issue, sessionId } = await startSession(server);
-    dispatcher.emit('event.session.message.result', { sessionId });
-    await dispatcher.waitForAck(sessionId, 2);
-    expect((await getIssue(server, issue.id)).run.session.busy).toBe(false);
-
-    dispatcher.emit('event.session.message.assistant', { sessionId });
-    await dispatcher.waitForAck(sessionId, 3);
-
-    expect((await getIssue(server, issue.id)).run.session.busy).toBe(true);
+    expect(await busyAfter(dispatcher.emit('event.session.message.result', { sessionId, seq: 3 }).seq)).toBe(true);
+    expect(await busyAfter(tasks([]))).toBe(false);
+    expect(await busyAfter(dispatcher.emit('event.session.message.assistant', { sessionId }).seq)).toBe(true);
+    tasks([{ task_id: 'w1', task_type: 'monitor', description: 'watch the build', ambient: true }]);
+    expect(await busyAfter(dispatcher.emit('event.session.message.result', { sessionId }).seq)).toBe(false);
   });
 });
 
 describe('出错（S12）', () => {
-  it('claude 启动不了时，Issue 变为出错，保存 Dispatcher 给的原始错误文本', async () => {
+  it('claude 启动不了时，Issue 变为出错，保存 Dispatcher 给的原始错误文本；没有会话 ID，不能恢复', async () => {
     const server = await startTestServer();
     const dispatcher = await server.connectDispatcher();
     dispatcher.replyWith('session.start', 'result.session.start.error');
@@ -332,50 +300,14 @@ describe('出错（S12）', () => {
       errorText: 'exec: "claude": executable file not found in $PATH',
     });
     expect(response.body.issue.run.session).toMatchObject({ status: 'failed', busy: false, canResume: false });
+
+    // Claude never reported a session ID: there is nothing to resume.
+    const resumed = await server.api.post(`/api/sessions/${response.body.issue.run.session.id}/resume`);
+    expect(resumed.status).toBe(409);
+    expect(resumed.body.error.code).toBe('session_not_resumable');
   });
 
-  it('Claude Code 未登录时，Issue 变为出错，显示 claude 给出的原始错误文本；进程仍在', async () => {
-    const server = await startTestServer();
-    const { dispatcher, issue, sessionId } = await startSession(server);
-
-    dispatcher.emit('event.session.message.result-error', { sessionId, seq: 2 });
-    await dispatcher.waitForAck(sessionId, 2);
-
-    const current = await getIssue(server, issue.id);
-    expect(current.run).toMatchObject({ status: 'error', errorText: 'Not logged in · Please run /login' });
-    expect(current.run.session).toMatchObject({ status: 'running', busy: false, canResume: false });
-    expect((await getItems(server, sessionId)).at(-1)).toMatchObject({
-      kind: 'turn_end',
-      outcome: 'error',
-      subtype: 'success',
-      errorText: 'Not logged in · Please run /login',
-    });
-  });
-
-  it('回合以错误结束但没有错误文本时，Issue 仍然变为出错', async () => {
-    const server = await startTestServer();
-    const { dispatcher, issue, sessionId } = await startSession(server);
-
-    dispatcher.emitMessage(sessionId, { type: 'result', subtype: 'error_max_turns', is_error: true });
-    await dispatcher.waitForAck(sessionId, 2);
-
-    const current = await getIssue(server, issue.id);
-    expect(current.run.status).toBe('error');
-    expect(current.run.errorText).toContain('error_max_turns');
-  });
-
-  it('用户打断造成的那条 result 不算出错', async () => {
-    const server = await startTestServer();
-    const { dispatcher, issue, sessionId } = await startSession(server);
-    await server.api.post(`/api/sessions/${sessionId}/interrupt`);
-
-    dispatcher.emitMessage(sessionId, { type: 'result', subtype: 'error_during_execution', is_error: true });
-    await dispatcher.waitForAck(sessionId, 2);
-
-    expect((await getIssue(server, issue.id)).run).toMatchObject({ status: 'running', errorText: null });
-  });
-
-  it('claude 进程异常退出时，Issue 变为出错，显示原始错误文本', async () => {
+  it('claude 进程异常退出时，Issue 变为出错，显示原始错误文本；恢复后回到运行中；没有原始文本时用 Dispatcher 的错误说明', async () => {
     const server = await startTestServer();
     const { dispatcher, issue, sessionId } = await startSession(server);
 
@@ -397,41 +329,40 @@ describe('出错（S12）', () => {
       reason: 'failed',
       errorText: 'Invalid API key · Please run /login',
     });
-  });
 
-  it('没有原始错误文本时，用 Dispatcher 的错误说明', async () => {
-    const server = await startTestServer();
-    const { dispatcher, issue, sessionId } = await startSession(server);
+    expect((await getIssue(server, issue.id)).run.session.canResume).toBe(true);
 
-    dispatcher.emit('event.session.ended.failed', {
+    // With words: without them the device engine refuses (resume-without-text).
+    const response = await startedBy(server, server.api.post(`/api/sessions/${sessionId}/resume`, { text: '接着做' }), dispatcher);
+
+    expect(response.body.issue.run).toMatchObject({ status: 'running', errorText: null });
+    expect((await dispatcher.waitForCommand('session.start', 1)).payload).toMatchObject({
+      resume: { agent: 'claude', agentSessionId: CLAUDE_SESSION_ID },
+      firstSeq: 3,
+    });
+
+    // An end without the raw text.
+    const again = dispatcher.emit('event.session.ended.failed', {
       sessionId,
       payload: { reason: 'failed', exitCode: null, error: { message: 'claude was killed' } },
     } as never);
-    await dispatcher.waitForAck(sessionId, 2);
+    await dispatcher.waitForAck(sessionId, again.seq);
 
     expect((await getIssue(server, issue.id)).run.errorText).toBe('claude was killed');
   });
 
-  it('会话正常结束不算出错', async () => {
-    const server = await startTestServer();
-    const { dispatcher, issue, sessionId } = await startSession(server);
-
-    await stoppedByUser(server, dispatcher, sessionId);
-
-    const current = await getIssue(server, issue.id);
-    expect(current.run).toMatchObject({ status: 'running', errorText: null });
-    expect(current.run.session).toMatchObject({ status: 'ended', endReason: 'stopped', exitCode: 0 });
-  });
-
-
-
   it('等不到 Dispatcher 对启动的答复时，Issue 变为出错；之后会话报告启动成功，Issue 回到运行中', async () => {
-    const server = await startTestServer();
+    const limits = new Limits();
+    const server = await startTestServer({}, undefined, { issueSessions: { timers: limits } });
     const dispatcher = await server.connectDispatcher();
     dispatcher.timeOut('session.start');
     const project = await createProject(server);
 
-    const issue = await createIssue(server, project.id, { start: true });
+    const starting = createIssue(server, project.id, { start: true });
+    await dispatcher.waitForCommand('session.start');
+    await waitFor(() => limits.waiting > 0, 'the wait for the start');
+    limits.expire();
+    const issue = await starting;
     // In between: on the device the start goes on, its answer still to come.
     expect(issue.run.status).toBe(byEngine('stop-ack-later', { legacy: 'error', device: 'running' }));
     expect(issue.run.session.status).toBe(byEngine('stop-ack-later', { legacy: 'failed', device: 'starting' }));
@@ -447,12 +378,12 @@ describe('出错（S12）', () => {
 
 describe('出错但进程还在（例如未登录）', () => {
   async function erroredSession() {
-    // Not the whole wait for the end the device engine gives a stop (spec 时限表).
-    const server = await startTestServer({}, undefined, { issueSessions: { stopWaitMs: 300 } });
+    const limits = new Limits();
+    const server = await startTestServer({}, undefined, { issueSessions: { timers: limits } });
     const running = await startSession(server, { description: '给项目加上登录接口' });
     running.dispatcher.emit('event.session.message.result-error', { sessionId: running.sessionId, seq: 2 });
     await running.dispatcher.waitForAck(running.sessionId, 2);
-    return { server, ...running };
+    return { server, limits, ...running };
   }
 
   /** Answers session.stop like the real dispatcher: session.ended goes out before the result. */
@@ -464,10 +395,15 @@ describe('出错但进程还在（例如未登录）', () => {
   }
 
   it('重试时先停掉进程，再用同一个会话重新启动，发送内容不变，事件序号接着之前的', async () => {
-    const { server, dispatcher, issue, sessionId } = await erroredSession();
+    const { server, limits, dispatcher, issue, sessionId } = await erroredSession();
     stopLikeTheDispatcher(dispatcher, sessionId);
 
-    const response = await server.api.post(`/api/issues/${issue.id}/start`);
+    // Nothing says started: the start is answered once its time limit runs out.
+    const retried = server.api.post(`/api/issues/${issue.id}/start`);
+    await dispatcher.waitForCommand('session.start', 1);
+    await waitFor(async () => (await getIssue(server, issue.id)).run.session.status === 'starting', 'the start at the server');
+    limits.expire();
+    const response = await retried;
 
     expect(response.status).toBe(200);
     expect(response.body.startError).toBeNull();
@@ -512,10 +448,13 @@ describe('出错但进程还在（例如未登录）', () => {
   });
 
   it('停不掉进程时不重新启动，Issue 仍是出错，返回停止失败的原因', async () => {
-    const { server, dispatcher, issue } = await erroredSession();
+    const { server, limits, dispatcher, issue } = await erroredSession();
     dispatcher.timeOut('session.stop');
 
-    const response = await server.api.post(`/api/issues/${issue.id}/start`);
+    const refused = server.api.post(`/api/issues/${issue.id}/start`);
+    await waitFor(() => limits.waiting > 0, 'the wait for its end');
+    limits.expire();
+    const response = await refused;
 
     expect(response.status).toBe(byEngine('stop-waits-for-end', { legacy: 200, device: 409 }));
     expect(response.body.error).toMatchObject({ code: 'issue_busy' });
@@ -523,8 +462,22 @@ describe('出错但进程还在（例如未登录）', () => {
     expect(dispatcher.commandsNamed('session.start')).toHaveLength(1);
   });
 
-  it('可以继续发消息，发送成功后 Issue 回到运行中', async () => {
+  it('未登录：Issue 出错，显示 claude 的原始文本，进程仍在所以不能恢复；发消息成功后回到运行中；没有错误文本的错误回合仍然出错', async () => {
     const { server, dispatcher, issue, sessionId } = await erroredSession();
+    const current = await getIssue(server, issue.id);
+    expect(current.run).toMatchObject({ status: 'error', errorText: 'Not logged in · Please run /login' });
+    expect(current.run.session).toMatchObject({ status: 'running', busy: false, canResume: false });
+    expect((await getItems(server, sessionId)).at(-1)).toMatchObject({
+      kind: 'turn_end',
+      outcome: 'error',
+      subtype: 'success',
+      errorText: 'Not logged in · Please run /login',
+    });
+
+    const resumed = await server.api.post(`/api/sessions/${sessionId}/resume`);
+
+    expect(resumed.status).toBe(409);
+    expect(resumed.body.error.code).toBe('session_not_resumable');
 
     const response = await server.api.post(`/api/sessions/${sessionId}/messages`, { text: '再试一次' });
 
@@ -533,6 +486,13 @@ describe('出错但进程还在（例如未登录）', () => {
     // On the device the send answers before the device took it (unknown-delivery-no-toast).
     await waitFor(async () => (await getIssue(server, issue.id)).run.status === 'running' || undefined, 'the issue running');
     expect((await getIssue(server, issue.id)).run).toMatchObject({ status: 'running', errorText: null });
+
+    const ended = dispatcher.emitMessage(sessionId, { type: 'result', subtype: 'error_max_turns', is_error: true });
+    await dispatcher.waitForAck(sessionId, ended.seq);
+
+    const after = await getIssue(server, issue.id);
+    expect(after.run.status).toBe('error');
+    expect(after.run.errorText).toContain('error_max_turns');
   });
 
   it('发送失败时 Issue 仍是出错', async () => {
@@ -552,14 +512,6 @@ describe('出错但进程还在（例如未登录）', () => {
     });
   });
 
-  it('进程还在，所以不能恢复', async () => {
-    const { server, sessionId } = await erroredSession();
-
-    const response = await server.api.post(`/api/sessions/${sessionId}/resume`);
-
-    expect(response.status).toBe(409);
-    expect(response.body.error.code).toBe('session_not_resumable');
-  });
 });
 
 // The user resumes a session with automatic recovery turned off.
@@ -575,36 +527,10 @@ describe('恢复会话（S13）', () => {
     return { server, dispatcher, issue: running.issue, sessionId: running.sessionId };
   }
 
-  it('Dispatcher 重启后会话显示已中断，时间线上有一条记录', async () => {
-    const { server, issue, sessionId } = await interruptedSession();
-
+  it('Dispatcher 重启后显示已中断，时间线上有一条记录；恢复时带的消息原样发送，新事件接着保存，会话回到运行中', async () => {
+    const { server, dispatcher, issue, sessionId } = await interruptedSession();
     expect((await getIssue(server, issue.id)).run.session.status).toBe('interrupted');
     expect((await getItems(server, sessionId)).at(-1)).toMatchObject({ kind: 'session_interrupted' });
-  });
-
-
-  it('恢复后会话继续：新事件接着保存，会话回到运行中', async () => {
-    const { server, dispatcher, issue, sessionId } = await interruptedSession();
-    // With words: without them the device engine refuses (resume-without-text).
-    await startedBy(server, server.api.post(`/api/sessions/${sessionId}/resume`, { text: '接着做' }), dispatcher);
-
-    saysStarted(dispatcher, sessionId);
-    const event = dispatcher.emit('event.session.message.assistant', { sessionId });
-    await dispatcher.waitForAck(sessionId, event.seq);
-
-    expect((await getIssue(server, issue.id)).run.session).toMatchObject({ status: 'running' });
-    const items = await getItems(server, sessionId);
-    expect(kinds(items).filter((kind) => kind !== 'user_message').slice(-4)).toEqual([
-      'session_interrupted',
-      'session_started',
-      'assistant_text',
-      'tool_call',
-    ]);
-    expect(items.at(-3)).toMatchObject({ kind: 'session_started', resumed: true });
-  });
-
-  it('恢复时可以同时发一条消息，原样发送', async () => {
-    const { server, dispatcher, sessionId } = await interruptedSession();
 
     const response = await startedBy(server, server.api.post(`/api/sessions/${sessionId}/resume`, { text: ' 接着做 ' }), dispatcher);
 
@@ -617,23 +543,19 @@ describe('恢复会话（S13）', () => {
       text: ' 接着做 ',
       delivery: 'delivered',
     });
-  });
 
-  it('出错结束的会话也可以恢复，Issue 回到运行中', async () => {
-    const server = await startTestServer();
-    const { dispatcher, issue, sessionId } = await startSession(server);
-    dispatcher.emit('event.session.ended.failed', { sessionId });
-    await dispatcher.waitForAck(sessionId, 2);
-    expect((await getIssue(server, issue.id)).run.session.canResume).toBe(true);
+    const event = dispatcher.emit('event.session.message.assistant', { sessionId });
+    await dispatcher.waitForAck(sessionId, event.seq);
 
-    // With words: without them the device engine refuses (resume-without-text).
-    const response = await startedBy(server, server.api.post(`/api/sessions/${sessionId}/resume`, { text: '接着做' }), dispatcher);
-
-    expect(response.body.issue.run).toMatchObject({ status: 'running', errorText: null });
-    expect((await dispatcher.waitForCommand('session.start', 1)).payload).toMatchObject({
-      resume: { agent: 'claude', agentSessionId: CLAUDE_SESSION_ID },
-      firstSeq: 3,
-    });
+    expect((await getIssue(server, issue.id)).run.session).toMatchObject({ status: 'running' });
+    const items = await getItems(server, sessionId);
+    expect(kinds(items).filter((kind) => kind !== 'user_message').slice(-4)).toEqual([
+      'session_interrupted',
+      'session_started',
+      'assistant_text',
+      'tool_call',
+    ]);
+    expect(items.at(-3)).toMatchObject({ kind: 'session_started', resumed: true });
   });
 
   it('Claude 失败 → 恢复 → 第二次失败：API 与入库历史独立保留两次原因和诊断', async () => {
@@ -694,30 +616,6 @@ describe('恢复会话（S13）', () => {
     ]);
   });
 
-
-  it('运行中的会话不能恢复', async () => {
-    const server = await startTestServer();
-    const { sessionId } = await startSession(server);
-
-    const response = await server.api.post(`/api/sessions/${sessionId}/resume`);
-
-    expect(response.status).toBe(409);
-    expect(response.body.error.code).toBe('session_not_resumable');
-  });
-
-  it('claude 从未报告过会话 ID 的会话不能恢复', async () => {
-    const server = await startTestServer();
-    const dispatcher = await server.connectDispatcher();
-    dispatcher.replyWith('session.start', 'result.session.start.error');
-    const project = await createProject(server);
-    const issue = await createIssue(server, project.id, { start: true });
-
-    const response = await server.api.post(`/api/sessions/${issue.run.session.id}/resume`);
-
-    expect(response.status).toBe(409);
-    expect(response.body.error.code).toBe('session_not_resumable');
-  });
-
   it('Dispatcher 不在线时恢复失败，会话仍是已中断', async () => {
     const { server, dispatcher, issue, sessionId } = await interruptedSession();
     await dispatcher.close();
@@ -760,8 +658,8 @@ describe('Dispatcher 正常退出（S13）', () => {
     return { server, ...running };
   }
 
-  it('shutdown 结束的会话记为已中断，可以恢复，Issue 不变成出错', async () => {
-    const { server, issue } = await shutDownSession();
+  it('shutdown 结束的会话记为已中断，Issue 不出错，等待中的请求仍在等；重新连上不重复记录；恢复时带会话 ID、事件序号和 plan mode', async () => {
+    const { server, dispatcher, issue, sessionId } = await shutDownSession();
 
     const current = await getIssue(server, issue.id);
     expect(current.run).toMatchObject({ status: 'running', errorText: null });
@@ -772,32 +670,21 @@ describe('Dispatcher 正常退出（S13）', () => {
       busy: false,
       canResume: true,
     });
-  });
 
-  it('时间线上记一条"会话已中断"，等待中的请求不作废：仍是等待中，打上 detached', async () => {
-    const { server, sessionId } = await shutDownSession();
-
+    // One entry on the timeline; the pending request is not void: still waiting, detached.
     const items = await getItems(server, sessionId);
     expect(kinds(items).slice(-2)).toEqual(['request', 'session_interrupted']);
     expect(items.at(-2)).toMatchObject({ kind: 'request', state: 'pending', detached: true });
-  });
 
-  it('Dispatcher 重新连上后，会话仍是已中断，时间线上不重复记录', async () => {
-    const { server, dispatcher, sessionId } = await shutDownSession();
     const before = await getItems(server, sessionId);
 
     // The Dispatcher that shut down comes back as a new process.
-    await restartDispatcher(server, dispatcher);
+    const reconnected = await restartDispatcher(server, dispatcher);
 
     expect((await server.api.get(`/api/sessions/${sessionId}`)).body.session.status).toBe('interrupted');
     expect(await getItems(server, sessionId)).toEqual(before);
-  });
 
-  it('恢复时带上 claude 的会话 ID 和下一个事件序号；plan 还没批准，仍以 plan mode 启动', async () => {
-    const { server, dispatcher, sessionId } = await shutDownSession();
-    // The Dispatcher that shut down comes back as a new process.
-    const reconnected = await restartDispatcher(server, dispatcher);
-
+    // The resume carries claude's session ID and the next event's number; the plan is not approved, so still in plan mode.
     // With words: without them the device engine refuses (resume-without-text).
     const response = await startedBy(server, server.api.post(`/api/sessions/${sessionId}/resume`, { text: '接着做' }), reconnected);
 
@@ -818,6 +705,7 @@ describe('Dispatcher 正常退出（S13）', () => {
       firstSeq: 5,
     });
   });
+
 });
 
 describe('会话视图的读取', () => {
@@ -835,20 +723,15 @@ describe('会话视图的读取', () => {
     return { server, ...running };
   }
 
-  it('默认返回最新的一页，按时间从旧到新排列', async () => {
+  it('默认返回最新的一页，按时间从旧到新排列；用 before 向前翻页直到没有更多；用 after 取某一条之后新增的内容', async () => {
     const { server, sessionId } = await sessionWithItems(5);
 
     const { body } = await server.api.get(`/api/sessions/${sessionId}/items?limit=3`);
 
     expect(body.items.map((item: any) => item.text)).toEqual(['第 3 条', '第 4 条', '第 5 条']);
     expect(body.hasMore).toBe(true);
-  });
 
-  it('用 before 向前翻页，直到没有更多', async () => {
-    const { server, sessionId } = await sessionWithItems(5);
-    const latest = (await server.api.get(`/api/sessions/${sessionId}/items?limit=3`)).body;
-
-    const older = (await server.api.get(`/api/sessions/${sessionId}/items?limit=10&before=${latest.items[0].id}`)).body;
+    const older = (await server.api.get(`/api/sessions/${sessionId}/items?limit=10&before=${body.items[0].id}`)).body;
 
     expect(older.items.map((item: any) => item.kind)).toEqual([
       'user_message',
@@ -857,16 +740,13 @@ describe('会话视图的读取', () => {
       'assistant_text',
     ]);
     expect(older.hasMore).toBe(false);
-  });
 
-  it('用 after 取某一条之后新增的内容', async () => {
-    const { server, sessionId } = await sessionWithItems(5);
     const all = await getItems(server, sessionId);
 
-    const { body } = await server.api.get(`/api/sessions/${sessionId}/items?limit=2&after=${all[3].id}`);
+    const { body: next } = await server.api.get(`/api/sessions/${sessionId}/items?limit=2&after=${all[3].id}`);
 
-    expect(body.items.map((item: any) => item.text)).toEqual(['第 3 条', '第 4 条']);
-    expect(body.hasMore).toBe(true);
+    expect(next.items.map((item: any) => item.text)).toEqual(['第 3 条', '第 4 条']);
+    expect(next.hasMore).toBe(true);
   });
 
   /** What an item of each kind holds, as a session's view keeps it. */
@@ -906,22 +786,26 @@ describe('会话视图的读取', () => {
   }
 
   /**
-   * A started session (its first message and session_started) followed by items of these kinds.
-   * `meanwhile`: the kinds of items another session of the project gets in between. Returns the
-   * ids of all the session's items, oldest first.
+   * A started session (its first message and session_started). holds: from then on it has items of these kinds after
+   * those two; the ids of all its items, oldest first. Another session of the project ended three turns of its own,
+   * whose items come in between: they count for nothing here.
    */
-  async function sessionOfKinds(kinds: string[], { meanwhile }: { meanwhile?: string[] } = {}) {
+  async function session() {
     const server = await startTestServer();
-    const running = await startSession(server);
-    if (meanwhile) {
-      // Planning: it starts beside the running issue, which holds the main branch.
-      const other = await startedBy(server, createIssue(server, running.project.id, { description: '另一件事', start: true, planMode: true }));
-      writeKinds(server, other.run.session.id, meanwhile);
-    }
-    writeKinds(server, running.sessionId, kinds);
-    const ids: number[] = (await getItems(server, running.sessionId, '?limit=200')).map((item) => item.id);
-    expect(ids).toHaveLength(kinds.length + 2);
-    return { server, ...running, ids };
+    const { project, sessionId } = await startSession(server);
+    // Planning: it starts beside the running issue, which holds the main branch.
+    const other = await startedBy(server, createIssue(server, project.id, { description: '另一件事', start: true, planMode: true }));
+    writeKinds(server, other.run.session.id, ['turn_end', 'session_ended', 'session_interrupted']);
+    const first: number[] = (await getItems(server, sessionId)).map((item) => item.id);
+    expect(first).toHaveLength(2);
+    const holds = async (kinds: string[]) => {
+      server.runtime.db.delete(asReplicaItems).where(and(eq(asReplicaItems.sessionId, sessionId), gt(asReplicaItems.id, first[1]!))).run();
+      writeKinds(server, sessionId, kinds);
+      const ids: number[] = (await getItems(server, sessionId, '?limit=200')).map((item) => item.id);
+      expect(ids).toHaveLength(kinds.length + 2);
+      return ids;
+    };
+    return { server, sessionId, holds };
   }
 
   /** After the session's first message (ids[0]) and session_started (ids[1]); the comments are positions in ids. */
@@ -944,76 +828,6 @@ describe('会话视图的读取', () => {
     'user_message', // 17
     'assistant_text', // 18
   ];
-
-  it('每一页带着它第一条之前结束了几个回合：不带参数、before、after 都有', async () => {
-    const { server, sessionId, ids } = await sessionOfKinds(TURNS);
-    const page = async (query: string) => (await server.api.get(`/api/sessions/${sessionId}/items${query}`)).body;
-
-    const latest = await page('?limit=2');
-    expect(latest.items.map((item: any) => item.id)).toEqual(ids.slice(17));
-    expect(latest.turnsBefore).toBe(5);
-
-    // The turn_end at 16 is on the page, not before it.
-    const older = await page(`?limit=4&before=${ids[17]}`);
-    expect(older.items.map((item: any) => item.id)).toEqual(ids.slice(13, 17));
-    expect(older.turnsBefore).toBe(4);
-
-    const later = await page(`?limit=3&after=${ids[3]}`);
-    expect(later.items.map((item: any) => item.id)).toEqual(ids.slice(4, 7));
-    expect(later.turnsBefore).toBe(1);
-
-    expect((await page(`?limit=10&before=${ids[3]}`)).turnsBefore).toBe(0);
-  });
-
-  it('turn_end、session_ended、session_interrupted 都结束一个回合，其余的不算；只数这条会话自己的', async () => {
-    // Another session's ends, which come between ids[1] and ids[2], count for nothing here.
-    const { server, sessionId, ids } = await sessionOfKinds(TURNS, {
-      meanwhile: ['turn_end', 'session_ended', 'session_interrupted'],
-    });
-    const firstAfter = async (index: number) =>
-      (await server.api.get(`/api/sessions/${sessionId}/items?limit=1&after=${ids[index - 1]}`)).body.turnsBefore;
-
-    // A page that begins with what is left of a turn after its last message or step (an interrupt,
-    // its end) shows nothing else of it: that turn is counted before the page.
-    expect(await firstAfter(3)).toBe(1);
-    expect(await firstAfter(4)).toBe(1);
-    expect(await firstAfter(5)).toBe(2);
-    expect(await firstAfter(6)).toBe(2);
-    expect(await firstAfter(9)).toBe(3);
-    expect(await firstAfter(12)).toBe(4);
-    expect(await firstAfter(13)).toBe(4);
-    // A message does not end a turn (else 7 would be one of its own), nor does an item the web
-    // cannot show (else 14 would end one).
-    expect(await firstAfter(10)).toBe(3);
-    expect(await firstAfter(15)).toBe(4);
-    expect(await firstAfter(17)).toBe(5);
-  });
-
-  it('打断、调用、文字、会话就绪都不结束回合：它们前后的内容是同一个回合', async () => {
-    const { server, sessionId, ids } = await sessionOfKinds([
-      'tool_call',
-      'interrupt',
-      'assistant_text',
-      'session_started',
-      'tool_call',
-      'turn_end',
-      'user_message',
-    ]);
-    const latest = (await server.api.get(`/api/sessions/${sessionId}/items?limit=1`)).body;
-
-    expect(latest.items.map((item: any) => item.id)).toEqual([ids[8]]);
-    expect(latest.turnsBefore).toBe(1);
-  });
-
-  it('空页的 turnsBefore 为 0', async () => {
-    const { server, sessionId, ids } = await sessionOfKinds(TURNS);
-
-    const pastTheEnd = (await server.api.get(`/api/sessions/${sessionId}/items?after=${ids.at(-1)}`)).body;
-    const beforeTheStart = (await server.api.get(`/api/sessions/${sessionId}/items?before=${ids[0]}`)).body;
-
-    expect(pastTheEnd).toEqual({ items: [], hasMore: false, turnsBefore: 0 });
-    expect(beforeTheStart).toEqual({ items: [], hasMore: false, turnsBefore: 0 });
-  });
 
   /**
    * Blocks with neither a message nor a step: an end alone, or with the session getting ready or
@@ -1041,100 +855,187 @@ describe('会话视图的读取', () => {
     'assistant_text', // 19
   ];
 
-  it('没有消息也没有步骤的块不算回合：连着的空结束、取消后的进程停止、只有会话就绪或打断的块都不占号', async () => {
-    const { server, sessionId, ids } = await sessionOfKinds(UNTURNED);
-    const firstAfter = async (index: number) =>
-      (await server.api.get(`/api/sessions/${sessionId}/items?limit=1&after=${ids[index - 1]}`)).body.turnsBefore;
+  it('每一页第一条之前的回合数：turn_end、session_ended、session_interrupted 各结束一个，只数自己的，空页是 0', async () => {
+    const { server, sessionId, holds } = await session();
+    // 每一页带着它第一条之前结束了几个回合：不带参数、before、after 都有
+    {
+      const ids = await holds(TURNS);
+      const page = async (query: string) => (await server.api.get(`/api/sessions/${sessionId}/items${query}`)).body;
 
-    expect(await firstAfter(4)).toBe(1);
-    expect(await firstAfter(5)).toBe(1);
-    expect(await firstAfter(6)).toBe(1);
-    expect(await firstAfter(9)).toBe(2);
-    expect(await firstAfter(10)).toBe(2);
-    expect(await firstAfter(11)).toBe(2);
-    expect(await firstAfter(12)).toBe(2);
-    expect(await firstAfter(13)).toBe(2);
-    expect(await firstAfter(14)).toBe(2);
-    expect(await firstAfter(15)).toBe(2);
-    expect(await firstAfter(16)).toBe(2);
-    expect(await firstAfter(18)).toBe(3);
-  });
+      const latest = await page('?limit=2');
+      expect(latest.items.map((item: any) => item.id)).toEqual(ids.slice(17));
+      expect(latest.turnsBefore).toBe(5);
 
-  it('页的边界落在空块前后、落在一个回合只剩结束的尾巴上：前面的回合数都接得上', async () => {
-    const { server, sessionId, ids } = await sessionOfKinds(UNTURNED);
-    const page = async (query: string) => (await server.api.get(`/api/sessions/${sessionId}/items${query}`)).body;
+      // The turn_end at 16 is on the page, not before it.
+      const older = await page(`?limit=4&before=${ids[17]}`);
+      expect(older.items.map((item: any) => item.id)).toEqual(ids.slice(13, 17));
+      expect(older.turnsBefore).toBe(4);
 
-    const latest = await page('?limit=2');
-    expect(latest.items.map((item: any) => item.id)).toEqual(ids.slice(18));
-    expect(latest.turnsBefore).toBe(3);
+      const later = await page(`?limit=3&after=${ids[3]}`);
+      expect(later.items.map((item: any) => item.id)).toEqual(ids.slice(4, 7));
+      expect(later.turnsBefore).toBe(1);
 
-    // Starting at the 1st turn's end, before the empty ends: the page holds nothing of that turn but
-    // its end, so the turn is counted before the page, and the next one the page shows is the 2nd.
-    const ends = await page(`?limit=3&before=${ids[6]}`);
-    expect(ends.items.map((item: any) => item.id)).toEqual(ids.slice(3, 6));
-    expect(ends.turnsBefore).toBe(1);
-    // So with the 3rd turn's end.
-    const third = await page(`?limit=2&before=${ids[19]}`);
-    expect(third.items.map((item: any) => item.id)).toEqual(ids.slice(17, 19));
-    expect(third.turnsBefore).toBe(3);
-
-    // Starting at an empty end, and right after the empty ends.
-    expect((await page(`?limit=2&before=${ids[11]}`)).turnsBefore).toBe(2);
-    expect((await page(`?limit=3&after=${ids[5]}`)).turnsBefore).toBe(1);
-
-    // Within an empty block: its start before the page does not make it a turn.
-    const within = await page(`?limit=1&before=${ids[12]}`);
-    expect(within.items.map((item: any) => item.id)).toEqual([ids[11]]);
-    expect(within.turnsBefore).toBe(2);
-  });
-
-  it('/clear 的回合只剩「上下文已清空」和结束：页从这里开始，这个回合算在前面', async () => {
-    const { server, sessionId, ids } = await sessionOfKinds([
-      'assistant_text', // 2
-      'turn_end', // 3: the 1st turn
-      'user_message', // 4: /clear
-      'context_cleared', // 5
-      'turn_end', // 6: the 2nd
-      'user_message', // 7
-    ]);
-    const firstAfter = async (index: number) =>
-      (await server.api.get(`/api/sessions/${sessionId}/items?limit=1&after=${ids[index - 1]}`)).body.turnsBefore;
-
-    expect(await firstAfter(4)).toBe(1);
-    expect(await firstAfter(5)).toBe(2);
-    expect(await firstAfter(7)).toBe(2);
-  });
-
-  it('会话开头就结束：只有会话就绪和结束的第一块不算回合', async () => {
-    const { server, sessionId, ids } = await sessionOfKinds(['user_message', 'assistant_text', 'turn_end', 'user_message']);
-    // The session's first two items, its message and session_started, become a start and an end.
-    for (const [index, kind] of [[0, 'session_started'], [1, 'session_ended']] as const) {
-      server.runtime.db.update(sessionItems).set({ kind, data: STORED[kind]! }).where(eq(sessionItems.id, ids[index]!)).run();
+      expect((await page(`?limit=10&before=${ids[3]}`)).turnsBefore).toBe(0);
     }
-    const firstAfter = async (index: number) =>
-      (await server.api.get(`/api/sessions/${sessionId}/items?limit=1&after=${ids[index - 1]}`)).body.turnsBefore;
 
-    expect(await firstAfter(2)).toBe(0);
-    expect(await firstAfter(5)).toBe(1);
+    // turn_end、session_ended、session_interrupted 都结束一个回合，其余的不算；只数这条会话自己的
+    {
+      // Another session's ends, which come between ids[1] and ids[2], count for nothing here.
+      const ids = await holds(TURNS);
+      const firstAfter = async (index: number) =>
+        (await server.api.get(`/api/sessions/${sessionId}/items?limit=1&after=${ids[index - 1]}`)).body.turnsBefore;
+
+      // A page that begins with what is left of a turn after its last message or step (an interrupt,
+      // its end) shows nothing else of it: that turn is counted before the page.
+      expect(await firstAfter(3)).toBe(1);
+      expect(await firstAfter(4)).toBe(1);
+      expect(await firstAfter(5)).toBe(2);
+      expect(await firstAfter(6)).toBe(2);
+      expect(await firstAfter(9)).toBe(3);
+      expect(await firstAfter(12)).toBe(4);
+      expect(await firstAfter(13)).toBe(4);
+      // A message does not end a turn (else 7 would be one of its own), nor does an item the web
+      // cannot show (else 14 would end one).
+      expect(await firstAfter(10)).toBe(3);
+      expect(await firstAfter(15)).toBe(4);
+      expect(await firstAfter(17)).toBe(5);
+    }
+
+    // 空页的 turnsBefore 为 0
+    {
+      const ids = await holds(TURNS);
+
+      const pastTheEnd = (await server.api.get(`/api/sessions/${sessionId}/items?after=${ids.at(-1)}`)).body;
+      const beforeTheStart = (await server.api.get(`/api/sessions/${sessionId}/items?before=${ids[0]}`)).body;
+
+      expect(pastTheEnd).toEqual({ items: [], hasMore: false, turnsBefore: 0 });
+      expect(beforeTheStart).toEqual({ items: [], hasMore: false, turnsBefore: 0 });
+    }
   });
 
-  it('Server 停掉后台任务的一行不算回合内容：空闲时写的孤儿那一行单独成块时不占号', async () => {
-    // The orphan stopped after the 1st turn ended, then the dispatcher went down before claude woke.
-    const { server, sessionId, ids } = await sessionOfKinds(['assistant_text', 'turn_end', 'background_stopped', 'session_interrupted', 'session_started', 'user_message', 'assistant_text']);
-    const firstAfter = async (index: number) =>
-      (await server.api.get(`/api/sessions/${sessionId}/items?limit=1&after=${ids[index - 1]}`)).body.turnsBefore;
+  it('没有消息也没有步骤的块不算回合，页的边界落在它前后也接得上', async () => {
+    const { server, sessionId, holds } = await session();
+    // 没有消息也没有步骤的块不算回合：连着的空结束、取消后的进程停止、只有会话就绪或打断的块都不占号
+    {
+      const ids = await holds(UNTURNED);
+      const firstAfter = async (index: number) =>
+        (await server.api.get(`/api/sessions/${sessionId}/items?limit=1&after=${ids[index - 1]}`)).body.turnsBefore;
 
-    expect(await firstAfter(4)).toBe(1);
-    expect(await firstAfter(7)).toBe(1);
-    expect((await server.api.get(`/api/sessions/${sessionId}/items?limit=2`)).body.turnsBefore).toBe(1);
+      expect(await firstAfter(4)).toBe(1);
+      expect(await firstAfter(5)).toBe(1);
+      expect(await firstAfter(6)).toBe(1);
+      expect(await firstAfter(9)).toBe(2);
+      expect(await firstAfter(10)).toBe(2);
+      expect(await firstAfter(11)).toBe(2);
+      expect(await firstAfter(12)).toBe(2);
+      expect(await firstAfter(13)).toBe(2);
+      expect(await firstAfter(14)).toBe(2);
+      expect(await firstAfter(15)).toBe(2);
+      expect(await firstAfter(16)).toBe(2);
+      expect(await firstAfter(18)).toBe(3);
+    }
+
+    // 页的边界落在空块前后、落在一个回合只剩结束的尾巴上：前面的回合数都接得上
+    {
+      const ids = await holds(UNTURNED);
+      const page = async (query: string) => (await server.api.get(`/api/sessions/${sessionId}/items${query}`)).body;
+
+      const latest = await page('?limit=2');
+      expect(latest.items.map((item: any) => item.id)).toEqual(ids.slice(18));
+      expect(latest.turnsBefore).toBe(3);
+
+      // Starting at the 1st turn's end, before the empty ends: the page holds nothing of that turn but
+      // its end, so the turn is counted before the page, and the next one the page shows is the 2nd.
+      const ends = await page(`?limit=3&before=${ids[6]}`);
+      expect(ends.items.map((item: any) => item.id)).toEqual(ids.slice(3, 6));
+      expect(ends.turnsBefore).toBe(1);
+      // So with the 3rd turn's end.
+      const third = await page(`?limit=2&before=${ids[19]}`);
+      expect(third.items.map((item: any) => item.id)).toEqual(ids.slice(17, 19));
+      expect(third.turnsBefore).toBe(3);
+
+      // Starting at an empty end, and right after the empty ends.
+      expect((await page(`?limit=2&before=${ids[11]}`)).turnsBefore).toBe(2);
+      expect((await page(`?limit=3&after=${ids[5]}`)).turnsBefore).toBe(1);
+
+      // Within an empty block: its start before the page does not make it a turn.
+      const within = await page(`?limit=1&before=${ids[12]}`);
+      expect(within.items.map((item: any) => item.id)).toEqual([ids[11]]);
+      expect(within.turnsBefore).toBe(2);
+    }
   });
 
-  it('只有 claude 的提问（没有那次调用）的块也算回合：拿不准的条目算内容', async () => {
-    const { server, sessionId, ids } = await sessionOfKinds(['turn_end', 'session_started', 'request', 'session_interrupted', 'user_message']);
-    const latest = (await server.api.get(`/api/sessions/${sessionId}/items?limit=1`)).body;
+  it('哪些条目不结束回合、哪些块算回合', async () => {
+    const { server, sessionId, holds } = await session();
+    // 打断、调用、文字、会话就绪都不结束回合：它们前后的内容是同一个回合
+    {
+      const ids = await holds([
+        'tool_call',
+        'interrupt',
+        'assistant_text',
+        'session_started',
+        'tool_call',
+        'turn_end',
+        'user_message',
+      ]);
+      const latest = (await server.api.get(`/api/sessions/${sessionId}/items?limit=1`)).body;
 
-    expect(latest.items.map((item: any) => item.id)).toEqual([ids[6]]);
-    expect(latest.turnsBefore).toBe(2);
+      expect(latest.items.map((item: any) => item.id)).toEqual([ids[8]]);
+      expect(latest.turnsBefore).toBe(1);
+    }
+
+    // /clear 的回合只剩「上下文已清空」和结束：页从这里开始，这个回合算在前面
+    {
+      const ids = await holds([
+        'assistant_text', // 2
+        'turn_end', // 3: the 1st turn
+        'user_message', // 4: /clear
+        'context_cleared', // 5
+        'turn_end', // 6: the 2nd
+        'user_message', // 7
+      ]);
+      const firstAfter = async (index: number) =>
+        (await server.api.get(`/api/sessions/${sessionId}/items?limit=1&after=${ids[index - 1]}`)).body.turnsBefore;
+
+      expect(await firstAfter(4)).toBe(1);
+      expect(await firstAfter(5)).toBe(2);
+      expect(await firstAfter(7)).toBe(2);
+    }
+
+    // Server 停掉后台任务的一行不算回合内容：空闲时写的孤儿那一行单独成块时不占号
+    {
+      // The orphan stopped after the 1st turn ended, then the dispatcher went down before claude woke.
+      const ids = await holds(['assistant_text', 'turn_end', 'background_stopped', 'session_interrupted', 'session_started', 'user_message', 'assistant_text']);
+      const firstAfter = async (index: number) =>
+        (await server.api.get(`/api/sessions/${sessionId}/items?limit=1&after=${ids[index - 1]}`)).body.turnsBefore;
+
+      expect(await firstAfter(4)).toBe(1);
+      expect(await firstAfter(7)).toBe(1);
+      expect((await server.api.get(`/api/sessions/${sessionId}/items?limit=2`)).body.turnsBefore).toBe(1);
+    }
+
+    // 只有 claude 的提问（没有那次调用）的块也算回合：拿不准的条目算内容
+    {
+      const ids = await holds(['turn_end', 'session_started', 'request', 'session_interrupted', 'user_message']);
+      const latest = (await server.api.get(`/api/sessions/${sessionId}/items?limit=1`)).body;
+
+      expect(latest.items.map((item: any) => item.id)).toEqual([ids[6]]);
+      expect(latest.turnsBefore).toBe(2);
+    }
+
+    // 会话开头就结束：只有会话就绪和结束的第一块不算回合
+    {
+      const ids = await holds(['user_message', 'assistant_text', 'turn_end', 'user_message']);
+      // The session's first two items, its message and session_started, become a start and an end.
+      for (const [index, kind] of [[0, 'session_started'], [1, 'session_ended']] as const) {
+        server.runtime.db.update(sessionItems).set({ kind, data: STORED[kind]! }).where(eq(sessionItems.id, ids[index]!)).run();
+      }
+      const firstAfter = async (index: number) =>
+        (await server.api.get(`/api/sessions/${sessionId}/items?limit=1&after=${ids[index - 1]}`)).body.turnsBefore;
+
+      expect(await firstAfter(2)).toBe(0);
+      expect(await firstAfter(5)).toBe(1);
+    }
   });
 
   it('展开工具调用时，得到完整的参数和结果', async () => {

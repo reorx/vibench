@@ -368,6 +368,44 @@ it('看一遍 Flag 的那一轮，查询数不随 Flag 和它们关联的 Task �
   expect(many.count).toBe(few.count);
 });
 
+/** 文件的检查又看一遍、没有新的要列的那一轮：每个文件用户都没打开过，前一次已经列过。别的时钟都推到很远。 */
+async function fileRound(files: number) {
+  const far = 1_000 * 3_600_000;
+  const { db, coordinator, queries, connect } = await measuredServer({
+    ...{ stallSilentMs: far, stallTurnMs: far, waitCheckMs: far, idleRemindMs: far, conversationIdleMs: far },
+    ...{ quietMs: far, questionRemindMs: far, taskCheckMs: far, flagCheckMs: far, fileCheckMs: 60_000 },
+  });
+  seedWorkers(db, 'one', { archived: files, active: 1 });
+  for (let n = 1; n <= files; n++)
+    db.insert(crdArtifacts)
+      .values({
+        ...{ coordinatorId: 'one', n, version: 1, worker: `w${n}`, sessionId: `one-w${n}`, turn: 1, entry: n * 2 + 1 },
+        ...{ title: `文件 ${n}`, path: `/repo/${n}.md`, name: `${n}.md`, mime: 'text/markdown', size: 1 },
+        ...{ sha256: '', fileId: `f${n}`, forUser: '按钮的文字', createdAt: at },
+      })
+      .run();
+  connect();
+  const listed = () =>
+    coordinator.coordinators
+      .thread('one', { limit: 1_000 })
+      .flatMap(({ content }) => (content.event === 'file_check' ? [content] : []));
+  const looked = () => coordinator.coordinators.get('one')!.fileCheckedAt;
+  for (let minute = 2; minute <= 24 * 60; minute += 2) {
+    const before = looked();
+    const count = queries(() => coordinator.coordinators.tick(new Date(Date.parse(at) + minute * 60_000)));
+    // 第一次把它们都列出来，下一次还是看一遍，没有新的。
+    if (before && looked() !== before) return { count, listed: listed().map(({ files }) => (files as unknown[]).length) };
+  }
+  throw new Error('一天里没有看过两次文件');
+}
+
+it('看一遍文件的那一轮，查询数不随用户没打开过的文件增加', async () => {
+  const few = await fileRound(4);
+  const many = await fileRound(40);
+  expect([few.listed, many.listed]).toEqual([[4], [40]]);
+  expect(many.count).toBe(few.count);
+});
+
 it('文件等用户审阅时，一轮时钟的查询数也不随文件和 Worker 增加', async () => {
   const few = await idleRound({ archived: 5, active: 6 }, true);
   const archived = await idleRound({ archived: 50, active: 6 }, true);

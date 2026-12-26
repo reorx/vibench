@@ -1,3 +1,4 @@
+import { uploads } from '../features/attachments/uploads.ts';
 import { z } from 'zod';
 import type { AttachmentItems, DraftAttachment } from '../features/attachments/use-attachment-draft.ts';
 import { ApiError } from './api/client.ts';
@@ -211,6 +212,10 @@ export interface ComposerSlot {
 export function composerUploads(slot: ComposerSlot, projectId: string | null): AttachmentItems {
   return {
     get: () => slot.get()?.attachments ?? [],
+    editText(change) {
+      const draft = slot.get();
+      if (draft && !draft.pending) slot.set({ ...draft, text: change(draft.text) });
+    },
     set(change) {
       const latest = slot.get() ?? startDraft(projectId);
       if (latest.pending) return;
@@ -220,13 +225,17 @@ export function composerUploads(slot: ComposerSlot, projectId: string | null): A
       if (before.length === after.length && before.every((item, i) => item === after[i])) return;
       slot.set({ ...latest, attachments: after });
       for (const file of after) {
-        const url = file.url;
-        if (!url || before.some((old) => old.url === url)) continue;
+        let url = file.url;
+        if (before.some((old) => old.key === file.key)) continue;
         // Keep previews across unmounts. attachmentDraft revokes individual removals.
         const release = slot.subscribe(() => {
           const next = slot.get();
-          if (!next) URL.revokeObjectURL(url);
-          if (!next?.attachments.some((item) => item.url === url)) release();
+          const current = next?.attachments.find((item) => item.key === file.key);
+          if (!current) {
+            uploads.cancel(file.key);
+            if (!next && url) URL.revokeObjectURL(url);
+            release();
+          } else url = current.url;
         });
       }
     },

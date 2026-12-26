@@ -100,6 +100,7 @@ type Calls = Pick<
   | 'markCoordinatorActive'
   | 'markCoordinatorRead'
   | 'markCoordinatorDeputySeen'
+  | 'markCoordinatorArtifactOpened'
   | 'inspectContext'
   | 'getCoordinatorThread'
   | 'searchCoordinator'
@@ -257,6 +258,14 @@ function autopilotChange(input: unknown): boolean {
     (on !== undefined || minutes !== undefined) &&
     !Object.keys(unknown).length
   );
+}
+
+/** The Server's noticeMute (apps/server/src/http/schemas.ts): until a time, or `null` until the user turns it off. */
+function noticeMuteChange(input: unknown): boolean {
+  if (typeof input !== 'object' || input === null) return input === null;
+  const { until, ...unknown } = input as Record<string, unknown>;
+  const time = typeof until === 'string' && /^\d{4}-\d\d-\d\dT.*(Z|[+-]\d\d:\d\d)$/.test(until) && !Number.isNaN(Date.parse(until));
+  return (until === null || time) && !Object.keys(unknown).length;
 }
 
 const ended = () => apiError({ status: 409, code: 'coordinator_ended', message: '这个 Coordinator 已经结束' });
@@ -807,6 +816,18 @@ export function coordinatorCalls(stage: Stage): Calls {
         record.deputySeenSeq = Math.max(record.deputySeenSeq ?? 0, seq);
         return { deputySeenSeq: record.deputySeenSeq };
       }),
+    // markArtifactOpened (packages/coordinator): the first time counts, and only then is anybody told.
+    markCoordinatorArtifactOpened: (id, { n, version }) =>
+      stage.answer('markCoordinatorArtifactOpened', () => {
+        const record = coordinatorOf(stage, id);
+        const held = record.demo.work.artifacts.find((each) => each.n === n && each.version === version);
+        if (!held) throw notFound();
+        if (held.unopened) {
+          held.unopened = false;
+          pushCoordinator(stage, id);
+        }
+        return {};
+      }),
     listCoordinatorWorkerItems: (id, name, ordinal, query) =>
       stage.answer('listCoordinatorWorkerItems', () => {
         const worker = coordinatorOf(stage, id).demo.work.workers.find((held) => held.name === name);
@@ -1236,22 +1257,32 @@ export function coordinatorCalls(stage: Stage): Calls {
       });
     },
     updateCoordinator: (id, input) => {
-      const { title, quotaAlerts: on, autopilot, ...unknown } = input;
+      const { title, quotaAlerts: on, autopilot, noticeMute: mute, ...unknown } = input;
       stage.coordinatorWrites.push({
         call: 'update',
         id,
         ...(title !== undefined && { text: title }),
         ...(on !== undefined && { quotaAlerts: on }),
         ...(autopilot !== undefined && { autopilot }),
+        ...(mute !== undefined && { noticeMute: mute }),
       });
       return stage.answer('updateCoordinator', () => {
         const record = open(stage, id);
-        const none = title === undefined && on === undefined && autopilot === undefined;
-        const typed = ['string', 'undefined'].includes(typeof title) && ['boolean', 'undefined'].includes(typeof on);
-        if (none || !typed || Object.keys(unknown).length || (autopilot !== undefined && !autopilotChange(autopilot)))
-          throw invalid('Give a title, quotaAlerts or autopilot');
+        const none = [title, on, autopilot, mute].every((each) => each === undefined);
+        const typed =
+          ['string', 'undefined'].includes(typeof title) &&
+          ['boolean', 'undefined'].includes(typeof on) &&
+          (autopilot === undefined || autopilotChange(autopilot)) &&
+          (mute === undefined || noticeMuteChange(mute));
+        if (none || !typed || Object.keys(unknown).length)
+          throw invalid('Give a title, quotaAlerts, autopilot or noticeMute');
         const problem = title === undefined ? null : checkTitle(title);
         if (problem) throw invalid(problem);
+        const since = stage.now();
+        if (mute?.until && Date.parse(mute.until) <= Date.parse(since))
+          throw invalid('选的时间已经过了，请核对这台设备的时间');
+        if (mute !== undefined)
+          record.noticeMute = mute && { until: mute.until && new Date(mute.until).toISOString(), since };
         const switched = on !== undefined && on !== (record.quotaAlerts ?? true);
         if (switched) record.quotaAlerts = on;
         if (autopilot) record.autopilot = { ...(record.autopilot ?? { on: false, reviewMinutes: 30 }), ...autopilot };

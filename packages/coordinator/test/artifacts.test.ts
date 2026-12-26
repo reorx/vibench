@@ -33,8 +33,11 @@ async function world(
   );
   await w.settle();
   const sid = currentSession(w.db, id, 'builder')!.sessionId;
-  const submit = (args: unknown, session = sid) =>
-    w.coordinators.callToolAsync({ coordinatorId: id, sessionId: session }, 'submit_artifact', args);
+  const submit = (args: object, session = sid) =>
+    w.coordinators.callToolAsync({ coordinatorId: id, sessionId: session }, 'submit_artifact', {
+      kind: 'other',
+      ...args,
+    });
   const calls = () => w.thread(id).filter((e) => e.kind === 'worker.call');
   const artifacts = () =>
     w.db.select().from(crdArtifacts).where(eq(crdArtifacts.coordinatorId, id)).orderBy(asc(crdArtifacts.entry)).all();
@@ -280,7 +283,7 @@ describe('submit_artifact', () => {
     const t = await world();
     t.device.dirs.add('/work/app/dir');
     t.device.write('/work/app/big.bin', 'x');
-    const refused: [unknown, string][] = [
+    const refused: [object, string][] = [
       [{ path: 'missing.md', title: 'x' }, artifactRefusalText({ kind: 'path_not_found' })],
       [{ path: 'dir', title: 'x' }, artifactRefusalText({ kind: 'not_a_file' })],
       [{ path: '~/x.md', title: 'x' }, artifactRefusalText({ kind: 'home_unknown' })],
@@ -412,7 +415,7 @@ describe('submit_artifact', () => {
       jsonrpc: '2.0',
       id,
       method: 'tools/call',
-      params: { name: 'submit_artifact', arguments: { path, title: path } },
+      params: { name: 'submit_artifact', arguments: { kind: 'other', path, title: path } },
     });
     const worker = { who: 'worker', name: 'builder', role: 'advisor' } as const;
     const out = t.w.coordinators.mcp(t.id, worker, t.sid, [call(1, 'a.md'), call(2, 'b.md')]);
@@ -436,7 +439,7 @@ describe('submit_artifact', () => {
         jsonrpc: '2.0',
         id: 1,
         method: 'tools/call',
-        params: { name: 'submit_artifact', arguments: { path: 'a.md', title: 'a' } },
+        params: { name: 'submit_artifact', arguments: { kind: 'other', path: 'a.md', title: 'a' } },
       },
       { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'create_task', arguments: {} } },
     ]);
@@ -861,7 +864,10 @@ it('shares versions across Workers, pins turn links, questions and Router links,
   await w.settle();
   const sessionId = currentSession(w.db, other, 'writer')!.sessionId;
   expect(
-    await w.coordinators.callToolAsync({ coordinatorId: other, sessionId }, 'submit_artifact', args),
+    await w.coordinators.callToolAsync({ coordinatorId: other, sessionId }, 'submit_artifact', {
+      kind: 'other',
+      ...args,
+    }),
   ).toMatchObject({ text: expect.stringMatching(/^A1-1\./) });
 });
 

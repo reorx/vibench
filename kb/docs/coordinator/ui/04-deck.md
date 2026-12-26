@@ -112,9 +112,9 @@ https://claude.ai/artifact/HJNSKBmby4aRzcRc8xZ4Dk （Design 类型）。源文�
 - 只列 Coordinator 里的事：Question 组、一次请你审阅的文件、挡着工作的 Flag、Router 停下了。默认不分组，等得最久的在上，不写排序的说明。画布上的「Issue 事件」那一组（D372）没有了：Issue 执行会话里等你的事只在 Signal Box 里，菜单里有件数。
 - 标题右边两个图标按钮（2026-12-23，画布没画，原型见 `kb/plans/2026-12-23-waiting-list-group/index.md`）：按 Coordinator 分组，换成从新到旧。规则见[中栏的等待和工作页](../../web/home-and-projects.md#中栏的等待和工作页)。
 - 一行（D401）：
-  - 左边状态图标，和第一行文字居中对齐：Question 是琥珀色的 `waiting_user`，请你审阅的是琥珀色的文件（2026-12-22，画布没画），Flag 是一面琥珀色的旗子，Router 停下了是红色的 `error`。
+  - 左边状态图标，和第一行文字居中对齐：Question 是琥珀色的 `waiting_user`，请你审阅的是琥珀色的文件（2026-12-22，画布没画；方案和结果各有图标，见 `02-work.md`「审阅一个文件」），Flag 是一面琥珀色的旗子，Router 停下了是红色的 `error`。
   - 第一行是这件事：Q4、F2、Q2–Q3、#198 这些标号和标题同色同字号，是标题的一部分，不高亮、不能单独点。
-  - 第二行只写是哪个 Coordinator 的，不写细节，细节进去看。请你审阅的例外，后面接「要你看：…」。分组时不写是谁的，只有请你审阅的还有第二行。
+  - 第二行只写是哪个 Coordinator 的，不写细节，细节进去看。请你审阅的例外，先写「方案等你批准」「2 份结果等你看」，后面接「要你看：…」。分组时不写是谁的，只有请你审阅的还有第二行。
   - 右边上面是等了多久（琥珀色），下面是 Project（「全部」时才有，分组时写在组名右边）。
 - 点一行进到它的工作页：Question 打开那一组的答题面板，请你审阅的打开查看器，Flag 在左栏定位到它，停下了停在那一块。不能在 Deck 上直接回答（PRD「不做的事」）。
 - 没有时一行灰字「没有在等你的事」。
@@ -122,9 +122,9 @@ https://claude.ai/artifact/HJNSKBmby4aRzcRc8xZ4Dk （Design 类型）。源文�
 ### 进行中的 Coordinator
 
 - 一行一个，默认最近有活动的在上，不写排序的说明。标题右边有和「等你处理」一样的两个图标按钮（2026-12-25，画布没画，原型见 `kb/plans/2026-12-25-coordinator-list-sort/index.md`）：按 Project 分组，换成最久没动的在上。规则见[中栏的等待和工作页](../../web/home-and-projects.md#中栏的等待和工作页)。和「等你处理」之间的空白和输入框到「等你处理」一样（约 40）。
-- 一行：左边 state 图标；第一行 `title`，后面灰字是它带着的 Issue 的编号；第二行「N 个在工作」，后面接「等你 N」（琥珀色）或「Router 停下了」（红色），再后面是灰字「deputy 定了 4 题」「autopilot」（同首页，`01-home.md`）；右边上面是最近一次活动的时间，下面是 Project（「全部」时才有，D402；分组时写在组名上，这里空着）。
+- 一行：左边 state 图标；第一行 `title`，后面灰字是它带着的 Issue 的编号；第二行「N 个在工作」，后面接「等你 N」（琥珀色）或「Router 停下了」（红色），再后面是灰字「deputy 定了 4 题」「autopilot」「静音到 19:27」（同首页，`01-home.md`）；右边上面是最近一次活动的时间，下面是 Project（「全部」时才有，D402；分组时写在组名上，这里空着）。
 - 点一行进到它的工作页。
-- 悬停出 ⋯，在时间下面，盖住 Project 名，时间一直看得到。点开是「结束」；配置文件里写了额度提醒的规则时，上面多一项「关闭额度提醒」，关着时写「打开额度提醒」，只管这一个 Coordinator，没成功的原因写在行下面。会打断事情的先确认，确认浮在 ⋯ 下面。结束的留在原处变灰，⋯ 换成「重新打开」。原型在 `kb/plans/2026-12-22-deck-end-coordinator/mockups/end-coordinator.html`，规则见 `kb/docs/web/home-and-projects.md`。
+- 悬停出 ⋯，在时间下面，盖住 Project 名，时间一直看得到。点开是「静音通知」（带二级菜单，2026-12-25，见 `kb/docs/web/notifications.md`「静音一个 Coordinator」）和「结束」；配置文件里写了额度提醒的规则时，中间多一项「关闭额度提醒」，关着时写「打开额度提醒」，只管这一个 Coordinator，没成功的原因写在行下面。会打断事情的先确认，确认浮在 ⋯ 下面。结束的留在原处变灰，⋯ 换成「重新打开」。原型在 `kb/plans/2026-12-22-deck-end-coordinator/mockups/end-coordinator.html`，规则见 `kb/docs/web/home-and-projects.md`。
 - 下面折起「最近结束的 · N」，展开后 `title` 是灰的，第二行写哪天 end 的，悬停出「重新打开」，和 ⋯ 同一个位置。
 
 ### 打开的 Issue

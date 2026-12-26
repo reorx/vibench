@@ -15,7 +15,7 @@ tags:
 在 `apps/e2e` 里，前提和日志见 `apps/e2e/AGENTS.md`：
 
 - `pnpm e2e`（`VIBENCH_E2E=1`）：全部场景，包括真实 Agent 的和托管的。`pnpm e2e -t "S12"` 只跑名字里带 S12 的。
-- `pnpm test:hosted`（根目录也有）：只跑托管 Web 和隧道的浏览器检查，不要 Agent。只跑一个文件：`pnpm test:hosted test/<文件>`。根目录的 `pnpm test:hosted --changed [<基准>]` 按改动挑文件（基准默认 `HEAD`，含未提交、未跟踪的文件），规则在 `apps/e2e/src/hosted-changes.ts`：只有托管专属的代码挑检查，日常开发不跑；`test:all` 跑全部。发布前（`deploy_all.sh`）默认跑全部，可按组跳过，见[部署文档](deployment.md#一次发布全部)。
+- `pnpm test:hosted`（根目录也有）：只跑托管 Web 和隧道的浏览器检查，不要 Agent。只跑一个文件：`pnpm test:hosted test/<文件>`。根目录的 `pnpm test:hosted --changed [<基准>]` 按改动挑文件（基准默认 `HEAD`，含未提交、未跟踪的文件），规则在 `apps/e2e/src/hosted-changes.ts`：只有托管专属的代码挑检查。发布前（`deploy_all.sh`）默认跑全部，可按组跳过，见[部署文档](deployment.md#一次发布全部)。
 - Codex 的场景要 `VIBENCH_CODEX_E2E=1`。没有 Claude 额度时加 `VIBENCH_SKIP_CLAUDE_E2E=1`，跳过所有用到 Claude 的场景；这样通过不代表 Claude 的路径通过。
 - `pnpm test` 不带这些开关，只跑不用 Agent 的单元测试（`check-transcripts`、Agent 选择、产物、PNG、中继等，看文件名）。
 - 全程用 Sonnet 时运行 `VIBENCH_E2E_REPORTER_MODEL=claude-sonnet-5 pnpm e2e`。主场景和托管检查的做事会话都用 Sonnet。这个变量只覆盖 `configureReporter` 的默认模型，S19 仍单独指定 Sonnet 5.5。
@@ -95,7 +95,8 @@ tags:
 | 1、11、21 | 没配对过的浏览器从 `#offer=` 链接配对、注册：fragment 立即清掉，token 不出现在请求、帧和控制台 | hosted |
 | 12 | `wrong-key`：整页「无法验证…的身份」，公钥不变、不自动重试；错的公钥握手失败 | hosted、tunnel |
 | 13 | 重放、篡改、换序、超长的记录：通道关闭、没有业务效果，页面自己开新隧道 | hosted、tunnel |
-| 14 | 隧道里碰不到 Dispatcher、Agent、CLI 接口和密码登录，伪造头没用 | tunnel |
+| 13a | 真实中转同时传 3 个 4 MiB 文件，测试主机暂停 5 秒再恢复，三份都传完，通道不断 | tunnel |
+| 14 | 隧道里碰不到 Dispatcher、Agent、CLI 接口和密码登录，伪造头没用；本机入口带伪造的 ingress 头仍是本机入口：密码照常，通行密钥接口 403 `tunnel_required`（配对 spec 的 3） | tunnel |
 | 16、W1 | Mac 版本旧时可复制升级命令，升级后自动连上，不刷新。Mac 先升级时提示网页还没有这个版本，不刷新。中转明文谎报版本不起作用，版本不同不派发业务帧 | hosted、tunnel |
 | 17 | `drop-response`：写只执行一次，页面「结果未确认」后读到结果 | hosted、tunnel |
 | 18 | 匿名连接超限、控制帧洪泛、持续的 `host_busy`：只关掉滥用的那条，已登录页面和主机的控制连接不受影响（参考设备上的同一检查已删，洪泛另由 Server 的 `tunnel-data.test.ts` 守着） | hosted |
@@ -123,20 +124,14 @@ tags:
 
 | 编号 | 守什么 |
 |---|---|
-| 1 | 系统面板取消：留在确认页，什么都没用掉，再点就能注册 |
-| 1 | 用不了的链接（别的中转、格式不对、过长等）：fragment 清掉，说「打开的链接用不了」，没有发起连接 |
-| 1、2 | 已配对的浏览器打开新链接：配对和登录不变，链接没用掉 |
-| 1 | 用过的、作废的、主机不认的链接各自说明，只给「已有通行密钥，直接登录」 |
-| 1 | 两个标签页停在同一链接：先配好的留下，另一个跟上，主机上只有一把钥匙 |
-| 2 | 清过网站数据：用过的链接找到主机直接登录；新链接点添加时命中排除列表，直接登录 |
-| 2 | 注册回包丢失：「结果未确认」，主机上恰好一把 |
-| 2 | 选项和注册之间断隧道：新隧道上带预认证 cookie 注册成功；之间 Server 重启：旧选项被拒，再试成功 |
-| 2 | 中转 60 秒结束匿名配对后，新隧道上注册成功（要 `pnpm e2e`） |
+| 1、2 | 两个标签页停在同一链接：先配好的留下，另一个跟上，主机上只有一把钥匙；再打开新链接，配对和登录不变，链接没用掉 |
+| 2 | 清过网站数据：用过的链接找到主机，用已有的钥匙直接登录 |
 | 2 | 别的主机的钥匙（两台主机同一个 RP）：提示换一把，不让浏览器忘掉它 |
-| 4 | 删钥匙、改密码、登录到期：对应的通道和推送流由主机关闭，页面回登录页；别的登录不受影响 |
+| 4 | 删钥匙：它的登录的通道和推送流由主机关闭，页面回登录页；别的登录不受影响 |
 | 4 | 页面开着时钥匙被删：再登录被拒，让系统忘掉这把钥匙，可以重新配对 |
-| 5 | 「断开这台主机」：所有标签页忘掉配对、登录、草稿；中转不在、两个标签页同时断开也一样 |
-| 3 | 本机入口：密码照常，伪造的 ingress 头没用，通行密钥接口 403 `tunnel_required` |
+| 5 | 「断开这台主机」：所有标签页忘掉配对、登录、草稿 |
+
+其余情形由便宜的测试守着：取消、用不了的链接、注册回包丢失、选项之后断隧道或 Server 重启在 `apps/web/test/pairing-flow.test.ts`，页面上的文字和按钮在 `apps/web/test/pair-page.test.tsx`，退出、改密码、到期时关哪些通道在 `apps/server/test/revocation.test.ts`，主机不在线或两个标签页同时断开在 `apps/web/test/tunnel-disconnect.test.ts`。
 
 ### 推送（`test/hosted-push.test.ts`、`test/hosted-push.e2e.test.ts`）
 

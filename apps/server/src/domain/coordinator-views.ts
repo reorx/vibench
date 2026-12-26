@@ -132,6 +132,7 @@ export function coordinatorSummaries(
       }),
       attentionCount: attention.length,
       autopilot: row.autopilotSince !== null,
+      noticeMute: row.noticeMute,
       deputySeenSeq: reader?.marks.get(id)?.deputySeq ?? null,
       deputyUnseen: unseen && (unseen.get(id) ?? 0),
     };
@@ -262,7 +263,7 @@ export function attentionByCoordinator(tx: Tx, sources: { id: string; since: str
 }
 
 function reviewAttention({ entry, at, note, artifacts }: ReviewRequest): OtherAttention {
-  const files = artifacts.map(({ id, title, forUser }) => ({ id, title, forUser }));
+  const files = artifacts.map(({ id, title, forUser, kind }) => ({ id, title, forUser, kind }));
   return { kind: 'review', entry, artifacts: files, note, since: at, due: null };
 }
 
@@ -366,8 +367,12 @@ export function artifactViews(api: Coordinators, id: string): CoordinatorArtifac
     files: a.files,
     createdAt: a.createdAt,
     forUser: a.forUser,
+    kind: a.kind,
+    follows: a.follows,
+    followedBy: a.followedBy,
     about: a.about,
     page: a.page && { kind: pageKind(a.page), ...pageCounts(a.page) },
+    unopened: a.unopened,
   }));
 }
 

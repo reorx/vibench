@@ -8,7 +8,6 @@
   },
   "scripts": {
     "test": "mise exec -- node scripts/test-run.ts unit",
-    "test:remote": "mise exec -- node scripts/remote-test.ts",
     "test:stories": "mise exec -- node scripts/test-run.ts stories",
     "test:hosted": "mise exec -- node scripts/test-run.ts hosted",
     "test:deploy": "mise exec -- node scripts/test-run.ts deploy",
@@ -16,6 +15,7 @@
     "typecheck": "mise exec -- node scripts/test-lock.ts pnpm typecheck:deploy ::: pnpm -r typecheck --",
     "typecheck:deploy": "pnpm --dir apps/server exec tsc -p ../../deploy/tsconfig.json",
     "verified": "mise exec -- node scripts/verified.ts",
+    "pitfalls": "mise exec -- node scripts/pitfalls.ts",
     "check:terminology": "mise exec -- node scripts/residual.ts",
     "api:contract": "node scripts/api-contract.ts",
     "hosted": "mise exec -- node deploy/hosted/cli.ts hosted",

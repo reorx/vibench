@@ -22,7 +22,7 @@
 
 | 命令（在本目录） | 做什么 |
 |---|---|
-| `pnpm test` | 全部测试，只跑一个文件用 `pnpm test test/<文件>`。`binary.test.ts` 照 `build` 的选项（字节码、define）编译几个二进制到系统临时目录（每个约 75 MB），用完删掉。 |
+| `pnpm test` | 全部测试，只跑一个文件用 `pnpm test test/<文件>`。`binary.test.ts` 照 `build` 的选项（字节码、define）编译几个二进制到系统临时目录（每个约 75 MB），用完删掉；根目录的 `pnpm test --changed` 只在改到它守的文件时跑它（`scripts/test-run.ts` 的 `BINARY`）。 |
 | `pnpm typecheck` | 类型检查。 |
 | `pnpm build` | 编译到 `dist/vibench`，dev 的 Server 发给设备的就是它（`/cli/download/darwin-arm64`）。`build:darwin-x64`、`build:linux-x64`、`build:linux-arm64` 编译到 `dist/<平台>/vibench`，除了目标平台和 `build` 一字不差（`test/build.test.ts`）；`darwin-x64` 的签名是失效的，重新签名后才能运行。`build:test-break` 只给 `pnpm release build --test-break server-start` 用：编出的 `__server` 一启动就退出 1。 |
 | `pnpm install-local` | 先编译，再装到 `<VIBENCH_HOME>/bin/vibench`，替换已有文件；没设 `VIBENCH_HOME` 时是 `~/.vibench.dev`，即 dev 会话用的那份。根目录是正式的 `~/.vibench` 就拒绝。**会写真实的 `~/.vibench.dev`，开发任务和测试不要运行它**；测试用 `bun scripts/install-local.ts <二进制>` 加临时的 `HOME` 或 `VIBENCH_HOME`。见实现说明「手动安装」。 |
@@ -56,7 +56,7 @@
 | `src/admin/` 其余 | 一件事一个文件，多数看名字就知道。猜不到的：`context.ts`（`AdminContext`：路径、终端、包的运行方式、服务、Mac 的事实，测试换成假的）、`launcher.ts`（`service-run`）、`underway.ts`、`recovery.ts`（升级中断后等待和自动恢复）、`package.ts`（解包、核对）、`state.ts`（`run/state.json`、`run/upgrade.json`、`current`/`previous`、锁）、`node-admin.ts`（跑版本目录自己的 `db-tools` 和当前版本的 Server 脚本：它的 `bin/vibench`，带 `node/` 的旧版本是它的 Node）、`owner.ts`（owner socket）、`ops.ts`（user、relay、logs、service、运维命令）、`unattended.ts`（`status` 的无人值守检查）、`io.ts`（问答、确认）。 |
 | `scripts/install.ts`、`install-local.ts` | 原子安装 `installLocal` 和手动安装入口。正式目录始终拒绝，由安装版的升级命令管理。 |
 | `test/support/` | 假 Server（`/agent/v1` 和 `/cli/download`）、用 `@vibench/http` 类型写的示例数据、在独立进程里运行 CLI 的辅助函数。 |
-| `test/admin/support/` | 假发布包（`fake-package.ts`）、`testContext()`（临时根目录、预先写好的回答、假 `launchctl`、固定的 Mac 事实，服务是真的 `service-run` 进程）、`installedHost()`（setup 之后的样子）。 |
+| `test/admin/support/` | 假发布包（`fake-package.ts`）、`testContext()`（临时根目录、预先写好的回答、假 `launchctl`、固定的 Mac 事实，服务是真的 `service-run` 进程）、`installedHost()`（setup 之后的样子）、`instantInstalled()`（同样的主机，不起进程，新用例用它）。 |
 
 ## 会话外的命令行客户端
 

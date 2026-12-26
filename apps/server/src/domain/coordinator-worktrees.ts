@@ -4,6 +4,7 @@ import { and, eq, isNull, or } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import { issues, issueWorktrees, projects } from '../db/schema.ts';
 import type { DispatcherGateway } from '../gateway/gateway.ts';
+import { WORKTREE_REMOVE_TIMEOUT_MS } from './worktree-removal.ts';
 
 // The git worktrees of the Coordinators (kb/plans/2026-12-25-coordinator-worktrees.md): the device's own commands, as they
 // are. Which worktree is whose is recorded by the Coordinator package. The worktrees of Issues are domain/issue-sessions/worktrees.ts.
@@ -23,7 +24,15 @@ export function coordinatorWorktrees(db: Db, gateway: Pick<DispatcherGateway, 's
       return gateway.sendCommand(deviceId, 'worktree.create', payload);
     },
     status: (deviceId, payload) => gateway.sendCommand(deviceId, 'worktree.status', payload),
-    remove: (deviceId, payload) => gateway.sendCommand(deviceId, 'worktree.remove', payload),
+    remove: (deviceId, payload) =>
+      gateway.sendCommand(deviceId, 'worktree.remove', payload, WORKTREE_REMOVE_TIMEOUT_MS),
+    waitForRemoval<T>(pending: Promise<T>, ms: number) {
+      let timer: ReturnType<typeof setTimeout>;
+      const deadline = new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), ms);
+      });
+      return Promise.race([pending, deadline]).finally(() => clearTimeout(timer));
+    },
   };
 }
 

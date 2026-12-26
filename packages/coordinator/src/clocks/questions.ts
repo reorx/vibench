@@ -4,6 +4,7 @@ import { coordinatorRow } from '../context.ts';
 import { userActivity } from '../notices.ts';
 import type { Tx } from '../host.ts';
 import { anyOpenQuestion, questions } from '../components/questions.ts';
+import { commonKind } from '../components/artifacts.ts';
 import { reviewRequests } from '../components/reviews.ts';
 import { entryId } from '../entry-id.ts';
 import { waitsForUser } from '../components/deputy.ts';
@@ -66,6 +67,7 @@ export function questionClock(ctx: Ctx, tx: Tx, coordinatorId: string, now: stri
   const reopenedAt = coordinatorRow(tx, coordinatorId)?.reopenedAt ?? null;
   if (Date.parse(now) < Date.parse(questionNextAt(base, reminders.k, reopenedAt, ctx.limits))) return;
 
+  const files = requests.flatMap((request) => request.artifacts);
   recordNotice(tx, {
     coordinatorId,
     event: 'question_reminder',
@@ -74,7 +76,8 @@ export function questionClock(ctx: Ctx, tx: Tx, coordinatorId: string, now: stri
     payload: {
       ...oldest.words,
       count: open.length,
-      files: requests.reduce((sum, request) => sum + request.artifacts.length, 0),
+      files: files.length,
+      filesKind: commonKind(files),
       waitedMs: Date.parse(now) - Date.parse(oldest.since),
     },
     at: now,

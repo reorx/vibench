@@ -28,6 +28,21 @@ export const API_FLAG_CHECK = {
 } as const;
 
 /**
+ * API 212 (kb/plans/2026-12-25-unreviewed-artifacts/index.md). Which files submitted for the user they have not opened:
+ * the pages mark them, and the Router is told of those nobody has asked the user to look at.
+ */
+export const API_UNOPENED_ARTIFACTS = {
+  opened:
+    'PUT /api/coordinators/:id/artifacts/:n/versions/:version/opened, no body, answers {}; the first time is kept, again changes nothing; 404 not_found without that version. Sent when a viewer shows the version. Versions from before the update count as opened',
+  detail:
+    'artifacts[].unopened: the latest version of a page or a file with forUser, not opened, its content not cleared',
+  record:
+    'system.event file_check { everyMs, files: { id: A<n>-<version>, page: as artifacts[].page, task: { id, status } | null, submittedAt, dealt: { id, state: lgtm|comments } | null }[] }, expects act, links the files; each version once; none when a look finds nothing',
+  preference: 'router.checks.fileEveryMs? in ms, null the default; absent in older snapshots',
+  meta: 'meta.checks.fileEveryMs: in force now, the file’s or the default; workHours govern this check too',
+} as const;
+
+/**
  * API 196 (kb/plans/2026-12-23-in-app-update/transaction.md T6). Between the start of a new version and its
  * confirmation the Server takes nothing: whatever was asked did not happen, and the page may ask again.
  */
@@ -1120,6 +1135,7 @@ export const API_COORDINATORS = {
       'quiet',
       'task_check',
       'flag_check',
+      'file_check',
       'quota_alert',
       'quota_recovered',
       'worktree_recycled',
@@ -1645,6 +1661,18 @@ export const API_ROUTES = [
     method: 'GET',
     path: '/api/coordinators/:id/artifacts/:key/page',
     requests: ["c.req.param('id')", "c.req.param('key')"],
+    statuses: ['200'],
+  },
+  {
+    method: 'PUT',
+    path: '/api/coordinators/:id/artifacts/:n/versions/:version/opened',
+    requests: [
+      "parse(coordinatorOrdinalParam, c.req.param('n'))",
+      "c.req.param('n')",
+      "parse(coordinatorOrdinalParam, c.req.param('version'))",
+      "c.req.param('version')",
+      "c.req.param('id')",
+    ],
     statuses: ['200'],
   },
   {
@@ -2613,6 +2641,9 @@ export const API_IDLE_RELEASE = {
  * by hand is the idle release's (409 session_not_idle); ending a process group is only for one that
  * belongs to no live session in the latest sample (409 process_not_unattributed), and found gone counts
  * as ended.
+ * API 211 (kb/plans/2026-12-25-compute-usage/process-panel.md): a session's row names the process that used the
+ * most CPU over the last sample interval and its start, with the values of secret parameters masked; null when all
+ * were idle, on a first sample, and from a dispatcher older than protocol v54.
  */
 export const API_DEVICE_MONITOR = {
   device: { processes: ['count', 'rssBytes', 'unattributed'] },
@@ -2625,6 +2656,7 @@ export const API_DEVICE_MONITOR = {
   release: 'POST /api/sessions/:sessionId/release',
   end: 'POST /api/devices/:id/processes/:pid/end',
   states: ['working', 'idle'],
+  busiest: { fields: ['command', 'commandSince'], nullable: true, maxLength: 200 },
   waitingFor: ['question', 'plan', 'other', 'reply'],
   reasons: ['session_not_alive', 'leftover'],
   errors: { session_not_idle: 409, process_not_unattributed: 409, dispatcher_offline: 503 },
@@ -3122,6 +3154,28 @@ export const API_NOTIFICATION_SOUNDS = {
     sound_limit_reached: 409,
     request_too_large: 413,
   },
+} as const;
+
+/**
+ * API 213 (kb/plans/2026-12-25-notification-sound/coordinator-mute.md): a Coordinator whose notices the user is told of
+ * on no device: no `notice` event and no Web Push, of any of the six types. Over, or turned off, what came meanwhile is
+ * not sent; what still waits is told by the next question_reminder. Its attention, states and Thread are as ever.
+ */
+export const API_NOTICE_MUTE = {
+  patch:
+    'PATCH /api/coordinators/:id { noticeMute? }: { until: ISO time to come | null } mutes, null until turned off; null turns it off. Together with the other fields all or nothing; writes nothing on the Thread',
+  read: 'noticeMute { until: string|null, since } | null of a summary, of a Deck row (ended ones too) and of a row of /api/deck/attention: as it was set, also once it is over, so the reader compares until with now',
+  push: ['coordinator.updated', 'deck.changed'],
+  errors: { 'until not to come': '400 invalid_request', ended: '409 coordinator_ended' },
+} as const;
+
+/** API 214: report types and links between acceptance pages and plan pages. */
+export const API_COORDINATOR_REPORTS = {
+  artifact: { kind: ['plan', 'result', null], follows: '{ artifact, approved } | null', followedBy: 'string[]' },
+  page: 'optional follows on acceptance pages',
+  unopened: 'includes plans and results even without forUser',
+  attention: 'artifacts[].kind',
+  push: 'review.kind and question.filesKind are the common report kind, null if mixed, absent or unknown',
 } as const;
 
 /**

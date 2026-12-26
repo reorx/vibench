@@ -37,6 +37,18 @@ export class FakeWorktrees implements CoordinatorWorktrees {
   private readonly held = new Set<Kind>();
   private readonly waiting: { kind: Kind; go(): void }[] = [];
 
+  waitMs = 0;
+  elapsed = () => {};
+  waitForRemoval<T>(pending: Promise<T>, ms: number): Promise<T | null> {
+    this.waitMs = ms;
+    return Promise.race([
+      pending,
+      new Promise<null>((resolve) => {
+        this.elapsed = () => resolve(null);
+      }),
+    ]);
+  }
+
   usable = () => this.git;
 
   /** The next call of a kind answers this instead. */
@@ -133,8 +145,10 @@ export class FakeWorktrees implements CoordinatorWorktrees {
     if (error) return error;
     const { path, branch, force, deleteMergedBranch, preserveTmpTo } = payload;
     const directory = this.directories.get(path);
-    if (directory?.dirty && !force) return failed('worktree_dirty', `worktree has uncommitted changes: ${path}`, ' M a.ts');
-    const preserved = directory?.tmp && preserveTmpTo ? preserveTmpTo : null;
+    if (directory?.dirty && !force)
+      return failed('worktree_dirty', `worktree has uncommitted changes: ${path}`, ' M a.ts');
+    const preserved =
+      preserveTmpTo && (directory ? directory.tmp : this.copied.has(preserveTmpTo)) ? preserveTmpTo : null;
     if (preserved) this.copied.set(preserved, path);
     this.directories.delete(path);
     const merged = !this.branches.has(branch) || (deleteMergedBranch && this.branches.get(branch)!.ahead === 0);

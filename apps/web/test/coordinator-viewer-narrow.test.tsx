@@ -87,8 +87,8 @@ test('在一项上写到一半，拉窄再拉宽，来回两次：查看器一�
   }
 });
 
-test('在完整的 plan 的一段上写到一半，拉窄再拉宽：还是那个文件，写的字都在', async () => {
-  fireEvent.click(within(viewer()!).getByRole('button', { name: '打开完整的 plan' }));
+test('在完整的方案的一段上写到一半，拉窄再拉宽：还是那个文件，写的字都在', async () => {
+  fireEvent.click(within(viewer()!).getByRole('button', { name: '打开完整的方案' }));
   const heading = await body.findByRole('heading', { level: 2, name: '三个范围' }, LONG);
   fireEvent.pointerDown(heading, { button: 0 });
   document.getSelection()!.selectAllChildren(heading);

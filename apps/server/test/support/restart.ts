@@ -1,3 +1,4 @@
+import type { Limits } from './issue-bench.ts';
 import { type AskedQuestion, composeReply } from '@vibench/prompts';
 import type { FakeDispatcher } from './fake-dispatcher.ts';
 import { type TestServer, getItems, startSession, startTestServer } from './harness.ts';
@@ -94,11 +95,13 @@ export interface RestartOptions {
   autoResume?: boolean;
   /** How long the device engine waits for a session to stop before it starts another (stop-waits-for-end). */
   stopWaitMs?: number;
+  /** The time limits of the service, when the test lets them run out. */
+  timers?: Limits;
 }
 
-function startServer({ stopWaitMs, ...config }: RestartOptions): Promise<TestServer> {
+function startServer({ stopWaitMs, timers, ...config }: RestartOptions): Promise<TestServer> {
   return startTestServer(config, undefined, {
-    ...(stopWaitMs === undefined ? {} : { issueSessions: { stopWaitMs } }),
+    issueSessions: { ...(stopWaitMs === undefined ? {} : { stopWaitMs }), ...(timers && { timers }) },
   });
 }
 

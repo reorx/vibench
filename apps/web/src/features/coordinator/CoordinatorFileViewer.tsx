@@ -8,7 +8,7 @@ import { isMarkablePage, isPicture } from '@/features/files/markable.ts';
 import { coordinatorSource } from '@/features/files/source.ts';
 import { useNow } from '@/features/workbench/use-now.ts';
 import { sidesOf } from '@/lib/acceptance-page.ts';
-import { artifactId, artifactKind, versionsOf } from '@/lib/coordinator-artifacts.ts';
+import { artifactId, artifactKind, KIND_WORDS, listedKind, versionsOf } from '@/lib/coordinator-artifacts.ts';
 import { heldTask } from '@/lib/coordinator-reviews.ts';
 import { AcceptancePage } from './AcceptancePage.tsx';
 import { AnnotatedText } from './AnnotatedText.tsx';
@@ -18,10 +18,11 @@ import type { FileView } from './CoordinatorWorkPage.tsx';
 import { MarkBar, MarkBox, MarkButton, MarkHint } from './Marking.tsx';
 import { MarkingFiles } from './MarkLayer.tsx';
 import { LeaveBox, ReviewBar, ReviewSend } from './ReviewSend.tsx';
-import { ReviewActs, ReviewAsk, ReviewTabs, ReviewTell } from './ReviewViewer.tsx';
+import { KindBar, ReviewActs, ReviewAsk, ReviewTabs, ReviewTell } from './ReviewViewer.tsx';
 import { useStable } from './stable.ts';
 import { type SaveBox, UnsavedWords } from './unsaved-words.ts';
 import { type AnnotatedPassages, useAnnotating } from './use-annotating.ts';
+import { useArtifactOpened } from './use-artifact-opened.ts';
 import { useMarking } from './use-marking.ts';
 import { useReviewing } from './use-reviewing.ts';
 import { ViewerHead } from './ViewerHead.tsx';
@@ -34,7 +35,7 @@ import { isViewerWindow } from './window.ts';
  * the device offline, it opens the same. A file the user attached has the plain head (name, size, type).
  * An Artifact has three rows, whose heights hold for every file (kb/plans/2026-12-23-review-together/index.md): what
  * the files are for, the one shown and sending (ViewerHead.tsx, ReviewSend.tsx); a tab each, when there is more than
- * one; what to check and what can be done with it (ReviewViewer.tsx). On a phone all that is pressed is at the
+ * one; what kind it is, what to check and what can be done with it (ReviewViewer.tsx). On a phone all that is pressed is at the
  * bottom. What the user says of it stands beside it (意见, AnnotationPanel.tsx), and what of it they mark lies over it
  * (Marking.tsx). An acceptance page and a plan page are drawn as such (AcceptancePage.tsx). It fills the window, over the
  * work page as on a page by itself (ArtifactPage.tsx). Reads
@@ -47,6 +48,7 @@ export function CoordinatorFileViewer({
   index,
   onIndex,
   onVersion,
+  onArtifact,
   onClose,
   onWorker,
   focus,
@@ -90,6 +92,7 @@ export function CoordinatorFileViewer({
   /** One that came along with it is open over it. */
   const member = shown ? broughtAt(shown.files, trail, index) : undefined;
   const version = shown && artifactId(shown);
+  useArtifactOpened(coordinatorId, shown);
   const tellMember = useStable(() => onMember?.(member?.path));
   useEffect(() => tellMember(), [tellMember, version, member?.path]);
   const page = useAcceptancePage(coordinatorId, isPage ? artifactId(shown!) : undefined);
@@ -173,6 +176,7 @@ export function CoordinatorFileViewer({
     if (reviewing?.standing.to?.artifact === id && reviewing.standing.tone !== 'old') annotating?.showPanel();
     settled(() => onVersion(id));
   };
+  const toArtifact = onArtifact && ((id: string) => void (keep() && settled(() => onArtifact(id))));
   const toWorker = (name: string) => keep() && onWorker(name);
   /** It is a file that takes marks, whether it is read yet or not. */
   const marksExpected =
@@ -196,7 +200,9 @@ export function CoordinatorFileViewer({
       reviewing={reviewing}
       annotating={annotating}
       list={list}
+      wide={wide}
       onVersion={toVersion}
+      onArtifact={toArtifact}
       onComments={read}
     >
       {wide && acts ? (
@@ -265,7 +271,7 @@ export function CoordinatorFileViewer({
         onIndex={reviewing ? reviewing.go : onIndex}
         onClose={leave}
         markdown={annotated}
-        body={drawn ? { name: shown.page!.kind === 'plan' ? 'plan 页' : '验收页', drawn } : undefined}
+        body={drawn ? { name: KIND_WORDS[listedKind(shown)], drawn } : undefined}
         trail={[
           trail,
           (next) => {
@@ -308,7 +314,7 @@ export function CoordinatorFileViewer({
             <>
               <ReviewTabs reviewing={reviewing} wide={wide} />
               <ReviewTell reviewing={reviewing} />
-              {wide ? ask : null}
+              {wide ? ask : <KindBar artifact={shown} reviewing={reviewing} annotating={annotating} list={list} />}
             </>
           ) : undefined
         }

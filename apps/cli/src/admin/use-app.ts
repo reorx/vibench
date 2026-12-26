@@ -849,7 +849,7 @@ export async function useAppCommand(ctx: AdminContext, options: UseAppOptions = 
   const probeConfigAccess = options.deps?.probeConfigAccess ?? defaultProbeConfigAccess;
 
   if (!dispatcherConfigured(ctx)) {
-    throw new Error(`本机尚未配置 Dispatcher（找不到 ${ctx.paths.dispatcherToml}），请先运行 vibench setup。`);
+    throw new Error('本机尚未配对 Dispatcher，请先运行 vibench setup。');
   }
   const dispatcherPlistFile = plistPath(ctx.osHome, LABELS.dispatcher);
   if (!existsSync(dispatcherPlistFile)) {

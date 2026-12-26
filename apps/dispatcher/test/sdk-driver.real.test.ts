@@ -20,7 +20,6 @@ import { DriverStartError } from '../src/agents/interface.ts';
 import { SdkDriver } from '../src/agents/claude/sdk-driver.ts';
 import { resolveClaudePath } from '../src/config.ts';
 import { createLogger } from '../src/log.ts';
-import { type AskedQuestion as Asked, type GivenAnswer, type Revision, composeLaunch, composeReply } from '@vibench/prompts';
 import { archiveTranscripts } from './support/transcripts.ts';
 import { claudeProxy } from './support/claude-proxy.ts';
 
@@ -117,29 +116,49 @@ function twoQuestions(input: Record<string, unknown>): [AskedQuestion, AskedQues
   return [single, multi];
 }
 
-// What the Server sends for these requests comes from @vibench/prompts (composeReply): the answer to
-// one question, the rejection with the user's comment, and, when the process that asked went away
-// with its dispatcher, the answer or the annotations as an ordinary message to the resumed claude with
-// the Server's sentence in front (F5 in kb/docs/claude-code-behavior.md).
+// ---- what the Server sends ----
+// Written out here as packages/prompts composes it (composeReply, composeLaunch), without depending on that package:
+// a change in its wording would otherwise run all of the Dispatcher's tests. These tests are about what claude does
+// with a text of this shape, not about the wording: the answer to one question, the rejection with the user's
+// comment, and, when the process that asked went away with its dispatcher, the answer or the annotations as an
+// ordinary message to the resumed claude with the Server's sentence in front (F5 in kb/docs/claude-code-behavior.md).
 
-/** A question's options as the Server reads them, for its answer. */
-function choices(question: AskedQuestion): Pick<Asked, 'labels' | 'multiSelect'> {
-  return { labels: question.options.map((option) => option.label), multiSelect: question.multiSelect === true };
+/** An answer to one question, the labels in the question's order and the user's own words after them. */
+function answerText(question: AskedQuestion, answer: { labels: string[]; custom?: string }): string {
+  const labels = question.options.map((option) => option.label).filter((label) => answer.labels.includes(label));
+  return [...labels, ...(answer.custom === undefined ? [] : [answer.custom])].join(', ');
 }
 
-/** One question's answer as the Server puts it in claude's answer to the request. */
-function answerText(question: Pick<Asked, 'labels' | 'multiSelect'>, answer: Pick<GivenAnswer, 'labels' | 'custom'>): string {
-  return composeReply({ kind: 'answer', question, answer });
+/** Answers with a comment on them all, by the question's place in the request: a denial, or a message when detached. */
+function answersText(questions: AskedQuestion[], labels: Record<number, string[]>, comment: string | undefined, detached: boolean): string {
+  const list = questions.flatMap((question, index) => [
+    `- "${question.question}"`,
+    labels[index] ? `  Answer: ${answerText(question, { labels: labels[index] })}` : '  (No answer provided)',
+  ]);
+  const intro = detached
+    ? 'The AskUserQuestion call you made before this session was interrupted never got its result. Here are my answers to those questions; continue from them and do not ask the same questions again.'
+    : "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). To tell you how to proceed, the user said:";
+  return `${intro}${comment === undefined ? '' : `\n${comment}`}\n\nQuestions asked:\n${list.join('\n')}`;
 }
 
-/** What the Server sends for a plan sent back: the reason it is denied with, or a message once claude no longer waits (detached). */
-function revisionText(review: Revision, detached: boolean): string {
-  return composeReply({ kind: 'revision', agent: 'claude', native: true, detached, review });
+/** A plan sent back: the reason it is denied with, or a message once claude no longer waits (detached). */
+function revisionText(comment: string, annotations: PlanAnnotation[], detached: boolean): string {
+  const intro =
+    'The ExitPlanMode call you made before this session was interrupted never got its result. Here is my feedback on the plan you submitted with it. Revise the plan file accordingly, then call ExitPlanMode again.';
+  const quoted = annotations
+    .toSorted((a, b) => a.start - b.start)
+    .map((a) => `${a.quote.replace(/^/gm, '> ')}\n${a.comment}`);
+  return [...(detached ? [intro] : []), comment, ...quoted].join('\n\n');
 }
 
-/** The questions of a request as the Server reads them: numbered by their place in the request. */
-function asked(questions: AskedQuestion[]): Asked[] {
-  return questions.map((question, index) => ({ id: String(index), question: question.question, ...choices(question) }));
+/** The first message of a session that carries out a plan. */
+function executeText(plan: string, transcriptPath: string): string {
+  return [
+    'Implement the following plan:',
+    plan,
+    `If you need specific details from before exiting plan mode (like exact code snippets, error messages, or content you generated), read the full transcript at: ${transcriptPath}`,
+    'When you finish, end your last reply with: what you ran to check the work and what it showed, what you did not verify, and the commit that holds the work (or that it is not committed).',
+  ].join('\n\n');
 }
 
 /**
@@ -377,7 +396,7 @@ describe.skipIf(!REAL)('SdkDriver 驱动真实的 claude', () => {
       const request = await recorder.request();
       expect(request.name).toBe('AskUserQuestion');
       const [, multi] = twoQuestions(request.input);
-      const answers = { [multi.question]: answerText(choices(multi), { labels: [multi.options[0]!.label, multi.options[1]!.label] }) };
+      const answers = { [multi.question]: answerText(multi, { labels: [multi.options[0]!.label, multi.options[1]!.label] }) };
 
       const mark = recorder.events.length;
       await session.answer(request.requestId, { behavior: 'allow', updatedInput: { ...request.input, answers } });
@@ -405,7 +424,7 @@ describe.skipIf(!REAL)('SdkDriver 驱动真实的 claude', () => {
       const request = await recorder.request();
       const [single, multi] = twoQuestions(request.input);
       const own = '  两种都行，\n和文件里已有的保持一致 ';
-      const several = answerText(choices(multi), {
+      const several = answerText(multi, {
         labels: [multi.options[0]!.label, multi.options[1]!.label],
         custom: ' 还有 "e2e", 要跑真实的 claude\n',
       });
@@ -442,13 +461,7 @@ describe.skipIf(!REAL)('SdkDriver 驱动真实的 claude', () => {
       const [single, multi] = twoQuestions(request.input);
       const comment = '  \n第 2 题先不定。\n不用再问我，用一句话告诉我你打算怎么命名。\n\t';
       const all = request.input.questions as AskedQuestion[];
-      const message = composeReply({
-        kind: 'answers',
-        agent: 'claude',
-        detached: false,
-        questions: asked(all),
-        answers: { answers: [{ question: String(all.indexOf(single)), labels: [single.options[0]!.label] }], comment },
-      });
+      const message = answersText(all, { [all.indexOf(single)]: [single.options[0]!.label] }, comment, false);
       expect(multi.question).not.toBe(single.question);
 
       const mark = recorder.events.length;
@@ -628,7 +641,7 @@ describe.skipIf(!REAL)('SdkDriver 驱动真实的 claude', () => {
       ).toContain('Write');
 
       // two annotations and a comment on the whole, the message the Server sends
-      const message = revisionText({ comment: '  整体可以。\n改完直接再提交 plan，不用问我。\n', annotations: annotate(firstPlan) }, false);
+      const message = revisionText('  整体可以。\n改完直接再提交 plan，不用问我。\n', annotate(firstPlan), false);
       const mark = recorder.events.length;
       const deniedAt = Date.now();
       await session.answer(first.requestId, { behavior: 'deny', message });
@@ -687,9 +700,7 @@ describe.skipIf(!REAL)('SdkDriver 驱动真实的 claude', () => {
       expect(planning.recorder.events.at(-1)).toMatchObject({ type: 'exited' });
 
       // The default execute prompt does not show the issue.
-      const prompt = composeLaunch({
-        message: { kind: 'execute', issue: { id: '', number: null, title: '' }, plan: String(request.input.plan), transcriptPath: planTranscript ?? null },
-      }).text;
+      const prompt = executeText(String(request.input.plan), planTranscript);
       const executing = await start({ cwd, planMode: false, prompt });
       const started = await executing.recorder.started();
       expect(executing.recorder.events.some(e => e.type === 'message' && e.message.permissionMode === 'bypassPermissions')).toBe(true);
@@ -902,7 +913,7 @@ describe.skipIf(!REAL)('SdkDriver 驱动真实的 claude', () => {
         expect(existsSync(join(cwd, 'alpha.txt')) || existsSync(join(cwd, 'beta.txt'))).toBe(false);
 
         const resumed = await resumeSilently(cwd, started.agentSessionId, false);
-        const message = composeReply({ kind: 'answers', agent: 'claude', detached: true, questions: asked(questions), answers: { answers: [{ question: '0', labels: [beta] }], comment } });
+        const message = answersText(questions, { 0: [beta] }, comment, true);
         const mark = resumed.recorder.events.length;
         const sentAt = Date.now();
         await resumed.session.send(message);
@@ -963,7 +974,7 @@ describe.skipIf(!REAL)('SdkDriver 驱动真实的 claude', () => {
 
         // A planning session is resumed in plan mode, as the Server does.
         const resumed = await resumeSilently(cwd, started.agentSessionId, true);
-        const message = revisionText({ comment: '  整体可以。\n改完直接再提交 plan，不用问我。\n', annotations: annotate(firstPlan) }, true);
+        const message = revisionText('  整体可以。\n改完直接再提交 plan，不用问我。\n', annotate(firstPlan), true);
         const mark = resumed.recorder.events.length;
         const sentAt = Date.now();
         await resumed.session.send(message);

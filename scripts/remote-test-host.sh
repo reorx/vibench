@@ -8,7 +8,16 @@ from pathlib import Path
 root = Path.home() / 'vibench-remote'
 repo = root / 'repo.git'
 tools = root / 'tools'
-mode = sys.argv[1]
+# From closes to opens (HHMM) no job starts: remote-test.ts has the times and says them.
+closes,opens,mode = sys.argv[1:4]
+
+def clock():
+    test = os.getenv('VRT_TEST_CLOCK')
+    return Path(test).read_text() if test else time.strftime('%H%M')
+
+if mode=='clock':
+    print(clock())
+    sys.exit(0)
 os.umask(0o077)
 if root.is_symlink():
     sys.exit('拒绝使用符号链接')
@@ -36,13 +45,9 @@ if mode=='clean':
             print('保留可能共用的缓存',path)
     sys.exit(0)
 
-def clock():
-    test = os.getenv('VRT_TEST_CLOCK')
-    return Path(test).read_text() if test else time.strftime('%H%M')
-
 def awake():
-    if '0110' <= clock() < '0600':
-        sys.exit('临近或处于休眠时间（01:30–06:00），暂停接单')
+    if closes <= clock() < opens:
+        sys.exit(76)
 
 def evening():
     # Someone else uses the machine from 19:00 to 24:00.
@@ -53,7 +58,7 @@ if mode=='prepare':
     subprocess.run(['git','init','--bare','-q',repo],check=True)
     sys.exit(0)
 
-job,group,base,head,staged,tree = sys.argv[2:]
+job,group,base,head,staged,tree,fresh = sys.argv[4:]
 ticket = root/(job+'.job')
 started = time.monotonic()
 logs = root/'logs'/job
@@ -163,6 +168,8 @@ def install():
     os.environ.update(TMPDIR=str(root/'t')+'/',GIT_CONFIG_GLOBAL=str(root/'git.config'),
         MISE_GLOBAL_CONFIG_FILE=str(tools/'global.toml'),MISE_TRUSTED_CONFIG_PATHS=str(root/'slots'),
         MISE_YES='1',VIBENCH_TEST_WORKERS='6',VIBENCH_TEST_UNLOCKED='1',
+        # The root commands started here run here, whatever names a test machine.
+        VIBENCH_TEST_LOCAL='1',VIBENCH_TEST_FRESH=fresh,VIBENCH_TEST_PASSED_DIR=str(root/'passed'),
         npm_config_manage_package_manager_versions='false')
     versions = ['node@24.18.0','bun@1.4.5','pnpm@10.15.0']
     os.environ['PATH'] = ':'.join([str(tools/'MISE_DATA_DIR'/'installs'/v.replace('@','/')/('' if v.startswith('pnpm@') else 'bin'))

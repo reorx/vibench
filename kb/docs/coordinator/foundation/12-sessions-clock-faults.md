@@ -60,7 +60,7 @@ Router 定期靠简报换 session 是有意的：长对话后期路由和调度�
 
 ## 时钟
 
-十种，都由程序盯着，不靠 Router 自己记。到点时程序对 Router 只陈述事实，怎么办由 Router 定。
+十一种，都由程序盯着，不靠 Router 自己记。到点时程序对 Router 只陈述事实，怎么办由 Router 定。
 
 **1. 提醒。** Router 用 `set_reminder` 写明多久之后叫它、带一句话（D295，原名 `remind_me`）。到点时程序写一条 `system.event`（`act`）；同一刻到点的几个合成一条。提醒存在数据里，重启和 reopen 都不丢。
 
@@ -118,7 +118,7 @@ Router 定期靠简报换 session 是有意的：长对话后期路由和调度�
 - 它补的洞：Router 归档了交活的 Worker、却忘了开下一个 ready 的 Task。这时没有 Worker 可以触发提醒，Router 自己空着也没有 entry 叫醒它。
 - Router 被叫醒后让球落到某处：看出漏派了什么就直接推进；看不出就开一个 Worker 去查，或者按需要提 Question 或开 `blocking` Flag。
 - 有搁置的文件时，记录里写明是哪几个、各属于哪个 Task，同一段静默只叫醒一次：Router 多半没事可做，等的是用户重新提起。
-- 其他时候，叫醒之后还是安静，再叫，间隔加倍。「还是安静」看的是上一次叫它之后，上面几条有没有哪条成立过、Thread 上有没有别的要 Router 回应或处理的 entry；它自己被叫醒的那一个 turn 不算起色，Task 和 Flag 的检查记录也不算。
+- 其他时候，叫醒之后还是安静，再叫，间隔加倍。「还是安静」看的是上一次叫它之后，上面几条有没有哪条成立过、Thread 上有没有别的要 Router 回应或处理的 entry；它自己被叫醒的那一个 turn 不算起色，Task、Flag 和文件的检查记录也不算。
 - Server 停了很久、Coordinator end 了几天再 reopen：每种时钟对每个对象最多响一次，下一次从这时算起，不成串地补。
 - 没有 Task 的 Coordinator 不检查：程序没法知道事情做完没有，安静下来意味着 Router 已经回复了用户。
 
@@ -141,9 +141,18 @@ Router 定期靠简报换 session 是有意的：长对话后期路由和调度�
 - 列两种 Flag，合成一条 `flag_check`（`act`）：满 3 个工作小时没有更新的；`links` 里的 Task 全都完成或丢弃了的，刚更新过也列。一个都没有就什么都不记。`mute_check` 静音了的不列。
 - 3 小时从上一次看算起，那一次写没写记录都一样。所以一个 Flag 从最后更新到被列出是 3 到 6 个工作小时，关联的 Task 刚做完也不会马上被提，Router 可能正要关它。没看过的从 Coordinator 建立算起，重新打开的从重新打开算起。
 - Router 逐个看：不成立的关掉，变了的改写现状，本来就要等的静音。什么都没做，满 3 个工作小时再列一次，间隔不加倍。
-- 工作时段在 `coordinator.yaml` 的 `work_hours` 里改，写成空列表就不查 Flag；3 小时在 `checks.flag_every` 里改。Router 不能改。工作时段现在只管这一种检查。
+- 工作时段在 `coordinator.yaml` 的 `work_hours` 里改，写成空列表就不查 Flag；3 小时在 `checks.flag_every` 里改。Router 不能改。工作时段只管这一种检查和下面文件的检查。
 
-**9. 额度提醒。** 用户在 `coordinator.yaml` 的 `quota_alerts` 里写「某个 Agent 的 7 天额度剩余不到百分之几时，照这些要求做」，到线时程序把要求原样交给 Router。它补的洞：额度快用完时没有任何东西告诉 Router，它照旧用最费额度的模型开 Worker。见 [plan](../../../plans/2026-12-23-quota-alert.md)。
+**9. 文件的检查。** 交给用户看、他没打开过也没人请他看的文件，每满 1 个工作小时看一遍，有才叫 Router。它补的洞：Router 判断不用请用户看之后，这个文件就再也没人提起。见 [plan](../../../plans/2026-12-25-unreviewed-artifacts/index.md)。
+
+- 只在工作时段看，时段以外不计入 1 小时，算法和 Flag 的检查一样。两种各有自己的间隔和上一次看的时刻，互不影响。
+- 列的是「没看过」的文件（`10-components.md`「没看过的文件」），交了满 1 个工作小时，而且没人请用户看过这一版：在等审阅、搁置了、撤回了的不列；用户给过 LGTM 或写过意见之后又交的新版要列，写明他处理过哪一版。合成一条 `file_check`（`act`）。一个都没有就什么都不记。
+- 所以一个文件从交到被列出是 1 到 2 个工作小时。
+- **每一版只列一次**，记在 `check_listed_at`。文件没有能关掉的东西，Router 看过决定不请，它就留在页面上标着「没看过」，不再叫 Router。因此也没有静音。
+- 什么该请由 Router 判断，规则在它的系统提示词里。
+- 1 小时在 `coordinator.yaml` 的 `checks.file_every` 里改，15 分钟到 24 小时。Router 不能改。
+
+**10. 额度提醒。** 用户在 `coordinator.yaml` 的 `quota_alerts` 里写「某个 Agent 的 7 天额度剩余不到百分之几时，照这些要求做」，到线时程序把要求原样交给 Router。它补的洞：额度快用完时没有任何东西告诉 Router，它照旧用最费额度的模型开 Worker。见 [plan](../../../plans/2026-12-23-quota-alert.md)。
 
 - 每分钟看一次这个 Coordinator 所在设备的额度，数字是设备上的会话最近报告的，不主动去查。只看 7 天的额度，包括某个模型单独的 7 天额度，提醒里写明是哪一种。没有数字的、过了重置时间的不算。
 - 剩余低于线，记一条 `quota_alert`（`info`）。不叫醒 Router：改模型只影响之后开的 Worker，而它开 Worker 时一定已经读到了。
@@ -152,9 +161,9 @@ Router 定期靠简报换 session 是有意的：长对话后期路由和调度�
 - Router 的 Claude 走 API（按量计费）时，不看 `claude` 的规则。
 - 每个 Coordinator 一个开关，默认开，只有用户能改。关的时候有提醒还没恢复，就告诉 Router 那些要求不再适用；再打开时额度还在线以下，马上再提醒。
 
-**10. worktree 的回收。** 没人用的 worktree 由系统定期删，拿不准的交给 Router。它补的洞：用完忘了删的目录一直占着磁盘。见 [plan](../../../plans/2026-12-25-coordinator-worktrees.md)。
+**11. worktree 的回收。** 没人用的 worktree 由系统定期删，拿不准的交给 Router。它补的洞：用完忘了删的目录一直占着磁盘。见 [plan](../../../plans/2026-12-25-coordinator-worktrees.md)。
 
-- **没人用**：建过它、会话开在里面、登记过使用的，每一个都已经归档，或者所在的 Coordinator 已经结束。时间从建它、最后一次有人开始用它、最后一个 Worker 不再用它三者中最晚的算。Worker 归档和 Coordinator 结束取早的那个。Router 自己不算在用：它建了没派人进去的，从建的时候算。
+- **没人用**：建过它、会话开在里面（含同设备上只给了目录的、在子目录里的和别的项目的）、登记过使用的，每一个都已经归档，或者所在的 Coordinator 已经结束。时间从建它、最后一次有人开始用它、最后一个 Worker 不再用它三者中最晚的算。Worker 归档和 Coordinator 结束取早的那个。Router 自己不算在用：它建了没派人进去的，从建的时候算。
 - 满 7 天才看。时长在建它的 Coordinator 的 `coordinator.yaml` 里改（`worktrees.recycle_after`，1 小时到 90 天），Router 不能改。每分钟找一遍满了时间的，同一个 worktree 一小时内不重复去看。
 - 都提交了、已合入目标分支的，系统直接删：目录、已合入的分支，`tmp/` 先存回项目。记一条 `worktree_recycled`（`info`），不叫醒 Router。
 - 有没合入的提交、没提交的文件，或者 git 比较不出来的，不删。记一条 `worktree_idle`（`act`），同一段没人用的时间里只记一次，之后在 `read_status` 里一直列着。squash 合并 git 认不出来，会走这一条。

@@ -21,6 +21,7 @@ import {
   type SessionsDb,
 } from '@vibench/sessions';
 import { type FakeCommand, FakeSessionsDevice } from '@vibench/sessions/testing';
+import { reuseStatements } from '../../src/db/statements.ts';
 import type { ScriptedCommand } from './fake-dispatcher.ts';
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-sqlite';
@@ -232,5 +233,7 @@ function deviceStore(): { db: SessionsDb; client: DatabaseSync } {
   const client = new DatabaseSync(':memory:');
   client.deserialize(migrated);
   client.exec('PRAGMA foreign_keys = ON');
-  return { db: drizzle({ client }) as unknown as SessionsDb, client };
+  // Prepared statements reused for the tests' speed only: the Dispatcher's store does not (session-store.ts).
+  const db = drizzle({ client: reuseStatements(client) as DatabaseSync });
+  return { db: Object.assign(db, { $client: client }) as unknown as SessionsDb, client };
 }

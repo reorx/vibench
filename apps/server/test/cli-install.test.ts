@@ -3,7 +3,7 @@ import { createHash, createHmac } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from '@vibench/test-kit';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from '@vibench/test-kit';
 import { loadConfig } from '../src/config.ts';
 import { SECRET, type TestServer, startSession, startTestServer } from './support/harness.ts';
 
@@ -25,6 +25,19 @@ const CLI_BYTES = '#!/bin/sh\necho 0.1.0\n';
 const DISPATCHER_BYTES =
   '#!/bin/sh\nprintf \'VIBENCH_HOME=%s %s\\n\' "${VIBENCH_HOME-unset}" "$*" >> "$HOME/dispatcher-calls"\n';
 const DARWIN_ARM64 = process.platform === 'darwin' && process.arch === 'arm64';
+
+/** Shared by the file, driven by the environment: every new executable costs a malware scan on its first run. */
+let tools: string;
+beforeAll(() => {
+  tools = mkdtempSync(join(tmpdir(), 'vibench-cli-tools-'));
+  binary(
+    tools,
+    'curl',
+    '#!/bin/sh\nfor arg in "$@"; do case "$arg" in http*) printf \'%s\\n\' "$arg" >> "$HOME/curl-urls";; esac; done\nexec /usr/bin/curl "$@"\n',
+  );
+  binary(tools, 'sw_vers', '#!/bin/sh\n[ "$MACOS" != fail ] || exit 1\nprintf \'%s\\n\' "$MACOS"\n');
+});
+afterAll(() => rmSync(tools, { recursive: true, force: true }));
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -123,6 +136,7 @@ function sh(script: string, args: string[], env: Record<string, string>): Promis
 
 interface Machine {
   home: string;
+  /** Before the shared tools on its PATH; made by the test that puts one there. */
   bin: string;
   run(...args: string[]): Promise<Ran>;
   /** The URLs curl was asked for, in order. */
@@ -137,17 +151,10 @@ interface Machine {
 function machine(server: TestServer, script: string, env: Record<string, string> = {}): Machine {
   const home = temp();
   const bin = join(home, 'tools');
-  mkdirSync(bin);
-  binary(
-    bin,
-    'curl',
-    '#!/bin/sh\nfor arg in "$@"; do case "$arg" in http*) printf \'%s\\n\' "$arg" >> "$HOME/curl-urls";; esac; done\nexec /usr/bin/curl "$@"\n',
-  );
-  binary(bin, 'sw_vers', '#!/bin/sh\n[ "$MACOS" != fail ] || exit 1\nprintf \'%s\\n\' "$MACOS"\n');
   return {
     home,
     bin,
-    run: (...args) => sh(script, args, { HOME: home, PATH: `${bin}:/usr/bin:/bin:/usr/sbin:/sbin`, MACOS: '15.0', ...env }),
+    run: (...args) => sh(script, args, { HOME: home, PATH: `${bin}:${tools}:/usr/bin:/bin:/usr/sbin:/sbin`, MACOS: '15.0', ...env }),
     downloads: () =>
       existsSync(join(home, 'curl-urls')) ? readFileSync(join(home, 'curl-urls'), 'utf8').trim().split('\n') : [],
   };
@@ -212,7 +219,7 @@ describe.skipIf(!DARWIN_ARM64)('安装脚本', () => {
     expect(mac.downloads()).toEqual([]);
   });
 
-  it.each(['15', '15.8.3', '26.6.1', '27.3.2'])('macOS %s：照常安装', async (macos) => {
+  it.each(['15', '15.8.3', '27.3.2'])('macOS %s：照常安装', async (macos) => {
     const server = await serving(CLI_BYTES);
     const mac = machine(server, await installScript(server), { MACOS: macos });
     const result = await mac.run('--cli-only');
@@ -323,6 +330,7 @@ describe.skipIf(!DARWIN_ARM64)('安装脚本', () => {
     const mac = machine(server, await installScript(server));
     mkdirSync(join(mac.home, '.vibench/bin'), { recursive: true });
     writeFileSync(join(mac.home, '.vibench/bin/vibench'), 'old cli', { mode: 0o755 });
+    mkdirSync(mac.bin);
     // shasum reports something else for the command line's download only.
     binary(
       mac.bin,

@@ -24,6 +24,7 @@ function span(min: string, max: string) {
 const checks = z.object({
   task_after: span('5m', '24h'),
   flag_every: span('1h', '24h'),
+  file_every: span('15m', '24h'),
   mute_task_max: span('1m', '30d'),
   mute_flag_max: span('1m', '30d'),
 });
@@ -135,12 +136,15 @@ export interface CheckSettings {
   taskAfterMs: number | null;
   /** Not there: a snapshot of before. */
   flagEveryMs?: number | null;
+  /** The same. */
+  fileEveryMs?: number | null;
   muteTaskMaxMs: number | null;
   muteFlagMaxMs: number | null;
 }
 export const NO_CHECKS: CheckSettings = {
   taskAfterMs: null,
   flagEveryMs: null,
+  fileEveryMs: null,
   muteTaskMaxMs: null,
   muteFlagMaxMs: null,
 };

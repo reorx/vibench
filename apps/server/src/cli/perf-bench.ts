@@ -7,7 +7,7 @@
  *   pnpm perf:bench --make-copy <file>               only the copy, to measure the same data later with --copy <file>
  */
 import { execFile } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { homedir, loadavg, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { DatabaseSync, StatementSync } from 'node:sqlite';
@@ -28,6 +28,7 @@ import {
 import { listByProject } from '../domain/issue-views/issue.ts';
 import { listRefs } from '../domain/issue-views/refs.ts';
 import type { Logger } from '../logger.ts';
+import { usage } from '../rusage.ts';
 import { type Runtime, createRuntime } from '../runtime.ts';
 import { cloneCopy, makeCopy, temporaryDirectory } from './perf-copy.ts';
 import { quantile, table } from './table.ts';
@@ -96,6 +97,7 @@ export function startMeter() {
 export interface Measured {
   name: string;
   /** Per round: the average of what the statements did, the middle (and the longest) of the times. */
+  firstReadMb: number | null;
   queries: number;
   distinct: number;
   prepares: number;
@@ -245,7 +247,7 @@ async function measure(
   name: string,
   run: () => unknown,
   rounds: number,
-): Promise<Measured> {
+): Promise<Omit<Measured, 'firstReadMb'>> {
   let result: unknown;
   for (let i = 0; i < WARM_UP; i++) result = await run();
   // What the last case left is collected before this one is measured.
@@ -291,9 +293,34 @@ async function measure(
   };
 }
 
+/** A new file per case, before either the OS or SQLite has cached this read. Startup is not measured. */
+async function firstRead(base: string, name: string, coordinators: Report['coordinators'], start: Date) {
+  const dir = mkdtempSync(base + '-case-');
+  try {
+    const path = join(dir, 'cold.sqlite');
+    cloneCopy(base, path);
+    let time = start;
+    const runtime = openRuntime(path, () => time);
+    try {
+      const port = name.startsWith('HTTP ') ? (await runtime.listen()).port : 0;
+      const cases = casesOf(runtime, port, coordinators, { advance: (ms) => (time = new Date(time.getTime() + ms)) });
+      const [, run] = cases.find(([label]) => label === name)!;
+      const before = usage().diskBytes;
+      await run();
+      const after = usage().diskBytes;
+      return before === null || after === null ? null : (after - before) / 1e6;
+    } finally {
+      await runtime.close();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 /** Measures on `path` itself, which is migrated and written to: give it a copy. */
 export async function bench(path: string, { rounds, only }: { rounds: number; only?: string }): Promise<Report> {
-  let time = timeOf(path);
+  const start = timeOf(path);
+  let time = start;
   const clock = { advance: (ms: number) => (time = new Date(time.getTime() + ms)) };
   const runtime = openRuntime(path, () => time);
   const meter = startMeter();
@@ -302,7 +329,14 @@ export async function bench(path: string, { rounds, only }: { rounds: number; on
     const coordinators = chooseCoordinators(runtime.db.$client as DatabaseSync);
     const cases = casesOf(runtime, port, coordinators, clock).filter(([name]) => !only || name.includes(only));
     const measured: Measured[] = [];
-    for (const [name, run] of cases) measured.push(await measure(meter, name, run, rounds));
+    // Freeze the migrated database once, including its WAL. Cloning the original would repeat the
+    // migrations for each read, warming precisely the data we want to measure.
+    const base = usage().diskBytes === null ? null : join(temporaryDirectory(), 'migrated.sqlite');
+    if (base) makeCopy(path, base);
+    for (const [name, run] of cases) {
+      const firstReadMb = base ? await firstRead(base, name, coordinators, start) : null;
+      measured.push({ ...(await measure(meter, name, run, rounds)), firstReadMb });
+    }
     return { rounds, load: loadavg()[0]!, coordinators, cases: measured };
   } finally {
     meter.stop();
@@ -321,7 +355,19 @@ export function printReport(report: Report, sql?: string): string {
     `每项先热身 ${WARM_UP} 轮，再量 ${report.rounds} 轮；次数和毫秒数都是每轮的，CPU 取中位。1 分钟负载 ${report.load.toFixed(1)}`,
     '',
     table([
-      ['', '查询', 'SQL 种数', 'CPU ms', '中位 ms', '最长 ms', 'prepare 次数', 'prepare ms', '执行 ms', 'KB'],
+      [
+        '',
+        '查询',
+        'SQL 种数',
+        'CPU ms',
+        '中位 ms',
+        '最长 ms',
+        'prepare 次数',
+        'prepare ms',
+        '执行 ms',
+        'KB',
+        '第一次读 MB',
+      ],
       ...report.cases.map((c) => [
         c.name,
         count(c.queries),
@@ -333,6 +379,7 @@ export function printReport(report: Report, sql?: string): string {
         ms(c.prepareMs),
         ms(c.runMs),
         c.kb.toFixed(1),
+        c.firstReadMb?.toFixed(1) ?? '-',
       ]),
     ]),
   ];
@@ -369,6 +416,9 @@ export function printComparison(before: Report[], after: Report[]): string {
     ['CPU ms', (c) => c.cpuMs, ms],
     ['中位 ms', (c) => c.p50Ms, ms],
   ];
+  // Older checkouts do not report physical reads.
+  if ([...before, ...after].every((report) => report.cases.every((c) => c.firstReadMb != null)))
+    columns.push(['第一次读 MB', (c) => c.firstReadMb!, (value) => value.toFixed(1)]);
   const loads = [...before, ...after].map((r) => r.load);
   return [
     `两边交替各跑 ${after.length} 次，每个数取 ${after.length} 次的中位。1 分钟负载 ${Math.min(...loads).toFixed(1)}–${Math.max(...loads).toFixed(1)}`,

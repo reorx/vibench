@@ -1,5 +1,5 @@
 import { composePrompt, type Delivered } from '../blocks/attachments.ts';
-import { pageFormatText } from './acceptance-page.ts';
+import { invalidFollows, pageFormatText } from './acceptance-page.ts';
 
 // Artifacts (kb/plans/coordinator/artifacts.md, D276) and the user's attachments to the Router (9b):
 // submit_artifact's description, what it returns and why it refuses; the user's words with the
@@ -9,7 +9,8 @@ export const submitArtifactText =
   'Submit one file for the user to open as an Artifact. Changed source code is not an Artifact. HTML and Markdown include local files they reference within the same directory or its subdirectories. HTML is shown in a sandbox that allows only scripts: fetch, localStorage, opening a new window and reaching into an inner iframe’s window or document all fail, so keep data in the page itself, and give an inner iframe its data and scripts in srcdoc or talk to it with postMessage. The file is copied as it is now; submitting the same path again adds a version to the same Artifact, even across Workers. Include the version even for the first submission (A5-1). Refer to it by the returned ID in your reply.\n\n' +
   pageFormatText;
 
-export const artifactParam: Record<'path' | 'title' | 'for_user', string> = {
+export const artifactParam: Record<'path' | 'title' | 'for_user' | 'kind', string> = {
+  kind: 'Required except on plan and acceptance pages (omit it there): plan for what awaits approval (design, prototype, draft to send or checklist to execute), result for completed work or findings, other for supporting files.',
   path: 'Absolute path of the file, or relative to your working directory.',
   title: 'Short title for the user.',
   for_user:
@@ -52,6 +53,9 @@ export const planIncluded = (included: number, skipped: SkippedFile[]) =>
 export type ArtifactRefusal =
   | {
       kind:
+        | 'missing_kind'
+        | 'page_kind'
+        | 'invalid_follows'
         | 'path_not_found'
         | 'not_a_file'
         | 'changed'
@@ -65,6 +69,12 @@ export type ArtifactRefusal =
 
 export function artifactRefusalText(refusal: ArtifactRefusal): string {
   switch (refusal.kind) {
+    case 'missing_kind':
+      return 'Set kind to plan, result or other and submit again.';
+    case 'page_kind':
+      return 'Omit kind for a plan page or an acceptance page. The filename determines it.';
+    case 'invalid_follows':
+      return invalidFollows;
     case 'path_not_found':
       return 'No file at this path. Check the path and submit again.';
     case 'not_a_file':

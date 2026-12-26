@@ -188,6 +188,7 @@ const NO_BODY = new Set([204, 205, 304]);
  * and asking again is safe), but they are not counted among the writes whose outcome is unknown.
  */
 const HARMLESS_POSTS = new Set([
+  '/api/attachments', // An unbound upload expires. Only the later send/save is a user write.
   '/api/auth/passkey/login/options',
   '/api/auth/passkey/register/options',
   '/api/auth/passkey/verify/options',
@@ -532,7 +533,7 @@ export class TunnelConnection implements ConnectionControl {
   /** The push channel over the tunnel. */
   createEventSource = (url: string): EventSourceLike => createTunnelEventSource(url, this.fetch);
 
-  fetch = async (input: string, init: RequestInit = {}): Promise<Response> => {
+  fetch = async (input: string, init: RequestInit & { onSent?: (bytes: number) => void } = {}): Promise<Response> => {
     const url = new URL(input, 'https://page.invalid');
     const path = url.pathname + url.search;
     const method = (init.method ?? 'GET').toUpperCase() as TunnelRequestInit['method'];
@@ -567,6 +568,7 @@ export class TunnelConnection implements ConnectionControl {
         method,
         headers: requestHeaders(init.headers, cookie),
         body: await requestBody(init.body),
+        onSent: init.onSent,
         signal: stream?.signal ?? init.signal ?? undefined,
       });
     } catch (error) {
@@ -815,7 +817,10 @@ export class TunnelConnection implements ConnectionControl {
     live.host = undefined;
     live.end = undefined;
     live.streams = new Set();
-    live.http = new TunnelHttp({ send: (metadata, body) => live.channel.send(metadata, body) }, this.options.versions);
+    live.http = new TunnelHttp(
+      { buffered: () => live.channel.buffered(), send: (metadata, body) => live.channel.send(metadata, body) },
+      this.options.versions,
+    );
     live.channel = new TunnelChannel({
       relayUrl: pairing.relayUrl,
       hostId: pairing.hostId,

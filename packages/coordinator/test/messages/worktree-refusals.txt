@@ -59,8 +59,8 @@ Have a Worker commit or move what is worth keeping. Pass discard_uncommitted onl
 The device could not make worktree export-page: target branch does not exist: gone
 
 ### worktree_failed
-The device did not say whether it could remove worktree export-page: the device is offline
-Ask again with the same name: what it made is then recorded.
+The device did not say whether it removed worktree export-page: the device disconnected
+Call remove_worktree again with the same name. If it is gone, the removal will be recorded.
 
 ### after a refusal of open_worker
 Worktree export-page was made for it and stays: use worktree "export-page", not new_worktree, when you open the Worker again.

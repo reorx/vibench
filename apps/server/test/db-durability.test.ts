@@ -30,6 +30,7 @@ it('开库后 synchronous 是 FULL：每个提交都落盘，新库和已经迁�
   for (let opening = 0; opening < 2; opening++) {
     const db = openDatabase(path, { logger: silent, backup: false });
     expect(db.$client.prepare('PRAGMA synchronous').get()).toEqual({ synchronous: 2 });
+    expect(db.$client.prepare('PRAGMA cache_size').get()).toEqual({ cache_size: -131072 });
     db.$client.close();
   }
 });

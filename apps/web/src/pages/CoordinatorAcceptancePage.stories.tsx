@@ -7,14 +7,14 @@ import { artifacts, server } from '@/storybook/runtime.ts';
 import { CLEARED, MODELS, PAGES_ID, pagesWorld, REVISED, SPEED, WRAP } from '@/storybook/scenes/coordinator-acceptance-page.ts';
 import { CoordinatorsPage } from './CoordinatorsPage.tsx';
 
-// Acceptance pages (kb/docs/coordinator/ui/02-work.md「验收页」), through the app's routes and data layer: in the
+// Acceptance pages (kb/docs/coordinator/ui/02-work.md「结果页」), through the app's routes and data layer: in the
 // viewer, a Task's details, the Thread and the left column, on the desktop and the phone.
 
 const wide = { viewport: { value: 'wide', isRotated: false } };
 const phone = { viewport: { value: 'phone', isRotated: false } };
 
 const meta = {
-  title: 'Coordinator/验收页',
+  title: 'Coordinator/结果页',
   id: 'coordinator-acceptance-page',
   component: CoordinatorsPage,
   parameters: { url: paths.coordinator(PAGES_ID), world: pagesWorld('all') },
@@ -24,6 +24,7 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Work: Story = {
+  tags: ['!test'],
   name: '自己走一遍 · 六页都在：要你看的、原文的、没做到的、返工的、已清理的',
 };
 

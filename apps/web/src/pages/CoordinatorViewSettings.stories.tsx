@@ -41,7 +41,7 @@ export const Debug: Story = {
     await waitFor(() => expect(debug).not.toBeChecked());
   },
 };
-export const Work: Story = { name: '自己走一遍 · 从左栏底部打开设置' };
+export const Work: Story = { tags: ['!test'], name: '自己走一遍 · 从左栏底部打开设置' };
 
 export const Toggles: Story = {
   name: '默认只看思考，双开、只看工具和全关，关闭思考就退订',

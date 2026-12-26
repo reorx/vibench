@@ -9,6 +9,7 @@ import { openStream } from './support/stream.ts';
 import { restartDispatcher } from './support/restart.ts';
 import { issueService, settles, startedBy, startedThere, startsWhenOnDevice } from './support/engine.ts';
 import { waitFor } from './support/wait.ts';
+import { Limits } from './support/issue-bench.ts';
 import { deviceOnly } from './support/differences.ts';
 
 async function history(s: TestServer, id: string): Promise<any[]> {
@@ -21,10 +22,14 @@ describe('Issue 活动完整读取与推送', () => {
   // 审阅组 7 S4: the send outlived the command time limit and returned pending; the activity finds its message once
   // the device has it, and says how it went from then on.
   deviceOnly('stop-ack-later')('消息过了命令时限才到设备：活动之后指向这条消息，读出送达情况', async () => {
-    const s = await startTestServer();
+    const limits = new Limits();
+    const s = await startTestServer({}, undefined, { issueSessions: { timers: limits } });
     const { dispatcher, issue, sessionId } = await startSession(s);
     const release = dispatcher.hold('sessions.send');
-    const sent = await s.api.post(`/api/sessions/${sessionId}/messages`, { text: '晚到的话' });
+    const sending = s.api.post(`/api/sessions/${sessionId}/messages`, { text: '晚到的话' });
+    await waitFor(() => limits.waiting > 0, 'the answer to wait for the device');
+    limits.expire();
+    const sent = await sending;
     expect(sent.body.pending).toBe(true);
     release();
     const message = async () => (await history(s, issue.id)).find(a => a.kind === 'user_message' && a.data.excerpt === '晚到的话');
@@ -250,19 +255,21 @@ describe('Issue 活动完整读取与推送', () => {
     } finally { await stream.close(); }
   });
 
-  it.each(['delivered', 'failed', 'unknown'])('user_message 主体送达 %s 推送且 updatedAt 单调推进', async delivery => {
+  it('user_message 主体送达 delivered、failed、unknown 都推送且 updatedAt 单调推进', async () => {
     const s = await startTestServer();
     s.clock.freeze();
     const { dispatcher, issue, sessionId } = await startSession(s);
-    if (delivery !== 'delivered') dispatcher.on('session.send', () => ({ kind: 'result', name: 'session.send', ok: false, error: { code: delivery === 'unknown' ? 'send_unknown' : 'send_failed', message: '原始错误' } }));
     const stream = await openStream(s);
     try {
-      await s.api.post(`/api/sessions/${sessionId}/messages`, { text: 'm'.repeat(350) });
-      const final = await stream.waitForEvent('issue.activity.updated', e => e.activity.kind === 'user_message' && e.activity.subject.delivery === delivery);
-      const first = stream.events.find(e => e.type === 'issue.activity.updated' && e.activity.id === final.activity.id && e.activity.subject.delivery === 'pending');
-      expect(final.activity.updatedAt > first.activity.updatedAt).toBe(true);
-      expect(final.activity.data).toEqual({ excerpt: 'm'.repeat(300), length: 350 });
-      expect((await history(s, issue.id)).find(a => a.id === final.activity.id)).toEqual(final.activity);
+      for (const delivery of ['delivered', 'failed', 'unknown']) {
+        if (delivery !== 'delivered') dispatcher.on('session.send', () => ({ kind: 'result', name: 'session.send', ok: false, error: { code: delivery === 'unknown' ? 'send_unknown' : 'send_failed', message: '原始错误' } }));
+        await s.api.post(`/api/sessions/${sessionId}/messages`, { text: 'm'.repeat(350) });
+        const final = await stream.waitForEvent('issue.activity.updated', e => e.activity.kind === 'user_message' && e.activity.subject.delivery === delivery);
+        const first = stream.events.find(e => e.type === 'issue.activity.updated' && e.activity.id === final.activity.id && e.activity.subject.delivery === 'pending');
+        expect(final.activity.updatedAt > first.activity.updatedAt, delivery).toBe(true);
+        expect(final.activity.data, delivery).toEqual({ excerpt: 'm'.repeat(300), length: 350 });
+        expect((await history(s, issue.id)).find(a => a.id === final.activity.id), delivery).toEqual(final.activity);
+      }
     } finally { await stream.close(); }
   });
 

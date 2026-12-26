@@ -45,7 +45,7 @@ export const coordinatorNotices = {
     ref: 'Q2',
     occurrence: 2,
     text: '支付先接 Stripe 还是 Adyen？',
-    question: { forWorker: 'checkout', count: 2, files: 0, askedEntry: 41, waitedMinutes: 35 },
+    question: { forWorker: 'checkout', count: 2, files: 0, filesKind: null, askedEntry: 41, waitedMinutes: 35 },
   },
   reply: {
     kind: 'coordinator',
@@ -84,7 +84,7 @@ export const coordinatorNotices = {
     ref: 'E:70',
     occurrence: 1,
     text: '窄屏结账页的截图',
-    review: { count: 2, artifact: 'A3-1', forUser: '按钮的文字，和没有优惠券时的样子' },
+    review: { kind: null, count: 2, artifact: 'A3-1', forUser: '按钮的文字，和没有优惠券时的样子' },
   },
   reminder: {
     kind: 'coordinator',
@@ -94,7 +94,7 @@ export const coordinatorNotices = {
     ref: 'E:70',
     occurrence: 1,
     text: '窄屏结账页的截图',
-    question: { forWorker: 'checkout', count: 3, files: 2, askedEntry: 70, waitedMinutes: 60 },
+    question: { forWorker: 'checkout', count: 3, files: 2, filesKind: null, askedEntry: 70, waitedMinutes: 60 },
   },
 } satisfies Record<string, CoordinatorNotice>;
 

@@ -52,6 +52,7 @@ import { z } from 'zod';
  * 40: fs.create makes a new file on the device and never changes one that is there.
  * 41: remove repo.prepare after the last server caller was retired.
  * 42: device permissions.
+ * 54: monitor.state names the busiest member of each process group: busyCommand and busyStartedAt.
  * 53: fs.places, fs.folders, fs.recentFolders, fs.createFolder, dialog.chooseFolder, dialog.close and worktree.repair:
  *     choosing the folder of a Project, and choosing it again after it was moved.
  * 52: the welcome's sessionsConfig has stepDetailDays; the device clears the input and output of old steps (D26).
@@ -65,7 +66,7 @@ import { z } from 'zod';
  * 44: repo.validate reports the directory and optional repository root.
  * 43: repo.commits across local branches by author date.
  */
-export const PROTOCOL_VERSION = 53;
+export const PROTOCOL_VERSION = 54;
 
 /** Opaque identifier. The side that creates it picks the format. */
 export const idSchema = z.string().min(1);

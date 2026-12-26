@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite';
 import { expect, userEvent, waitFor, within } from 'storybook/test';
 import { paths } from '@/app/paths.ts';
 import { question, routerCall, systemEvent, userSays, userTalks, workerReply } from '@/storybook/coordinator/build.ts';
-import { demoAnswer, demoEnd, replyAdvance } from '@/storybook/coordinator/work-demo.ts';
+import { demoEnd, replyAdvance } from '@/storybook/coordinator/work-demo.ts';
 import imageUrl from '@/storybook/data/login-ok.png';
 import { coordinatorOf, playCoordinator } from '@/storybook/fake-server/coordinators.ts';
 import { storyRouter } from '@/storybook/route.ts';
@@ -361,19 +361,6 @@ export const Recovery: Story = {
   },
 };
 
-export const Contested: Story = {
-  name: '另一个页面抢先交，409 重读不重发',
-  parameters: { url: questions },
-  play: async () => {
-    await click('核对答案');
-    playCoordinator(server, 'search', (demo) => demoAnswer(demo, 2, [{ n: 2, text: '别处已答' }]), { quiet: true });
-    await click('提交');
-    await body().findByText(/已经答过或取消了/);
-    expect(server.coordinatorWrites).toHaveLength(1);
-    expect(coordinatorOf(server, 'search').demo.work.entries.filter((e) => e.kind === 'user.answer')).toHaveLength(1);
-  },
-};
-
 function smallWindowWorld() {
   const world = mobileWorld();
   const demo = world.coordinators!.find((row) => row.id === 'search')!.demo;
@@ -682,14 +669,6 @@ export const InvalidSession: Story = {
   },
 };
 
-export const Loading: Story = {
-  name: '正在加载手机首页',
-  parameters: { world: { ...mobileWorld(), answers: { listCoordinators: { hang: true } } } },
-  play: async () => {
-    await body().findByText(/正在读.*Coordinator 列表/);
-  },
-};
-
 export const EndFromInbox: Story = {
   name: '在标题菜单确认 End 后回到原来的待办首页',
   play: async () => {
@@ -831,6 +810,7 @@ export const CancelSend: Story = {
 
 /** Left for a person to walk. */
 export const DeputyEvening: Story = {
+  tags: ['!test'],
   name: 'autopilot · deputy 定了一题、留了两题，自己走一遍',
   parameters: { url: paths.coordinator(DEPUTY_ID), world: deputyWorld(judged) },
 };

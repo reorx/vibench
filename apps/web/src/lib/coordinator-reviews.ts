@@ -1,10 +1,18 @@
 import type { CoordinatorArtifact, CoordinatorRef, CoordinatorReview } from './api/types.ts';
 import { type AnnotationDraft, commentCount, commentsLeft, draftHold, goingNow, isHandled } from './coordinator-annotations.ts';
-import { artifactId, namedArtifact, newerThan, parseArtifactId, versionsOf } from './coordinator-artifacts.ts';
+import {
+  artifactId,
+  type ArtifactRank,
+  namedArtifact,
+  newerThan,
+  parseArtifactId,
+  versionsOf,
+} from './coordinator-artifacts.ts';
 import type { HomeAttention } from './coordinator-home.ts';
 import { asksReview, type ThreadEntry } from './coordinator-thread.ts';
 import { clockOn, dayLabel, formatClock } from './format.ts';
 import { isBlank } from './forms.ts';
+import { REPORT_KINDS } from './report-kinds.ts';
 import { askWords } from './review-words.ts';
 
 // Reviewing a Coordinator's files (kb/plans/2026-12-21-worker-questions-and-artifact-loop/artifact-review.md):
@@ -60,6 +68,7 @@ export function reviewAttention(reviews: Reviews, list: Artifacts): HomeAttentio
       id: artifactId(artifact),
       title: artifact.title,
       forUser: artifact.forUser,
+      kind: artifact.kind,
     })),
     note: files[0]!.review.request!.note,
     since: files[0]!.review.request!.at,
@@ -125,9 +134,19 @@ export function reviewMark(review: CoordinatorReview | null, latest: Coordinator
   };
 }
 
-/** What waits first, then what is shelved, then the others as they come. */
-export function reviewRank(review: CoordinatorReview | null): 0 | 1 | 2 {
-  return review?.state === 'waiting' ? 0 : review?.state === 'shelved' ? 1 : 2;
+/**
+ * Submitted for the user, who has not opened it: 「没看过」 where the mark would stand. One they were asked to review or
+ * dealt with has that mark, which says more: 「LGTM A7-1 · 有新版 A7-2」.
+ */
+export function notOpened(review: CoordinatorReview | null, latest: CoordinatorArtifact): boolean {
+  return latest.unopened && reviewMark(review, latest) === null;
+}
+
+/** What waits first, then what is shelved, then what they have not opened, then the others as they come. */
+export function reviewRank(review: CoordinatorReview | null, latest: CoordinatorArtifact): ArtifactRank {
+  if (review?.state === 'waiting') return 0;
+  if (review?.state === 'shelved') return 1;
+  return notOpened(review, latest) ? 2 : 3;
 }
 
 // ---- the viewer ----
@@ -463,9 +482,11 @@ export function reviewStanding(read: {
   const latest = newerThan(shown, list);
   if (latest) {
     // With the latest cleared too there is nothing to send the reader to.
-    if (latest.clearedAt) return say('old', ended ? '这是旧版' : '这是旧版，意见照样能发');
+    // That it is an older one a file with a kind says already (kindLine).
+    if (latest.clearedAt)
+      return say('old', ['这是旧版', '意见照样能发'].slice(shown.kind ? 1 : 0, ended ? 1 : 2).join('，') || null);
     const id = artifactId(latest);
-    return say('old', `这是旧版，最新的是 ${id}，${latest.worker} ${submittedAt(latest, now)} 交的`, {
+    return say('old', `${shown.kind ? '' : '这是旧版，'}最新的是 ${id}，${latest.worker} ${submittedAt(latest, now)} 交的`, {
       to: { artifact: id, words: '看最新版' },
     });
   }
@@ -476,8 +497,63 @@ export function reviewStanding(read: {
   if (review?.state === 'waiting') return say('asks', null);
   if (review?.state === 'withdrawn')
     return say('plain', `Coordinator 撤回了，不用看了：${review.reason ?? '没写原因'}`, { state: 'withdrawn' });
+  // Of a plan its kind says that the user agreed to it, and when.
+  if (review?.state === 'lgtm' && shown.kind === 'plan')
+    return say('plain', review.version < shown.version ? `这是后来交的 ${artifactId(shown)}` : null);
   if (review) return say('plain', dealtBefore(read, review), { state: review.state, entry: review.entry });
   return say('plain', ended ? null : unasked(shown));
+}
+
+/** What a file is to the user, and whether what it says is done, before all else that is said of it. */
+export interface KindLine {
+  words: string;
+  /** The user's message that approved it, to go to in the Thread. */
+  entry: number | null;
+}
+
+/** Null for a file without a kind. */
+/** A space before a figure, none before a word: 「你 20:19 批准了」, 「你昨天 20:19 批准了」. */
+const beside = (clock: string) => (/^\d/.test(clock) ? ` ${clock}` : clock);
+
+export function kindLine(
+  shown: CoordinatorArtifact,
+  { reviews, list, ended, now }: Read & { ended: boolean; now: Date },
+): KindLine | null {
+  if (!shown.kind) return null;
+  const say = (words: string, entry: number | null = null) => ({ words, entry });
+  if (newerThan(shown, list)) return say('旧版');
+  const review = reviewOf(shown, reviews);
+  if (shown.kind === 'plan') {
+    if (review?.state === 'lgtm')
+      return review.version < shown.version
+        ? say(`你批准的是 ${artifactId(review)}`, review.entry)
+        : say(`你${beside(clockOn(review.at, now))} 批准了`, review.entry);
+    const made = madeBy(shown, list);
+    if (made.length > 0) return say(made.some(({ approved }) => approved) ? '已经照它做了' : '已经照它做了，你没有批准过');
+  }
+  const { stands, waits } = REPORT_KINDS[shown.kind];
+  return say(review?.state === 'waiting' && !ended ? `${stands}，${waits}` : stands);
+}
+
+/** What the results made by this version of a plan, or by a later one, say of it. */
+const madeBy = (plan: CoordinatorArtifact, list: Artifacts) =>
+  plan.followedBy.flatMap((id) => {
+    const follows = namedArtifact(id, list)?.follows;
+    return follows && parseArtifactId(follows.artifact)!.version! >= plan.version ? [follows] : [];
+  });
+
+/** The files on the other side of a plan or a result, between words: 「照你批准的方案 A4-3 做的」. */
+export interface KindTies {
+  before: string;
+  ids: readonly string[];
+  after: string;
+}
+
+/** Null for one without. */
+export function kindTies({ follows, followedBy }: CoordinatorArtifact): KindTies | null {
+  if (follows?.approved) return { before: '照你批准的方案 ', ids: [follows.artifact], after: ' 做的' };
+  if (follows) return { before: '照方案 ', ids: [follows.artifact], after: ' 做的，这份方案你没有批准过' };
+  return followedBy.length > 0 ? { before: '做完的结果 ', ids: followedBy, after: '' } : null;
 }
 
 /** Nobody asked for it. A page says itself what is in it for the user, and a Worker what to check. */

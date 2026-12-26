@@ -9,9 +9,9 @@ import { isAbsolute, join, resolve } from 'node:path';
 import type { AdminContext } from './context.ts';
 import { leaveWithDirectCleanup } from './direct.ts';
 import { confirm, confirmStop } from './io.ts';
-import { LABELS, SERVICES, type ServiceName } from './launchd.ts';
+import { SERVICES, type ServiceName } from './launchd.ts';
 import { scriptFailure, serverScript, type Ran, type RelayStatus } from './node-admin.ts';
-import { foreignJob, foreignNotice, logOf, stopAll } from './services.ts';
+import { dispatcherConfigured, logOf, stopAll } from './services.ts';
 import { useAppCommand } from './use-app.ts';
 
 /** Prints what a script printed; throws with its error when it failed. */
@@ -175,24 +175,30 @@ export async function serviceCommand(
     return;
   }
   if (options.undo) throw new Error('--undo 只能和 vibench service use-app 一起用');
+  const skipDispatcher =
+    service !== 'server' && ['start', 'enable', 'restart'].includes(action) && !dispatcherConfigured(ctx);
+  const guidance = '没有启动 dispatcher：这台 Mac 还没有设置完。运行 vibench setup，做过的步骤会自动跳过。';
+  if (skipDispatcher && service === 'dispatcher') throw new Error(guidance);
+  const starts = targets(skipDispatcher ? 'server' : service, true);
   const stopsDispatcher = service !== 'server' && ['stop', 'restart', 'disable'].includes(action);
   switch (action) {
-    case 'status':
-      for (const name of targets(service, true)) {
-        const job = ctx.launchctl.print(LABELS[name]);
-        const foreign = foreignJob(job, name, ctx);
-        const state = ctx.services.loaded(name) ? '运行中' : '没有运行';
-        ctx.io.out(
-          foreign
-            ? `${name}：没有运行。${foreignNotice(name, foreign)}\n`
-            : `${name}：${state}${job?.pid ? `（pid ${job.pid}）` : ''}\n`,
-        );
-      }
+    case 'status': {
+      const { serviceLine, serviceStatus, statusSource } = await import('./status.ts');
+      const source = service === 'server' ? undefined : await statusSource(ctx);
+      const server = source && !('error' in source.server) ? source.server : undefined;
+      for (const name of starts) ctx.io.out(serviceLine(name, serviceStatus(ctx, name, server, source?.port)) + '\n');
       return;
+    }
     case 'start':
     case 'enable':
-      for (const name of targets(service, true)) await ctx.services.start(name, { freshPath: action === 'enable' });
-      ctx.io.out(action === 'enable' ? '已注册并启动，登录后自动启动。\n' : '已启动。\n');
+      for (const name of starts) await ctx.services.start(name, { freshPath: action === 'enable' });
+      ctx.io.out(
+        skipDispatcher
+          ? `server 已启动。\n${guidance}\n`
+          : action === 'enable'
+            ? '已注册并启动，登录后自动启动。\n'
+            : '已启动。\n',
+      );
       return;
     case 'stop':
     case 'restart':
@@ -202,10 +208,12 @@ export async function serviceCommand(
       else
         for (const name of targets(service, false))
           await (action === 'disable' ? ctx.services.disable(name) : ctx.services.stop(name));
-      if (action === 'restart') for (const name of targets(service, true)) await ctx.services.start(name);
+      if (action === 'restart') for (const name of starts) await ctx.services.start(name);
       ctx.io.out(
         action === 'restart'
-          ? '已重启。\n'
+          ? skipDispatcher
+            ? `server 已重启。\n${guidance}\n`
+            : '已重启。\n'
           : action === 'stop'
             ? '已停止；下次登录仍会自动启动（不想要就 vibench service disable）。\n'
             : '已停止，登录后不再自动启动（vibench service enable 恢复）。\n',

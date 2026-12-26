@@ -1,11 +1,11 @@
 // session.start env (protocol v9): the VIBENCH_ variables the server hands over reach the Agent's
 // process, so every command the Agent runs (the vibench CLI) sees them; the proxy stays ours.
 // The dispatcher's own VIBENCH_ variables never do.
-import { afterEach, beforeEach, describe, expect, onTestFinished, test } from 'bun:test';
-import type { ChildProcess } from 'node:child_process';
+import { afterEach, beforeEach, describe, expect, onTestFinished } from 'bun:test';
 import {
   chmodSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -29,8 +29,10 @@ import { runtimeHome } from '../src/home.ts';
 import { StdioTransport } from '../src/agents/codex/transport.ts';
 import type { OpenOptions } from '../src/agents/interface.ts';
 import { createLogger } from '../src/log.ts';
+import { test } from './support/event-loop.ts';
 import { FakeCodex } from './support/fake-codex.ts';
 import { FakeSdk } from './support/fake-sdk.ts';
+import { traceHang } from './support/hang-trace.ts';
 
 const env = {
   VIBENCH_URL: 'http://127.0.0.1:4620',
@@ -74,76 +76,6 @@ function tempDir() {
 }
 
 /**
- * For a case that now and then hangs to its 5-second limit, for no known reason: past 3.5 seconds it prints the steps it
- * got to and its processes, as VBTRACE lines. How to read them: kb/flaky-tests.md. It starts nothing before that.
- */
-function traceHang(test: string) {
-  const began = performance.now();
-  const at = () => Math.round(performance.now() - began);
-  const steps: string[] = [];
-  const pids: number[] = [];
-  const step = (what: string) => void steps.push(`${at()} ${what}`);
-  const print = (when: string, more: object) =>
-    console.log(`VBTRACE ${JSON.stringify({ test, when, at: at(), steps, ...more })}`);
-  const unwatch = watchSpawns(step);
-  const watch = setTimeout(() => {
-    // Before ps, which is a child process as well and may hang like the others, or collect what Bun had not.
-    print('stuck', { left: pids.map((pid) => `${pid} ${leftOf(pid)}`) });
-    print('processes', { processes: processesOf(pids) });
-  }, 3500);
-  const end = () => {
-    clearTimeout(watch);
-    unwatch();
-    // Without a 'stuck' line before it: something held this thread, and the timer never had its turn.
-    if (at() >= 3500) print('end', {});
-  };
-  return { step, end, started: (pid: number) => (pids.push(pid), step(`started ${pid}`)) };
-}
-
-/** By signal 0, starting nothing: 'there' while it runs or is a zombie nobody collected, ESRCH once it was collected. */
-function leftOf(pid: number): string {
-  try {
-    process.kill(pid, 0);
-    return 'there';
-  } catch (error) {
-    return (error as { code?: string }).code ?? String(error);
-  }
-}
-
-/**
- * Notes what is started by Bun.spawn and Bun.spawnSync while the case runs. A Claude process is followed by
- * `kill -TERM` and `kill -0` of its group once its 'exit' has come (spawnClaude): a pid with none never had it.
- */
-function watchSpawns(step: (what: string) => void): () => void {
-  const { spawn, spawnSync } = Bun;
-  const said = (command: unknown) =>
-    (Array.isArray(command) ? command : (command as { cmd: string[] }).cmd).slice(0, 4).join(' ').slice(0, 80);
-  const noted = ((...args: Parameters<typeof spawn>) => {
-    step(`spawn ${said(args[0])}`);
-    return spawn(...args);
-  }) as typeof spawn;
-  const notedSync = ((...args: Parameters<typeof spawnSync>) => {
-    step(`sync ${said(args[0])}`);
-    const result = spawnSync(...args);
-    step(`sync done ${result.exitCode}`);
-    return result;
-  }) as typeof spawnSync;
-  Object.assign(Bun, { spawn: noted, spawnSync: notedSync });
-  return () => void Object.assign(Bun, { spawn, spawnSync });
-}
-
-/** What ps says of this process's children, and of everything in the process groups of `pids`. */
-function processesOf(pids: number[]): string[] {
-  const ps = Bun.spawnSync(['/bin/ps', '-axo', 'pid,ppid,pgid,stat,etime,comm'], { timeout: 1000 });
-  const [head = '', ...lines] = ps.stdout.toString().trimEnd().split('\n');
-  const ours = lines.filter((line) => {
-    const [pid, ppid, pgid] = line.trim().split(/\s+/).map(Number);
-    return pid !== ps.pid && (ppid === process.pid || pids.includes(pgid!));
-  });
-  return [ps.exitCode === 0 ? head : `ps did not finish: ${ps.exitCode}`, ...ours];
-}
-
-/**
  * JavaScript for the value of the variables a test process looks at, and no others: a failed
  * assertion prints what it got, and the rest of the environment has secrets. Double quotes only,
  * so it fits in a shell script's single quotes.
@@ -165,12 +97,6 @@ async function claudeProcessEnvironment(
     env: { ...sdkOptions.env, ...Object.fromEntries(AUTH_VARIABLES.map((name) => [name, 'synthetic-sdk-env'])) },
     signal: new AbortController().signal,
   });
-  if (trace) {
-    const { pid } = child as unknown as ChildProcess;
-    trace.started(pid!);
-    child.on('exit', (code, signal) => trace.step(`${pid} exit ${code ?? signal}`));
-    (child as unknown as ChildProcess).on('close', () => trace.step(`${pid} close`));
-  }
   let output = '';
   for await (const chunk of child.stdout) output += chunk.toString();
   trace?.step('output read to its end');
@@ -701,7 +627,10 @@ describe("the dispatcher's own VIBENCH_ variables stay out of every claude, code
   });
 
   test('agy: only the variables of env in a session; none in an inspection, its probe included', async () => {
+    const trace = traceHang('session-env agy');
+    onTestFinished(trace.end);
     expect(vibench(await agyProcessEnvironment(env))).toEqual(env);
+    trace.step('session seen');
     const dir = tempDir();
     const agy = join(dir, 'agy');
     // Writes down the names each of its processes has; without a model directory the inspection goes on to a probe.
@@ -710,6 +639,7 @@ describe("the dispatcher's own VIBENCH_ variables stay out of every claude, code
     // With a state directory: neither runs commands of an agent, and they get no guard for them.
     const driver = new AgyDriver(() => agy, createLogger('error'), { home: dir, stateDir: tempDir() });
     await driver.inspect(AbortSignal.timeout(10000)).catch(() => {});
+    trace.step('inspected');
     for (const process of ['--version', 'models', 'acp']) expect(readFileSync(join(dir, `${process}-env`), 'utf8')).toBe('');
   });
 
@@ -742,6 +672,36 @@ describe("the dispatcher's own VIBENCH_ variables stay out of every claude, code
       }
     }
   });
+});
+
+test('worktree cleanup strips dispatcher credentials and catches errors before the next scan', async () => {
+  const dir = tempDir();
+  const moved = join(dir, '.removing', crypto.randomUUID());
+  mkdirSync(moved, { recursive: true });
+  const proc = Bun.spawn(
+    [
+      process.execPath,
+      '-e',
+      `
+      import { cleanRemovals } from './src/commands/worktree.ts';
+      const spawn = Bun.spawn;
+      let count = 0;
+      Bun.spawn = (cmd, options) => {
+        if (!options.env || Object.keys(options.env).some(k => k.startsWith('VIBENCH_'))) process.exit(2);
+        if (++count === 1) throw Error('injected cleanup failure');
+        return spawn(cmd, options);
+      };
+      await cleanRemovals('${dir}');
+      await cleanRemovals('${dir}');
+      console.log(count);
+      `,
+    ],
+    { env: { ...process.env, VIBENCH_DISPATCHER_TOKEN: 'test-only' }, stdout: 'pipe', stderr: 'pipe' },
+  );
+  expect(await proc.exited).toBe(0);
+  expect(await new Response(proc.stderr).text()).toContain('injected cleanup failure');
+  expect((await new Response(proc.stdout).text()).trim()).toBe('2');
+  expect(existsSync(moved)).toBe(false);
 });
 
 test('storage du never inherits dispatcher credentials', async () => {

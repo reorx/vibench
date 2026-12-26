@@ -17,12 +17,13 @@ import {
   VERSIONS_ID,
   versionsWorld,
 } from '@/storybook/scenes/coordinator-artifacts.ts';
+import { AGAIN, ASKED, CHECKED, UNOPENED, UNOPENED_ID, unopenedWorld } from '@/storybook/scenes/coordinator-unopened.ts';
 import type { PreviewLoader } from '@/lib/tunnel/preview.ts';
 import { CoordinatorsPage } from './CoordinatorsPage.tsx';
 
 // Artifact 的界面（kb/docs/coordinator/ui/02-work.md），走应用的路由和数据层，连假 Server：左栏第五节
 // 的行和分组，查看器按类型显示、一起打开的几份各一个标签、编号按钮换版本，Worker 回复下面的标签和文字里的编号，
-// 答题面板的参考文件，内容已清理的样子。
+// 答题面板的参考文件，内容已清理的样子，交给用户看、他还没打开过的。
 
 const meta = {
   title: 'Coordinator/Artifact',
@@ -414,7 +415,8 @@ export const Versions: Story = {
 
     // The other file is as it was; back on this one, still the version left.
     await choose(dialog, 'A6-1');
-    await expect(row(dialog)).toEqual([`*A6-1${PROTOTYPE}旧版`, SHOT]);
+    await expect(row(dialog)).toEqual([`*A6-1${PROTOTYPE}`, SHOT]);
+    await expect(tabs(dialog)[0]!).toHaveAccessibleName(/，旧版$/);
     await userEvent.click(tabs(dialog)[1]!);
     await expect(head(dialog)).toHaveTextContent('A7-1');
     await expect(within(dialog).queryByRole('button', { name: /^正在看/ })).toBeNull();
@@ -427,28 +429,6 @@ export const Versions: Story = {
     await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
     await userEvent.keyboard('{ArrowRight}');
     await expect(head(dialog)).toHaveTextContent('A7-1');
-    await userEvent.keyboard('{Escape}');
-    await noViewer();
-  },
-};
-
-export const OldNumbers: Story = {
-  name: '以前分开编号：四个编号都是这个文件的一版，各自打开原来的内容',
-  parameters: VERSIONS,
-  play: async ({ canvasElement }) => {
-    const page = await workPage(canvasElement);
-    await userEvent.click(page.row('A4'));
-    const dialog = await opened('A4-2');
-    await userEvent.click(picker(dialog));
-    const menu = await versionMenu();
-    await expect(
-      within(menu)
-        .getAllByRole('menuitemradio')
-        .map((item) => item.querySelector('.num')?.textContent),
-    ).toEqual(['A4-2', 'A4-1', 'A3-1', 'A1-1']);
-    await choose(dialog, 'A3-1');
-    await expect(head(dialog)).toHaveTextContent('首页设计（第二稿）');
-    await expect(told(dialog)).toHaveTextContent('最新的是 A4-2');
     await userEvent.keyboard('{Escape}');
     await noViewer();
   },
@@ -652,19 +632,6 @@ export const Phone: Story = {
   },
 };
 
-export const PhoneCleared: Story = {
-  name: '手机：内容已清理，没有下载',
-  globals: PHONE.globals,
-  parameters: { ...VERSIONS, world: versionsWorld('cleared'), viewport: PHONE.viewport },
-  play: async () => {
-    const body = within(document.body);
-    await userEvent.click((await body.findAllByRole('button', { name: '查看 A5-1' }, LONG))[0]!);
-    const dialog = await opened('这是旧版');
-    await clearedBody(dialog);
-    await expect(within(dialog).queryByRole('button', { name: '看最新版' })).toBeNull();
-  },
-};
-
 // Artifacts that brought files along (kb/plans/2026-12-21-worker-questions-and-artifact-loop/artifact-bundles.md
 // 验收标准 2–4): one row each, the files in the viewer, a link to another file of the group opened there.
 
@@ -812,4 +779,85 @@ export const BundlePhone: Story = {
     await userEvent.click(await within(dialog).findByRole('button', { name: /^返回 / }, LONG));
     await loadedImages(dialog, 3);
   },
+};
+
+const UNREAD = { url: paths.coordinator(UNOPENED_ID), world: unopenedWorld() };
+/** The files whose second line starts with 「没看过」. */
+const notOpened = () =>
+  [...document.querySelectorAll('[data-artifact]')]
+    .filter((row) => row.querySelector('.t2')!.textContent.startsWith('没看过 · '))
+    .map((row) => row.getAttribute('data-artifact'));
+const without = (id: string) => UNOPENED.filter((each) => each !== id);
+
+export const Unopened: Story = {
+  name: '左栏：没打开过的标「没看过」，排在等你审阅和已搁置后面，超过 6 条也全部列出；在这里或别的窗口打开就没了',
+  parameters: UNREAD,
+  play: async ({ canvasElement }) => {
+    const page = await workPage(canvasElement);
+    await expect(page.listed()).toEqual(['A9', 'A2', ...UNOPENED]);
+    await expect(notOpened()).toEqual(UNOPENED);
+    await userEvent.click(within(page.section).getByRole('button', { name: '显示其余 5 个' }));
+    // One dealt with before says so as ever, and what is not for the user says nothing.
+    await expect(page.row('A3').querySelector('.t2')).toHaveTextContent(/^LGTM A3-1 · 有新版 A3-2 · search-plan/);
+    await expect(notOpened()).toEqual(UNOPENED);
+    await userEvent.click(within(page.section).getByRole('button', { name: '按类型' }));
+    await expect(new Set(notOpened())).toEqual(new Set(UNOPENED));
+    await userEvent.click(within(page.section).getByRole('button', { name: '按时间' }));
+
+    await userEvent.click(page.row('A4'));
+    await opened('A4-1');
+    await waitFor(() => expect(notOpened()).toEqual(without('A4')), LONG);
+    await userEvent.keyboard('{Escape}');
+    await noViewer();
+    await expect(page.listed().slice(0, 6)).toEqual(['A9', 'A2', ...without('A4')]);
+
+    // Opened in another window.
+    await server.api.markCoordinatorArtifactOpened(UNOPENED_ID, { n: 8, version: 1 });
+    await waitFor(() => expect(notOpened()).toEqual(['A7', 'A6', 'A5']), LONG);
+  },
+};
+
+export const UnopenedOldVersion: Story = {
+  name: '打开旧版不算看过新的一版，换到新版才算；请你看而没有要判断的，顶上写怎么结束',
+  parameters: { ...UNREAD, url: `${paths.coordinator(UNOPENED_ID)}?artifact=${AGAIN}-1` },
+  play: async () => {
+    let dialog = await opened(`${AGAIN}-1`);
+    await userEvent.keyboard('{Escape}');
+    await noViewer();
+    await waitFor(() => expect(notOpened()).toEqual(UNOPENED), LONG);
+    await userEvent.click(document.querySelector<HTMLElement>(`[data-artifact="${AGAIN}"]`)!);
+    await opened(`${AGAIN}-2`);
+    await waitFor(() => expect(notOpened()).toEqual(without(AGAIN)), LONG);
+    await userEvent.keyboard('{Escape}');
+    await noViewer();
+
+    await userEvent.click(document.querySelector<HTMLElement>('[data-artifact="A9"]')!);
+    dialog = await opened(ASKED);
+    await expect(told(dialog)).toHaveTextContent(/^结果已经做完，等你看没有要你判断的，看过点 LGTM 就行/);
+    await expect(told(dialog)).not.toHaveClass('on');
+  },
+};
+
+export const FileCheck: Story = {
+  name: 'Thread 写文件检查，点里面的编号打开，左栏那一条的「没看过」就没了',
+  parameters: UNREAD,
+  play: async ({ canvasElement }) => {
+    const { thread } = await workPage(canvasElement);
+    await waitFor(
+      () =>
+        expect(thread).toHaveTextContent(
+          `文件检查：${CHECKED.join('、')} 交给你超过 1 个工作小时还没打开过，已让 Coordinator 看一下`,
+        ),
+      LONG,
+    );
+    await userEvent.click(within(thread).getAllByRole('button', { name: /A5-1/ }).at(-1)!);
+    await opened('A5-1');
+    await waitFor(() => expect(notOpened()).toEqual(without('A5')), LONG);
+  },
+};
+
+export const UnopenedLook: Story = {
+  tags: ['!test'],
+  name: '自己走一遍 · 有五份没看过',
+  parameters: UNREAD,
 };

@@ -66,6 +66,7 @@ export function coordinatorRow(summary: CoordinatorSummary, projects: ReadonlyMa
     attention: summary.attention,
     attentionCount: summary.attentionCount,
     autopilot: summary.autopilot,
+    noticeMute: summary.noticeMute,
     deputyUnseen: summary.deputyUnseen,
   };
 }

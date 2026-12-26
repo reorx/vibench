@@ -1,0 +1,12 @@
+/* A plan's icon and a result's (KindMark.tsx), in the pages of a Coordinator, its viewer and the Deck: in the colour of
+   what is around them, amber while the file waits for the user. The tick is cut out, down to the ground it stands on,
+   which a place with another ground than the page's names (`--kd-on`). */
+.crd { --kd-on: var(--bg); }
+.crd :is(.gcard, .achip, .asks, .rv-cross) { --kd-on: var(--fill); }
+.kd { display: inline-block; flex: none; width: 16px; height: 16px; }
+.kd.amber { color: var(--amber, var(--rv-wait)); }
+.kd svg { display: block; width: 100%; height: 100%; }
+.kd :is(.doc, .solid) { stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.kd .doc { fill: none; }
+.kd .solid { fill: currentColor; }
+.kd .tick { fill: none; stroke: var(--kd-on, var(--card)); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }

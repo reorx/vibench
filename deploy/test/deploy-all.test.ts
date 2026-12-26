@@ -536,6 +536,33 @@ test('skip individual hosted checks, including when the release commit predates 
   assert.ok(all.calls.includes('pnpm -s hosted build --profile nightly --ref ' + ref));
 });
 
+test('live is never released without the test of its compiled command line, when the commit has it as a check', async (t) => {
+  const w = await world(t);
+  w.write('scripts/deploy-checks.ts', '');
+  w.write('scripts/test-run.ts', "'cli-binary'\n");
+  w.write('apps/server/src/main.ts', 'two\n');
+  const head = await w.commit('server');
+  const check = 'pnpm exec node scripts/deploy-checks.ts cli-binary';
+
+  w.online({ relay: head, hosted: head, live: w.base });
+  const alone = await w.run(['--dry-run']);
+  assert.equal(alone.status, 0, alone.stderr);
+  assert.match(alone.stdout, /构建前检查：运行 cli-binary，在 .* 的临时 worktree 里跑/);
+  const released = await w.run(['--yes']);
+  assert.equal(released.status, 0, released.stderr + released.stdout);
+  const build = released.calls.findIndex((call) => call.startsWith('pnpm -s release build'));
+  assert.ok(released.calls.indexOf(check) >= 0 && released.calls.indexOf(check) < build, released.calls.join('\n'));
+
+  // The options that skip hosted checks leave it; without them it is one of the whole.
+  w.write('apps/relay/src/main.ts', 'two\n');
+  await w.commit('relay');
+  w.online({ relay: w.base, hosted: w.base, live: w.base });
+  const skipping = await w.run(['--dry-run', '--skip-hosted-e2e', '--skip-web-build', '--skip-relay-slow']);
+  assert.match(skipping.stdout, /运行 cli-binary，跳过 hosted-e2e web-build relay-slow/);
+  const whole = await w.run(['--dry-run']);
+  assert.match(whole.stdout, /构建前检查：pnpm test:hosted（hosted-e2e、web-build、relay-slow、cli-binary 全部/);
+});
+
 /** What the fake `pnpm test:hosted` saw: its directory, the commit checked out there and the environment files. */
 const hostedCheck = (w: Awaited<ReturnType<typeof world>>) => {
   const [dir, commit, ...envFiles] = readFileSync(join(w.state, 'hosted-check'), 'utf8').trim().split('\n');
@@ -583,6 +610,8 @@ test('--ref runs the hosted checks in a throwaway worktree of that commit and re
   assert.deepEqual(failed.calls, [...QUERIES, 'pnpm install --frozen-lockfile', 'pnpm test:hosted']);
   const first = hostedCheck(w);
   assert.equal(first.commit, ref);
+  // Without it the check would go to the test machine that this repository names, also for its worktrees.
+  assert.equal(readFileSync(join(w.state, 'hosted-check-env'), 'utf8'), 'local=1 fresh=1');
   assert.ok(!existsSync(first.dir), 'the failed check\'s worktree is removed');
   assert.equal((await worktrees(w)).length, 1);
   assert.ok(existsSync(join(w.repo, 'tmp/test-runs/hosted-fake.log')));

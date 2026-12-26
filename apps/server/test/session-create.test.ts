@@ -1,8 +1,9 @@
 import { and, eq } from 'drizzle-orm';
 import { describe, expect, it } from '@vibench/test-kit';
 import type { SessionEvent } from '@vibench/sessions';
-import { ATTENTION_REASONS, issueWorktrees, sessions, type AttentionReason } from '../src/db/schema.ts';
+import { ATTENTION_REASONS, issueWorktrees, sessions } from '../src/db/schema.ts';
 import { clearAttention, raiseAttention } from '../src/domain/issue-sessions/attention.ts';
+import { runOf } from '../src/domain/issue-sessions/runs.ts';
 import type { FakeDispatcher } from './support/fake-dispatcher.ts';
 import { loadFixture } from './support/fixtures.ts';
 import {
@@ -13,7 +14,9 @@ import {
   getItems,
   startSession,
   startTestServer,
+  waitFor,
 } from './support/harness.ts';
+import { Limits } from './support/issue-bench.ts';
 import { byEngine } from './support/differences.ts';
 import { givenTexts, lastGiven, saysStarted, settles, startedBy } from './support/engine.ts';
 import { holdFirstPreflight } from './support/preflight.ts';
@@ -100,28 +103,28 @@ describe('新建会话', () => {
     expect(lastGiven(dispatcher)?.text).toBe(draft.body.text);
   });
 
-  it.each(['verification', 'review'] as const)('手动 %s 使用 kind 作为 source，改名不影响类型，第一条消息原样且无 origin', async (kind) => {
+  it('手动 verification、review：使用 kind 作为 source，改名不影响类型，第一条消息原样且无 origin；配 planMode true 是 422，不停主会话', async () => {
     const { server, dispatcher, issue, sessionId } = await idle();
-    const result = await create(server, issue.id, { ...REWORK, name: '自己改的名字', templateId: kind, kind });
-    expect(result.status).toBe(200);
-    expect(result.body.startError).toBeNull();
-    expect(result.body.issue.run.session).toMatchObject({ name: '自己改的名字', source: kind, previousSessionId: sessionId, planMode: false });
-    expect(lastGiven(dispatcher)?.text).toBe(REWORK.prompt);
-    const messages = (await getItems(server, result.body.issue.run.session.id)).filter((item) => item.kind === 'user_message');
-    expect(messages).toHaveLength(1);
-    expect(messages[0]).toMatchObject({ text: REWORK.prompt });
-    expect(messages[0]).not.toHaveProperty('origin');
-  });
+    let main = sessionId;
+    for (const kind of ['verification', 'review'] as const) {
+      const before = [dispatcher.commandsNamed('session.stop').length, sessionsOf(server, issue.id).map((s) => s.id)];
+      const refused = await create(server, issue.id, { ...REWORK, templateId: kind, kind, planMode: true });
+      expect([refused.status, refused.body.error.code], kind).toEqual([422, 'invalid_request']);
+      expect([dispatcher.commandsNamed('session.stop').length, sessionsOf(server, issue.id).map((s) => s.id)], kind).toEqual(before);
 
-  it.each(['verification', 'review'] as const)('%s 和 planMode true 同时出现是 422，不停主会话', async (kind) => {
-    const { server, dispatcher, issue, sessionId } = await idle();
-    const result = await create(server, issue.id, { ...REWORK, templateId: kind, kind, planMode: true });
-    expect([result.status, result.body.error.code]).toEqual([422, 'invalid_request']);
-    expect(dispatcher.commandsNamed('session.stop')).toHaveLength(0);
-    expect(sessionsOf(server, issue.id).map((s) => s.id)).toEqual([sessionId]);
-    const allowed = await create(server, issue.id, { ...REWORK, templateId: kind, kind, planMode: false });
-    expect(allowed.body.startError).toBeNull();
-    expect(allowed.body.issue.run.session.source).toBe(kind);
+      const planMode = kind === 'verification' ? {} : { planMode: false };
+      const result = await create(server, issue.id, { ...REWORK, name: '自己改的名字', templateId: kind, kind, ...planMode });
+      expect(result.status).toBe(200);
+      expect(result.body.startError).toBeNull();
+      expect(result.body.issue.run.session).toMatchObject({ name: '自己改的名字', source: kind, previousSessionId: main, planMode: false });
+      expect(lastGiven(dispatcher)?.text).toBe(REWORK.prompt);
+      main = result.body.issue.run.session.id;
+      const messages = (await getItems(server, main)).filter((item) => item.kind === 'user_message');
+      expect(messages).toHaveLength(1);
+      expect(messages[0]).toMatchObject({ text: REWORK.prompt });
+      expect(messages[0]).not.toHaveProperty('origin');
+      await finishTurn(dispatcher, main);
+    }
   });
 
   it('主会话空闲：停掉它的进程，新会话接替为主会话，第一条消息原样发出、算作用户写的', async () => {
@@ -194,20 +197,18 @@ describe('新建会话', () => {
     }
   });
 
-  it('plan mode：选了就以 plan mode 启动，会话的 planMode 为 true', async () => {
+  it('选了 effort 就用它；选了 plan mode 就以 plan mode 启动，会话的 planMode 为 true', async () => {
     const { server, dispatcher, issue } = await idle();
+    const low = await create(server, issue.id, { ...REWORK, effort: 'low' });
+    expect(low.body.startError).toBeNull();
+    expect(dispatcher.commandsNamed('session.start').at(-1)!.payload).toMatchObject({ effort: 'low' });
+    expect(low.body.issue.run.session).toMatchObject({ effort: 'low' });
+    await finishTurn(dispatcher, low.body.issue.run.session.id);
+
     const result = await create(server, issue.id, { ...REWORK, name: 'planning', planMode: true });
     expect(result.body.startError).toBeNull();
     expect(dispatcher.commandsNamed('session.start').at(-1)!.payload.planMode).toBe(true);
     expect(result.body.issue.run.session).toMatchObject({ name: 'planning', source: 'manual', planMode: true });
-  });
-
-  it('effort 不填时取模型的默认值，和执行 plan、合并的规则相同', async () => {
-    const { server, dispatcher, issue } = await idle();
-    const result = await create(server, issue.id, { ...REWORK, effort: 'low' });
-    expect(result.body.startError).toBeNull();
-    expect(dispatcher.commandsNamed('session.start').at(-1)!.payload).toMatchObject({ effort: 'low' });
-    expect(result.body.issue.run.session).toMatchObject({ effort: 'low' });
   });
 
   it('主会话的进程已经不在：不发 session.stop，直接新开', async () => {
@@ -269,7 +270,7 @@ describe('新建会话', () => {
 });
 
 describe('主会话正在工作', () => {
-  it('没带 interrupt：409 issue_busy，什么都不发，不新开会话', async () => {
+  it('没带 interrupt：409 issue_busy，什么都不发，不新开会话；回合结束但后台任务在跑也算在工作', async () => {
     const server = await startTestServer();
     const { dispatcher, issue, sessionId } = await startSession(server);
     stopsSessions(dispatcher);
@@ -279,15 +280,14 @@ describe('主会话正在工作', () => {
     expect(dispatcher.commandsNamed('session.stop')).toHaveLength(0);
     expect(dispatcher.commandsNamed('session.start')).toHaveLength(1);
     expect(sessionsOf(server, issue.id).map((s) => s.id)).toEqual([sessionId]);
-  });
 
-  it('后台任务在跑也算在工作', async () => {
-    const { server, dispatcher, issue, sessionId } = await idle();
+    await finishTurn(dispatcher, sessionId);
+    expect((await getIssue(server, issue.id)).run.session.busy).toBe(false);
     const tasks = dispatcher.emit('event.session.message.background-tasks', { sessionId });
     await dispatcher.waitForAck(sessionId, tasks.seq);
     expect((await getIssue(server, issue.id)).run.session.busy).toBe(true);
-    const result = await create(server, issue.id, REWORK);
-    expect([result.status, result.body.error.code]).toEqual([409, 'issue_busy']);
+    const tasking = await create(server, issue.id, REWORK);
+    expect([tasking.status, tasking.body.error.code]).toEqual([409, 'issue_busy']);
   });
 
   it('带 interrupt：先停掉主会话，正在进行的回合算作打断，新会话成为主会话', async () => {
@@ -316,7 +316,8 @@ describe('主会话正在工作', () => {
   });
 
   it('停不下来：返回原来的错误，不新开会话', async () => {
-    const server = await startTestServer({}, undefined, { issueSessions: { stopWaitMs: 300 } });
+    const limits = new Limits();
+    const server = await startTestServer({}, undefined, { issueSessions: { timers: limits } });
     const { dispatcher, issue, sessionId } = await startSession(server);
     dispatcher.on('session.stop', (c) => ({
       kind: 'result',
@@ -325,7 +326,10 @@ describe('主会话正在工作', () => {
       error: { code: 'stop_failed', message: 'could not stop' },
     }));
 
-    const result = await create(server, issue.id, { ...REWORK, interrupt: true });
+    const refused = create(server, issue.id, { ...REWORK, interrupt: true });
+    await waitFor(() => limits.waiting > 0, 'the wait for its end');
+    limits.expire();
+    const result = await refused;
     expect([result.status, result.body.error.code]).toEqual(
       byEngine('stop-waits-for-end', { legacy: [422, 'stop_failed'], device: [409, 'issue_busy'] }),
     );
@@ -363,15 +367,18 @@ describe('Issue 的关注', () => {
     expect(result.body.issue.run.attention).toBeNull();
   });
 
-  it.each(ATTENTION_REASONS)('新建会话（append）清除 %s', async (reason: AttentionReason) => {
+  it('新建会话（append）清除每一种原因', async () => {
     const server = await startTestServer();
     const { issue } = await startSession(server);
     const timestamp = server.clock.now().toISOString();
-    server.runtime.db.transaction((tx) => {
-      raiseAttention(tx, issue.id, reason, {}, timestamp);
-      clearAttention(tx, issue.id, { by: 'user', actions: ['append'] }, timestamp);
-    });
-    expect((await getIssue(server, issue.id)).run.attention).toBeNull();
+    for (const reason of ATTENTION_REASONS) {
+      server.runtime.db.transaction((tx) => {
+        raiseAttention(tx, issue.id, reason, {}, timestamp);
+        expect(runOf(tx, issue.id).attentionReason).toBe(reason);
+        clearAttention(tx, issue.id, { by: 'user', actions: ['append'] }, timestamp);
+      });
+      expect((await getIssue(server, issue.id)).run.attention, reason).toBeNull();
+    }
   });
 
   it('新会话启动失败：Issue 出错、关注为 error，可以重试；重试发出同一条第一条消息，仍是用户写的', async () => {
@@ -418,24 +425,16 @@ describe('不能新建的情况', () => {
     expect([ended.status, ended.body.error.code]).toEqual([409, 'issue_ended']);
   });
 
-  it('设备离线：503 dispatcher_offline，不新开会话', async () => {
+  it('所选的 Agent 配置不可用、Claude 处于保护暂停、设备离线：返回预检的错误，主会话不停，不新开会话', async () => {
     const { server, dispatcher, issue, sessionId } = await idle();
-    await dispatcher.close();
-    const result = await create(server, issue.id, REWORK);
-    expect([result.status, result.body.error.code]).toEqual([503, 'dispatcher_offline']);
-    expect(sessionsOf(server, issue.id).map((s) => s.id)).toEqual([sessionId]);
-  });
+    const refused = async (body: Record<string, unknown>, ...expected: [number, string]) => {
+      const result = await create(server, issue.id, body);
+      expect([result.status, result.body.error.code]).toEqual(expected);
+      expect(dispatcher.commandsNamed('session.stop')).toHaveLength(0);
+      expect(sessionsOf(server, issue.id).map((s) => s.id)).toEqual([sessionId]);
+    };
+    await refused({ ...REWORK, model: 'claude-nope' }, 422, 'model_unavailable');
 
-  it('所选的 Agent 配置不可用：返回预检的错误，主会话不停', async () => {
-    const { server, dispatcher, issue, sessionId } = await idle();
-    const result = await create(server, issue.id, { ...REWORK, model: 'claude-nope' });
-    expect([result.status, result.body.error.code]).toEqual([422, 'model_unavailable']);
-    expect(dispatcher.commandsNamed('session.stop')).toHaveLength(0);
-    expect(sessionsOf(server, issue.id).map((s) => s.id)).toEqual([sessionId]);
-  });
-
-  it('Claude 处于保护暂停：409 claude_halted，主会话不停', async () => {
-    const { server, dispatcher, issue, sessionId } = await idle();
     dispatcher.send({
       kind: 'claude.guard',
       guard: { state: 'halted', reason: 'pause', changedAt: new Date().toISOString() },
@@ -443,10 +442,10 @@ describe('不能新建的情况', () => {
     await expect
       .poll(async () => (await server.api.get('/api/devices')).body.devices[0].claudeGuard?.state)
       .toBe('halted');
-    const result = await create(server, issue.id, REWORK);
-    expect(result.body.error.code).toBe('claude_halted');
-    expect(dispatcher.commandsNamed('session.stop')).toHaveLength(0);
-    expect(sessionsOf(server, issue.id).map((s) => s.id)).toEqual([sessionId]);
+    await refused(REWORK, 409, 'claude_halted');
+
+    await dispatcher.close();
+    await refused(REWORK, 503, 'dispatcher_offline');
   });
 
   it('worktree 的目录不在了：409 worktree_missing', async () => {
@@ -521,7 +520,7 @@ describe('不能新建的情况', () => {
 });
 
 describe('请求内容', () => {
-  it('name 不合要求：422 invalid_session_name，什么都不发', async () => {
+  it('name 不合要求：422 invalid_session_name，什么都不发；最多 24 个字符，按字符数，不是按 UTF-16 的长度，原样保存', async () => {
     const { server, dispatcher, issue } = await idle();
     const names: unknown[] = [
       '',
@@ -540,10 +539,7 @@ describe('请求内容', () => {
     }
     expect(dispatcher.commandsNamed('session.stop')).toHaveLength(0);
     expect(dispatcher.commandsNamed('session.start')).toHaveLength(1);
-  });
 
-  it('name 最多 24 个字符，按字符数，不是按 UTF-16 的长度；原样保存', async () => {
-    const { server, dispatcher, issue } = await idle();
     const name = ' 返工🛠️一二三四五六七八九十一二三四五六七八九';
     expect([...name]).toHaveLength(24);
     expect(name.length).toBeGreaterThan(24);
@@ -623,34 +619,22 @@ describe('「设计」模板开出的会话', () => {
     expect((await server.api.get(`/api/issues/${issue.id}`)).body.issue.run.claudeRuntimeOverride).toBeNull();
   });
 
-  it('Issue 的 Artifact 已经全开：保持全开', async () => {
-    const { server, issue } = await idle();
+  it('快照的 Artifact：designSkills 为 false 不提档；之后用空白新建的回到按 Issue 合成；Issue 已经全开就保持全开；Codex 照收，没有这一项', async () => {
+    const { server, dispatcher, issue } = await idle();
+    const opens = async (body: Record<string, unknown>, artifact: string | null, session: Record<string, unknown>) => {
+      const result = await create(server, issue.id, body);
+      expect(result.status).toBe(200);
+      expect(result.body.issue.run.session).toMatchObject(session);
+      expect(result.body.issue.run.session.claudeRuntime?.artifact ?? null).toBe(artifact);
+      expect(artifactOf(dispatcher)).toBe(artifact);
+      return result.body.issue.run.session.id as string;
+    };
+    await finishTurn(dispatcher, await opens({ ...DESIGN, designSkills: false }, 'off', { purpose: 'design', agent: 'claude' }));
+    await finishTurn(dispatcher, await opens({ ...DESIGN, designSkills: true }, 'design_skills', { purpose: 'design' }));
+    await finishTurn(dispatcher, await opens({ ...REWORK, name: 'blank' }, 'off', { name: 'blank', purpose: null }));
     expect((await server.api.patchCurrentIssue(`/api/issues/${issue.id}`, { claudeRuntimeOverride: { artifact: 'on' } })).status).toBe(200);
-    const result = await create(server, issue.id, { ...DESIGN, designSkills: true });
-    expect(result.body.issue.run.session.claudeRuntime.artifact).toBe('on');
-  });
-
-  it('之后用空白新建的会话回到按 Issue 合成，不带设计 skill', async () => {
-    const { server, dispatcher, issue } = await idle();
-    const designed = await create(server, issue.id, { ...DESIGN, designSkills: true });
-    expect(designed.body.issue.run.session.claudeRuntime.artifact).toBe('design_skills');
-    await finishTurn(dispatcher, designed.body.issue.run.session.id);
-    const blank = await create(server, issue.id, { ...REWORK, name: 'blank' });
-    expect(blank.body.issue.run.session).toMatchObject({ name: 'blank', purpose: null });
-    expect(blank.body.issue.run.session.claudeRuntime.artifact).toBe('off');
-    expect(artifactOf(dispatcher)).toBe('off');
-  });
-
-  it.each([
-    ['designSkills 为 false', { designSkills: false }, { agent: 'claude', model: 'claude-opus-5-5' }, 'off'],
-    ['用 Codex，设计 skill 开着也照收', { designSkills: true }, { agent: 'codex', model: 'gpt-6.1-sol' }, null],
-  ] as const)('%s：快照不提档', async (_name, extra, selection, artifact) => {
-    const { server, dispatcher, issue } = await idle();
-    const result = await create(server, issue.id, { ...DESIGN, ...selection, ...extra });
-    expect(result.status).toBe(200);
-    expect(result.body.issue.run.session).toMatchObject({ purpose: 'design', agent: selection.agent });
-    expect(artifactOf(dispatcher)).toBe(artifact);
-    expect(result.body.issue.run.session.claudeRuntime?.artifact ?? null).toBe(artifact);
+    await finishTurn(dispatcher, await opens({ ...DESIGN, designSkills: true }, 'on', { purpose: 'design' }));
+    await opens({ ...DESIGN, agent: 'codex', model: 'gpt-6.1-sol', designSkills: true }, null, { purpose: 'design', agent: 'codex' });
   });
 
   it.each([

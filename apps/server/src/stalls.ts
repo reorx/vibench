@@ -1,5 +1,6 @@
 import { loadavg } from 'node:os';
 import type { Logger } from './logger.ts';
+import { type Usage, usage } from './rusage.ts';
 
 // Everything the Server does runs on one thread, and SQLite reads are synchronous: while one thing runs, all others
 // wait. A timer sees that it came late; what ran in between has said its name here, so the log line says who it was.
@@ -21,7 +22,11 @@ export interface StallLine {
   ms: number;
   /** What the process computed meanwhile. Far less than ms: it waited for a core, the disk or memory, or the Mac slept. */
   cpuMs: number;
-  /** Pages read back from the disk meanwhile, the swap file among it. */
+  /** Actual disk reads in decimal MB, excluding hits in the filesystem cache. */
+  diskReadMb: number | null;
+  /** Runnable but not on CPU, summed over all threads. */
+  coreWaitMs: number | null;
+  /** Major page faults, not ordinary file reads. */
   pageReads: number;
   /** The Mac's 1-minute load. */
   load: number;
@@ -43,10 +48,13 @@ export class StallWatch {
   /** The last moment anything here was heard of. */
   private mark: number;
   private checkedAt: number;
-  private usage = usage();
+  private usage: Usage;
+  private readonly sample: () => Usage;
   private timer?: ReturnType<typeof setInterval>;
 
-  constructor(logger: Logger, now: () => number = () => performance.now()) {
+  constructor(logger: Logger, now: () => number = () => performance.now(), sample = usage) {
+    this.sample = sample;
+    this.usage = sample();
     this.logger = logger;
     this.now = now;
     this.mark = this.checkedAt = now();
@@ -110,10 +118,19 @@ export class StallWatch {
   }
 
   private line(ms: number): StallLine {
-    const { cpuMs, pageReads } = usage();
+    const { cpuMs, pageReads, diskBytes, runnableMs } = this.sample();
+    const cpu = cpuMs - this.usage.cpuMs;
     return {
       ms: Math.round(ms),
-      cpuMs: Math.round(cpuMs - this.usage.cpuMs),
+      cpuMs: Math.round(cpu),
+      diskReadMb:
+        diskBytes === null || this.usage.diskBytes === null
+          ? null
+          : Math.round((diskBytes - this.usage.diskBytes) / 100_000) / 10,
+      coreWaitMs:
+        runnableMs === null || this.usage.runnableMs === null
+          ? null
+          : Math.max(0, Math.round(runnableMs - this.usage.runnableMs - cpu)),
       pageReads: pageReads - this.usage.pageReads,
       load: Math.round(loadavg()[0]! * 10) / 10,
       work: [...this.claimed]
@@ -128,7 +145,7 @@ export class StallWatch {
 
   private reset(now: number): void {
     this.mark = this.checkedAt = now;
-    this.usage = usage();
+    this.usage = this.sample();
     if (this.unclaimed.length) this.unclaimed = [];
     if (this.claimed.size) this.claimed = new Map();
   }
@@ -136,9 +153,4 @@ export class StallWatch {
 
 function nameOf(work: Work): string {
   return typeof work.name === 'string' ? work.name : work.name();
-}
-
-function usage(): { cpuMs: number; pageReads: number } {
-  const { userCPUTime, systemCPUTime, majorPageFault } = process.resourceUsage();
-  return { cpuMs: (userCPUTime + systemCPUTime) / 1000, pageReads: majorPageFault };
 }

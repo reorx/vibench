@@ -1,13 +1,14 @@
 import { seedLink } from './support/deck-link.ts';
 import { coordinatorIssues } from '../src/db/schema.ts';
 import { insertIssue, type Fixture } from './support/insert-issue.ts';
+import { memoryDatabase } from './support/harness.ts';
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from '@vibench/test-kit';
 import { exportProject, importAll, importIssues, readExport, syncProject, writeExport } from '../src/cli/dev-to-live.ts';
-import { type Db, openDatabase } from '../src/db/client.ts';
+import type { Db } from '../src/db/client.ts';
 import { DEFAULT_CATEGORIES, seedCategories } from '../src/domain/kanban/categories.ts';
 import { categories, devices, issueActivities, issueDependencies, issues, issueRuns, kanbanPlacements, issueRevisions, logins, projects, sessions, users } from '../src/db/schema.ts';
 
@@ -33,7 +34,7 @@ function readJson(path: string): unknown {
 }
 
 function seedDev(): Db {
-  const db = openDatabase(':memory:');
+  const db = memoryDatabase(':memory:');
   db.insert(users)
     .values({ id: 'usr_dev', username: 'dev', passwordHash: 'hash-of-dev', createdAt: T0, updatedAt: T0 })
     .run();
@@ -133,7 +134,7 @@ function issuesOf(db: Db, projectId: string) {
 it('只读旧库尚无启动版本时仍能导出、复制与重复同步', () => {
   const source = seedDev();
   source.$client.exec('DROP TABLE coordinator_issues; ALTER TABLE issue_revisions DROP COLUMN startRevision');
-  const target = openDatabase(':memory:');
+  const target = memoryDatabase(':memory:');
   expect(exportProject(source, 'vibench', T1).issues).toHaveLength(2);
   expect(importAll(source, target).projects[0]!.added).toHaveLength(2);
   expect(target.select().from(issueRevisions).all().map(row => row.startRevision)).toEqual([null, null]);
@@ -151,8 +152,8 @@ function mixedDrafts() {
 
 it('两个 Issue 只有一条执行，导出、JSON 导入、整库复制和同步都保留这个区别', () => {
   const source = mixedDrafts();
-  const target = openDatabase(':memory:');
-  const json = openDatabase(':memory:');
+  const target = memoryDatabase(':memory:');
+  const json = memoryDatabase(':memory:');
   const counts = (db: Db) => [issues, issueRuns, kanbanPlacements, issueRevisions].map(table => db.select().from(table).all().length);
   const exported = exportProject(source, 'vibench', T1);
   expect(exported.issues.map(i => [i.id, i.run?.status ?? null])).toEqual([['iss_1', null], ['iss_2', 'draft']]);
@@ -181,7 +182,7 @@ it('两个 Issue 只有一条执行，导出、JSON 导入、整库复制和同�
 
 it('有关联的轻 Issue 不能导出或搬库，目标关联也不能被同 ID 覆盖，整批不写', () => {
   const source = mixedDrafts();
-  const target = openDatabase(':memory:');
+  const target = memoryDatabase(':memory:');
   const linked = mixedDrafts();
   seedLink(linked, 'prj_a', 'iss_1');
   const before = linked.select().from(issues).all();
@@ -233,7 +234,7 @@ it('源无行而目标已有执行，拒绝覆盖，整批回滚', () => {
 describe('把 dev 的全部数据导入 live', () => {
   it('fresh 导入保留 live 账号、绑定已注册设备、活动 Issue 变草稿且不复制 dev 在线状态', () => {
     const dev = seedDev();
-    const live = openDatabase(':memory:');
+    const live = memoryDatabase(':memory:');
     live.insert(users).values({ id: 'usr_live', username: 'live', passwordHash: 'live-hash', createdAt: T0, updatedAt: T0 }).run();
     live.insert(devices).values({ id: 'dsp_live', name: 'live', version: '1', os: 'darwin', arch: 'arm64', createdAt: T0, lastConnectedAt: T1 }).run();
     const source = issuesOf(dev, 'prj_a');
@@ -251,7 +252,7 @@ describe('把 dev 的全部数据导入 live', () => {
   it.each(['pending_acceptance', 'pending_merge'] as const)('fresh 导入重置 %s，保留合并配置且不复制会话，主分支的释放和重新占用清空', (status) => {
     const dev = seedDev();
     dev.update(issueRuns).set({ status, toMergeAt: T1, mergeAgent: 'codex', mergeModel: 'gpt-test', mergeEffort: 'high', autoMerge: true, extraRequirements: '能用', verificationMode: 'auto', mainReleasedAt: T1, mainReclaimedAt: T0 }).where(eq(issueRuns.issueId, 'iss_1')).run();
-    const live = openDatabase(':memory:');
+    const live = memoryDatabase(':memory:');
     live.insert(users).values({ id: 'usr_live', username: 'live', passwordHash: 'live-hash', createdAt: T0, updatedAt: T0 }).run();
     live.insert(devices).values({ id: 'dsp_live', name: 'live', version: '1', os: 'darwin', arch: 'arm64', createdAt: T0, lastConnectedAt: T1 }).run();
     importAll(dev, live, { deviceId: 'dsp_live', freshData: true });
@@ -262,7 +263,7 @@ describe('把 dev 的全部数据导入 live', () => {
   });
 
   it('fresh 导入拒绝未知设备或已有业务数据，事务不留下部分结果', () => {
-    const dev = seedDev();const live = openDatabase(':memory:');
+    const dev = seedDev();const live = memoryDatabase(':memory:');
     expect(() => importAll(dev, live, { deviceId: 'missing', freshData: true })).toThrow('device');
     expect(live.select().from(users).all()).toEqual([]);
     importAll(dev, live);
@@ -270,7 +271,7 @@ describe('把 dev 的全部数据导入 live', () => {
     dev.$client.close();live.$client.close();
   });
   it('fresh 导入拒绝离线设备和空账号，不借用 dev 登录能力', () => {
-    const dev = seedDev();const live = openDatabase(':memory:');
+    const dev = seedDev();const live = memoryDatabase(':memory:');
     live.insert(devices).values({ id: 'dsp_live', name: 'live', version: '1', os: 'darwin', arch: 'arm64', createdAt: T0 }).run();
     expect(() => importAll(dev, live, { deviceId: 'dsp_live', freshData: true })).toThrow('online');
     live.update(devices).set({ lastConnectedAt: T1 }).run();
@@ -280,7 +281,7 @@ describe('把 dev 的全部数据导入 live', () => {
   });
   it('复制账号、设备、项目、Issue 和依赖，字段原样保留', () => {
     const dev = seedDev();
-    const live = openDatabase(':memory:');
+    const live = memoryDatabase(':memory:');
 
     importAll(dev, live);
 
@@ -293,7 +294,7 @@ describe('把 dev 的全部数据导入 live', () => {
 
   it('不复制登录和会话', () => {
     const dev = seedDev();
-    const live = openDatabase(':memory:');
+    const live = memoryDatabase(':memory:');
 
     importAll(dev, live);
 
@@ -303,7 +304,7 @@ describe('把 dev 的全部数据导入 live', () => {
 
   it('live 已经有账号时不动它（只有一个账号）', () => {
     const dev = seedDev();
-    const live = openDatabase(':memory:');
+    const live = memoryDatabase(':memory:');
     live
       .insert(users)
       .values({ id: 'usr_me', username: 'me', passwordHash: 'hash-of-me', createdAt: T1, updatedAt: T1 })
@@ -323,7 +324,7 @@ describe('把 dev 的全部数据导入 live', () => {
 
   it('live 的 Dispatcher 已经登记过同一台设备时，保留 live 的记录', () => {
     const dev = seedDev();
-    const live = openDatabase(':memory:');
+    const live = memoryDatabase(':memory:');
     live
       .insert(devices)
       .values({ id: 'dsp_mac', name: 'mac', version: '0.2.0', os: 'darwin', arch: 'arm64', createdAt: T1 })
@@ -342,7 +343,7 @@ describe('把 dev 的全部数据导入 live', () => {
 
   it('运行两次，第二次什么都不改', () => {
     const dev = seedDev();
-    const live = openDatabase(':memory:');
+    const live = memoryDatabase(':memory:');
     importAll(dev, live);
 
     const report = importAll(dev, live);
@@ -357,7 +358,7 @@ describe('把 dev 的全部数据导入 live', () => {
 describe('把 dev 的一个项目的 Issue 同步到 live 的同名项目', () => {
   it('新增的 Issue 加进去，改过的 Issue 覆盖成 dev 的样子', () => {
     const dev = seedDev();
-    const live = openDatabase(':memory:');
+    const live = memoryDatabase(':memory:');
     importAll(dev, live);
     dev.update(issueRuns).set({ status: 'done' }).where(eq(issueRuns.issueId, 'iss_1')).run();
     dev.update(kanbanPlacements).set({ categoryId: 'cat_prj_a_done', updatedAt: T1 }).where(eq(kanbanPlacements.issueId, 'iss_1')).run();
@@ -384,7 +385,7 @@ describe('把 dev 的一个项目的 Issue 同步到 live 的同名项目', () =
 
   it('依赖变了也算改过', () => {
     const dev = seedDev();
-    const live = openDatabase(':memory:');
+    const live = memoryDatabase(':memory:');
     importAll(dev, live);
     dev.delete(issueDependencies).run();
 
@@ -396,7 +397,7 @@ describe('把 dev 的一个项目的 Issue 同步到 live 的同名项目', () =
 
   it('dev 里删掉的 Issue 在 live 里保留，并在结果里列出来', () => {
     const dev = seedDev();
-    const live = openDatabase(':memory:');
+    const live = memoryDatabase(':memory:');
     importAll(dev, live);
     dev.delete(issueDependencies).run();
     dev.delete(sessions).run();
@@ -410,7 +411,7 @@ describe('把 dev 的一个项目的 Issue 同步到 live 的同名项目', () =
 
   it('live 的同名项目是另外建的时，Issue 放到 live 的那个项目下', () => {
     const dev = seedDev();
-    const live = openDatabase(':memory:');
+    const live = memoryDatabase(':memory:');
     live
       .insert(devices)
       .values({ id: 'dsp_mac', name: 'mac', version: '0.1.0', os: 'darwin', arch: 'arm64', createdAt: T0 })
@@ -442,7 +443,7 @@ describe('把 dev 的一个项目的 Issue 同步到 live 的同名项目', () =
 
   it('live 里还没有这个项目时，照 dev 的样子建一个', () => {
     const dev = seedDev();
-    const live = openDatabase(':memory:');
+    const live = memoryDatabase(':memory:');
 
     const report = syncProject(dev, live, 'vibench');
 
@@ -453,7 +454,7 @@ describe('把 dev 的一个项目的 Issue 同步到 live 的同名项目', () =
 
   it('dev 里没有这个名字的项目时报错，不改 live', () => {
     const dev = seedDev();
-    const live = openDatabase(':memory:');
+    const live = memoryDatabase(':memory:');
 
     expect(() => syncProject(dev, live, 'nope')).toThrow('dev 里没有名为 nope 的项目');
     expect(live.select().from(projects).all()).toEqual([]);
@@ -557,7 +558,7 @@ describe('从导出的 JSON 往一个项目里加 Issue', () => {
 
   // 目标库：同名项目里已经有一个 live 自己的 Issue。
   function seedTarget(): Db {
-    const db = openDatabase(':memory:');
+    const db = memoryDatabase(':memory:');
     db.insert(users).values({ id: 'usr_live', username: 'live', passwordHash: 'live-hash', createdAt: T0, updatedAt: T0 }).run();
     db.insert(devices).values({ id: 'dsp_live', name: 'live', version: '0.1.0', os: 'darwin', arch: 'arm64', createdAt: T0 }).run();
     db.insert(projects).values({ id: 'prj_live', deviceId: 'dsp_live', name: 'vibench', path: '/code/vibench', createdAt: T0 }).run();
@@ -741,7 +742,7 @@ describe('从导出的 JSON 往一个项目里加 Issue', () => {
 
 it('sync 保留目标序号和任务分支，新行接着计数器编号，fresh 从 1 开始', () => {
   const dev = seedDev();
-  const live = openDatabase(':memory:');
+  const live = memoryDatabase(':memory:');
   dev.update(projects).set({ lastIssueNumber: 100 }).run();
   importAll(dev, live);
   expect(issuesOf(live, 'prj_a').map(i => i.number)).toEqual([1, 2]);

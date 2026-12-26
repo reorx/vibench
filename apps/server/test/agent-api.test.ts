@@ -194,7 +194,7 @@ async function threeSessions() {
 }
 
 describe('凭据', () => {
-  it('会话 ID 加上它的凭据才能读；没带、带错、拿别的会话的凭据、Authorization 不是 Bearer，都是 401 invalid_agent_credential', async () => {
+  it('会话 ID 加上它的凭据才能读；没带、带错、拿别的会话的凭据、Authorization 不是 Bearer，都是 401 invalid_agent_credential；登录 cookie 不算；每个响应都带 X-Vibench-Cli-Version，出错的也带', async () => {
     const server = await startTestServer();
     const { dispatcher, project, sessionId } = await startSession(server);
     const other = await anotherIssue(server, dispatcher, project.id, '另一个');
@@ -214,11 +214,8 @@ describe('凭据', () => {
       headers: { 'X-Vibench-Session': sessionId, Authorization: `Basic ${credential(sessionId)}` },
     });
     expect(basic.status).toBe(401);
-  });
 
-  it('不用登录 cookie：登录了也要凭据；会话凭据不能列出全部项目', async () => {
-    const server = await startTestServer();
-    const { sessionId } = await startSession(server);
+    // 不用登录 cookie：登录了也要凭据；会话凭据不能列出全部项目
     const withCookie = await fetch(`${server.url}/agent/v1/issue`, { headers: server.api.headers() });
     expect(withCookie.status).toBe(401);
     const api = await fetch(`${server.url}/api/projects`, {
@@ -226,11 +223,8 @@ describe('凭据', () => {
     });
     expect(api.status).toBe(403);
     expect(await api.json()).toMatchObject({ error: { code: 'session_not_allowed' } });
-  });
 
-  it('每个响应都带 X-Vibench-Cli-Version，是 apps/cli/package.json 的版本，出错的也带', async () => {
-    const server = await startTestServer();
-    const { sessionId } = await startSession(server);
+    // apps/cli/package.json 的版本
     for (const response of [
       await agent(server, '/issue', sessionId),
       await agent(server, '/issue', sessionId, 'wrong'),
@@ -244,69 +238,80 @@ describe('凭据', () => {
 });
 
 describe('默认读自己，按序号读同项目 Issue', () => {
-  it('列表、序号和 plan 都只算这条会话所属的 Issue：另一个 Issue 有更多会话和 plan 也读不到', async () => {
-    const { server, dispatcher, project, issue } = await threeSessions();
-    const own = await anotherIssue(server, dispatcher, project.id, '只有一条会话');
-
-    const issueView = await agent(server, '/issue', own.sessionId);
-    expect(issueView.body.issue.id).toBe(own.issue.id);
-    expect(issueView.body.issue.id).not.toBe(issue.id);
-    const list = await agent(server, '/sessions', own.sessionId);
-    expect(list.body.sessions.map((session: any) => session.id)).toEqual([own.sessionId]);
-    for (const path of ['/sessions/2', '/sessions/3', '/sessions/2/messages?last=5', '/sessions/2/transcript']) {
-      const response = await agent(server, path, own.sessionId);
-      expect(response.status, path).toBe(404);
-      expect(response.body.error.code, path).toBe('not_found');
-      // The command line takes the router's own 404 for an older server.
-      expect(response.body.error.message, path).not.toBe('接口不存在');
-    }
-    const plan = await agent(server, '/plan', own.sessionId);
-    expect(plan.status).toBe(404);
-    expect(plan.body.error.message).not.toBe('接口不存在');
-  });
-  it('可按序号读同项目全部信息，列表按号排序，其他项目不可见，写路径不开放', async () => {
+  it('不带号只读自己的 Issue，另一个 Issue 有更多会话和 plan 也读不到；可按序号读同项目全部信息，列表按号排序，其他项目不可见，写路径不开放', async () => {
     const { server, dispatcher, project, issue, rework } = await threeSessions();
     const own = await anotherIssue(server, dispatcher, project.id, '调用者');
     const foreignProject = await createProject(server, '/repo/foreign');
     for (let number = 1; number <= 3; number++) await createIssue(server, foreignProject.id, { title: `外项目 ${number}` });
-    const foreign = await agent(server, '/issues/3', own.sessionId);
-    expect(foreign.status).toBe(404);
-    expect(foreign.body.error).toMatchObject({ code: 'issue_not_found', message: '这个项目没有 #3' });
-    const list = await agent(server, '/issues', own.sessionId);
-    expect(list.status).toBe(200);
-    const target = await getIssue(server, issue.id);
-    const caller = await getIssue(server, own.issue.id);
-    expect(list.body.issues).toEqual([
-      { number: issue.number, title: issue.title, status: target.run.status, current: false,
-        attention: target.run.attention?.reason ?? null, updatedAt: target.revision },
-      { number: own.issue.number, title: own.issue.title, status: 'running', current: true,
-        attention: null, updatedAt: caller.revision },
-    ]);
-    const detail = await agent(server, `/issues/${issue.number}`, own.sessionId);
-    expect(detail.body.issue).toMatchObject({ id: issue.id, number: issue.number, dependsOn: [] });
-    for (const suffix of ['/sessions', '/sessions/1', '/sessions/1/messages?last=5', '/sessions/1/transcript', '/plan', '/plan?version=1']) {
-      const read = await agent(server, `/issues/${issue.number}${suffix}`, own.sessionId);
-      expect(read.status, suffix).toBe(200);
-      if (!suffix.includes('sessions')) expect(read.body).toEqual((await agent(server, suffix, rework)).body);
+    // 列表、序号和 plan 都只算这条会话所属的 Issue
+    {
+      const issueView = await agent(server, '/issue', own.sessionId);
+      expect(issueView.body.issue.id).toBe(own.issue.id);
+      expect(issueView.body.issue.id).not.toBe(issue.id);
+      const list = await agent(server, '/sessions', own.sessionId);
+      expect(list.body.sessions.map((session: any) => session.id)).toEqual([own.sessionId]);
+      for (const path of ['/sessions/2', '/sessions/3', '/sessions/2/messages?last=5', '/sessions/2/transcript']) {
+        const response = await agent(server, path, own.sessionId);
+        expect(response.status, path).toBe(404);
+        expect(response.body.error.code, path).toBe('not_found');
+        // The command line takes the router's own 404 for an older server.
+        expect(response.body.error.message, path).not.toBe('接口不存在');
+      }
+      const plan = await agent(server, '/plan', own.sessionId);
+      expect(plan.status).toBe(404);
+      expect(plan.body.error.message).not.toBe('接口不存在');
     }
-    const readSessions = await agent(server, `/issues/${issue.number}/sessions`, own.sessionId);
-    expect(readSessions.body.sessions).toHaveLength(3);
-    expect(readSessions.body.sessions.every((s: any) => !s.current)).toBe(true);
-    const missing = await agent(server, '/issues/999', own.sessionId);
-    expect(missing.status).toBe(404);
-    expect(missing.body.error).toMatchObject({ code: 'issue_not_found', message: '这个项目没有 #999' });
-    for (const n of ['0', '-1', '1.5', 'bad', '9999999999999999999999999']) {
-      expect((await agent(server, `/issues/${n}`, own.sessionId)).status).toBe(400);
+    // 按序号读同项目的
+    {
+      const foreign = await agent(server, '/issues/3', own.sessionId);
+      expect(foreign.status).toBe(404);
+      expect(foreign.body.error).toMatchObject({ code: 'issue_not_found', message: '这个项目没有 #3' });
+      const list = await agent(server, '/issues', own.sessionId);
+      expect(list.status).toBe(200);
+      const target = await getIssue(server, issue.id);
+      const caller = await getIssue(server, own.issue.id);
+      expect(list.body.issues).toEqual([
+        { number: issue.number, title: issue.title, status: target.run.status, current: false,
+          attention: target.run.attention?.reason ?? null, updatedAt: target.revision },
+        { number: own.issue.number, title: own.issue.title, status: 'running', current: true,
+          attention: null, updatedAt: caller.revision },
+      ]);
+      const detail = await agent(server, `/issues/${issue.number}`, own.sessionId);
+      expect(detail.body.issue).toMatchObject({ id: issue.id, number: issue.number, dependsOn: [] });
+      for (const suffix of ['/sessions', '/sessions/1', '/sessions/1/messages?last=5', '/sessions/1/transcript', '/plan', '/plan?version=1']) {
+        const read = await agent(server, `/issues/${issue.number}${suffix}`, own.sessionId);
+        expect(read.status, suffix).toBe(200);
+        if (!suffix.includes('sessions')) expect(read.body).toEqual((await agent(server, suffix, rework)).body);
+      }
+      const readSessions = await agent(server, `/issues/${issue.number}/sessions`, own.sessionId);
+      expect(readSessions.body.sessions).toHaveLength(3);
+      expect(readSessions.body.sessions.every((s: any) => !s.current)).toBe(true);
+      const missing = await agent(server, '/issues/999', own.sessionId);
+      expect(missing.status).toBe(404);
+      expect(missing.body.error).toMatchObject({ code: 'issue_not_found', message: '这个项目没有 #999' });
+      for (const n of ['0', '-1', '1.5', 'bad', '9999999999999999999999999']) {
+        expect((await agent(server, `/issues/${n}`, own.sessionId)).status).toBe(400);
+      }
+      // The only write by number is comments (agent-comments.test.ts).
+      for (const action of ['handoff', 'verification/submit', 'reviews', 'artifacts', 'reports']) {
+        const response = await fetch(`${server.url}/agent/v1/issues/${issue.number}/${action}`, {
+          method: 'POST', headers: { 'X-Vibench-Session': own.sessionId, Authorization: `Bearer ${credential(own.sessionId)}` },
+        });
+        expect(response.status).toBe(404);
+      }
     }
-    // The only write by number is comments (agent-comments.test.ts).
-    for (const action of ['handoff', 'verification/submit', 'reviews', 'artifacts', 'reports']) {
-      const response = await fetch(`${server.url}/agent/v1/issues/${issue.number}/${action}`, {
-        method: 'POST', headers: { 'X-Vibench-Session': own.sessionId, Authorization: `Bearer ${credential(own.sessionId)}` },
-      });
-      expect(response.status).toBe(404);
+    // transcript：按号读别的 Issue 的和自己读的一样，别的项目的 Issue 读不到
+    {
+      const byNumber = await agent(server, `/issues/${issue.number}/sessions/2/transcript`, own.sessionId);
+      expect(byNumber.status).toBe(200);
+      expect(byNumber.body).toEqual((await agent(server, '/sessions/2/transcript', rework)).body);
+      expect((await agent(server, '/sessions/2/transcript', own.sessionId)).status).toBe(404);
+
+      const foreign = await agent(server, '/issues/3/sessions/1/transcript', own.sessionId);
+      expect(foreign.status).toBe(404);
+      expect(foreign.body.error).toMatchObject({ code: 'issue_not_found', message: '这个项目没有 #3' });
     }
   });
-
 });
 
 describe('各个路由的输出', () => {
@@ -336,284 +341,272 @@ describe('各个路由的输出', () => {
     });
   });
 
-  it('GET /sessions：从 1 编号，name、title（没有时用第一条消息的第一行）、状态、总结的第一句、记录路径，标出主会话和自己', async () => {
+  it('GET /sessions、/sessions/:index、它的 messages 和 transcript', async () => {
     const { server, issue, planning, execution, rework } = await threeSessions();
-    server.runtime.db
-      .update(sessions)
-      .set({
-        summaryStatus: 'found',
-        summaryPath: 'kb/sessions/plan.md',
-        summary: '---\ncreated: 2026-10-24\n---\n\n# 规划完成\n\n两版。',
-        summaryReadAt: '2026-10-24T05:00:00.000Z',
-      })
-      .where(eq(sessions.id, planning))
-      .run();
-    const statuses = (await getIssue(server, issue.id)).run.sessions.map((session: any) => session.status);
+    // GET /sessions：从 1 编号，name、title（没有时用第一条消息的第一行）、状态、总结的第一句、记录路径，标出主会话和自己
+    {
+      server.runtime.db
+        .update(sessions)
+        .set({
+          summaryStatus: 'found',
+          summaryPath: 'kb/sessions/plan.md',
+          summary: '---\ncreated: 2026-10-24\n---\n\n# 规划完成\n\n两版。',
+          summaryReadAt: '2026-10-24T05:00:00.000Z',
+        })
+        .where(eq(sessions.id, planning))
+        .run();
+      const statuses = (await getIssue(server, issue.id)).run.sessions.map((session: any) => session.status);
 
-    const response = await agent(server, '/sessions', planning);
-    expect(response.status).toBe(200);
-    expect(response.body).toEqual({
-      sessions: [
-        {
-          index: 1,
-          id: planning,
-          name: 'planning',
-          title: '登录接口',
-          status: statuses[0],
-          summaryFirstSentence: '规划完成',
-          transcriptPath: TRANSCRIPT_1,
-          main: false,
-          current: true,
-        },
-        {
-          index: 2,
-          id: execution,
-          name: 'execution',
-          title: '登录接口的第二版计划',
-          status: statuses[1],
-          summaryFirstSentence: null,
-          transcriptPath: TRANSCRIPT_2,
-          main: false,
-          current: false,
-        },
-        {
-          index: 3,
-          id: rework,
-          name: 'rework',
-          title: '返工：登录失败返回 401',
-          status: statuses[2],
-          summaryFirstSentence: null,
-          transcriptPath: null,
-          main: true,
-          current: false,
-        },
-      ],
-    });
-    const fromMain = await agent(server, '/sessions', rework);
-    expect(fromMain.body.sessions.map((session: any) => [session.main, session.current])).toEqual([
-      [false, false],
-      [false, false],
-      [true, true],
-    ]);
-  });
-
-  it('GET /sessions/:index：第一条消息原样、总结全文（和会话视图相同）、工作目录、开始和结束时间', async () => {
-    const { server, planning, rework } = await threeSessions();
-    server.runtime.db
-      .update(sessions)
-      .set({
-        summaryStatus: 'found',
-        summaryPath: 'kb/sessions/plan.md',
-        summary: '# 规划完成\n\n两版。',
-        summaryReadAt: '2026-10-24T05:00:00.000Z',
-      })
-      .where(eq(sessions.id, planning))
-      .run();
-    const view = (await server.api.get(`/api/sessions/${planning}`)).body.session;
-    const sent = (await getItems(server, planning)).find((item: any) => item.kind === 'user_message');
-
-    const first = await agent(server, '/sessions/1', rework);
-    expect(first.status).toBe(200);
-    expect(first.body.session).toEqual({
-      index: 1,
-      id: planning,
-      name: 'planning',
-      title: '登录接口',
-      status: view.status,
-      summaryFirstSentence: '规划完成',
-      transcriptPath: TRANSCRIPT_1,
-      main: false,
-      current: false,
-      prompt: row(server, planning).prompt,
-      turns: 1,
-      lastTurn: { index: 1, message: { kind: 'user_message', text: row(server, planning).prompt, at: sent.createdAt }, reply: null },
-      summary: view.summary,
-      report: null,
-      cwd: '/Users/me/Code/demo',
-      createdAt: view.createdAt,
-      startedAt: view.startedAt,
-      endedAt: view.endedAt,
-    });
-    expect(first.body.session.summary).toMatchObject({
-      status: 'found',
-      path: 'kb/sessions/plan.md',
-      text: '# 规划完成\n\n两版。',
-    });
-
-    const third = await agent(server, '/sessions/3', rework);
-    expect(third.body.session).toMatchObject({
-      index: 3,
-      main: true,
-      current: true,
-      prompt: '\n  返工：登录失败返回 401  \n其余照旧',
-      turns: 1,
-      lastTurn: { index: 1, message: { text: '\n  返工：登录失败返回 401  \n其余照旧' }, reply: null },
-      summary: null,
-      startedAt: null,
-      endedAt: null,
-    });
-  });
-
-  it('序号不是从 1 开始的整数是 400，不存在是 404，消息的说法具体', async () => {
-    const { server, rework } = await threeSessions();
-    for (const index of ['0', 'x', '-1', '1.5']) {
-      const response = await agent(server, `/sessions/${index}`, rework);
-      expect(response.status, index).toBe(400);
-      expect(response.body.error.code, index).toBe('invalid_request');
+      const response = await agent(server, '/sessions', planning);
+      expect(response.status).toBe(200);
+      expect(response.body).toEqual({
+        sessions: [
+          {
+            index: 1,
+            id: planning,
+            name: 'planning',
+            title: '登录接口',
+            status: statuses[0],
+            summaryFirstSentence: '规划完成',
+            transcriptPath: TRANSCRIPT_1,
+            main: false,
+            current: true,
+          },
+          {
+            index: 2,
+            id: execution,
+            name: 'execution',
+            title: '登录接口的第二版计划',
+            status: statuses[1],
+            summaryFirstSentence: null,
+            transcriptPath: TRANSCRIPT_2,
+            main: false,
+            current: false,
+          },
+          {
+            index: 3,
+            id: rework,
+            name: 'rework',
+            title: '返工：登录失败返回 401',
+            status: statuses[2],
+            summaryFirstSentence: null,
+            transcriptPath: null,
+            main: true,
+            current: false,
+          },
+        ],
+      });
+      const fromMain = await agent(server, '/sessions', rework);
+      expect(fromMain.body.sessions.map((session: any) => [session.main, session.current])).toEqual([
+        [false, false],
+        [false, false],
+        [true, true],
+      ]);
     }
-    const missing = await agent(server, '/sessions/4', rework);
-    expect(missing.status).toBe(404);
-    expect(missing.body.error).toMatchObject({ code: 'not_found' });
-    expect(missing.body.error.message).toContain('4');
-  });
+    // GET /sessions/:index：第一条消息原样、总结全文（和会话视图相同）、工作目录、开始和结束时间
+    {
+      server.runtime.db
+        .update(sessions)
+        .set({
+          summaryStatus: 'found',
+          summaryPath: 'kb/sessions/plan.md',
+          summary: '# 规划完成\n\n两版。',
+          summaryReadAt: '2026-10-24T05:00:00.000Z',
+        })
+        .where(eq(sessions.id, planning))
+        .run();
+      const view = (await server.api.get(`/api/sessions/${planning}`)).body.session;
+      const sent = (await getItems(server, planning)).find((item: any) => item.kind === 'user_message');
 
-  it('GET /sessions/:index/messages?last=N：最近 N 条，用户的消息、Agent 的正文、工具调用的名字和一行摘要，旧的在前', async () => {
-    const { server, execution, rework } = await threeSessions();
-    const items = (await getItems(server, execution)).filter((item: any) =>
-      ['user_message', 'assistant_text', 'tool_call'].includes(item.kind),
-    );
-    const at = items.map((item: any) => item.createdAt);
+      const first = await agent(server, '/sessions/1', rework);
+      expect(first.status).toBe(200);
+      expect(first.body.session).toEqual({
+        index: 1,
+        id: planning,
+        name: 'planning',
+        title: '登录接口',
+        status: view.status,
+        summaryFirstSentence: '规划完成',
+        transcriptPath: TRANSCRIPT_1,
+        main: false,
+        current: false,
+        prompt: row(server, planning).prompt,
+        turns: 1,
+        lastTurn: { index: 1, message: { kind: 'user_message', text: row(server, planning).prompt, at: sent.createdAt }, reply: null },
+        summary: view.summary,
+        report: null,
+        cwd: '/Users/me/Code/demo',
+        createdAt: view.createdAt,
+        startedAt: view.startedAt,
+        endedAt: view.endedAt,
+      });
+      expect(first.body.session.summary).toMatchObject({
+        status: 'found',
+        path: 'kb/sessions/plan.md',
+        text: '# 规划完成\n\n两版。',
+      });
 
-    const all = await agent(server, '/sessions/2/messages?last=200', rework);
-    expect(all.status).toBe(200);
-    expect(all.body).toEqual({
-      messages: [
-        { kind: 'user_message', text: row(server, execution).prompt, origin: 'execute', at: at[0] },
-        { kind: 'assistant_text', text: '先看路由。', at: at[1] },
-        { kind: 'tool_call', name: 'Bash', summary: 'pnpm test', at: at[2] },
-        { kind: 'assistant_text', text: '测试通过。', at: at[3] },
-      ],
-    });
-    const last = await agent(server, '/sessions/2/messages?last=2', rework);
-    expect(last.body.messages.map((message: any) => message.kind)).toEqual(['tool_call', 'assistant_text']);
-  });
-
-  it('messages 的 last 要在 1 到 200 之间', async () => {
-    const { server, rework } = await threeSessions();
-    for (const query of ['', '?last=0', '?last=201', '?last=x']) {
-      const response = await agent(server, `/sessions/2/messages${query}`, rework);
-      expect(response.status, query).toBe(400);
-      expect(response.body.error.code, query).toBe('invalid_request');
+      const third = await agent(server, '/sessions/3', rework);
+      expect(third.body.session).toMatchObject({
+        index: 3,
+        main: true,
+        current: true,
+        prompt: '\n  返工：登录失败返回 401  \n其余照旧',
+        turns: 1,
+        lastTurn: { index: 1, message: { text: '\n  返工：登录失败返回 401  \n其余照旧' }, reply: null },
+        summary: null,
+        startedAt: null,
+        endedAt: null,
+      });
     }
-    expect((await agent(server, '/sessions/2/messages?last=200', rework)).status).toBe(200);
-  });
-
-  it('GET /sessions/:index/transcript：整段对话按回合分，工具调用也在，和 messages 给的内容一致', async () => {
-    const { server, execution, rework } = await threeSessions();
-    const all = await agent(server, '/sessions/2/messages?last=200', rework);
-    const response = await agent(server, '/sessions/2/transcript', rework);
-    expect(response.status).toBe(200);
-    expect(response.body).toEqual({ turns: [{ index: 1, messages: all.body.messages }] });
-    expect(response.body.turns[0].messages.map((message: any) => message.kind)).toEqual(['user_message', 'assistant_text', 'tool_call', 'assistant_text']);
-    expect(response.body.turns[0].messages[0]).toMatchObject({ text: row(server, execution).prompt, origin: 'execute' });
-  });
-
-  it('transcript：序号不是从 1 开始的整数是 400，不存在是 404，按号读别的 Issue 的和自己读的一样，别的项目的 Issue 读不到', async () => {
-    const { server, dispatcher, project, issue, rework } = await threeSessions();
-    for (const index of ['0', 'x', '-1', '1.5']) {
-      const response = await agent(server, `/sessions/${index}/transcript`, rework);
-      expect(response.status, index).toBe(400);
-      expect(response.body.error.code, index).toBe('invalid_request');
+    // 序号不是从 1 开始的整数是 400，不存在是 404，消息的说法具体
+    {
+      for (const index of ['0', 'x', '-1', '1.5']) {
+        const response = await agent(server, `/sessions/${index}`, rework);
+        expect(response.status, index).toBe(400);
+        expect(response.body.error.code, index).toBe('invalid_request');
+      }
+      const missing = await agent(server, '/sessions/4', rework);
+      expect(missing.status).toBe(404);
+      expect(missing.body.error).toMatchObject({ code: 'not_found' });
+      expect(missing.body.error.message).toContain('4');
     }
-    const missing = await agent(server, '/sessions/4/transcript', rework);
-    expect(missing.status).toBe(404);
-    expect(missing.body.error).toMatchObject({ code: 'not_found' });
-    expect(missing.body.error.message).toContain('4');
-    expect(missing.body.error.message).not.toBe('接口不存在');
+    // GET /sessions/:index/messages?last=N：最近 N 条，用户的消息、Agent 的正文、工具调用的名字和一行摘要，旧的在前
+    {
+      const items = (await getItems(server, execution)).filter((item: any) =>
+        ['user_message', 'assistant_text', 'tool_call'].includes(item.kind),
+      );
+      const at = items.map((item: any) => item.createdAt);
 
-    const own = await anotherIssue(server, dispatcher, project.id, '调用者');
-    const byNumber = await agent(server, `/issues/${issue.number}/sessions/2/transcript`, own.sessionId);
-    expect(byNumber.status).toBe(200);
-    expect(byNumber.body).toEqual((await agent(server, '/sessions/2/transcript', rework)).body);
-    expect((await agent(server, '/sessions/2/transcript', own.sessionId)).status).toBe(404);
-
-    const foreignProject = await createProject(server, '/repo/foreign');
-    for (let number = 1; number <= 3; number++) await createIssue(server, foreignProject.id, { title: `外项目 ${number}` });
-    const foreign = await agent(server, '/issues/3/sessions/1/transcript', own.sessionId);
-    expect(foreign.status).toBe(404);
-    expect(foreign.body.error).toMatchObject({ code: 'issue_not_found', message: '这个项目没有 #3' });
-  });
-
-  it('GET /plan：默认最新一版的正文和文件；每一版的状态、交上它的会话序号、批注、整体意见和决定', async () => {
-    const { server, rework } = await threeSessions();
-    const response = await agent(server, '/plan', rework);
-    expect(response.status).toBe(200);
-    const { plan } = response.body;
-    expect(plan).toMatchObject({ version: 2, content: PLAN_2 });
-    expect(plan).not.toHaveProperty('filePath');
-    expect(plan.versions.map((v: any) => v.sha256)).toEqual([PLAN_1, PLAN_2].map(content => createHash('sha256').update(content).digest('hex')));
-    expect(plan.versions).toHaveLength(2);
-    expect(plan.versions[0]).toEqual({
-      version: 1,
-      sha256: createHash('sha256').update(PLAN_1).digest('hex'),
-      state: 'revised',
-      sessionIndex: 1,
-      annotations: [{ quote: '加路由', comment: ' 路由放在 /api/auth 下 ' }],
-      comment: '先看 Server。',
-      decision: 'revise',
-      decidedAt: expect.any(String),
-      createdAt: expect.any(String),
-    });
-    expect(plan.versions[1]).toMatchObject({
-      version: 2,
-      state: 'executed',
-      sessionIndex: 1,
-      annotations: [],
-      comment: null,
-      decision: 'execute',
-    });
-  });
-
-  it('下载位置按调用会话的设备、被读 Issue 的 ID 计算；旧设备回退 HOME 或 null', async () => {
-    const { server, dispatcher, project, issue, rework } = await threeSessions();
-    const caller = await anotherIssue(server, dispatcher, project.id, 'caller');
-    const db = server.runtime.db;
-    const source = db.select().from(devices).where(eq(devices.id, row(server, rework).deviceId)).get()!;
-    db.insert(devices).values({ ...source, id: 'download-device', vibenchHome: '/custom/vibench', home: '/other/home' }).run();
-    db.update(sessions).set({ deviceId: 'download-device' }).where(eq(sessions.id, caller.sessionId)).run();
-    const read = async () => (await agent(server, `/issues/${issue.number}/plan`, caller.sessionId)).body.plan;
-    expect((await read()).downloadPath).toBe(`/custom/vibench/issues/${issue.id}/plan.md`);
-    db.update(devices).set({ vibenchHome: null }).where(eq(devices.id, 'download-device')).run();
-    expect((await read()).downloadPath).toBe(`/other/home/.vibench/issues/${issue.id}/plan.md`);
-    db.update(devices).set({ home: null }).where(eq(devices.id, 'download-device')).run();
-    expect((await read()).downloadPath).toBeNull();
-  });
-
-  it('删掉一版之后有空号：/plan 只列现有的版本，读删掉的那一版 404，写明现有的版本', async () => {
-    const { server, issue, rework } = await threeSessions();
-    const plan = (await getIssueItems(server, issue.id)).find((item) => item.type === 'plan');
-    expect((await server.api.delete(versionPath(issue.id, plan.id, 1))).status).toBe(200);
-    const latest = await agent(server, '/plan', rework);
-    expect(latest.body.plan.version).toBe(2);
-    expect(latest.body.plan.versions.map((v: any) => v.version)).toEqual([2]);
-    const missing = await agent(server, '/plan?version=1', rework);
-    expect(missing.status).toBe(404);
-    expect(missing.body.error).toMatchObject({ code: 'not_found', message: `issue #${issue.number} 的 plan 没有第 1 版，现有的版本：2` });
-  });
-
-  it('GET /plan?version=N：那一版；不存在 404，不是正整数 400；没有 plan 的 Issue 404', async () => {
-    const { server, dispatcher, project, rework } = await threeSessions();
-    const first = await agent(server, '/plan?version=1', rework);
-    expect(first.body.plan).toMatchObject({
-      version: 1,
-      content: PLAN_1,
-      downloadPath: expect.any(String),
-    });
-    expect(first.body.plan.versions).toHaveLength(2);
-
-    const missing = await agent(server, '/plan?version=3', rework);
-    expect(missing.status).toBe(404);
-    expect(missing.body.error.code).toBe('not_found');
-    expect(missing.body.error.message).not.toBe('接口不存在');
-    for (const version of ['0', 'x', '']) {
-      expect((await agent(server, `/plan?version=${version}`, rework)).status, version).toBe(400);
+      const all = await agent(server, '/sessions/2/messages?last=200', rework);
+      expect(all.status).toBe(200);
+      expect(all.body).toEqual({
+        messages: [
+          { kind: 'user_message', text: row(server, execution).prompt, origin: 'execute', at: at[0] },
+          { kind: 'assistant_text', text: '先看路由。', at: at[1] },
+          { kind: 'tool_call', name: 'Bash', summary: 'pnpm test', at: at[2] },
+          { kind: 'assistant_text', text: '测试通过。', at: at[3] },
+        ],
+      });
+      const last = await agent(server, '/sessions/2/messages?last=2', rework);
+      expect(last.body.messages.map((message: any) => message.kind)).toEqual(['tool_call', 'assistant_text']);
     }
+    // last 要在 1 到 200 之间
+    {
+      for (const query of ['', '?last=0', '?last=201', '?last=x']) {
+        const response = await agent(server, `/sessions/2/messages${query}`, rework);
+        expect(response.status, query).toBe(400);
+        expect(response.body.error.code, query).toBe('invalid_request');
+      }
+      expect((await agent(server, '/sessions/2/messages?last=200', rework)).status).toBe(200);
+    }
+    // GET /sessions/:index/transcript：整段对话按回合分，工具调用也在，和 messages 给的内容一致
+    {
+      const all = await agent(server, '/sessions/2/messages?last=200', rework);
+      const response = await agent(server, '/sessions/2/transcript', rework);
+      expect(response.status).toBe(200);
+      expect(response.body).toEqual({ turns: [{ index: 1, messages: all.body.messages }] });
+      expect(response.body.turns[0].messages.map((message: any) => message.kind)).toEqual(['user_message', 'assistant_text', 'tool_call', 'assistant_text']);
+      expect(response.body.turns[0].messages[0]).toMatchObject({ text: row(server, execution).prompt, origin: 'execute' });
+    }
+    // transcript 的序号一样：不是从 1 开始的整数是 400，不存在是 404
+    {
+      for (const index of ['0', 'x', '-1', '1.5']) {
+        const response = await agent(server, `/sessions/${index}/transcript`, rework);
+        expect(response.status, index).toBe(400);
+        expect(response.body.error.code, index).toBe('invalid_request');
+      }
+      const missing = await agent(server, '/sessions/4/transcript', rework);
+      expect(missing.status).toBe(404);
+      expect(missing.body.error).toMatchObject({ code: 'not_found' });
+      expect(missing.body.error.message).toContain('4');
+      expect(missing.body.error.message).not.toBe('接口不存在');
+    }
+  });
 
-    const plain = await anotherIssue(server, dispatcher, project.id, '没有 plan');
-    const none = await agent(server, '/plan', plain.sessionId);
-    expect(none.status).toBe(404);
-    expect(none.body.error.code).toBe('not_found');
-    expect(none.body.error.message).not.toBe('接口不存在');
+  it('GET /plan、?version=N、下载位置和删掉的版本；三条会话的 session.start 各带自己的 ID 和凭据', async () => {
+    const { server, dispatcher, project, issue, planning, execution, rework } = await threeSessions();
+    expect(startOf(dispatcher, planning).payload.env).toEqual(envOf(server.url, planning));
+    expect(startOf(dispatcher, execution).payload.env).toEqual(envOf(server.url, execution));
+    expect(startOf(dispatcher, rework).payload.env).toEqual(envOf(server.url, rework));
+    // 默认最新一版的正文和文件；每一版的状态、交上它的会话序号、批注、整体意见和决定
+    {
+      const response = await agent(server, '/plan', rework);
+      expect(response.status).toBe(200);
+      const { plan } = response.body;
+      expect(plan).toMatchObject({ version: 2, content: PLAN_2 });
+      expect(plan).not.toHaveProperty('filePath');
+      expect(plan.versions.map((v: any) => v.sha256)).toEqual([PLAN_1, PLAN_2].map(content => createHash('sha256').update(content).digest('hex')));
+      expect(plan.versions).toHaveLength(2);
+      expect(plan.versions[0]).toEqual({
+        version: 1,
+        sha256: createHash('sha256').update(PLAN_1).digest('hex'),
+        state: 'revised',
+        sessionIndex: 1,
+        annotations: [{ quote: '加路由', comment: ' 路由放在 /api/auth 下 ' }],
+        comment: '先看 Server。',
+        decision: 'revise',
+        decidedAt: expect.any(String),
+        createdAt: expect.any(String),
+      });
+      expect(plan.versions[1]).toMatchObject({
+        version: 2,
+        state: 'executed',
+        sessionIndex: 1,
+        annotations: [],
+        comment: null,
+        decision: 'execute',
+      });
+    }
+    // ?version=N：那一版；不存在 404，不是正整数 400；没有 plan 的 Issue 404
+    {
+      const first = await agent(server, '/plan?version=1', rework);
+      expect(first.body.plan).toMatchObject({
+        version: 1,
+        content: PLAN_1,
+        downloadPath: expect.any(String),
+      });
+      expect(first.body.plan.versions).toHaveLength(2);
+
+      const missing = await agent(server, '/plan?version=3', rework);
+      expect(missing.status).toBe(404);
+      expect(missing.body.error.code).toBe('not_found');
+      expect(missing.body.error.message).not.toBe('接口不存在');
+      for (const version of ['0', 'x', '']) {
+        expect((await agent(server, `/plan?version=${version}`, rework)).status, version).toBe(400);
+      }
+
+      const plain = await anotherIssue(server, dispatcher, project.id, '没有 plan');
+      const none = await agent(server, '/plan', plain.sessionId);
+      expect(none.status).toBe(404);
+      expect(none.body.error.code).toBe('not_found');
+      expect(none.body.error.message).not.toBe('接口不存在');
+    }
+    // 下载位置按调用会话的设备、被读 Issue 的 ID 计算；旧设备回退 HOME 或 null
+    {
+      const caller = await anotherIssue(server, dispatcher, project.id, 'caller');
+      const db = server.runtime.db;
+      const source = db.select().from(devices).where(eq(devices.id, row(server, rework).deviceId)).get()!;
+      db.insert(devices).values({ ...source, id: 'download-device', vibenchHome: '/custom/vibench', home: '/other/home' }).run();
+      db.update(sessions).set({ deviceId: 'download-device' }).where(eq(sessions.id, caller.sessionId)).run();
+      const read = async () => (await agent(server, `/issues/${issue.number}/plan`, caller.sessionId)).body.plan;
+      expect((await read()).downloadPath).toBe(`/custom/vibench/issues/${issue.id}/plan.md`);
+      db.update(devices).set({ vibenchHome: null }).where(eq(devices.id, 'download-device')).run();
+      expect((await read()).downloadPath).toBe(`/other/home/.vibench/issues/${issue.id}/plan.md`);
+      db.update(devices).set({ home: null }).where(eq(devices.id, 'download-device')).run();
+      expect((await read()).downloadPath).toBeNull();
+    }
+    // 删掉一版之后有空号：只列现有的版本，读删掉的那一版 404，写明现有的版本
+    {
+      const plan = (await getIssueItems(server, issue.id)).find((item) => item.type === 'plan');
+      expect((await server.api.delete(versionPath(issue.id, plan.id, 1))).status).toBe(200);
+      const latest = await agent(server, '/plan', rework);
+      expect(latest.body.plan.version).toBe(2);
+      expect(latest.body.plan.versions.map((v: any) => v.version)).toEqual([2]);
+      const missing = await agent(server, '/plan?version=1', rework);
+      expect(missing.status).toBe(404);
+      expect(missing.body.error).toMatchObject({ code: 'not_found', message: `issue #${issue.number} 的 plan 没有第 1 版，现有的版本：2` });
+    }
   });
 });
 
@@ -651,9 +644,7 @@ function setItems(server: TestServer, sessionId: string, specs: Spec[]): string[
 
 describe('回合：每条发给 Agent 的消息开始一个回合', () => {
   /** The session's detail and whole conversation after its items were replaced by these. */
-  async function recall(specs: Spec[]) {
-    const server = await startTestServer();
-    const { sessionId } = await startSession(server);
+  async function read(server: TestServer, sessionId: string, specs: Spec[]) {
     const at = setItems(server, sessionId, specs);
     const detail = (await agent(server, '/sessions/1', sessionId)).body.session;
     const turns = (await agent(server, '/sessions/1/transcript', sessionId)).body.turns;
@@ -674,78 +665,84 @@ describe('回合：每条发给 Agent 的消息开始一个回合', () => {
     expect(detail.lastTurn.reply).toEqual(after.length ? { text: after.at(-1).text, at: after.at(-1).at } : null);
   }
 
-  it('没有消息：0 个回合，没有最后一个回合，完整对话是空的', async () => {
-    const result = await recall([]);
-    expect(result.detail.turns).toBe(0);
-    expect(result.detail.lastTurn).toBeNull();
-    expect(result.turns).toEqual([]);
-    agree(result);
-  });
-
-  it('只有一个回合：最后一个回合的回复是 Agent 最后一段文字，工具调用和回合结束的记录不算', async () => {
-    const result = await recall([['user', '做第一件事'], ['text', '先看'], ['tool', 'Bash', 'ls'], ['text', '做完了'], ['end']]);
-    expect(result.detail.turns).toBe(1);
-    expect(result.detail.lastTurn).toEqual({
-      index: 1,
-      message: { kind: 'user_message', text: '做第一件事', at: result.at[0] },
-      reply: { text: '做完了', at: result.at[3] },
-    });
-    expect(result.turns).toEqual([{ index: 1, messages: [
-      { kind: 'user_message', text: '做第一件事', at: result.at[0] },
-      { kind: 'assistant_text', text: '先看', at: result.at[1] },
-      { kind: 'tool_call', name: 'Bash', summary: 'ls', at: result.at[2] },
-      { kind: 'assistant_text', text: '做完了', at: result.at[3] },
-    ] }]);
-    agree(result);
-  });
-
-  it('多个回合：每条发给 Agent 的消息开一个，Server 代发的带 origin；最后一个回合只看它自己的回复', async () => {
-    const result = await recall([
-      ['user', '提两个方案'], ['text', '方案 A 和 B'], ['end'],
-      ['user', '回答追问'], ['tool', 'Read', 'a.ts'], ['text', '第二个回合的回复'], ['end'],
-      ['user', '继续', 'auto_resume'], ['text', '收到'], ['text', '做完了'], ['end'],
-    ]);
-    expect(result.detail.turns).toBe(3);
-    expect(result.detail.lastTurn).toEqual({
-      index: 3,
-      message: { kind: 'user_message', text: '继续', origin: 'auto_resume', at: result.at[7] },
-      reply: { text: '做完了', at: result.at[9] },
-    });
-    expect(result.turns.map((turn: any) => turn.messages.map((message: any) => message.kind))).toEqual([
-      ['user_message', 'assistant_text'],
-      ['user_message', 'tool_call', 'assistant_text'],
-      ['user_message', 'assistant_text', 'assistant_text'],
-    ]);
-    agree(result);
-  });
-
-  it('最后一个回合还没有回复：reply 是 null，不拿上一个回合的文字顶替', async () => {
-    const result = await recall([['user', '先做这个'], ['text', '做完了'], ['end'], ['user', '再做那个'], ['tool', 'Bash', 'pnpm test']]);
-    expect(result.detail.turns).toBe(2);
-    expect(result.detail.lastTurn).toEqual({ index: 2, message: { kind: 'user_message', text: '再做那个', at: result.at[3] }, reply: null });
-    agree(result);
-  });
-
-  it('一条消息也没发过、但有 Agent 的文字：算 1 个回合，没有最后一个回合可显示', async () => {
-    const result = await recall([['text', '自言自语'], ['tool', 'Bash', 'ls']]);
-    expect(result.detail.turns).toBe(1);
-    expect(result.detail.lastTurn).toBeNull();
-    expect(result.turns.map((turn: any) => turn.messages.map((message: any) => message.kind))).toEqual([['assistant_text', 'tool_call']]);
-  });
-
-  it('第一条消息之前有条目：算进第 1 个回合，不多出一个回合', async () => {
-    const result = await recall([['text', '先说一句'], ['tool', 'Bash', 'ls'], ['user', '开始'], ['text', '好'], ['user', '再来'], ['text', '好的']]);
-    expect(result.detail.turns).toBe(2);
-    expect(result.turns.map((turn: any) => turn.messages.map((message: any) => message.kind))).toEqual([
-      ['assistant_text', 'tool_call', 'user_message', 'assistant_text'],
-      ['user_message', 'assistant_text'],
-    ]);
-    agree(result);
-    const only = await recall([['text', '先说一句'], ['user', '开始'], ['text', '好']]);
-    expect(only.detail.turns).toBe(1);
-    expect(only.turns).toHaveLength(1);
-    expect(only.detail.lastTurn).toMatchObject({ index: 1, message: { text: '开始' }, reply: { text: '好' } });
-    agree(only);
+  it('0 个、1 个、多个回合，还没有回复的，没发过消息的，第一条消息之前有条目的', async () => {
+    const server = await startTestServer();
+    const { sessionId } = await startSession(server);
+    const recall = (specs: Spec[]) => read(server, sessionId, specs);
+    // 没有消息：0 个回合，没有最后一个回合，完整对话是空的
+    {
+      const result = await recall([]);
+      expect(result.detail.turns).toBe(0);
+      expect(result.detail.lastTurn).toBeNull();
+      expect(result.turns).toEqual([]);
+      agree(result);
+    }
+    // 只有一个回合：最后一个回合的回复是 Agent 最后一段文字，工具调用和回合结束的记录不算
+    {
+      const result = await recall([['user', '做第一件事'], ['text', '先看'], ['tool', 'Bash', 'ls'], ['text', '做完了'], ['end']]);
+      expect(result.detail.turns).toBe(1);
+      expect(result.detail.lastTurn).toEqual({
+        index: 1,
+        message: { kind: 'user_message', text: '做第一件事', at: result.at[0] },
+        reply: { text: '做完了', at: result.at[3] },
+      });
+      expect(result.turns).toEqual([{ index: 1, messages: [
+        { kind: 'user_message', text: '做第一件事', at: result.at[0] },
+        { kind: 'assistant_text', text: '先看', at: result.at[1] },
+        { kind: 'tool_call', name: 'Bash', summary: 'ls', at: result.at[2] },
+        { kind: 'assistant_text', text: '做完了', at: result.at[3] },
+      ] }]);
+      agree(result);
+    }
+    // 多个回合：每条发给 Agent 的消息开一个，Server 代发的带 origin；最后一个回合只看它自己的回复
+    {
+      const result = await recall([
+        ['user', '提两个方案'], ['text', '方案 A 和 B'], ['end'],
+        ['user', '回答追问'], ['tool', 'Read', 'a.ts'], ['text', '第二个回合的回复'], ['end'],
+        ['user', '继续', 'auto_resume'], ['text', '收到'], ['text', '做完了'], ['end'],
+      ]);
+      expect(result.detail.turns).toBe(3);
+      expect(result.detail.lastTurn).toEqual({
+        index: 3,
+        message: { kind: 'user_message', text: '继续', origin: 'auto_resume', at: result.at[7] },
+        reply: { text: '做完了', at: result.at[9] },
+      });
+      expect(result.turns.map((turn: any) => turn.messages.map((message: any) => message.kind))).toEqual([
+        ['user_message', 'assistant_text'],
+        ['user_message', 'tool_call', 'assistant_text'],
+        ['user_message', 'assistant_text', 'assistant_text'],
+      ]);
+      agree(result);
+    }
+    // 最后一个回合还没有回复：reply 是 null，不拿上一个回合的文字顶替
+    {
+      const result = await recall([['user', '先做这个'], ['text', '做完了'], ['end'], ['user', '再做那个'], ['tool', 'Bash', 'pnpm test']]);
+      expect(result.detail.turns).toBe(2);
+      expect(result.detail.lastTurn).toEqual({ index: 2, message: { kind: 'user_message', text: '再做那个', at: result.at[3] }, reply: null });
+      agree(result);
+    }
+    // 一条消息也没发过、但有 Agent 的文字：算 1 个回合，没有最后一个回合可显示
+    {
+      const result = await recall([['text', '自言自语'], ['tool', 'Bash', 'ls']]);
+      expect(result.detail.turns).toBe(1);
+      expect(result.detail.lastTurn).toBeNull();
+      expect(result.turns.map((turn: any) => turn.messages.map((message: any) => message.kind))).toEqual([['assistant_text', 'tool_call']]);
+    }
+    // 第一条消息之前有条目：算进第 1 个回合，不多出一个回合
+    {
+      const result = await recall([['text', '先说一句'], ['tool', 'Bash', 'ls'], ['user', '开始'], ['text', '好'], ['user', '再来'], ['text', '好的']]);
+      expect(result.detail.turns).toBe(2);
+      expect(result.turns.map((turn: any) => turn.messages.map((message: any) => message.kind))).toEqual([
+        ['assistant_text', 'tool_call', 'user_message', 'assistant_text'],
+        ['user_message', 'assistant_text'],
+      ]);
+      agree(result);
+      const only = await recall([['text', '先说一句'], ['user', '开始'], ['text', '好']]);
+      expect(only.detail.turns).toBe(1);
+      expect(only.turns).toHaveLength(1);
+      expect(only.detail.lastTurn).toMatchObject({ index: 1, message: { text: '开始' }, reply: { text: '好' } });
+      agree(only);
+    }
   });
 });
 
@@ -779,13 +776,6 @@ describe('启动会话时注入的环境变量', () => {
     const response = await agent(server, '/issue', env.VIBENCH_SESSION, env.VIBENCH_SESSION_AUTH);
     expect(response.status).toBe(200);
     expect(response.body.issue.id).toBe(issue.id);
-  });
-
-  it('执行 plan、新建会话：新会话各自的 ID 和凭据', async () => {
-    const { server, dispatcher, planning, execution, rework } = await threeSessions();
-    expect(startOf(dispatcher, planning).payload.env).toEqual(envOf(server.url, planning));
-    expect(startOf(dispatcher, execution).payload.env).toEqual(envOf(server.url, execution));
-    expect(startOf(dispatcher, rework).payload.env).toEqual(envOf(server.url, rework));
   });
 
   it('合并：合并会话也带；它的第一条消息在 messages 里标着 origin', async () => {
@@ -865,6 +855,7 @@ describe('启动会话时注入的环境变量', () => {
   });
 });
 
+// Which device counts as on this machine is a table in loopback.test.ts.
 describe('Agent 拿到的 Server 地址', () => {
   async function connect(server: TestServer, options: Partial<FakeDispatcherOptions>) {
     const dispatcher = await server.connectDispatcher(options);
@@ -881,26 +872,9 @@ describe('Agent 拿到的 Server 地址', () => {
     expect(issue.run.session.sessionNote.includes(`\n\n${cliUsage(CLI_HOME)}`)).toBe(true);
   });
 
-  it('本机的代理转进来的（Host 是 localhost，X-Forwarded-For 也是回环）：仍算本机', async () => {
-    const server = await startTestServer({ publicUrl: PUBLIC_URL });
-    const port = new URL(server.url).port;
-    const { dispatcher, sessionId } = await connect(server, {
-      headers: { Host: `localhost:${port}`, 'X-Forwarded-For': '127.0.0.1' },
-    });
-    expect(startOf(dispatcher, sessionId).payload.env).toEqual(envOf(server.url, sessionId));
-  });
-
   it('经 tailscale serve --tcp 转进来的设备：TCP 来自 127.0.0.1，但 Host 是 tailnet 的名字，用 VIBENCH_PUBLIC_URL（去掉结尾的 /）', async () => {
     const server = await startTestServer({ publicUrl: PUBLIC_URL });
     const { dispatcher, sessionId } = await connect(server, { headers: THROUGH_TAILNET });
-    expect(startOf(dispatcher, sessionId).payload.env).toEqual(envOf('http://atlas.example.ts.net:4620', sessionId));
-  });
-
-  it('本机的 HTTP 代理转进来、X-Forwarded-For 是另一台机器：不算本机', async () => {
-    const server = await startTestServer({ publicUrl: PUBLIC_URL });
-    const { dispatcher, sessionId } = await connect(server, {
-      headers: { 'X-Forwarded-For': '127.0.0.1, 100.64.0.7' },
-    });
     expect(startOf(dispatcher, sessionId).payload.env).toEqual(envOf('http://atlas.example.ts.net:4620', sessionId));
   });
 

@@ -8,7 +8,7 @@ import { uninstall } from '../../src/admin/uninstall.ts';
 import { rollback } from '../../src/admin/upgrade.ts';
 import { upgrade } from '../../src/admin/upgrade-command.ts';
 import { tempDir } from '../support/run.ts';
-import { installedHost } from './support/host.ts';
+import { instantInstalled } from './support/instant.ts';
 
 const work = tempDir('vb-app-');
 afterAll(() => work.remove());
@@ -16,7 +16,7 @@ const program = 'Vibench.app/Contents/MacOS/Vibench';
 
 for (const legacy of [false, true]) {
   test('Dispatcher registration and unattended agree after upgrade, legacy plist: ' + legacy, async () => {
-    const host = await installedHost(join(realpathSync.native(work.path), String(legacy)), {
+    const host = await instantInstalled(join(realpathSync.native(work.path), String(legacy)), {
       running: false,
       db: null,
     });
@@ -54,7 +54,7 @@ for (const legacy of [false, true]) {
 }
 
 test('a plist of a version before ProcessType is reported, and a restart rewrites it', async () => {
-  const host = await installedHost(join(realpathSync.native(work.path), 'before-process-type'), {
+  const host = await instantInstalled(join(realpathSync.native(work.path), 'before-process-type'), {
     running: false,
     db: null,
   });
@@ -84,7 +84,7 @@ test('a plist of a version before ProcessType is reported, and a restart rewrite
 });
 
 test('app version follows upgrade, failure recovery and rollback, skipping an unchanged bundle', async () => {
-  const host = await installedHost(join(work.path, 'versions'), { running: false, db: null });
+  const host = await instantInstalled(join(work.path, 'versions'), { running: false, db: null });
   const { ctx, home } = host;
   try {
     const exe = join(home, program);
@@ -115,10 +115,10 @@ test('app version follows upgrade, failure recovery and rollback, skipping an un
   } finally {
     await host.services.stopAll();
   }
-}, 20000);
+});
 
 test('upgrade refuses an invalid App before changing files', async () => {
-  const host = await installedHost(join(work.path, 'sign'), { running: false, db: null });
+  const host = await instantInstalled(join(work.path, 'sign'), { running: false, db: null });
   const { ctx } = host;
   const read = ctx.system.signature;
   ctx.system.signature = (file) => (file.endsWith('Vibench.app') ? { ...read(file), invalid: 'tampered' } : read(file));

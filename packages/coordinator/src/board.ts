@@ -19,6 +19,8 @@ import {
   taskApprovalWarning,
   taskNotesText,
   worktreesOfText,
+  NOT_OPENED,
+  OPENED,
   UNUSED_WORKTREES,
 } from '@vibench/prompts';
 import { isDeputy, tookIt } from './components/deputy.ts';
@@ -27,12 +29,15 @@ import { REMINDER_ID, reminderRow } from './components/reminders.ts';
 import {
   artifactId,
   artifactMembers,
+  reportKind,
+  followsOf,
   resolveArtifact,
   displayArtifact,
   recentArtifacts,
 } from './components/artifacts.ts';
 import { artifactAbout } from './components/artifact-about.ts';
-import { latestVersion, reviewRows } from './components/reviews.ts';
+import { approvedVersions, latestVersion, reviewRows, reviewsByNumber } from './components/reviews.ts';
+import { unopened, wasOpened } from './components/unopened.ts';
 import { pageRecord } from './files/acceptance-page.ts';
 import { crdEntries, crdWorkerSessions, type ReviewRow } from './schema.ts';
 import { and, desc, eq, gt, sql } from 'drizzle-orm';
@@ -103,7 +108,8 @@ export function listBoard(
     case 'artifacts': {
       // Newest first: twenty in a list, five in the Status (artifacts.md「读 Artifact」).
       const { rows, total } = recentArtifacts(tx, id, forStatus ? 5 : 20);
-      const reviews = new Map(reviewRows(tx, id).map((review) => [review.n, review]));
+      const reviews = reviewsByNumber(tx, id);
+      const approved = approvedVersions(tx, id, rows);
       return composeBoardList({
         kind: what,
         rows: rows.map((a) => ({
@@ -111,9 +117,13 @@ export function listBoard(
           version: a.version ?? 1,
           files: a.bundleSha256 ? artifactMembers(tx, id, a).map((file) => file.path) : [],
           title: firstSentence(a.title),
+          kind: reportKind(a) ?? a.kind,
+          follows: followsOf(a, approved),
           worker: a.worker,
           createdAt: a.createdAt,
           review: reviewOf(reviews.get(a.n), a.version),
+          // The latest at its path is the latest of its file.
+          unopened: unseen(a, a.version, reviews.get(a.n)),
         })),
         total,
       });
@@ -173,6 +183,12 @@ function questionRows(tx: Tx, id: string) {
       decisions: decisions.get('Q' + q.n),
     };
   });
+}
+
+/** Unopened, unless the user's LGTM or comments on this very version say they saw it, which would contradict that. */
+function unseen(file: Parameters<typeof unopened>[0], latest: number, review: ReviewRow | undefined): boolean {
+  const handled = review && review.version === file.version && (review.state === 'lgtm' || review.state === 'comments');
+  return !handled && unopened(file, latest);
 }
 
 /** Where the file stands with the user; the version it is about when a list shows another. */
@@ -302,9 +318,11 @@ export function boardRecord(
         ),
       )
       .get();
-    const review = reviewRows(tx, id).find((row) => row.n === a.n);
+    const reviews = reviewsByNumber(tx, id);
+    const review = reviews.get(a.n);
     const data = {
       title: cut(a.title, limit),
+      kind: reportKind(a) ?? a.kind,
       ...(a.forUser && { forUser: a.forUser }),
       ...(review && {
         review: {
@@ -314,6 +332,7 @@ export function boardRecord(
           request: review.requestEntry === null ? null : entryId(review.requestEntry),
         },
       }),
+      ...(unseen(a, versions.at(-1)!.version, review) ? { opened: NOT_OPENED } : wasOpened(a) && { opened: OPENED }),
       worker: a.worker,
       session: session?.n ?? null,
       turn: a.turn,
@@ -327,7 +346,14 @@ export function boardRecord(
       latest: artifactId(a.n, versions.at(-1)!.version),
     };
 
-    const body = a.page ? [{ name: 'page', text: pageLines(pageRecord(a.page), a.pageChecks?.unmatched ?? []).join('\n') }] : [];
+    const body = a.page
+      ? [
+          {
+            name: 'page',
+            text: pageLines(pageRecord(a.page, followsOf(a, approvedVersions(tx, id, [a]))), a.pageChecks?.unmatched ?? []).join('\n'),
+          },
+        ]
+      : [];
     return { text: composeRouterRecord({ id: key, fields: recordFields(data), body }), ids: [key] };
   }
   let note: string | undefined;

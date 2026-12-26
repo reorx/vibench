@@ -4,6 +4,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { alsoRun } from '../test-run.ts';
 import { readCommits, summarizeCommits } from '../verified.ts';
 
 function repo(t: { after: (fn: () => void) => void }) {
@@ -36,6 +37,54 @@ test('changed script run prints R2 after results and a successful stamp; failure
   assert.equal(failed.status, 1);
   assert.match(failed.stdout, /R2/);
   assert.doesNotMatch(failed.stdout, /提交说明带上/);
+});
+
+test('postmortems of the changed files follow the checklist; one whose file is gone is told even when only documents changed', (t) => {
+  const { root, git } = repo(t);
+  mkdirSync(join(root, 'scripts/test'), { recursive: true });
+  mkdirSync(join(root, 'kb/notes'), { recursive: true });
+  const file = join(root, 'scripts/test/example.test.ts');
+  const passing = "import { test } from 'node:test'; test('ok', () => {});";
+  writeFileSync(file, passing);
+  writeFileSync(join(root, 'kb/notes/a.md'), '---\ncreated: 2026-12-24\npaths:\n  - scripts/test/example.test.ts\n---\n\n# It stopped\n');
+  git('add', '.'); git('commit', '-qm', 'note');
+  writeFileSync(file, `${passing}\n`);
+  const related = run(root).stdout;
+  assert.match(related, /没有命中\n这些文件以前的复盘：\n {2}复盘 · It stopped — kb\/notes\/a\.md\n.*要不要写复盘：kb\/docs\/reliability-checklist\.md/);
+  assert.doesNotMatch(related, /对不上/);
+  git('mv', 'scripts/test/example.test.ts', 'scripts/test/renamed.test.ts');
+  const renamed = run(root).stdout;
+  assert.match(renamed, /对不上的路径.*\n {2}kb\/notes\/a\.md：scripts\/test\/example\.test\.ts\n/);
+  git('add', '.'); git('commit', '-qm', 'rename');
+  writeFileSync(join(root, 'README.md'), 'changed');
+  const docs = run(root).stdout;
+  assert.match(docs, /对不上的路径/);
+  assert.doesNotMatch(docs, /核对清单/);
+});
+
+test('the end says which other root commands the changed paths call for, and nothing when they call for none', (t) => {
+  const { root } = repo(t);
+  const change = (path: string) => {
+    mkdirSync(join(root, path, '..'), { recursive: true });
+    writeFileSync(join(root, path), '');
+  };
+  change('apps/server/src/domain/x.ts');
+  change('deploy/README.md');
+  change('kb/x.md');
+  assert.deepEqual(alsoRun(root, 'HEAD'), []);
+  // Told although this change has no unit tests to run.
+  change('deploy/release/x.ts');
+  const deploy = run(root);
+  assert.equal(deploy.status, 0, deploy.stderr);
+  assert.match(deploy.stdout, /这次改动另外要跑[^\n]*：\n {2}pnpm test:deploy[^\n]*deploy\/release\/x\.ts/);
+  assert.doesNotMatch(deploy.stdout, /test:stories|test:hosted/);
+  change('apps/web/src/features/x/Panel.tsx');
+  change('apps/relay/src/x.ts');
+  const lines = alsoRun(root, 'HEAD').join('\n');
+  assert.match(lines, /pnpm test:stories.*apps\/web\/src\/features\/x\/Panel\.tsx/);
+  assert.match(lines, /pnpm test:hosted --changed.*apps\/relay\/src\/x\.ts/);
+  assert.match(lines, /pnpm test:deploy/);
+  assert.deepEqual(alsoRun(root, 'not-a-commit'), []);
 });
 
 test('docs-only runs no checks or stamp; invalid base warns without changing success', (t) => {

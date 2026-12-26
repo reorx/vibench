@@ -1,5 +1,5 @@
 import { eq } from 'drizzle-orm';
-import { describe, expect, it } from '@vibench/test-kit';
+import { describe, expect, it, vi } from '@vibench/test-kit';
 import type { SessionEvent } from '@vibench/sessions';
 import type { WebEvent } from '../src/bus.ts';
 import { issueWorktrees, sessions } from '../src/db/schema.ts';
@@ -190,12 +190,25 @@ async function recycled(context: Awaited<ReturnType<typeof idle>>, removing: { b
   return until(context.server, context.issue.id, recycledAndLooked, 'recycled');
 }
 
+it('Issue 回收只把删除的等待上限延长到十分钟', async () => {
+  const context = await idle();
+  const send = vi.spyOn(context.server.runtime.gateway, 'sendCommand');
+  await recycled(context);
+  const calls = send.mock.calls.filter(([, name]) => name.startsWith('worktree.'));
+  expect(calls.find(([, name]) => name === 'worktree.remove')?.[3]).toBe(600_000);
+  expect(calls.filter(([, name]) => name === 'worktree.status').map((call) => call[3])).toContain(undefined);
+});
+
 describe('结束前提醒没有合并的工作', () => {
-  it('任务分支上有没合并的提交、worktree 里有改动：取消返回 409 worktree_unmerged，先查看一次再判断，什么都不停', async () => {
+  it('任务分支上有没合并的提交、worktree 里有改动：取消返回 409 worktree_unmerged，先查看一次再判断，什么都不停，也不记评论；带 acknowledgeUnmerged 重发后取消、只有一条评论跟在 cancelled 之后，然后回收；没有 tmp/ 的 preservedPath 为 null；请求格式不对是 400', async () => {
     const { server, dispatcher, issue } = await idle();
+    removes(dispatcher, { tmp: false });
+    const invalid = await end(server, issue.id, 'accept', { acknowledgeUnmerged: 'yes' });
+    expect([invalid.status, invalid.body.error.code]).toEqual([400, 'invalid_request']);
+    const comment = '分支上的改动不要了\n';
     const looked = dispatcher.commandsNamed('worktree.status').length;
 
-    const response = await end(server, issue.id, 'cancel');
+    const response = await end(server, issue.id, 'cancel', { comment });
     expect(response.status).toBe(409);
     expect(response.body.error).toEqual({
       code: 'worktree_unmerged',
@@ -205,23 +218,23 @@ describe('结束前提醒没有合并的工作', () => {
     expect(dispatcher.commandsNamed('session.stop')).toHaveLength(0);
     expect(dispatcher.commandsNamed('worktree.remove')).toHaveLength(0);
     expect(await getIssue(server, issue.id)).toMatchObject({ endedAt: null, run: { status: 'running' } });
-  });
 
-  it('带评论取消：worktree_unmerged 时不记评论，带 acknowledgeUnmerged 重发后只有一条，跟在 cancelled 之后', async () => {
-    const { server, issue } = await idle();
-    const comment = '分支上的改动不要了\n';
-    expect((await end(server, issue.id, 'cancel', { comment })).body.error.code).toBe('worktree_unmerged');
     const kinds = async () => (await server.api.get(`/api/issues/${issue.id}/activities`)).body.activities;
     expect((await kinds()).filter((activity: any) => activity.kind === 'comment')).toHaveLength(0);
-    expect((await end(server, issue.id, 'cancel', { comment, acknowledgeUnmerged: true })).status).toBe(200);
+    const cancelling = await end(server, issue.id, 'cancel', { comment, acknowledgeUnmerged: true });
+    expect(cancelling.status).toBe(200);
+    expect(cancelling.body.issue.run.status).toBe('cancelled');
     const all = await kinds();
     const comments = all.filter((activity: any) => activity.kind === 'comment');
     expect(comments).toHaveLength(1);
     const cancelled = all.find((activity: any) => activity.kind === 'cancelled');
     expect(comments[0].data).toEqual({ text: comment, author: { type: 'user' }, action: { activityId: cancelled.id, kind: 'cancelled' } });
+    await dispatcher.waitForCommand('worktree.remove');
+    const worktree = await until(server, issue.id, (w) => w.state === 'recycled', 'recycled');
+    expect(worktree.preservedPath).toBeNull();
   });
 
-  it('判断用的是这次查看的结果：之前看着干净，这次查到新提交也会提醒', async () => {
+  it('判断用的是这次查看的结果：之前看着干净，这次查到新提交也会提醒；只有没提交的改动就只说改动；已经合并、没有改动就不提醒，直接结束', async () => {
     const { server, dispatcher, issue } = await (async () => {
       const context = await setup();
       status(context.dispatcher, MERGED);
@@ -236,22 +249,16 @@ describe('结束前提醒没有合并的工作', () => {
     const response = await end(server, issue.id, 'cancel');
     expect(response.status).toBe(409);
     expect(response.body.error.message).toBe('任务分支上有 1 个提交没有合并到 main');
-  });
 
-  it('只有没提交的改动：只说改动', async () => {
-    const { server, dispatcher, issue } = await idle();
     status(dispatcher, { ...MERGED, dirty: 4 });
-    const response = await end(server, issue.id, 'cancel');
-    expect(response.status).toBe(409);
-    expect(response.body.error.message).toBe('worktree 里有 4 处改动没有提交');
-  });
+    const dirty = await end(server, issue.id, 'cancel');
+    expect(dirty.status).toBe(409);
+    expect(dirty.body.error.message).toBe('worktree 里有 4 处改动没有提交');
 
-  it('已经合并、没有改动：不提醒，直接结束', async () => {
-    const { server, dispatcher, issue } = await idle();
     status(dispatcher, MERGED);
-    const response = await end(server, issue.id, 'accept');
-    expect(response.status).toBe(200);
-    expect(response.body.issue.run.status).toBe('done');
+    const merged = await end(server, issue.id, 'accept');
+    expect(merged.status).toBe(200);
+    expect(merged.body.issue.run.status).toBe('done');
   });
 
   it('确认后验证：停掉会话，Issue 完成，然后回收；任务分支没并入时保留，表里 branchDeleted 为 false', async () => {
@@ -283,15 +290,6 @@ describe('结束前提醒没有合并的工作', () => {
       problem: null,
     });
     expect(pushes.some((e) => e.type === 'issue.updated' && e.issue.run.worktree?.state === 'recycled')).toBe(true);
-  });
-
-  it('取消也一样：确认后取消，然后回收', async () => {
-    const { server, dispatcher, issue } = await idle();
-    const response = await end(server, issue.id, 'cancel', { acknowledgeUnmerged: true });
-    expect(response.status).toBe(200);
-    expect(response.body.issue.run.status).toBe('cancelled');
-    await dispatcher.waitForCommand('worktree.remove');
-    await until(server, issue.id, (w) => w.state === 'recycled', 'recycled');
   });
 
   it('Agent 正在工作：先问打断（issue_busy），再问没合并的工作，两个都确认后才结束', async () => {
@@ -360,12 +358,6 @@ describe('结束前提醒没有合并的工作', () => {
     expect(dispatcher.commandsNamed('worktree.status')).toHaveLength(before);
     expect(dispatcher.commandsNamed('worktree.remove')).toHaveLength(0);
   });
-
-  it('请求格式不对：400', async () => {
-    const { server, issue } = await idle();
-    const response = await end(server, issue.id, 'accept', { acknowledgeUnmerged: 'yes' });
-    expect([response.status, response.body.error.code]).toEqual([400, 'invalid_request']);
-  });
 });
 
 describe('结束后回收', () => {
@@ -382,14 +374,6 @@ describe('结束后回收', () => {
     });
     expect(branch.replaceAll('/', '-')).toBe(`vibench-${issue.number}`);
     expect(lookedAfter(dispatcher, 'worktree.remove')).toBe(true);
-  });
-
-  it('worktree 里没有 tmp/：preservedPath 为 null', async () => {
-    const context = await idle();
-    removes(context.dispatcher, { tmp: false });
-    await end(context.server, context.issue.id, 'accept', { acknowledgeUnmerged: true });
-    const worktree = await until(context.server, context.issue.id, (w) => w.state === 'recycled', 'recycled');
-    expect(worktree.preservedPath).toBeNull();
   });
 
   it('有没提交的改动：不删，写回收失败和改动的文件；强制回收带 force，删掉之后清掉失败', async () => {

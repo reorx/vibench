@@ -57,7 +57,7 @@ async function expectBody(response: Response, expected: Uint8Array) {
 }
 
 describe('片段（存了字节的）', () => {
-  it('外壳在前、原文件在后，整个回 200；类型、隔离的响应头和不带参数时一样；不带参数仍是原文件', async () => {
+  it('外壳在前、原文件在后，整个回 200，带 Range 也一样；类型、隔离的响应头和不带参数时一样；If-None-Match 对上补过的 ETag 回 304；不带参数仍是原文件；view 不认的值 400，别的 Issue 的 404', async () => {
     const t = await submitted([{ name: 'a.html', bytes: utf8(FRAGMENT) }]);
     const page = await t.read('a.html');
     expect(page.status).toBe(200);
@@ -82,10 +82,8 @@ describe('片段（存了字节的）', () => {
     expect(raw.headers.get('etag')).toBe(`"${sha256(utf8(FRAGMENT))}"`);
     expect(raw.headers.get('cache-control')).toBe('private, max-age=31536000, immutable');
     expect(raw.headers.get('accept-ranges')).toBe('bytes');
-  });
 
-  it('带 Range 也回 200 和整个页面，不回 206 或 416；If-None-Match 对上补过的 ETag 回 304', async () => {
-    const t = await submitted([{ name: 'a.html', bytes: utf8(FRAGMENT) }]);
+    // With a Range too: 200 and the whole page, never 206 or 416.
     const whole = concat(SKELETON, utf8(FRAGMENT));
     for (const range of ['bytes=0-9', 'bytes=-5', 'bytes=99999999-', 'bytes=0-1,3-4', 'nonsense']) {
       const page = await t.read('a.html', '?view=page', { Range: range });
@@ -93,12 +91,16 @@ describe('片段（存了字节的）', () => {
       expect(page.headers.get('content-range'), range).toBeNull();
       expect(await bodyOf(page), range).toEqual(whole);
     }
-    const tag = (await t.read('a.html')).headers.get('etag')!;
     const cached = await t.read('a.html', '?view=page', { 'If-None-Match': tag });
     expect(cached.status).toBe(304);
     expect(cached.headers.get('etag')).toBe(tag);
     // The raw file's tag is another representation's.
     expect((await t.read('a.html', '?view=page', { 'If-None-Match': `"${sha256(utf8(FRAGMENT))}"` })).status).toBe(200);
+
+    const wrong = await t.read('a.html', '?view=raw');
+    expect(await errorOf(wrong)).toEqual([400, 'invalid_request']);
+    for (const view of ['page', 'embed', 'mark'])
+      expect((await t.server.api.get(`${t.path('a.html').replace(/iss_[^/]+/, 'iss_wrong')}?view=${view}`)).status, view).toBe(404);
   });
 
   it('注释和空白在前面的片段、空文件都补外壳；开头的 BOM 去掉（放在外壳后面就成了正文里的字符）；版本也可以放在 query 里（新标签页）', async () => {
@@ -122,8 +124,8 @@ describe('片段（存了字节的）', () => {
   });
 });
 
-describe('完整的文档和别的类型：和不带参数时一样', () => {
-  it.each([
+it('完整的文档和别的类型：原样的字节、ETag 和缓存，支持 Range，和不带参数时一样；别的类型的 ?view=embed 也是', async () => {
+  const files = [
     ['doctype.html', DOCUMENT],
     ['upper.html', '<!DOCTYPE HTML><p>x</p>'],
     ['html.html', '<html><body>x</body></html>'],
@@ -132,21 +134,24 @@ describe('完整的文档和别的类型：和不带参数时一样', () => {
     ['notes.md', '<title>not html</title>'],
     ['chart.svg', '<svg xmlns="http://www.w3.org/2000/svg"></svg>'],
     ['page.txt', '<title>text</title>'],
-  ])('%s：原样的字节、ETag 和缓存，支持 Range', async (name, text) => {
-    const bytes = utf8(text);
-    const t = await submitted([{ name, bytes }]);
+  ].map(([name, text]) => ({ name: name!, bytes: utf8(text!) }));
+  const t = await submitted(files);
+  for (const { name, bytes } of files) {
     const raw = await t.read(name, '');
-    const page = await t.read(name);
-    expect(page.status).toBe(200);
-    await expectBody(page, bytes);
-    for (const header of ['content-type', 'content-length', 'etag', 'cache-control', 'accept-ranges', 'content-security-policy'])
-      expect(page.headers.get(header), header).toBe(raw.headers.get(header));
-    const partial = await t.read(name, '?view=page', { Range: 'bytes=0-3' });
-    expect(partial.status).toBe(206);
-    expect(partial.headers.get('content-range')).toBe(`bytes 0-3/${bytes.length}`);
-    await expectBody(partial, bytes.slice(0, 4));
-    expect((await t.read(name, '?view=page', { 'If-None-Match': raw.headers.get('etag')! })).status).toBe(304);
-  });
+    for (const view of name.endsWith('.html') ? ['page'] : ['page', 'embed']) {
+      const label = `${name} ${view}`;
+      const page = await t.read(name, `?view=${view}`);
+      expect(page.status, label).toBe(200);
+      await expectBody(page, bytes);
+      for (const header of ['content-type', 'content-length', 'etag', 'cache-control', 'accept-ranges', 'content-security-policy'])
+        expect(page.headers.get(header), `${label} ${header}`).toBe(raw.headers.get(header));
+      const partial = await t.read(name, `?view=${view}`, { Range: 'bytes=0-3' });
+      expect(partial.status, label).toBe(206);
+      expect(partial.headers.get('content-range'), label).toBe(`bytes 0-3/${bytes.length}`);
+      await expectBody(partial, bytes.slice(0, 4));
+      expect((await t.read(name, `?view=${view}`, { 'If-None-Match': raw.headers.get('etag')! })).status, label).toBe(304);
+    }
+  }
 });
 
 describe('超过 1 MiB、从设备读的文件', () => {
@@ -220,21 +225,11 @@ describe('超过 1 MiB、从设备读的文件', () => {
   });
 });
 
-describe('参数', () => {
-  it('view 只认 page、embed 和 mark，别的值 400；文件不属于这个 Issue 仍是 404', async () => {
-    const t = await submitted([{ name: 'a.html', bytes: utf8(FRAGMENT) }]);
-    const wrong = await t.read('a.html', '?view=raw');
-    expect([wrong.status, ((await wrong.json()) as { error: { code: string } }).error.code]).toEqual([400, 'invalid_request']);
-    for (const view of ['page', 'embed', 'mark'])
-      expect((await t.server.api.get(`${t.path('a.html').replace(/iss_[^/]+/, 'iss_wrong')}?view=${view}`)).status, view).toBe(404);
-  });
-});
-
 const errorOf = async (response: Response) => [response.status, ((await response.json()) as { error: { code: string } }).error.code];
 const SCRIPT = utf8(PAGE_MEASURE_SCRIPT);
 
 describe('?view=embed：存了字节的', () => {
-  it('片段：外壳、文件、量尺寸的脚本，整个回 200；响应头和 ?view=page 一样，ETag 是另一个', async () => {
+  it('片段：外壳、文件、量尺寸的脚本，整个回 200，带 Range 也一样；响应头和 ?view=page 一样；ETag 是另一个，对上回 304，对上 ?view=page 的或原文件的不算', async () => {
     const t = await submitted([{ name: 'a.html', bytes: utf8(FRAGMENT) }]);
     const embed = await t.read('a.html', '?view=embed');
     expect(embed.status).toBe(200);
@@ -260,6 +255,19 @@ describe('?view=embed：存了字节的', () => {
     expect(tag).toMatch(/^"[a-f0-9]{64}"$/);
     expect(tag).not.toBe(page.headers.get('etag'));
     expect(tag).not.toBe(`"${sha256(utf8(FRAGMENT))}"`);
+
+    const whole = concat(SKELETON, utf8(FRAGMENT), SCRIPT);
+    for (const range of ['bytes=0-9', 'bytes=-5', 'bytes=99999999-', 'nonsense']) {
+      const embed = await t.read('a.html', '?view=embed', { Range: range });
+      expect(embed.status, range).toBe(200);
+      expect(embed.headers.get('content-range'), range).toBeNull();
+      expect(await bodyOf(embed), range).toEqual(whole);
+    }
+    const cached = await t.read('a.html', '?view=embed', { 'If-None-Match': tag });
+    expect(cached.status).toBe(304);
+    expect(cached.headers.get('etag')).toBe(tag);
+    for (const other of [(await t.read('a.html')).headers.get('etag')!, `"${sha256(utf8(FRAGMENT))}"`])
+      expect((await t.read('a.html', '?view=embed', { 'If-None-Match': other })).status).toBe(200);
   });
 
   it('完整文档：去掉自带的 CSP 和 refresh meta，不补外壳，脚本在最后；开头的 BOM 都去掉', async () => {
@@ -276,23 +284,6 @@ describe('?view=embed：存了字节的', () => {
     await expectBody(await t.read('empty.html', '?view=embed'), concat(SKELETON, SCRIPT));
     // The same text the hosted page makes from the file's bytes.
     expect(new TextDecoder().decode(await bodyOf(await t.read('doc.html', '?view=embed')))).toBe(embedDocument(`\uFEFF${doc(head)}`));
-  });
-
-  it('带 Range 也回 200 和全文；If-None-Match 对上回 304，对上 ?view=page 的或原文件的不算', async () => {
-    const t = await submitted([{ name: 'a.html', bytes: utf8(FRAGMENT) }]);
-    const whole = concat(SKELETON, utf8(FRAGMENT), SCRIPT);
-    for (const range of ['bytes=0-9', 'bytes=-5', 'bytes=99999999-', 'nonsense']) {
-      const embed = await t.read('a.html', '?view=embed', { Range: range });
-      expect(embed.status, range).toBe(200);
-      expect(embed.headers.get('content-range'), range).toBeNull();
-      expect(await bodyOf(embed), range).toEqual(whole);
-    }
-    const tag = (await t.read('a.html', '?view=embed')).headers.get('etag')!;
-    const cached = await t.read('a.html', '?view=embed', { 'If-None-Match': tag });
-    expect(cached.status).toBe(304);
-    expect(cached.headers.get('etag')).toBe(tag);
-    for (const other of [(await t.read('a.html')).headers.get('etag')!, `"${sha256(utf8(FRAGMENT))}"`])
-      expect((await t.read('a.html', '?view=embed', { 'If-None-Match': other })).status).toBe(200);
   });
 });
 
@@ -328,26 +319,6 @@ describe('?view=mark：带标注脚本的网页', () => {
     const mark = await t.read('big.html', '?view=mark');
     expect(mark.headers.get('etag')).toBe((await t.read('big.html', '?view=page')).headers.get('etag'));
     await expectBody(mark, concat(SKELETON, bytes));
-  });
-});
-
-describe('?view=embed：别的类型和不带参数时一样', () => {
-  it.each([
-    ['notes.md', '<title>not html</title>'],
-    ['chart.svg', '<svg xmlns="http://www.w3.org/2000/svg"></svg>'],
-    ['page.txt', '<title>text</title>'],
-  ])('%s：原样的字节、ETag 和缓存，支持 Range', async (name, text) => {
-    const bytes = utf8(text);
-    const t = await submitted([{ name, bytes }]);
-    const raw = await t.read(name, '');
-    const embed = await t.read(name, '?view=embed');
-    expect(embed.status).toBe(200);
-    await expectBody(embed, bytes);
-    for (const header of ['content-type', 'content-length', 'etag', 'cache-control', 'accept-ranges', 'content-security-policy'])
-      expect(embed.headers.get(header), header).toBe(raw.headers.get(header));
-    const partial = await t.read(name, '?view=embed', { Range: 'bytes=0-3' });
-    expect(partial.status).toBe(206);
-    await expectBody(partial, bytes.slice(0, 4));
   });
 });
 

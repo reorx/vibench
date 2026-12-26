@@ -13,7 +13,8 @@ import { allFlags, flagView } from './components/flags.ts';
 import { waitingSince } from './components/questions.ts';
 import { type ArtifactAbout, artifactAbout, taskInHand } from './components/artifact-about.ts';
 import { lastSaid, pageAt, pageCheck, shownSpot, taskPages } from './components/pages.ts';
-import { approvedByUser, reviewsWaitingSince } from './components/reviews.ts';
+import { approvedByUser, approvedVersions, reviewsWaitingSince } from './components/reviews.ts';
+import { latestVersions, unopened } from './components/unopened.ts';
 import { pendingReminders, reminderId } from './components/reminders.ts';
 import {
   inputFailStreak,
@@ -46,6 +47,9 @@ import {
   allArtifacts,
   artifactId,
   artifactMembers,
+  reportKind,
+  followsOf,
+  followedBy,
   displayArtifact,
   questionMaterials,
 } from './components/artifacts.ts';
@@ -190,15 +194,15 @@ export function threadState(db: Tx, id: string) {
     .from(crdEntries)
     .where(pendingPredicate(id))
     .get()!;
-  const unfinished = db
-    .select({ n: crdBatches.n })
-    .from(crdBatches)
-    .where(and(eq(crdBatches.coordinatorId, id), eq(crdBatches.state, 'processing')));
-  const inFlight = db
-    .select({ first: min(crdEntries.seq) })
-    .from(crdEntries)
-    .where(and(of, or(inArray(crdEntries.inBatch, unfinished), inArray(crdEntries.byBatch, unfinished))))
-    .get()?.first;
+  // Drive each lookup from the few processing batches. With OR, min(seq) walks the Thread in key order.
+  const inBatch = (batch: typeof crdEntries.inBatch | typeof crdEntries.byBatch) =>
+    db
+      .select({ first: min(crdEntries.seq) })
+      .from(crdBatches)
+      .crossJoin(crdEntries)
+      .where(and(eq(crdBatches.coordinatorId, id), eq(crdBatches.state, 'processing'), of, eq(batch, crdBatches.n)))
+      .get()?.first ?? Infinity;
+  const inFlight = Math.min(inBatch(crdEntries.inBatch), inBatch(crdEntries.byBatch));
   // A reply whose paths are still to be looked up: its replyFiles may still change (B4).
   const unchecked = db
     .select({ first: min(crdEntries.seq) })
@@ -210,7 +214,7 @@ export function threadState(db: Tx, id: string) {
     .from(crdEntries)
     .where(and(of, waitingEntry()))
     .get()?.first;
-  const first = Math.min(pending.first ?? Infinity, inFlight ?? Infinity, unchecked ?? Infinity, held ?? Infinity);
+  const first = Math.min(pending.first ?? Infinity, inFlight, unchecked ?? Infinity, held ?? Infinity);
   return { lastSeq, stableSeq: Number.isFinite(first) ? first - 1 : lastSeq, pendingCount: pending.count };
 }
 
@@ -439,9 +443,11 @@ function lastMessages(db: Tx, id: string, name?: string) {
   const last = db
     .select({ name: crdWorkerSessions.name, seq: max(crdEntries.seq).as('last_seq') })
     .from(crdWorkerSessions)
-    .innerJoin(crdEntries, eq(crdEntries.inputSession, crdWorkerSessions.sessionId))
+    // Look up the calls of these sessions in crd_entries_told, not every Router call.
+    .crossJoin(crdEntries)
     .where(
       and(
+        eq(crdEntries.inputSession, crdWorkerSessions.sessionId),
         eq(crdWorkerSessions.coordinatorId, id),
         name === undefined ? undefined : eq(crdWorkerSessions.name, name),
         eq(crdEntries.coordinatorId, id),
@@ -761,8 +767,15 @@ export function readArtifacts(db: Tx, id: string) {
   );
   const members = Map.groupBy(artifactMembers(db, id), (file) => artifactId(file.n, file.version));
   const aboutOf = artifactAbout(db, id);
-  return allArtifacts(db, id).map((a) => ({
+  const rows = allArtifacts(db, id);
+  const latest = latestVersions(rows);
+  const results = followedBy(rows);
+  const approved = approvedVersions(db, id, rows);
+  return rows.map((a) => ({
     ...a,
+    kind: reportKind(a),
+    follows: followsOf(a, approved),
+    followedBy: results(a),
     files: (members.get(artifactId(a.n, a.version)) ?? []).map(({ path, name, mime, size, fileId }) => ({
       path,
       name,
@@ -774,6 +787,7 @@ export function readArtifacts(db: Tx, id: string) {
     sessionNumber: sessions.get(a.sessionId) ?? null,
     turnEndEntry: turnEnds.get(a.sessionId + '/' + a.turn) ?? null,
     about: aboutText(aboutOf(a)),
+    unopened: unopened(a, latest.get(a.n)!),
   }));
 }
 
@@ -838,30 +852,34 @@ export function questionReferences(db: Tx, id: string) {
   const batchOf = new Map(asked.map(({ seq, batch }) => [seq, batch]));
   const batches = asked.flatMap(({ batch }) => (batch === null ? [] : [batch]));
   const linked = questions.flatMap((q) => q.links.flatMap((link) => entrySeq(link) ?? []));
-  const turns = db
-    .select({
-      seq: crdEntries.seq,
-      kind: crdEntries.kind,
-      from: crdEntries.from,
-      content: crdEntries.content,
-      inBatch: crdEntries.inBatch,
-      byBatch: crdEntries.byBatch,
-    })
-    .from(crdEntries)
-    .where(
-      and(
-        here,
-        or(
-          and(
-            eq(crdEntries.kind, 'worker.turn_end'),
-            or(inArray(crdEntries.seq, linked), inArray(crdEntries.inBatch, batches)),
-          ),
-          and(eq(crdEntries.kind, 'router.turn_end'), inArray(crdEntries.byBatch, batches)),
-        ),
-      ),
-    )
-    .orderBy(asc(crdEntries.seq))
-    .all();
+  // Each lookup has its own index. OR plus ORDER BY seq would walk the entire Thread.
+  const read = (
+    column: typeof crdEntries.seq | typeof crdEntries.inBatch | typeof crdEntries.byBatch,
+    numbers: number[],
+    kind: 'worker.turn_end' | 'router.turn_end',
+  ) =>
+    numbers.length
+      ? db
+          .select({
+            seq: crdEntries.seq,
+            kind: crdEntries.kind,
+            from: crdEntries.from,
+            content: crdEntries.content,
+            inBatch: crdEntries.inBatch,
+            byBatch: crdEntries.byBatch,
+          })
+          .from(crdEntries)
+          // Unary + disqualifies kind as an index term. Otherwise SQLite chooses all turns of this
+          // kind over the batch index as soon as a question list spans several batches.
+          .where(and(here, inArray(column, numbers), sql`+${crdEntries.kind} = ${kind}`))
+          .all()
+      : [];
+  const found = [
+    ...read(crdEntries.seq, linked, 'worker.turn_end'),
+    ...read(crdEntries.inBatch, batches, 'worker.turn_end'),
+    ...read(crdEntries.byBatch, batches, 'router.turn_end'),
+  ];
+  const turns = [...new Map(found.map((turn) => [turn.seq, turn])).values()].sort((a, b) => a.seq - b.seq);
 
   const materialsAt = questionMaterials(allArtifacts(db, id));
   const workers = new Map<number, typeof turns>();

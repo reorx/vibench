@@ -33,6 +33,7 @@ function sources(tx: Tx, where?: SQL) {
       endedAt: c.endedAt,
       features: c.features,
       autopilotSince: c.autopilotSince,
+      noticeMute: c.noticeMute,
       // Not the snapshot itself, which is long.
       quotaRules: sql<number | null>`json_array_length(${c.preference}, '$.quotaAlerts')`,
     })
@@ -77,6 +78,7 @@ export function attentionRows(tx: Tx, projectId?: string): DeckAttentionRow[] {
       (events.get(row.id) ?? []).map((event) => ({
         coordinatorId: row.id,
         coordinatorTitle: row.title,
+        noticeMute: row.noticeMute,
         projectId: row.projectId,
         projectName: row.projectName,
         router: routerSummary(row),
@@ -270,6 +272,7 @@ export function coordinatorRows(
     lastActivityAt: threads.get(row.id)?.at ?? null,
     quotaAlerts: row.quotaRules ? (featureOn(row, 'quota_alerts') ? 'on' : 'off') : null,
     autopilot: row.autopilotSince !== null,
+    noticeMute: row.noticeMute,
     deputyUnseen: unseen && (unseen.get(row.id) ?? 0),
   }));
   const time = (r: DeckCoordinatorRow) => r.endedAt ?? r.lastActivityAt ?? r.createdAt;

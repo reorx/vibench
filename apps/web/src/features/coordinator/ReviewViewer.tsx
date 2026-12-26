@@ -4,8 +4,11 @@ import { pageAsk } from '@/lib/acceptance-page.ts';
 import type { CoordinatorArtifact } from '@/lib/api/types.ts';
 import { type AnnotationDraft, annotationHold, commentCount, didWords } from '@/lib/coordinator-annotations.ts';
 import { artifactId } from '@/lib/coordinator-artifacts.ts';
-import { pileMark, shelveWords } from '@/lib/coordinator-reviews.ts';
+import { type KindLine, type KindTies, kindTies, pileMark, shelveWords } from '@/lib/coordinator-reviews.ts';
+import { REPORT_KINDS } from '@/lib/report-kinds.ts';
+import { KindIcon } from './Artifacts.tsx';
 import { HoverTip } from './HoverTip.tsx';
+import { KindMark } from './KindMark.tsx';
 import { PhoneSheet } from './PhoneSheet.tsx';
 import { ReviewIcon } from './ReviewIcon.tsx';
 import type { Annotating } from './use-annotating.ts';
@@ -13,31 +16,31 @@ import type { Reviewing, ReviewTab } from './use-reviewing.ts';
 import './review.css';
 
 // What the viewer has around an Artifact so that it can be reviewed (kb/docs/coordinator/ui/02-work.md「审阅一个文件」),
-// under its head (ViewerHead.tsx): the files opened together, a tab each; what to check in the one shown, and the
+// under its head (ViewerHead.tsx): the files opened together, a tab each; what the one shown is and what to check in it, and the
 // three things the user can do with it. Each is only noted: sending it all is ReviewSend.tsx's. The rules and the words
 // are lib/coordinator-reviews.ts's.
 
 /** What was done with a version and is not sent, in its colour; nothing for one nothing was done with. */
 export function Did({ draft }: { draft: AnnotationDraft }) {
   const mark = pileMark(draft, null);
-  if (!mark) return null;
-  const [lgtm, comments] = didWords(draft).split('，');
+  return mark ? <span className={`rv-did ${mark.state}`}>{didWords(draft)}</span> : null;
+}
+
+/** What a file is, before its number. The icons of the formats are the page's: it lends the viewer its rules for them. */
+export function FileIcon({ of, waits }: { of: CoordinatorArtifact; waits?: boolean }) {
   return (
-    <span className={`rv-did ${mark.state}`}>
-      {comments ? (
-        <>
-          <span className="also">{lgtm}，</span>
-          {comments}
-        </>
-      ) : (
-        lgtm
-      )}
+    <span className="crd rv-file">
+      <KindIcon of={of} waits={waits} />
     </span>
   );
 }
 
+/**
+ * What the file is, amber while it waits; its title; at the end the mark of what the user did with it, whose place is
+ * kept while there is none. That in words is the tip.
+ */
 function Tab({
-  tab: { artifact, review, draft, words, shown },
+  tab: { artifact, review, draft, words, waits, shown },
   wide,
   onPress,
 }: {
@@ -47,32 +50,38 @@ function Tab({
 }) {
   const mark = pileMark(draft, review);
   const done = mark?.unsent ? mark.state : null;
-  // The icon moves only as something is done, not as the tabs are first drawn.
+  // The mark moves only as something is done, not as the tabs are first drawn.
   const [first] = useState(done);
-  const whole = [`${artifactId(artifact)} ${artifact.title}`, done ? didWords(draft) : words].filter(Boolean).join('，');
+  const whole = [
+    artifact.kind && REPORT_KINDS[artifact.kind].name,
+    `${artifactId(artifact)} ${artifact.title}`,
+    done ? didWords(draft) : words,
+  ]
+    .filter(Boolean)
+    .join('，');
   return (
     <HoverTip tip={whole} named>
       <button
         type="button"
         className={`rv-tab${done && done !== first ? ' stamped' : ''}`}
         aria-current={shown || undefined}
-        aria-label={wide ? undefined : whole}
+        aria-label={whole}
         onClick={onPress}
       >
-        {mark ? <ReviewIcon key={done} state={mark.state} unsent={mark.unsent} /> : null}
+        <FileIcon of={artifact} waits={waits && !done} />
         <span className="num">{artifactId(artifact)}</span>
         {wide ? <span className="tt">{artifact.title}</span> : null}
-        {done ? (
-          <Did draft={draft} />
-        ) : wide && words ? (
-          <span className={`rv-did stands${words === '等你审阅' ? ' waiting' : ''}`}>{words}</span>
-        ) : null}
+        <span className="mark">
+          {mark && mark.state !== 'waiting' ? (
+            <ReviewIcon key={done} state={mark.state} unsent={mark.unsent} named />
+          ) : null}
+        </span>
       </button>
     </HoverTip>
   );
 }
 
-/** One tab a file: where it stands, or what was done with it and is not sent. */
+/** One tab a file. */
 export function ReviewTabs({ reviewing: { tabs, asked, go }, wide }: { reviewing: Reviewing; wide: boolean }) {
   const tray = useRef<HTMLElement>(null);
   const at = tabs?.findIndex(({ shown }) => shown);
@@ -131,17 +140,111 @@ const dotted = (words: string) =>
     </Fragment>
   ));
 
+/** What to check in it, as the page says itself or the Worker, and the ground that goes with it. */
+function askOf(
+  artifact: CoordinatorArtifact,
+  { review, standing }: Pick<Reviewing, 'review' | 'standing'>,
+  list: readonly CoordinatorArtifact[],
+) {
+  const page = artifact.page ? pageAsk(artifact, review, list) : null;
+  const ask = page ?? { label: '要你看', words: artifact.forUser ?? '' };
+  // A page knows whether something in it waits for the user: asked to LGTM one with nothing for them, it stays grey.
+  const on = page ? page.on : standing.tone === 'asks';
+  return {
+    ask: ask.words || page?.label ? ask : null,
+    dots: page !== null,
+    look: standing.tone === 'old' ? ' old' : on ? ' on' : '',
+  };
+}
+
+/**
+ * What the file is and whether what it says is done, read before all else: first in the third row, always as wide, so
+ * that what stands after it starts at one place for a plan and a result.
+ */
+function KindCell({
+  artifact: { kind },
+  line,
+  annotating,
+}: {
+  artifact: CoordinatorArtifact;
+  line: KindLine | null;
+  annotating: Annotating | undefined;
+}) {
+  if (!kind || !line) return null;
+  const { words, entry } = line;
+  const go = annotating?.onThread;
+  return (
+    <div className="rk">
+      <KindMark kind={kind} named />
+      <span>
+        <b>{REPORT_KINDS[kind].name}</b>
+        {entry !== null && go ? (
+          <button type="button" className="is go" aria-label={`${words}，在 Thread 里看`} onClick={() => go(entry)}>
+            {words}
+          </button>
+        ) : (
+          <span className="is">{words}</span>
+        )}
+      </span>
+    </div>
+  );
+}
+
+/** On a phone that is a row of its own, which stands still over what scrolls, on the ground of what is asked under it. */
+export function KindBar({
+  artifact,
+  reviewing,
+  annotating,
+  list,
+}: {
+  artifact: CoordinatorArtifact;
+  reviewing: Reviewing;
+  annotating: Annotating | undefined;
+  list: readonly CoordinatorArtifact[];
+}) {
+  if (!reviewing.kind) return null;
+  return (
+    <div className={`rkbar${askOf(artifact, reviewing, list).look}`}>
+      <KindCell artifact={artifact} line={reviewing.kind} annotating={annotating} />
+    </div>
+  );
+}
+
+/** 「照你批准的方案 A4-3 做的」, 「做完的结果 A5-1」: each number opens that file. */
+function Ties({ ties, onArtifact }: { ties: KindTies; onArtifact: ((id: string) => void) | undefined }) {
+  return (
+    <>
+      {ties.before}
+      {ties.ids.map((id, at) => (
+        <Fragment key={id}>
+          {at > 0 ? '、' : null}
+          {onArtifact ? (
+            <button type="button" className="go num" aria-label={`打开 ${id}`} onClick={() => onArtifact(id)}>
+              {id}
+            </button>
+          ) : (
+            id
+          )}
+        </Fragment>
+      ))}
+      {ties.after}
+    </>
+  );
+}
+
 /**
  * What to check, in the Worker's words and the Coordinator's, under where the file stands; blue only while it waits. Of
- * an acceptance page how many of its items are for the user and which, which it says itself. `children`: the three
- * buttons, beside it on the desktop.
+ * an acceptance page how many of its items are for the user and which, which it says itself. What the file is stands
+ * before it, but on a phone (KindBar). `children`: the three buttons, beside it on the desktop.
  */
 export function ReviewAsk({
   artifact,
-  reviewing: { review, standing },
+  reviewing,
   annotating,
   list,
+  wide,
   onVersion,
+  onArtifact,
   onComments,
   children,
 }: {
@@ -149,27 +252,36 @@ export function ReviewAsk({
   reviewing: Reviewing;
   annotating: Annotating | undefined;
   list: readonly CoordinatorArtifact[];
+  wide: boolean;
   onVersion: (id: string) => void;
+  onArtifact: ((id: string) => void) | undefined;
   /** Opens the comments to read them, where nothing can be written any more. */
   onComments: () => void;
   children?: ReactNode;
 }) {
+  const { review, standing, kind } = reviewing;
   const { tone, words, state, entry, to } = standing;
-  const page = artifact.page ? pageAsk(artifact, review, list) : null;
-  const ask = page ?? { label: '要你看', words: artifact.forUser };
+  const { ask, dots, look } = askOf(artifact, reviewing, list);
   const note = tone === 'asks' ? (review?.request?.note ?? null) : null;
-  // A page knows whether something in it waits for the user: asked to LGTM one with nothing for them, it stays grey.
-  const on = page ? page.on : tone === 'asks';
   const written = annotating?.ended === true && (commentCount(annotating.draft) > 0 || annotating.sent.length > 0);
-  const nothing = !ask.words && !note;
-  if (nothing && !words && !written && !children && tone !== 'asks') return null;
+  const nothing = !ask && !note;
+  const stands = !!words || written || (nothing && tone === 'asks');
+  const held = kindTies(artifact);
+  const ties = held && <Ties ties={held} onArtifact={onArtifact} />;
+  // Never a line more for it: the row is as high for every file.
+  const along = [stands, ask, note].filter(Boolean).length > 1;
+  const cell = wide ? <KindCell artifact={artifact} line={kind} annotating={annotating} /> : null;
+  if (nothing && !stands && !ties && !children && !(wide && kind)) return null;
   return (
-    <section className={`rv-ask${tone === 'old' ? ' old' : on ? ' on' : ''}`} aria-label="要你看什么">
+    <section className={`rv-ask${look}`} aria-label="要你看什么">
+      {cell}
       <div className="words">
-        {words || written || (nothing && tone === 'asks') ? (
+        {stands ? (
           <p className="st" role="status">
             {state ? <ReviewIcon state={state} named /> : null}
-            {words || !written ? <span>{words ?? '等你审阅'}</span> : null}
+            {words || !written ? (
+              <span>{words ?? (artifact.kind ? REPORT_KINDS[artifact.kind].file : '等你审阅')}</span>
+            ) : null}
             {entry !== null && annotating?.onThread ? (
               <button type="button" className="go" onClick={() => annotating.onThread!(entry)}>
                 在 Thread 里看
@@ -185,14 +297,20 @@ export function ReviewAsk({
                 看意见
               </button>
             ) : null}
+            {along && ties ? <span className="with">{ties}</span> : null}
           </p>
         ) : null}
         {nothing ? null : (
           <dl>
-            {ask.words || page ? (
+            {ask ? (
               <div className={ask.label ? undefined : 'alone'}>
                 {ask.label ? <dt>{ask.label}</dt> : null}
-                {ask.words ? <dd>{page ? dotted(ask.words) : ask.words}</dd> : null}
+                {ask.words || (along && !stands && ties) ? (
+                  <dd>
+                    {dots ? dotted(ask.words) : ask.words}
+                    {along && !stands && ties ? <span className="with">{ties}</span> : null}
+                  </dd>
+                ) : null}
               </div>
             ) : null}
             {note ? (
@@ -203,6 +321,7 @@ export function ReviewAsk({
             ) : null}
           </dl>
         )}
+        {ties && !along ? <p className="with">{ties}</p> : null}
       </div>
       {children}
     </section>
@@ -313,7 +432,14 @@ export function ReviewActs({
         </button>
       </HoverTip>
       {actions.lgtm ? (
-        <HoverTip tip={draft.verdict === 'lgtm' ? '再点一次撤掉' : '认可这一版，点 Send 才发出去'} align="end">
+        <HoverTip
+          tip={
+            draft.verdict === 'lgtm'
+              ? '再点一次撤掉'
+              : `${artifact.kind ? REPORT_KINDS[artifact.kind].lgtm : '认可这一版'}，点 Send 才发出去`
+          }
+          align="end"
+        >
           <button
             type="button"
             className="d lgtm"

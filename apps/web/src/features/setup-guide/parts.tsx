@@ -124,7 +124,7 @@ export function StepPage({
   offline?: boolean;
   children?: ReactNode;
 }) {
-  const device = useDeviceWords();
+  const device = useGuide().guide.device;
   return (
     <>
       <div className="scroll">
@@ -134,9 +134,16 @@ export function StepPage({
           {offline && (
             <div style={{ marginTop: 24 }}>
               <Note icon="alert" red>
-                「{device}」上的 Vibench 后台没在运行，现在查不了也改不了。在终端里运行下面这条，这一页会自己恢复。
+                {device
+                  ? `「${device.name}」上的 Vibench 后台没在运行，现在查不了也改不了。在终端里运行下面这条，这一页会自己恢复。`
+                  : '这台 Mac 还没有设置完，Vibench 的后台还不能运行。在这台 Mac 的终端里运行下面这条，按提示做完，这一页会自己恢复。做过的步骤会自动跳过。'}
               </Note>
-              <Cmd text="vibench service start dispatcher" />
+              <Cmd text={device ? 'vibench service start dispatcher' : 'vibench setup'} />
+              {device && (
+                <p>
+                  没有恢复的话，运行 <code>vibench status</code> 看原因。
+                </p>
+              )}
             </div>
           )}
           {children}
@@ -145,7 +152,7 @@ export function StepPage({
       <div className="sg-foot">
         <div>
           <span className={`why${foot.red ? ' red' : ''}`}>
-            {offline ? '等 Vibench 的后台重新运行，才能继续。' : foot.why}
+            {offline ? (device ? '等 Vibench 的后台重新运行，才能继续。' : '等这台 Mac 设置完，才能继续。') : foot.why}
           </span>
           {offline ? <Btn disabled>继续</Btn> : foot.acts}
         </div>

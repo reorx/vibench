@@ -347,19 +347,20 @@ export class CoordinatorNotices {
             forWorker: payload.forWorker,
             count: payload.count ?? 1,
             files: payload.files ?? 0,
+            filesKind: payload.filesKind ?? null,
             askedEntry: payload.askedEntry,
             waitedMinutes: payload.waitedMs === undefined ? null : Math.floor(payload.waitedMs / 60_000),
           },
         };
       }
       case 'review': {
-        const { artifacts } = notice.payload as ReviewNoticePayload;
+        const { artifacts, kind } = notice.payload as ReviewNoticePayload;
         const { id, title, forUser } = artifacts[0]!;
         return {
           ...base,
           event: 'review',
           text: title,
-          review: { count: artifacts.length, artifact: id, forUser },
+          review: { kind: kind ?? null, count: artifacts.length, artifact: id, forUser },
         };
       }
       case 'reply': {

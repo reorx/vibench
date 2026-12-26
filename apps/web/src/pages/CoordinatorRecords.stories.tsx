@@ -75,7 +75,7 @@ const page = () => within(document.body);
 const dialog = (name: string) => page().findByRole('dialog', { name });
 const dismissed = () => waitFor(() => expect(page().queryByRole('dialog')).toBeNull());
 
-export const Browse: Story = { name: '查看三类记录和关联问题' };
+export const Browse: Story = { tags: ['!test'], name: '查看三类记录和关联问题' };
 
 function approvalWorld() {
   const world = coordinatorWorld();

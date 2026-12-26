@@ -47,6 +47,7 @@ import {
 import { run, sessionEnv, tempDir } from '../support/run.ts';
 import { fixedSystem, testContext } from './support/context.ts';
 import { buildPackage, installFake, writeTestConfig } from './support/fake-package.ts';
+import { listedLaunchd } from './support/listed-launchd.ts';
 
 const work = tempDir('vb-use-app-');
 afterAll(() => work.remove());
@@ -1054,6 +1055,8 @@ describe('vibench service use-app (switching from CLI to Vibench.app)', () => {
       answers: ['y', 'y'],
     });
     const { ctx } = host;
+    const { ctl, calls } = listedLaunchd();
+    ctx.launchctl = ctl;
     ctx.services = launchdServices({
       home: ctx.home,
       osHome: ctx.osHome,
@@ -1061,7 +1064,7 @@ describe('vibench service use-app (switching from CLI to Vibench.app)', () => {
       path: '/opt/fallback/bin:/usr/bin:/bin',
       binary: ctx.runtime.binary,
     });
-    // Start both services under fake launchctl so Dispatcher is loaded before switching
+    // Both listed by launchd, so that the Dispatcher is there to be switched
     await ctx.services.start('server');
     await ctx.services.start('dispatcher');
 
@@ -1100,9 +1103,10 @@ describe('vibench service use-app (switching from CLI to Vibench.app)', () => {
     expect(unattended(ctx).services.dispatcher.matches).toBe(true);
 
     // Verify server LaunchAgent was never touched during use-app / --undo
-    const logLines = readFileSync(join(host.launchctlDir, 'launchctl.log'), 'utf8').trim().split('\n');
-    const serverCalls = logLines.filter((line) => line.includes('com.vibench.server'));
-    expect(serverCalls.filter((l) => l.includes('bootout'))).toEqual([]);
+    expect(calls.filter((call) => call.startsWith('bootout'))).toEqual([
+      `bootout ${LABELS.dispatcher}`,
+      `bootout ${LABELS.dispatcher}`,
+    ]);
   });
 });
 
@@ -1241,4 +1245,11 @@ describe('vibench service use-app --undo (switching back from Vibench.app to CLI
     expect(caught!.message).toContain('launchd-dispatcher.log');
     expect(readFileSync(host.dispatcherPlist, 'utf8')).toBe(originalAppPlist);
   });
+});
+
+test('a proxy alone is not a pairing and the existing file is not reported missing', async () => {
+  const host = setupInstalled({ plistMode: 'cli' });
+  writeFileSync(host.ctx.paths.dispatcherToml, 'claude_proxy = "none"');
+  await expect(useAppCommand(host.ctx)).rejects.toThrow('本机尚未配对 Dispatcher，请先运行 vibench setup。');
+  expect(host.services.calls).toEqual([]);
 });

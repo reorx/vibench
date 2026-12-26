@@ -4,7 +4,9 @@ import { paths } from '@/app/paths.ts';
 import { useProject, useSetupGuide } from '@/app/queries.ts';
 import { COMMUNITY_URL, DiscordMark } from '@/components/community.tsx';
 import { AGENT_NAMES } from '@/lib/devices.ts';
+import { waitingFiles } from '@/lib/coordinator-reviews.ts';
 import { firstRun } from '@/lib/first-run.ts';
+import { bunchOf } from '@/lib/report-kinds.ts';
 import { afterFirstRun, stepStatus } from '@/lib/setup-guide.ts';
 import type { CoordinatorWork } from '../coordinator/CoordinatorWorkPage.tsx';
 import { Ic } from '../coordinator/parts.tsx';
@@ -34,13 +36,14 @@ export function FirstRunStrip({
   const project = useProject(visible && !guide.completedAt ? work.projectId ?? undefined : undefined).data;
   if (!visible || !work.meta) return null;
   const agent = work.meta.defaults.router.agent;
+  const files = waitingFiles(work.reviews, work.artifacts).map(({ artifact }) => artifact);
   const run = firstRun({
     completed: guide.completedAt !== null || stepStatus(guide, 'first_run') === 'done',
     ended: work.life.state === 'ended',
     router: work.router,
     workers: work.workers,
     asking: work.questions.some((question) => question.status === 'open'),
-    reviewing: work.reviews.filter(({ state }) => state === 'waiting').length,
+    reviewing: files.length > 0 ? bunchOf(files) : null,
     agent: { id: agent, name: AGENT_NAMES[agent] ?? agent },
     startedAt: Date.parse(work.meta.createdAt),
     now,

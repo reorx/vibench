@@ -33,11 +33,11 @@ Coordinator 不规定 Worker 在哪个目录里工作。主目录、某个已有
   - 已经回收、或目录不见了的，在原路径接回来。分支还在就用原来的，不在就从目标分支新开。
   - 有记录、没回收的，拒绝，写明是谁建的。
 - **`use_worktree`**（Worker）登记在用一个已有的，拿到路径和分支。它的会话目录不变，按路径去那里工作。
-- **会话开在里面**：`open_worker` 的 `new_worktree` 当场建一个，`worktree` 用已有的，第二个 Worker 可以开进同一个。只有这种 Worker 的系统说明里有路径、分支和规矩，它在界面的 Worker 信息卡上写着「worktree」。
-- **`remove_worktree`**（只有 Router）：不管哪个 Coordinator 建的都能删。拒绝的情况：有没归档的 Worker 会话开在里面，别的开着的 Coordinator 有没归档的 Worker 在用，有没提交的改动（用户说可以丢才带 `discard_uncommitted`）。没合入的分支留着，`tmp/` 复制到项目的 `tmp/<日期>-<名字>/`。
+- **会话开在里面**：`open_worker` 的 `new_worktree` 当场建一个，`worktree` 用已有的，第二个 Worker 可以开进同一个。`cwd` 直接给本项目现有 worktree 的路径也一样。只有这种 Worker 的系统说明里有路径、分支和规矩，它在界面的 Worker 信息卡上写着「worktree」。
+- **`remove_worktree`**（只有 Router）：不管哪个 Coordinator 建的都能删。拒绝的情况：有没归档的 Worker 会话开在里面（按同一设备上的目录认，含子目录、其他项目和之前只给 `cwd` 的会话），别的开着的 Coordinator 有没归档的 Worker 在用，有没提交的改动（用户说可以丢才带 `discard_uncommitted`）。没合入的分支留着，`tmp/` 复制到项目的 `tmp/<日期>-<名字>/`。45 秒还没答复就告诉 Router 正在删，仍挡住新的使用者。Server 等设备最多 10 分钟，结果写回记录，断线或超时可同名重试。
 - **归档不删**：`archive_worker` 的返回写明它留下哪些 worktree、各自合入了没有。这就是 D204 定的契约：不悄悄丢代码，也不留下没人管的。
-- **到期回收**：没人用满 7 天（`coordinator.yaml` 的 `worktrees.recycle_after`）、已合入、没有没提交的改动，系统就删掉。有东西没合入或没提交的不动，告诉 Router 一次。规则见 `12-sessions-clock-faults.md`「时钟」第 10 种。
-- **重新启用和重新打开前先接回来**：会话的记录按目录找，所以一定在原路径。用户对归档的 Worker 说话时接不回来，这句话不送，写明原因。Coordinator 重新打开时接不回来的不挡，记一条 `worktree_restore_failed` 告诉 Router。
+- **到期回收**：没人用满 7 天（`coordinator.yaml` 的 `worktrees.recycle_after`）、已合入、没有没提交的改动，系统就删掉。有东西没合入或没提交的不动，告诉 Router 一次。规则见 `12-sessions-clock-faults.md`「时钟」第 11 种。
+- **重新启用和重新打开前先接回来**：会话的记录按目录找，所以一定在原路径。只给了 `cwd` 的按设备和目录找，优先用还没回收的。用户对归档的 Worker 说话时接不回来，这句话不送，写明原因。Coordinator 重新打开时接不回来的不挡，记一条 `worktree_restore_failed` 告诉 Router。
 
 状态以 git 为准：记录里只有建的时候的事实和最近一次观测（建和接回来时、用着它的 Worker 每个回合结束时、到期回收前各看一次），没有状态机。列出和归档时写的都是最近那一次，带着时间。设备侧用的是 Issue 那边的 `worktree.create`、`worktree.status`、`worktree.remove`，协议没有改。项目目录不是 git 仓库时，这些工具都不出现。
 

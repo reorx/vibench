@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { expect, it } from '@vibench/test-kit';
-import { bench, bytesOf, startMeter } from '../src/cli/perf-bench.ts';
+import { bench, bytesOf, printReport, startMeter } from '../src/cli/perf-bench.ts';
 import { cloneCopy, makeCopy } from '../src/cli/perf-copy.ts';
 import { quantile, table } from '../src/cli/table.ts';
 import { openDatabase, openDatabaseReadOnly } from '../src/db/client.ts';
@@ -100,6 +100,11 @@ it('没有 Coordinator 和 Issue 的库也量得完，例行检查四项都在',
   const path = join(directory(), 'copy.sqlite');
   running(path).close();
   const report = await bench(path, { rounds: 1 });
+  expect(printReport(report)).toContain('第一次读 MB');
+  for (const item of report.cases) {
+    if (process.platform === 'darwin') expect(item.firstReadMb).toBeGreaterThanOrEqual(0);
+    else expect(item.firstReadMb).toBeNull();
+  }
   const names = report.cases.map((c) => c.name);
   for (const name of ['tick sessions', 'tick work report', 'tick coordinators', 'tick notices', 'GET /api/coordinators'])
     expect(names).toContain(name);

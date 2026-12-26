@@ -195,7 +195,7 @@ export interface DeckCoordinatorRow
     DeckCoordinatorRef,
     Pick<
       CoordinatorSummary,
-      'started' | 'createdAt' | 'lastActivityAt' | 'endedAt' | 'autopilot' | 'deputyUnseen'
+      'started' | 'createdAt' | 'lastActivityAt' | 'endedAt' | 'autopilot' | 'deputyUnseen' | 'noticeMute'
     > {
   issues: DeckIssueRef[];
   /** API 189: whether its quota alerts are turned on; null: its preference has no rule for them. */
@@ -213,6 +213,8 @@ type Attention = CoordinatorSummary['attention'][number];
 export type DeckAttentionRow = ProjectLabel & {
   coordinatorId: string;
   coordinatorTitle: string | null;
+  /** API 213: as of its Coordinator. */
+  noticeMute: CoordinatorSummary['noticeMute'];
   router: CoordinatorSummary['router'];
 } & (
     | Exclude<Attention, { kind: 'question' }>

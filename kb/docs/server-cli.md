@@ -1,6 +1,6 @@
 ---
 created: 2026-10-03
-updated: 2026-12-25
+updated: 2026-12-26
 tags:
   - server
   - debugging
@@ -184,6 +184,7 @@ pnpm perf:bench --make-copy /tmp/base.sqlite        # 只做一份副本，之�
 ```
 
 - **看哪个数**：先看「查询」（执行了几条语句）和「SQL 种数」，它们不受机器忙闲影响。次数远多于种数，就是在逐个读。毫秒数在忙的机器上能差一半，要下结论就用 `--against`，看「后/前」。
+- 「第一次读 MB」在单独的新克隆上只量一次，从磁盘实际读入的字节数除以一百万，不含启动和迁移。CPU 和耗时仍在热身后量。macOS 以外这列显示 `-`，`--against` 对比的两边都有读数才列出。
 - `big`、`mid`、`small` 是打开着的 Coordinator 里 Worker 最多的、第三多的和最少的。`tick coordinators + clocks` 每轮把时钟拨快一分钟，让每 5 秒一次的那组时钟也跑。
 - 没有设备连着，会话都算离线。多数项直接调服务层的函数，不含鉴权和网络；`HTTP` 开头的几项经真实的端口请求，两样都含，还含读响应的开销。
 - `--db` 换一个库，默认 live。`--rounds` 改轮数，`--json` 输出全部读数和语句。
@@ -207,12 +208,13 @@ pnpm perf:log --all --json                          # 全部接口；给脚本�
 Server 只有一条主线程，读库是同步的，一件事没做完，其他请求、推送和工具调用都等着。定时器每 100 毫秒看一次自己有没有准时，晚了 250 毫秒以上就记一行（`src/stalls.ts`）：
 
 ```json
-{"message":"main thread stalled","ms":812,"cpuMs":790,"pageReads":0,"load":4.2,"work":[{"name":"GET /api/coordinators/:id","ms":640,"count":2},{"name":"tick coordinators","ms":151,"count":1}],"unnamedMs":21,"open":["mcp submit_artifact"]}
+{"message":"main thread stalled","ms":812,"cpuMs":790,"diskReadMb":8.2,"coreWaitMs":3,"pageReads":0,"load":4.2,"work":[{"name":"GET /api/coordinators/:id","ms":640,"count":2},{"name":"tick coordinators","ms":151,"count":1}],"unnamedMs":21,"open":["mcp submit_artifact"]}
 ```
 
 - `ms` 是停了多久。`work` 是这段时间里做完的事，最长的在前；里层另有名字的事单独列，不重复算进外层。
 - 名字有这几类：请求（方法加路由）、`tick …`（每秒检查的四项）、`frame …`（设备送来的帧）、`mcp …`（Agent 调的工具）、`push …`（推送）、`purge Artifacts`。都不带 ID 和正文。
-- **`cpuMs` 远小于 `ms`**：主要不是代码慢，是机器忙。`load` 高就是抢不到 CPU 或在等磁盘，`pageReads` 大就是在换页。实测负载 70 时，3.4 秒 CPU 的工作停了 25 秒。停了几十分钟、几乎没有 CPU，是 Mac 睡过。
+- `cpuMs` 是进程花在计算上的毫秒数。远小于 `ms` 时，先看 `diskReadMb`（从磁盘读了多少 MB，命中系统缓存的不算）和 `coreWaitMs`（各线程可以运行、却还没分到 CPU 的毫秒数之和）。前者大，查谁读了这么多数据和当时的磁盘速度。后者大，查谁在争用 CPU。两个数都算整个进程，不能当作主线程独自的耗时。`pageReads` 只数换页造成的重大缺页，普通读盘时可能是 0。`load` 是一分钟平均负载，单凭它分不清在等什么。
+- `perf:log` 另列 1 秒以上的次数和每小时次数。最长的几次里带读盘和等 CPU 的读数。旧版本没有这两项，macOS 以外或读不到计数时记为 `null`，汇总时略去。
 - `unnamedMs` 是没有名字的时间，其中最多 100 毫秒是停顿之前的空闲。经常很大，就给缺的那件事加名字：同步的用 `stalls.run(名字, …)`，中间会等待的用 `stalls.begin(名字)`。
 - `open` 是开始了还没做完的事：多半在等设备，也可能就是它在中途占着主线程（这时 `unnamedMs` 也大）。
 
@@ -227,7 +229,8 @@ Server 只有一条主线程，读库是同步的，一件事没做完，其他�
 ```
 
 - `access` 里的用时从收到请求算到最后一段交给通道。`handleMs` 是接口算出响应的时间，`gzipMs` 是读出正文并压缩，剩下的是在等手机收：正文要对方给了额度才继续发。
-- `bytes` 是发出的正文大小，压缩过的算压缩后的。`cut` 表示没发完就断了或被取消。
+- `bytes` 是发出的正文大小，压缩过的算压缩后的。`cut` 表示没发完就断了或被取消。隧道里有请求正文时，`received` 是主机实际收到的正文字节数。
+- `tunnel closed` 记通道持续的毫秒数 `durationMs` 和 `reason`，如 `peer_closed`（对端关闭）、`pong_timeout`、`send_stalled`、`send_failed` 或协议错误码。不记通道标识和内容。
 - 状态是 `-`、路由是 `(no route)`：请求没到接口就被拒绝了。
 
 ## 量 Agent 的快慢

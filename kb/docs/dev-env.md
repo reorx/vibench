@@ -8,7 +8,14 @@ tags:
 
 # 本地开发环境：起停、更新、日志、域名入口
 
-写给要在本机启动、更新或排查 `dev`、`storybook` 两组进程的人，包括 agent。两组各是什么、不能做什么，在根 `AGENTS.md`「本地开发环境」；这里是怎么做。
+写给要在本机启动、更新或排查 `dev`、`storybook` 两组进程的人，包括 agent。不能做什么在根 `AGENTS.md`「本地开发环境」，这里是两组各是什么、怎么做。
+
+进程写在根目录的 `process-compose.yaml`，端口固定、只监听 127.0.0.1：
+
+| 组 | 进程 | 入口 | 说明 |
+|---|---|---|---|
+| `dev` | `server`（4620）、`dispatcher`、`web`（4621） | `https://vibench-dev.localhost`，登录 `dev` / `vibench-dev` | 真实的 Server 和 Dispatcher，启动 Issue 会运行真实的 claude。库在 `apps/server/data/dev.sqlite`，根目录 `~/.vibench.dev`。 |
+| `storybook` | `storybook`（4610） | `https://storybook.vibench-dev.localhost` | 核心页面的故事，不连 Server、不运行 claude。 |
 
 dev 和 live 的 Dispatcher 可能报告同一个主目录，两边会用同一份 `~/.agents/coordinator.yaml`。自动化走查用 `pnpm stack`，避免触发真实配置里的高成本模型。
 

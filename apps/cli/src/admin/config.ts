@@ -671,11 +671,15 @@ function unquote(value: string): string {
 }
 
 /** dispatcher.toml as a flat table, or undefined when there is none. */
-export function readDispatcherToml(path: string): Record<string, unknown> | undefined {
+export function readDispatcherToml(
+  path: string,
+  onInvalid?: Record<string, unknown>,
+): Record<string, unknown> | undefined {
   if (!existsSync(path)) return undefined;
   try {
     return Bun.TOML.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
   } catch (error) {
+    if (onInvalid) return onInvalid;
     throw new Error(`${path} 不是有效的 TOML：${(error as Error).message}`);
   }
 }

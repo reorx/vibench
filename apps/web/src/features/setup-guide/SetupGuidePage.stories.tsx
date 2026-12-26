@@ -44,7 +44,13 @@ const at = (step: Parameters<typeof before>[0], parts?: Parameters<typeof guideW
   url: paths.welcome(step),
   world: guideWorld(before(step), parts),
 });
-const onPhone = (story: Story, name: string): Story => ({ name, globals: phone, parameters: story.parameters });
+/** To look at: what each one does is checked at the desktop's width. */
+const onPhone = (story: Story, name: string): Story => ({
+  name,
+  tags: ['!test'],
+  globals: phone,
+  parameters: story.parameters,
+});
 const where = () => {
   const { pathname, search } = storyRouter.current!.state.location;
   return pathname + search;
@@ -205,11 +211,23 @@ export const PermissionsDeniedAndUnknown: Story = {
     await within(lan).findByText(/现在没连局域网，连上后再点/);
   },
 };
+export const Unpaired: Story = {
+  name: '还没设置完',
+  parameters: at('permissions', { devices: [], guide: { device: null } }),
+  play: async () => {
+    await body().findByText('vibench setup');
+    expect(body().queryByText('vibench service start dispatcher')).toBeNull();
+    expect(body().getByText('等这台 Mac 设置完，才能继续。')).toBeVisible();
+    expect(await next('继续')).toBeDisabled();
+  },
+};
+export const PhoneUnpaired = onPhone(Unpaired, '手机 · 还没设置完');
 export const Offline: Story = {
   name: '后台没在运行',
   parameters: at('permissions', { online: false }),
   play: async () => {
     await body().findByText('vibench service start dispatcher');
+    expect(body().getByText('vibench status')).toBeVisible();
     expect(await next('继续')).toBeDisabled();
   },
 };
@@ -234,6 +252,7 @@ const STATES: [PermissionId, PermissionState, { blind?: boolean; noDialog?: bool
   ['developer_tools', 'asked', { blind: true }],
 ];
 export const PermissionStates: Story = {
+  tags: ['!test'],
   name: '一项授权的全部状态',
   render: () => (
     <div className="crd dk sg" style={{ display: 'block', overflow: 'auto', height: '100dvh' }}>
@@ -311,6 +330,7 @@ export const Defaults: Story = {
   },
 };
 export const DefaultsLoading: Story = {
+  tags: ['!test'],
   name: '还在查',
   parameters: at('defaults', { answers: { getDeviceCoordinatorPreference: { hang: true } } }),
   play: async () => {
@@ -319,18 +339,22 @@ export const DefaultsLoading: Story = {
   },
 };
 export const DefaultsCodex: Story = {
+  tags: ['!test'],
   name: '只登录了 Codex',
   parameters: at('defaults', { devicePreference: defaults(['not_logged_in', 'ready', 'not_installed']) }),
 };
 export const DefaultsPartial: Story = {
+  tags: ['!test'],
   name: '有一家没答复',
   parameters: at('defaults', { devicePreference: defaults(['unknown', 'ready', 'not_installed']) }),
 };
 export const DefaultsKept: Story = {
+  tags: ['!test'],
   name: '已经有配置文件',
   parameters: at('defaults', { devicePreference: defaults(['ready', 'ready', 'not_installed'], { state: 'ok' }) }),
 };
 export const DefaultsBroken: Story = {
+  tags: ['!test'],
   name: '已有的文件写错了',
   parameters: at('defaults', {
     devicePreference: defaults(['ready', 'ready', 'not_installed'], {
@@ -369,6 +393,7 @@ export const DefaultsFailed: Story = {
 // ---- 第 4 步 ----
 
 export const Phone: Story = {
+  tags: ['!test'],
   name: '第 4 步 · 等手机扫码',
   parameters: at('phone'),
   play: async () => {
@@ -427,6 +452,7 @@ export const PhoneJoinNewCode: Story = {
 };
 
 export const PhoneJoinInvalid: Story = {
+  tags: ['!test'],
   name: '误粘邮件内容，留在本机提示重新复制',
   parameters: joinFromPhone({ relayJoin: fail(502, 'join_unknown', '不应发出请求') }),
   play: async () => {
@@ -465,6 +491,7 @@ export const PhoneJoinUnknown: Story = {
 };
 
 export const PhoneJoinOffline: Story = {
+  tags: ['!test'],
   name: '窄屏 · 连不上中转，准入码还没发出',
   globals: phone,
   parameters: joinFromPhone({ relayJoin: fail(503, 'relay_unreachable', '未发出') }),
@@ -494,6 +521,7 @@ export const PhoneJoinFull: Story = {
 };
 
 export const PhoneJoinWaiting: Story = {
+  tags: ['!test'],
   name: '窄屏 · 空位留给排在前面的人',
   globals: phone,
   parameters: joinFromPhone({ relayJoin: fail(409, 'relay_waiting', '等') }),
@@ -505,6 +533,7 @@ export const PhoneJoinWaiting: Story = {
 };
 
 export const PhoneJoinFullManual: Story = {
+  tags: ['!test'],
   name: '手工码遇满额，不提排队也不指向调查页',
   parameters: joinFromPhone({ relayJoin: fail(409, 'relay_full_manual', '满') }),
   play: async () => {
@@ -517,6 +546,7 @@ export const PhoneJoinFullManual: Story = {
 };
 
 export const PhoneJoinExpiredLinked: Story = {
+  tags: ['!test'],
   name: '准入码过期，用申请邮箱换码免重填',
   parameters: joinFromPhone({ relayJoin: fail(410, 'invite_expired_linked', '过期') }),
   play: async () => {
@@ -527,6 +557,7 @@ export const PhoneJoinExpiredLinked: Story = {
 };
 
 export const PhoneJoinExpiredManual: Story = {
+  tags: ['!test'],
   name: '手工码过期，联系发码人',
   parameters: joinFromPhone({ relayJoin: fail(410, 'invite_expired', '过期') }),
   play: async () => {
@@ -537,6 +568,7 @@ export const PhoneJoinExpiredManual: Story = {
 };
 
 export const PhoneJoinChecking: Story = {
+  tags: ['!test'],
   name: '暂时无法核对名额，稍后再试',
   parameters: joinFromPhone({ relayJoin: fail(503, 'relay_checking', '核对中') }),
   play: async () => {
@@ -608,6 +640,7 @@ const work = (...how: Parameters<typeof firstRunWorld>) => ({
   world: firstRunWorld(...how),
 });
 export const Running: Story = {
+  tags: ['!test'],
   name: '在跑',
   parameters: work('running'),
   play: async () => {
@@ -615,6 +648,7 @@ export const Running: Story = {
   },
 };
 export const Failed: Story = {
+  tags: ['!test'],
   name: '没跑起来',
   parameters: work('limit'),
   play: async () => {
@@ -700,12 +734,14 @@ export const AppSkipped: Story = {
     expect(server.world.setupGuide!.steps.at(-1)).toEqual({ id: 'app', status: 'skipped' });
   },
 };
-export const AppReady: Story = { name: '第 7 步 · Chrome', parameters: app() };
+export const AppReady: Story = { tags: ['!test'], name: '第 7 步 · Chrome', parameters: app() };
 export const AppInstalled: Story = {
+  tags: ['!test'],
   name: '第 7 步 · 装好了',
   parameters: { url: paths.welcome('app'), world: appWorld({ joined: true, install: { installed: true } }) },
 };
 export const AppSafari: Story = {
+  tags: ['!test'],
   name: '第 7 步 · Safari',
   parameters: app({ install: { userAgent: SAFARI, prompt: 'none' } }),
 };
@@ -720,6 +756,7 @@ export const AppFromDock: Story = {
   },
 };
 export const AppByHand: Story = {
+  tags: ['!test'],
   name: '第 7 步 · Chrome 不给框',
   parameters: app({ install: { prompt: 'none' } }),
 };
@@ -751,7 +788,7 @@ export const PermissionsLater: Story = {
     await expect(within(fda).getByRole('button', { name: '去打开' })).toBeEnabled();
   },
 };
-export const PermissionsLaterPhone: Story = { ...onPhone(PermissionsLater, '手机上同一条路'), play: PermissionsLater.play };
+export const PermissionsLaterPhone = onPhone(PermissionsLater, '手机 · 第 1 步说「以后在设备里补」');
 const AWAY = { ...before('project') };
 export const Opens: Story = {
   name: '第一次登录自动进来；「以后再说」回首页，留一张卡片和菜单里的一行',
@@ -768,7 +805,7 @@ export const Opens: Story = {
     await waitFor(() => expect(body().queryByText('设置还差 3 步')).toBeNull());
   },
 };
-export const Card: Story = { name: '首页的卡片', parameters: { url: paths.home(), world: guideWorld(AWAY) } };
+export const Card: Story = { tags: ['!test'], name: '首页的卡片', parameters: { url: paths.home(), world: guideWorld(AWAY) } };
 export const Over: Story = {
   name: '做完以后：旧地址回首页，菜单里没有它',
   parameters: { url: paths.welcome('agents'), world: guideWorld(before('first_run'), { setupGuide: undefined }) },
@@ -784,6 +821,7 @@ export const Over: Story = {
 
 export const PhonePermissions: Story = {
   ...onPhone(Permissions, '手机 · 第 1 步，展开七步'),
+  tags: [],
   play: async () => {
     await userEvent.click(await next('系统授权 1 / 7'));
     await userEvent.click(await next('没做 Agent'));

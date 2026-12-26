@@ -13,8 +13,10 @@ import {
   plistPath,
   removePlist,
   writePlist,
+  type Launchctl,
 } from '../../src/admin/launchd.ts';
 import { tempDir } from '../support/run.ts';
+import { listedLaunchd } from './support/listed-launchd.ts';
 
 const work = tempDir('vibench-admin-launchd-');
 afterAll(() => work.remove());
@@ -145,6 +147,34 @@ describe('launchctl', () => {
       'launchctl enable gui/501/com.vibench.server',
       'launchctl disable gui/501/com.vibench.server',
     ]);
+  });
+
+  test('listedLaunchd, for tests that have no process to spare, answers as this one does', () => {
+    const label = 'com.vibench.server';
+    const answers = (ctl: Launchctl) => {
+      const said: unknown[] = [];
+      const state = () => {
+        const { path, program, args, osHome, root } = ctl.print(label) ?? {};
+        return { path, program, args, osHome, root };
+      };
+      said.push(state(), ctl.bootout(label));
+      ctl.enable(label);
+      ctl.bootstrap(plist);
+      said.push(state());
+      try {
+        ctl.bootstrap(plist);
+      } catch (error) {
+        said.push(/5: Input\/output error/.test((error as Error).message));
+      }
+      said.push(ctl.bootout(label), state(), ctl.printDisabled());
+      return said;
+    };
+    const listed = listedLaunchd();
+    const said = answers(listed.ctl);
+    expect(said).toEqual(answers(launchctl({ env, uid: 501 })));
+    expect(said[2]).toMatchObject({ path: plist, program: '/h/bin/vibench', root: '/h' });
+    const inDomain = (call: string) => call.replace(/^launchctl /, '').replace(' gui/501/', ' ').replace(' gui/501', '');
+    expect(listed.calls).toEqual(calls().map(inDomain));
   });
 
   test('a failure says what launchctl said', () => {

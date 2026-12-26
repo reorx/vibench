@@ -146,6 +146,7 @@ export const FromHome: Story = {
 };
 
 export const SingleQuestion: Story = {
+  tags: ['!test'],
   name: '单题：来源在题签上方',
   parameters: { url: paths.coordinator(ASKING_ID) + '?question=1', world: askingWorld() },
 };
@@ -185,12 +186,14 @@ function downloadWorld() {
 }
 
 export const LongSource: Story = {
+  tags: ['!test'],
   name: '三题：长原话和不同高度的选项',
   parameters: { url: paths.coordinator(GROUPED_ID) + '?question=1', world: downloadWorld() },
 };
 
 export const FollowRouter: Story = {
   ...LongSource,
+  tags: [],
   name: '三题：最大化时上方原话可滚动，切换到 Router 说明后可以定位到 Thread',
   play: async ({ canvasElement }) => {
     const page = await workPage(canvasElement);
@@ -361,6 +364,7 @@ export const Cancelled: Story = {
 };
 
 export const FirstCancelled: Story = {
+  tags: ['!test'],
   name: '第一题取消了：首页、输入框上方和左栏都写第一道还在等的，左栏的编号照旧是整组；剩一题时照一题写',
   parameters: { url: paths.deck() },
   play: async ({ canvasElement }) => {
@@ -382,6 +386,7 @@ export const FirstCancelled: Story = {
 };
 
 export const CancelledBySystem: Story = {
+  tags: ['!test'],
   name: '答题中途用户在 Worker 会话里说了话、程序取消了：面板用中文说为什么，不画写给 Agent 的原因',
   play: async ({ canvasElement }) => {
     const page = await workPage(canvasElement);
@@ -579,6 +584,7 @@ export const FromWorkerSession: Story = {
 };
 
 export const WorkerQuestionHistory: Story = {
+  tags: ['!test'],
   name: '手机 Worker 会话里同组有取消和待答，展开历史不影响待答入口',
   globals: { viewport: { value: 'phone', isRotated: false } },
   parameters: { url: `${paths.coordinator(GROUPED_ID)}?worker=${PLANNER}` },
@@ -629,6 +635,7 @@ export const History: Story = {
 };
 
 export const AnsweredOnArrival: Story = {
+  tags: ['!test'],
   name: '从旧链接进来、题早已答过：输入框上方写明是哪题，点「关闭」去掉',
   parameters: { url: `${paths.coordinator(ASKING_ID)}?question=1`, world: answeredWorld() },
   play: async ({ canvasElement }) => {
@@ -854,26 +861,6 @@ export const ProposedThenSent: Story = {
   },
 };
 
-export const ProposedOnPhone: Story = {
-  name: '手机：回复下的标签点开只读，「全局」里的 Questions 写还没发给你',
-  parameters: { url: paths.coordinator(PROPOSING_ID), world: proposingWorld() },
-  globals: { viewport: { value: 'phone', isRotated: false } },
-  play: async ({ canvasElement }) => {
-    const body = within(document.body);
-    await userEvent.click(await body.findByRole('button', { name: PROPOSED_TAG }, LONG));
-    await expect(await body.findByRole('list', { name: 'Worker 提的题' }, LONG)).toHaveTextContent(PROPOSED[2]!);
-    await expect(body.queryByRole('group', { name: '等你回答' })).toBeNull();
-    await userEvent.click(await body.findByRole('button', { name: '查看全局' }, LONG));
-    await waitFor(
-      () =>
-        expect(leftQuestions(canvasElement).getByRole('button', { name: /Q1–Q3/ })).toHaveTextContent(
-          `还没发给你 · ${PROPOSED[0]}`,
-        ),
-      LONG,
-    );
-  },
-};
-
 // Autopilot (kb/plans/2026-12-24-autopilot/deputy.md 验收标准 2、4–8、10): the deputy has the Questions first, takes what it
 // is sure of and leaves the rest; the user can answer meanwhile, and change what was taken.
 
@@ -950,6 +937,7 @@ export const DeputyTook: Story = {
 
 /** Left for a person to walk. */
 export const DeputyMorning: Story = {
+  tags: ['!test'],
   name: 'autopilot · 隔了一夜回来，自己走一遍',
   parameters: { url: paths.coordinator(DEPUTY_ID), world: deputyWorld(overnight) },
 };

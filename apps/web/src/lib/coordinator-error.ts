@@ -59,6 +59,15 @@ export function shelveFailure(error: unknown): string {
   return answerLost(error) ? `不确定搁置了没有：${why}。Thread 里没出现再点一次` : `没有搁置：${why}`;
 }
 
+/** Why the notices of a Coordinator were not muted, or (`off`) not turned on again; they stand as before. */
+export function muteFailure(error: unknown, off: boolean): string {
+  const name = off ? '取消静音' : '静音';
+  if (error instanceof CancelledError) return `没有${name}：连接换过了，可以再点一次`;
+  const why = errorWords(error).replace(/。$/, '');
+  if (!answerLost(error)) return `没有${name}：${why}`;
+  return `不确定${name}了没有：${why}。${off ? '静音标记还在' : '名字后面没出现静音标记'}再点一次`;
+}
+
 /** Why the report on a Flag did not go; its note stays where it was written. */
 export function reportFailure(error: unknown): string {
   if (error instanceof CancelledError) return '没发出去：连接换过了，可以再点一次';

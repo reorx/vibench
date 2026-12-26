@@ -8,7 +8,7 @@ import { entrySeq } from './entry-id.ts';
 import type { CoordinatorsDb, Tx } from './host.ts';
 import { crdBatches, crdEntries, crdFlags, crdNotices, crdQuestions, crdReadMarks, type NoticeRow } from './schema.ts';
 import { purgeNotices, settleNotice } from './store.ts';
-import type { NoticeSettlement, ReplyNoticePayload } from './types.ts';
+import type { NoticeMute, NoticeSettlement, ReplyNoticePayload } from './types.ts';
 
 // The notices of crd_notices as the host delivers them (kb/plans/coordinator/http-and-push.md「通知」, 11b):
 // which are still to be settled, whether one still holds, settling, purging. The package records them
@@ -20,8 +20,16 @@ const SPAN = { reply: 60 * 60_000, other: 24 * 60 * 60_000 } as const;
 /** Told only to a user who is not there: what they are asked, and a reply. */
 const PRESENCE = new Set<NoticeRow['event']>(['question', 'review', 'reply']);
 
-/** hold: not yet, unless a send of it started; judging: not at all for now, what it says is still to change. */
-export type NoticeCheck = 'live' | 'hold' | 'judging' | 'seen' | 'obsolete' | 'expired';
+/**
+ * hold: not yet, unless a send of it started; judging: not at all for now, what it says is still to change;
+ * muted: the user does not want to be told of this Coordinator now, and is not told later either.
+ */
+export type NoticeCheck = 'live' | 'hold' | 'judging' | 'seen' | 'obsolete' | 'expired' | 'muted';
+
+/** Whether the notices of a Coordinator with this mute are kept from the user now. */
+export function isNoticeMuted(mute: Pick<NoticeMute, 'until'> | null, now: Date): boolean {
+  return mute !== null && (mute.until === null || Date.parse(mute.until) > now.getTime());
+}
 
 /** The notices not settled yet, oldest first (the old rows recorded before 11b among them). */
 export function openNotices(db: CoordinatorsDb): NoticeRow[] {
@@ -66,14 +74,15 @@ export function userActivity(tx: Tx, coordinatorId: string) {
 
 /**
  * Whether the notice still holds at now: first the coordinator open (end touches neither a stopped
- * Router nor a blocking Flag), then the notice's own thing; then its span. One that is gone (purged,
- * never was) is obsolete.
+ * Router nor a blocking Flag), then the notice's own thing; then whether the user muted the Coordinator;
+ * then its span. One that is gone (purged, never was) is obsolete.
  */
 export function checkNotice(tx: Tx, coordinatorId: string, id: number, now: Date, limits: Limits): NoticeCheck {
   const notice = noticeRow(tx, coordinatorId, id);
   if (!notice || notice.settledAt !== null) return 'obsolete';
   const coordinator = coordinatorRow(tx, coordinatorId);
   if (coordinator?.status !== 'open' || !holds(tx, notice)) return 'obsolete';
+  if (isNoticeMuted(coordinator.noticeMute, now)) return 'muted';
   // Autopilot came on after it was asked: once the deputy is through with the group, this tells of what it left.
   if (notice.event === 'question' && groupJudged(tx, notice)) return 'judging';
   const span = notice.event === 'reply' ? SPAN.reply : SPAN.other;

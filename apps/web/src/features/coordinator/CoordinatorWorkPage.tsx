@@ -15,6 +15,7 @@ import type {
   CoordinatorFlag,
   CoordinatorQuestion,
   CoordinatorReview,
+  CoordinatorSummary,
   CoordinatorTaskVNext,
 } from '../../lib/api/types.ts';
 import type { DraftStore } from '../../lib/coordinator-draft.ts';
@@ -69,6 +70,7 @@ import { type QuestionJump, ThreadColumn, type ThreadReading } from './ThreadCol
 import { WorkersColumn, type WorkerDisplayAction, type WorkerSessionView, type WorkerTalk } from './WorkersColumn.tsx';
 import { CancelMessages, type MessageCancelling } from './CancelMessage.tsx';
 import { InterruptRouter, type RouterInterrupting } from './InterruptRouter.tsx';
+import type { MuteChoice } from './NoticeMute.tsx';
 import { useStable, useStableOptional } from './stable.ts';
 import type { ReadMark } from './use-thread-read.ts';
 import { type FlagReporting, Reporting } from './FlagReport.tsx';
@@ -96,6 +98,8 @@ export interface CoordinatorWork {
    */
   where: { project: string | null; device: string; cwd: string };
   router: CoordinatorDetail['router'];
+  /** Its notices as the user muted them; nothing once it ended. */
+  noticeMute?: CoordinatorSummary['noticeMute'];
   meta?: CoordinatorDetail['meta'];
   /** What is left of the quota it lives on, in the head; without it no button. */
   quota?: CoordinatorQuota | null;
@@ -141,6 +145,8 @@ export interface CoordinatorActions {
   onReloadPreference?: () => Promise<string[]>;
   /** Turns the quota alerts of this Coordinator on or off; rejects with why not. */
   onQuotaAlerts?: (on: boolean) => Promise<unknown>;
+  /** Mutes its notices until a time, or turns them on again; rejects with why not. */
+  onNoticeMute?: (mute: MuteChoice) => Promise<unknown>;
   /** Replaces the guidelines this Coordinator has of its own; rejects with why not. */
   onGuidelines?: (input: import('@/lib/api/types.ts').CoordinatorGuidelinesInput) => Promise<unknown>;
   /** A new Router session: resolves with what the server did and the Router as it answered, rejects with why not. */
@@ -175,6 +181,8 @@ export interface FileView {
   onIndex: (index: number, artifact?: string) => void;
   /** Shows another version of the file in its place; the others of the group stay as they are. */
   onVersion: (id: string) => void;
+  /** Opens another file, with those it belongs to: a plan from its result. */
+  onArtifact?: (id: string) => void;
   onClose: () => void;
   /** A Worker named in the viewer: it closes, the Workers column goes to its session. */
   onWorker: (name: string) => void;
@@ -539,19 +547,20 @@ export function CoordinatorWorkPage({
     // Closed, it leaves the reader where the sheet of the files was opened.
     mobile?.open('viewer', undefined, mobile.layer === 'reviews');
   };
-  const openArtifact: ArtifactAccess['open'] = (opened, among, focus) => {
+  const opening: (...of: Parameters<NonNullable<ArtifactAccess['open']>>) => Viewing = (opened, among, focus) => {
     const { reviews, artifacts: list } = work;
     // At what a message said of it, it is read by itself, not reviewed.
     const { files, ...row } =
       focus?.entry === undefined ? viewerRow(opened, { reviews, list, among }) : { files: [opened], together: false };
-    showFile({
+    return {
       kind: 'artifacts',
       ids: files.map(artifactId),
       index: files.findIndex(({ path }) => path === opened.path),
       focus,
       row: { ...row, together: row.together && !ended },
-    });
+    };
   };
+  const openArtifact: ArtifactAccess['open'] = (...of) => showFile(opening(...of));
   const visible = mobile && mobile.layer !== 'viewer' && !carried ? null : viewing;
   const viewed =
     visible?.kind === 'artifacts'
@@ -815,6 +824,10 @@ export function CoordinatorWorkPage({
                 onVersion: (id) => {
                   if (visible.kind === 'artifacts')
                     setViewing({ ...visible, ids: visible.ids.with(visible.index, id), focus: undefined });
+                },
+                onArtifact: (id) => {
+                  const artifact = namedArtifact(id, work.artifacts);
+                  if (artifact) setViewing(opening(artifact));
                 },
                 onClose: close,
                 review,

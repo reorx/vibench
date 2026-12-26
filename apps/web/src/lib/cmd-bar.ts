@@ -29,6 +29,8 @@ export type BarRow = { key: string; current: boolean } & (
 export interface BarGroup {
   key: string;
   head: string | null;
+  /** Of the Coordinator the group is. */
+  mute?: DeckAttentionRow['noticeMute'];
   /** Beside the head: whose project it is. */
   note: string | null;
   rows: BarRow[];
@@ -153,9 +155,10 @@ export function attentionBar(
   const barRow = (of: DeckAttentionRow): BarRow => ({ kind: 'attention', key: attentionKey(of), current: false, of });
   const groups = grouped
     ? waitGroups(list.rows, order).map(
-        ({ id, title, projectName, rows }): BarGroup => ({
+        ({ id, title, noticeMute, projectName, rows }): BarGroup => ({
           key: id,
           head: title,
+          mute: noticeMute,
           note: projectName,
           rows: rows.map(barRow),
         }),

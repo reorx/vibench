@@ -5,6 +5,7 @@ import { type ReviewFile, waitingFiles } from '@/lib/coordinator-reviews.ts';
 import { askWords } from '@/lib/review-words.ts';
 import { shortSpan } from '@/lib/coordinator-work.ts';
 import { formatSpan } from '@/lib/format.ts';
+import { bunchOf, waitWords } from '@/lib/report-kinds.ts';
 import { KindIcon, unsentFocus, useUnsent } from './Artifacts.tsx';
 import type { CoordinatorActions } from './CoordinatorWorkPage.tsx';
 import { HoverTip } from './HoverTip.tsx';
@@ -148,7 +149,7 @@ export function MobileReviews({ mobile, now, onShelve }: { mobile: MobileWork; n
           <button type="button" className="mob-copy" onClick={() => open?.(first.artifact)}>
             {name(first)}
             <small>
-              {first.artifact.worker} · 已等 {formatSpan(+now - Date.parse(first.review.request!.at))}
+              {first.artifact.kind ? waitWords(bunchOf([first.artifact])) : first.artifact.worker} · 已等 {formatSpan(+now - Date.parse(first.review.request!.at))}
               <Unsent artifact={first.artifact} />
             </small>
           </button>

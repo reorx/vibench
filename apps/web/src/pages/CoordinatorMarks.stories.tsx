@@ -25,10 +25,11 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const ByHand: Story = {
-  name: '自己走一遍 · 网页、图片、验收页和带图的 Markdown 一起请你看',
+  tags: ['!test'],
+  name: '自己走一遍 · 网页、图片、结果页和带图的 Markdown 一起请你看',
 };
 
-export const PhoneByHand: Story = { name: '手机，自己走一遍', globals: phone };
+export const PhoneByHand: Story = { tags: ['!test'], name: '手机，自己走一遍', globals: phone };
 
 // A picture of a page is drawn by the browser, which takes its time on a busy machine.
 const LONG = { timeout: 8000 };
@@ -84,7 +85,7 @@ const layerIn = (selector: string) =>
 const save = () => userEvent.keyboard('{Meta>}{Enter}{/Meta}');
 
 export const Marks: Story = {
-  name: '网页上标两处，图片、验收页的「现在」图、Markdown 里的图各标一处，都带截图；一起发出后编号变蓝、只能看；取消发送，标注和截图回到原处',
+  name: '网页上标两处，图片、结果页的「现在」图、Markdown 里的图各标一处，都带截图；一起发出后编号变蓝、只能看；取消发送，标注和截图回到原处',
   play: async () => {
     await review();
     await press('标注');

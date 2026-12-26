@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { realPath } from '@vibench/home';
 import type { AdminContext } from './context.ts';
 import { readDispatcherToml, type Settings } from './config.ts';
-import { resetRestart } from './launcher.ts';
+import { directDispatcherUrl, resetRestart } from './launcher.ts';
 import { adminPaths } from './home.ts';
 import {
   APP_BUNDLE_ID,
@@ -266,7 +266,7 @@ export async function waitFor(check: () => Promise<boolean>, seconds: number, po
 
 /** The host's own Dispatcher in server_status, by dispatcher.toml's dispatcher_id. */
 export function hostDevice(ctx: AdminContext, status: ServerStatus): ServerStatus['devices'][number] | undefined {
-  const id = readDispatcherToml(ctx.paths.dispatcherToml)?.dispatcher_id;
+  const id = readDispatcherToml(ctx.paths.dispatcherToml, {})?.dispatcher_id;
   const own = status.devices.filter((device) => (typeof id === 'string' ? device.id === id : device.loopback));
   return own.find((device) => device.online) ?? own[0];
 }
@@ -275,9 +275,15 @@ export async function dispatcherOnline(ctx: AdminContext): Promise<boolean> {
   return hostDevice(ctx, await serverStatus(ctx.paths.relay, 1500))?.online === true;
 }
 
-/** Whether the Dispatcher has been set up (paired): setup's step 3 wrote dispatcher.toml. */
-export function dispatcherConfigured(ctx: AdminContext): boolean {
-  return existsSync(ctx.paths.dispatcherToml);
+/** Never replace unreadable credentials or credentials belonging to a different host. */
+export function dispatcherConfigured(ctx: AdminContext, status?: ServerStatus, port?: number): boolean {
+  const invalid = {};
+  const toml = readDispatcherToml(ctx.paths.dispatcherToml, invalid);
+  if (toml === invalid) return true;
+  if (!toml?.token || !toml.server_url) return false;
+  if (!status || !port || typeof toml.dispatcher_id !== 'string') return true;
+  if (typeof toml.server_url !== 'string' || !directDispatcherUrl(toml.server_url, port)) return true;
+  return status.devices.some((device) => device.id === toml.dispatcher_id);
 }
 
 /** logs/<service>.log, for messages. */

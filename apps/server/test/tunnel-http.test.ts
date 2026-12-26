@@ -1,3 +1,4 @@
+import fc from 'fast-check';
 import { afterEach, describe, expect, it, vi } from '@vibench/test-kit';
 import { HttpTunnel } from '../src/relay/http-tunnel.ts';
 import { TunnelBudget } from '../src/relay/budget.ts';
@@ -171,6 +172,67 @@ describe('response streaming', () => {
 });
 
 describe('upload', () => {
+  async function sendAll(length: number, count = 1) {
+    const budget = new TunnelBudget();
+    const { tunnel, sent } = setup(
+      async (_, body) => {
+        await new Response(body).arrayBuffer();
+        return new Response(null, { status: 204 });
+      },
+      { budget, context: { ...context(), loginHash: 'login' } },
+    );
+    const remaining = new Map<number, number>();
+    for (let id = 1; id <= count; id++) {
+      tunnel.receive(request(id, { method: 'POST', headers: [['content-length', String(length)]] }));
+      remaining.set(id, length);
+    }
+    const first: number[] = [];
+    while (remaining.size) {
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(sent.length).toBeGreaterThan(0);
+      for (const { metadata } of sent.splice(0)) {
+        if (metadata.kind !== 'credit') {
+          expect(metadata.kind).not.toBe('error');
+          continue;
+        }
+        const { id, bytes } = metadata;
+        const left = remaining.get(id)!;
+        if (left === length) first.push(bytes);
+        expect(bytes).toBeLessThanOrEqual(left);
+        for (let i = 0; i < bytes; i += 32768) {
+          const size = Math.min(bytes - i, 32768);
+          tunnel.receive({ kind: 'body', id, direction: 'request', size }, new Uint8Array(size));
+        }
+        if (bytes < left) remaining.set(id, left - bytes);
+        else remaining.delete(id);
+      }
+    }
+    // Let the handler pull once more before the device's end arrives.
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(sent.some(({ metadata }) => metadata.kind === 'credit')).toBe(false);
+    for (let id = 1; id <= count; id++) tunnel.receive(end(id));
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(tunnel.size).toBe(0);
+    expect(budget.bytes).toBe(0);
+    expect(sent.filter(({ metadata }) => metadata.kind === 'end').length).toBe(count);
+    return first;
+  }
+
+  it('grants exactly the declared length, including whole chunks', async () => {
+    await fc.assert(
+      fc.asyncProperty(fc.integer({ min: 1, max: 2 ** 20 }), async (n) => {
+        expect(await sendAll(n)).toEqual([Math.min(n, 262144)]);
+      }),
+      { seed: 214, numRuns: 25, examples: [[65536], [262144]] },
+    );
+  });
+
+  it('sixteen simultaneous uploads fall back to one chunk and return every reservation', async () => {
+    const first = await sendAll(524288, 16);
+    expect(first).toContain(262144);
+    expect(first).toContain(32768);
+  });
+
   it('grants request credit only when the handler reads, and checks content-length', async () => {
     let text = '';
     const { tunnel, sent, kinds } = setup(async (_frame, body) => {
@@ -179,7 +241,7 @@ describe('upload', () => {
     });
     tunnel.receive(request(1, { method: 'POST', headers: [['content-length', '5']] }));
     await tick();
-    expect(sent[0]!.metadata).toEqual({ kind: 'credit', id: 1, direction: 'request', bytes: 32768 });
+    expect(sent[0]!.metadata).toEqual({ kind: 'credit', id: 1, direction: 'request', bytes: 5 });
     tunnel.receive({ kind: 'body', id: 1, direction: 'request', size: 5 }, new TextEncoder().encode('hello'));
     tunnel.receive(end());
     await tick();

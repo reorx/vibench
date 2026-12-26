@@ -2,6 +2,7 @@ import { insertIssue } from './insert-issue.ts';
 import '../../src/domain/issue-subscriptions.ts';
 import { eq } from 'drizzle-orm';
 import { openDatabase, type Tx } from '../../src/db/client.ts';
+import { memoryDatabase } from './harness.ts';
 import { categories, devices, projects, sessions, sessionItems, type SessionSource } from '../../src/db/schema.ts';
 export const T = '2026-11-07T00:00:00.000Z';
 export function addSession(db: Tx, id: string, source: SessionSource = 'start', origin?: 'review' | 'verification') {
@@ -11,7 +12,8 @@ export function addSession(db: Tx, id: string, source: SessionSource = 'start', 
   return session;
 }
 export function reportFixture(source: SessionSource = 'start') {
-  const db = openDatabase(':memory:', { migrationsFolder: process.env.VIBENCH_TEST_MIGRATIONS });
+  const migrationsFolder = process.env.VIBENCH_TEST_MIGRATIONS;
+  const db = migrationsFolder ? openDatabase(':memory:', { migrationsFolder }) : memoryDatabase(':memory:');
   db.insert(devices).values({ id: 'd', name: 'd', version: '1', os: 'macos', arch: 'arm64', createdAt: T }).run();
   db.insert(projects).values({ id: 'p', deviceId: 'd', name: 'p', path: '/repo', createdAt: T }).run();
   for (const [id, type] of [['c', 'in_progress'], ['review-category', 'in_review']] as const)

@@ -149,6 +149,6 @@ export const PhoneDetails: Story = {
 };
 
 /** The states as they stand, for looking at them. */
-export const Details: Story = { name: '详情（电脑）', ...at(desk, '?flag=13') };
-export const Card: Story = { name: '卡片（手机）', ...at(phone, '?flag=13') };
-export const Dark: Story = { name: '详情（深色）', ...at(size(1360, 860, 'desktop', 'dark'), '?flag=13') };
+export const Details: Story = { tags: ['!test'], name: '详情（电脑）', ...at(desk, '?flag=13') };
+export const Card: Story = { tags: ['!test'], name: '卡片（手机）', ...at(phone, '?flag=13') };
+export const Dark: Story = { tags: ['!test'], name: '详情（深色）', ...at(size(1360, 860, 'desktop', 'dark'), '?flag=13') };

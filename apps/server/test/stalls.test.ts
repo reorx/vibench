@@ -7,7 +7,7 @@ import { startTestServer } from './support/harness.ts';
 import { waitFor } from './support/wait.ts';
 
 /** A watch whose time moves only when a test says so. */
-function watch() {
+function watch(usage?: ConstructorParameters<typeof StallWatch>[2]) {
   let time = 1000;
   const lines: StallLine[] = [];
   const logger = {
@@ -17,9 +17,27 @@ function watch() {
       if (message === 'main thread stalled') lines.push(fields as unknown as StallLine);
     },
   };
-  const stalls = new StallWatch(logger, () => time);
+  const stalls = new StallWatch(logger, () => time, usage);
   return { stalls, lines, logger, pass: (ms: number) => void (time += ms) };
 }
+
+it('停顿只算两次查看之间的实际读盘和等待 CPU 的时间，计数器不可用时留空', () => {
+  let reading = { cpuMs: 200, pageReads: 2, diskBytes: 1_000_000, runnableMs: 300 } as {
+    cpuMs: number;
+    pageReads: number;
+    diskBytes: number | null;
+    runnableMs: number | null;
+  };
+  const { stalls, pass, lines } = watch(() => reading);
+  pass(400);
+  reading = { cpuMs: 300, pageReads: 5, diskBytes: 4_200_000, runnableMs: 550 };
+  stalls.check();
+  expect(lines[0]).toMatchObject({ cpuMs: 100, pageReads: 3, diskReadMb: 3.2, coreWaitMs: 150 });
+  pass(400);
+  reading = { cpuMs: 320, pageReads: 6, diskBytes: null, runnableMs: null };
+  stalls.check();
+  expect(lines[1]).toMatchObject({ cpuMs: 20, pageReads: 1, diskReadMb: null, coreWaitMs: null });
+});
 
 const work = (line: StallLine | undefined) => line?.work.map(({ name, ms, count }) => [name, ms, count]);
 

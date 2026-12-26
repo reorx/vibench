@@ -51,6 +51,7 @@
 <p>如果页面上方出现红条，提示这台 Mac 上的 Vibench 后台没在运行，在终端里运行下面这条命令，页面会自己恢复：</p>
 <pre><code class="language-sh">vibench service start dispatcher
 </code></pre>
+<p>如果红条写的是「这台 Mac 还没有设置完」，运行 <code>vibench setup</code>，按提示做完。见<a href="/docs/troubleshooting#页面上说这台-mac-还没有设置完">出问题怎么办</a>。</p>
 <h2 id="第-1-步系统授权">第 1 步：系统授权</h2>
 <p>Agent 能读哪些文件、能不能截屏，取决于你给 Vibench（<code>~/.vibench/Vibench.app</code>）的系统权限，和你平时给终端的一样。不同的是，Vibench 里的 Agent 不会每一步停下来问你，和你在终端里放手让它做一样。</p>
 <p>这些开关只能由你打开，也随时能在 macOS 的「系统设置」里关掉，授权记在「Vibench」名下。在页面上点「去打开」或「去点一下」后，Mac 上会弹出系统授权框或打开「系统设置」对应的一页；你打开开关后，那一项几秒内会变成「已允许」。macOS 不让查「开发者工具」开没开，在有些 Mac 上也查不到「本地网络」，这时页面会显示「系统不让查开没开」，点过以后会告诉你接着在 Mac 上看哪里。</p>

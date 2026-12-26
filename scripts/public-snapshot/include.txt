@@ -26,6 +26,7 @@ pnpm-workspace.yaml       工作区的配置
 process-compose.yaml      本地开发的进程
 scripts/api-contract.ts          接口版本的核对
 scripts/deploy-checks.ts         发布前的托管检查
+scripts/pitfalls.ts              改代码前查老坑
 scripts/public-snapshot/         公开快照的脚本和名单
 scripts/question_stats.py        统计提问的脚本
 scripts/reliability-checklist.ts 可靠性清单的提示
@@ -35,6 +36,7 @@ scripts/residual-exemptions.ts   术语检查的例外
 scripts/residual.ts              术语检查
 scripts/test-guard.ts            测试的保护
 scripts/test-lock.ts             测试的排队
+scripts/test-passed.ts           测试通过的记录
 scripts/test-run.ts              测试的入口
 scripts/test/                    根目录脚本的测试
 scripts/verified.ts              提交说明里的验证记录

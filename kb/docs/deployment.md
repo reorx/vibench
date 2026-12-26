@@ -55,11 +55,11 @@ live 是安装版，根目录是 `~/.vibench`，代码在 `versions/<版本>/`�
 
 脚本只在查询 live、执行升级和复查 live 的三个 `vibench` 子进程里移除四个会话标记（见「入口与配置」），兼容尚未支持会话内管理命令的旧安装版。构建仍继承原环境，签名身份、代理和 PATH 里的 rm-guard 都保留。无需另写清理环境的脚本。
 
-三个测试选项可以组合。例如 `./deploy_all.sh --local-only --dry-run --skip-hosted-e2e --skip-relay-slow` 会在计划里只保留 Web 构建产物测试。计划包含中转或托管 Web 时才运行这三组测试。发布目标、实际构建、live 安装包的冒烟检查和上线探活仍按发布计划执行。
+三个测试选项可以组合。例如 `./deploy_all.sh --local-only --dry-run --skip-hosted-e2e --skip-relay-slow` 会在计划里只保留 Web 构建产物测试。计划包含中转或托管 Web 时才运行这三组测试。发布 live 总要跑编译出的命令行的测试（`cli-binary`，约 30 秒），没有跳过的选项。发布目标、实际构建、live 安装包的冒烟检查和上线探活仍按发布计划执行。
 
 - 先查三处线上的版本，和要发布的提交（默认 master HEAD，`--ref` 指定别的）比：中转、托管 Web 查 VPS 上的当前版本；live 查 `~/.vibench/bin/vibench status --json` 的 `build`（构建这个版本的提交），不再找 live worktree。托管 Web 的包所依赖的目录没有改动就跳过；中转按它的包会不会变判断（见下面「中转要不要发」）；live 只差 `kb/` 和 `.md` 时也跳过，不白白结束会话。线上已经包含要发布的提交（比它新）的部分也跳过，计划里写「线上已包含 <提交>」：发它等于回退，回退用各自的 `rollback`。
 - **live 的签名身份**：`vibench upgrade` 拒绝签名团队变了的包，没签名也算（见「升级与回滚」的签名核对），所以 live 的包要用和现在装的 `~/.vibench/bin/vibench` 同一个团队的 Developer ID 签名。设了 `VIBENCH_CODESIGN_IDENTITY` 就照用（计划下面写「live 签名：<值>（VIBENCH_CODESIGN_IDENTITY）」）；没设（或设成空）时脚本自己找：`codesign -dv ~/.vibench/bin/vibench` 读团队，在 `security find-identity -v -p codesigning` 里找这个团队的 `Developer ID Application: …`，正好一个就传它的 SHA-1 给 `pnpm release build`（证书续期后会有两个同名的，codesign 拒绝有歧义的名字），计划下面写证书名和团队。现在装的没有团队（ad-hoc 或没签名）、钥匙串里没有这个团队的、或者不止一个，都在打印计划后拒绝，什么都不构建，`--dry-run` 也一样；这时设 `VIBENCH_CODESIGN_IDENTITY`（SHA-1 或引号里的全名）再运行。Atlas 上钥匙串里只有一个 Developer ID（团队示例 EXAMPLE123），日常发布不用设。
-- 打印计划，确认后（`--yes` 不问）依次：中转或托管 Web 要发布时默认先跑一次完整的 `pnpm test:hosted`（托管 e2e、Web 的 `test:build` 和中转的 `test:slow`，约 8 分钟；日常开发的 `--changed` 只认托管专属的代码，页面、导航这类改动弄坏托管检查要在这里拦下；计划里会打印这一步；在要发布的提交的临时 worktree 里跑，见下一条）、构建中转和托管 Web 的包、`pnpm release build` 打 live 的签名包（见「构建发布包」；三个构建都带 `--ref <要发布的提交>`，从那个提交 `git archive`，不读工作区，检查期间别人在 checkout 里新提交了也不影响），然后连着发布中转 → live（`~/.vibench/bin/vibench upgrade --from <这次打的包> --yes`）→ 托管 Web，让 live 与托管 Web 的 API 版本不一致的时间尽量短。中间一步失败就停下，已发布的部分不回退；live 升级失败时 `vibench upgrade` 自己退回原来的版本（见「升级与回滚」）。最后打印三处的版本，live 是 `vibench status --json` 的 `{version, build}`。
+- 打印计划，确认后（`--yes` 不问）依次：中转或托管 Web 要发布时默认先跑一次完整的 `pnpm test:hosted`（托管 e2e、Web 的 `test:build`、中转的 `test:slow` 和 `cli-binary`，约 8 分钟；只发 live 时只跑 `cli-binary`；日常开发的 `--changed` 只认托管专属的代码，页面、导航这类改动弄坏托管检查要在这里拦下；计划里会打印这一步；在要发布的提交的临时 worktree 里跑，见下一条）、构建中转和托管 Web 的包、`pnpm release build` 打 live 的签名包（见「构建发布包」；三个构建都带 `--ref <要发布的提交>`，从那个提交 `git archive`，不读工作区，检查期间别人在 checkout 里新提交了也不影响），然后连着发布中转 → live（`~/.vibench/bin/vibench upgrade --from <这次打的包> --yes`）→ 托管 Web，让 live 与托管 Web 的 API 版本不一致的时间尽量短。中间一步失败就停下，已发布的部分不回退；live 升级失败时 `vibench upgrade` 自己退回原来的版本（见「升级与回滚」）。最后打印三处的版本，live 是 `vibench status --json` 的 `{version, build}`。
 - **托管检查总在要发布的提交的临时 worktree 里跑**，要发布的就是 master HEAD 时也一样：检查要排队、要跑几分钟，这期间别人会在主 checkout 里合入新提交，在那里跑就会测到别的提交（2026-12-16 发 `c9746482` 时实际测的是 `c1535d24`）。脚本在 `tmp/deploy-all/<提交>.XXXXXX` 建 worktree，复制 `.pc_env`、`apps/web/.env`，执行 `pnpm install --frozen-lockfile` 后运行选中的测试。结束、失败或中断时把 `tmp/test-runs/` 日志复制回主 checkout 并删除 worktree。三组都跳过时省去这个 worktree 和依赖安装。
 - 升级用的是这次构建打印出的那个 `.tar.gz`，不是 `tmp/releases/vibench/` 整个目录：目录里留着以前的包，`--from <目录>` 遇到多个 `release.json` 会拒绝。脚本从打完包到结束一直开着这个文件，这期间别处再打本地包，自动清理也不会删它（见「构建发布包」的「清理旧的本地包」）。
 - **live 默认不带其他平台的设备程序**（Linux、Intel Mac，见「设备程序」），计划里有一行说明。公开的版本由 GitHub 在公开后打；没公开的版本没有，这些平台的设备装不了，协议版本变了还会断线，直到主机装上有它们的版本。要拿它们测没公开的版本，就用 `./deploy_all.sh --local-only --with-devices`：在本机编出来，和包一起装进 live。这时先核对它们都在包旁边，少了就停下，什么都不发布。只有 Intel 的例外：试运行没通过时构建不带它，这里打印「没有带上的设备程序」，live 照常升级。
@@ -91,6 +91,7 @@ live 是安装版，根目录是 `~/.vibench`，代码在 `versions/<版本>/`�
 
 升级由后台更新程序做、升级前复制设备库，这两样 2026-12-25 升到 1.4.0 时第一次在 live 上走，都正常。
 
+- **「没看过的文件」带一份会改旧数据的迁移**（`20261225153550_artifact_opened`）：加三列，把已有的 Artifact 版本都记成打开过。2026-12-26 在 live 库的拷贝上演练，1610 个版本都填上，连同之前四份迁移和备份共 46 秒（当时机器忙），行数和完整性没变。升级后只读核对一次：`select count(*) from crd_artifacts where opened_at is null` 应当只有升级之后交的。
 - **在测试机的长期安装上还有四步没走。** 1.4.0 公开之前不走（2026-12-24 定的），以后补做时照这里。 开发时的走查（2026-12-24）在沙箱里做，后台服务和 Agent 都是替身，这四样看不到。测试机上要先装着带这套流程的版本，再往上升一版；走之前先问用户，并确认没有远程测试在跑。
   1. 真实的 claude 正在执行一条命令时升级，看到 `run/upgrade.json` 的 `phase` 是 `starting` 时，对自己启动的 `vibench upgrade` 那个进程 `kill -9`。应当在一两分钟内自动回到旧版本，会话能接着做，那条没做完的命令没有重复的记录。
   2. 接着在 5 分钟内再中断一次同一条会话。应当停在「会话已中断」，要人发消息才继续，不会反复自动继续。
@@ -536,7 +537,7 @@ vibench setup [--claude-proxy none|<地址>] [--adopt-device <设备 id>] [--yes
 - **Portless**（准备里，P20）：PATH 里有 `portless`、还没问过、`portless.name` 没设时，先用 `portless list`（`NO_COLOR=1`，3 秒）查 `vibench.localhost`。没有登记、或者已经指向本机的 `server.web_port`：问「找到了 Portless：登记 https://vibench.localhost 作为本机的浏览器入口吗？」，同意就设 `portless.name = vibench` 和 `server.secure_cookie = true`（`--yes` 直接登记）。指向别的端口（这台 Mac 上别的程序在用）：说明不覆盖它，问要不要换个名字（照 `portless.name` 的规则校验，新名字也被占就跳过；`--yes` 时不问，直接跳过）。查不了（`portless list` 失败或输出认不出）：说明原因，跳过。答案记在 `run/setup.json`（`registered` 或 `declined`），以后不再问，可以 `vibench config set portless.name <名字>`。Portless 遇到同名的 alias 会悄悄覆盖，所以只能由我们自己先查；它的路由跟着用户的 `HOME`（`~/.portless`）。
 1. **账号**：不能跳过，没有账号登不进网页。先读库里现在的用户名（`set-user --show`）：已有账号就显示它和重设密码的命令，不再问，也不改名（一台主机一个账号）。没有才问，问之前说明这组用户名和密码只属于这台 Mac。用户名空着会再问，问三次还是空就停下。密码输两次，经标准输入交给当前版本的 `set-user`（`bin/vibench __server-cli set-user`），不进 argv。两次密码和中转邀请码都先关闭终端回显，再提示「输入不显示」。
 2. **中转**：已加入就跳过。否则三选一：粘贴邀请码加入 Vibench 的中转；自建（中转地址 `wss://…` 和托管网页地址，后者写进 `server.web_origin` 并重启 Server，再输邀请码）；先跳过（以后 `vibench relay join`）。邀请码经标准输入交给 `relay join --invite-stdin`（`bin/vibench __server-cli relay`）。
-3. **本机的 Dispatcher**：`dispatcher.toml` 已有 `token` 和 `server_url` 就不再配对。否则向 owner socket 要一次性配对码（`pair_code`），运行 `bin/vibench-dispatcher pair --server http://127.0.0.1:<server.port>`（带 `NO_PROXY=*`），不用共享密钥。`dispatcher.toml` 没有 `claude_proxy` 时问，回车写 `none`（Dispatcher 没有这个键时也是直连，写下来是为了 `config list` 看得到选择）。启动前提示「可能会弹出几个授权框，先别急着点」，再注册、启动 Dispatcher 的 LaunchAgent，等它在 Server 的 `server_status` 里在线。`--adopt-device <id>`（P3b 切换 live 用）：配对码带 `adoptDeviceId`，`pair --replace` 只换 `server_url`、`token`、`dispatcher_id`、`dispatcher_name`，其余键保留，设备 id 不变。
+3. **本机的 Dispatcher**：`dispatcher.toml` 已有 `token` 和 `server_url` 通常就跳过配对。若地址是本机的 `server.port`，而 Server 的设备列表里已没有文件中的 `dispatcher_id`，则用 `pair --replace` 重新配成新设备，保留代理等其他配置。不替换指向其他主机的凭据。只有 `claude_proxy` 不算配对，升级时也不等 Dispatcher 上线。需要配对时向 owner socket 要一次性配对码（`pair_code`），运行 `bin/vibench-dispatcher pair --server http://127.0.0.1:<server.port>`（带 `NO_PROXY=*`），不用共享密钥。`dispatcher.toml` 没有 `claude_proxy` 时问，回车写 `none`（Dispatcher 没有这个键时也是直连，写下来是为了 `config list` 看得到选择）。启动前提示「可能会弹出几个授权框，先别急着点」，再注册、启动 Dispatcher 的 LaunchAgent，等它在 Server 的 `server_status` 里在线。`--adopt-device <id>`（P3b 切换 live 用）：配对码带 `adoptDeviceId`，`pair --replace` 只换 `server_url`、`token`、`dispatcher_id`、`dispatcher_name`，其余键保留，设备 id 不变。
 4. **后台服务**：两个 LaunchAgent 都已注册，登录后自动启动；plist 的 PATH 取运行 setup 的终端（去掉 `node_modules` 之类），再补上 `~/.local/bin`、`/opt/homebrew/bin`、`/usr/local/bin`，目录当时不在也补：先装 Vibench 后装 Agent 时不用重启服务。
 
 最后打开浏览器进设置向导并打印地址（登记了 Portless 就用它的名字，否则 `http://127.0.0.1:<server.web_port>/welcome`）；经 SSH 运行时只打印。
@@ -613,6 +614,7 @@ CLI 把整个升级交给后台更新程序，先打印安装目录下的 `logs/
 - **只动自己的后台任务**：名字相同、但 `launchctl print` 里的 plist、程序或 `HOME` 属于另一份安装时，`start`、`stop`、`restart`、`disable`、升级、回滚、恢复都拒绝，不停它，也不改 plist；`vibench status` 写「launchd 里的 … 属于另一份安装（…），没有动它」和换过来的命令。`HOME` 不是这个账号的主目录时（临时主机、测试）一律不碰真的 `launchctl`，直接报错。
 - `vibench service use-app [--undo]`：仅在会话外的交互终端使用，不支持 `--yes`。用于将旧安装本机 Dispatcher 的授权主体切换到 `Vibench.app`（`dev.vibench.host`），或用 `--undo` 切回旧版 `bin/vibench service-run dispatcher`（两边授权均保留）。补齐授权期间不中断现有服务和会话，通过临时 LaunchAgent `com.vibench.permission-probe` 在新身份下查询与按需发起请求，并独立核对 Claude/Codex 受保护配置可读性；确认后只重启本机 Dispatcher（保留原 PATH，Server 不切换），若在 `service.health_seconds` 内未上线或授权主体不符则自动写回原 plist 恢复。
 - **停**：launchd 只给值守进程发 SIGTERM，它转给 Server 或 Dispatcher；claude 在各自登记的独立进程组里，由 Dispatcher 结束（KI-33 的对应，实测）。ExitTimeOut（Server 30 秒、Dispatcher 15 秒）前 3 秒子进程还没退，值守进程自己 SIGKILL 它：launchd 到时只 SIGKILL 值守进程、给同组的残留发 SIGTERM，不理 SIGTERM 的子进程会成孤儿。
+- 没有配对凭据时，`start`、`enable`、`restart` 指明 `dispatcher` 会在确认和停服务前退出（退出码 1），提示运行 `vibench setup`。不写服务时只启动 Server，退出码 0，`restart` 仍先停两个服务。指定 `server`、停止和禁用不受影响。
 - **退避**：（连续短命时 5、10、20…封顶 300 秒），记录在 `run/restart/<服务>`；主动停止、重启、注销不算自动重启。每次启动的结果在 `run/boot/<服务>.json`。Dispatcher 启动前等 Server 的 `/healthz`（最多 `service.health_seconds`）和配了的 Claude 代理端口（最多 `service.proxy_wait_seconds`），超时都照常启动。
 - **环境是白名单**：Server 只有 `HOME USER LOGNAME PATH TMPDIR LANG LC_*` 和 `config.toml` 翻出的变量；Dispatcher 再加 `SHELL SSH_AUTH_SOCK`、`agent_env.*`、非默认根目录时的 `VIBENCH_HOME`。终端里的 `VIBENCH_*`、`CLAUDE*`、`NODE_*` 进不去。
 - **隐私权限（实测）**：`vibench status` 显示本机 Dispatcher 上报的授权主体和建议检查的项目，`status --json` 的 `permissionHolder` 给出 name、path、bundleId，没查到时为 null。旧安装可能记在 `~/.vibench/bin/vibench` 名下。Agent 配置（`~/.claude`、`~/.codex`）或项目里有指向 iCloud 云盘、外接盘的路径时，Agent 会一直卡住等授权；要先给 `vibench` 授权（系统设置 → 隐私与安全性）。同团队签名的包升级后授权还在（P3a 在 Orbit 上实测；2026-11-15 Atlas 的第一次日常发布也实测：升级后 Dispatcher 起来时 `bin/vibench` 申请 iCloud 云盘，按已有授权直接放行，没有弹窗；同日第二次发布 6a5dbed2 之后连授权请求都没有，Agent 检查照常通过），换团队的包 `vibench upgrade` 会拒绝。
@@ -623,6 +625,8 @@ CLI 把整个升级交给后台更新程序，先打印安装目录下的 `logs/
 
 | 条件 | 修复 |
 |---|---|
+| 本机已配对 | 未配对或已从本机 Server 移除时运行 `vibench setup`，替代 Dispatcher 的注册、启动和 PATH 提示 |
+| 服务没有反复退出 | 连续两次以上启动间隔短于 60 秒，仍在等重启或最近启动未满 60 秒时，两个 status 命令都提示查 `vibench logs <服务>`。JSON 的 `services.<服务>.failing` 和 `services.dispatcher.paired` 分别表示反复退出和已配对，`loaded`、`state`、`pid` 仍是 launchd 的观测 |
 | 两个 LaunchAgent 已注册、内容是这个版本写的、没被 `launchctl disable`、在运行 | 没注册或被禁用：`vibench setup`，或 `vibench service enable [服务]`。没在运行：`vibench service start [服务]`。内容和这个版本写的不一样：`vibench service restart [服务]`（重写并重启，Dispatcher 会结束进行中的会话） |
 | Dispatcher 的 plist 里的 PATH 有 `git` 和 `claude`（`dispatcher.toml` 写了 `claude_path` 就不查 claude） | 装好后在终端 `vibench service enable dispatcher`，再 `vibench service restart dispatcher` |
 | 自动登录的是当前用户 | 系统设置 → 用户与群组；开着文件保险箱时不能自动登录 |
@@ -779,6 +783,15 @@ pnpm release public X.Y.Z --confirm <树前 12 位>
 - 服务停了约 21 秒（20:31:11 到 20:31:32），带 6 个迁移。在工作的 4 条会话自己接着做。丢了 18 个后台任务，会话恢复后知道它们断了，自己重新开。空闲、没有后台任务的会话停在「已结束」，收到下一条消息时恢复，这是正常的。
 - 建草稿一次成功，上传 291 秒，20:38:07 公开，20:39:03 app 站切好。把来源标签推到私有仓库用了 123 秒，比上次慢得多，没有出错。
 - Discord 公告按「怎么补」的第 3 种手动发，20:45 发出。
+
+**第三次，1.6.0**，2026-12-26 00:44:11 开始，01:15:05 做完，约 31 分钟，一次成功，中间没有停过。和 1.5.0 不同的几处：
+
+- 机器忙（负载 9–16），托管检查用了 11 分 50 秒，比上次多约 2 分钟。
+- 服务停了约 21 秒（01:00:08 到 01:00:29），带 4 个迁移。在工作的 11 条会话恢复了 9 条，一条升级前几秒刚停下，一条的 worktree 在升级前就没了，恢复时报 `path_not_found`，和升级无关。丢了 22 个后台任务。
+- 上传 348 秒，01:08:12 公开，01:09:11 app 站切好，推来源标签 84 秒，官网 254 秒。Linux 和 Intel Mac 的程序在公开后 5 分钟全部附上。
+- Discord 公告仍按第 3 种手动发，01:15 发出。
+- **准备时自己的分支要先合入本地 master**：`prepare --ref` 指的提交不在 master 上时照样打包，但结尾写「这是急修」，`deploy_all.sh` 不发它。合入以后重跑一次 `prepare` 就好，公开内容的树不变，版本提交会换一个。
+- **合回 `release/X.Y.Z` 时 `apps/cli/package.json` 可能冲突**：发布期间有人改 CLI、升了版本号。留 master 上较大的那个。
 
 ### 在测试仓库上试跑
 
@@ -1054,7 +1067,7 @@ pnpm release switch-app 1.3.0
 
 ## 托管 Web 与中转的发布
 
-托管 Web 的五个命令都必须指定一次 `--profile app` 或 `--profile nightly`。每个档案独立保存构建包、assets、pages、current 和回滚版本。下文的旧版本回退和站点布局以 app 为例，nightly 的页面、沙箱、探活地址和目录按表替换。
+app 站只随公开的版本切换，见「切 app 站」。托管 Web 的五个命令都必须指定一次 `--profile app` 或 `--profile nightly`。每个档案独立保存构建包、assets、pages、current 和回滚版本。下文的旧版本回退和站点布局以 app 为例，nightly 的页面、沙箱、探活地址和目录按表替换。
 
 | 档案 | 页面 | 页面沙箱 | 根目录 |
 |---|---|---|---|

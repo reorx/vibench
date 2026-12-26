@@ -38,6 +38,7 @@ import type {
   IssueCommentResponse,
   WorkbenchList,
   CoordinatorAcceptancePageResponse,
+  CoordinatorArtifact,
   CoordinatorArtifactAnnotationsResponse,
   CoordinatorBlockResponse,
   CoordinatorDetail,
@@ -328,7 +329,7 @@ export interface ApiClientOptions {
   /** Capture the login generation before the request. Only classified failures leave the client. */
   observeFailure?: () => ((failure: RequestFailure) => void) | undefined;
   /** The version gate's fetch in the app: it adds the versions and checks every response before it comes back. */
-  fetch?: (input: string, init?: RequestInit) => Promise<Response>;
+  fetch?: (input: string, init?: RequestInit & { onSent?: (bytes: number) => void }) => Promise<Response>;
   /** Called when the login is gone (401 unauthorized), before the error is thrown. */
   onUnauthorized?: () => void;
   sessionGeneration?: () => number;
@@ -354,8 +355,10 @@ export function createApiClient(options: ApiClientOptions = {}) {
     body?: unknown,
     headers?: Record<string, string>,
     signal?: AbortSignal,
+    onSent?: (bytes: number) => void,
   ): Promise<Response> {
-    const init: RequestInit = { method, credentials: 'same-origin' };
+    const init: RequestInit & { onSent?: (bytes: number) => void } = { method, credentials: 'same-origin' };
+    if (onSent) init.onSent = onSent;
     const generation = options.sessionGeneration?.();
     if (signal) init.signal = signal;
     if (method === 'DELETE' && path.startsWith('/api/herdr/terminal/')) init.keepalive = true;
@@ -381,7 +384,13 @@ export function createApiClient(options: ApiClientOptions = {}) {
     throw error;
   }
 
-  async function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  async function request<T>(
+    method: string,
+    path: string,
+    body?: unknown,
+    signal?: AbortSignal,
+    onSent?: (bytes: number) => void,
+  ): Promise<T> {
     const probe =
       path.startsWith('/api/auth/') ||
       path === '/api/relay/status' ||
@@ -392,7 +401,7 @@ export function createApiClient(options: ApiClientOptions = {}) {
     const observe = probe ? undefined : options.observeFailure?.();
     let response: Response | undefined;
     try {
-      response = await send(method, path, body, undefined, signal);
+      response = await send(method, path, body, undefined, signal, onSent);
       if (response.status === 204) return undefined as T;
       return (await response.json()) as T;
     } catch (error) {
@@ -745,6 +754,9 @@ export function createApiClient(options: ApiClientOptions = {}) {
     /** The user looked at what the deputy took, up to this entry. */
     markCoordinatorDeputySeen: (id: string, input: CoordinatorReadInput) =>
       request<CoordinatorDeputySeenResponse>('PUT', `${coordinatorPath(id)}/deputy-seen`, input),
+    /** The user has this version before them in the viewer; the first time counts. */
+    markCoordinatorArtifactOpened: (id: string, { n, version }: Pick<CoordinatorArtifact, 'n' | 'version'>) =>
+      request<Record<string, never>>('PUT', `${coordinatorPath(id)}/artifacts/${n}/versions/${version}/opened`),
     inspectContext: (id: string, signal: AbortSignal) => {
       const base = coordinatorPath(id) + '/context';
       const session = (sid: string) => base + '/sessions/' + encodeURIComponent(sid);
@@ -857,7 +869,7 @@ export function createApiClient(options: ApiClientOptions = {}) {
       readText(`${coordinatorPath(id)}/files/${encodeURIComponent(fileId)}`, limit),
     renameCoordinator: (id: string, title: string) =>
       request<CoordinatorRenameResponse>('PATCH', coordinatorPath(id), { title }),
-    /** The title, and whether it is given quota alerts; the other settings come from the file and the Router. */
+    /** The title, its quota alerts, Autopilot and muted notifications; the rest comes from the file and the Router. */
     updateCoordinator: (id: string, input: UpdateCoordinatorInput) =>
       request<CoordinatorRenameResponse>('PATCH', coordinatorPath(id), input),
     /** Its own guidelines, all of them; 409 guidelines_changed when `was` is not the list any more. */
@@ -914,13 +926,25 @@ export function createApiClient(options: ApiClientOptions = {}) {
      * saved with its id. `name` as the file is called, made safe by the server too; the size of an image
      * as the browser measured it. 413 request_too_large over 16 MB.
      */
-    uploadAttachment: async (file: Blob, meta: { name: string; width: number | null; height: number | null }) => {
+    uploadAttachment: async (
+      file: Blob,
+      meta: { name: string; width: number | null; height: number | null },
+      { signal, onProgress }: { signal?: AbortSignal; onProgress?: (percent: number) => void } = {},
+    ) => {
       const query = new URLSearchParams({ name: meta.name });
       if (meta.width !== null && meta.height !== null) {
         query.set('width', String(meta.width));
         query.set('height', String(meta.height));
       }
-      return (await post<{ upload: AttachmentUpload }>(`/api/attachments?${query}`, file)).upload;
+      return (
+        await request<{ upload: AttachmentUpload }>(
+          'POST',
+          `/api/attachments?${query}`,
+          file,
+          signal,
+          onProgress && ((bytes) => onProgress((100 * bytes) / file.size)),
+        )
+      ).upload;
     },
     startIssue: (issueId: string, input: StartIssueInput = {}) =>
       post<StartResult>(`/api/issues/${issueId}/start`, input),

@@ -562,6 +562,31 @@ describe('添加通行密钥并连接', () => {
     expect(paths(t.seen).filter((path) => path === 'POST /api/auth/passkey/register')).toHaveLength(1);
   });
 
+  it('主机不认这次验证（选项发出后 Server 重启过）：原样说出主机的话，什么都没存，链接没用掉；再点用新的选项注册', async () => {
+    let refusals = 1;
+    const t = await setup({
+      routes: (keyB64) => {
+        const register = host(keyB64)['POST /api/auth/passkey/register']!;
+        return {
+          'POST /api/auth/passkey/register': (request) =>
+            refusals-- > 0 ? refused(401, 'passkey_failed') : register(request),
+        };
+      },
+    });
+    await t.flow.register('iPhone');
+    expect(t.flow.state).toMatchObject({
+      step: 'ready',
+      link: { kind: 'valid' },
+      notice: { kind: 'error', error: { code: 'passkey_failed' } },
+      canRegister: true,
+      pending: undefined,
+    });
+    expect(await t.store.read()).toEqual({ status: 'unpaired', generation: 0 });
+    await t.flow.register('iPhone');
+    expect(paths(t.seen).filter((path) => path.endsWith('/register/options'))).toHaveLength(2);
+    expect(t.flow.state.step).toBe('paired');
+  });
+
   it('系统说不支持（NotSupportedError，例如没有能用的验证器）：说这个浏览器不支持，不当成别的错误', async () => {
     const t = await setup();
     t.auth.next.register = 'not_supported';

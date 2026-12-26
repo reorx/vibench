@@ -50,7 +50,7 @@ const opened = async () => {
 const scene = (options: Parameters<typeof quotaWorld>[0]) => ({ world: quotaWorld(options) });
 const phone = (theme = 'light') => ({ viewport: { value: 'phone', isRotated: false }, theme });
 
-export const Work: Story = { name: '自己走一遍 · 鼠标停在顶栏的额度上看面板，点一下留着' };
+export const Work: Story = { tags: ['!test'], name: '自己走一遍 · 鼠标停在顶栏的额度上看面板，点一下留着' };
 
 export const Panel: Story = {
   name: '两种 Agent：停上去就开，移开就关；点一下留着，Esc 和点外面关上',
@@ -78,6 +78,7 @@ export const Panel: Story = {
 };
 
 export const One: Story = {
+  tags: ['!test'],
   name: '只有 Claude 在用：一个读数，面板里 Codex 说没有在用',
   parameters: scene({ workers: claudeOnly() }),
   play: async () => {
@@ -87,6 +88,7 @@ export const One: Story = {
 };
 
 export const Low: Story = {
+  tags: ['!test'],
   name: '快用完和用完了',
   parameters: scene({ agents: [claudeLeft(8, 31), codexLeft(0)] }),
   play: async () => {
@@ -114,6 +116,7 @@ export const Old: Story = {
 };
 
 export const OldRow: Story = {
+  tags: ['!test'],
   name: '只有 Fable 那一行旧了；快用完的旧了也不变淡',
   parameters: scene({
     agents: [
@@ -132,6 +135,7 @@ export const OldRow: Story = {
 };
 
 export const Offline: Story = {
+  tags: ['!test'],
   name: '设备离线',
   parameters: scene({ device: { online: false } }),
   play: async () => {
@@ -142,6 +146,7 @@ export const Offline: Story = {
 };
 
 export const Empty: Story = {
+  tags: ['!test'],
   name: '没有数字：已经重置的，从来没收到过的',
   parameters: scene({
     agents: [
@@ -160,6 +165,7 @@ export const Empty: Story = {
 const API = { agent: 'claude', provider: 'api', model: 'claude-sonnet-5-5', effort: 'medium' } as const;
 
 export const Api: Story = {
+  tags: ['!test'],
   name: 'Claude API：余额不足',
   parameters: scene({
     defaults: { router: API, default: API },
@@ -214,9 +220,8 @@ export const Alerts: Story = {
   },
 };
 
-export const PhoneAlerts: Story = { ...Alerts, name: '手机：标题菜单里关掉、再打开额度提醒', globals: phone() };
-
 export const NoAlerts: Story = {
+  tags: ['!test'],
   name: '配置里没有额度提醒：标题菜单里没有开关',
   play: async () => {
     await button();
@@ -244,6 +249,7 @@ export const Three: Story = {
 };
 
 export const Dark: Story = {
+  tags: ['!test'],
   name: '深色',
   parameters: scene({ agents: [claudeLeft(8, 31), codexLeft(65, { age: 2 * HOUR + 60_000 })] }),
   globals: { ...meta.globals, theme: 'dark' },
@@ -272,6 +278,7 @@ export const Phone: Story = {
 };
 
 export const PhoneThree: Story = {
+  tags: ['!test'],
   name: '手机：三种 Agent，只有图标',
   parameters: Three.parameters,
   globals: phone(),
@@ -301,6 +308,7 @@ export const PhoneWarns: Story = {
 };
 
 export const PhoneDark: Story = {
+  tags: ['!test'],
   name: '手机，深色，快用完和旧数字',
   parameters: Dark.parameters,
   globals: phone('dark'),

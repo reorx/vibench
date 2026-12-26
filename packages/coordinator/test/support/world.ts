@@ -133,6 +133,7 @@ export interface WorldOptions {
   quietMs?: number;
   taskCheckMs?: number;
   flagCheckMs?: number;
+  fileCheckMs?: number;
   muteTaskMaxMs?: number;
   muteFlagMaxMs?: number;
   quotaAlertEveryMs?: number;
@@ -160,6 +161,7 @@ const CLOCK_OPTIONS = [
   'quietMs',
   'taskCheckMs',
   'flagCheckMs',
+  'fileCheckMs',
   'muteTaskMaxMs',
   'muteFlagMaxMs',
   'quotaAlertEveryMs',

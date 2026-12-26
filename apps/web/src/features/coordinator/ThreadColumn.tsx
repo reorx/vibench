@@ -121,6 +121,7 @@ import { OpenIssueDialog } from './open-issue.ts';
 import { IssueCallCard } from './IssueCard.tsx';
 import { FileLinks, type MessageFileLinks, Pictures } from './MessageFiles.tsx';
 import { HoverTip, ThreadTips } from './HoverTip.tsx';
+import { MuteMark, TitleMute } from './NoticeMute.tsx';
 import { PhoneHome } from './PhoneHome.tsx';
 import { CopyReply, ThreadToday, TimeMarkLine, useToday, When, WhenRoom } from './thread-time.tsx';
 import {
@@ -313,6 +314,7 @@ export function ThreadColumn({
   threshold,
   onReloadPreference,
   onQuotaAlerts,
+  onNoticeMute,
   onGuidelines,
   onSwitchRouterModel,
   onSwitchRouter,
@@ -834,6 +836,7 @@ export function ThreadColumn({
             >
               <span className="title-line">
                 <span className="title-name">{title ?? '新的 Coordinator'}</span>
+                {mobile && <MuteMark mute={work.noticeMute} size={14} />}
                 {work.where.project && (
                   <>
                     {' '}
@@ -843,6 +846,7 @@ export function ThreadColumn({
               </span>
               <Ic name="down" />
             </button>
+            {!mobile && <TitleMute mute={work.noticeMute} />}
             {headline && !mobile ? (
               <HoverTip tip={headline.text} named>
                 <span className={`rstate${headline.tone === 'error' ? ' err' : ''}`} role="status">
@@ -879,6 +883,7 @@ export function ThreadColumn({
               onReopen={onReopen}
               onReloadPreference={onReloadPreference}
               onQuotaAlerts={onQuotaAlerts}
+              onNoticeMute={onNoticeMute}
               onGuidelines={onGuidelines}
               onSwitchRouterModel={onSwitchRouterModel}
               onSwitchRouter={onSwitchRouter}

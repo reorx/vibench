@@ -27,6 +27,14 @@ export const monitoredProcessSchema = z.object({
   cpuPercent: z.number().nonnegative().nullable(),
   /** The leader's command line, or the oldest member's when the leader is gone, cut to 200 characters. */
   command: z.string(),
+  /**
+   * v54. The command line of the member that used the most CPU time over the last sample interval, cut to 200
+   * characters, the values of its --token, --password, --key and the like masked. null when none used 5% of the
+   * interval, and on the first sample of a group. Left out by an older dispatcher.
+   */
+  busyCommand: z.string().nullable().optional(),
+  /** v54. When that member started; null whenever busyCommand is. */
+  busyStartedAt: timestampSchema.nullable().optional(),
 });
 
 export const memPressureSchema = z.enum(['normal', 'warn', 'critical']);

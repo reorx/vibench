@@ -10,6 +10,83 @@ const AT = `${WORKTREE_ROOT}/app/export-page`;
 const refused = (text: string) => ({ ok: false, reason: expect.stringContaining(text) });
 
 describe('remove_worktree', () => {
+  it('counts old sessions by cwd across projects, including children but not sibling names', async () => {
+    const { w, git, call, does, openWorker } = await worktreeWorld();
+    const other = w.create({ title: 'Elsewhere', cwd: '/work/other' });
+    w.say(other, 'go');
+    await w.settle();
+    await openWorker('outside', { cwd: AT + '-2' });
+    await openWorker('before', { cwd: AT });
+    await openWorker('child', { cwd: AT + '/src' }, other);
+    git.add(AT, 'topic');
+    await does('create_worktree', { name: 'export-page', existing: { path: AT, branch: 'topic' } });
+    const no = await call('remove_worktree', { name: 'export-page', discard_uncommitted: true });
+    expect(no).toMatchObject(refused('before'));
+    expect(no).toMatchObject(refused('child'));
+    expect(no).not.toMatchObject(refused('outside'));
+    expect(await does('archive_worker', { name: 'before' })).toContain('Worktrees it leaves: export-page');
+    expect(await call('remove_worktree', { name: 'export-page' })).toMatchObject(refused('Elsewhere'));
+    w.coordinators.end(other);
+    await does('remove_worktree', { name: 'export-page' });
+  });
+
+  it('registers cwd at the root just like worktree, once', async () => {
+    const { id, does, openWorker, worker, start, uses } = await worktreeWorld();
+    await does('create_worktree', { name: 'export-page' });
+    await openWorker('coder', { cwd: AT });
+    expect(worker('coder').worktree).toBe('export-page');
+    expect(start('coder').systemAppend).toContain('Your session runs in the git worktree');
+    expect(uses('export-page')).toEqual([`${id}/coder:opened`, `${id}/router:created`]);
+  });
+
+  it('returns after 45 seconds but keeps the removal queued, protected and recorded', async () => {
+    const { w, git, call, does, row } = await worktreeWorld();
+    await does('create_worktree', { name: 'export-page' });
+    git.work('vibench/export-page', { tmp: true });
+    git.hold('remove');
+    const first = does('remove_worktree', { name: 'export-page' });
+    await w.settle();
+    expect(git.waitMs).toBe(45_000);
+    git.elapsed();
+    expect(await first).toContain('still being removed');
+    expect(row('export-page')?.recycledAt).toBeNull();
+    expect(await call('open_worker', { name: 'coder', message: 'go', cwd: AT })).toMatchObject(
+      refused('is being removed'),
+    );
+    const second = call('remove_worktree', { name: 'export-page' });
+    git.release('remove');
+    expect(await second).toMatchObject(refused('is removed already'));
+    expect(git.of('remove')).toHaveLength(1);
+    expect(row('export-page')).toMatchObject({ branchDeleted: true, preservedPath: [...git.copied.keys()][0] });
+  });
+
+  it('distinguishes no reply from offline and records the retry', async () => {
+    const { git, does, call, row } = await worktreeWorld();
+    await does('create_worktree', { name: 'export-page' });
+    for (const code of ['dispatcher_offline', 'dispatcher_disconnected', 'command_timeout']) {
+      git.fail('remove', code);
+      const no = await call('remove_worktree', { name: 'export-page' });
+      expect(no).toMatchObject(
+        refused(code === 'dispatcher_offline' ? 'could not remove' : 'Call remove_worktree again'),
+      );
+      expect(row('export-page')?.problem).toBe(code);
+    }
+    await does('remove_worktree', { name: 'export-page' });
+    expect(row('export-page')?.recycledAt).not.toBeNull();
+  });
+
+  it('does not write after close', async () => {
+    const { w, git, call, does, row } = await worktreeWorld();
+    await does('create_worktree', { name: 'export-page' });
+    git.hold('remove');
+    const pending = call('remove_worktree', { name: 'export-page' });
+    await w.settle();
+    w.coordinators.close();
+    git.release('remove');
+    expect(await pending).toMatchObject(refused('stopping'));
+    expect(row('export-page')?.recycledAt).toBeNull();
+  });
+
   it('is the Router’s alone', async () => {
     const { w, id, openWorker } = await worktreeWorld();
     await openWorker('coder');
@@ -109,6 +186,10 @@ describe('remove_worktree', () => {
     expect(await call('open_worker', { name: 'coder', message: 'go', worktree: 'export-page' })).toMatchObject(
       refused('is being removed'),
     );
+    for (const cwd of [AT, AT + '/src'])
+      expect(await call('open_worker', { name: 'coder', message: 'go', cwd })).toMatchObject(
+        refused('is being removed'),
+      );
     git.release('remove');
     expect(await gone).toMatchObject({ ok: true });
   });

@@ -51,9 +51,9 @@ import { type Ctx, coordinatorRow } from '../context.ts';
 import type { Tx } from '../host.ts';
 import type { CoordinatorRow, WorktreeRow } from '../schema.ts';
 import { patchWorktree, recordWorkerInput } from '../store.ts';
-import { checkRequest, type MadeWorktree, makeWorktree, usableWorktree } from '../worktrees/device.ts';
+import { checkDirectory, checkRequest, type MadeWorktree, makeWorktree, usableWorktree } from '../worktrees/device.ts';
 import { gitOf } from '../worktrees/lines.ts';
-import { worktreesOfWorker } from '../worktrees/records.ts';
+import { containsCwd, deviceWorktrees, worktreesOfWorker } from '../worktrees/records.ts';
 import { ROUTER } from '../worktrees/usage.ts';
 import { madeText } from './worktree-tools.ts';
 import { mentionsDevicePath } from '../files/mentions.ts';
@@ -336,7 +336,13 @@ function workerInput(ctx: Ctx, tx: Tx, id: string, { quote, new_task, ...a }: Ne
   const message = quoted(tx, id, a.message, quote);
   const created = new_task && addTask(ctx, tx, id, new_task, { entry, by: 'router' });
   const task = created?.task ?? a.task;
-  const input: NewWorker = { ...a, message, task: optionalNum(task), worktree: undefined, canWriteTasks: a.can_write_tasks };
+  const input: NewWorker = {
+    ...a,
+    message,
+    task: optionalNum(task),
+    worktree: undefined,
+    canWriteTasks: a.can_write_tasks,
+  };
   return { input, task, created, args: { ...a, message, ...(created && { task, new_task: created.args }) } };
 }
 
@@ -358,7 +364,16 @@ function worktreeOf(ctx: Ctx, tx: Tx, coordinator: CoordinatorRow, a: NewWorkerA
   if ([a.worktree, a.new_worktree, a.cwd].filter((place) => place !== undefined).length > 1)
     refuse({ kind: 'worktree_place' });
   if (made) return made.row;
-  return a.worktree === undefined ? undefined : usableWorktree(ctx, tx, { coordinator, by: ROUTER }, a.worktree);
+  const maker = { coordinator, by: ROUTER };
+  if (a.worktree !== undefined) return usableWorktree(ctx, tx, maker, a.worktree);
+  if (a.cwd === undefined) return;
+  let root: WorktreeRow | undefined;
+  for (const row of deviceWorktrees(tx, coordinator.deviceId)) {
+    if (!containsCwd(row.path, a.cwd)) continue;
+    checkDirectory(ctx, row, 'router');
+    if (row.repoPath === coordinator.cwd && row.path === a.cwd) root = row;
+  }
+  return root && usableWorktree(ctx, tx, maker, root.name);
 }
 
 /** Its Task is known only once the Worker is opened with it. */

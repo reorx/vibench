@@ -4,6 +4,7 @@
 
 import { backgroundText, ownBackgroundLines, spanText, type BackgroundInput } from './background.ts';
 export { spanText } from './background.ts';
+import type { PageKind } from './acceptance-page.ts';
 import { reminderLine, type ReminderTextInput } from './board.ts';
 import { shelvedText } from './reviews.ts';
 
@@ -134,9 +135,9 @@ function taskCheckLine(task: TaskCheckInput): string {
 }
 
 /**
- * task_check: the Tasks nobody has worked on and nothing open explains. This and flag_check are the only records of the
- * clocks that name a tool (the user's call, kb/plans/2026-12-22-coordinator-self-check.md): the way out for a wait that
- * is as it should be.
+ * task_check: the Tasks nobody has worked on and nothing open explains. The three checks (this, flag_check and
+ * file_check) are the only records of the clocks that name a tool (the user's call,
+ * kb/plans/2026-12-22-coordinator-self-check.md): the way out for a wait that is as it should be.
  */
 export function taskCheckText(tasks: readonly TaskCheckInput[]): string {
   return [
@@ -178,6 +179,45 @@ export function flagCheckText({ everyMs, flags }: FlagCheckInput): string {
     `Flag check: each of these open Flags has gone ${spanText(everyMs)} of working time without an update, or names only finished Tasks.`,
     ...flags.map(flagCheckLine),
     'Close a Flag that no longer holds or update its current state. If it is expected to stay as it is, call mute_check with the Flag, how long and why.',
+  ].join('\n');
+}
+
+export interface FileCheckInput {
+  /** The working time a file for the user may go unopened. */
+  everyMs: number;
+  files: {
+    /** A<n>-<version>, the latest. */
+    id: string;
+    /** null: another file, submitted with what the user is to check. */
+    page: { kind: PageKind; needs_user: number; not_done: number; not_checked: number } | null;
+    /** The Task it was submitted for. */
+    task: { id: string; status: string } | null;
+    submittedMs: number;
+    /** The earlier version the user dealt with, and how. */
+    dealt: { id: string; state: 'lgtm' | 'comments' } | null;
+  }[];
+}
+
+function fileCheckLine({ id, page, task, submittedMs, dealt }: FileCheckInput['files'][number]): string {
+  const facts = [
+    page ? `${page.kind} page` : 'file with something for the user to check',
+    task && `${task.id} (${task.status})`,
+    page?.needs_user && `${page.needs_user} ${page.needs_user === 1 ? 'item' : 'items'} for the user to judge`,
+    page?.kind === 'acceptance' && !page.needs_user && 'nothing for the user to judge',
+    page?.not_done && `${page.not_done} not done`,
+    page?.not_checked && `${page.not_checked} not checked`,
+    dealt && `new version since the user’s ${dealt.state === 'lgtm' ? 'LGTM' : 'comments'} on ${dealt.id}`,
+    `submitted ${daysText(submittedMs)} ago`,
+  ];
+  return `- ${[id, ...facts.filter(Boolean)].join(' · ')}`;
+}
+
+/** file_check: the files submitted for the user that they have not opened and were not asked to look at. */
+export function fileCheckText({ everyMs, files }: FileCheckInput): string {
+  return [
+    `File check: the user has not opened these files, each submitted for them more than ${spanText(everyMs)} of working time ago, and nobody has asked them to look.`,
+    ...files.map(fileCheckLine),
+    'Call request_review for each one the user should see. Each file is listed once.',
   ].join('\n');
 }
 

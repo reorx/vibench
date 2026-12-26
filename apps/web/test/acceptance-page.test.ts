@@ -101,7 +101,7 @@ describe('what stands where on an acceptance page', () => {
 
   it('says which passage the words are on: of the complete plan, or of another file by its path', () => {
     const on = (file: string | null, quote: string | null = '10 minutes') => ({ ...said(null, 'longer'), quote, file });
-    expect(passageWords(on('plan/new.md'), 'plan/new.md')).toBe('说的是完整的 plan 里这一段：');
+    expect(passageWords(on('plan/new.md'), 'plan/new.md')).toBe('说的是完整的方案里这一段：');
     expect(passageWords(on('plan/one.md'), 'plan/new.md')).toBe('说的是 plan/one.md 里这一段：');
     expect(passageWords(on('notes.md'), undefined)).toBe('说的是 notes.md 里这一段：');
     expect(passageWords(on(null), 'plan/new.md')).toBe('说的是这一段：');
@@ -308,6 +308,7 @@ const artifact = (needs_user: number, version = 1, not_done = 0, kind: Coordinat
     version,
     path: '/p',
     entry: version,
+    kind: kind === 'plan' ? 'plan' : 'result',
     page: { kind, done: 2, not_done, not_checked: 1, needs_user, planned: 0, unsure: 1, left_out: 1 },
     forUser: TITLES.slice(0, needs_user).join(' · ') || null,
   }) as CoordinatorArtifact;
@@ -341,25 +342,34 @@ describe('the strip over a page', () => {
     expect(pageAsk(none, null, [none])).toEqual({ label: null, words: '没有要你判断的', on: false });
   });
 
-  it('says so of this version, while the request for one before still waits', () => {
-    const [old, latest] = [artifact(1), artifact(0, 2)];
-    const words = (state: CoordinatorReview['state'], version: number) =>
-      pageAsk(latest, review(state, version), [old, latest]).words;
-    expect(words('waiting', 1)).toBe('这一版没有要你判断的了，看过点 LGTM 就行');
-    expect(words('waiting', 2)).toBe('没有要你判断的');
-    expect(words('comments', 1)).toBe('没有要你判断的');
+  it('says how to end a request to look at a page with nothing to judge, and of a version that came after one with', () => {
+    const [first, second, third] = [artifact(1), artifact(0, 2), artifact(0, 3)];
+    const words = (state: CoordinatorReview['state'], version: number, list = [first, second, third], shown = third) =>
+      pageAsk(shown, review(state, version), list).words;
+    const AGAIN = '这一版没有要你判断的了，看过点 LGTM 就行';
+    const NEVER = '没有要你判断的，看过点 LGTM 就行';
+    // Asked for as this version, or as one before: what the versions before had for them says which.
+    for (const version of [1, 2, 3]) expect(words('waiting', version)).toBe(AGAIN);
+    for (const version of [2, 3]) expect(words('waiting', version, [second, third])).toBe(NEVER);
+    expect(words('waiting', 2, [second], second)).toBe(NEVER);
+    // An older version cannot be given it, and one that was has no need of the words.
+    expect(words('waiting', 3, [second, third], second)).toBe('');
+    expect(words('lgtm', 3)).toBe('');
+    for (const [state, version] of [['lgtm', 1], ['comments', 3], ['shelved', 3], ['withdrawn', 3]] as const)
+      expect(words(state, version), state).toBe('没有要你判断的');
   });
 
-  it('says of a plan that nothing was done yet, until the user agreed to it', () => {
+  it('says of a plan what LGTM agrees to; that nothing was done yet stands beside it (kindLine)', () => {
     const [none, one] = [artifact(0, 1, 0, 'plan'), artifact(1, 1, 0, 'plan')];
-    const PLAN = { ...ONE, label: '还没开始做 · 要你看 1 项' };
-    expect(pageAsk(none, null, [none])).toEqual({ label: null, words: '还没开始做 · 没有要你判断的', on: false });
-    expect(pageAsk(one, review('waiting'), [one])).toEqual({ ...PLAN, on: true });
-    expect(pageAsk(one, review('comments'), [one])).toEqual({ ...PLAN, on: false });
-    // The work starts once they agree, and the page is not told of it.
+    expect(pageAsk(none, null, [none]).words).toBe('没有要你判断的');
+    expect(pageAsk(none, review('waiting'), [none]).words).toBe('没有要你判断的。点 LGTM 是同意照这一页做');
+    expect(pageAsk(none, review('lgtm'), [none]).words).toBe('');
+    const next = artifact(0, 2, 0, 'plan');
+    expect(pageAsk(next, review('waiting', 2), [one, next]).words).toBe(
+      '这一版没有要你判断的了。点 LGTM 是同意照这一页做',
+    );
+    expect(pageAsk(one, review('waiting'), [one])).toEqual({ ...ONE, on: true });
     expect(pageAsk(one, review('lgtm'), [one])).toEqual({ ...ONE, on: false });
-    const next = artifact(1, 2, 0, 'plan');
-    expect(pageAsk(next, review('lgtm', 1), [one, next])).toEqual({ ...PLAN, on: true });
   });
 });
 

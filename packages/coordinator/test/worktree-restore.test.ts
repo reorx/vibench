@@ -38,6 +38,28 @@ async function world() {
 }
 
 describe('a Worker brought back', () => {
+  it.each(['worker', 'coordinator'])('restores by cwd before resuming the %s', async (what) => {
+    const { w, id, git, openWorker, does } = await worktreeWorld({ clocks: [] });
+    await openWorker('legacy', { cwd: AT + '/src' });
+    const session = currentSession(w.db, id, 'legacy')!.sessionId;
+    await w.started(id, { sessionId: session });
+    await w.turn(id, { sessionId: session, reply: 'done' });
+    await does('create_worktree', { name: 'export-page' });
+    if (what === 'worker') await does('archive_worker', { name: 'legacy' });
+    else w.coordinators.end(id);
+    await w.tick(8 * 24 * 3_600_000);
+    expect(git.directories.has(AT)).toBe(false);
+    if (what === 'worker') {
+      await w.coordinators.restoreWorkerWorktree(id, 'legacy');
+      w.coordinators.say(id, 'go on', { to: 'legacy', reactivate: true });
+    } else {
+      await w.coordinators.restoreWorktrees(id);
+      w.coordinators.reopen(id);
+    }
+    expect(git.directories.has(AT)).toBe(true);
+    expect(currentSession(w.db, id, 'legacy')!.sessionId).toBe(session);
+  });
+
   it('has its worktree back first, at its path and with its branch, and the same session', async () => {
     const { w, git, id, session, recycled, again, row, worker, events } = await world();
     git.work('vibench/export-page', { ahead: 2 });

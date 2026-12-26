@@ -28,6 +28,7 @@ case "$name $*" in
       git rev-parse HEAD
       for f in .pc_env apps/web/.env; do [ -f "$f" ] && echo "$f=$(cat "$f")"; done
     } > "$FAKE_STATE/hosted-check"
+    printf '%s' "local=${VIBENCH_TEST_LOCAL-} fresh=${VIBENCH_TEST_FRESH-}" > "$FAKE_STATE/hosted-check-env"
     # scripts/test-run.ts writes its log under the checkout's tmp/test-runs/.
     mkdir -p tmp/test-runs
     echo "fake hosted run" > tmp/test-runs/hosted-fake.log

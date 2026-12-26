@@ -8,9 +8,10 @@ import { join } from 'node:path';
 import type { UpdateRun } from '@vibench/http';
 import { updatePaths } from '@vibench/home';
 import { LABELS, plistContent, plistPath, writePlist } from '../../src/admin/launchd.ts';
+import { serviceCommand } from '../../src/admin/ops.ts';
 import { pathSnapshot } from '../../src/admin/services.ts';
 import { clearMarker, readState, writeMarker, writeState, type Marker } from '../../src/admin/state.ts';
-import { hostStatus, renderStatus, updateLines } from '../../src/admin/status.ts';
+import { hostStatus, repeatedlyExiting as failing, renderStatus, updateLines } from '../../src/admin/status.ts';
 import { powerValue } from '../../src/admin/unattended.ts';
 import { fixedSystem } from './support/context.ts';
 import { writeDb } from './support/fake-package.ts';
@@ -41,6 +42,64 @@ function unattendedMac(power: string, autoLogin: string | null) {
     username: 'someone',
   });
 }
+
+test('unpaired, proxy-only and unreadable configurations', async () => {
+  const { ctx } = await installedHost(root(), { running: false });
+  rmSync(ctx.paths.dispatcherToml);
+  for (const content of [null, 'claude_proxy = "none"', '[invalid']) {
+    if (content) writeFileSync(ctx.paths.dispatcherToml, content);
+    const status = await hostStatus(ctx);
+    expect(status.services.dispatcher.paired).toBe(content === '[invalid');
+    if (!status.services.dispatcher.paired) {
+      expect(renderStatus(status)).toContain('dispatcher：没有运行，这台 Mac 还没有设置完。运行 vibench setup');
+      expect(status.unattended.problems).toContain('这台 Mac 还没有设置完：运行 vibench setup');
+      expect(status.unattended.problems.join()).not.toContain('dispatcher');
+    }
+  }
+});
+
+test('both status commands notice removed local credentials', async () => {
+  const { ctx, io, services } = await installedHost(root());
+  try {
+    const file = ctx.paths.dispatcherToml;
+    writeFileSync(file, (await Bun.file(file).text()).replace('dsp_host', 'dsp_removed'));
+    const status = await hostStatus(ctx);
+    expect(status.services.dispatcher).toMatchObject({ paired: false, loaded: true });
+    await serviceCommand(ctx, 'status', 'dispatcher', false);
+    expect(io.stdout).toContain('dispatcher：没有运行，这台 Mac 还没有设置完。运行 vibench setup');
+  } finally {
+    await services.stopAll();
+  }
+});
+
+test('restart streak expires only after a stable start', () => {
+  expect(failing(6, 100, null, 220)).toBe(true);
+  expect(failing(2, 100, true, 110)).toBe(true);
+  expect(failing(2, 100, true, 160)).toBe(false);
+  expect(failing(2, 100, true, 220)).toBe(false);
+  expect(failing(1, 100, null, 110)).toBe(false);
+});
+
+test('loaded watchdog does not hide repeated exits', async () => {
+  const { ctx, services } = await installedHost(root());
+  try {
+    for (const name of ['server', 'dispatcher']) {
+      writeFileSync(
+        join(ctx.paths.restart, name),
+        'last_start=100\nstreak=6\nauto_restarts=6\nlast_auto_restart=100\n',
+      );
+      writeFileSync(join(ctx.paths.boot, name + '.json'), '{"ok":null}');
+    }
+    const status = await hostStatus(ctx);
+    for (const name of ['server', 'dispatcher'] as const) {
+      expect(status.services[name]).toMatchObject({ loaded: true, failing: true });
+      expect(renderStatus(status)).toContain(name + '：反复退出，没有正常运行（已自动重启 6 次');
+      expect(status.unattended.problems.join()).toContain('vibench logs ' + name);
+    }
+  } finally {
+    await services.stopAll();
+  }
+});
 
 test('powerValue reads the AC section of a laptop and the only one of a desktop', () => {
   expect(powerValue(DESKTOP, 'autorestart')).toBe(0);

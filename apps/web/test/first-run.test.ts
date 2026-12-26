@@ -7,7 +7,7 @@ const facts = (change: Partial<FirstRunFacts> = {}): FirstRunFacts => ({
   router: { state: 'processing', reason: null },
   workers: [],
   asking: false,
-  reviewing: 0,
+  reviewing: null,
   agent: { id: 'claude', name: 'Claude Code' },
   startedAt: 0,
   now: 1000,
@@ -26,8 +26,12 @@ describe('第 6 步的提示条', () => {
     expect(text({ workers: [worker('working')] })).toContain('派了一个 Worker');
     expect(text({ workers: [worker('idle')] })).toContain('正在整理');
     expect(text({ now: 60_000, router: { state: 'idle', reason: null }, asking: true })).toContain('问了你一个问题');
-    expect(text({ now: 60_000, router: { state: 'idle', reason: null }, reviewing: 2 })).toBe(
+    expect(text({ now: 60_000, router: { state: 'idle', reason: null }, reviewing: { count: 2, kind: null } })).toBe(
       'Coordinator 请你审阅 2 个文件，看完它接着做。',
+    );
+    const plan = { count: 1, kind: 'plan' as const };
+    expect(text({ now: 60_000, router: { state: 'idle', reason: null }, reviewing: plan })).toBe(
+      'Coordinator 请你批准 1 份方案，看完它接着做。',
     );
   });
 

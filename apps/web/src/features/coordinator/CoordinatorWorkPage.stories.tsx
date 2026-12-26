@@ -235,6 +235,7 @@ export const SendAgain: Story = {
 
 /** The same work, left for a person to walk: send, play the steps, open and close a Worker. */
 export const Walk: Story = {
+  tags: ['!test'],
   name: '从头开始，自己走一遍',
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);

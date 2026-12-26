@@ -26,7 +26,7 @@ async function queuedPlan() {
 }
 
 describe('入队', () => {
-  it('执行 plan 带 queue：排队等，plan 仍待审阅，规划会话不停，不发命令', async () => {
+  it('执行 plan 带 queue：排队等，plan 仍待审阅，规划会话不停，不发命令；再执行、新建会话、改成 worktree 都是 issue_queued；取消后回到运行中，plan 关注回来，再取消 not_queued', async () => {
     const b = await bench();
     const holder = await holding(b);
     const { issue, path } = await planned(b);
@@ -41,6 +41,18 @@ describe('入队', () => {
     expect(b.dispatcher.commands).toHaveLength(before);
     expect((await b.server.api.get(path)).body.version.state).toBe('pending');
     expect((await activityKinds(b, issue.id)).find((a) => a.kind === 'queued')?.data).toEqual({ kind: 'execute', version: 1 });
+
+    const { api } = b.server;
+    expect((await api.post(`${path}/execute`, { queue: true })).body.error.code).toBe('issue_queued');
+    expect((await api.post(`/api/issues/${issue.id}/sessions`, { goal: 'p', templateId: 'blank', name: 'n', prompt: 'p', ...SELECTION, interrupt: true })).body.error.code).toBe('issue_queued');
+    expect((await api.post(`/api/issues/${issue.id}/worktree`, { acknowledgeDirty: true })).body.error.code).toBe('issue_queued');
+
+    const cancelled = await api.delete(`/api/issues/${issue.id}/queue`);
+    expect(cancelled.status).toBe(200);
+    expect(cancelled.body.issue.run).toMatchObject({ status: 'running', queue: null, attention: { reason: 'plan' } });
+    expect((await activityKinds(b, issue.id)).find((a) => a.kind === 'dequeued')?.data).toEqual({ kind: 'execute', outcome: 'cancelled' });
+    expect((await api.delete(`/api/issues/${issue.id}/queue`)).body.error.code).toBe('not_queued');
+    expect((await api.get(path)).body.version.state).toBe('pending');
   });
 
   it('项目的 Issue 列表：占用者和排队的 Issue 各带自己的目录，两处目录各排各的', async () => {
@@ -91,7 +103,7 @@ describe('入队', () => {
     expect((await issueOf(b, draft.id)).run.queue).toMatchObject({ position: 2, blockers: [{ id: holder.id }, { id: created.body.issue.id, queued: true }] });
   });
 
-  it('新建改代码的会话：不带 queue 是 409，带 queue 排队并记下原来的状态；不改代码的会话直接开始', async () => {
+  it('新建改代码的会话：不带 queue 是 409，带 queue 排队并记下原来的状态，取消后回到它；不改代码的会话直接开始；主会话在工作时不能排队，打断也不行', async () => {
     const b = await bench();
     await holding(b);
     const { issue } = await planned(b);
@@ -104,26 +116,15 @@ describe('入队', () => {
     expect(b.dispatcher.commands.slice(before).map((command) => command.name)).toEqual(['repo.validate']);
     const row = b.db.select().from(issueQueue).where(eq(issueQueue.issueId, issue.id)).get()!;
     expect(row.payload).toMatchObject({ restore: { status: 'running', attention: { reason: 'plan' } } });
+    const cancelled = await b.server.api.delete(`/api/issues/${issue.id}/queue`);
+    expect(cancelled.body.issue.run).toMatchObject({ status: 'running', attention: { reason: 'plan' }, session: { id: issue.run.session.id } });
 
     const other = await planned(b, { title: '讨论' });
     const discussion = await startedBy(b.server, b.server.api.post(`/api/issues/${other.issue.id}/sessions`, { goal: 'p', templateId: 'blank', name: '讨论', prompt: 'p', ...SELECTION, interrupt: true }));
     expect(discussion.body.issue.run).toMatchObject({ status: 'running', queue: null });
-  });
-
-  it('主会话在工作时不能排队新会话，打断也不行', async () => {
-    const b = await bench();
-    await holding(b);
-    const other = (await startedBy(b.server, create(b, { title: 'E', initialKind: 'planning', planMode: true, start: true }))).body.issue;
-    const response = await b.server.api.post(`/api/issues/${other.id}/sessions`, { goal: 'p', templateId: 'blank', name: 'n', prompt: 'p', ...SELECTION, interrupt: true, writesCode: true, queue: true });
-    expect(response.status).toBe(409);
-    expect(response.body.error).toMatchObject({ code: 'issue_busy', message: 'Agent 正在工作，等它停下或打断后再排队' });
-  });
-
-  it('已在排队时，执行、新建会话、改成 worktree 都返回 issue_queued', async () => {
-    const { server, issue, path } = await queuedPlan();
-    expect((await server.api.post(`${path}/execute`, { queue: true })).body.error.code).toBe('issue_queued');
-    expect((await server.api.post(`/api/issues/${issue.id}/sessions`, { goal: 'p', templateId: 'blank', name: 'n', prompt: 'p', ...SELECTION, interrupt: true })).body.error.code).toBe('issue_queued');
-    expect((await server.api.post(`/api/issues/${issue.id}/worktree`, { acknowledgeDirty: true })).body.error.code).toBe('issue_queued');
+    const busy = await b.server.api.post(`/api/issues/${other.issue.id}/sessions`, { ...body, queue: true });
+    expect(busy.status).toBe(409);
+    expect(busy.body.error).toMatchObject({ code: 'issue_busy', message: 'Agent 正在工作，等它停下或打断后再排队' });
   });
 
   it('自动接力的验证不查占用', async () => {
@@ -138,8 +139,18 @@ describe('入队', () => {
 });
 
 describe('准入', () => {
-  it('持有者完成后，队首自动开始：在项目目录执行，和直接执行一样', async () => {
+  it('持有者的验证通过时放开，队首开始', async () => {
     const { holder, issue, ...b } = await queuedPlan();
+    await turnEnds(b.dispatcher, holder.run.session.id);
+    verdict(b as Bench, holder.run.session.id, PROJECT_PATH, 'pass');
+    await expect.poll(() => statusOf(b as Bench, issue.id)).toBe('running');
+    expect(await statusOf(b as Bench, holder.id)).toBe('pending_acceptance');
+  });
+
+  it('持有者完成后，队首自动开始，在项目目录执行，和直接执行一样；先来先到，跨 kind；排在后面的看到新的挡路者', async () => {
+    const { holder, issue, ...b } = await queuedPlan();
+    const c = (await create(b as Bench, { title: 'C', start: true })).body.issue;
+    expect(c.run.queue).toMatchObject({ position: 2, blockers: [{ id: holder.id, queued: false }, { id: issue.id, queued: true }] });
     await turnEnds(b.dispatcher, holder.run.session.id);
     expect((await b.server.api.post(`/api/issues/${holder.id}/accept`, {})).status).toBe(200);
     await expect.poll(() => statusOf(b as Bench, issue.id)).toBe('running');
@@ -148,24 +159,6 @@ describe('准入', () => {
     expect(b.dispatcher.commandsNamed('session.start').at(-1)!.payload).toMatchObject({ sessionId: after.run.session.id, cwd: PROJECT_PATH });
     expect((await activityKinds(b as Bench, issue.id)).find((a) => a.kind === 'dequeued')?.data).toEqual({ kind: 'execute', outcome: 'started' });
     expect(after.run.mainHold).not.toBeNull();
-  });
-
-  it.each(['release', 'verification'])('持有者放开（%s）时队首开始', async (how) => {
-    const { holder, issue, ...b } = await queuedPlan();
-    await turnEnds(b.dispatcher, holder.run.session.id);
-    if (how === 'release') expect((await b.server.api.post(`/api/issues/${holder.id}/main-branch/release`, {})).status).toBe(200);
-    else verdict(b as Bench, holder.run.session.id, PROJECT_PATH, 'pass');
-    await expect.poll(() => statusOf(b as Bench, issue.id)).toBe('running');
-    expect(await statusOf(b as Bench, holder.id)).toBe(how === 'release' ? 'running' : 'pending_acceptance');
-  });
-
-  it('先来先到，跨 kind；排在后面的看到新的挡路者', async () => {
-    const { holder, issue, ...b } = await queuedPlan();
-    const c = (await create(b as Bench, { title: 'C', start: true })).body.issue;
-    expect(c.run.queue).toMatchObject({ position: 2, blockers: [{ id: holder.id, queued: false }, { id: issue.id, queued: true }] });
-    await turnEnds(b.dispatcher, holder.run.session.id);
-    await b.server.api.post(`/api/issues/${holder.id}/accept`, {});
-    await expect.poll(() => statusOf(b as Bench, issue.id)).toBe('running');
     await expect.poll(async () => (await issueOf(b as Bench, c.id)).run.queue?.blockers).toEqual([{ ...holderOf(issue), status: 'running', queued: false }]);
     expect((await issueOf(b as Bench, c.id)).run).toMatchObject({ status: 'waiting', queue: { position: 1 } });
     expect(b.pushes.some((e) => e.type === 'issue.updated' && e.issue.id === c.id && e.issue.run.queue?.blockers[0]?.id === issue.id)).toBe(true);
@@ -199,8 +192,10 @@ describe('准入', () => {
     await expect.poll(() => statusOf(b as Bench, c.id)).toBe('error');
   });
 
-  it('准入时出错（不是暂时的）：标失败、恢复状态、置 queue_failed', async () => {
+  it('准入时出错（不是暂时的）：标失败、恢复状态、置 queue_failed；直接启动的回到 error', async () => {
     const { holder, issue, path, ...b } = await queuedPlan();
+    const c = (await create(b as Bench, { title: 'C', start: true })).body.issue;
+    b.db.update(issues).set({ description: '   ' }).where(eq(issues.id, c.id)).run();
     // A version that is not there any more: admitting it cannot work, whenever it is tried.
     const row = b.db.select().from(issueQueue).where(eq(issueQueue.issueId, issue.id)).get()!;
     b.db.update(issueQueue).set({ payload: { ...row.payload, version: 99 } as typeof row.payload }).where(eq(issueQueue.issueId, issue.id)).run();
@@ -212,32 +207,14 @@ describe('准入', () => {
     // The failed entry still says where it was to run: 立即开始 and its failure name that device.
     expect(after.run.queue).toMatchObject({ kind: 'execute', deviceId: b.project.deviceId, position: null, failure: { code: expect.any(String), message: expect.any(String), at: expect.any(String) } });
     expect((await activityKinds(b as Bench, issue.id)).find((a) => a.kind === 'dequeued')?.data).toMatchObject({ outcome: 'failed' });
+    await expect.poll(() => statusOf(b as Bench, c.id)).toBe('error');
+    expect((await issueOf(b as Bench, c.id)).run).toMatchObject({ attention: { reason: 'queue_failed' }, queue: { kind: 'start', failure: { code: 'issue_not_startable' } } });
   });
 
-  it('直接启动准入失败回到 error，queue_failed', async () => {
-    const b = await bench();
-    const holder = await holding(b);
-    const c = (await create(b, { title: 'C', start: true })).body.issue;
-    b.db.update(issues).set({ description: '   ' }).where(eq(issues.id, c.id)).run();
-    await turnEnds(b.dispatcher, holder.run.session.id);
-    await b.server.api.post(`/api/issues/${holder.id}/accept`, {});
-    await expect.poll(() => statusOf(b, c.id)).toBe('error');
-    expect((await issueOf(b, c.id)).run).toMatchObject({ attention: { reason: 'queue_failed' }, queue: { kind: 'start', failure: { code: 'issue_not_startable' } } });
-  });
 });
 
 describe('取消与立即开始', () => {
-  it('取消执行的排队：回到运行中，plan 关注回来；没有排队时 not_queued', async () => {
-    const { issue, path, ...b } = await queuedPlan();
-    const cancelled = await b.server.api.delete(`/api/issues/${issue.id}/queue`);
-    expect(cancelled.status).toBe(200);
-    expect(cancelled.body.issue.run).toMatchObject({ status: 'running', queue: null, attention: { reason: 'plan' } });
-    expect((await activityKinds(b as Bench, issue.id)).find((a) => a.kind === 'dequeued')?.data).toEqual({ kind: 'execute', outcome: 'cancelled' });
-    expect((await b.server.api.delete(`/api/issues/${issue.id}/queue`)).body.error.code).toBe('not_queued');
-    expect((await b.server.api.get(path)).body.version.state).toBe('pending');
-  });
-
-  it('从 To Do 入队时只由看板记住原列，取消后回到 To Do', async () => {
+  it('从 To Do 入队时只由看板记住原列，取消直接启动的排队后回到草稿和 To Do；没有移动过的回到原来的类别', async () => {
     const b = await bench();
     await holding(b);
     const { id } = (await create(b)).body.issue;
@@ -247,25 +224,12 @@ describe('取消与立即开始', () => {
     expect(b.db.select().from(issueQueue).where(eq(issueQueue.issueId, id)).get()!.payload).toEqual({ kind: 'start' });
     const cancelled = await b.server.api.delete(`/api/issues/${id}/queue`);
     expect(cancelled.body.issue).toMatchObject({ board: { categoryId: todo }, run: { status: 'draft', queue: null } });
-  });
 
-  it('取消直接启动的排队：回到草稿和原来的类别', async () => {
-    const b = await bench();
-    await holding(b);
     const draft = (await create(b, { title: 'C' })).body.issue;
     await b.server.api.post(`/api/issues/${draft.id}/start`, {});
     expect(await statusOf(b, draft.id)).toBe('waiting');
-    const cancelled = await b.server.api.delete(`/api/issues/${draft.id}/queue`);
-    expect(cancelled.body.issue).toMatchObject({ board: { categoryId: draft.board.categoryId }, run: { status: 'draft', queue: null } });
-  });
-
-  it('取消新建会话的排队：回到入队前的状态和关注', async () => {
-    const b = await bench();
-    await holding(b);
-    const { issue } = await planned(b);
-    await b.server.api.post(`/api/issues/${issue.id}/sessions`, { goal: 'p', templateId: 'blank', name: '返工', prompt: 'p', ...SELECTION, interrupt: true, writesCode: true, queue: true });
-    const cancelled = await b.server.api.delete(`/api/issues/${issue.id}/queue`);
-    expect(cancelled.body.issue.run).toMatchObject({ status: 'running', attention: { reason: 'plan' }, session: { id: issue.run.session.id } });
+    const back = await b.server.api.delete(`/api/issues/${draft.id}/queue`);
+    expect(back.body.issue).toMatchObject({ board: { categoryId: draft.board.categoryId }, run: { status: 'draft', queue: null } });
   });
 
   it('取消新建会话的排队：回报引起的关注连同那份回报一起恢复', async () => {
@@ -292,51 +256,44 @@ describe('取消与立即开始', () => {
 });
 
 describe('waiting 的规则', () => {
-  it.each(['cancel', 'message', 'revise'])('离开 waiting 就丢掉排队：%s', async (how) => {
-    const { issue, path, ...b } = await queuedPlan();
-    b.dispatcher.on('session.send', (c) => ({ kind: 'result', name: c.name, ok: true, payload: {} }));
+  it('离开 waiting 就丢掉排队：取消 Issue、发消息、发回批注、规划会话中断后带着消息恢复、规划会话出错', async () => {
+    const b = await bench();
+    await holding(b);
+    for (const how of ['cancel', 'message', 'revise', 'resume', 'fail'] as const) {
+      const { issue, path } = await planned(b);
+      expect((await b.server.api.post(`${path}/execute`, { queue: true })).body.issue.run.status, how).toBe('waiting');
+      const sessionId = issue.run.session.id;
+      const said = async (name: 'event.session.ended.lost' | 'event.session.ended.failed') =>
+        b.dispatcher.waitForAck(sessionId, b.dispatcher.emit(name, { sessionId }).seq);
 
-    if (how === 'cancel') expect((await b.server.api.post(`/api/issues/${issue.id}/cancel`, { interrupt: true })).status).toBe(200);
-    if (how === 'message') expect((await b.server.api.post(`/api/sessions/${issue.run.session.id}/messages`, { text: '先别执行' })).status).toBe(201);
-    if (how === 'revise') await b.server.api.post(`${path}/revise`, { comment: '改一下', annotations: [] });
-    // The device takes the message before it reaches the Agent (unknown-delivery-no-toast): it leaves on delivery.
-    await expect.poll(async () => (await issueOf(b as Bench, issue.id)).run.status).not.toBe('waiting');
-    const after = await issueOf(b as Bench, issue.id);
-    expect(after.run.queue).toBeNull();
-    expect(b.db.select().from(issueQueue).where(eq(issueQueue.issueId, issue.id)).get()).toBeUndefined();
-    expect((await activityKinds(b as Bench, issue.id)).find((a) => a.kind === 'dequeued')?.data.outcome).toBe('dropped');
+      if (how === 'cancel') expect((await b.server.api.post(`/api/issues/${issue.id}/cancel`, { interrupt: true })).status).toBe(200);
+      if (how === 'message') expect((await b.server.api.post(`/api/sessions/${sessionId}/messages`, { text: '先别执行' })).status).toBe(201);
+      if (how === 'revise') await b.server.api.post(`${path}/revise`, { comment: '改一下', annotations: [] });
+      if (how === 'resume') {
+        await started(b.dispatcher, sessionId);
+        await said('event.session.ended.lost');
+        const resumed = await startedBy(b.server, b.server.api.post(`/api/sessions/${sessionId}/resume`, { text: '先别执行，再想想' }));
+        expect(resumed.status).toBe(200);
+      }
+      if (how === 'fail') await said('event.session.ended.failed');
+      // The device takes the message before it reaches the Agent (unknown-delivery-no-toast): it leaves on delivery.
+      await expect.poll(() => statusOf(b, issue.id)).toBe(how === 'cancel' ? 'cancelled' : how === 'fail' ? 'error' : 'running');
+      expect((await issueOf(b, issue.id)).run.queue, how).toBeNull();
+      expect(b.db.select().from(issueQueue).where(eq(issueQueue.issueId, issue.id)).get(), how).toBeUndefined();
+      expect((await activityKinds(b, issue.id)).find((a) => a.kind === 'dequeued')?.data.outcome, how).toBe('dropped');
+    }
   });
 
-  it('规划会话恢复（session.started）不打断排队，之后照样准入', async () => {
+  it('规划会话恢复（session.started）不打断排队；持有者放开（release）后照样准入', async () => {
     const { holder, issue, ...b } = await queuedPlan();
     await started(b.dispatcher, issue.run.session.id);
     expect(await statusOf(b as Bench, issue.id)).toBe('waiting');
     await turnEnds(b.dispatcher, holder.run.session.id);
-    await b.server.api.post(`/api/issues/${holder.id}/main-branch/release`, {});
+    expect((await b.server.api.post(`/api/issues/${holder.id}/main-branch/release`, {})).status).toBe(200);
     await expect.poll(() => statusOf(b as Bench, issue.id)).toBe('running');
+    expect(await statusOf(b as Bench, holder.id)).toBe('running');
   });
 
-
-  it('规划会话中断后带着用户的消息恢复：丢掉排队', async () => {
-    const { issue, ...b } = await queuedPlan();
-    await started(b.dispatcher, issue.run.session.id);
-    const lost = b.dispatcher.emit('event.session.ended.lost', { sessionId: issue.run.session.id });
-    await b.dispatcher.waitForAck(issue.run.session.id, lost.seq);
-    const resumed = await startedBy(b.server, b.server.api.post(`/api/sessions/${issue.run.session.id}/resume`, { text: '先别执行，再想想' }));
-    expect(resumed.status).toBe(200);
-    // On the device engine the words leave the queue once they reach the Agent (unknown-delivery-no-toast).
-    await expect.poll(async () => (await issueOf(b as Bench, issue.id)).run.status).toBe('running');
-    expect((await issueOf(b as Bench, issue.id)).run).toMatchObject({ status: 'running', queue: null });
-    expect((await activityKinds(b as Bench, issue.id)).find((a) => a.kind === 'dequeued')?.data.outcome).toBe('dropped');
-  });
-
-  it('规划会话出错时丢掉排队', async () => {
-    const { issue, ...b } = await queuedPlan();
-    const event = b.dispatcher.emit('event.session.ended.failed', { sessionId: issue.run.session.id });
-    await b.dispatcher.waitForAck(issue.run.session.id, event.seq);
-    expect(await statusOf(b as Bench, issue.id)).toBe('error');
-    expect(b.db.select().from(issueQueue).where(eq(issueQueue.issueId, issue.id)).get()).toBeUndefined();
-  });
 });
 
 describe('合并的排队', () => {
@@ -350,33 +307,21 @@ describe('合并的排队', () => {
     b.dispatcher.on('worktree.status', (c) => ({ kind: 'result', name: c.name, ok: true, payload: { ...status, ahead: 1, integrated: false } }));
   }
 
-  it('合并被挡住：不带 queue 是 409，带 queue 排队，持有者完成后开始合并', async () => {
-    const b = await bench();
-    gitSays(b);
-    const holder = await holding(b);
-    const w = await toMerge(b);
-    expect((await b.server.api.post(`/api/issues/${w.id}/accept`, {})).body.issue.run.status).toBe('pending_merge');
-    expect((await b.server.api.post(`/api/issues/${w.id}/merge`, SELECTION)).body.error.code).toBe('main_branch_busy');
-    const queued = await b.server.api.post(`/api/issues/${w.id}/merge`, { ...SELECTION, queue: true });
-    expect(queued.body.issue.run).toMatchObject({ status: 'waiting', toMergeAt: expect.any(String), attention: null, queue: { kind: 'merge', auto: false } });
-    await turnEnds(b.dispatcher, holder.run.session.id);
-    await b.server.api.post(`/api/issues/${holder.id}/accept`, {});
-    await expect.poll(async () => (await issueOf(b, w.id)).run.session?.source).toBe('merge');
-    expect(await statusOf(b, w.id)).toBe('running');
-  });
-
-  it('排队时带着用户改过的合并提示词：轮到时原样发出，条目标着改过', async () => {
+  it('合并被挡住：不带 queue 是 409，带 queue 排队，持有者完成后开始合并；带着用户改过的合并提示词的，轮到时原样发出，条目标着改过', async () => {
     const b = await bench();
     gitSays(b);
     const holder = await holding(b);
     const w = await toMerge(b);
     const prompt = '  这次只跑单元测试。\n';
+    expect((await b.server.api.post(`/api/issues/${w.id}/accept`, {})).body.issue.run.status).toBe('pending_merge');
+    expect((await b.server.api.post(`/api/issues/${w.id}/merge`, SELECTION)).body.error.code).toBe('main_branch_busy');
     const queued = await b.server.api.post(`/api/issues/${w.id}/merge`, { ...SELECTION, queue: true, prompt });
-    expect(queued.body.issue.run).toMatchObject({ status: 'waiting', queue: { kind: 'merge' } });
+    expect(queued.body.issue.run).toMatchObject({ status: 'waiting', toMergeAt: expect.any(String), attention: null, queue: { kind: 'merge', auto: false } });
     expect(b.db.select().from(issueQueue).where(eq(issueQueue.issueId, w.id)).get()?.payload).toMatchObject({ kind: 'merge', prompt });
     await turnEnds(b.dispatcher, holder.run.session.id);
     await b.server.api.post(`/api/issues/${holder.id}/accept`, {});
     await expect.poll(async () => (await issueOf(b, w.id)).run.session?.source).toBe('merge');
+    expect(await statusOf(b, w.id)).toBe('running');
     const merging = (await issueOf(b, w.id)).run.session;
     await startsWhenOnDevice(b.server, b.dispatcher, merging.id);
     await expect.poll(() => givenTexts(b.dispatcher, merging.id)[0]).toBe(prompt);

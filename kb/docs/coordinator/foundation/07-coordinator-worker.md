@@ -101,7 +101,7 @@ Router 在 `read_status` 和 `open_worker` 的 `role` 参数里看到各 role �
 
 - 存在 Coordinator 上，一个 Coordinator 一组，不是全局的。
 - `coordinator.context_limit` 是自动换会话阈值（1,000 到 10,000,000 的整数 token 数）。创建或重新读取时写入 `router.contextLimit`，省略时为 null。仅影响 Router，不能用 `set_preference` 直接修改。
-- `coordinator.work_hours` 是用户的工作时段（默认 `["09:00-13:00", "15:00-23:00"]`），只管 Flag 的检查。`coordinator.checks` 是 Task 和 Flag 检查的阈值，见 `12-sessions-clock-faults.md`「时钟」：`task_after`（默认 `20m`，5 分钟到 24 小时）、`flag_every`（默认 `3h`，1 到 24 小时）、`mute_task_max`（默认 `24h`）、`mute_flag_max`（默认 `7d`，两个都最长 30 天）。时长写成数字加 `m`、`h`、`d`。两项同样只能改文件，不能用 `set_preference`。
+- `coordinator.work_hours` 是用户的工作时段（默认 `["09:00-13:00", "15:00-23:00"]`），只管 Flag 和文件的检查。`coordinator.checks` 是 Task、Flag 和文件检查的阈值，见 `12-sessions-clock-faults.md`「时钟」：`task_after`（默认 `20m`，5 分钟到 24 小时）、`flag_every`（默认 `3h`，1 到 24 小时）、`file_every`（默认 `1h`，15 分钟到 24 小时）、`mute_task_max`（默认 `24h`）、`mute_flag_max`（默认 `7d`，两个都最长 30 天）。时长写成数字加 `m`、`h`、`d`。两项同样只能改文件，不能用 `set_preference`。
 - `notify_router` 的默认值来自配置的 `router.notify`（默认关），`worker_messages` 默认开，启动选择和中途修改都能覆盖。
 - 现在有的：
 

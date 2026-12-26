@@ -26,7 +26,7 @@ import type { CoordinatorWork } from '../../features/coordinator/CoordinatorWork
 import { isCancelled, talkedInSession } from '../../lib/coordinator-thread.ts';
 import { writtenOverview } from '../../lib/coordinator-overview-card.ts';
 import { writtenRecap } from '../../lib/coordinator-recap.ts';
-import { taskPages } from './acceptance-pages.ts';
+import { linked, taskPages } from './acceptance-pages.ts';
 import { checksInForce } from './checks.ts';
 import type { DemoCoordinator } from './home-demo.ts';
 import { requestsOf, reviewsOf } from './reviews.ts';
@@ -95,7 +95,12 @@ export function summaryView(record: DemoCoordinator, full = false): CoordinatorS
   const reviews = requestsOf(work.entries, work.artifacts).map(({ entry, at, note, artifacts }) => ({
     kind: 'review' as const,
     entry,
-    artifacts: artifacts.map((each) => ({ id: artifactId(each), title: each.title, forUser: each.forUser })),
+    artifacts: artifacts.map((each) => ({
+      id: artifactId(each),
+      title: each.title,
+      kind: each.kind,
+      forUser: each.forUser,
+    })),
     note,
     since: at,
     due: null,
@@ -124,6 +129,7 @@ export function summaryView(record: DemoCoordinator, full = false): CoordinatorS
     attention: full ? attention : attention.slice(0, 20),
     attentionCount: attention.length,
     autopilot: record.autopilot?.on ?? false,
+    noticeMute: record.noticeMute ?? null,
     deputySeenSeq: record.deputySeenSeq ?? null,
     deputyUnseen: deputyDecided(work.questions, record.deputySeenSeq ?? null).questions.length,
   };
@@ -538,10 +544,24 @@ export function detailView(record: DemoCoordinator, rev: number): CoordinatorDet
       ),
     ),
     ...watermarks(record),
-    artifacts: structuredClone(byEntry(record)),
+    artifacts: linked(unopenedNow(structuredClone(byEntry(record))), record.demo.work.entries, record.pages ?? {}),
     readSeq: record.readSeq ?? null,
   };
 }
+
+/**
+ * Mirror unopened (packages/coordinator/src/components/unopened.ts). A demo's Artifact says that nobody opened it yet;
+ * what is told is that only of the latest version of a file for the user, with its content there.
+ */
+export const unopenedNow = (artifacts: readonly CoordinatorArtifact[]): CoordinatorArtifact[] =>
+  artifacts.map((each) => ({
+    ...each,
+    unopened:
+      each.unopened &&
+      (each.page !== null || each.kind !== null || each.forUser !== null) &&
+      each.clearedAt === null &&
+      !artifacts.some(({ n, version }) => n === each.n && version > each.version),
+  }));
 
 export function blockView(record: DemoCoordinator, n: number): CoordinatorBlockSummary {
   const entries = sorted(record);

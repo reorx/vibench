@@ -56,6 +56,7 @@ function harness() {
     listCoordinators: call('list'),
     markCoordinatorRead: call('read'),
     markCoordinatorDeputySeen: call('seen'),
+    markCoordinatorArtifactOpened: call('opened'),
     getCoordinator: (...args: unknown[]) => call('detail')(...args).then(overviewFixture),
     getCoordinatorThread: call('thread'),
     sendCoordinatorMessage: call('send'),
@@ -87,6 +88,39 @@ function harness() {
 }
 
 type Harness = ReturnType<typeof harness>;
+
+it('打开过的一版只报一次；没报成的下次再报，换了账号的重新报', async () => {
+  const { coordinators, calls, take, settle } = harness();
+  const [a, newer] = [
+    { n: 9, version: 1 },
+    { n: 9, version: 2 },
+  ];
+  const told = () => calls.filter(({ name }) => name === 'opened').length;
+  const first = coordinators.markArtifactOpened(ID, a);
+  // Shown again while the first is on its way, and after.
+  await coordinators.markArtifactOpened(ID, a);
+  const call = await take('opened');
+  expect(call.args).toEqual([ID, a]);
+  expect(told()).toBe(0);
+  call.resolve({});
+  await first;
+  await coordinators.markArtifactOpened(ID, { ...a });
+  await settle();
+  expect(told()).toBe(0);
+
+  const failed = coordinators.markArtifactOpened(ID, newer);
+  (await take('opened')).reject(new Error('offline'));
+  await expect(failed).rejects.toThrow('offline');
+  const again = coordinators.markArtifactOpened(ID, newer);
+  (await take('opened')).resolve({});
+  await again;
+  // The same number in another Coordinator is another file.
+  void coordinators.markArtifactOpened('crd_other', a);
+  expect((await take('opened')).args).toEqual(['crd_other', a]);
+  coordinators.forget();
+  void coordinators.markArtifactOpened(ID, a);
+  expect((await take('opened')).args).toEqual([ID, a]);
+});
 
 it('context reads survive opening the push stream but cannot cross a logout', async () => {
   const { coordinators, take } = harness();

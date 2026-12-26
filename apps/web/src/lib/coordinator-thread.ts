@@ -7,7 +7,7 @@ import { modelsChangedLines } from './coordinator-models.ts';
 import type { WorkerView } from './coordinator-view.ts';
 import { decidedLine } from './coordinator-question.ts';
 import { quotaName } from './devices.ts';
-import { formatClock, formatSpan } from './format.ts';
+import { formatClock, formatSpan, formatWorkSpan } from './format.ts';
 import { startErrorReason } from './labels.ts';
 import { guidelineChangesWords } from './own-guidelines.ts';
 import { overrideNames } from './running-preference.ts';
@@ -1118,6 +1118,14 @@ export function systemWords(entry: ThreadEntry, retried = false, switchPending: 
       ];
       return `Flag 检查：${why.filter(Boolean).join('，')}，已让 Coordinator 看一下`;
     }
+    case 'file_check': {
+      const files = content.files ?? [];
+      const ids = files.map(({ id }) => id);
+      // A night of work can hand in dozens. A preview cut short keeps those that fit.
+      const cut = entry.truncated || ids.length > 6;
+      const which = cut ? `${ids.slice(0, 5).join('、')} 等${entry.truncated ? '至少' : ''} ${ids.length} 份文件` : `${ids.join('、')} `;
+      return `文件检查：${which}交给你超过 ${formatWorkSpan(content.everyMs)}还没打开过，已让 Coordinator 看一下`;
+    }
     case 'quota_alert': {
       const reset = content.resetsAt === null ? '' : `，${resetDay(content.resetsAt)} 重置`;
       const left = `${quotaName(content.agent, content.window)}还剩 ${content.left}%（低于 ${content.below}%）`;
@@ -1217,12 +1225,13 @@ export function systemDetail(entry: ThreadEntry): string[] {
  * process stopped or came back and what it lost: the line wraps rather than ending in an ellipsis, since how
  * much of one line a row shows depends on its width, and the words cut off can turn the meaning around
  * (review B4). So do a quota alert, the one that the models changed, a line for each alias, the user's own
- * guidelines: a removed one is read here only, and what became of a worktree, whose path or reason comes last.
+ * guidelines: a removed one is read here only, what became of a worktree, whose path or reason comes last, and the
+ * files the user has not opened, whose IDs come before what is said of them.
  */
 export function systemWraps(entry: ThreadEntry): boolean {
   const wrapping = [
     ...['reminder_due', 'ended', 'recovered', 'models_changed', 'quota_alert', 'guidelines_changed'],
-    ...['worktree_recycled', 'worktree_idle', 'worktree_restore_failed'],
+    ...['worktree_recycled', 'worktree_idle', 'worktree_restore_failed', 'file_check'],
   ];
   return entry.kind === 'system.event' && wrapping.includes(entry.content.event);
 }

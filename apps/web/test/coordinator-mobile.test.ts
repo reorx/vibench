@@ -83,6 +83,18 @@ describe('手机待办', () => {
     );
   });
 
+  it('每一件都带着它的 Coordinator 的静音', () => {
+    const noticeMute = { until: null, since: at(5) };
+    const muted = summaryOf('a', { attention: [ask, block], settledReply: reply, noticeMute });
+    const { items } = mobileInbox([muted, summaryOf('b', { attention: [router] })], names, now);
+    expect(items.map((item) => [item.coordinator, item.noticeMute])).toEqual([
+      ['a', noticeMute],
+      ['b', null],
+      ['a', noticeMute],
+      ['a', noticeMute],
+    ]);
+  });
+
   it('固定种子，跨项目同号、截断、同时结束和新增，任意起点只走一轮，略过不改变清单', () => {
     let seed = 121203;
     const random = (max: number) => (seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) % max;
@@ -168,8 +180,8 @@ describe('输入框上方的待办', () => {
     kind: 'review',
     entry: 12,
     artifacts: [
-      { id: 'A3-1', title: 'plan', forUser: '分页的取舍' },
-      { id: 'A5-1', title: '截图', forUser: null },
+      { id: 'A3-1', title: 'plan', kind: null, forUser: '分页的取舍' },
+      { id: 'A5-1', title: '截图', kind: null, forUser: null },
     ],
     note: null,
     since: at(60),
@@ -178,7 +190,13 @@ describe('输入框上方的待办', () => {
 
   it('要审阅的文件另有自己的卡片：旁边只再放一件问题，Flag 和回复收进「其他待办」', () => {
     const [item] = items(files);
-    expect(item).toMatchObject({ title: '请你审阅 2 个文件', sub: 'A3-1 plan · 要你看：分页的取舍' });
+    expect(item).toMatchObject({ title: '请你审阅 2 个文件', sub: 'A3-1 plan · 要你看：分页的取舍', report: null });
+    const [plans] = items({ ...files, artifacts: files.artifacts.map((each) => ({ ...each, kind: 'plan' })) });
+    expect(plans).toMatchObject({
+      title: '2 份方案等你批准',
+      sub: 'A3-1 plan · 要你看：分页的取舍',
+      report: 'plan',
+    });
     const drawn = (...attention: HomeAttention[]) => {
       const { pending, lead, other } = workActions(items(...attention), none);
       return [pending, lead?.kind, other.map(({ kind }) => kind)];

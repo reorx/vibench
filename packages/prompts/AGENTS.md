@@ -8,7 +8,7 @@
 - **发给 Agent 的文字只在这里**：Server 和其他地方不再写一份，也不自己拼。取值（从数据库读出 Issue、会话、plan）和业务判断（能不能交 plan、带不带设计 skill、是不是同一台设备、Agent 还在不在等）在调用方，结果作为入口的输入传进来；包把兜底（例如没填时的 `None.`）、零件的拼接和 `origin` 一起给出。
 - **包外只引用入口** `src/index.ts`，不引用里面的文件；`package.json` 只导出 `"."`。入口只导出下面五组和提示词页要的东西，零件（`blocks/`）和默认文字（`defaults/`）不导出。本包自己的测试可以直接测零件。
 - **包不抛 Server 的错误**：`checkPrompt` 返回给人看的说明（没有问题时为 `null`），由 Server 和假 Server 包成各自的错误。
-- **不改措辞**：真要改措辞，同一个提交里更新本包的五份主流程逐字快照（`packages/prompts/test/messages/`，在 `packages/prompts` 里移走要更新的快照后运行 `pnpm test`，diff 就是给人审的改动）和 `kb/docs/agent-messages.md`（只在规则变了时）。第五组的快照在 Coordinator 包（`packages/coordinator/test/messages/`，在那里 `VIBENCH_UPDATE_SNAPSHOTS=1 pnpm test test/messages.test.ts`）。只是重构时不加 `VIBENCH_UPDATE_SNAPSHOTS=1`，快照对不上就是改错了。
+- **不改措辞**：真要改措辞，同一个提交里更新本包的五份主流程逐字快照（`packages/prompts/test/messages/`，在 `packages/prompts` 里运行 `VIBENCH_UPDATE_SNAPSHOTS=1 pnpm test`，diff 就是给人审的改动）和 `kb/docs/agent-messages.md`（只在规则变了时）。第五组的快照在 Coordinator 包（`packages/coordinator/test/messages/`，在那里 `VIBENCH_UPDATE_SNAPSHOTS=1 pnpm test test/messages.test.ts`）。只是重构时不加 `VIBENCH_UPDATE_SNAPSHOTS=1`，快照对不上就是改错了。
 - **要和 Claude Code 自己的输出逐字一致的原句**（执行 plan 的第一条消息到记录那一句为止，之后的 `FINISH_REPORT` 是 Vibench 加的；拒绝工具的原话、额度重置后继续、「Questions asked」的格式）：外部依据是录音或测试里写出的原文，只在本包的测试里留一处（`test/execution.test.ts`、`test/answers.test.ts`、`test/originals.test.ts`），别处的测试用入口算出期望。只有本包用的录音放在 `test/fixtures/`；`chat-about-this.json` 等 Server 的测试也用，留在 `apps/server/test/fixtures/`，本包的测试按相对路径读。
 - 重复的句子只在逐字相同时合成一个常量；不相同的（例如 Claude 和 Codex 的引语）各留一份，名字写明是哪个 Agent 的。
 
@@ -52,14 +52,14 @@
 1. 在 `src/sessions/` 加一个模块：输入类型（带 `kind`）和拼装函数，零件放 `src/blocks/`，可编辑的默认文字放 `src/defaults/` 并加进 `CATALOG`。
 2. 首条消息：把输入类型加进 `index.ts` 的 `MessageInput`，在 `composeMessage` 里加一支；会话进行中的文字加进 `ReplyInput` 和 `composeReply`。
 3. 本包的单元测试覆盖它的每个分支。
-4. Server 在 `apps/server/src/domain/prompt-inputs.ts` 加取值，调用处只调入口；主流程的逐字快照放在本包 `test/messages/`（新文字用 `pnpm test` 录一次，看过 diff 再提交）。
+4. Server 在 `apps/server/src/domain/prompt-inputs.ts` 加取值，调用处只调入口；主流程的逐字快照放在本包 `test/messages/`（新文字用 `VIBENCH_UPDATE_SNAPSHOTS=1 pnpm test` 录一次，看过 diff 再提交）。
 5. 假 Server（`apps/web/src/storybook/fake-server/`）和 e2e 的核对（`apps/e2e/src/`）按自己的假数据组同样的输入，调同一个入口。
 6. `kb/docs/agent-messages.md` 的表里加一行（场景、`origin`、模块、测试）。
 
 ## 开发
 
 ```bash
-pnpm test          # 本包的测试，Vitest 和 bun test 各跑一遍，几秒
+pnpm test          # 本包的测试（bun test），一秒左右
 pnpm typecheck
 ```
 

@@ -1,4 +1,6 @@
 import { and, desc, eq } from 'drizzle-orm';
+import { pageKind } from '@vibench/prompts';
+import type { ReportKind } from '../types.ts';
 import { refuse } from '../refusal.ts';
 import type { Tx } from '../host.ts';
 import { type ArtifactRow, crdArtifacts, crdArtifactFiles } from '../schema.ts';
@@ -24,6 +26,36 @@ export function parseArtifactId(id: string) {
   const n = Number(match[1]);
   const version = match[2] ? Number(match[2]) : undefined;
   if (Number.isSafeInteger(n) && (version === undefined || Number.isSafeInteger(version))) return { n, version };
+}
+
+export function reportKind({ page, kind }: Pick<ArtifactRow, 'page' | 'kind'>): ReportKind | null {
+  if (page) return pageKind(page) === 'plan' ? 'plan' : 'result';
+  return kind === 'other' ? null : kind;
+}
+
+export function commonKind(files: readonly { kind: ReportKind | null }[]) {
+  const kind = files[0]?.kind;
+  return kind && files.every((file) => file.kind === kind) ? kind : null;
+}
+
+/** `approved`: the latest version of each file the user gave LGTM (approvedVersions). */
+export function followsOf({ page }: Pick<ArtifactRow, 'page'>, approved: ReadonlyMap<number, number>) {
+  if (!page?.follows) return null;
+  const { n, version } = parseArtifactId(page.follows)!;
+  return { artifact: page.follows, approved: (approved.get(n) ?? 0) >= version! };
+}
+
+/** Only the newest version of a result speaks for it. Cleanup removes bytes, not these links. */
+export function followedBy(rows: ArtifactRow[]) {
+  const links = new Map<number, string[]>();
+  for (const row of latestByPath(rows)) {
+    if (!row.page?.follows) continue;
+    const { n } = parseArtifactId(row.page.follows)!;
+    const results = links.get(n) ?? [];
+    results.push(artifactId(row.n, row.version));
+    links.set(n, results);
+  }
+  return (row: ArtifactRow) => (row.page?.plan ? (links.get(row.n) ?? []) : []);
 }
 
 function artifactVersions(tx: Tx, id: string, n: number) {

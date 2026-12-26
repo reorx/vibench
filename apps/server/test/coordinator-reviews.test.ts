@@ -32,9 +32,18 @@ it('the page’s data: what to check, what it was submitted for, where each file
   const { server, id, path, submit, call, send, detail } = await setup();
   await submit('plan.md', { title: 'Plan', for_user: '先后和范围' });
   await submit('notes.md', { title: 'Notes' });
+  // Before API 214, ordinary files have no stored kind. Their titles do not classify them.
+  server.runtime.db.$client.prepare('UPDATE crd_artifacts SET kind = NULL WHERE coordinator_id = ?').run(id);
   expect((await detail()).artifacts).toMatchObject([
-    { n: 1, forUser: '先后和范围', about: { task: null, text: 'Write the files.' } },
-    { n: 2, forUser: null, about: { task: null, text: 'Write the files.' } },
+    {
+      n: 1,
+      kind: null,
+      follows: null,
+      followedBy: [],
+      forUser: '先后和范围',
+      about: { task: null, text: 'Write the files.' },
+    },
+    { n: 2, kind: null, follows: null, followedBy: [], forUser: null, about: { task: null, text: 'Write the files.' } },
   ]);
   expect((await detail()).reviews).toEqual([]);
   expect(call('request_review', { artifacts: ['A1-1', 'A2-1'], note: '批准后开始做第一期' }).ok).toBe(true);
@@ -203,6 +212,20 @@ it('a plan page: its counts, where this version has the plan, which opens, and w
     ],
   };
   await submit('check.plan.json', { title: '停住的 Task 会有人管' }, JSON.stringify(page));
+  await submit(
+    'done.acceptance.json',
+    {},
+    JSON.stringify({
+      format: 1,
+      summary: '已完成',
+      follows: 'A1-1',
+      items: [{ id: 'C1', result: 'done', title: '提醒', now: { text: 'T3 停住了' } }],
+    }),
+  );
+  expect((await detail()).artifacts).toMatchObject([
+    { kind: 'plan', follows: null, followedBy: ['A2-1'] },
+    { kind: 'result', follows: { artifact: 'A1-1', approved: false }, followedBy: [] },
+  ]);
   const [artifact] = (await detail()).artifacts;
   expect(artifact).toMatchObject({
     forUser: '夜里也检查',
@@ -302,7 +325,7 @@ it('what waits for the user: one item a request, in the order of waiting with th
   ).toBe(true);
   wait();
   expect(call('request_review', { artifacts: ['A3-1'] }).ok).toBe(true);
-  await submit('a.md', { title: 'Plan', for_user: 'the new order' });
+  await submit('a.md', { title: 'Plan', kind: 'plan', for_user: 'the new order' });
 
   const listed = () => host.list(user).coordinators.find((c) => c.id === id)!;
   const { attention } = listed();
@@ -312,8 +335,8 @@ it('what waits for the user: one item a request, in the order of waiting with th
     kind: 'review',
     entry: first!.entry,
     artifacts: [
-      { id: 'A2-1', title: 'Phase one', forUser: null },
-      { id: 'A1-2', title: 'Plan', forUser: 'the new order' },
+      { id: 'A2-1', title: 'Phase one', kind: null, forUser: null },
+      { id: 'A1-2', title: 'Plan', kind: 'plan', forUser: 'the new order' },
     ],
     note: 'Then phase one.',
     since: first!.at,

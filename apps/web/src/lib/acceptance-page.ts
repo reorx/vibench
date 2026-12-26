@@ -7,9 +7,10 @@ import type {
   CoordinatorPageResult,
   CoordinatorReview,
 } from './api/types.ts';
-import { newerThan } from './coordinator-artifacts.ts';
+import { newerThan, versionsOf } from './coordinator-artifacts.ts';
+import { REPORT_KINDS } from './report-kinds.ts';
 
-// A page the user reads item by item (kb/docs/coordinator/ui/02-work.md「验收页」「plan 页」): what a Task changed for
+// A page the user reads item by item (kb/docs/coordinator/ui/02-work.md「结果页」「方案页」): what a Task changed for
 // them, or what a plan would. What stands where, how two pictures stand beside each other, and how the page reads in a
 // list. Drawn by features/coordinator/AcceptancePage.tsx.
 
@@ -44,8 +45,6 @@ const RESULTS = Object.keys(PAGE_RESULTS) as CoordinatorPageResult[];
 const PAGES: Record<
   CoordinatorPageKind,
   {
-    /** Before the words of the strip, while the user has not agreed to it. */
-    strip: string;
     /** From top to bottom. `main`: the first item, whatever its result, but for one the user judges. */
     order: (Place | 'main')[];
     /** The line over a place. */
@@ -55,13 +54,11 @@ const PAGES: Record<
   }
 > = {
   acceptance: {
-    strip: '',
     order: ['missing', 'main', 'asks', 'rest'],
     titles: { rest: (count) => `也做到了 ${count} 项` },
     none: { place: 'missing', words: '没有列出没做到或没验到的', top: true },
   },
   plan: {
-    strip: '还没开始做',
     order: ['main', 'asks', 'rest', 'unsure', 'left'],
     titles: {
       asks: () => '先替你选好的，要改就写意见。点 LGTM 是同意这一整页',
@@ -145,7 +142,7 @@ export function pageSections(
 export function passageWords({ quote, file }: Said, plan: string | undefined): string | null {
   if (quote === null) return null;
   if (file === null) return '说的是这一段：';
-  return file === plan ? '说的是完整的 plan 里这一段：' : `说的是 ${file} 里这一段：`;
+  return file === plan ? '说的是完整的方案里这一段：' : `说的是 ${file} 里这一段：`;
 }
 
 export type Side = CoordinatorPageMark['side'];
@@ -243,9 +240,9 @@ export function pairLayout(before: Shown, now: Shown, phone: boolean): PairLayou
 
 /**
  * The strip over a page: how many of its items are for the user (`label`), and their titles. Lit while they wait for
- * the user: not on an older version, nor once they dealt with it, though the words stay. A request made for the version before still
- * waits when this one has nothing for them, so it says how to end it. A plan page says first that nothing was done yet,
- * until the user agreed to it: what became of the work since is not known here.
+ * the user: not on an older version, nor once they dealt with it, though the words stay. With nothing for them, a
+ * request to look at it still waits, so it says what LGTM means, and that it is this version's when one before had
+ * something; on an older version, or once they gave it LGTM, that is not worth a word.
  */
 export function pageAsk(
   artifact: CoordinatorArtifact,
@@ -254,20 +251,20 @@ export function pageAsk(
 ): { label: string | null; words: string; on: boolean } {
   const count = artifact.page?.needs_user ?? 0;
   const dealt = review !== null && review.state !== 'waiting' && review.version >= artifact.version;
-  const first = dealt && review.state === 'lgtm' ? '' : PAGES[artifact.page?.kind ?? 'acceptance'].strip;
+  const old = newerThan(artifact, list) !== null;
   if (count === 0) {
-    const waits = review?.state === 'waiting' && review.version < artifact.version;
-    const words = waits ? '这一版没有要你判断的了，看过点 LGTM 就行' : '没有要你判断的';
-    return { label: null, words: joined(first, words), on: false };
+    if (old || (dealt && review.state === 'lgtm')) return { label: null, words: '', on: false };
+    const waits = review?.state === 'waiting';
+    const had = versionsOf(artifact, list).some((each) => each.version < artifact.version && !!each.page?.needs_user);
+    const words = had ? '这一版没有要你判断的了' : '没有要你判断的';
+    return { label: null, words: waits ? words + REPORT_KINDS[artifact.kind ?? 'result'].page : '没有要你判断的', on: false };
   }
   return {
-    label: joined(first, `要你看 ${count} 项`),
+    label: `要你看 ${count} 项`,
     words: artifact.forUser ?? '',
-    on: !dealt && newerThan(artifact, list) === null,
+    on: !dealt && !old,
   };
 }
-
-const joined = (...parts: string[]) => parts.filter(Boolean).join(' · ');
 
 /** What a list says of a page beside its title. */
 export function pageNotes(page: NonNullable<CoordinatorArtifact['page']>): string[] {

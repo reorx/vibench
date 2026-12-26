@@ -39,6 +39,7 @@ export class TunnelRequestError extends Error {
 }
 
 export interface Wire {
+  buffered(): number;
   /** Seals and sends one frame now; throws when the tunnel cannot take it. */
   send(metadata: TunnelMetadata, body?: Uint8Array): void;
 }
@@ -48,6 +49,7 @@ export interface TunnelRequestInit {
   headers: [string, string][];
   body?: Uint8Array;
   signal?: AbortSignal;
+  onSent?: (bytes: number) => void;
 }
 
 export interface TunnelResponse {
@@ -81,6 +83,9 @@ interface Flow {
   waiting: (() => void) | undefined;
   upload: Uint8Array | undefined;
   uploaded: number;
+  reported: number;
+  onSent?: (bytes: number) => void;
+  retryUpload?: ReturnType<typeof setTimeout>;
   uploadCredit: number;
   requestEnded: boolean;
   /** The host answered in full before the upload finished and cancelled the rest. */
@@ -249,6 +254,8 @@ export class TunnelHttp {
       waiting: undefined,
       upload: init.body,
       uploaded: 0,
+      reported: 0,
+      onSent: init.onSent,
       uploadCredit: 0,
       requestEnded: false,
       uploadCancelled: false,
@@ -272,6 +279,18 @@ export class TunnelHttp {
     const data = flow.upload;
     if (!data || flow.requestEnded || flow.uploadCancelled) return;
     while (flow.uploadCredit > 0 && flow.uploaded < data.byteLength) {
+      if (data.byteLength > TUNNEL_LIMITS.body && this.wire.buffered() >= TUNNEL_LIMITS.body) {
+        flow.retryUpload ??= setTimeout(() => {
+          flow.retryUpload = undefined;
+          try {
+            this.upload(flow);
+          } catch {
+            // A failed send closes the channel. No receive callback owns this timer.
+            this.close();
+          }
+        }, 50);
+        return;
+      }
       const size = Math.min(TUNNEL_LIMITS.body, flow.uploadCredit, data.byteLength - flow.uploaded);
       this.wire.send(
         { kind: 'body', id: flow.id, direction: 'request', size },
@@ -279,6 +298,12 @@ export class TunnelHttp {
       );
       flow.uploaded += size;
       flow.uploadCredit -= size;
+      const sent = flow.uploaded - this.wire.buffered();
+      if (sent > flow.reported) {
+        flow.reported = sent;
+        flow.onSent?.(sent);
+        if (!this.flows.has(flow.id)) return;
+      }
     }
     if (flow.uploaded === data.byteLength) {
       flow.requestEnded = true;
@@ -382,6 +407,7 @@ export class TunnelHttp {
   private retire(flow: Flow, bury = true): void {
     if (this.flows.get(flow.id) !== flow) return;
     this.flows.delete(flow.id);
+    clearTimeout(flow.retryUpload);
     flow.unlisten();
     if (bury) this.bury(flow.id);
     while (this.waiting.length && this.hasRoom(this.waiting[0]!.path.split('?')[0] === '/api/stream'))

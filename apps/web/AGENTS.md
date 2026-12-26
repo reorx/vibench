@@ -15,7 +15,7 @@
 ## 开发
 
 ```bash
-pnpm test                                # 逻辑测试（Node，test/*.test.ts，只用一半的核：vitest.config.ts 的 maxWorkers）；改的过程中 pnpm test test/board.test.ts 只跑相关的
+pnpm test                                # 逻辑测试（Node，test/*.test.ts，只用一半的核：vitest.config.ts 的 maxWorkers）；只跑一个文件：pnpm test test/board.test.ts
 pnpm test:stories                        # 核心页面的故事和 test/*.test.tsx（Chromium）；STORIES=IssuePage 只跑匹配的故事，跳过其他浏览器测试
 pnpm test:stories test/issue-form-start.test.tsx   # test/ 下的浏览器测试（*.test.tsx），改到它测的部分时跑
 pnpm test:build                          # 改了构建配置、src/hosted/、sw/ 或 sandbox/：真实构建，Chromium 里查托管壳的请求、离线外壳和新版本，Chromium 和 WebKit 里查网页跟着 Mac 换，WebKit 里查加载提示，两个都查沙箱的壳

@@ -28,7 +28,9 @@
       "members": 4,
       "rssBytes": 412000256,
       "cpuPercent": 12.5,
-      "command": "/Users/me/.local/bin/claude --output-format stream-json --verbose --input-format stream-json --permission-prompt-tool stdio"
+      "command": "/Users/me/.local/bin/claude --output-format stream-json --verbose --input-format stream-json --permission-prompt-tool stdio",
+      "busyCommand": "bun test --isolate",
+      "busyStartedAt": "2026-11-15T09:55:12.000Z"
     },
     {
       "pid": 52310,
@@ -40,7 +42,9 @@
       "members": 1,
       "rssBytes": 61440000,
       "cpuPercent": 0,
-      "command": "/opt/homebrew/bin/codex app-server"
+      "command": "/opt/homebrew/bin/codex app-server",
+      "busyCommand": null,
+      "busyStartedAt": null
     },
     {
       "pid": 40001,

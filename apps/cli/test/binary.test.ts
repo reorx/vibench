@@ -3,7 +3,7 @@
 // also when it does not know the command yet, only when it is the command line of the session's own
 // device (KI-94), and installed by scripts/install-local.ts. Builds binaries into temporary
 // directories, never into dist/, ~/.vibench or ~/.vibench.dev.
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe as suite, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import {
   cpSync,
@@ -34,6 +34,9 @@ import { fakeServer, recordingProxy } from './support/fake-server.ts';
 import { run, sessionEnv, tempDir } from './support/run.ts';
 
 const PACKAGE = join(import.meta.dirname, '..');
+/** `pnpm test --changed` leaves these out unless the change can break them (BINARY in scripts/test-run.ts). */
+const SKIPPED = process.env.VIBENCH_TEST_BINARY === 'skip';
+const describe = SKIPPED ? suite.skip : suite;
 const work = tempDir('vibench-cli-binary-');
 afterAll(() => work.remove());
 
@@ -126,6 +129,7 @@ const UPGRADED = ['vibench', 'vibench.version'];
 const listBin = (binary: string) => readdirSync(dirname(binary)).sort();
 
 beforeAll(() => {
+  if (SKIPPED) return;
   oldBinary = build(join(work.path, 'old/vibench'));
   newBinary = build(join(work.path, 'new/vibench'), newer);
   oldSha = sha(oldBinary);

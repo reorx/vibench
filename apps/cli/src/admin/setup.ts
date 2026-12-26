@@ -27,9 +27,9 @@ import { LABELS, plistPath } from './launchd.ts';
 import { relayStatus } from './node-admin.ts';
 import { APPLY_CODE, askPassword, askRelayCode, currentUser, relayJoin, REVOKED, setUser } from './ops.ts';
 import { openInBrowser } from './open.ts';
-import { pairCode } from './owner.ts';
+import { pairCode, serverStatus } from './owner.ts';
 import { nameState, portlessRoutes, runWithSystem } from './portless.ts';
-import { dispatcherOnline, logOf, pathSnapshot, serverHealthy, waitFor } from './services.ts';
+import { dispatcherConfigured, dispatcherOnline, logOf, pathSnapshot, serverHealthy, waitFor } from './services.ts';
 
 export interface SetupOptions {
   /** The default answer to every yes/no question. */
@@ -265,7 +265,9 @@ async function dispatcherStep(ctx: AdminContext, options: SetupOptions, config: 
   const { paths } = ctx;
   const s = settings(config);
   const toml = readDispatcherToml(paths.dispatcherToml);
-  const paired = Boolean(toml?.token && toml?.server_url) && !options.adoptDevice;
+  const configured = !options.adoptDevice && dispatcherConfigured(ctx);
+  const paired = configured && dispatcherConfigured(ctx, await serverStatus(paths.relay, 1500), s.server.port);
+  if (configured && !paired) ctx.io.out('之前的配对已经失效（这台 Mac 在网页上移除过），重新配对。\n');
   if (paired) ctx.io.out('已经配对过了。\n');
   else {
     const name = s.host.name ?? ctx.system.hostname();

@@ -24,7 +24,9 @@ import {
   reviewAttention,
   reviewGroup,
   reviewMark,
+  notOpened,
   reviewPile,
+  reviewRank,
   requestOpens,
   reviewRows,
   reviewStanding,
@@ -131,7 +133,7 @@ describe('哪些文件在等用户', () => {
       {
         kind: 'review',
         entry: 100,
-        artifacts: [{ id: 'A3-1', title: '搜索接口的 plan', forUser: '分页的取舍' }],
+        artifacts: [{ id: 'A3-1', title: '搜索接口的 plan', kind: null, forUser: '分页的取舍' }],
         note: '看完就开工',
         since: clock(15, 0),
         due: null,
@@ -139,7 +141,7 @@ describe('哪些文件在等用户', () => {
       {
         kind: 'review',
         entry: 110,
-        artifacts: [{ id: 'A8-1', title: 'CLI 的用法', forUser: null }],
+        artifacts: [{ id: 'A8-1', title: 'CLI 的用法', kind: null, forUser: null }],
         note: null,
         since: clock(15, 10),
         due: null,
@@ -198,6 +200,24 @@ describe('左栏的标记', () => {
   it('没请看过的、撤回了的不标', () => {
     expect(reviewMark(null, PLAN)).toBeNull();
     expect(reviewMark(review(3, 'withdrawn'), PLAN)).toBeNull();
+  });
+
+  const UNOPENED = { ...PLAN, version: 2, unopened: true };
+
+  it('没看过：交给用户看、他没打开过，也没对它做过什么；处理过旧版的、正在等他的，只写那一种', () => {
+    const states = [null, 'withdrawn', 'waiting', 'lgtm', 'comments', 'shelved'] as const;
+    const told = (latest: CoordinatorArtifact) =>
+      states.filter((state) => notOpened(state && review(3, state), latest));
+    expect(told(UNOPENED)).toEqual([null, 'withdrawn']);
+    expect(told(PLAN)).toEqual([]);
+  });
+
+  it('先后：等你审阅、已搁置、没看过、其余；处理过旧版的新版没打开过，也算其余', () => {
+    const rank = (state: CoordinatorReview['state'] | null, latest = UNOPENED) =>
+      reviewRank(state && review(3, state), latest);
+    expect([rank('waiting'), rank('shelved'), rank(null), rank('withdrawn')]).toEqual([0, 1, 2, 2]);
+    expect([rank('lgtm'), rank('comments')]).toEqual([3, 3]);
+    expect([rank(null, PLAN), rank('withdrawn', PLAN), rank('shelved', PLAN)]).toEqual([3, 3, 1]);
   });
 });
 
@@ -673,6 +693,30 @@ describe('查看器', () => {
       });
     const cleared = [...LIST, { ...PLAN_2, clearedAt: clock(15, 30) }];
     expect(standing(PLAN, [], { list: cleared })).toMatchObject({ words: '这是旧版，意见照样能发', to: null });
+  });
+
+  it('有类型的：是旧版、什么时候批准的由类型格写，这里不重复', () => {
+    const typed = (kind: 'plan' | 'result') => [
+      { ...PLAN, kind },
+      { ...PLAN_2, kind },
+    ];
+    for (const kind of ['plan', 'result'] as const) {
+      const [old, latest] = typed(kind) as [CoordinatorArtifact, CoordinatorArtifact];
+      expect(standing(old, [], { list: [old, latest] })).toMatchObject({
+        words: '最新的是 A3-2，search-api 今天 15:20 交的',
+        to: { artifact: 'A3-2', words: '看最新版' },
+      });
+      const cleared = [old, { ...latest, clearedAt: clock(15, 30) }];
+      expect(standing(old, [], { list: cleared }).words).toBe('意见照样能发');
+      expect(standing(old, [], { list: cleared, ended: true }).words).toBeNull();
+    }
+    const [plan, next] = typed('plan') as [CoordinatorArtifact, CoordinatorArtifact];
+    const lgtm = [review(3, 'lgtm')];
+    expect(standing(plan, lgtm, { list: [plan] })).toEqual({ ...NONE, tone: 'plain' });
+    expect(standing(next, lgtm, { list: [plan, next] }).words).toBe('这是后来交的 A3-2');
+    const [result] = typed('result') as [CoordinatorArtifact];
+    expect(standing(result, lgtm, { list: [result] }).words).toBe('你 LGTM 的是 A3-1 · 15:30');
+    expect(standing(plan, [review(3, 'comments')], { list: [plan] }).words).toBe('你给 A3-1 提过 2 条意见 · 15:30');
   });
 
   it('请你看的是前一版：写明；那一版上点的、写的没发，说得出来', () => {

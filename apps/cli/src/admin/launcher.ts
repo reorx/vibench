@@ -331,7 +331,7 @@ async function prepareDispatcher(step: Step): Promise<Record<string, string>> {
 }
 
 /** Only setup's direct address selects this installation's owner socket. */
-function directDispatcherUrl(value: string, port: number): boolean {
+export function directDispatcherUrl(value: string, port: number): boolean {
   const url = URL.parse(value);
   return (
     !!url &&
@@ -427,6 +427,8 @@ export function proxyTarget(
   };
 }
 
+export const STABLE_SECONDS = 60;
+
 export interface RestartState {
   /** Seconds since the epoch, like the shell script's `date +%s`. */
   lastStart: number;
@@ -446,7 +448,7 @@ export function nextRestart(
 ): { delay: number; streak: number; autoRestarts: number } {
   if (!previous) return { delay: 0, streak: 0, autoRestarts: 0 };
   const autoRestarts = previous.autoRestarts + 1;
-  if (now - previous.lastStart >= 60) return { delay: 0, streak: 0, autoRestarts };
+  if (now - previous.lastStart >= STABLE_SECONDS) return { delay: 0, streak: 0, autoRestarts };
   // Saturate before exponentiation, as the script does.
   const streak = Math.min(previous.streak + 1, 7);
   return { delay: Math.min(5 * 2 ** (streak - 1), 300), streak, autoRestarts };
@@ -486,7 +488,7 @@ export function resetRestart(home: string, service: ServiceName): void {
   rmSync(join(adminPaths(home).restart, service), { force: true });
 }
 
-function parseRestartState(text: string): RestartState | undefined {
+export function parseRestartState(text: string, allowPartial = false): RestartState | undefined {
   const values = new Map<string, number>();
   for (const line of text.split('\n').filter(Boolean)) {
     const match = /^([a-z_]+)=(\d+)$/.exec(line);
@@ -494,9 +496,9 @@ function parseRestartState(text: string): RestartState | undefined {
     values.set(match[1]!, Number(match[2]));
   }
   const get = (key: string) => values.get(key);
-  if (get('last_start') === undefined) return undefined;
+  if (!allowPartial && get('last_start') === undefined) return undefined;
   return {
-    lastStart: get('last_start')!,
+    lastStart: get('last_start') ?? 0,
     streak: get('streak') ?? 0,
     autoRestarts: get('auto_restarts') ?? 0,
     lastAutoRestart: get('last_auto_restart') ?? 0,

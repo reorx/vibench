@@ -1514,6 +1514,28 @@ describe('systemWords：时钟的记录（10b）', () => {
     );
   });
 
+  it('文件检查：写哪几份、过了多少工作时间；很多份时写前几份和一共多少', () => {
+    const file = (n: number) => ({ id: `A${n}-1`, page: null, task: null, submittedAt: at(-600), dealt: null });
+    const HOUR = 3_600_000;
+    const words = (everyMs: number, ...numbers: number[]) =>
+      systemWords(clock({ event: 'file_check', everyMs, files: numbers.map(file) }));
+    expect(words(HOUR, 124, 9)).toBe(
+      '文件检查：A124-1、A9-1 交给你超过 1 个工作小时还没打开过，已让 Coordinator 看一下',
+    );
+    expect(words(3 * HOUR, 7)).toBe('文件检查：A7-1 交给你超过 3 个工作小时还没打开过，已让 Coordinator 看一下');
+    expect(words(HOUR / 2, 7)).toBe('文件检查：A7-1 交给你超过 30 分钟工作时间还没打开过，已让 Coordinator 看一下');
+    expect(words(1.5 * HOUR, 7)).toBe(
+      '文件检查：A7-1 交给你超过 1 小时 30 分工作时间还没打开过，已让 Coordinator 看一下',
+    );
+    expect(words(HOUR, 1, 2, 3, 4, 5, 6)).toContain('文件检查：A1-1、A2-1、A3-1、A4-1、A5-1、A6-1 交给你超过');
+    // A night of work on its own hands in dozens.
+    expect(words(HOUR, 1, 2, 3, 4, 5, 6, 7)).toBe(
+      '文件检查：A1-1、A2-1、A3-1、A4-1、A5-1 等 7 份文件交给你超过 1 个工作小时还没打开过，已让 Coordinator 看一下',
+    );
+    // Three files fill the line before it says what about them.
+    expect(systemWraps(clock({ event: 'file_check', everyMs: HOUR, files: [file(7)] }))).toBe(true);
+  });
+
   it('额度提醒：哪种额度、还剩多少、线和重置时间，下面是配置里写的要求；恢复和开关各一行', () => {
     const resets = new Date(2026, 11, 25, 9, 0).toISOString();
     const instructions = '不再用 Opus 开新的 Worker。\n\n  develop 把 astra 放在第一位。\n';

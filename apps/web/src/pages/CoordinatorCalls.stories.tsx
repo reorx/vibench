@@ -56,7 +56,7 @@ export const DebugTools: Story = {
     await waitFor(() => expect(document.querySelector('.col.right')).not.toHaveAttribute('inert'));
   },
 };
-export const Work: Story = { name: '自己走一遍 · 顶栏最右边收起，点一行展开一处' };
+export const Work: Story = { tags: ['!test'], name: '自己走一遍 · 顶栏最右边收起，点一行展开一处' };
 
 export const Folded: Story = {
   name: '收起后只剩调用的次数，话、交回、提问和回复都在；再展开和原来一样',
@@ -148,6 +148,7 @@ export const Ended: Story = {
 };
 
 export const Dark: Story = {
+  tags: ['!test'],
   name: '深色，收起后展开一处',
   beforeEach: startFolded,
   globals: { ...meta.globals, theme: 'dark' },
@@ -173,6 +174,7 @@ export const Phone: Story = {
 };
 
 export const PhoneDark: Story = {
+  tags: ['!test'],
   name: '手机，深色，收起后',
   beforeEach: startFolded,
   globals: phone('dark'),

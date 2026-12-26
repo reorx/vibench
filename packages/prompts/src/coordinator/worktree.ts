@@ -171,6 +171,9 @@ const branchLeft = ({ branch, target, branchDeleted }: Omit<WorktreeRemoved, 'na
   branchDeleted ? `Branch ${branch} is deleted.` : `Branch ${branch} is kept: not all of it is in ${target}.`;
 const tmpLeft = (path: string | null) => (path === null ? '' : ` Its tmp/ was copied to ${path}.`);
 
+export const worktreeRemoving = (name: string) =>
+  `Worktree ${name} is still being removed. The result will be recorded automatically. Check list with what "worktrees" and archived true. No need to call remove_worktree again.`;
+
 export const worktreeRemoved = (w: WorktreeRemoved) =>
   `Removed worktree ${w.name}. ${branchLeft(w)}${tmpLeft(w.preservedPath)}`;
 
@@ -290,6 +293,8 @@ export function worktreeRefusalText(reason: WorktreeRefusal): string {
         'Have a Worker commit or move what is worth keeping. Pass discard_uncommitted only after the user said that these changes may be lost.'
       );
     case 'worktree_failed':
+      if (reason.unanswered && reason.action === 'remove')
+        return `The device did not say whether it removed worktree ${reason.name}: ${reason.problem}\nCall remove_worktree again with the same name. If it is gone, the removal will be recorded.`;
       return reason.unanswered
         ? `The device did not say whether it could ${reason.action} worktree ${reason.name}: ${reason.problem}\nAsk again with the same name: what it made is then recorded.`
         : `The device could not ${reason.action} worktree ${reason.name}: ${reason.problem}`;

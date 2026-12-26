@@ -74,12 +74,12 @@ const owner = createServer((req, res) => {
     const command = JSON.parse(body);
     const answer = (result) => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: true, result }));
     if (command.command === 'server_status') {
-      const id = dispatcherId();
+      const id = dispatcherId(); // Simulate a device removed from the Server.
       return answer({
         version: env.VIBENCH_VERSION ?? null,
         build: env.VIBENCH_BUILD_ID,
         migrations: data.migrations,
-        devices: id
+        devices: id && id !== 'dsp_removed'
           ? [{ id, name: 'host', online: existsSync(join(home, 'run', 'fake-dispatcher.online')), loopback: true, version: env.VIBENCH_VERSION, readiness: { state: 'ready', reasons: [] }, ...sessionsStore() }]
           : [],
         listeners: {

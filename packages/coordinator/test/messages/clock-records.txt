@@ -77,6 +77,16 @@ Flag check: each of these open Flags has gone 3 hours of working time without an
 - F20 · open for 1 hour · last updated 1 minute ago · every Task it names is finished (T3 dropped)
 Close a Flag that no longer holds or update its current state. If it is expected to stay as it is, call mute_check with the Flag, how long and why.
 
+### file_check, a page with nothing to judge, one with everything, a plan page, a new version of each kind, a file
+File check: the user has not opened these files, each submitted for them more than 1 hour of working time ago, and nobody has asked them to look.
+- A124-1 · acceptance page · T171 (done) · nothing for the user to judge · 1 not checked · submitted 1 hour 20 minutes ago
+- A9-2 · acceptance page · T12 (done) · 2 items for the user to judge · 1 not done · submitted 2 days ago
+- A70-1 · plan page · T40 (doing) · submitted 5 hours ago
+- A79-3 · acceptance page · T88 (done) · nothing for the user to judge · new version since the user’s LGTM on A79-2 · submitted 4 hours ago
+- A80-4 · plan page · 1 item for the user to judge · new version since the user’s comments on A80-2 · submitted 4 hours ago
+- A81-1 · file with something for the user to check · T3 (doing) · submitted 1 hour 1 minute ago
+Call request_review for each one the user should see. Each file is listed once.
+
 ### quota_alert, the quota of all models
 Quota alert: Claude’s 7-day quota is at 4% left, below the user’s line of 5%. It resets at 2026-12-04T01:00:00.000Z.
 Carry out the user’s instructions below now, before you open another Worker. They hold until you are told that this alert is over. Before you change a setting, write down in the Status (write_status) what it was and what you change it to, so that you can put it back then.

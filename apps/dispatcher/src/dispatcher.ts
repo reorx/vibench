@@ -41,6 +41,7 @@ import { FolderDialog, type FolderDialogOptions } from './commands/dialog.ts';
 import { Folders } from './commands/folders.ts';
 import { repoValidate, repoChanges, repoCommits, repoStatus } from './commands/repo.ts';
 import {
+  cleanRemovals,
   worktreeCreate,
   worktreeFastForward,
   worktreeRemove,
@@ -247,6 +248,7 @@ export class Dispatcher {
     try {
       await reapHerdrOrphans(this.config.stateDir, this.log, this.timing.orphanGraceMs);
       await reapOrphans(this.config.stateDir, this.log, this.timing.orphanGraceMs);
+      void cleanRemovals(this.config.worktreeRoot);
       try {
         reapClaudeAuthFiles(this.config.stateDir);
       } catch {
@@ -528,7 +530,7 @@ export class Dispatcher {
       case 'worktree.status':
         return worktreeStatus(command.payload);
       case 'worktree.remove':
-        return worktreeRemove(command.payload);
+        return worktreeRemove(command.payload, this.config.worktreeRoot);
       case 'worktree.fast_forward':
         return worktreeFastForward(command.payload);
       case 'worktree.repair':

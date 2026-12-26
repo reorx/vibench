@@ -5,7 +5,7 @@ import type {
   CoordinatorPreference,
   CoordinatorPreferredModel,
 } from './api/types.ts';
-import { formatSpan } from './format.ts';
+import { formatSpan, formatWorkSpan } from './format.ts';
 import type { CoordinatorSession } from './session-facts.ts';
 import {
   ITEM_NAMES,
@@ -130,22 +130,23 @@ export function readingHint(setting: string, session: CoordinatorSession | null,
 /** The roles a Coordinator had before there were config files (packages/coordinator workers/roles.ts). */
 const LEGACY_ROLES = ['advisor', 'plan', 'design', 'execute', 'review', 'verify'];
 
-/** The settings of a Coordinator opened before there were config files, in the shape of the others'. */
 /**
- * What the system brings back to the Coordinator, and how long that may hold off. No working hours: no Flags.
- * And when it recycles a worktree on its own.
+ * What the system brings back to the Coordinator, and how long that may hold off. No working hours: no Flags and no
+ * files. And when it recycles a worktree on its own.
  */
 export function checkWords(inForce: CoordinatorChecks) {
-  const { workHours, taskAfterMs, flagEveryMs, muteTaskMaxMs, muteFlagMaxMs, worktreeAfterMs } = inForce;
+  const { workHours, taskAfterMs, flagEveryMs, fileEveryMs, muteTaskMaxMs, muteFlagMaxMs, worktreeAfterMs } = inForce;
   const flags = workHours.length > 0;
   return {
     hours: flags ? workHours.join('、') : null,
     checks: `Task ${formatSpan(taskAfterMs)}没人做${flags ? `、Flag ${formatSpan(flagEveryMs)}没更新` : ''}，就让 Coordinator 看一下`,
+    files: flags ? `交给你看的文件超过 ${formatWorkSpan(fileEveryMs)}没打开过，也让它看一下` : null,
     mute: `它可以先静音，Task 最长 ${formatSpan(muteTaskMaxMs)}${flags ? `，Flag 最长 ${formatSpan(muteFlagMaxMs)}` : ''}`,
     worktree: `${formatSpan(worktreeAfterMs)}没人用就回收`,
   };
 }
 
+/** The settings of a Coordinator opened before there were config files, in the shape of the others'. */
 export function legacySettings({ defaults }: Pick<CoordinatorMeta, 'defaults'>): Pick<
   CoordinatorPreference,
   'worker' | 'roles'

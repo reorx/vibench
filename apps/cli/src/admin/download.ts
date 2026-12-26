@@ -314,6 +314,8 @@ export async function downloadPackage(ctx: AdminContext, release: PublicRelease,
 const POLL_MS = 200;
 /** The connection stands still for this long: it is given up and taken up again. */
 const STALLED_SECONDS = 30;
+/** Fewer bytes a second than this are standing still. */
+const STALLED_BYTES = 1;
 
 /** What is still missing of `file`, by each way until one brings something; the one that brought the last of it. */
 async function fetchRest(
@@ -325,7 +327,7 @@ async function fetchRest(
   first: Route,
 ): Promise<Route> {
   const received = () => (existsSync(file) ? statSync(file).size : 0);
-  const stalled = String(ctx.waits?.stallSeconds ?? STALLED_SECONDS);
+  const stalled = ['--speed-limit', String(ctx.waits?.stallBytes ?? STALLED_BYTES), '--speed-time', String(ctx.waits?.stallSeconds ?? STALLED_SECONDS)];
   const errors: string[] = [];
   for (const route of [first, ...routesTo(ctx, url).filter((other) => other.name !== first.name)]) {
     const before = received();
@@ -334,7 +336,7 @@ async function fetchRest(
       ctx,
       url,
       route,
-      ['-L', '--proto-redir', '=https', '--speed-limit', '1', '--speed-time', stalled, '--max-filesize', String(size), '-C', '-', '-o', file],
+      ['-L', '--proto-redir', '=https', ...stalled, '--max-filesize', String(size), '-C', '-', '-o', file],
       signal,
     ).finally(() => clearInterval(timer));
     if (signal?.aborted) throw new Cancelled();

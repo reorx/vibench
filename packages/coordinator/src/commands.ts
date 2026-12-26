@@ -59,6 +59,7 @@ import type {
   WorkerArchivedContent,
   InterruptRequestedContent,
   MessageReview,
+  NoticeMute,
   QuestionAnswerInput,
   QuestionsCancelledContent,
   QuotaAlertsSwitchedContent,
@@ -199,6 +200,29 @@ export function rename(ctx: Ctx, id: string, title: string, scope?: CoordinatorT
     updateCoordinator(tx, id, { title: trimmed, titleSetBy: 'user', updatedAt: ctx.now() });
     ctx.changed(id);
   });
+}
+
+/**
+ * The user is told of no notice of this Coordinator until then; until null: until they turn it off, which mute null
+ * does. Nobody else is concerned: nothing on the Thread, and the Router does not know.
+ */
+export function setNoticeMute(ctx: Ctx, id: string, mute: NoticeMuteInput, scope?: CoordinatorTransaction): void {
+  command(ctx, scope, (tx) => {
+    requireState(tx, id, 'open');
+    const since = ctx.now();
+    const until = mute && (mute.until === null ? null : timeAfter(since, mute.until));
+    updateCoordinator(tx, id, { noticeMute: mute && { until, since } });
+    ctx.changed(id);
+  });
+}
+
+export type NoticeMuteInput = Pick<NoticeMute, 'until'> | null;
+
+function timeAfter(now: string, until: string): string {
+  const time = Date.parse(until);
+  if (!(time > Date.parse(now)))
+    throw new CoordinatorsError('invalid_notice_mute', 'the notices are muted until a time to come');
+  return new Date(time).toISOString();
 }
 
 /**

@@ -6,7 +6,7 @@ import { nextPosition } from '../src/domain/issues/timeline.ts';
 import { and, eq } from 'drizzle-orm';
 import usageLimitHit from './fixtures/usage-limit-hit.json';
 import { describe, expect, it } from '@vibench/test-kit';
-import { devices, issueRunActivities, issueQueue, issueRuns, sessions } from '../src/db/schema.ts';
+import { devices, issueRunActivities, issueQueue, issueRuns, issueWorktrees, sessions } from '../src/db/schema.ts';
 import { setRunStatus } from '../src/domain/issue-sessions/runs.ts';
 import { OFFLINE } from '../src/domain/issue-sessions/guards.ts';
 import { withFacts } from '../src/domain/issue-sessions/facts.ts';
@@ -92,7 +92,7 @@ const refusal = (response: { status: number; body: { error?: { code: string; mes
 ];
 
 describe('发消息', () => {
-  it('设备收下、时间线上有了：201 带这条消息，Issue 记下这句话', async () => {
+  it('设备收下、时间线上有了：201 带这条消息，Issue 记下这句话；设备拒收：照设备的错误码回答', async () => {
     const b = await bench();
     const { issueId, sessionId } = await startedIssue(b);
 
@@ -106,6 +106,12 @@ describe('发消息', () => {
       .where(and(eq(issueRunActivities.issueId, issueId), eq(issueRunActivities.kind, 'user_message')))
       .get();
     expect(activity?.data).toEqual({ excerpt: '接着做', length: 3 });
+    b.dispatcher.replyWith('sessions.send', 'result.sessions.send.stop-requested');
+
+    const refused = await b.s.api.post(`/api/sessions/${sessionId}/messages`, { text: '接着做' });
+
+    expect(refused.status).toBeGreaterThanOrEqual(400);
+    expect(refused.body.error.code).toBe('stop_requested');
   });
 
   it('到时限还没上时间线：201，item 是 null，pending，带 inputId 和会话；会话的 pendingInputs 有它', async () => {
@@ -156,59 +162,41 @@ describe('发消息', () => {
     await waitFor(() => mine()?.sessionItemId ?? undefined, 'the activity bound to its item');
   });
 
-  it('设备拒收：照设备的错误码回答', async () => {
-    const b = await bench();
-    const { sessionId } = await startedIssue(b);
-    b.dispatcher.replyWith('sessions.send', 'result.sessions.send.stop-requested');
-
-    const response = await b.s.api.post(`/api/sessions/${sessionId}/messages`, { text: '接着做' });
-
-    expect(response.status).toBeGreaterThanOrEqual(400);
-    expect(response.body.error.code).toBe('stop_requested');
-  });
 });
 
 describe('入口的检查', () => {
-  it('设备不在线：发消息照旧模块回答离线，不写命令', async () => {
+  it('会话的目录不在了、Claude 保护暂停中、设备不在线：发消息各照自己的错误码回答，不写命令', async () => {
     const b = await bench();
-    const { sessionId } = await startedIssue(b);
+    const { issueId, sessionId } = await startedIssue(b);
+    insertWorktree(b.s, issueId, b.dispatcher.machine!.id, { path: CWD, observation: { exists: false } });
     const before = commandsOf(b, sessionId).length;
+
+    const missing = await b.s.api.post(`/api/sessions/${sessionId}/messages`, { text: '接着做' });
+
+    expect(refusal(missing)).toEqual([409, 'worktree_missing']);
+    expect(commandsOf(b, sessionId)).toHaveLength(before);
+    b.s.runtime.db.delete(issueWorktrees).run();
+
+    b.s.runtime.db
+      .update(devices)
+      .set({ claudeGuard: { state: 'halted', reason: 'test', changedAt: at(b) } })
+      .run();
+
+    const halted = await b.s.api.post(`/api/sessions/${sessionId}/messages`, { text: '接着做' });
+
+    expect(refusal(halted)).toEqual([409, 'claude_halted']);
+    expect(commandsOf(b, sessionId)).toHaveLength(before);
+    b.s.runtime.db.update(devices).set({ claudeGuard: null }).run();
+
     await b.dispatcher.close();
     await waitFor(
       async () => (await b.s.api.get('/api/devices')).body.devices[0].online === false,
       'the device offline',
     );
 
-    const response = await b.s.api.post(`/api/sessions/${sessionId}/messages`, { text: '接着做' });
+    const offline = await b.s.api.post(`/api/sessions/${sessionId}/messages`, { text: '接着做' });
 
-    expect(response.body.error.code).toBe(OFFLINE.code);
-    expect(commandsOf(b, sessionId)).toHaveLength(before);
-  });
-
-  it('会话的目录不在了：worktree_missing，不写命令', async () => {
-    const b = await bench();
-    const { issueId, sessionId } = await startedIssue(b);
-    insertWorktree(b.s, issueId, b.dispatcher.machine!.id, { path: CWD, observation: { exists: false } });
-    const before = commandsOf(b, sessionId).length;
-
-    const response = await b.s.api.post(`/api/sessions/${sessionId}/messages`, { text: '接着做' });
-
-    expect(refusal(response)).toEqual([409, 'worktree_missing']);
-    expect(commandsOf(b, sessionId)).toHaveLength(before);
-  });
-
-  it('Claude 保护暂停中：claude_halted，不写命令', async () => {
-    const b = await bench();
-    const { sessionId } = await startedIssue(b);
-    b.s.runtime.db
-      .update(devices)
-      .set({ claudeGuard: { state: 'halted', reason: 'test', changedAt: at(b) } })
-      .run();
-    const before = commandsOf(b, sessionId).length;
-
-    const response = await b.s.api.post(`/api/sessions/${sessionId}/messages`, { text: '接着做' });
-
-    expect(refusal(response)).toEqual([409, 'claude_halted']);
+    expect(offline.body.error.code).toBe(OFFLINE.code);
     expect(commandsOf(b, sessionId)).toHaveLength(before);
   });
 
@@ -231,18 +219,6 @@ describe('入口的检查', () => {
 });
 
 describe('回答提问', () => {
-  it('进程在等：原生回答，200 带已回答的提问', async () => {
-    const b = await bench();
-    const { sessionId } = await startedIssue(b);
-    await asks(b, sessionId);
-
-    const response = await b.s.api.post(`/api/sessions/${sessionId}/requests/req_01/answer`, ANSWER);
-
-    expect(response.status).toBe(200);
-    expect(response.body.item).toMatchObject({ kind: 'request', state: 'answered' });
-    expect(sent(b, sessionId, 'answer')).toHaveLength(1);
-  });
-
   it('设备的答复先到、副本后到：等副本说回答上了，不带着还在等的提问提前返回（审阅组 6 B4）', async () => {
     const b = await bench();
     const { sessionId } = await startedIssue(b);
@@ -334,7 +310,7 @@ describe('回答提问', () => {
     unsubscribe();
   });
 
-  it('Issue 在排队时回答主会话的提问：Issue 接着进行，队列里的这一项去掉（B-5）', async () => {
+  it('进程在等：原生回答，200 带已回答的提问；Issue 在排队时回答主会话的提问：Issue 接着进行，队列里的这一项去掉（B-5）', async () => {
     const b = await bench();
     const { issueId, sessionId } = await startedIssue(b);
     await asks(b, sessionId);
@@ -357,13 +333,15 @@ describe('回答提问', () => {
     const response = await b.s.api.post(`/api/sessions/${sessionId}/requests/req_01/answer`, ANSWER);
 
     expect(response.status).toBe(200);
+    expect(response.body.item).toMatchObject({ kind: 'request', state: 'answered' });
+    expect(sent(b, sessionId, 'answer')).toHaveLength(1);
     expect(issueOf(b, issueId).status).toBe('running');
     expect(b.s.runtime.db.select().from(issueQueue).where(eq(issueQueue.issueId, issueId)).all()).toEqual([]);
   });
 });
 
 describe('权限请求（C-2）', () => {
-  it('设备已经自己允许了：409 request_not_pending，不写命令', async () => {
+  it('设备已经自己允许了：409 request_not_pending；会话不在运行：入口就是 409 session_not_running；都不写命令', async () => {
     const b = await bench();
     const { sessionId } = await startedIssue(b);
     await asksPermission(b, sessionId);
@@ -372,20 +350,16 @@ describe('权限请求（C-2）', () => {
 
     expect(refusal(response)).toEqual([409, 'request_not_pending']);
     expect(sent(b, sessionId, 'answer')).toEqual([]);
-  });
 
-  it('会话不在运行：入口就是 409 session_not_running', async () => {
-    const b = await bench();
-    const { sessionId } = await startedIssue(b);
-    await asksPermission(b, sessionId);
     await turnOver(b, sessionId);
     await b.s.runtime.issueSessions.stopSession(sessionId);
 
-    const response = await b.s.api.post(`/api/sessions/${sessionId}/requests/req_bash/decide`, { allow: true });
+    const stopped = await b.s.api.post(`/api/sessions/${sessionId}/requests/req_bash/decide`, { allow: true });
 
-    expect(refusal(response)).toEqual([409, 'session_not_running']);
+    expect(refusal(stopped)).toEqual([409, 'session_not_running']);
     expect(sent(b, sessionId, 'answer')).toEqual([]);
   });
+
 });
 
 describe('发回 plan', () => {
@@ -530,64 +504,57 @@ describe('打断', () => {
 });
 
 describe('释放（C-4）', () => {
-  it('空闲：204，设备释放了进程', async () => {
-    const b = await bench();
-    const { sessionId } = await startedIssue(b);
-    await idle(b, sessionId);
-
-    const response = await b.s.api.post(`/api/sessions/${sessionId}/release`, {});
-
-    expect(response.status).toBe(204);
-    expect(sent(b, sessionId, 'release')).toHaveLength(1);
-  });
-
-  it('Agent 在工作：409 会话现在不能释放，照旧模块的文字', async () => {
+  it('Agent 在工作、Issue 有命令正在提交、设备看见 Agent 在工作而拒绝：都是 409 带中文原因', async () => {
     const b = await bench();
     const { sessionId } = await startedIssue(b);
 
-    const response = await b.s.api.post(`/api/sessions/${sessionId}/release`, {});
+    const working = await b.s.api.post(`/api/sessions/${sessionId}/release`, {});
 
-    expect(response.status).toBe(409);
-    expect(response.body.error).toEqual({ code: 'session_not_idle', message: '会话现在不能释放：Agent 正在工作' });
-  });
+    expect(working.status).toBe(409);
+    expect(working.body.error).toEqual({ code: 'session_not_idle', message: '会话现在不能释放：Agent 正在工作' });
 
-  it('设备看见 Agent 在工作、拒绝释放：409 带中文原因', async () => {
-    const b = await bench();
-    const { sessionId } = await startedIssue(b);
-    await idle(b, sessionId);
-    b.dispatcher.on('sessions.release', ({ name }) => ({
-      kind: 'result', name, ok: false,
-      error: { code: 'session_not_idle', message: 'the session cannot be released now: the Agent is at work' },
-    }));
-
-    const response = await b.s.api.post(`/api/sessions/${sessionId}/release`, {});
-
-    expect(response.status).toBe(409);
-    expect(response.body.error).toEqual({ code: 'session_not_idle', message: '会话现在不能释放：Agent 正在工作' });
-  });
-
-  it('Issue 有命令正在提交：409，不写命令', async () => {
-    const b = await bench();
-    const { sessionId } = await startedIssue(b);
     await idle(b, sessionId);
     const release = b.dispatcher.hold('sessions.send');
     const sending = b.s.api.post(`/api/sessions/${sessionId}/messages`, { text: '接着做' });
     await waiting(b);
 
-    const response = await b.s.api.post(`/api/sessions/${sessionId}/release`, {});
+    const submitting = await b.s.api.post(`/api/sessions/${sessionId}/release`, {});
 
-    expect(response.body.error).toEqual({ code: 'session_not_idle', message: 'Issue 有命令正在提交，请稍后' });
+    expect(submitting.body.error).toEqual({ code: 'session_not_idle', message: 'Issue 有命令正在提交，请稍后' });
     expect(sent(b, sessionId, 'release')).toEqual([]);
     b.limits.expire();
     await sending;
     release();
+    await waitFor(() => sent(b, sessionId, 'send').at(-1)?.state === 'done' || undefined, 'the message at the device');
+    await waitFor(() => factsNow(b, sessionId).turnActive || undefined, 'its turn');
+    await idle(b, sessionId);
+
+    b.dispatcher.on('sessions.release', ({ name }) => ({
+      kind: 'result', name, ok: false,
+      error: { code: 'session_not_idle', message: 'the session cannot be released now: the Agent is at work' },
+    }));
+
+    const refused = await b.s.api.post(`/api/sessions/${sessionId}/release`, {});
+
+    expect(refused.status).toBe(409);
+    expect(refused.body.error).toEqual({ code: 'session_not_idle', message: '会话现在不能释放：Agent 正在工作' });
   });
 });
 
 describe('压缩', () => {
-  it('压缩开始了才回答；压缩中发消息被拒，不写命令；压完之后可以', async () => {
+  it('带 text 的、Agent 在工作时的压缩请求被拒；压缩开始了才回答；压缩中发消息被拒，不写命令；压完之后可以', async () => {
     const b = await bench();
     const { sessionId } = await startedIssue(b);
+
+    const withText = await b.s.api.post(`/api/sessions/${sessionId}/compact`, { text: '压完接着做' });
+
+    expect(withText.status).toBe(400);
+    expect(sent(b, sessionId, 'compact')).toEqual([]);
+
+    const working = await b.s.api.post(`/api/sessions/${sessionId}/compact`, {});
+
+    expect(working.body.error).toEqual({ code: 'session_not_idle', message: '会话现在不能压缩上下文' });
+
     await idle(b, sessionId);
 
     const response = await b.s.api.post(`/api/sessions/${sessionId}/compact`, {});
@@ -609,26 +576,7 @@ describe('压缩', () => {
     expect(after.status).toBe(201);
   });
 
-  it('压缩回执先到：继续等副本确认压缩已开始', async () => {
-    const b = await bench();
-    const { sessionId } = await startedIssue(b);
-    await idle(b, sessionId);
-    b.dispatcher.on('sessions.compact', ({ name }) => ({ kind: 'result', name, ok: true, payload: {} }));
-
-    const response = b.s.api.post(`/api/sessions/${sessionId}/compact`, {});
-    await waitFor(() => sent(b, sessionId, 'compact').at(-1)?.state === 'done', 'the compact command receipt');
-    const said = b.dispatcher.emitMessage(sessionId, { type: 'assistant', message: { content: [{ type: 'text', text: '准备整理上下文' }] } });
-    await b.dispatcher.waitForAck(sessionId, said.seq);
-
-    const stillWaiting = b.limits.waiting;
-    b.limits.expire();
-    const answered = await response;
-    expect(stillWaiting).toBe(1);
-    expect(answered.status).toBe(200);
-    expect(answered.body.session.compaction).toBeNull();
-  });
-
-  it('压缩命令设备还没回答：发消息 session_compacting，不写命令；到时限 200', async () => {
+  it('压缩命令设备还没回答：发消息 session_compacting，不写命令；到时限 200；设备拒绝重复压缩：保留 409；回执先到：继续等副本确认压缩已开始', async () => {
     const b = await bench();
     const { sessionId } = await startedIssue(b);
     await idle(b, sessionId);
@@ -644,40 +592,33 @@ describe('压缩', () => {
     b.limits.expire();
     expect((await compacting).status).toBe(200);
     release();
-  });
+    await waitFor(() => factsNow(b, sessionId).compaction !== null || undefined, 'the compaction');
+    await compacted(b, sessionId);
 
-  it('设备已开始压缩、拒绝重复压缩：保留 409 session_compacting', async () => {
-    const b = await bench();
-    const { sessionId } = await startedIssue(b);
-    await idle(b, sessionId);
     b.dispatcher.on('sessions.compact', ({ name }) => ({
       kind: 'result', name, ok: false,
       error: { code: 'session_compacting', message: 'session is compacting its context' },
     }));
 
-    const response = await b.s.api.post(`/api/sessions/${sessionId}/compact`, {});
+    const refused = await b.s.api.post(`/api/sessions/${sessionId}/compact`, {});
 
-    expect(refusal(response)).toEqual([409, 'session_compacting']);
+    expect(refusal(refused)).toEqual([409, 'session_compacting']);
+
+    b.dispatcher.on('sessions.compact', ({ name }) => ({ kind: 'result', name, ok: true, payload: {} }));
+
+    const response = b.s.api.post(`/api/sessions/${sessionId}/compact`, {});
+    await waitFor(() => sent(b, sessionId, 'compact').at(-1)?.state === 'done', 'the compact command receipt');
+    const said = b.dispatcher.emitMessage(sessionId, { type: 'assistant', message: { content: [{ type: 'text', text: '准备整理上下文' }] } });
+    await b.dispatcher.waitForAck(sessionId, said.seq);
+
+    const stillWaiting = b.limits.waiting;
+    b.limits.expire();
+    const answered = await response;
+    expect(stillWaiting).toBe(1);
+    expect(answered.status).toBe(200);
+    expect(answered.body.session.compaction).toBeNull();
   });
 
-  it('带 text 的压缩请求被拒', async () => {
-    const b = await bench();
-    const { sessionId } = await startedIssue(b);
-
-    const response = await b.s.api.post(`/api/sessions/${sessionId}/compact`, { text: '压完接着做' });
-
-    expect(response.status).toBe(400);
-    expect(sent(b, sessionId, 'compact')).toEqual([]);
-  });
-
-  it('Agent 在工作：409 会话现在不能压缩上下文', async () => {
-    const b = await bench();
-    const { sessionId } = await startedIssue(b);
-
-    const response = await b.s.api.post(`/api/sessions/${sessionId}/compact`, {});
-
-    expect(response.body.error).toEqual({ code: 'session_not_idle', message: '会话现在不能压缩上下文' });
-  });
 });
 
 describe('恢复、额度之后继续', () => {
@@ -685,6 +626,7 @@ describe('恢复、额度之后继续', () => {
   async function released(b: Bench, sessionId: string): Promise<void> {
     await idle(b, sessionId);
     expect((await b.s.api.post(`/api/sessions/${sessionId}/release`, {})).status).toBe(204);
+    expect(sent(b, sessionId, 'release')).toHaveLength(1);
     await waitFor(() => factsNow(b, sessionId).status !== 'running', 'the session released');
   }
 
@@ -794,7 +736,7 @@ describe('B0 的缺陷在新路上', () => {
 });
 
 describe('设备上没有了的会话（dead）', () => {
-  it('只读：readOnly dead，不能恢复，还在等的提问读成已取消，不等人', async () => {
+  it('只读：readOnly dead，不能恢复，还在等的提问读成已取消，不等人；写的入口都回答 session_read_only，不写命令；停止、结束 Issue、改标题可以', async () => {
     const b = await bench();
     const { issueId, sessionId } = await startedIssue(b);
     await asks(b, sessionId);
@@ -811,13 +753,7 @@ describe('设备上没有了的会话（dead）', () => {
     const items = (await b.s.api.get(`/api/sessions/${sessionId}/items`)).body.items;
     expect(items.find((item: { requestId?: string }) => item.requestId === 'req_01').state).toBe('cancelled');
     expect(issueOf(b, issueId).attentionReason).not.toBe('question');
-  });
 
-  it('写的入口都回答 session_read_only，不写命令；停止、结束 Issue、改标题可以', async () => {
-    const b = await bench();
-    const { issueId, sessionId } = await startedIssue(b);
-    await asks(b, sessionId);
-    await dead(b, sessionId);
     b.s.runtime.db.transaction((tx) =>
       setRunStatus(tx, issueId, { status: 'usage_limited', errorText: null }, at(b)),
     );
@@ -842,6 +778,7 @@ describe('设备上没有了的会话（dead）', () => {
     await b.s.runtime.issueSessions.stopSession(sessionId);
     expect((await b.s.api.post(`/api/issues/${issueId}/accept`, {})).status).toBe(200);
   });
+
 });
 
 describe('取消提问', () => {

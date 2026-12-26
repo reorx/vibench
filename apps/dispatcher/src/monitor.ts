@@ -6,6 +6,7 @@ import { cpus, loadavg, totalmem } from 'node:os';
 import { dirname } from 'node:path';
 import type { MemPressure, MonitoredProcess, MonitorStateMessage } from '@vibench/protocol';
 import type { Logger } from './log.ts';
+import { maskSecrets } from './mask-secrets.ts';
 import { listRecords, reconcileRecords, type RecordedGroup } from './orphans.ts';
 import { processes, type ProcessInfo, type ProcessStart } from './process-table.ts';
 
@@ -27,6 +28,8 @@ export interface ProcessMonitorOptions {
 }
 
 const COMMAND_LIMIT = 200;
+/** Below this share of the interval no member counts as busy. */
+const BUSY_SHARE = 0.05;
 /** When this process started, for monitor.state's dispatcher.startedAt. */
 const STARTED_AT = new Date(Date.now() - process.uptime() * 1000).toISOString();
 
@@ -142,7 +145,7 @@ function observe(
     leaderAlive: leader !== undefined,
     members: members.length,
     rssBytes: members.reduce((sum, info) => sum + info.rssBytes, 0),
-    cpuPercent: cpuPercent(group, previous, at),
+    ...cpuOf(group, previous, at),
     command: oldest.command.slice(0, COMMAND_LIMIT),
   };
 }
@@ -151,16 +154,29 @@ function observe(
  * The CPU time the members used since the previous sample, over its interval: `ps` %cpu is a decaying
  * average over the process's life, not what it uses now. A member that started since then counts with
  * all of its time; members that exited meanwhile are not counted. null on the first sample of a group.
+ * With it the member that used the most of it, when that is BUSY_SHARE of the interval or more.
  */
-function cpuPercent(group: RecordedGroup, previous: Previous | undefined, at: number): number | null {
-  if (!previous || !previous.groups.has(key(group.record)) || at <= previous.at) return null;
+function cpuOf(
+  group: RecordedGroup,
+  previous: Previous | undefined,
+  at: number,
+): Pick<MonitoredProcess, 'cpuPercent' | 'busyCommand' | 'busyStartedAt'> {
+  if (!previous || !previous.groups.has(key(group.record)) || at <= previous.at)
+    return { cpuPercent: null, busyCommand: null, busyStartedAt: null };
+  const seconds = (at - previous.at) / 1000;
   const since = new Date(previous.at - 1000).toISOString();
-  const used = group.members.reduce((sum, info) => {
+  const used = group.members.map((info) => {
     const before = previous.cpu.get(key(info));
-    if (before !== undefined) return sum + Math.max(0, info.cpuSeconds - before);
-    return info.startedAt >= since ? sum + info.cpuSeconds : sum;
-  }, 0);
-  return Math.round((used / ((at - previous.at) / 1000)) * 1000) / 10;
+    if (before !== undefined) return Math.max(0, info.cpuSeconds - before);
+    return info.startedAt >= since ? info.cpuSeconds : 0;
+  });
+  const most = Math.max(...used);
+  const busiest = most >= seconds * BUSY_SHARE ? group.members[used.indexOf(most)] : undefined;
+  return {
+    cpuPercent: Math.round((used.reduce((sum, one) => sum + one, 0) / seconds) * 1000) / 10,
+    busyCommand: busiest ? maskSecrets(busiest.command).slice(0, COMMAND_LIMIT) : null,
+    busyStartedAt: busiest?.startedAt ?? null,
+  };
 }
 
 /** One process across samples (sameProcess). */

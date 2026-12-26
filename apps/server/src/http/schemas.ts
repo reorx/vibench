@@ -684,6 +684,10 @@ export const coordinatorSettingsBody = z
     title: z.string().optional(),
     quotaAlerts: z.boolean().optional(),
     autopilot: autopilotChange.optional(),
+    noticeMute: z
+      .strictObject({ until: z.iso.datetime({ offset: true }).nullable() })
+      .nullable()
+      .optional(),
   })
   .refine((input) => Object.values(input).some((value) => value !== undefined));
 export const coordinatorGuidelinesBody = z.strictObject({ lines: z.array(z.string()), was: z.array(z.string()) });

@@ -63,6 +63,14 @@ interface DeviceProcessSample {
   rssBytes: number;
   /** CPU of every member over the last sample interval, 100 being one core; null on a group's first sample. */
   cpuPercent: number | null;
+  /**
+   * The command line of the process that used the most CPU over that interval, at most 200 characters, values of
+   * --token, --password, --key and the like masked. null when all were idle, on a group's first sample, and from
+   * a dispatcher older than protocol v54.
+   */
+  command: string | null;
+  /** When that process started; null whenever command is. */
+  commandSince: string | null;
   state: DeviceProcessState;
   /** Since when the session has been idle (sessions.idleSince); null while working, and for a session idle release does not time. */
   idleSince: string | null;

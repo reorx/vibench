@@ -66,6 +66,8 @@ export interface CoordinatorWorktrees {
   create(deviceId: string, payload: CommandPayload<'worktree.create'>): Promise<WorktreeAnswer<'worktree.create'>>;
   status(deviceId: string, payload: CommandPayload<'worktree.status'>): Promise<WorktreeAnswer<'worktree.status'>>;
   remove(deviceId: string, payload: CommandPayload<'worktree.remove'>): Promise<WorktreeAnswer<'worktree.remove'>>;
+  /** Only the tool stops waiting. The device command and its queue entry stay alive. */
+  waitForRemoval<T>(pending: Promise<T>, ms: number): Promise<T | null>;
 }
 export interface CoordinatorsHost {
   /** For a reader who looks into a Worker; null: no sample has the session. Only what is at hand: nothing is asked of the device. */
@@ -185,6 +187,8 @@ export interface CoordinatorsHost {
   taskCheckMs?: number;
   /** The open Flags are looked at after each such stretch of the user's working time (default 3 hours). */
   flagCheckMs?: number;
+  /** The files for the user they have not opened are looked at after each such stretch of it (default 1 hour). */
+  fileCheckMs?: number;
   /** The longest the Router may mute that check of a Task (default 24 hours), and of a Flag (default 7 days). */
   muteTaskMaxMs?: number;
   muteFlagMaxMs?: number;
@@ -257,6 +261,7 @@ export const DEFAULTS = {
   quietMs: 8 * 60 * 1000,
   taskCheckMs: 20 * 60 * 1000,
   flagCheckMs: 3 * 60 * 60 * 1000,
+  fileCheckMs: 60 * 60 * 1000,
   muteTaskMaxMs: 24 * 60 * 60 * 1000,
   muteFlagMaxMs: 7 * 24 * 60 * 60 * 1000,
   quotaAlertEveryMs: 60_000,
@@ -322,6 +327,7 @@ export class CoordinatorsError extends Error {
     | 'invalid_router_threshold'
     | 'invalid_title'
     | 'invalid_guidelines'
+    | 'invalid_notice_mute'
     | 'invalid_answer'
     | 'invalid_defaults'
     | 'question_not_open'

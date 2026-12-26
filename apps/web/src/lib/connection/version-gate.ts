@@ -16,7 +16,7 @@ import {
 export { CLIENT_VERSIONS, withVersionQuery } from './versions.ts';
 export type { HostVersions, VersionDirection, VersionPair, VersionState } from './versions.ts';
 
-type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
+type FetchLike = (input: string, init?: RequestInit & { onSent?: (bytes: number) => void }) => Promise<Response>;
 
 /** The codes of the fixed error envelope `{ error, versions }` the server refuses a request's versions with. */
 const VERSION_ERRORS = new Set(['version_required', 'invalid_version', 'version_mismatch']);

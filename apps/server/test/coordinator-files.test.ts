@@ -276,6 +276,7 @@ async function bundled() {
     });
   expect(
     await coordinators.callToolAsync({ coordinatorId: id, sessionId }, 'submit_artifact', {
+      kind: 'other',
       path: '/work/page.html',
       title: 'Page',
     }),
@@ -353,6 +354,7 @@ it('rolls back the main file and all members together on a member write error', 
   for (const [name, text] of Object.entries({ 'page.html': '<img src="pic.png">', 'pic.png': 'pic' }))
     dispatcher.files.set('/work/' + name, { bytes: Buffer.from(text), modifiedAt: server.clock.now().toISOString() });
   const result = await coordinators.callToolAsync({ coordinatorId: id, sessionId }, 'submit_artifact', {
+    kind: 'other',
     path: '/work/page.html',
     title: 'Page',
   });
@@ -463,6 +465,7 @@ it('clears all versions only after a full retention period since the last end, p
     dispatcher.files.set(file, { bytes: Buffer.from(text), modifiedAt: clock.now().toISOString() });
     expect(
       await coordinators.callToolAsync({ coordinatorId: id, sessionId }, 'submit_artifact', {
+        kind: 'other',
         path: file,
         title: 'Report',
       }),
@@ -518,6 +521,7 @@ it('keeps an Artifact’s snapshot, lists it, and reads the files a reply mentio
   const at = '2026-12-08T00:00:00.000Z';
   dispatcher.files.set('/work/report.html', { bytes: Buffer.from('<p>v1</p>'), modifiedAt: at });
   const submitted = await coordinators.callToolAsync({ coordinatorId: id, sessionId: worker }, 'submit_artifact', {
+    kind: 'other',
     path: '/work/report.html',
     title: 'Report',
   });
@@ -544,8 +548,12 @@ it('keeps an Artifact’s snapshot, lists it, and reads the files a reply mentio
       fileId: expect.stringMatching(/^cfl_/),
       createdAt: expect.any(String),
       forUser: null,
+      kind: null,
+      follows: null,
+      followedBy: [],
       about: { task: null, text: 'go' },
       page: null,
+      unopened: false,
     },
   ]);
   expect(detail.tasks.every((t) => Array.isArray(t.evidence))).toBe(true);

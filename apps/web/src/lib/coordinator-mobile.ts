@@ -3,6 +3,7 @@ import { type HomeAttention, type InboxTarget, inboxItem } from './coordinator-h
 import { flagWaits } from './coordinator-flags.ts';
 import { groupWaiting, openGroups } from './coordinator-question.ts';
 import { reviewAttention } from './coordinator-reviews.ts';
+import { bunchOf, type ReportKind, waitWords } from './report-kinds.ts';
 import { askWords } from './review-words.ts';
 import { inlineTokens } from './coordinator-thread.ts';
 import { coordinatorRow, type WorkerView } from './coordinator-view.ts';
@@ -15,10 +16,14 @@ export interface MobileItem {
   coordinator: string;
   /** The Coordinator's title, or what an untitled one is called. */
   name: string;
+  project: string;
   /** `name` · its project. */
   owner: string;
+  noticeMute: CoordinatorSummary['noticeMute'];
   kind: MobileTarget['kind'];
   target: MobileTarget;
+  /** What the files to review all are, for the icon. */
+  report: ReportKind | null;
   title: string;
   sub: string;
   ago: string;
@@ -61,7 +66,8 @@ export function mobileInbox(rows: readonly CoordinatorSummary[], names: Readonly
     const row = coordinatorRow(summary, names);
     const coordinator = row.id;
     const name = row.title ?? '新的 Coordinator';
-    const owner = name + ' · ' + row.project;
+    const { project, noticeMute } = row;
+    const whose = { coordinator, name, project, owner: name + ' · ' + project, noticeMute };
     const actions = new Map<string, MobileItem>();
     for (const item of summary.attention) {
       const identity =
@@ -83,9 +89,9 @@ export function mobileInbox(rows: readonly CoordinatorSummary[], names: Readonly
           : item.kind === 'flag'
             ? { title: 'F' + item.n + ' · ' + item.title }
             : item.kind === 'review'
-              ? { title: '请你审阅 ' + item.artifacts.length + ' 个文件', sub: fileLine(item.artifacts) }
+              ? { title: waitWords(bunchOf(item.artifacts)), sub: fileLine(item.artifacts) }
               : {};
-      actions.set(key, { ...look, ...words, key, coordinator, name, owner, since: item.since });
+      actions.set(key, { ...look, ...words, ...whose, key, since: item.since });
     }
     total += Math.max(summary.attentionCount, actions.size);
     if (summary.attentionCount > actions.size) missing.push(coordinator);
@@ -97,11 +103,10 @@ export function mobileInbox(rows: readonly CoordinatorSummary[], names: Readonly
       total++;
       replies.push({
         key: JSON.stringify([coordinator, 'reply', reply.seq]),
-        coordinator,
-        name,
-        owner,
+        ...whose,
         kind: 'reply',
         target: { kind: 'reply', n: reply.seq },
+        report: null,
         since: reply.at,
         ago: shortSpan(reply.at, now),
         title: 'Coordinator 已回复',

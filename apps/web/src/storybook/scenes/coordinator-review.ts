@@ -14,6 +14,8 @@ import { coordinatorWorld } from './coordinators.ts';
 //   four files (A13 to A16), and only the last is to be reviewed.
 // - `past`: nothing waits; one of each other state: LGTM, comments, shelved with a newer version, withdrawn.
 // - `many`: all of the above, a plan commented on and asked for again (A3-2), an HTML design (A7), three Questions.
+//
+// The plans say they are plans, and what was made of the first that it is a result; the rest has no kind.
 
 export const REVIEW_ID = 'crd_review';
 export type ReviewScene = 'one' | 'group' | 'dealt' | 'past' | 'many';
@@ -142,7 +144,7 @@ function reviewCoordinator(scene: ReviewScene) {
   const plan = (version: number, order: string, backfill: string, forUser: string): [number, number, Submission] => [
     3,
     version,
-    { worker: 'search-api', task: 'T1', title: '搜索接口的 plan', name: 'plan.md', text: PLAN_TEXT(order, backfill), forUser },
+    { worker: 'search-api', task: 'T1', title: '搜索接口的 plan', name: 'plan.md', text: PLAN_TEXT(order, backfill), kind: 'plan', forUser },
   ];
   const picture = (version: number, forUser: string): [number, number, Submission] => [
     8,
@@ -264,9 +266,9 @@ function reviewCoordinator(scene: ReviewScene) {
   const of = { worker: 'search-plan', task: 'T6' as const };
   if (grouped) {
     submits(8, '二期的规划写好了，一份总的、两份分期的。', [
-      [10, 1, { ...of, title: '搜索二期：总 plan', name: 'index.md', text: TOTAL_TEXT, forUser: '分期的先后，和每期做到哪算完' }],
-      [11, 1, { ...of, title: '一期：拼音和同义词', name: 'pinyin.md', text: PINYIN_TEXT, forUser: '同义词表放在哪、谁来维护' }],
-      [12, 1, { ...of, title: '二期：跨项目搜索', name: 'cross.md', text: CROSS_TEXT }],
+      [10, 1, { ...of, title: '搜索二期：总 plan', name: 'index.md', text: TOTAL_TEXT, kind: 'plan', forUser: '分期的先后，和每期做到哪算完' }],
+      [11, 1, { ...of, title: '一期：拼音和同义词', name: 'pinyin.md', text: PINYIN_TEXT, kind: 'plan', forUser: '同义词表放在哪、谁来维护' }],
+      [12, 1, { ...of, title: '二期：跨项目搜索', name: 'cross.md', text: CROSS_TEXT, kind: 'plan' }],
     ]);
     asks(7, GROUP, '三份一起看。总 plan 定了，另外两份才好开工。');
   }
@@ -287,7 +289,7 @@ function reviewCoordinator(scene: ReviewScene) {
     );
     replies(5, '一期可以开工了，同义词先放十个。');
     submits(3, '一期做完了，上线的步骤要你看一下。', [
-      [13, 1, { ...of, title: '一期的改动', name: 'changes.md', text: '# 一期的改动\n\n拼音和同义词都能搜到了。\n' }],
+      [13, 1, { ...of, title: '一期的改动', name: 'changes.md', kind: 'result', text: '# 一期的改动\n\n拼音和同义词都能搜到了。\n' }],
       [14, 1, { ...of, title: '一期的验证记录', name: 'checks.md', text: '# 一期的验证记录\n\n四十个词都搜到了该有的结果。\n' }],
       [15, 1, { ...of, title: '一期前后的耗时', name: 'timing.md', text: '# 一期前后的耗时\n\n8 毫秒，加了拼音后 9 毫秒。\n' }],
       [16, 1, { ...of, title: '一期上线的步骤', name: 'rollout.md', text: '# 一期上线的步骤\n\n先建索引，再换网页。\n', forUser: '先后的次序' }],

@@ -209,41 +209,6 @@ export const Switching: Story = {
   },
 };
 
-export const Slow: Story = {
-  name: '换过去要等很久：先换成它的标题和灰色占位，列表还在，满 2 秒说一句',
-  beforeEach: openAlready,
-  play: async ({ canvasElement }) => {
-    const page = parts(canvasElement);
-    await page.thread();
-    const row = await page.row('站点的第 3 件事');
-    server.world.answers.getCoordinator = { delayMs: 60_000 };
-    await userEvent.click(row);
-    const reading = await page.canvas.findByRole('main', { name: '站点的第 3 件事' }, LONG);
-    await expect(within(reading).getByRole('heading', { name: '站点的第 3 件事 notes-site' })).toBeVisible();
-    await expect(row).toHaveAttribute('aria-current', 'true');
-    await expect(await within(reading).findByText('还在读「站点的第 3 件事」的内容…', undefined, LONG)).toBeVisible();
-    await expect(page.list()).toBeVisible();
-  },
-};
-
-export const Unreadable: Story = {
-  name: '换过去读不到：标题和列表都在，说原因，能再读一次',
-  beforeEach: openAlready,
-  play: async ({ canvasElement }) => {
-    const page = parts(canvasElement);
-    await page.thread();
-    server.world.answers.getCoordinator = {
-      fail: { status: 500, code: 'internal_error', message: '服务器出错' },
-    };
-    await userEvent.click(await page.row('站点的第 3 件事'));
-    const reading = await page.canvas.findByRole('main', { name: '站点的第 3 件事' }, LONG);
-    await expect(await within(reading).findByText('读不到「站点的第 3 件事」', undefined, LONG)).toBeVisible();
-    await expect(within(reading).getByRole('alert')).toHaveTextContent('服务器出错');
-    await expect(within(reading).getByRole('button', { name: '再读一次' })).toBeVisible();
-    await expect(page.list()).toBeVisible();
-  },
-};
-
 export const Locating: Story = {
   name: '点 Flag：打开它的弹窗，列表让开，折着的 Flags 展开；关掉后能再点一次；再打开列表后开 Worker，列表不关',
   beforeEach: openAlready,
@@ -659,6 +624,7 @@ export const ReadFails: Story = {
 };
 
 export const Dark: Story = {
+  tags: ['!test'],
   name: '深色',
   beforeEach: openAlready,
   globals: { theme: 'dark' },

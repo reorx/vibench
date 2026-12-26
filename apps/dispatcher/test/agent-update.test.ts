@@ -1,6 +1,6 @@
 // agent.version and agent.update (v47): what the three drivers run, with which environment, and how each end is
 // reported. Stand-in command lines (support/agent-cli.ts), no network, never a real claude, codex or agy.
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect } from 'bun:test';
 import {
   copyFileSync,
   existsSync,
@@ -26,6 +26,8 @@ import { OUTPUT_TAIL_BYTES, outputTail } from '../src/agents/run-command.ts';
 import { CommandError } from '../src/errors.ts';
 import { createLogger } from '../src/log.ts';
 import { FakeCli, publisher } from './support/agent-cli.ts';
+import { test as it } from './support/event-loop.ts';
+import { traceHang } from './support/hang-trace.ts';
 import { fc } from './support/property.ts';
 
 const AGENTS: { agent: AgentId; version: (v: string) => string; published: (v: string) => string; asked: string }[] = [
@@ -77,20 +79,15 @@ interface Setup {
   status?: number;
   path?: string;
   update?: string;
-  /** Told of every process the driver starts. */
-  started?: (pid: number) => void;
 }
 /** A driver over a stand-in command line at 1.0.0, with 1.2.0 published unless said otherwise. */
-function setup(agent: AgentId, { body, status, path, update, started }: Setup = {}) {
+function setup(agent: AgentId, { body, status, path, update }: Setup = {}) {
   const spec = AGENTS.find((entry) => entry.agent === agent)!;
   const cli = new FakeCli(dir, agent, spec.version('1.0.0'), update);
   const published = publisher(body ?? spec.published('1.2.0'), status);
   cleanups.push(published.stop);
   const recorded: { pid: number; agent: AgentId }[] = [];
-  const record = (pid: number, of: AgentId) => {
-    recorded.push({ pid, agent: of });
-    started?.(pid);
-  };
+  const record = (pid: number, of: AgentId) => void recorded.push({ pid, agent: of });
   const log = createLogger('error');
   const at = () => path ?? cli.path;
   const guard = new ClaudeGuard(dir);
@@ -101,76 +98,6 @@ function setup(agent: AgentId, { body, status, path, update, started }: Setup = 
     agy: () => new AgyDriver(at, log, { home: join(dir, 'agy-home'), record, releases: published.url }),
   };
   return { driver: drivers[agent](), cli, published, recorded, guard, proxy: published.url };
-}
-
-/**
- * For a case that now and then hangs to its 5-second limit, for no known reason: past 3.5 seconds it prints the steps it
- * got to and its processes, as VBTRACE lines. How to read them: kb/flaky-tests.md. It starts nothing before that.
- */
-function traceHang(test: string, seen: () => object) {
-  const began = performance.now();
-  const at = () => Math.round(performance.now() - began);
-  const steps: string[] = [];
-  const pids: number[] = [];
-  const step = (what: string) => void steps.push(`${at()} ${what}`);
-  const print = (when: string, more: object) =>
-    console.log(`VBTRACE ${JSON.stringify({ test, when, at: at(), steps, ...seen(), ...more })}`);
-  const unwatch = watchSpawns(step);
-  const watch = setTimeout(() => {
-    // Before ps, which is a child process as well and may hang like the others, or collect what Bun had not.
-    print('stuck', { left: pids.map((pid) => `${pid} ${leftOf(pid)}`) });
-    print('processes', { processes: processesOf(pids) });
-  }, 3500);
-  const end = () => {
-    clearTimeout(watch);
-    unwatch();
-    // Without a 'stuck' line before it: something held this thread, and the timer never had its turn.
-    if (at() >= 3500) print('end', {});
-  };
-  return { step, end, started: (pid: number) => (pids.push(pid), step(`started ${pid}`)) };
-}
-
-/** By signal 0, starting nothing: 'there' while it runs or is a zombie nobody collected, ESRCH once it was collected. */
-function leftOf(pid: number): string {
-  try {
-    process.kill(pid, 0);
-    return 'there';
-  } catch (error) {
-    return (error as { code?: string }).code ?? String(error);
-  }
-}
-
-/**
- * Notes what is started by Bun.spawn and Bun.spawnSync while the case runs. A Claude process is followed by
- * `kill -TERM` and `kill -0` of its group once its 'exit' has come (spawnClaude): a pid with none never had it.
- */
-function watchSpawns(step: (what: string) => void): () => void {
-  const { spawn, spawnSync } = Bun;
-  const said = (command: unknown) =>
-    (Array.isArray(command) ? command : (command as { cmd: string[] }).cmd).slice(0, 4).join(' ').slice(0, 80);
-  const noted = ((...args: Parameters<typeof spawn>) => {
-    step(`spawn ${said(args[0])}`);
-    return spawn(...args);
-  }) as typeof spawn;
-  const notedSync = ((...args: Parameters<typeof spawnSync>) => {
-    step(`sync ${said(args[0])}`);
-    const result = spawnSync(...args);
-    step(`sync done ${result.exitCode}`);
-    return result;
-  }) as typeof spawnSync;
-  Object.assign(Bun, { spawn: noted, spawnSync: notedSync });
-  return () => void Object.assign(Bun, { spawn, spawnSync });
-}
-
-/** What ps says of this process's children, and of everything in the process groups of `pids`. */
-function processesOf(pids: number[]): string[] {
-  const ps = Bun.spawnSync(['/bin/ps', '-axo', 'pid,ppid,pgid,stat,etime,comm'], { timeout: 1000 });
-  const [head = '', ...lines] = ps.stdout.toString().trimEnd().split('\n');
-  const ours = lines.filter((line) => {
-    const [pid, ppid, pgid] = line.trim().split(/\s+/).map(Number);
-    return pid !== ps.pid && (ppid === process.pid || pids.includes(pgid!));
-  });
-  return [ps.exitCode === 0 ? head : `ps did not finish: ${ps.exitCode}`, ...ours];
 }
 
 const alive = (pid: number) => Bun.spawnSync(['/bin/kill', '-0', '--', `-${pid}`], { stderr: 'ignore' }).exitCode === 0;
@@ -194,7 +121,7 @@ describe.each(AGENTS)('$agent', ({ agent, version, asked }) => {
       asked: published.asked,
     }));
     cleanups.push(trace.end);
-    const { driver, cli, published, recorded } = setup(agent, { started: trace.started });
+    const { driver, cli, published, recorded } = setup(agent);
     expect(await driver.version(signal())).toEqual({ agent, current: '1.0.0', latest: '1.2.0' });
     trace.step('versions read');
     expect(cli.calls.map((call) => call.command)).toEqual(['--version']);

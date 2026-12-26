@@ -1,0 +1,1 @@
+ALTER TABLE `crd_artifacts` ADD `kind` text;

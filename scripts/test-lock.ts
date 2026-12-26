@@ -12,6 +12,7 @@ import {
 import { availableParallelism, loadavg } from 'node:os';
 import { basename, dirname, join, relative } from 'node:path';
 import { once } from 'node:events';
+import { pitfallHint } from './pitfalls.ts';
 
 export const LOCK_DIR = '/tmp/vibench-test-heavy.lock';
 /** No command runs this long (the limits add up to 56 minutes in quiet mode), so an older lock is left over from a crash and a reused pid. */
@@ -414,6 +415,16 @@ export function reentryMessage(entry: string, steps: string[][], env: NodeJS.Pro
   return `${stopped}\n它启动的命令或测试里，有一处又运行了同一条命令，去掉那一处。只跑一个文件：到包目录里运行 pnpm test test/<文件>。`;
 }
 
+/** What went wrong before in the files that are not committed yet. A failure here must not change the result. */
+function sayPitfalls(root: string) {
+  try {
+    const hint = pitfallHint(root);
+    if (hint) console.error(hint);
+  } catch {
+    // Not a repository, or git failed.
+  }
+}
+
 // package.json supplies one or two commands before --. Forward pnpm's filters to each.
 async function main(argv: string[]) {
   const split = argv.indexOf('--');
@@ -490,6 +501,7 @@ async function main(argv: string[]) {
       } catch (error) {
         console.error('无法写入包测试日志', error);
       }
+      if (command.startsWith('test')) sayPitfalls(join(process.cwd(), '../..'));
     }
   }
 }

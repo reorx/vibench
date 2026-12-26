@@ -13,7 +13,7 @@ interface Rule {
   absent?: RegExp;
   untracked?: boolean;
 }
-export interface Match { id: string; title: string; reason: string }
+export interface Match { id: string; title: string; path: string; reason: string }
 const web = /^apps\/web\/src\/.*\.[cm]?[jt]sx?$/;
 const dispatcher = /^apps\/dispatcher\/src\/.*\.ts$/;
 export const isDocument = (path: string) => path.endsWith('.md') || path.startsWith('kb/');
@@ -74,16 +74,21 @@ export const RULES: Rule[] = [
   ] },
 ];
 
-/** Pure matcher, no filesystem or git access. One result per rule, in document order. */
-export function matchChecklist(change: ChangeSet): Match[] {
+/**
+ * Pure matcher, no filesystem or git access. One result per rule, in document order. `before` is for a change that is
+ * not written yet: what it will leave out (`absent`) or not commit (`untracked`) cannot be told.
+ */
+export function matchChecklist(change: ChangeSet, { before = false } = {}): Match[] {
   const paths = [...new Set(change.paths)].filter((path) => !isDocument(path));
   return RULES.flatMap((rule) => {
-    if (rule.absent && change.paths.some((path) => rule.absent!.test(path))) return [];
+    if (before && rule.untracked) return [];
+    const absent = before ? undefined : rule.absent;
+    if (absent && change.paths.some((path) => absent.test(path))) return [];
     const candidates = rule.untracked ? (change.untracked ?? []).filter(isSource) : paths;
     const path = candidates.find((path) => rule.triggers.some((trigger) =>
       trigger.path.test(path) && (!trigger.added || (change.addedLines?.[path] ?? []).some((line) => trigger.added!.test(line)))));
     if (!path) return [];
-    return [{ id: rule.id, title: rule.title, reason: rule.untracked ? `未跟踪的源文件：${path}` : `改动命中：${path}${rule.absent ? '，diff 未包含假 Server 或 e2e 辅助代码' : ''}` }];
+    return [{ id: rule.id, title: rule.title, path, reason: rule.untracked ? `未跟踪的源文件：${path}` : `改动命中：${path}${absent ? '，diff 未包含假 Server 或 e2e 辅助代码' : ''}` }];
   });
 }
 
@@ -104,7 +109,12 @@ export function parseAddedLines(diff: string): Record<string, string[]> {
   return added;
 }
 
-export function formatChecklist(matches: Match[]): string {
-  if (!matches.length) return '改动核对清单：没有命中（kb/docs/reliability-checklist.md）';
-  return ['改动核对清单（只提示）：', ...matches.map((m) => `  ${m.id} · ${m.title} — ${m.reason}`), '核对方法：kb/docs/reliability-checklist.md'].join('\n');
+/** `notes`: a line for each postmortem of the changed files. */
+export function formatChecklist(matches: Match[], notes: string[] = []): string {
+  return [
+    matches.length ? '改动核对清单（只提示）：' : '改动核对清单：没有命中',
+    ...matches.map((m) => `  ${m.id} · ${m.title} — ${m.reason}`),
+    ...(notes.length ? ['这些文件以前的复盘：', ...notes] : []),
+    `${matches.length ? '核对方法，和' : ''}难查的 bug 要不要写复盘：kb/docs/reliability-checklist.md`,
+  ].join('\n');
 }

@@ -67,7 +67,7 @@ import { scheduleReplyFiles } from './files/reply-files.ts';
 // (src/components/).
 
 import { and, eq } from 'drizzle-orm';
-import { markActive, markDeputySeen, markRead, sentEntrySeq } from './store.ts';
+import { markActive, markDeputySeen, markRead, openArtifact, sentEntrySeq } from './store.ts';
 import {
   answerGroup,
   create,
@@ -94,7 +94,9 @@ import {
   type WorkerDisplay,
   switchWorkerSession,
   rename,
+  type NoticeMuteInput,
   setGuidelines,
+  setNoticeMute,
   setQuotaAlerts,
   type AutopilotChange,
   setAutopilot,
@@ -218,7 +220,7 @@ export {
   type Tx,
 } from './host.ts';
 export type { BatchView, StatusRead, ThreadPage } from './reads.ts';
-export type { NoticeCheck, PurgedNotice } from './notices.ts';
+export { isNoticeMuted, type NoticeCheck, type PurgedNotice } from './notices.ts';
 export { THREAD_PAGE } from './reads.ts';
 export {
   SEARCHED_CALLS,
@@ -307,6 +309,8 @@ export interface Coordinators {
   markActive(id: string, user: string, at: string): void;
   readMarks(user: string, id?: string): ReadMarks;
   rename(id: string, title: string, scope?: CoordinatorTransaction): void;
+  /** Whether the user is told of its notices (kb/plans/2026-12-25-notification-sound/coordinator-mute.md). null: they are. */
+  setNoticeMute(id: string, mute: NoticeMuteInput, scope?: CoordinatorTransaction): void;
   /** Turns the quota alerts of the Coordinator on or off (kb/plans/2026-12-23-quota-alert.md). by: the user. */
   setQuotaAlerts(id: string, on: boolean, by: string, scope?: CoordinatorTransaction): void;
   /** Autopilot of the Coordinator, and how long a file waits while it is on (kb/plans/2026-12-24-autopilot). by: the user. */
@@ -361,6 +365,8 @@ export interface Coordinators {
   artifactPage(id: string, key: string): ReturnType<typeof readPage>;
   /** Every version in submission order. */
   artifacts(id: string): ReturnType<typeof readArtifacts>;
+  /** The user opened this version of a file; the first time is the one kept. False: no such version. */
+  markArtifactOpened(id: string, n: number, version: number): boolean;
   /** user.message attachments and worker.turn_end reply files of these entries. */
   entryFiles(id: string, seqs: number[]): ReturnType<typeof entryFiles>;
   replyFile(id: string, n: number): ReturnType<typeof readReplyFile>;
@@ -598,6 +604,7 @@ export function createCoordinators(host: CoordinatorsHost, options: Coordinators
       return new Map(rows.map(({ coordinatorId, seq, deputySeq }) => [coordinatorId, { seq: seq || null, deputySeq }]));
     },
     rename: (id, title, scope) => rename(ctx, id, title, scope),
+    setNoticeMute: (id, mute, scope) => setNoticeMute(ctx, id, mute, scope),
     setQuotaAlerts: (id, on, by, scope) => setQuotaAlerts(ctx, id, on, by, scope),
     setAutopilot: (id, change, by, scope) => setAutopilot(ctx, id, change, by, scope),
     setGuidelines: (id, lines, was) => setGuidelines(ctx, id, lines, was),
@@ -629,6 +636,11 @@ export function createCoordinators(host: CoordinatorsHost, options: Coordinators
     reviews: (id) => readReviews(ctx.db, id),
     reviewRequests: (id) => reviewRequests(ctx.db, id),
     artifacts: (id) => readArtifacts(ctx.db, id),
+    markArtifactOpened(id, n, version) {
+      const first = openArtifact(ctx.db, id, n, version, ctx.now());
+      if (first) ctx.changed(id);
+      return first !== null;
+    },
     entryFiles: (id, seqs) => entryFiles(ctx.db, id, seqs),
     replyFile: (id, n) => readReplyFile(ctx.db, id, n),
     questionReferences: (id) => questionReferences(ctx.db, id),

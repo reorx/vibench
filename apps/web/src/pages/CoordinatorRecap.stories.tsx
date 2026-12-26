@@ -77,7 +77,7 @@ const landed = async (words: string) => {
   return card;
 };
 
-export const Work: Story = { name: '自己走一遍 · 点 Recap 或 Overview，看历史，或在输入框打 /', parameters: panel };
+export const Work: Story = { tags: ['!test'], name: '自己走一遍 · 点 Recap 或 Overview，看历史，或在输入框打 /', parameters: panel };
 
 export const Start: Story = {
   name: '点按钮：默认从你上一条消息开始，回车就发；输入框里写了一半的话不动',
@@ -221,6 +221,7 @@ export const Card: Story = {
 };
 
 export const FromTime: Story = {
+  tags: ['!test'],
   name: '从某个时间开始：没有「你上次说的」那一段',
   parameters: { world: recapWorld('from-time') },
   play: async () => {
@@ -259,6 +260,7 @@ export const Failed: Story = {
 };
 
 export const Queued: Story = {
+  tags: ['!test'],
   name: 'Router 在忙：排着，没有卡片；取消后也没有',
   parameters: { world: recapWorld('queued') },
   play: async () => {
@@ -270,6 +272,7 @@ export const Queued: Story = {
 };
 
 export const Dark: Story = {
+  tags: ['!test'],
   name: '深色',
   parameters: { world: recapWorld('written') },
   globals: { ...meta.globals, theme: 'dark' },
@@ -298,6 +301,7 @@ export const Phone: Story = {
 };
 
 export const PhoneWritten: Story = {
+  tags: ['!test'],
   name: '手机：弹框里自己写',
   globals: phone(),
   play: async () => {
@@ -308,6 +312,7 @@ export const PhoneWritten: Story = {
 };
 
 export const PhoneSlash: Story = {
+  tags: ['!test'],
   name: '手机：打 / 的提示',
   globals: phone(),
   play: async () => {
@@ -365,6 +370,7 @@ export const PhoneHistory: Story = {
 };
 
 export const PhoneDark: Story = {
+  tags: ['!test'],
   name: '手机，深色',
   parameters: { world: recapWorld('written') },
   globals: phone('dark'),

@@ -3,6 +3,8 @@ import { createContext, Fragment, type MouseEvent, useContext } from 'react';
 import { namedArtifact, storedArtifact } from '@/lib/coordinator-artifacts.ts';
 import { type PastReviews, requestedFiles, reviewRows } from '@/lib/coordinator-reviews.ts';
 import type { ThreadEntry } from '@/lib/coordinator-thread.ts';
+import { bunchOf, requestWords } from '@/lib/report-kinds.ts';
+import { KindIcon } from './Artifacts.tsx';
 import { CancelButton } from './CancelMessage.tsx';
 import { Artifacts } from './parts.tsx';
 import { ReviewIcon } from './ReviewIcon.tsx';
@@ -44,14 +46,15 @@ export function ReviewCard({ entry }: { entry: ThreadEntry }) {
       onClick={clicked}
     >
       <div className="g-head">
-        <span>Coordinator 请你审阅 {files.length} 个文件</span>
+        <span>Coordinator {requestWords(bunchOf(files.map((id) => ({ kind: namedArtifact(id, list)?.kind ?? null }))))}</span>
       </div>
       <ul className="g-rows">
         {rows.map(({ id, opens, title, state, ask, result }) => {
           const onOpen = show(opens, state === 'waiting' && !ended);
+          const over = state === 'withdrawn' || state === 'again';
           return (
-            <li key={id} className={`g-row${state === 'withdrawn' || state === 'again' ? ' cancelled' : ''}`}>
-              <ReviewIcon state={state === 'again' ? 'withdrawn' : state} />
+            <li key={id} className={`g-row${over ? ' cancelled' : ''}`}>
+              <KindIcon of={namedArtifact(opens, list)} waits={state === 'waiting' && !ended} />
               {onOpen ? (
                 <button type="button" className="id" aria-label={`查看 ${opens}`} onClick={onOpen}>
                   {id}
@@ -63,7 +66,10 @@ export function ReviewCard({ entry }: { entry: ThreadEntry }) {
                 <span className="g-q">{title}</span>
                 {ask ? <span className="g-a">{ask}</span> : null}
                 {result ? (
-                  <span className={state === 'withdrawn' || state === 'again' ? 'g-why' : 'g-a'}>{result}</span>
+                  <span className={over ? 'g-why' : 'g-a'}>
+                    {state === 'waiting' ? null : <ReviewIcon state={over ? 'withdrawn' : state} named />}
+                    {result}
+                  </span>
                 ) : null}
               </span>
             </li>

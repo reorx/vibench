@@ -12,6 +12,7 @@ import { drizzle } from 'drizzle-orm/node-sqlite';
 import { and, asc, eq, gt } from 'drizzle-orm';
 import { type Config, loadConfig } from '../../src/config.ts';
 import { type Db, openDatabase } from '../../src/db/client.ts';
+import { reuseStatements } from '../../src/db/statements.ts';
 import { type RuntimeOptions, type Runtime, createRuntime, startRuntime } from '../../src/runtime.ts';
 import { FakeDispatcher, type FakeDispatcherOptions } from './fake-dispatcher.ts';
 import { FakeMachine } from './fake-machine.ts';
@@ -183,7 +184,8 @@ export function memoryDatabase(path: string): Db {
   client.deserialize(migrated);
   client.exec('PRAGMA busy_timeout = 5000');
   client.exec('PRAGMA foreign_keys = ON');
-  return drizzle({ client });
+  // As openDatabase does: one prepared statement for each SQL text, $client the connection itself.
+  return Object.assign(drizzle({ client: reuseStatements(client) as DatabaseSync }), { $client: client });
 }
 
 afterEach(async () => {

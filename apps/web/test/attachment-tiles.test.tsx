@@ -112,3 +112,24 @@ it('390px 的 Coordinator 横排格子里，删除按钮不遮住时间、序号
   expect(label.getBoundingClientRect().right).toBeLessThanOrEqual(remove.getBoundingClientRect().left);
   checkName(label);
 });
+
+it.each([true, false])('进度、排队、等重传、改传原图（横排 %s）', async (row) => {
+  const original = new File([new Uint8Array(Math.round(4.7 * 1024 * 1024))], 'camera.jpeg', { type: 'image/jpeg' });
+  const state = attachmentDraft(
+    [
+      { ...items[0]!, status: 'uploading', progress: 47 },
+      { ...items[1]!, status: 'uploading', held: 'queue' },
+      { ...items[2]!, status: 'uploading', held: 'connection' },
+      { ...items[0]!, key: 'photo', name: 'camera.jpg', original, size: 1100000 },
+    ],
+    { get: () => [], set: () => {} },
+  );
+  root = createRoot(document.body.appendChild(document.createElement('div')));
+  root.render(<AttachmentStrip {...strip} draft={state} row={row} />);
+  const body = within(document.body);
+  await body.findByText(/47%/);
+  expect(body.getByText(/排队中/)).toBeVisible();
+  expect(body.getByText(/等待重传/)).toBeVisible();
+  expect(body.getByText(/已缩小/)).toBeVisible();
+  expect(body.getByRole('button', { name: /改传原图 4.7 MB/ })).toBeVisible();
+});

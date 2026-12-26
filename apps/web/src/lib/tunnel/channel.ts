@@ -38,6 +38,7 @@ import { createInitiator, NoiseError, type SecureTransport } from '@vibench/nois
 // step, so records leave in nonce order; a send that fails destroys the tunnel.
 
 export interface SocketLike {
+  readonly bufferedAmount: number;
   binaryType: string;
   readonly readyState: number;
   onopen: (() => void) | null;
@@ -118,6 +119,10 @@ export class TunnelChannel {
     this.socket.onerror = () => {};
     if (!direct) this.limit(PAIR_MS);
     else if (direct.connectDeadline) this.limit(DIRECT_OPEN_MS, { kind: 'direct_unreachable' });
+  }
+
+  buffered(): number {
+    return this.socket.bufferedAmount;
   }
 
   /** Seals and sends a frame now. Throws when the tunnel is not ready or cannot take it; the tunnel is then gone. */

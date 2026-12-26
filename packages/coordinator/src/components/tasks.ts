@@ -1,6 +1,6 @@
 import { isBlank } from '@vibench/prompts';
 import { refuse } from '../refusal.ts';
-import { and, desc, eq, gt, inArray, isNull, lt, lte, min, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNull, lte, or, sql } from 'drizzle-orm';
 import type { Tx } from '../host.ts';
 import { crdBatches, crdTaskNotes, crdTasks, crdEntries, crdAssignments, crdWorkers, type TaskRow } from '../schema.ts';
 import { insertTask, insertTaskNote, NOT_MUTED, updateTask } from '../store.ts';
@@ -290,8 +290,24 @@ export function staleTaskApprovals(
   id: string,
   { task, turn, firstVisibleTurn }: { task?: number; turn?: number; firstVisibleTurn?: boolean } = {},
 ) {
+  // Seek to the first later turn per assignment in crd_entries_said. A join visits every later turn.
+  const later = tx
+    .select({ seq: crdEntries.seq })
+    .from(crdEntries)
+    .where(
+      and(
+        eq(crdEntries.coordinatorId, crdTasks.coordinatorId),
+        eq(crdEntries.from, crdAssignments.worker),
+        eq(crdEntries.kind, 'worker.turn_end'),
+        gt(crdEntries.seq, sql`max(${crdTasks.approvalEntry}, ${crdAssignments.entry})`),
+        firstVisibleTurn ? visibleToRouter() : undefined,
+        turn === undefined ? undefined : eq(crdEntries.seq, turn),
+      ),
+    )
+    .orderBy(crdEntries.seq)
+    .limit(1);
   const rows = tx
-    .select({ n: crdTasks.n, entry: firstVisibleTurn ? min(crdEntries.seq) : crdTasks.approvalEntry })
+    .select({ n: crdTasks.n, entry: firstVisibleTurn ? sql<number | null>`min(${later})` : crdTasks.approvalEntry })
     .from(crdTasks)
     .innerJoin(
       crdAssignments,
@@ -301,21 +317,13 @@ export function staleTaskApprovals(
       crdWorkers,
       and(eq(crdWorkers.coordinatorId, crdAssignments.coordinatorId), eq(crdWorkers.name, crdAssignments.worker)),
     )
-    .innerJoin(
-      crdEntries,
-      and(eq(crdEntries.coordinatorId, crdAssignments.coordinatorId), eq(crdEntries.from, crdAssignments.worker)),
-    )
     .where(
       and(
         eq(crdTasks.coordinatorId, id),
         eq(crdTasks.status, 'done'),
         isImplementer,
-        eq(crdEntries.kind, 'worker.turn_end'),
-        gt(crdEntries.seq, crdTasks.approvalEntry),
-        lt(crdAssignments.entry, crdEntries.seq),
-        firstVisibleTurn ? visibleToRouter() : undefined,
+        firstVisibleTurn ? undefined : sql`exists ${later}`,
         task === undefined ? undefined : eq(crdTasks.n, task),
-        turn === undefined ? undefined : eq(crdEntries.seq, turn),
       ),
     )
     .groupBy(crdTasks.n, crdTasks.approvalEntry)

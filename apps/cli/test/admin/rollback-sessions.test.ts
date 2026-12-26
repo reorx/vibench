@@ -9,13 +9,12 @@ import { readMarker, readState, writeState } from '../../src/admin/state.ts';
 import { recover, rollback } from '../../src/admin/upgrade.ts';
 import { upgrade } from '../../src/admin/upgrade-command.ts';
 import { buildPackage, readDb, readStore, storePath, writeDb, writeStore } from './support/fake-package.ts';
-import { installedOnce, instantHost } from './support/instant.ts';
+import { hostFolders, installedOnce, instantHost } from './support/instant.ts';
 import { tempDir } from '../support/run.ts';
 
 const work = tempDir('vb-rbs-');
 afterAll(() => work.remove());
-let count = 0;
-const root = () => join(work.path, String(++count));
+const root = hostFolders(work.path);
 
 const A = '0.16.0-local.202611130001';
 const B = '0.16.0-local.202611130002';

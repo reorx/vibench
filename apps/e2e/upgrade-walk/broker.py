@@ -50,7 +50,7 @@ NOT_LOADED = 113
 GONE_SECONDS = 40
 
 profile, account, worktree = sys.argv[1:4]
-# Made by scripts/remote-test-host.sh, on the machine that `pnpm test:remote` uses. There is no other way to say yes.
+# Made by scripts/remote-test-host.sh, on the machine that the root test commands use. There is no other way to say yes.
 TEST_MACHINE = account + '/vibench-remote/repo.git'
 jobs = {}
 lock = threading.Lock()

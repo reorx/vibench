@@ -305,7 +305,17 @@ function classify(tx: Tx, deviceId: string, groups: MonitoredProcess[], owners?:
   const result: Classified = { listed: [], unattributed: [] };
   for (const group of groups) {
     const { sessionId, pid, startedAt, agent, members, rssBytes, cpuPercent } = group;
-    const sample = { pid, startedAt, agent, members, rssBytes, cpuPercent };
+    const sample = {
+      pid,
+      startedAt,
+      agent,
+      members,
+      rssBytes,
+      cpuPercent,
+      // Left out by a dispatcher older than protocol v54.
+      command: group.busyCommand ?? null,
+      commandSince: group.busyStartedAt ?? null,
+    };
     let liveCoordinator = false;
     if (sessionId !== undefined && packages.has(sessionId) && owners) {
       const description = owners.sessions.describe(sessionId);

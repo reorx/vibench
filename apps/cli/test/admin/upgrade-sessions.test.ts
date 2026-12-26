@@ -10,7 +10,8 @@ import { diskProblem } from '../../src/admin/prepare.ts';
 import { waitSeconds } from '../../src/admin/upgrade.ts';
 import { upgrade } from '../../src/admin/upgrade-command.ts';
 import { readDb, readStore, storePath, writeStore } from './support/fake-package.ts';
-import { healthy, installedHost, type HostOptions } from './support/host.ts';
+import { healthy, type HostOptions } from './support/host.ts';
+import { instantInstalled } from './support/instant.ts';
 import { tempDir } from '../support/run.ts';
 
 const work = tempDir('vb-ses-');
@@ -20,11 +21,10 @@ const root = () => join(work.path, String(++count));
 
 const B = '0.16.0-local.202611130002';
 const C = '0.16.0-local.202611130003';
-const short = { config: { 'service.health_seconds': '2' } };
 
 /** Installed with a store of one migration and one session in it. */
 async function host(options: HostOptions = {}) {
-  const made = await installedHost(root(), { ...options, running: false });
+  const made = await instantInstalled(root(), { ...options, running: false });
   writeStore(made.home, { migrations: 1, rows: ['session'] });
   await made.services.start('server');
   await made.services.start('dispatcher');
@@ -35,9 +35,9 @@ const aside = (home: string) => readdirSync(dirname(storePath(home))).filter((na
 const copies = (home: string) =>
   readdirSync(join(home, 'backups')).filter((name) => existsSync(join(home, 'backups', name, 'device-store')));
 
-describe.concurrent('the store in an upgrade that fails', () => {
+describe('the store in an upgrade that fails', () => {
   test('migrated by a Dispatcher that then does not connect: put back, the migrated one kept aside', async () => {
-    const h = await host(short);
+    const h = await host();
     try {
       const b = h.build({ version: B, deviceMigrations: 2, store: 'migrate-then-exit' });
       await expect(upgrade(h.ctx, { from: b.archive, yes: true, force: false })).rejects.toThrow(
@@ -54,7 +54,7 @@ describe.concurrent('the store in an upgrade that fails', () => {
     } finally {
       await h.services.stopAll();
     }
-  }, 30_000);
+  });
 
   test('a new version that connects but cannot use the store has failed, with its reason', async () => {
     const h = await host();
@@ -71,10 +71,10 @@ describe.concurrent('the store in an upgrade that fails', () => {
     } finally {
       await h.services.stopAll();
     }
-  }, 30_000);
+  });
 });
 
-describe.concurrent('the store in an upgrade that goes through', () => {
+describe('the store in an upgrade that goes through', () => {
   test('a store that could not be used before does not have to be after', async () => {
     const h = await host({ installed: { store: 'broken' } });
     try {
@@ -84,7 +84,7 @@ describe.concurrent('the store in an upgrade that goes through', () => {
     } finally {
       await h.services.stopAll();
     }
-  }, 30_000);
+  });
 
   test('nor with a Server that does not tell', async () => {
     const h = await host();
@@ -95,7 +95,7 @@ describe.concurrent('the store in an upgrade that goes through', () => {
     } finally {
       await h.services.stopAll();
     }
-  }, 30_000);
+  });
 
   test('the copy is noted for rollback, and only the one of the last upgrade is kept', async () => {
     const h = await host();
@@ -116,7 +116,7 @@ describe.concurrent('the store in an upgrade that goes through', () => {
     } finally {
       await h.services.stopAll();
     }
-  }, 30_000);
+  });
 });
 
 describe('copying and putting back the files', () => {

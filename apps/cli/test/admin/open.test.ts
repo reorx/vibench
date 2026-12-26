@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { runAdmin } from '../../src/admin/cli.ts';
 import { writeMarker } from '../../src/admin/state.ts';
 import { fixedSystem } from './support/context.ts';
-import { installedHost, type HostOptions } from './support/host.ts';
+import { failureOf, installedHost, type HostOptions } from './support/host.ts';
 import { tempDir } from '../support/run.ts';
 
 const work = tempDir('vb-open-');
@@ -82,7 +82,7 @@ describe.concurrent('vibench open', () => {
   test('a Server that does not answer: no dead page, the address and where to look', async () => {
     const h = await host({ running: false });
     const { openCommand } = await import('../../src/admin/open.ts');
-    await expect(openCommand(h.ctx)).rejects.toThrow(
+    expect((await failureOf(openCommand(h.ctx))).message).toContain(
       `Vibench 的网页没有响应（${h.address}），没有打开浏览器。运行 vibench status 看后台服务，运行 vibench logs server 看报错`,
     );
     expect(h.opened).toEqual([]);

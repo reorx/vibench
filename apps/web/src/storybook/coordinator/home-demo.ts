@@ -54,6 +54,8 @@ export interface DemoCoordinator {
   quotaAlerts?: boolean;
   /** Autopilot as the user set it; none: off, 30 minutes. */
   autopilot?: CoordinatorMeta['autopilot'];
+  /** Its notifications are silenced, as `noticeMute` of the summary; none: they are not. */
+  noticeMute?: CoordinatorSummary['noticeMute'];
   issueIds?: string[];
   readSeq?: number;
   /** Up to which entry the user looked at what the deputy took. */
@@ -131,7 +133,7 @@ export function current(app: AppDemo): DemoCoordinator | null {
 
 /** What the server's list gives the home page, one row per Coordinator. */
 export function appRows(app: AppDemo): CoordinatorRow[] {
-  return app.coordinators.map(({ id, createdAt, demo, autopilot, deputySeenSeq }) => {
+  return app.coordinators.map(({ id, createdAt, demo, autopilot, noticeMute, deputySeenSeq }) => {
     const work = demo.work;
     const ended = work.life.state === 'ended';
     const last = work.entries.reduce<string | null>(
@@ -166,6 +168,7 @@ export function appRows(app: AppDemo): CoordinatorRow[] {
       attention,
       attentionCount: attention.length,
       autopilot: autopilot?.on ?? false,
+      noticeMute: noticeMute ?? null,
       deputyUnseen: deputyDecided(work.questions, deputySeenSeq ?? null).questions.length,
     };
   });

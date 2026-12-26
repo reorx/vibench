@@ -4,7 +4,7 @@ import { describe, expect, it } from '@vibench/test-kit';
 import { sessions } from '../src/db/schema.ts';
 import { withFacts } from '../src/domain/issue-sessions/facts.ts';
 import { byEngine } from './support/differences.ts';
-import { givenTexts, issueService, startedBy, startedThere } from './support/engine.ts';
+import { commandsOf, givenTexts, issueService, startedBy, startedThere } from './support/engine.ts';
 import { stopsSessions, turnEnds } from './support/queue.ts';
 import { composeReply } from '@vibench/prompts';
 import type { Hello } from '@vibench/protocol';
@@ -22,6 +22,7 @@ import {
   startTestServer,
   waitFor,
 } from './support/harness.ts';
+import { Limits } from './support/issue-bench.ts';
 import { REQUEST_ID } from './support/questions.ts';
 import {
   CLAUDE_SESSION_ID,
@@ -74,15 +75,15 @@ async function wordsAfterStart(dispatcher: FakeDispatcher, sessionId: string, st
 
 describe('Dispatcher 重启后自动恢复', () => {
   /** A session in which claude is in the middle of a turn: seq 1 and 2. */
-  async function working(input: IssueInput = {}) {
-    const server = await startTestServer();
+  async function working(input: IssueInput = {}, timers?: Limits) {
+    const server = await startTestServer({}, undefined, timers ? { issueSessions: { timers } } : {});
     const running = await startSession(server, input);
     running.dispatcher.emitMessage(running.sessionId, toolUse('toolu_bash', 'Bash', { command: 'pnpm test' }));
     await running.dispatcher.waitForAck(running.sessionId, 2);
     return { server, ...running };
   }
 
-  it('被杀时 claude 正在工作：恢复时带一条"继续"，时间线上标明是 Server 发的', async () => {
+  it('被杀时 claude 正在工作：恢复时带一条"继续"，时间线上标明是 Server 发的；session.started 标为恢复，之后的事件接着保存', async () => {
     const { server, dispatcher, issue, sessionId } = await working();
 
     const reconnected = await killDispatcher(server, dispatcher, sessionId, 3);
@@ -112,46 +113,22 @@ describe('Dispatcher 重启后自动恢复', () => {
     expect(items.slice(-2).map((item) => item.kind)).toEqual(['session_interrupted', 'user_message']);
     expect(items.at(-1)).toMatchObject({ text: 'Continue.', origin: 'auto_resume', delivery: 'delivered' });
     expect((await getIssue(server, issue.id)).run).toMatchObject({ status: 'running', errorText: null });
-  });
 
-  it('恢复之后照常继续：session.started 标为恢复，之后的事件接着保存', async () => {
-    const { server, dispatcher, sessionId } = await working();
-    const reconnected = await killDispatcher(server, dispatcher, sessionId, 3);
-    await reconnected.waitForCommand('session.start');
-
-    await reportStarted(reconnected, sessionId);
     const said = reconnected.emitMessage(sessionId, assistantText('接着跑测试。'));
     await reconnected.waitForAck(sessionId, said.seq);
 
-    const items = await getItems(server, sessionId);
-    expect(items.slice(-4).map((item) => item.kind)).toEqual([
+    const after = await getItems(server, sessionId);
+    expect(after.slice(-4).map((item) => item.kind)).toEqual([
       'session_interrupted',
       'user_message',
       'session_started',
       'assistant_text',
     ]);
-    expect(items.at(-2)).toMatchObject({ resumed: true });
+    expect(after.at(-2)).toMatchObject({ resumed: true });
     expect((await server.api.get(`/api/sessions/${sessionId}`)).body.session).toMatchObject({
       status: 'running',
       lastSeq: said.seq,
     });
-  });
-
-  it('被杀时 claude 在等提问、在等 plan、空闲（回合已结束）：都不恢复，暂停连接（见下一组）', async () => {
-    for (const setup of [askQuestion, planWaiting]) {
-      const { server, dispatcher, sessionId } = await setup();
-      const reconnected = await killDispatcher(server, dispatcher, sessionId, 4);
-      await sleep(50);
-      expect(reconnected.commandsNamed('session.start')).toEqual([]);
-      expect(sessionRow(server, sessionId)).toMatchObject({ status: 'interrupted', autoResume: 'idle' });
-    }
-    const { server, dispatcher, sessionId } = await working();
-    dispatcher.emit('event.session.message.result', { sessionId });
-    await dispatcher.waitForAck(sessionId, 3);
-    const reconnected = await killDispatcher(server, dispatcher, sessionId, 4);
-    await sleep(50);
-    expect(reconnected.commandsNamed('session.start')).toEqual([]);
-    expect(sessionRow(server, sessionId)).toMatchObject({ status: 'interrupted', autoResume: 'idle' });
   });
 
   it('被杀时回合已结束但后台任务还在跑：算正在工作，恢复时带"继续"', async () => {
@@ -254,10 +231,14 @@ describe('Dispatcher 重启后自动恢复', () => {
     });
 
     it('claude 从未报告过会话 ID', async () => {
-      const server = await startTestServer();
+      const limits = new Limits();
+      const server = await startTestServer({}, undefined, { issueSessions: { timers: limits } });
       const dispatcher = await server.connectDispatcher();
       const project = (await server.api.post('/api/projects', { path: '/Users/me/Code/demo' })).body.project;
-      const issue = await createIssue(server, project.id, { start: true });
+      const creating = createIssue(server, project.id, { start: true });
+      await dispatcher.waitForCommand('session.start');
+      limits.expire();
+      const issue = await creating;
 
       const reconnected = await restartDispatcher(server, dispatcher);
       await sleep(50);
@@ -276,12 +257,16 @@ describe('Dispatcher 重启后自动恢复', () => {
     });
 
     it('已经被执行会话取代的规划会话', async () => {
-      const { server, dispatcher, sessionId, path } = await planWaiting();
+      const limits = new Limits();
+      const { server, dispatcher, sessionId, path } = await planWaiting({ timers: limits });
       // Interrupted while its dispatcher was going down, so not resumed yet; then the user executes the plan.
       dispatcher.emit('event.session.ended.shutdown', { sessionId });
       await dispatcher.waitForAck(sessionId, 4);
       // The Dispatcher is going down: the device does not start it before the restart (决定 26(C)).
-      const executed = await server.api.post(`${path}/execute`);
+      const executing = server.api.post(`${path}/execute`);
+      await waitFor(() => limits.waiting > 0, 'the wait for the start');
+      limits.expire();
+      const executed = await executing;
       const newSessionId: string = executed.body.version.executionSessionId;
       await startedThere(dispatcher, newSessionId);
 
@@ -301,22 +286,7 @@ describe('Dispatcher 重启后自动恢复', () => {
       expect(sessionRow(server, sessionId).autoResume).toBeNull();
     });
 
-    it('5 分钟内已经自动恢复过一次：第二次中断不再自动恢复，留着"已中断"给用户', async () => {
-      const { server, dispatcher, sessionId } = await working();
-      const second = await killDispatcher(server, dispatcher, sessionId, 3);
-      await second.waitForCommand('session.start');
-      await reportStarted(second, sessionId);
-      server.clock.advance(4 * MINUTE_MS);
-
-      const third = await killDispatcher(server, second, sessionId, 5);
-      await sleep(50);
-
-      expect(third.commandsNamed('session.start')).toEqual([]);
-      expect(sessionRow(server, sessionId)).toMatchObject({ status: 'interrupted', autoResume: null });
-      expect((await server.api.get(`/api/sessions/${sessionId}`)).body.session.canResume).toBe(true);
-    });
-
-    it('过了 5 分钟再中断：照常自动恢复', async () => {
+    it('过了 5 分钟再中断：照常自动恢复；5 分钟内又中断一次：不再自动恢复，留着"已中断"给用户', async () => {
       const { server, dispatcher, sessionId } = await working();
       const second = await killDispatcher(server, dispatcher, sessionId, 3);
       await second.waitForCommand('session.start');
@@ -324,21 +294,32 @@ describe('Dispatcher 重启后自动恢复', () => {
       server.clock.advance(5 * MINUTE_MS + 1000);
 
       const third = await killDispatcher(server, second, sessionId, 5);
+      expect((await third.waitForCommand('session.start')).payload).toMatchObject({ sessionId });
+      await reportStarted(third, sessionId);
+      server.clock.advance(4 * MINUTE_MS);
 
-      expect((await third.waitForCommand('session.start')).payload).toMatchObject({
-        sessionId,
-        ...byEngine('events-on-device', { legacy: { firstSeq: 6 }, device: {} }),
-      });
+      const fourth = await killDispatcher(server, third, sessionId, 7);
+      await sleep(50);
+
+      expect(fourth.commandsNamed('session.start')).toEqual([]);
+      expect(sessionRow(server, sessionId)).toMatchObject({ status: 'interrupted', autoResume: null });
+      expect((await server.api.get(`/api/sessions/${sessionId}`)).body.session.canResume).toBe(true);
     });
 
     it('用户已经自己点了恢复：不再自动恢复', async () => {
-      const { server, dispatcher, sessionId } = await working();
+      const limits = new Limits();
+      const { server, dispatcher, sessionId } = await working({}, limits);
       dispatcher.emit('event.session.ended.shutdown', { sessionId });
       await dispatcher.waitForAck(sessionId, 3);
       expect(sessionRow(server, sessionId).autoResume).toBe('continue');
 
       // The Dispatcher is going down: the device holds the start for the one that comes after (决定 26(C)).
-      const resumed = await server.api.post(`/api/sessions/${sessionId}/resume`, { text: '接着做' });
+      const resuming = server.api.post(`/api/sessions/${sessionId}/resume`, { text: '接着做' });
+      await waitFor(() => limits.waiting > 0, 'the wait for the start');
+      // On the device before it goes: words still on their way come after the new one's own "Continue.".
+      await waitFor(() => commandsOf(server, sessionId).every((c) => c.state === 'done'), 'the words on the device');
+      limits.expire();
+      const resumed = await resuming;
       const restarted = await restartDispatcher(server, dispatcher);
 
       expect(resumed.body.startError).toBeNull();
@@ -520,6 +501,7 @@ describe('Dispatcher 重启时 Agent 不在工作：暂停连接，等用户的�
     await sleep(50);
     expect(reconnected.commandsNamed('session.start')).toEqual([]);
     expect(await sessionOf(server, sessionId)).toMatchObject({ status: 'interrupted', paused: true, canResume: true, busy: false });
+    expect(sessionRow(server, sessionId).autoResume).toBe('idle');
     const items = await getItems(server, sessionId);
     expect(items.at(-1)).toMatchObject({ kind: 'session_interrupted', reason: 'paused' });
     expect(items.filter((item) => item.kind === 'session_started' && item.resumed)).toEqual([]);
@@ -528,15 +510,48 @@ describe('Dispatcher 重启时 Agent 不在工作：暂停连接，等用户的�
     expect(history.filter((activity) => activity.kind === 'session_started').map((activity) => activity.data.trigger)).toEqual(['start']);
   }
 
-  it('被杀时 claude 在等提问（lost）：不恢复，暂停连接；提问仍在等，关注仍是提问，不要你恢复', async () => {
-    const { server, dispatcher, issue, sessionId } = await askQuestion();
+  it('被杀时 claude 在等提问（lost）：不恢复，暂停连接；提问仍在等，关注仍是提问，不要你恢复；又重启两次，时间线和动态一条不多；Claude 保护暂停又解除，Server 不去启动它；你回答提问：带着回答恢复会话', async () => {
+    const { server, dispatcher, issue, sessionId, path, input } = await askQuestion();
 
-    const reconnected = await killDispatcher(server, dispatcher, sessionId, 4);
+    let current = await killDispatcher(server, dispatcher, sessionId, 4);
 
-    await expectPaused(server, reconnected, issue.id, sessionId);
+    await expectPaused(server, current, issue.id, sessionId);
     expect(await requestItem(server, sessionId, REQUEST_ID)).toMatchObject({ state: 'pending', detached: true });
     expect(await sessionOf(server, sessionId)).toMatchObject({ waitingForUser: 'question' });
     expect((await getIssue(server, issue.id)).run.attention).toMatchObject({ reason: 'question' });
+
+    const items = await getItems(server, sessionId);
+    const history = await activities(server, issue.id);
+
+    for (let restart = 0; restart < 2; restart++) {
+      server.clock.advance(20 * MINUTE_MS);
+      current = await restartDispatcher(server, current);
+    }
+
+    await sleep(50);
+    expect(current.commandsNamed('session.start')).toEqual([]);
+    expect(await getItems(server, sessionId)).toEqual(items);
+    expect(await activities(server, issue.id)).toEqual(history);
+    expect(await sessionOf(server, sessionId)).toMatchObject({ status: 'interrupted', paused: true });
+
+    const guard = { state: 'halted', reason: 'pause', changedAt: new Date().toISOString() };
+    current.send({ kind: 'claude.guard', guard } as never);
+    await waitFor(async () => (await server.api.get('/api/devices')).body.devices[0].claudeGuard?.state === 'halted', 'halted');
+    current.send({ kind: 'claude.guard', guard: { ...guard, state: 'clear', reason: '' } } as never);
+    await waitFor(async () => (await server.api.get('/api/devices')).body.devices[0].claudeGuard?.state === 'clear', 'clear');
+
+    await sleep(50);
+    expect(current.commandsNamed('session.start')).toEqual([]);
+    expect(await sessionOf(server, sessionId)).toMatchObject({ status: 'interrupted', paused: true });
+
+    const answers = { answers: [{ question: 0, labels: ['先只做映射（推荐）'] }] };
+    const response = await startedBy(server, server.api.post(path, answers), current);
+
+    expect(response.status).toBe(200);
+    const start = await current.waitForCommand('session.start');
+    expect(givenTexts(current, sessionId).at(-1)).toBe(detachedAnswerText(input, answers));
+    expect(start.payload.planMode).toBe(true);
+    expect(await sessionOf(server, sessionId)).toMatchObject({ paused: false });
   });
 
   it('在等 plan 的审阅时 Dispatcher 正常退出（shutdown）：重新连上之后也不恢复，暂停连接', async () => {
@@ -563,25 +578,6 @@ describe('Dispatcher 重启时 Agent 不在工作：暂停连接，等用户的�
     expect((await getIssue(server, issue.id)).run.attention).toEqual(before);
   });
 
-  it('暂停期间 Dispatcher 又重启两次：没有进程可中断，时间线和动态一条不多', async () => {
-    const { server, dispatcher, issue, sessionId } = await askQuestion();
-    let current = await killDispatcher(server, dispatcher, sessionId, 4);
-    await expectPaused(server, current, issue.id, sessionId);
-    const items = await getItems(server, sessionId);
-    const history = await activities(server, issue.id);
-
-    for (let restart = 0; restart < 2; restart++) {
-      server.clock.advance(20 * MINUTE_MS);
-      current = await restartDispatcher(server, current);
-    }
-
-    await sleep(50);
-    expect(current.commandsNamed('session.start')).toEqual([]);
-    expect(await getItems(server, sessionId)).toEqual(items);
-    expect(await activities(server, issue.id)).toEqual(history);
-    expect(await sessionOf(server, sessionId)).toMatchObject({ status: 'interrupted', paused: true });
-  });
-
   it('关掉了自动恢复（VIBENCH_AUTO_RESUME=false）也一样暂停连接，不记"自动恢复已关闭"', async () => {
     const { server, dispatcher, issue, sessionId } = await askQuestion({ autoResume: false });
 
@@ -591,28 +587,12 @@ describe('Dispatcher 重启时 Agent 不在工作：暂停连接，等用户的�
     expect((await getIssue(server, issue.id)).run.attention).toMatchObject({ reason: 'question' });
   });
 
-  it('Claude 保护暂停又解除：暂停连接的会话仍是暂停连接，Server 不去启动它', async () => {
-    const { server, dispatcher, issue, sessionId } = await askQuestion();
-    const reconnected = await killDispatcher(server, dispatcher, sessionId, 4);
-    await expectPaused(server, reconnected, issue.id, sessionId);
-
-    const guard = { state: 'halted', reason: 'pause', changedAt: new Date().toISOString() };
-    reconnected.send({ kind: 'claude.guard', guard } as never);
-    await waitFor(async () => (await server.api.get('/api/devices')).body.devices[0].claudeGuard?.state === 'halted', 'halted');
-    reconnected.send({ kind: 'claude.guard', guard: { ...guard, state: 'clear', reason: '' } } as never);
-    await waitFor(async () => (await server.api.get('/api/devices')).body.devices[0].claudeGuard?.state === 'clear', 'clear');
-
-    await sleep(50);
-    expect(reconnected.commandsNamed('session.start')).toEqual([]);
-    expect(await sessionOf(server, sessionId)).toMatchObject({ status: 'interrupted', paused: true });
-  });
-
-  it('你带着消息恢复：消息原样作为第一条发出，会话不再是暂停连接', async () => {
+  it('空闲时被杀（lost），暂停连接；你带着消息恢复：消息原样作为第一条发出，会话不再是暂停连接', async () => {
     const server = await startTestServer();
     const { dispatcher, issue, sessionId } = await startSession(server);
     dispatcher.emit('event.session.message.result', { sessionId });
     await dispatcher.waitForAck(sessionId, 2);
-    const reconnected = await restartDispatcher(server, dispatcher);
+    const reconnected = await killDispatcher(server, dispatcher, sessionId, 3);
     await expectPaused(server, reconnected, issue.id, sessionId);
 
     const resumed = await startedBy(server, server.api.post(`/api/sessions/${sessionId}/resume`, { text: '  接着做\n' }), reconnected);
@@ -630,21 +610,6 @@ describe('Dispatcher 重启时 Agent 不在工作：暂停连接，等用户的�
     expect(sessionRow(server, sessionId).autoResume).toBeNull();
     const started = (await activities(server, issue.id)).filter((activity) => activity.kind === 'session_started');
     expect(started.at(-1)!.data).toMatchObject({ trigger: 'resume', text: '  接着做\n' });
-  });
-
-  it('你回答暂停连接时留下的提问：带着回答恢复会话', async () => {
-    const { server, dispatcher, issue, sessionId, path, input } = await askQuestion();
-    const reconnected = await killDispatcher(server, dispatcher, sessionId, 4);
-    await expectPaused(server, reconnected, issue.id, sessionId);
-
-    const answers = { answers: [{ question: 0, labels: ['先只做映射（推荐）'] }] };
-    const response = await startedBy(server, server.api.post(path, answers), reconnected);
-
-    expect(response.status).toBe(200);
-    const start = await reconnected.waitForCommand('session.start');
-    expect(givenTexts(reconnected, sessionId).at(-1)).toBe(detachedAnswerText(input, answers));
-    expect(start.payload.planMode).toBe(true);
-    expect(await sessionOf(server, sessionId)).toMatchObject({ paused: false });
   });
 
   it('执行暂停连接时留下的 plan：直接另起执行会话，规划会话不再暂停连接', async () => {

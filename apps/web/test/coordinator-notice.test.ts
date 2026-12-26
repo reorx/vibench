@@ -22,7 +22,7 @@ function landing(envelope: object): string {
 describe('a Coordinator notice', () => {
   it('a Question group waiting the second time: who asks, how many, how long; one tag for every time it is told', () => {
     expect(contentDisplay(coordinatorNotices.question, 'local', 0)).toEqual({
-      title: '结账页改版 · 2 个问题等你回答',
+      title: '2 个问题等你回答 · 结账页改版',
       body: 'checkout 问：支付先接 Stripe 还是 Adyen？\n已经等了 35 分钟',
       tag: `vibench:local:crd:${id}:question:Q2`,
       renotify: true,
@@ -34,7 +34,7 @@ describe('a Coordinator notice', () => {
       question: { forWorker: null, count: 1, askedEntry: 41, waitedMinutes: null },
     };
     expect(contentDisplay(first, 'rh_host', 0)).toMatchObject({
-      title: '结账页改版 · 有问题等你回答',
+      title: '有问题等你回答 · 结账页改版',
       body: '支付先接 Stripe 还是 Adyen？',
       tag: `vibench:rh_host:crd:${id}:question:Q2`,
     });
@@ -42,34 +42,34 @@ describe('a Coordinator notice', () => {
 
   it('a reply, a Flag, a stopped Router: their words and the place each opens', () => {
     expect(contentDisplay(coordinatorNotices.reply, 'local', 0)).toMatchObject({
-      title: '结账页改版 · Coordinator 回复了，事情都停下来了',
+      title: 'Coordinator 回复了，事情都停下来了 · 结账页改版',
       body: '三个 Task 都做完了，合并请求在 checkout 分支上。',
       path: paths.coordinator(id, { target: { kind: 'reply', n: 57 } }),
     });
     expect(
       contentDisplay({ ...coordinatorNotices.reply, reply: { why: 'answer', worker: null } }, 'local', 0),
     ).toMatchObject({
-      title: '结账页改版 · Coordinator 回复了你',
+      title: 'Coordinator 回复了你 · 结账页改版',
     });
     const worker = { ...coordinatorNotices.reply, reply: { why: 'worker', worker: 'checkout' } };
     expect(contentDisplay(worker, 'local', 0)).toMatchObject({
-      title: '结账页改版 · checkout 回复了你',
+      title: 'checkout 回复了你 · 结账页改版',
       path: `${paths.coordinator(id)}?worker=checkout`,
     });
     expect(contentDisplay(coordinatorNotices.flag, 'local', 0)).toMatchObject({
-      title: '结账页改版 · F1 挡住了进展',
+      title: 'F1 挡住了进展 · 结账页改版',
       body: '卡号不能经过我们的服务器',
       tag: `vibench:local:crd:${id}:flag:F1`,
       path: paths.coordinator(id, { target: { kind: 'flag', n: 1 } }),
     });
     expect(contentDisplay(coordinatorNotices.routerStopped, 'local', 0)).toMatchObject({
-      title: '新的 Coordinator · Coordinator 停下了，要你处理',
+      title: 'Coordinator 停下了，要你处理 · 新的 Coordinator',
       body: 'API Error: 500',
       path: paths.coordinator(id, { target: { kind: 'router' } }),
     });
     const waiting = { ...coordinatorNotices.routerStopped, text: '', router: { code: 'usage_limit', waiting: true } };
     expect(contentDisplay(waiting, 'local', 0)).toMatchObject({
-      title: '新的 Coordinator · Coordinator 在等额度，要你处理',
+      title: 'Coordinator 在等额度，要你处理 · 新的 Coordinator',
       body: '打开看看怎么继续',
     });
   });

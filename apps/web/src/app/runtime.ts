@@ -1,3 +1,6 @@
+import { attachmentName, uniqueAttachmentName } from '@vibench/connection/attachments';
+import { uploads } from '@/features/attachments/uploads.ts';
+import { photoToSend, measure } from '@/lib/photo.ts';
 import { createFormDock } from '@/features/form-dock/dock-store.ts';
 import { createKeptDraftStore } from '@/lib/coordinator-draft.ts';
 import { onlineManager, QueryCache, QueryClient } from '@tanstack/react-query';
@@ -26,7 +29,7 @@ import type { ShellUpdates } from '@/lib/shell-update.ts';
 import { type DisconnectResult, disconnectHost, pushCleaned, pushCleanupPending } from '@/lib/tunnel/disconnect.ts';
 import { offerFromHost } from './direct-path.ts';
 import { appInstall } from './install-prompt.ts';
-import { createPageOutbox } from './outbox.ts';
+import { createPageOutbox, pageConnection } from './outbox.ts';
 import { PageAlerts } from './page-alerts.ts';
 import { customSoundQuery } from './custom-sounds.ts';
 import { browserMicrophone } from './recorder.ts';
@@ -153,7 +156,16 @@ export const annotationDrafts = createAnnotationDrafts(localStorageOf, draftPict
 /** Sends what was done with files, their pictures first, in one message of the user's to the Router. */
 export const sendReview = createCommentSender({
   read: (id, { id: picture, from }) => (from ? api.readCoordinatorFile(id, from.file) : draftPictures.read(picture)),
-  upload: (picture, meta) => api.uploadAttachment(picture, meta),
+  upload: (picture, meta, taken) => {
+    const source = new File([picture], meta.name, { type: picture.type });
+    const ready = hosted.connection ? photoToSend(source) : Promise.resolve({ file: source });
+    return uploads.run(localId(), async (signal) => {
+      const { file } = await ready;
+      const name = uniqueAttachmentName(attachmentName(file.name), [...taken]);
+      const size = file === source ? meta : await measure(file);
+      return api.uploadAttachment(file, { ...size, name }, { signal });
+    });
+  },
   say: (id, attachments, target) => sync.coordinators.send(id, '', attachments, target),
   newId: localId,
 });
@@ -381,6 +393,7 @@ export function startRuntime(mode: RuntimeMode = { kind: 'local' }): void {
   sync.deck.setHost(mode.kind === 'hosted' ? 'host:' + mode.hostId : 'local');
   dock.start(mode.kind === 'hosted' ? `host:${mode.hostId}` : 'local');
   annotationDrafts.start(mode.kind === 'hosted' ? `host:${mode.hostId}` : 'local');
+  uploads.connect(pageConnection(stream));
   coordinatorOutbox.start(mode.kind === 'hosted' ? `host:${mode.hostId}` : 'local');
   window.addEventListener('storage', updateMarks.follow);
   window.addEventListener('storage', alertPrefs.follow);
@@ -485,6 +498,7 @@ export function forgetHost(): void {
   queryClient.getMutationCache().clear();
   drafts.clear();
   coordinatorDrafts.clear();
+  uploads.clear();
   coordinatorOutbox.clear();
   annotationDrafts.clear();
   flagReports.clear();

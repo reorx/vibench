@@ -11,12 +11,13 @@ const HEADER = `# Vibench 的 Coordinator 配置，对这台 Mac 上所有的 Pr
 `;
 
 /** The settings of the checks, at their defaults and each a # away from being the file's. */
-const CHECKS = `  # 工作时段：只在这些时段里看有没有 Flag 很久没更新，按这台 Mac 的时间。写成 [] 就一直不看。
+const CHECKS = `  # 工作时段：只在这些时段里看有没有 Flag 很久没更新、有没有交给你的文件你还没打开，按这台 Mac 的时间。写成 [] 就一直不看。
   # work_hours: ["09:00-13:00", "15:00-23:00"]
   # 定期检查：Task 或 Flag 停了多久，就让 Coordinator 看一下。单位是 m（分钟）、h（小时）、d（天）。
   # checks:
   #   task_after: 20m     # Task 多久没人做
   #   flag_every: 3h      # 在工作时段里，每隔多久看一遍 Flag
+  #   file_every: 1h      # 在工作时段里，每隔多久看一遍你还没打开的文件
   #   mute_task_max: 24h  # Coordinator 觉得该等的 Task，一次最多多久不再提
   #   mute_flag_max: 7d   # Coordinator 觉得该留着的 Flag，一次最多多久不再提
 `;

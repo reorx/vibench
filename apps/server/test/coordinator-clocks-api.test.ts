@@ -167,6 +167,20 @@ it('preserves all clock records in the Thread page and individual entries', asyn
       everyMs: 10_800_000,
       flags: [{ id: 'F1', openedAt: at, updatedAt: at, stale: false, finished: [{ id: 'T2', status: 'done' }] }],
     },
+    {
+      event: 'file_check',
+      everyMs: 3_600_000,
+      files: [
+        {
+          id: 'A2-3',
+          page: { kind: 'plan', done: 0, not_done: 0, not_checked: 0, needs_user: 1, planned: 2, unsure: 0, left_out: 1 },
+          task: { id: 'T1', status: 'doing' },
+          submittedAt: at,
+          dealt: { id: 'A2-1', state: 'comments' },
+        },
+        { id: 'A5-1', page: null, task: null, submittedAt: at, dealt: null },
+      ],
+    },
   ] satisfies Extract<CoordinatorEntryVNext, { kind: 'system.event' }>['content'][];
   const records = contents.map((content, index) => ({
     coordinatorId: id,

@@ -11,6 +11,7 @@
 .dk .dk-list .row:is(:hover, :focus-visible) .t1 { color: var(--text-1); }
 .dk .dk-list .row .id { color: inherit; }
 .dk .dk-list .t2, .dk .dk-numbers { color: var(--dk-muted); font-size: 12.5px; }
+.dk .dk-list .t2 .kw { color: var(--dk-item); }
 .dk .dk-numbers { margin-left: 8px; }
 .dk .dk-list .tm { min-width: 0; text-align: right; }
 .dk .dk-waits .tm { color: var(--amber); }
@@ -46,8 +47,8 @@
   color: var(--text-1);
 }
 .dk .dk-group-name .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dk .dk-group-name svg { flex: none; color: var(--dk-muted); }
-.dk .dk-group-name[aria-expanded='true'] svg { transform: rotate(90deg); }
+.dk .dk-group-name > svg { flex: none; color: var(--dk-muted); }
+.dk .dk-group-name[aria-expanded='true'] > svg { transform: rotate(90deg); }
 .dk .dk-group-name :is(.n, .pj) { flex: none; font-size: 12px; font-weight: 400; color: var(--dk-muted); }
 .dk .dk-group-name .pj { max-width: 40%; margin-left: auto; padding-left: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dk .dk-list-fold {

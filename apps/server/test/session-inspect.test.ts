@@ -1,4 +1,5 @@
 import { insertIssue } from './support/insert-issue.ts';
+import { memoryDatabase } from './support/harness.ts';
 import { describe, expect, it } from '@vibench/test-kit';
 import {
   type Entry,
@@ -11,7 +12,7 @@ import {
   readItems,
   summarize,
 } from '../src/cli/session-inspect.ts';
-import { type Db, openDatabase } from '../src/db/client.ts';
+import type { Db } from '../src/db/client.ts';
 import { categories, devices, projects, sessionItems, sessions } from '../src/db/schema.ts';
 
 // 会话检查工具：按会话 ID 读出一条会话的全部内容（Dispatcher 发来的事件、时间线上的条目、claude 自己的
@@ -78,7 +79,7 @@ const EVENTS: Array<{ name: string; payload: Record<string, unknown> }> = [
 ];
 
 function seed(): Db {
-  const db = openDatabase(':memory:');
+  const db = memoryDatabase(':memory:');
   db.insert(devices)
     .values({ id: 'dsp_mac', name: 'mac', version: '0.1.0', os: 'darwin', arch: 'arm64', createdAt: T0 })
     .run();

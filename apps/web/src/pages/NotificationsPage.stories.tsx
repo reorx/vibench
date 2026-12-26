@@ -81,6 +81,30 @@ const says =
 const press = (name: string) => async (canvasElement: HTMLElement) =>
   userEvent.click(await within(canvasElement).findByRole('button', { name }));
 
+/** Two of them muted, and an ended one that was. */
+const mutedCoordinators = (): Partial<World> => {
+  const coordinators = coordinatorWorld().coordinators!;
+  const until = new Date(real + 60 * 60_000).toISOString();
+  const mutes = { 'c-search': until, 'c-proc': null, 'c-release': null };
+  for (const [id, end] of Object.entries(mutes))
+    coordinators.find((each) => each.id === id)!.noticeMute = { until: end, since: ago(0) };
+  return { coordinators };
+};
+const unmutes: Story['play'] = async ({ canvasElement }) => {
+  const canvas = within(canvasElement);
+  const section = await canvas.findByRole('region', { name: '静音中的 Coordinator' });
+  const rows = () => within(section).getAllByRole('listitem').map((row) => row.querySelector('p')!.textContent);
+  await expect(rows().map((words) => words!.replace(/\d\d:\d\d$/, '…')).sort()).toEqual([
+    '通知已静音，到今天 …',
+    '通知已静音，直到取消',
+  ]);
+  const end = () => within(section).getAllByRole('button', { name: /^取消静音/ })[0]!;
+  await userEvent.click(end());
+  await waitFor(() => expect(rows()).toHaveLength(1));
+  await userEvent.click(end());
+  await waitFor(() => expect(canvas.queryByRole('region', { name: '静音中的 Coordinator' })).toBeNull());
+};
+
 // Storybook merges a story's parameters into the file's: the world is each story's own, never the file's.
 export const On: Story = { name: '收得到', parameters: holding(on), play: says('会收到通知') };
 export const OnPhone: Story = {
@@ -88,6 +112,18 @@ export const OnPhone: Story = {
   globals: phone,
   parameters: holding(onPhone),
   play: says('会收到通知'),
+};
+
+export const Muted: Story = { name: '有静音着的 Coordinator', parameters: holding(on, mutedCoordinators()) };
+export const MutedPhone: Story = {
+  name: '手机：有静音着的 Coordinator',
+  globals: phone,
+  parameters: holding(onPhone, mutedCoordinators()),
+};
+export const Unmuted: Story = {
+  name: '一个个取消静音，全取消后这一块不见了',
+  parameters: holding(on, mutedCoordinators()),
+  play: unmutes,
 };
 
 export const Off: Story = {

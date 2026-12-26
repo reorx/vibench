@@ -20,6 +20,7 @@ import type {
   CoordinatorThreadPage,
   CoordinatorThreadQuery,
   CoordinatorUpdatedEvent,
+  UpdateCoordinatorInput,
 } from './api/types.ts';
 import { takeoverConflict } from './coordinator-error.ts';
 import { type Outgoing, outgoingInput } from './coordinator-outbox.ts';
@@ -64,6 +65,7 @@ export type CoordinatorApi = Pick<
   | 'markCoordinatorActive'
   | 'markCoordinatorRead'
   | 'markCoordinatorDeputySeen'
+  | 'markCoordinatorArtifactOpened'
   | 'inspectContext'
   | 'getCoordinatorThread'
   | 'getCoordinatorEntry'
@@ -186,6 +188,8 @@ export class CoordinatorSync {
   private listWatchers = 0;
   private readonly records = new WeakMap<CoordinatorOverview, OverviewRecord>();
   private readonly awaitingRead = new Set<string>();
+  /** The versions of files the server was told the user opened. */
+  private readonly opened = new Set<string>();
   private readonly watched = new Map<string, number>();
   private readonly sessions = new Map<string, number>();
   /** The first seq each open Thread has in view, for what a long catch-up reads first. */
@@ -310,6 +314,22 @@ export class CoordinatorSync {
     this.storeMarks(id, { deputySeenSeq, deputyUnseen: 0 });
     // Their rows have the count only: no push says it changed.
     void this.queryClient.invalidateQueries({ queryKey: queryKeys.deck.allCoordinators });
+  }
+
+  /**
+   * The viewer shows this version of a file. Told once; what changes with it comes with the push. One that failed is
+   * told again when it is shown again.
+   */
+  async markArtifactOpened(id: string, { n, version }: { n: number; version: number }): Promise<void> {
+    const key = `${id} A${n}-${version}`;
+    if (this.opened.has(key)) return;
+    this.opened.add(key);
+    try {
+      await this.api.markCoordinatorArtifactOpened(id, { n, version });
+    } catch (error) {
+      this.opened.delete(key);
+      throw error;
+    }
   }
 
   private storeMarks(id: string, marks: Marks): void {
@@ -741,6 +761,11 @@ export class CoordinatorSync {
     return this.partsCommand(id, () => this.api.updateCoordinator(id, { quotaAlerts: on }));
   }
 
+  /** `null` turns its notifications on again, on every device. */
+  setNoticeMute(id: string, noticeMute: UpdateCoordinatorInput['noticeMute']): Promise<void> {
+    return this.partsCommand(id, () => this.api.updateCoordinator(id, { noticeMute }));
+  }
+
   /** Refused because they changed elsewhere: rejects once the list as it is now is on the page. */
   async setGuidelines(id: string, input: CoordinatorGuidelinesInput): Promise<void> {
     try {
@@ -855,6 +880,7 @@ export class CoordinatorSync {
     this.dropRuns();
     this.early.clear();
     this.cancels.clear();
+    this.opened.clear();
   }
 
   /** Another server, another cache (the stories, between one and the next). */

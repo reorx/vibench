@@ -163,6 +163,7 @@ describe('the words said in a Worker’s session', () => {
       { coordinatorId: id, sessionId: t.session() },
       'submit_artifact',
       {
+        kind: 'other',
         path: 'notes.md',
         title: 'Notes',
       },
@@ -477,7 +478,7 @@ describe('the reads that find things (T33)', () => {
     const worker = { coordinatorId: id, sessionId: t.session() };
     const does = (tool: string, args: unknown) => w.coordinators.callToolAsync(worker, tool, args);
     expect((await does('create_task', { title: 'pzx-task', content: 'Translate the rest.' })).ok).toBe(true);
-    expect((await does('submit_artifact', { path: 'left.md', title: 'pzx-artifact' })).ok).toBe(true);
+    expect((await does('submit_artifact', { kind: 'other', path: 'left.md', title: 'pzx-artifact' })).ok).toBe(true);
     expect((await does('comment_issue', { issue: 1, text: 'pzx-comment' })).ok).toBe(true);
     w.device.emitAll(t.session(), [
       claude.text(REPLY),

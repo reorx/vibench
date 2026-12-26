@@ -135,6 +135,7 @@ export const TitleMenu: Story = {
     // The file's values where it has them, the server's defaults for the rest.
     await expect(section.getByText('10:00-12:30、14:00-22:00')).toBeVisible();
     await expect(section.getByText('Task 30 分钟没人做、Flag 3 小时没更新，就让 Coordinator 看一下')).toBeVisible();
+    await expect(section.getByText('交给你看的文件超过 1 个工作小时没打开过，也让它看一下')).toBeVisible();
     await userEvent.click(section.getByRole('button', { name: '展开 1 个' }));
     const role = section.getByRole('list', { name: 'Roles' });
     await expect(role).toHaveTextContent('跳过了 neon/high，这台设备上没有');

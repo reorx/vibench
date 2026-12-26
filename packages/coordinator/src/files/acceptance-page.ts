@@ -10,6 +10,7 @@ import {
   type PageRecord,
   type PageResult,
 } from '@vibench/prompts';
+import { parseArtifactId } from '../components/artifacts.ts';
 import type { AcceptancePage, PageItem, PageShown } from '../types.ts';
 import { baseName } from './paths.ts';
 
@@ -82,7 +83,8 @@ export function checkPage(bytes: Uint8Array, kind: PageKind, title: string, forU
   const problems: PageProblem[] = [
     ...wordsProblems(title, PAGE_LIMITS.title, { field: 'title' }),
     ...(value.format === 1 ? [] : [{ at: { field: 'format' }, kind: 'format' } as const]),
-    ...unknownFields(value, ['format', 'summary', 'items', ...(kind === 'plan' ? ['plan'] : [])], {}),
+    ...unknownFields(value, ['format', 'summary', 'items', kind === 'plan' ? 'plan' : 'follows'], {}),
+    ...(kind === 'acceptance' ? followsProblems(value.follows) : []),
     ...wrongPlan,
     ...wordsProblems(value.summary, PAGE_LIMITS.summary, { field: 'summary' }),
     ...itemsProblems(items, kind),
@@ -94,6 +96,11 @@ export function checkPage(bytes: Uint8Array, kind: PageKind, title: string, forU
     ...(kind === 'plan' && !wrongPlan.length && { plan: value.plan as string }),
     problems,
   };
+}
+
+function followsProblems(follows: unknown): PageProblem[] {
+  if (follows === undefined || (typeof follows === 'string' && parseArtifactId(follows)?.version)) return [];
+  return [{ at: {}, kind: 'invalid_follows' }];
 }
 
 function planProblems(plan: unknown): PageProblem[] {
@@ -289,9 +296,13 @@ export function pageForUser(page: AcceptancePage): string | null {
 const kindOf = (shown: PageShown) => ('image' in shown ? 'image' : 'text');
 
 /** The page as the turn that submitted it records it: all its words, but only the kind of what it shows. */
-export function pageRecord({ plan, summary, items }: AcceptancePage): PageRecord {
+export function pageRecord(
+  { plan, summary, items }: AcceptancePage,
+  follows: PageRecord['follows'] | null,
+): PageRecord {
   return {
     ...(plan !== undefined && { plan }),
+    ...(follows && { follows }),
     summary,
     items: items.map(({ id, title, result, note, before, now, after }) => ({
       id,

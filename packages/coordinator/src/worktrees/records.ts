@@ -14,7 +14,10 @@ import type { RelatedUse } from './usage.ts';
 // What is recorded of the worktrees (crd_worktrees, crd_worktree_uses), for the tools, the reads and the clock.
 
 /** The key of a name in the repository of this Coordinator. */
-export const worktreeKey = ({ deviceId, cwd }: Pick<CoordinatorRow, 'deviceId' | 'cwd'>, name: string): WorktreeKey => ({
+export const worktreeKey = (
+  { deviceId, cwd }: Pick<CoordinatorRow, 'deviceId' | 'cwd'>,
+  name: string,
+): WorktreeKey => ({
   deviceId,
   repoPath: cwd,
   name,
@@ -56,6 +59,23 @@ export function standingWorktrees(tx: Tx): WorktreeRow[] {
   return tx.select().from(crdWorktrees).where(isNull(crdWorktrees.recycledAt)).all();
 }
 
+export const containsCwd = (path: string, cwd: string): boolean => cwd === path || cwd.startsWith(path + '/');
+
+/** Prefer a standing record, then the closest containing directory, then the most recent removal. */
+export function deviceWorktrees(tx: Tx, deviceId: string, recycled = false): WorktreeRow[] {
+  return tx
+    .select()
+    .from(crdWorktrees)
+    .where(and(eq(crdWorktrees.deviceId, deviceId), recycled ? undefined : isNull(crdWorktrees.recycledAt)))
+    .all()
+    .sort(
+      (a, b) =>
+        Number(!!a.recycledAt) - Number(!!b.recycledAt) ||
+        b.path.length - a.path.length ||
+        (b.recycledAt ?? '').localeCompare(a.recycledAt ?? ''),
+    );
+}
+
 /** Those that are there, or the recycled ones too, which this Worker made, was opened in or registered to use, by name. */
 export function worktreesOfWorker(
   tx: Tx,
@@ -69,11 +89,22 @@ export function worktreesOfWorker(
     .where(and(eq(crdWorktreeUses.coordinatorId, coordinator.id), eq(crdWorktreeUses.worker, worker)))
     .all()
     .map(({ name }) => name);
-  return names.length ? projectWorktrees(tx, coordinator, recycled).filter(({ name }) => names.includes(name)) : [];
+  const session = tx
+    .select({ cwd: crdWorkers.cwd })
+    .from(crdWorkers)
+    .where(and(eq(crdWorkers.coordinatorId, coordinator.id), eq(crdWorkers.name, worker)))
+    .get();
+  return deviceWorktrees(tx, coordinator.deviceId, recycled)
+    .filter(
+      (row) =>
+        (row.repoPath === coordinator.cwd && names.includes(row.name)) ||
+        (session && containsCwd(row.path, session.cwd)),
+    )
+    .sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /** The uses of these worktrees with how each Worker and Coordinator stands, by worktreeId, the earliest first. */
-export function relatedUses(tx: Tx, rows: readonly WorktreeKey[]): Map<string, RelatedUse[]> {
+export function relatedUses(tx: Tx, rows: readonly WorktreeRow[]): Map<string, RelatedUse[]> {
   const uses = new Map<string, RelatedUse[]>(rows.map((row) => [worktreeId(row), []]));
   if (!rows.length) return uses;
   const u = crdWorktreeUses;
@@ -113,7 +144,44 @@ export function relatedUses(tx: Tx, rows: readonly WorktreeKey[]): Map<string, R
       coordinator: { title, open: status === 'open', endedAt },
       archivedAt,
     });
+  // Sessions opened with cwd may predate even the worktree's registration. Read once per batch, across projects.
+  const byDevice = Map.groupBy(rows, (row) => row.deviceId);
+  const sessions = tx
+    .select({
+      deviceId: crdCoordinators.deviceId,
+      coordinatorId: crdWorkers.coordinatorId,
+      title: crdCoordinators.title,
+      status: crdCoordinators.status,
+      endedAt: crdCoordinators.endedAt,
+      worker: crdWorkers.name,
+      cwd: crdWorkers.cwd,
+      at: crdWorkers.createdAt,
+      archivedAt: crdWorkers.archivedAt,
+    })
+    .from(crdWorkers)
+    .innerJoin(crdCoordinators, eq(crdCoordinators.id, crdWorkers.coordinatorId))
+    .where(inArray(crdCoordinators.deviceId, [...byDevice.keys()]))
+    .all();
+  for (const { deviceId, coordinatorId, title, status, endedAt, worker, cwd, at, archivedAt } of sessions) {
+    for (const row of byDevice.get(deviceId)!) {
+      if (!containsCwd(row.path, cwd)) continue;
+      const of = uses.get(worktreeId(row))!;
+      if (of.some((u) => u.how === 'opened' && u.coordinatorId === coordinatorId && u.worker === worker)) continue;
+      of.push({
+        coordinatorId,
+        worker,
+        how: 'opened',
+        at,
+        archivedAt,
+        coordinator: { title, open: status === 'open', endedAt },
+      });
+    }
+  }
+  for (const of of uses.values()) of.sort((a, b) => a.at.localeCompare(b.at));
   return uses;
 }
 
-export const usesOf = (tx: Tx, key: WorktreeKey): RelatedUse[] => relatedUses(tx, [key]).get(worktreeId(key))!;
+export function usesOf(tx: Tx, key: WorktreeKey | WorktreeRow): RelatedUse[] {
+  const row = 'path' in key ? key : worktreeRow(tx, key);
+  return row ? relatedUses(tx, [row]).get(worktreeId(row))! : [];
+}

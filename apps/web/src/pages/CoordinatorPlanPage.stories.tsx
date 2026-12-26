@@ -6,6 +6,7 @@ import { BUNDLES_ID, bundlesWorld } from '@/storybook/scenes/coordinator-artifac
 import {
   CHECK,
   CLEARED,
+  MADE,
   PLANS_ID,
   plansWorld,
   QUIET,
@@ -15,7 +16,7 @@ import {
 } from '@/storybook/scenes/coordinator-plan-page.ts';
 import { CoordinatorsPage } from './CoordinatorsPage.tsx';
 
-// Plan pages (kb/docs/coordinator/ui/02-work.md「plan 页」), and annotations in the Markdown files that came along with
+// Plan pages (kb/docs/coordinator/ui/02-work.md「方案页」), and annotations in the Markdown files that came along with
 // an Artifact (「写意见」), through the app's routes and data layer, on the desktop and the phone. The rest of the viewer
 // is told by the stories of the acceptance pages and of the annotations.
 
@@ -23,7 +24,7 @@ const wide = { viewport: { value: 'wide', isRotated: false } };
 const phone = { viewport: { value: 'phone', isRotated: false } };
 
 const meta = {
-  title: 'Coordinator/plan 页',
+  title: 'Coordinator/方案页',
   id: 'coordinator-plan-page',
   component: CoordinatorsPage,
   parameters: { url: paths.coordinator(PLANS_ID), world: plansWorld('all') },
@@ -33,7 +34,8 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Work: Story = {
-  name: '自己走一遍 · 六页都在：三份例子、改过的一版、没有要你看的、已清理的',
+  tags: ['!test'],
+  name: '自己走一遍 · 七页都在：三份例子、改过的一版、没有要你看的、已清理的和照它做完的结果',
 };
 
 const LONG = { timeout: 4000 };
@@ -86,10 +88,10 @@ const reading = (heading: string) =>
 const INDEX_HEADING = '消息搜索：「我的消息」改成搜整个历史的入口';
 const THREAD_HEADING = '一期：在 Thread 里搜';
 const wholePlan = async () => {
-  await userEvent.click(within(dialog()).getByRole('button', { name: '打开完整的 plan' }));
+  await userEvent.click(within(dialog()).getByRole('button', { name: '打开完整的方案' }));
   await reading(INDEX_HEADING);
 };
-const back = (to: string) => userEvent.click(within(dialog()).getByRole('button', { name: `返回 ${to}` }));
+const back = (to: string) => userEvent.click(within(dialog()).getByRole('button', { name: to === '方案' ? '返回方案' : `返回 ${to}` }));
 
 /** Selects a passage as the browser does: a press, the selection, the release; then writes on it. */
 async function annotate(quote: string, words: string) {
@@ -127,11 +129,11 @@ const say = async (page: HTMLElement, id: string, words: string) => {
 export const Examples: Story = {
   name: '三份例子：还没开始做、要你看哪几项；空心圈；现在和做完以后；没把握的摊开，这次不做的点开；没有要你看也没有没把握的',
   play: async () => {
-    expect(await waitFor(() => within(row(SEARCH)).getByRole('img', { name: 'plan 页' }), LONG)).toBeVisible();
+    expect(await waitFor(() => within(row(SEARCH)).getByRole('img', { name: '方案' }), LONG)).toBeVisible();
     expect(row(SEARCH)).not.toHaveTextContent('另带');
     let page = await open(SEARCH);
     expect(strip(page)).toHaveClass('on');
-    expect(strip(page)).toHaveTextContent('还没开始做 · 要你看 3 项结果从新到旧排，最新的在最上面 · ');
+    expect(strip(page)).toHaveTextContent('方案还没开始做，等你批准要你看 3 项结果从新到旧排，最新的在最上面 · ');
     expect(told(page)).toEqual([
       'C1',
       '先替你选好的，要改就写意见。点 LGTM 是同意这一整页',
@@ -158,21 +160,21 @@ export const Examples: Story = {
     await shut(page);
 
     page = await open(CHECK);
-    expect(strip(page)).toHaveTextContent('还没开始做 · 要你看 3 项');
+    expect(strip(page)).toHaveTextContent('还没开始做，等你批准要你看 3 项');
     await shut(page);
     page = await open(SQLITE);
-    expect(strip(page)).toHaveTextContent('还没开始做 · 要你看 2 项');
+    expect(strip(page)).toHaveTextContent('还没开始做，等你批准要你看 2 项');
     await shut(page);
 
     page = await open(QUIET);
     expect(strip(page)).not.toHaveClass('on');
-    expect(strip(page)).toHaveTextContent('还没开始做 · 没有要你判断的');
+    expect(strip(page)).toHaveTextContent('还没开始做，等你批准没有要你判断的。点 LGTM 是同意照这一页做');
     expect(told(page)).toEqual(['C1', '另外还会做的', 'C2', '没把握Worker 说没有', 'C3']);
   },
 };
 
 export const Revised: Story = {
-  name: '改过的一版：你提过意见的项在最前，写着「你上次说」，对完整的 plan 说的写明是哪一段；清理过的只剩文字，完整的 plan 也说已清理',
+  name: '改过的一版：你提过意见的项在最前，写着「你上次说」，对完整的方案说的写明是哪一段；清理过的只剩文字，完整的方案也说已清理',
   play: async () => {
     let page = await open(REVISED);
     expect(told(page)).toEqual([
@@ -188,7 +190,7 @@ export const Revised: Story = {
     const quotes = [...page.querySelectorAll('.ap-main > .ap-quote')].map(({ textContent }) => textContent);
     expect(quotes).toEqual([
       '你上次说：只要手机上有通知，网页上先不弹。',
-      '你上次说：跑测试的时候单独算。说的是完整的 plan 里这一段：10 分钟没有新的输出，就算没动静',
+      '你上次说：跑测试的时候单独算。说的是完整的方案里这一段：10 分钟没有新的输出，就算没动静',
       '你上次说：这个不要。说的是 C3「网页开着时再弹一个提示」。这一版没有写到它。',
     ]);
     // The version before keeps its words, on the colour of an older one.
@@ -197,26 +199,33 @@ export const Revised: Story = {
     // Until the menu has faded out, the viewer under it is hidden from the roles.
     await waitFor(() => expect(body.queryByRole('menu')).toBeNull(), LONG);
     await waitFor(() => expect(strip(page)).toHaveClass('old'), LONG);
-    expect(strip(page)).toHaveTextContent('还没开始做 · ');
+    expect(strip(page)).toHaveTextContent('方案旧版');
     await shut(page);
 
+    await userEvent.click(body.getByRole('button', { name: /显示其余/ }));
     page = await open(CLEARED);
     expect(item(page, 'C1')).toHaveTextContent('现在图已清理做完以后图已清理');
-    // They agreed to it: what became of the work since is not known here.
-    expect(strip(page)).toHaveTextContent(`你 LGTM 的是 ${CLEARED}`);
+    // A plan they agreed to, and made: it is not a result for that, and says which file is.
+    expect(strip(page)).toHaveTextContent(/^方案你.+ 批准了/);
     expect(strip(page)).toHaveTextContent('要你看 1 项');
-    expect(strip(page)).not.toHaveTextContent('还没开始做');
+    expect(strip(page)).toHaveTextContent(`做完的结果 ${MADE}`);
     expect(strip(page)).not.toHaveClass('on');
-    await userEvent.click(within(page).getByRole('button', { name: '打开完整的 plan' }));
+    await userEvent.click(within(page).getByRole('button', { name: '打开完整的方案' }));
     await waitFor(() => expect(within(page).getByText(/^内容已在.*清理$/)).toBeVisible(), LONG);
     expect(page).not.toHaveTextContent('原文件在');
-    await back('plan 页');
+    await back('方案');
+    await viewer(CLEARED);
+    await userEvent.click(within(strip(page)).getByRole('button', { name: `打开 ${MADE}` }));
+    await waitFor(() => expect(dialog().querySelector('.rv-head')).toHaveTextContent(MADE), LONG);
+    expect(strip(dialog())).toHaveTextContent('结果已经做完');
+    expect(strip(dialog())).toHaveTextContent(`照你批准的方案 ${CLEARED} 做的`);
+    await userEvent.click(within(strip(dialog())).getByRole('button', { name: `打开 ${CLEARED}` }));
     await viewer(CLEARED);
   },
 };
 
 export const WholePlan: Story = {
-  name: '打开完整的 plan：图在，链接打开同目录的文档，一层层返回，那一页还是离开时的样子；「在新窗口打开」开的是正在看的那个文件',
+  name: '打开完整的方案：图在，链接打开同目录的文档，一层层返回，那一页还是离开时的样子；「在新窗口打开」开的是正在看的那个文件',
   parameters: { world: plansWorld('one') },
   play: async () => {
     const page = await open(SEARCH);
@@ -245,7 +254,7 @@ export const WholePlan: Story = {
     expect(away()).toBe(paths.coordinatorArtifact(PLANS_ID, SEARCH, THREAD));
     await back(INDEX);
     await reading(INDEX_HEADING);
-    await back('plan 页');
+    await back('方案');
     await viewer(SEARCH);
     expect(away()).toBe(paths.coordinatorArtifact(PLANS_ID, SEARCH));
     expect(area.scrollTop).toBe(left);
@@ -318,7 +327,7 @@ export const Together: Story = {
   play: async () => {
     const page = await open(CHECK);
     await say(page, 'C1', '改成 30 分钟');
-    await userEvent.click(within(page).getByRole('button', { name: '打开完整的 plan' }));
+    await userEvent.click(within(page).getByRole('button', { name: '打开完整的方案' }));
     await reading('没人管的 Task 和 Flag，到点提醒 Coordinator');
     await annotate('在等用户回答', '等多久都算？');
     await annotate('每个 Task 单独计时', '换了 Worker 要不要重新计时？');
@@ -367,7 +376,7 @@ export const Bundle: Story = {
 };
 
 export const Phone: Story = {
-  name: '手机：整页不用左右滑；打开完整的 plan、选中一段写批注、从意见里回到那一处，和对页的一起发',
+  name: '手机：整页不用左右滑；打开完整的方案、选中一段写批注、从意见里回到那一处，和对页的一起发',
   globals: phone,
   parameters: { url: paths.coordinatorArtifact(PLANS_ID, SEARCH), world: plansWorld('one') },
   play: async () => {
@@ -382,7 +391,7 @@ export const Phone: Story = {
     // What is over the page on a phone is the page's own.
     expect(strip(page)).not.toBeVisible();
     await annotate(SAME, '繁体也要搜得到');
-    await back('plan 页');
+    await back('方案');
     await viewer(SEARCH);
     await userEvent.click(within(page).getByRole('button', { name: '2 条意见' }));
     const sheet = await body.findByRole('dialog', { name: /^意见/ }, LONG);

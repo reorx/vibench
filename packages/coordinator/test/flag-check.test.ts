@@ -13,6 +13,7 @@ import { seam, type WorldOptions } from './support/world.ts';
 // The look at the open Flags in the user's working hours (kb/plans/2026-12-22-coordinator-self-check.md,
 // acceptance criteria 11 to 15 for the Flags): the rule alone, then through the whole package.
 // The hours: work-hours.test.ts.
+// One Router, the scripted: that the harness does the same is both.test.ts.
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -96,12 +97,9 @@ describe('the look at the Flags', () => {
   it('finds nothing where there is no Flag', () => expect(found()).toEqual([]));
 });
 
-const ROUTERS = ['the harness', 'the scripted Router'] as const;
-type Kind = (typeof ROUTERS)[number];
-
 /** A Coordinator opened at T0 whose Router has answered. The other clocks are far away. */
-async function world(kind: Kind, options: WorldOptions = {}) {
-  const scripted = kind === 'the scripted Router' ? new ScriptedRouter() : undefined;
+async function world(options: WorldOptions = {}) {
+  const scripted = new ScriptedRouter();
   const w = await seam(
     {
       clockEveryMs: 0,
@@ -120,12 +118,10 @@ async function world(kind: Kind, options: WorldOptions = {}) {
   const id = w.create();
   w.say(id, 'Start');
   await w.settle();
-  if (!scripted) await w.started(id);
   /** The Router reads what it was sent, says that and does nothing. */
   const answer = async (reply = 'done') => {
     while (w.attempts(id).some((attempt) => attempt.endedAt === null)) {
-      if (scripted) scripted.play({ end: { replied: reply } });
-      else await w.turn(id, { reply });
+      scripted.play({ end: { replied: reply } });
       await w.settle();
     }
   };
@@ -169,9 +165,9 @@ async function world(kind: Kind, options: WorldOptions = {}) {
   };
 }
 
-describe.each(ROUTERS)('the check of the Flags, with %s', (kind) => {
+describe('the check of the Flags', () => {
   it('11: every 3 working hours while nobody updates one; the break and the night are not working time', async () => {
-    const t = await world(kind);
+    const t = await world();
     t.flag('Slow builds');
     await t.until(5, { busy: true });
     expect(t.records()).toMatchObject([
@@ -207,7 +203,7 @@ describe.each(ROUTERS)('the check of the Flags, with %s', (kind) => {
   });
 
   it('11: one updated between two looks is told at the next look after it went 3 working hours without', async () => {
-    const t = await world(kind);
+    const t = await world();
     t.flag('Slow builds');
     t.flag('Old Node');
     await t.until(4);
@@ -223,7 +219,7 @@ describe.each(ROUTERS)('the check of the Flags, with %s', (kind) => {
   });
 
   it('12: one whose Tasks are all finished is told at the next look, updated just before or not, and marked', async () => {
-    const t = await world(kind);
+    const t = await world();
     for (const title of ['Build', 'Look', 'Write']) t.task(title);
     t.flag('Slow builds', ['T1', 'T2']);
     t.flag('Old Node', ['T1', 'T3']);
@@ -253,7 +249,7 @@ describe.each(ROUTERS)('the check of the Flags, with %s', (kind) => {
   });
 
   it('13: all updated or muted: no record, and the Router is left alone; the mute over, told at the next look', async () => {
-    const t = await world(kind);
+    const t = await world();
     t.flag('Slow builds');
     t.flag('Old Node');
     t.call('mute_check', { id: 'F2', minutes: 9 * 60, reason: 'The release is out by then.' });
@@ -273,7 +269,7 @@ describe.each(ROUTERS)('the check of the Flags, with %s', (kind) => {
   });
 
   it('no Flag: nothing written, and one opened later is not looked at at once', async () => {
-    const t = await world(kind);
+    const t = await world();
     t.task('Build');
     t.call('set_task_status', { id: 'T1', status: 'done', approval_entry: 'E:1' });
     await t.until(6);
@@ -285,7 +281,7 @@ describe.each(ROUTERS)('the check of the Flags, with %s', (kind) => {
   });
 
   it('a Coordinator reopened counts from there', async () => {
-    const t = await world(kind);
+    const t = await world();
     t.flag('Slow builds');
     t.w.coordinators.end(t.id);
     await t.until(24);
@@ -299,7 +295,7 @@ describe.each(ROUTERS)('the check of the Flags, with %s', (kind) => {
 
   it('14: other hours and another span in the file: from the next reading of it on; never the Router’s to set', async () => {
     const files = new FakeDeviceFiles();
-    const t = await world(kind, { deviceFiles: files, deviceHome: '/home' });
+    const t = await world({ deviceFiles: files, deviceHome: '/home' });
     t.w.host.agentCatalog = () => ({ claude: { sonnet: [] }, codex: false });
     const reload = async (settings: string) => {
       files.write('/home/.agents/coordinator.yaml', `coordinator: {models: [sonnet], ${settings}}`);
@@ -329,7 +325,7 @@ describe.each(ROUTERS)('the check of the Flags, with %s', (kind) => {
   });
 
   it('goes by the clock of the host’s zone', async () => {
-    const t = await world(kind, { timeZone: 'Asia/Shanghai' });
+    const t = await world({ timeZone: 'Asia/Shanghai' });
     t.flag('Slow builds');
     // 18:00 there: three hours on it is 21:00.
     await t.until(3);
@@ -337,7 +333,7 @@ describe.each(ROUTERS)('the check of the Flags, with %s', (kind) => {
   });
 
   it('15: what the Router says to it is no notice, even with nothing left to do', async () => {
-    const t = await world(kind);
+    const t = await world();
     t.flag('Slow builds');
     const notices = () => t.w.db.select().from(crdNotices).where(eq(crdNotices.coordinatorId, t.id)).all();
     const before = notices();
@@ -352,7 +348,7 @@ describe.each(ROUTERS)('the check of the Flags, with %s', (kind) => {
 
 it('stirs nothing: the quiet goes on with its own count', async () => {
   const quiets = async (flagCheckMs: number) => {
-    const t = await world('the scripted Router', { quietMs: 2 * HOUR, flagCheckMs });
+    const t = await world({ quietMs: 2 * HOUR, flagCheckMs });
     t.task('Build');
     t.flag('Slow builds');
     await t.until(12);
@@ -367,7 +363,7 @@ it('stirs nothing: the quiet goes on with its own count', async () => {
 });
 
 it('a new Router session is not told of an old one: its brief has the Flags as they are', async () => {
-  const t = await world('the scripted Router');
+  const t = await world();
   t.flag('Slow builds');
   await t.until(5);
   expect(t.told()).toHaveLength(1);

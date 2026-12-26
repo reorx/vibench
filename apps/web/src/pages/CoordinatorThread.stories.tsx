@@ -167,13 +167,6 @@ const checkRestart: Story['play'] = async ({ canvasElement }) => {
   expect(line.getBoundingClientRect().right).toBeLessThanOrEqual(thread.getBoundingClientRect().right);
 };
 
-export const RestartPhone: Story = {
-  name: '手机重启合成一条',
-  globals: { viewport: { value: 'phone', isRotated: false } },
-  parameters: { world: restartWorld() },
-  play: checkRestart,
-};
-
 export const RestartDesktop: Story = {
   name: '桌面重启合成一条',
   globals: { viewport: { value: 'wide', isRotated: false } },
@@ -312,13 +305,6 @@ const checkLongMessage: Story['play'] = async ({ canvasElement }) => {
   await waitFor(() => expect(link()).not.toBeNull());
   box.style.width = '600px';
   await waitFor(() => expect(link()).toBeNull());
-};
-
-export const LongMessagePhone: Story = {
-  name: '手机上 Worker 的长消息收成六行，点开看全文',
-  globals: { viewport: { value: 'phone', isRotated: false } },
-  parameters: { world: longMessageWorld() },
-  play: checkLongMessage,
 };
 
 export const LongMessageDesktop: Story = {

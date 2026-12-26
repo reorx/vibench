@@ -1,7 +1,10 @@
+import { attachmentName, attachmentPlaceholder, uniqueAttachmentName } from '@vibench/connection/attachments';
+import { uploads } from './uploads.ts';
+import { largePhoto, measure, photoToSend } from '@/lib/photo.ts';
 import { useState } from 'react';
 import { createDraftHandle, useDraftField, useDraftOwner, type DraftHandle } from '@/features/form-dock/draft-handle.ts';
 import { seedDraft } from '@/lib/form-dock.ts';
-import { api } from '@/app/runtime.ts';
+import { api, hosted } from '@/app/runtime.ts';
 import type { AttachmentUpload, IssueAttachment } from '@/lib/api/types.ts';
 import {
   type AttachmentPlace,
@@ -39,12 +42,16 @@ export interface DraftAttachment {
   /** Why its upload failed. */
   error?: string;
   uploadedAt?: number;
+  progress?: number;
+  held?: 'queue' | 'connection';
+  original?: File;
 }
 
 export interface AttachmentDraft {
   items: DraftAttachment[];
   /** Adds the files that can be, uploading each; their names (for the placeholders) and the ones refused, with why. */
   add: (files: File[]) => { names: string[]; refused: { name: string; reason: string }[] };
+  useOriginal: (key: string) => void;
   retry: (key: string) => void;
   /** Takes one out; its name, for its placeholders to go too. */
   remove: (key: string) => string | undefined;
@@ -61,14 +68,20 @@ export function useAttachmentDraft(own: IssueAttachment[], handedOver?: KeptAtta
   const handle = shared ?? local;
   useDraftOwner(handle);
   const [items, setItems] = useDraftField(handle, 'attachments');
-  return attachmentDraft(items, { get: () => handle.get().attachments, set: setItems });
+  return attachmentDraft(items, {
+    get: () => handle.get().attachments,
+    set: setItems,
+    editText: (change) =>
+      handle.set((d) => ({ ...d, input: { ...d.input, description: change(d.input.description) } })),
+  });
 }
 
 /** Where a draft's attachments are kept: read now, and changed from what they are when the change lands. */
 export interface AttachmentItems {
   get: () => readonly DraftAttachment[];
   set: (change: (current: DraftAttachment[]) => DraftAttachment[]) => void;
-  /** Names a file added here must not have though it is not among these: of files that may come back to them. */
+  editText?: (change: (text: string) => string) => void;
+  /** Names reserved for files that may come back. */
   reserved?: () => readonly string[];
 }
 
@@ -84,13 +97,66 @@ export function attachmentDraft(
   const patch = (key: string, change: Partial<DraftAttachment>) =>
     store.set((current) => current.map((item) => (item.key === key ? { ...item, ...change } : item)));
 
-  const upload = (key: string, file: File, name: string) => {
-    patch(key, { status: 'uploading', error: undefined });
-    void measure(file)
-      .then((size) => api.uploadAttachment(file, { name, ...size }))
+  // Insert a placeholder immediately. If conversion changes the extension, change only that
+  // placeholder in the live draft (it may have been edited or removed during decoding).
+  const replace = (key: string, file: File, original?: File) => {
+    const item = store.get().find((i) => i.key === key)!;
+    const taken = [
+      ...store
+        .get()
+        .filter((i) => i.key !== key)
+        .map((i) => i.name),
+      ...(store.reserved?.() ?? []),
+    ];
+    const name = uniqueAttachmentName(attachmentName(file.name), taken);
+    if (name !== item.name)
+      store.editText?.((text) => text.replaceAll(attachmentPlaceholder(item.name), () => attachmentPlaceholder(name)));
+    if (item.url) URL.revokeObjectURL(item.url);
+    patch(key, {
+      file,
+      original,
+      name,
+      mime: file.type,
+      size: file.size,
+      url: URL.createObjectURL(file),
+      status: 'uploading',
+      upload: undefined,
+      uploadedAt: undefined,
+      error: undefined,
+    });
+    return name;
+  };
+
+  const upload = (key: string, file: File, name: string, shrink = false) => {
+    let ready: Promise<{ width: number | null; height: number | null }> | undefined;
+    const prepare = async (signal: AbortSignal) => {
+      if (shrink && hosted.connection && largePhoto(file)) {
+        const photo = await photoToSend(file);
+        signal.throwIfAborted();
+        if (photo.from) {
+          name = replace(key, photo.file, file);
+          file = photo.file;
+        } else patch(key, { url: URL.createObjectURL(file) });
+      }
+      return measure(file);
+    };
+    void uploads
+      .run(
+        key,
+        async (signal, onProgress) => {
+          const size = await (ready ??= prepare(signal));
+          signal.throwIfAborted();
+          return api.uploadAttachment(file, { name, ...size }, { signal, onProgress });
+        },
+        (held) => patch(key, { held, status: 'uploading', error: undefined }),
+      )
       .then(
-        (done) => patch(key, { status: 'done', uploadedAt: Date.now(), upload: done, mime: done.mime, size: done.size }),
-        (error: unknown) => patch(key, { status: 'failed', error: uploadFailure(error, place) }),
+        (done) =>
+          patch(key, { status: 'done', uploadedAt: Date.now(), upload: done, mime: done.mime, size: done.size }),
+        (error: unknown) => {
+          if (error instanceof DOMException && error.name === 'AbortError') return;
+          patch(key, { status: 'failed', held: undefined, error: uploadFailure(error, place) });
+        },
       );
   };
 
@@ -112,14 +178,21 @@ export function attachmentDraft(
         size: file.size,
         status: 'uploading' as const,
         file,
-        url: file.type.startsWith('image/') ? URL.createObjectURL(file) : undefined,
+        url:
+          file.type.startsWith('image/') && !(hosted.connection && largePhoto(file))
+            ? URL.createObjectURL(file)
+            : undefined,
       }));
       store.set((now) => [...now, ...added]);
-      for (const item of added) upload(item.key, item.file, item.name);
+      for (const item of added) upload(item.key, item.file, item.name, true);
       return {
         names: added.map((item) => item.name),
         refused: plan.refused.map(({ file, reason }) => ({ name: file.name, reason })),
       };
+    },
+    useOriginal: (key) => {
+      const item = store.get().find((i) => i.key === key);
+      if (item?.original && item.status === 'done') upload(key, item.original, replace(key, item.original));
     },
     retry: (key) => {
       const item = store.get().find((held) => held.key === key);
@@ -128,6 +201,7 @@ export function attachmentDraft(
     remove: (key) => {
       const item = store.get().find((held) => held.key === key);
       if (!item) return undefined;
+      uploads.cancel(key);
       if (item.url) URL.revokeObjectURL(item.url);
       store.set((now) => now.filter((held) => held.key !== key));
       return item.name;
@@ -158,19 +232,3 @@ function fromKept(kept: KeptAttachment, own: IssueAttachment[]): DraftAttachment
   if (saved) return fromSaved(saved);
   return { key: kept.id, name: kept.name, mime: kept.mime, size: kept.size, status: 'done', upload: kept };
 }
-
-/** An image's size in pixels as the browser reads it; null for anything it cannot draw. */
-function measure(file: File): Promise<{ width: number | null; height: number | null }> {
-  const unknown = { width: null, height: null };
-  if (!file.type.startsWith('image/') || typeof createImageBitmap !== 'function') return Promise.resolve(unknown);
-  return createImageBitmap(file).then(
-    (bitmap) => {
-      const size = { width: bitmap.width, height: bitmap.height };
-      bitmap.close();
-      return size;
-    },
-    () => unknown,
-  );
-}
-
-

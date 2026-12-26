@@ -18,8 +18,7 @@ const T0 = Date.parse('2026-12-01T10:00:00.000Z');
 const at = (hours: number) => new Date(T0 + hours * HOUR).toISOString();
 const RESET = at(48);
 
-const ROUTERS = ['the harness', 'the scripted Router'] as const;
-type Kind = (typeof ROUTERS)[number];
+type Kind = 'the harness' | 'the scripted Router';
 
 const rule = (below: number, agent: QuotaAlertRule['agent'] = 'claude'): QuotaAlertRule => ({
   agent,
@@ -90,9 +89,12 @@ const alertOf = (below: number, left: number, window = 'seven_day') => ({
   instructions: rule(below).instructions,
 });
 
-describe.each(ROUTERS)('quota alerts with %s', (kind) => {
+// One Router: that the harness does the same is both.test.ts.
+describe('one alert, from its line to its end', () => {
   it('one below the line, for reference: no batch of its own, whole in the next one', async () => {
-    const { w, id, left, records, answer, asked } = await world(kind, [rule(5)], { truncateLimit: 20 });
+    const { w, id, left, records, answer, asked } = await world('the scripted Router', [rule(5)], {
+      truncateLimit: 20,
+    });
     left(6);
     await w.tick(MIN);
     expect(records(id)).toEqual([]);
@@ -122,7 +124,7 @@ describe.each(ROUTERS)('quota alerts with %s', (kind) => {
   });
 
   it('over at the reset, then due again', async () => {
-    const { w, id, left, records, events } = await world(kind);
+    const { w, id, left, records, events } = await world('the scripted Router');
     left(4);
     await w.tick(MIN);
     await w.tick(48 * HOUR - 2 * MIN);
@@ -152,7 +154,7 @@ describe.each(ROUTERS)('quota alerts with %s', (kind) => {
   });
 
   it('turned off with one in force: the Router is told, and nothing more comes', async () => {
-    const { w, id, open, left, records, events, answer } = await world(kind, [rule(20), rule(5)]);
+    const { w, id, open, left, records, events, answer } = await world('the scripted Router', [rule(20), rule(5)]);
     const other = await open();
     left(18);
     await w.tick(MIN);

@@ -1,3 +1,4 @@
+import { uploads } from '../attachments/uploads.ts';
 import { Paperclip } from 'lucide-react';
 import { useLayoutEffect, useRef } from 'react';
 import { useDeckDraft } from '@/app/queries.ts';
@@ -54,6 +55,7 @@ export function IssueEditor({ issue, draft, slot, first, busy }: EditProps) {
 
   const attachments = attachmentDraft(draft.attachments, {
     get: () => slot.get()?.attachments ?? [],
+    editText: (edit) => change({ description: edit(slot.get()!.description) }),
     set: (update) => {
       const current = slot.get();
       if (!current || current.base.attachments !== draft.base.attachments || current.pending) return;
@@ -63,12 +65,17 @@ export function IssueEditor({ issue, draft, slot, first, busy }: EditProps) {
         return;
       change({ attachments: next });
       // The draft outlives this drawer. Individual removals are handled by attachmentDraft.
-      for (const { url } of next) {
-        if (!url || current.attachments.some((a) => a.url === url)) continue;
+      for (const file of next) {
+        if (current.attachments.some((a) => a.key === file.key)) continue;
+        let url = file.url;
         const release = slot.subscribe(() => {
           const held = slot.get();
-          if (!held) URL.revokeObjectURL(url);
-          if (!held?.attachments.some((a) => a.url === url)) release();
+          const present = held?.attachments.find((item) => item.key === file.key);
+          if (!present) {
+            uploads.cancel(file.key);
+            if (!held && url) URL.revokeObjectURL(url);
+            release();
+          } else url = present.url;
         });
       }
     },

@@ -29,6 +29,7 @@ const coordinator = (id: string, parts: Partial<DeckCoordinatorRow> = {}): DeckC
   routerNeedsUser: false,
   quotaAlerts: null,
   autopilot: false,
+  noticeMute: null,
   deputyUnseen: null,
   started: true,
   createdAt: '2026-12-20T00:00:00.000Z',
@@ -188,6 +189,14 @@ it('等你处理：按 Coordinator 分组，先按 Project 的名字，同一个
   const ids = (order: 'old' | 'new') => waitGroups(ATTENTION, order).map(({ id }) => id);
   expect(groups('newest').map(({ key }) => key)).toEqual(ids('new'));
   expect(groups('oldest').map(({ key }) => key)).toEqual(ids('old'));
+  const noticeMute = { until: null, since: '2026-12-20T00:00:00.000Z' };
+  const rows = ATTENTION.map((row) => (row.coordinatorId === 'b' ? { ...row, noticeMute } : { ...row, noticeMute: null }));
+  const { groups: marked } = attentionBar(rows, { text: '', tab: ALL, sort: 'newest', grouped: true });
+  expect(marked.map(({ head, mute }) => [head, mute])).toEqual([
+    ['事 b', noticeMute],
+    ['事 a', null],
+    ['博客迁到新主题', null],
+  ]);
   expect(heads('newest')).toEqual([
     ['事 b', 'notes-site', 2],
     ['事 a', 'vibench', 2],

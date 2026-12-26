@@ -1,0 +1,57 @@
+/* A Coordinator whose notices are muted (NoticeMute.tsx): the mark after its name, and the choices of how long. */
+.mute-mark { display: inline-grid; flex: none; place-items: center; color: var(--text-3); }
+/* The name gives way, the mark does not. */
+.muted-name { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; }
+.muted-line { display: flex; align-items: center; gap: 5px; min-width: 0; }
+:is(.muted-name, .muted-line) > .mute-cut { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.muted-line > .mute-rest { flex: 0 100000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cmdbar :is(.cb-row, .cb-h) .mute-mark { align-self: center; margin-left: -3px; }
+
+/* After the title of the work page; with as little room as the state's words, the icon alone. */
+.crd .title-mute { display: inline-flex; flex: none; align-items: center; gap: 5px; padding-left: 4px; font-size: 13px; white-space: nowrap; color: var(--text-3); }
+@container thread-head (max-width: 440px) {
+  .crd .title-mute .w { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+
+/* In the menu of a row */
+.dk .dk-menu.of-row:has(.mute-item) { min-width: 168px; }
+.dk .dk-menu .mute-item { gap: 8px; white-space: nowrap; }
+.dk .dk-menu .mute-item > svg { width: 14px; height: 14px; margin-left: auto; }
+.dk .dk-menu .mute-item > small + svg { margin-left: 0; }
+.dk .dk-menu.of-row.mute-sub { min-width: 224px; }
+.dk .dk-menu.mute-sub [role=menuitemradio] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 35px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  white-space: nowrap;
+  cursor: pointer;
+  outline: none;
+}
+.dk .dk-menu.mute-sub .tick { display: grid; flex: none; place-items: center; width: 14px; height: 14px; }
+.dk .dk-menu.mute-sub small { padding-left: 24px; font-variant-numeric: tabular-nums; }
+.dk .dk-menu.mute-sub > p { width: min-content; min-width: 100%; margin: 6px 0 0; padding: 8px 10px 5px; border-top: 1px solid var(--line); font-size: 12px; line-height: 17px; color: var(--dk-muted); }
+
+/* In the title menu */
+.crd .mute-line { margin-bottom: 12px; padding: 10px 12px; border-radius: 10px; background: var(--fill); }
+/* Clear of the links above, which on the phone are pressed a little beyond their words. */
+.crd .menu.about > .pf > .pf-head + section.mute-line { margin-top: 8px; }
+.crd.mobile .menu.about > .pf > .pf-head + section.mute-line { margin-top: 14px; }
+.crd .mute-line > .now { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 13px; line-height: 20px; color: var(--text-1); }
+.crd .mute-line > .now > svg { flex: none; color: var(--text-3); }
+.crd .mute-line > .now > b { font-weight: 500; }
+.crd .mute-line > .now > span { display: flex; gap: 14px; margin-left: auto; }
+.crd .mute-line > p { font-size: 12.5px; line-height: 18px; }
+.crd .mute-line > * + p { margin-top: 8px; }
+.crd .mute-picks { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
+.crd .now + .mute-picks { margin-top: 10px; }
+.crd .mute-picks button { padding: 7px 4px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg); text-align: center; }
+.crd .mute-picks button:hover { border-color: var(--conn); }
+.crd .mute-picks button[aria-pressed='true'] { border-color: var(--text-1); box-shadow: inset 0 0 0 1px var(--text-1); }
+.crd .mute-picks b { display: block; font-size: 13px; line-height: 19px; font-weight: 500; white-space: nowrap; color: var(--text-1); }
+.crd .mute-picks small { display: block; font-size: 12px; line-height: 16px; white-space: nowrap; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.crd.mobile .mute-picks { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.crd.mobile .mute-picks button { min-height: 48px; }
+.crd.mobile .mute-picks button:last-child { grid-column: 1 / -1; }

@@ -513,6 +513,7 @@ export const HeldReceiptElsewhere: Story = {
 
 /** The same Coordinators, left for a person to walk. */
 export const Walk: Story = {
+  tags: ['!test'],
   name: '从首页开始，自己走一遍',
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);

@@ -1,6 +1,7 @@
 import {
   worktreeMadeText,
   worktreeRemoved,
+  worktreeRemoving,
   worktreeRules,
   worktreeToolText,
   worktreeUsed,
@@ -11,13 +12,7 @@ import type { Ctx } from '../context.ts';
 import { refuse } from '../refusal.ts';
 import type { WorkerRow, WorktreeRow } from '../schema.ts';
 import { recordWorktreeUse } from '../store.ts';
-import {
-  type MadeWorktree,
-  makeWorktree,
-  removeWorktree,
-  usableWorktree,
-  worktreesFor,
-} from '../worktrees/device.ts';
+import { type MadeWorktree, makeWorktree, removeWorktree, usableWorktree, worktreesFor } from '../worktrees/device.ts';
 import { gitOf } from '../worktrees/lines.ts';
 import { worktreeKey, worktreeRow } from '../worktrees/records.ts';
 import { removalBlockers, ROUTER } from '../worktrees/usage.ts';
@@ -26,7 +21,10 @@ import type { ToolDef } from './table.ts';
 // The tools of the worktrees (kb/plans/2026-12-25-coordinator-worktrees.md「接口变动」). Nobody has them where the project
 // is no git repository. open_worker, which opens a Worker in one, is with the other tools of the Workers.
 
-const forGit = (ctx: Ctx): NonNullable<ToolDef['for']> => (_, coordinator) => !!worktreesFor(ctx, coordinator);
+const forGit =
+  (ctx: Ctx): NonNullable<ToolDef['for']> =>
+  (_, coordinator) =>
+    !!worktreesFor(ctx, coordinator);
 
 export const madeText = ({ row, how }: MadeWorktree): string => worktreeMadeText({ ...row, ...gitOf(row), how });
 
@@ -34,7 +32,9 @@ export const madeText = ({ row, how }: MadeWorktree): string => worktreeMadeText
 function taskFor(ctx: Ctx, coordinatorId: string, worker: WorkerRow | null, given: string | undefined) {
   if (given !== undefined) return availableTask(ctx.db, coordinatorId, Number(given.slice(1))).n;
   const open = worker
-    ? assignedWorkerTasks(ctx.db, coordinatorId, worker.name).filter(({ status }) => !['done', 'dropped'].includes(status))
+    ? assignedWorkerTasks(ctx.db, coordinatorId, worker.name).filter(
+        ({ status }) => !['done', 'dropped'].includes(status),
+      )
     : [];
   return open.length === 1 ? open[0]!.n : undefined;
 }
@@ -43,7 +43,11 @@ export function createWorktreeTool(ctx: Ctx, caller: 'router' | 'worker') {
   const args = z.object({
     name: z.string().describe(worktreeToolText.name),
     base: z.string().min(1).optional().describe(worktreeToolText.base),
-    task: z.string().regex(/^T[1-9]\d*$/).optional().describe(worktreeToolText.task(caller)),
+    task: z
+      .string()
+      .regex(/^T[1-9]\d*$/)
+      .optional()
+      .describe(worktreeToolText.task(caller)),
     existing: z
       .object({
         path: z.string().min(1).describe(worktreeToolText.existingPath),
@@ -110,7 +114,7 @@ export function removeWorktreeTool(ctx: Ctx) {
       const key = worktreeKey(coordinator, name);
       if (!worktreeRow(ctx.db, key)) refuse({ kind: 'worktree_unknown', name, caller: 'router' });
       const { id } = coordinator;
-      const removed = await removeWorktree(ctx, key, {
+      const pending = removeWorktree(ctx, key, {
         by: id,
         discard,
         may(_, uses) {
@@ -122,9 +126,12 @@ export function removeWorktreeTool(ctx: Ctx) {
           if (by.length) refuse({ kind: 'worktree_in_use', name, by });
         },
       });
+      // The MCP forwarder waits 60 seconds. Leave room for its reply.
+      const removed = await ctx.host.worktrees!.waitForRemoval(pending, 45_000);
       return { ok: true, value: removed };
     },
-    handler(_tx, _context, _args, prepared) {
+    handler(_tx, _context, { name }, prepared) {
+      if (prepared === null) return { text: worktreeRemoving(name) };
       const removed = prepared as WorktreeRow;
       return { text: worktreeRemoved({ ...removed, branchDeleted: !!removed.branchDeleted }) };
     },

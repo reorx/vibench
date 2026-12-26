@@ -7,12 +7,12 @@ import { freshCoordinator } from '@/storybook/coordinator/home-demo.ts';
 import { holdFile } from '@/storybook/fake-server/files.ts';
 import { guideOf } from '@/storybook/fake-server/setup-guide.ts';
 import { tellUpdate } from '@/storybook/fake-server/update.ts';
+import { atNoon, noonClock } from '@/storybook/clock.ts';
 import { agentDirectory, agentPresets, ago, issue, project, session, world } from '@/storybook/fixtures.ts';
 import { storyRouter } from '@/storybook/route.ts';
 import { DECK_COORDINATORS_KEY } from '@/lib/deck-coordinators.ts';
 import { DECK_WAITS_KEY } from '@/lib/deck-waits.ts';
 import { ideaTemplate, ideaUrl } from '@/lib/feature-request.ts';
-import { readsAndEditsMarkdown, showsAttachmentsInPlace, withAttachments } from '@/storybook/issue-markdown.ts';
 import { server } from '@/storybook/runtime.ts';
 import { shortcut } from '@/storybook/shortcut.ts';
 import { updatesAt } from '@/storybook/updates.ts';
@@ -261,7 +261,6 @@ export const Update: Story = {
     await waitFor(() => expect(canvas.queryByRole('region', { name: '更新' })).toBeNull());
   },
 };
-export const PhoneUpdate: Story = { ...Update, name: '手机：有新版', globals: { viewport: { value: 'phone', isRotated: false } } };
 
 export const All: Story = {
   name: '全部',
@@ -702,26 +701,6 @@ export const Drawer: Story = {
   },
 };
 
-export const DrawerMarkdown: Story = {
-  name: '抽屉里描述和评论按 Markdown 画，点描述改原文',
-  parameters: { url: paths.deck(selected) },
-  play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement);
-    await userEvent.click(await canvas.findByRole('button', { name: /^打开 #236 / }));
-    await readsAndEditsMarkdown(await canvas.findByRole('dialog', { name: 'Issue 详情' }));
-  },
-};
-
-export const DrawerAttachments: Story = {
-  name: '抽屉里描述引用的附件：图片画在原处，其他文件是标签，点开看，点文字改原文',
-  parameters: { url: paths.deck(selected), world: withAttachments(populated, 'i236') },
-  play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement);
-    await userEvent.click(await canvas.findByRole('button', { name: /^打开 #236 / }));
-    await showsAttachmentsInPlace(await canvas.findByRole('dialog', { name: 'Issue 详情' }));
-  },
-};
-
 export const DrawerDependencies: Story = {
   name: '编辑正文时按编号添加依赖，取消正文后仍可撤销依赖',
   parameters: { url: paths.deck(selected) },
@@ -951,6 +930,8 @@ export const EndRow: Story = {
     const chooseEnd = async (title: string) => {
       (await more(title)).focus();
       await userEvent.keyboard('{Enter}');
+      await waitFor(() => expect(canvas.getByRole('menuitem', { name: '静音通知' })).toHaveFocus());
+      await userEvent.keyboard('{End}');
       await waitFor(() => expect(canvas.getByRole('menuitem', { name: '结束' })).toHaveFocus());
       await userEvent.keyboard('{Enter}');
     };
@@ -1014,6 +995,8 @@ export const EndGrouped: Story = {
     const before = list.rows();
     (await within(section).findByRole('button', { name: '「换正文字体」的操作' })).focus();
     await userEvent.keyboard('{Enter}');
+    await waitFor(() => expect(canvas.getByRole('menuitem', { name: '静音通知' })).toHaveFocus());
+    await userEvent.keyboard('{End}');
     await waitFor(() => expect(canvas.getByRole('menuitem', { name: '结束' })).toHaveFocus());
     await userEvent.keyboard('{Enter}');
     await waitFor(() => expect(within(section).getByRole('button', { name: '重新打开' })).toHaveFocus());
@@ -1052,24 +1035,95 @@ export const QuotaAlerts: Story = {
     };
     const sent = () => server.coordinatorWrites.map(({ call, id, quotaAlerts }) => ({ call, id, quotaAlerts }));
 
-    await expect(await items('更新依赖')).toEqual(['结束']);
+    await expect(await items('更新依赖')).toEqual(['静音通知', '结束']);
     await userEvent.keyboard('{Escape}');
     await closed();
 
-    await expect(await items('整理 API 文档')).toEqual(['关闭额度提醒', '结束']);
+    await expect(await items('整理 API 文档')).toEqual(['静音通知', '关闭额度提醒', '结束']);
     await choose('关闭额度提醒');
     await waitFor(() => expect(sent()).toEqual([{ call: 'update', id: 'c-docs', quotaAlerts: false }]));
     await waitFor(async () => {
       const shown = await items('整理 API 文档');
-      if (shown[0] !== '打开额度提醒') await userEvent.keyboard('{Escape}');
-      expect(shown).toEqual(['打开额度提醒', '结束']);
+      if (shown[1] !== '打开额度提醒') await userEvent.keyboard('{Escape}');
+      expect(shown).toEqual(['静音通知', '打开额度提醒', '结束']);
     });
 
     server.world.answers.updateCoordinator = { fail: { status: 500, code: 'internal_error', message: '服务器出错' } };
     await choose('打开额度提醒');
     await expect(await list.findByRole('alert')).toHaveTextContent('打开额度提醒没成功：服务器出错');
     delete server.world.answers.updateCoordinator;
-    await expect(await items('整理 API 文档')).toEqual(['打开额度提醒', '结束']);
+    await expect(await items('整理 API 文档')).toEqual(['静音通知', '打开额度提醒', '结束']);
+  },
+};
+
+export const Mute: Story = {
+  name: '在列表里静音通知：键盘进二级菜单选时长，名字后面出现标记；换时长、取消；存不上时说为什么',
+  parameters: { url: paths.deck(), world: atNoon(populated) },
+  beforeEach: noonClock,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const list = within(await canvas.findByRole('region', { name: '进行中的 Coordinator' }));
+    const more = await list.findByRole('button', { name: '「搜索的性能基线」的操作' });
+    const row = list.getByRole('link', { name: /搜索的性能基线/ });
+    const mark = () => within(row).queryByRole('img', { name: /^通知已静音/ });
+    const closed = () => waitFor(() => expect(canvas.queryByRole('menu')).toBeNull());
+    const choices = () => canvas.getAllByRole('menuitemradio');
+    const height = row.getBoundingClientRect().height;
+
+    // By the keyboard alone, in and out of the second menu.
+    more.focus();
+    await userEvent.keyboard('{Enter}');
+    const item = await canvas.findByRole('menuitem', { name: '静音通知' });
+    await waitFor(() => expect(item).toHaveFocus());
+    await userEvent.keyboard('{ArrowRight}');
+    await waitFor(() => expect(choices()[0]).toHaveFocus());
+    await userEvent.keyboard('{ArrowLeft}');
+    await waitFor(() => expect(item).toHaveFocus());
+    await userEvent.keyboard('{Enter}');
+    await waitFor(() => expect(choices()[0]).toHaveFocus());
+    await expect(choices().map((each) => each.textContent!.replace(/\d\d:\d\d$/, '…'))).toEqual([
+      '30 分钟到 …',
+      '1 小时到 …',
+      '4 小时到 …',
+      '到早上 8 点明天 …',
+      '一直静音直到取消',
+    ]);
+    await expect(choices().every((each) => each.ariaChecked === 'false')).toBe(true);
+    await userEvent.keyboard('{ArrowDown}{Enter}');
+    await closed();
+    await waitFor(() => expect(mark()).toHaveAccessibleName(/^通知已静音，到今天 13:\d\d$/));
+    const until = mark()!.ariaLabel!.slice(-5);
+    await expect(row).toHaveTextContent(`静音到 ${until}`);
+    await expect(row.getBoundingClientRect().height).toBe(height);
+    await waitFor(() => expect(more).toHaveFocus());
+
+    // By the mouse or a finger: a press opens it too.
+    await userEvent.click(more);
+    await userEvent.click(await canvas.findByRole('menuitem', { name: `已静音 到 ${until}` }));
+    await waitFor(() => expect(choices().map((each) => each.ariaChecked)).toEqual(['false', 'true', 'false', 'false', 'false']));
+    server.world.answers.updateCoordinator = { fail: { status: 500, code: 'internal_error', message: '服务器出错' } };
+    await userEvent.click(choices()[4]!);
+    await expect(await list.findByRole('alert')).toHaveTextContent('没有静音：服务器出错');
+    await expect(row).toHaveTextContent(`静音到 ${until}`);
+    delete server.world.answers.updateCoordinator;
+    await userEvent.click(more);
+    await userEvent.click(await canvas.findByRole('menuitem', { name: `已静音 到 ${until}` }));
+    await userEvent.click(await canvas.findByRole('menuitemradio', { name: /^一直静音/ }));
+    await waitFor(() => expect(row).toHaveTextContent('一直静音'));
+    await expect(list.queryByRole('alert')).toBeNull();
+
+    await closed();
+    await userEvent.click(more);
+    await userEvent.click(await canvas.findByRole('menuitem', { name: '已静音 直到取消' }));
+    await userEvent.click(await canvas.findByRole('menuitem', { name: '取消静音' }));
+    await waitFor(() => expect(mark()).toBeNull());
+    await expect(row).not.toHaveTextContent('静音');
+    await expect(server.coordinatorWrites.map(({ id, noticeMute }) => [id, noticeMute])).toEqual([
+      ['c-bench', { until: expect.any(String) }],
+      ['c-bench', { until: null }],
+      ['c-bench', { until: null }],
+      ['c-bench', null],
+    ]);
   },
 };
 

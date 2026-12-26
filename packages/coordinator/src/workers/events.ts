@@ -1,5 +1,6 @@
 import { visibleBackground } from './stall.ts';
-import { artifactId, artifactMembers, latestByPath } from '../components/artifacts.ts';
+import { artifactId, artifactMembers, latestByPath, followsOf, reportKind } from '../components/artifacts.ts';
+import { approvedVersions } from '../components/reviews.ts';
 import { entryId } from '../entry-id.ts';
 import { pageRecord } from '../files/acceptance-page.ts';
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
@@ -116,7 +117,7 @@ function turnRecord(tx: Tx, s: WorkerSessionRow, event: TurnEndedEvent) {
     .filter((c) => c.content.tool === 'create_task' || c.content.tool === 'drop_task')
     .map((c) => ({ action: c.content.tool, ids: c.links.filter((l) => /^T[1-9]\d*$/.test(l)) }));
   // What it submitted this turn, in the order submitted; refused calls made none (artifacts.md「worker.turn_end 上的 artifacts」).
-  const artifacts = latestByPath(
+  const submitted = latestByPath(
     tx
       .select({
         n: crdArtifacts.n,
@@ -125,6 +126,7 @@ function turnRecord(tx: Tx, s: WorkerSessionRow, event: TurnEndedEvent) {
         path: crdArtifacts.path,
         forUser: crdArtifacts.forUser,
         page: crdArtifacts.page,
+        kind: crdArtifacts.kind,
         bundleSha256: crdArtifacts.bundleSha256,
       })
       .from(crdArtifacts)
@@ -137,12 +139,15 @@ function turnRecord(tx: Tx, s: WorkerSessionRow, event: TurnEndedEvent) {
       )
       .orderBy(crdArtifacts.entry)
       .all(),
-  ).map((a) => ({
+  );
+  const approved = approvedVersions(tx, s.coordinatorId, submitted);
+  const artifacts = submitted.map((a) => ({
     id: artifactId(a.n, a.version),
     title: a.title,
     path: a.path,
     ...(a.forUser && { for_user: a.forUser }),
-    ...(a.page && { page: pageRecord(a.page) }),
+    ...(reportKind(a) && { kind: reportKind(a) }),
+    ...(a.page && { page: pageRecord(a.page, followsOf(a, approved)) }),
     ...(a.bundleSha256 && { files: artifactMembers(tx, s.coordinatorId, a).length }),
   }));
   const expects: Expects | null = hidden

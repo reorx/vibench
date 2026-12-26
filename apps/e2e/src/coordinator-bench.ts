@@ -62,6 +62,7 @@ const RECENT_SYSTEM_EVENTS = new Set([
   'quiet',
   'task_check',
   'flag_check',
+  'file_check',
   'questions_cancelled',
   'taken_over',
   'handed_back',

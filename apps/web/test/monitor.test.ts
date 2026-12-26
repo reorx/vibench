@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { MonitorPoint } from '../src/lib/api/types.ts';
+import type { DeviceProcess, MonitorPoint } from '../src/lib/api/types.ts';
 import {
+  byCpu,
   chartClock,
   chartRuns,
   cpuText,
@@ -50,6 +51,22 @@ describe('设备列表的摘要', () => {
   it('N 个进程 · 合计内存；没有进程时说没有', () => {
     expect(processSummaryText({ count: 3, rssBytes: 1.5 * GB, unattributed: 0 })).toBe('3 个进程 · 1.5 GB');
     expect(processSummaryText({ count: 0, rssBytes: 0, unattributed: 2 })).toBe('没有 Agent 进程');
+  });
+});
+
+describe('会话进程的顺序', () => {
+  it('CPU 从高到低；一样时内存大的在前；还没有数的排在最后，它们之间按内存', () => {
+    const row = (pid: number, cpuPercent: number | null, rssBytes: number) =>
+      ({ pid, cpuPercent, rssBytes }) as DeviceProcess;
+    const rows = [
+      row(1, null, 100),
+      row(2, 0, 900),
+      row(3, 320, 50),
+      row(4, null, 800),
+      row(5, 12.5, 700),
+      row(6, 0, 950),
+    ];
+    expect([...rows].sort(byCpu).map(({ pid }) => pid)).toEqual([3, 5, 6, 2, 4, 1]);
   });
 });
 

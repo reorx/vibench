@@ -34,10 +34,14 @@ export interface Submission<TaskKey extends string = string> {
   name: string;
   text: string;
   forUser?: string;
+  /** What the Worker said it is; a page says it itself. */
+  kind?: CoordinatorArtifact['kind'];
   mime?: string;
   files?: CoordinatorArtifact['files'];
   /** An acceptance page: `text`, `mime` and `forUser` are read from it. */
   page?: CoordinatorAcceptancePage;
+  /** The user has not opened it. */
+  unopened?: boolean;
 }
 
 export function submitting<TaskKey extends string>(tasks: Record<TaskKey, string>) {
@@ -66,9 +70,11 @@ export function submitting<TaskKey extends string>(tasks: Record<TaskKey, string
       entry,
       size: 1024 * (2 + version),
       forUser: made.forUser ?? null,
+      kind: made.kind ?? null,
       ...(page && pageFields(page)),
       about: of ? { task: of, text: tasks[of] } : { task: null, text: asked },
       files: made.files ?? [],
+      unopened: made.unopened ?? false,
       createdAt: ago(minutes),
     });
     artifacts.push(held);

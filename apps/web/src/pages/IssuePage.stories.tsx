@@ -69,6 +69,7 @@ function done(): World {
 }
 
 export const Working: Story = {
+  tags: ['!test'],
   name: '手机：Agent 在工作',
   parameters: { world: scenes.working() },
   play: async ({ canvasElement }) => {

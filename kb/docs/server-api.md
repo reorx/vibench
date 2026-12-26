@@ -84,6 +84,8 @@ Server CLI 可加入自建或官方中转、开关或放弃资格，运行中经
 
 **资源**：中转与直连各自最多 16 条匿名通道、16 条已登录通道，满了拒绝新来的，不挤掉已有的。握手不单设名额：配对后 3 秒内收不到设备的第一条握手消息就关闭通道。拒绝新设备的 `reject` 每秒最多 10 条、突发 20，超出的不回，由中转的 attach 期限（10 秒）结束那个配对，这样设备洪泛花不掉中转给主机 control 的额度。看不懂的中转消息只断开重连，不再像中转明确拒绝那样停止自动连接（`lastError` 为 `unexpected_relay_message`）。每条通道最多 16 个并发请求（其中 SSE 2 个），收发队列合计 4 MiB（64 KiB 留给控制帧），WS 缓冲高/低水位 512/128 KiB，控制帧每秒 100 个、突发 200 个，队列 30 秒无进展关闭通道。响应正文先按 32 KiB 切开再占队列预算（设备上的产物文件按 4 MiB 读，任意大小都能经隧道下载）；队列没有空间时流暂停，等已排队的记录送出后继续，不算失败。某条流的帧放不进队列或无法成帧时只结束这条流（传输错误 `internal_error`），Server 日志记一条 `tunnel stream failed`（只有连接 id、流 id、帧种类和固定的原因码）；只有连控制帧都放不进时才关闭整条通道。
 
+**上传窗口**：主机读请求正文时，未用授信低于 128 KiB 就补到 256 KiB。累计授信最多到 `content-length`，用完声明长度后不再补。没声明长度或补足会动用通道 4 MiB 预算的最后一半时，用完再给最多 32 KiB。取消、出错或结束都释放预留。设备在发送缓冲积压到 32 KiB 时暂停大请求，每 50 毫秒再看，小请求照发。
+
 **上传**（安全审阅第 3 条）：主机只在 handler 读正文时授信，一个请求累计不超过正文上限加 1 字节：匿名通道 64 KiB，已绑定登录的通道 16 MiB，与「约定」里 API 的上限相同；在 handler 读的时候判断，这时 API 已经把这次请求的登录绑到通道上。多出的那 1 字节让 API 回 413 `request_too_large`，随后照常是 response、end 和取消余下上传的 `cancel`；handler 读满了还要，主机不再授信，以传输错误 `request_limit` 结束这条流，余下的上传由墓碑吸收，通道不断。设备声明的 `content-length` 超过上限不提前拒绝（托管 Web 每个请求都带它），同样走 413。最坏情况：16 条匿名通道各开满 16 个流、每个流都发到上限后停着不结束，主机内存里的上传字节是 16 × 16 × 64 KiB = 16 MiB，读完的正文转成字符串和 JSON 时短暂再多两三倍；实测（`probe-anon-worst.ts`）RSS 多 17 MiB、堆多 5 MiB，再发 1 字节后 256 个流全部 413、内存回落。修之前单个 240 MiB 的匿名上传就让堆涨到 985 MiB、RSS 1.5 GiB。匿名通道最多保留 60 秒。经中转时由中转计时，直连时由主机计时，到期发关闭码 4408。
 
 ### 错误
@@ -287,8 +289,9 @@ Coordinator 包在让一件事成立的那个事务里记下一条通知（`crd_
 ```
 
 - `noticeId` 是 `<Coordinator ID>:<通知的 id>`，同一条通知每次发都一样。`coordinator.title` 是发的时候的标题，没起名是 null。`question` 在提问时每组立即记一次，`occurrence` 为 1。旧的按组再通知（`question` 且 `occurrence` 大于 1）仍能投递，不参与新时钟计数。
-- `question` 和 `question_reminder` 都带 `question { forWorker, count, files, askedEntry, waitedMinutes }`，`ref` 为目标组第一题的短 ID。首次通知写该组第一题、替哪个 Worker 问、组内题数、提问的 entry，`files` 为 0，等待分钟数为 null。
-- `review`（API 178）在 Router 请用户审阅时立即记一次，`ref` 是那条 `request_review` 的 `E:<seq>`，`text` 是第一个文件的标题，`review { count, artifact, forUser }` 写文件数、第一个文件的版本和要用户看什么。
+- `question` 和 `question_reminder` 都带 `question { forWorker, count, files, filesKind, askedEntry, waitedMinutes }`，`ref` 为目标组第一题的短 ID。首次通知写该组第一题、替哪个 Worker 问、组内题数、提问的 entry，`files` 为 0，等待分钟数为 null。
+- API 214 的 `review.kind` 是请求时这些文件共同的报告类型，`question.filesKind` 是提醒时仍在等的文件共同的类型。没有文件、类型混合或有文件没有类型时为 `null`。
+- `review`（API 178）在 Router 请用户审阅时立即记一次，`ref` 是那条 `request_review` 的 `E:<seq>`，`text` 是第一个文件的标题，`review { count, artifact, forUser, kind }` 写文件数、第一个文件的版本和要用户看什么。
 - `question_reminder` 每个 Coordinator 每次只发一条，`occurrence` 跨组递增。目标是最早还有待答题的那一组，`text`、`forWorker` 取该组第一道待答题，`askedEntry` 和等待的整分钟数取该组，`count` 数整个 Coordinator 的待答题，`files` 数等用户审阅的文件（API 178）。等得最久的是文件时，`ref` 是请求的 `E:<seq>`，`text` 是文件标题，`forWorker` 是交它的 Worker，`askedEntry` 是请求的 entry，`count` 可以是 0。投递时仍有题待答或文件在等、且没有更新的再通知才有效。
 - `reply` 带 `reply { why, worker }`，`text` 是回复的开头（最多 500 个字符），这条回复所在的那次尝试里 Router 提了 Question 的不另记回复通知（同一个 batch 前一次出错的尝试提的不算）；`flag` 的 `text` 是 Flag 的标题；`router_stopped` 带 `router { code, waiting }`（`waiting` 为 true 是在等额度、要人继续），`text` 是错误的第一行，没有就是空的。
 - 截短：对着托管的信封（最长的外壳）算，标题先截到 80 个字符，再把 `text` 截到放得下的最多整字符；ID 和 `ref` 不截，连空的 `text` 都放不下就不发。
@@ -296,7 +299,8 @@ Coordinator 包在让一件事成立的那个事务里记下一条通知（`crd_
 - **何时发**（API 145）。只有 `question`、`review` 和 `reply` 先等 5 秒。通知前 60 秒内有动作的，等到通知后 60 秒。只要投递前发现通知之后有动作，就按 `seen` 了结。动作包括这个 Coordinator 工作页的实际输入、未取消的发言和答题，取所有用户中最近一次。仅打开页面或推进已读位置不算。再通知的计时会因工作页操作顺延，已经记下的再通知、阻塞 Flag 和 Router 停下仍直接投递。
 - **发几次**：开始投递时给当时的每个订阅各建一行投递（`coordinator_notice_deliveries`），之后新加的订阅收不到这一条；开始后不再等待在场确认，后来发现已看到就停止重试，不撤回已发的通知。发出之前那件事不成立了（答了、取消了、文件处理了或撤回了、Flag 不挡了或已报告处理、Router 又动了、Coordinator end 了）就不发；回复过一小时、别的过一天还没发出的也不发。暂时失败（网络错误、超时、429、5xx）30 秒后再试一次，还不成就算了；被拒（别的 4xx）不再试；404/410 把订阅标成失效。**错过的不补**（D26，API 208）：该投递的那一刻过去 2 分钟还没发的那一行不发了（主机睡过去、网络断了一阵），通知在记下 2 分钟之后才第一次轮到投递的直接按 `expired` 了结，等代答的时间不算在内。2 分钟容得下一次升级重启。Server 在发出之后、记下结果之前停了，重启后会再发一次，内容、topic 和 tag 都一样，所以手机上还是一条。
 - **发给谁**（API 209）：只发给开着这一类的账号，页面事件和订阅都是，见「通知类型和提示音」。没有账号开着就按 `off` 了结，之后再打开也不补发。
-- 了结的原因（`delivered`、`seen`、`obsolete`、`expired`、`no_targets`、`off`）见术语表「通知了结」；了结一周后连同投递行删掉，每个 Coordinator 最新的那条留着，所以 `noticeId` 不会重复出现。升级前已经攒在表里的通知，第一次扫到时按同样的规则了结或发出。
+- **静音着的 Coordinator**（API 213）：它的六类通知都不发，没有页面事件，也没有 Web Push，轮到投递时当场按 `muted` 了结，到期或取消以后不补发。先看那件事还成不成立，已经不成立的仍是 `obsolete`。别的 Coordinator 不受影响。怎么设见「Coordinator 的 HTTP 接口」的 `noticeMute`。
+- 了结的原因（`delivered`、`seen`、`obsolete`、`expired`、`no_targets`、`off`、`muted`）见术语表「通知了结」；了结一周后连同投递行删掉，每个 Coordinator 最新的那条留着，所以 `noticeId` 不会重复出现。升级前已经攒在表里的通知，第一次扫到时按同样的规则了结或发出。
 
 #### 页面提醒（API 208）
 
@@ -748,6 +752,8 @@ Dispatcher 每 30 秒报一份 `monitor.state`（协议 v18，`kb/docs/dispatche
 
 清单的行带会话的 `name` 和 Issue、项目，按内存从大到小。`state` 是 `working` 还是 `idle` 按空闲释放的口径（`agentAtWork`）；空闲的 `idleSince` 读 `sessions.idleSince`（Side Agent 的会话不计时，是 null），`waitingFor` 是等待中的请求（`question`、`plan`、别的请求是 `other`），没有就是 `reply`（等你的下一条消息）。未归属的带组长的命令行（组长不在时是最老的成员，截到 200 字）。
 
+清单的行还带 `command` 和 `commandSince`（API 211）：上一段采样间隔里最占 CPU 的那个进程的命令行（最多 200 字，`--token`、`--password`、`--key` 这类参数的值写成 `***`）和它的启动时间。都闲着、第一次采样和协议 v54 之前的设备都是 null。只在最新一份里有，不进 `device_samples`。
+
 Coordinator 的清单行用 `coordinator: { id, title, who, sessionId }` 表示归属。`who` 是 `router` 或 Worker 的名字。Router 第一次写 Status 前 `title` 为 null。`state` 按会话包的工作状态判断，空闲时 `idleSince` 取会话的 `quietSince`，`waitingFor` 为 null。会话已经结束、在别的设备上或查不到 Coordinator 归属的进程组，按未归属的规则处理。这些清单行计入设备的进程摘要和历史采样，调用结束接口得到 409 `process_not_unattributed`，用 `as_` 会话 ID 调释放接口得到 404 `not_found`。
 
 **`Device.processes`**：`{ count, rssBytes, unattributed } | null`，从最新一份采样算，没有采样时是 null。`runningSessions` 照旧。
@@ -924,7 +930,7 @@ interface ProjectCategoryCount {
 | GET /projects | 无 | 200，各项目计数、活动水位和总计 |
 | GET /issues | 范围、必填 `group`（open、recent 或 closed）、可选 `q`、`cursor` 和 `limit` | 200，组内列表、三组计数、`nextCursor` 和 `nextChangeAt` |
 | GET /issues/:id | 可选 `before` 和 `limit` | 200，`{asOf, issue, activities, nextBefore}`，找不到时 404 |
-| GET /coordinators | 范围 | 200，进行中和最近结束的 Coordinator、`nextChangeAt`。每行的 `quotaAlerts`（API 189）是额度提醒的开关：`on`、`off`，配置里没有规则是 `null`。`autopilot` 和 `deputyUnseen`（API 200）见「Coordinator 的 HTTP 接口」 |
+| GET /coordinators | 范围 | 200，进行中和最近结束的 Coordinator、`nextChangeAt`。每行的 `quotaAlerts`（API 189）是额度提醒的开关：`on`、`off`，配置里没有规则是 `null`。`autopilot`、`deputyUnseen`（API 200）和 `noticeMute`（API 213）见「Coordinator 的 HTTP 接口」。`GET /attention` 的每行也带它所属 Coordinator 的 `noticeMute` |
 | GET /attention | 范围 | 200，全部 Coordinator 待处理项，提问组带定位用的 `n`，`firstN` 和 `lastN` 是第一道和最后一道还在等的题（API 190），请用户审阅的一次请求一行（API 178） |
 | GET /issue-events | 范围 | 200，等用户处理的执行，行上带 `reason` 和 `since` |
 | GET /stats | 范围 | 200，含 `totals`、`weekStart` 和 `nextChangeAt`，指定项目时 rows 为空 |
@@ -2204,6 +2210,7 @@ Server 将 Issue 主会话的后台任务超时策略与提示词传给设备。
 正常退出时设备结束登记的进程。被强制结束时，下次启动按登记清理残留进程，并把未收尾的运行补成 `lost`。会话仍用原有 Vibench ID。原生上下文用最近报告的 Agent 会话 ID，执行过 `/clear` 的会话从清空后的记录继续。
 
 - **正在工作时**，设备在自动恢复策略允许、原生记录可恢复的情况下重新打开原会话，直接安排一条 `Continue.`（时间线 `origin: 'auto_resume'`）。订阅登录或 Codex 沿用本地凭据，Server 关闭也能继续；用 Claude API 凭证的会话等 Server 接通并交付启动凭证。设备不等 Server 的 Agent 预检或回答提交；原生提问、审阅等待和空闲状态不算正在工作。按钮发起的压缩中断后留待用户操作。
+- **重启那一刻用户正好点恢复**：用户的话在重启之前到了设备，就只送这句话，不送 `Continue.`。没赶上时 Claude 先收到 `Continue.`，再收到用户的话。有两种情况：话还在路上，Dispatcher 就断开了；Dispatcher 刚连回来，还没和 Server 对齐（`sessions.synced` 之前），用户就点了恢复。话不会丢，只多一条消息，Claude 可能先接着做一会儿原来的事。有意不改（用户 2026-12-26 确认），和额度到点时的两句「继续」一致（见「额度用完之后」）。
 - **正在等人时**，提问和原生 plan 保持待处理，标为 `detached`。设备没有原来的回调，提问有效期内的回答与 plan 批注经消息发送，必要时带着内容恢复。主动停止、打断回合或进程退出会结束相应的提问；原生 plan 仍可审阅。
 - **目录缺失时**，设备尝试打开后报告 `recovery_failed`；Server 结合 worktree 的观测把失败显示为 `resume_needed`。目录回来后可以发送消息恢复。
 
@@ -3098,13 +3105,25 @@ API 182 新增验收页（[规划](../plans/2026-12-21-worker-questions-and-arti
 - **对一项提意见**：`refs` 增加 `{ to: "A9-2", item: "C5", text }`，编号要在那一版里，否则返回 400 `invalid_request`。长度同批注。`annotations` 的每项增加 `item`，不是对一项写的为 `null`。
 - **`worker.turn_end`** 的 `content.artifacts[]` 增加可选的 `page`：`summary` 和各项的 `id`、`title`、`result`、`note`，`before`、`now` 只写是 `image` 还是 `text`。
 
+API 214 的 `artifacts[]` 每版带报告类型和方案与结果的关系（[规划](../plans/2026-12-25-report-types/index.md)）。
+
+- `kind` 是 `plan`（方案）、`result`（结果）或 `null`。plan 页和验收页从页面得出，普通文件取提交时的类型，`other` 和升级前的普通文件为 `null`。
+- `follows` 是 `{ artifact, approved }` 或 `null`。只有验收页可在原文里用 `follows` 写明 plan 页版本（如 `A5-1`）。`approved` 表示用户对那份文件的这一版或更新的版本点过 LGTM，不看它后来的审阅状态。
+- `followedBy` 是按交来先后列出的验收页编号，每份只看最新版，指向这份 plan 页任一版都算。其他文件为 `[]`。
+
+API 212 新增「用户打开过没有」（[规划](../plans/2026-12-25-unreviewed-artifacts/index.md)）。规则见 [foundation/10](coordinator/foundation/10-components.md#没看过的文件)。
+
+- **`artifacts[].unopened`**：这一版是交给用户看的文件（有 `page`、报告类型或 `forUser`）的最新版，用户没打开过，内容没清理。其余都是 `false`，旧版也是。
+- **记下打开**：查看器显示哪一版就对哪一版调 `PUT …/artifacts/:n/versions/:version/opened`，见下表。
+- **记录**：`file_check`，见「时钟的 `system.event`」一段。
+
 API 178 新增请用户审阅文件（[规划](../plans/2026-12-21-worker-questions-and-artifact-loop/artifact-review.md)）。规则见 [foundation/10](coordinator/foundation/10-components.md#请用户审阅)。
 
 - **处理**：发消息时带 `review: [{ artifact: "A3-2", verdict: "lgtm" | "shelved" }]`，至少一项，一个文件最多一项，版本须存在，`text` 可以为空。只给 Router，限制同 `refs`。LGTM 要有请求且没撤回，搁置要文件仍在等，否则整条返回 409 `review_not_open`。只搁置、没有话、意见和附件时 `expects` 是 `info`，不叫醒 Router。取消这条消息，文件回到之前的状态。
 - **整体意见**：`refs` 里没有 `quote` 的 `{ to: "A3-2", text }`，任何文件都能写，长度同批注。读已发批注的接口里它的 `quote` 是 `null`。
 - **全貌的 `reviews`**：请用户看过或用户提过意见的文件，按编号排，每个 `{ n, state, version, request: { entry, at, note } | null, entry, at, comments, reason, due, started }`（最后两个见上文 API 200）。`state` 是 `waiting`、`lgtm`、`comments`、`shelved`、`withdrawn`。`version` 在等的时候是请用户看的那一版，之后是处理或撤回的那一版，最新版看 `artifacts`。`entry`、`at` 是让它变成这样的那条记录，`comments` 是那条消息里对这个文件的意见条数。能不能 LGTM 看 `request` 是否为 `null` 和是否撤回。
 - **`artifacts[]`** 增加 `forUser`（要用户看什么，Worker 原话）和 `about: { task, text } | null`：交它时 Worker 手上的 Task 和标题，没有 Task 时 `task` 为 `null`，`text` 是那一回合收到的第一句。
-- **关注**：`{ kind: "review", entry, artifacts: [{ id, title, forUser }], note, since, due }`，一次请求一条，只列还在等的文件的最新版。和 Question 按等待时间混排，在 Router 之后、Flag 之前。搁置的不计入任何「等你」。
+- **关注**：`{ kind: "review", entry, artifacts: [{ id, title, forUser, kind }], note, since, due }`，一次请求一条，只列还在等的文件的最新版。和 Question 按等待时间混排，在 Router 之后、Flag 之前。搁置的不计入任何「等你」。
 - **其他**：`waitingFor` 增加 `review`（它交的文件在等，且没有替它问的题在等）。`write_overview` 的卡片带 `reviews`，是写卡片时在等和搁置的文件。搜索命中的 `user.message` 带 `review`。系统记录增加 `review_reminder`，`quiet` 带 `shelved`。用户认可的 Task，`evidence` 是标 `done` 之前用户给过 LGTM、为它交的每一份文件的那一版，分几次点也列全（见 [Task 的证据](coordinator/foundation/10-components.md#请用户审阅)）。
 
 **重复发送同一条消息**（API 185）：`POST /api/coordinators/:id/messages` 可带 `sendId`，调用方自己起，1–64 个字符，在一个 Coordinator 里不重复。没收到答复时用同一个 `sendId` 原样再发：已经存下就返回那一条（同样 201），不再写入，也不再检查附件、接管状态和 Coordinator 是否已结束，正文和第一次不同也不看。被拒绝的没有存下，同一个 `sendId` 可以再用。`user.message` 带着它（`entry.sendId`，截短的预览里也有），页面靠它认出推送来的是自己发的哪一条。不带 `sendId` 时每次都写一条新的。
@@ -3149,21 +3168,22 @@ Task 和 Flag 带 `checkMute: { until, reason } | null`（API 180）：Router �
 
 在 `coordinator.yaml` 的 `coordinator` 段可写 `context_limit: 350000`（1,000 到 10,000,000 的整数，单位 token）。只影响 Router。详情的 `meta.preference.router.contextLimit` 是创建或重新读取时的文件值，文件未写或旧快照缺键时为 null。删键后重新读取恢复主机或内置默认值。`set_preference` 只可重新读取，不能直接设置此项。
 
-同一段还可写 `work_hours` 和 `checks`，管 Task 和 Flag 的检查（API 180，`work_hours` 和 `flag_every` 是 API 184，规则见 [foundation/12](coordinator/foundation/12-sessions-clock-faults.md#时钟)）：
+同一段还可写 `work_hours` 和 `checks`，管 Task、Flag 和文件的检查（API 180，`work_hours` 和 `flag_every` 是 API 184，`file_every` 是 API 212，规则见 [foundation/12](coordinator/foundation/12-sessions-clock-faults.md#时钟)）：
 
 ```yaml
 coordinator:
-  work_hours: ["09:00-13:00", "15:00-23:00"]  # 只在这些时段查 Flag
+  work_hours: ["09:00-13:00", "15:00-23:00"]  # 只在这些时段查 Flag 和文件
   checks:
     task_after: 20m      # 一个 Task 没人做多久提醒 Coordinator，5 分钟到 24 小时
     flag_every: 3h       # 工作时段里隔多久看一遍开着的 Flag，1 到 24 小时
+    file_every: 1h       # 工作时段里隔多久看一遍用户没打开过的文件，15 分钟到 24 小时
     mute_task_max: 24h   # 一个 Task 的检查一次最多静音多久，最长 30 天
     mute_flag_max: 7d    # 一个 Flag 的检查一次最多静音多久，最长 30 天
 ```
 
-时长写成数字加 `m`、`h`、`d`。没写的取主机的默认值（上面这几个）。写错时整份文件不用，问题列进诊断。`work_hours` 每段写成 `HH:MM-HH:MM`，可以跨午夜（`22:00-02:00`），到半夜写 `24:00`，开始和结束不能相同，`[]` 表示不查 Flag，时区是运行 Server 的那台电脑的。
+时长写成数字加 `m`、`h`、`d`。没写的取主机的默认值（上面这几个）。写错时整份文件不用，问题列进诊断。`work_hours` 每段写成 `HH:MM-HH:MM`，可以跨午夜（`22:00-02:00`），到半夜写 `24:00`，开始和结束不能相同，`[]` 表示不查 Flag 和文件，时区是运行 Server 的那台电脑的。
 
-`meta.preference.router.checks` 是 `{ taskAfterMs, flagEveryMs, muteTaskMaxMs, muteFlagMaxMs }`，`meta.preference.router.workHours` 是字符串数组。没写的是 null，旧快照没有这两项，或 `checks` 里没有 `flagEveryMs`。现在按什么在查看 `meta.checks`：`{ workHours, taskAfterMs, flagEveryMs, muteTaskMaxMs, muteFlagMaxMs, worktreeAfterMs }`（最后一项从 API 204 起），文件没写的已经换成默认值。`set_preference` 同样不能设置这两项。重新读取配置后，正在计时的 Task 按新值算。
+`meta.preference.router.checks` 是 `{ taskAfterMs, flagEveryMs, fileEveryMs, muteTaskMaxMs, muteFlagMaxMs }`，`meta.preference.router.workHours` 是字符串数组。没写的是 null，旧快照没有这两项，或 `checks` 里没有 `flagEveryMs`、`fileEveryMs`。现在按什么在查看 `meta.checks`：`{ workHours, taskAfterMs, flagEveryMs, fileEveryMs, muteTaskMaxMs, muteFlagMaxMs, worktreeAfterMs }`（最后一项从 API 204 起），文件没写的已经换成默认值。`set_preference` 同样不能设置这两项。重新读取配置后，正在计时的 Task 按新值算。
 
 顶层还可写 `quota_alerts`，额度剩得太少时把写好的要求交给 Coordinator（API 189，规则见 [foundation/12](coordinator/foundation/12-sessions-clock-faults.md#时钟)）：
 
@@ -3213,7 +3233,7 @@ worktrees:
 | `POST /api/coordinators/:id/question-groups/:group/answer`，正文 `{ answers: [{ n, option?, text? }], note?: string, change?: true }`（`change` 见上文 API 200） | 200，`{ rev, questions, entry }`。组标记是提问时的 `askedEntry`，回执中的 `questions` 含该组所有题。每题可选一项、给自由文字或两样都给。整组补充 `note` 全为空白时省略，否则与逐题答案原样保存在同一条 `user.answer` 的 `content` 中，只唤醒一次 Router。请求内的题号必须来自该组且各出现一次，忽略非开放题的内容。漏填的开放题转成 `skipped`，允许提交空数组跳过全组。组不存在返回 404 `not_found`，没有开放题返回 409 `question_not_open`，已结束返回 409 `coordinator_ended`。 |
 | `POST /api/coordinators/:id/messages`，正文 `{ text, sendId?, handled?, refs?, review?, attachments?, to?, via?, takenOver?, reactivate? }` | 201，`{ rev, entry }`。逐字保存，`entry.to` 给出接收者。`sendId` 见「重复发送同一条消息」，`handled` 见上文 API 199。`to` 是 Worker 的名字，优先于开头的 `@名字`。`via` 只接受 `session`，表示在 Worker 的会话里发话，此时必须带页面显示的 `takenOver` 布尔值，归档时为 `false`。其他入口不带它。`reactivate` 为布尔值，明确给出 `to` 和 `reactivate: true` 才能重新启用归档的 Worker。`via` 和 `reactivate` 都须同时指定 `to`。Worker 会话中发送时用 `{ text, to: 名字, via: "session", takenOver, attachments }`；从 Router 输入框点名时用 `{ text: "@名字 …", attachments }`。遇到 `coordinator_worker_archived` 时保留草稿与上传 ID，用户确认后原样重发，补 `to` 和 `reactivate: true`。`attachments` 是 `POST /api/attachments` 的上传 ID（API 92）：最多 20 个、不重复、同一个登录上传的、没过期、名字不重复，否则整条 `409 attachments_invalid`、什么都不写；带了附件时 `text` 可以是空白。收下时上传的字节搬进 `coordinator_files`，entry 的 `placement.held` 是 `attachments`，附件放到设备上之后才放行（它和它后面的话都等着）；放不上去的记 `dropped` 和一条 `attachment_delivery_failed`，给 Worker 发的新记录带 `worker` 名字，在会话里发的还带 `via: "session"`。后面的话照常走。给 Worker 的话还可处于 `placement.held: "worker"`，表示在等同一 Worker 的先前输入或会话记录；真正交付后 `inputSession` 才指向接收输入的会话。见「Coordinator 的文件（API 92）」。 |
 | `POST /api/coordinators/:id/messages/:seq/cancel`，正文 `{}`（API 121） | 200，`{ rev, entry }`。取消用户还没交给任何人的话：发给 Router 的 `placement.inBatch` 为空，且 `held` 为空或 `attachments`；发给 Worker 的 `held` 是 `attachments` 或 `worker`。entry 变成 `held: "dropped"`、`heldDetail: { kind: "cancelled", at }`，不再计入 `router.pending`，Router 和 Worker 读不到。重复取消返回同一条，`at` 不变。没有这条或不是 `user.message`，返回 404 `entry_not_found`。已结束返回 409 `coordinator_ended`。 |
-| `PATCH /api/coordinators/:id`，正文 `{ title?, quotaAlerts?, autopilot? }` | 200，`{ rev, summary, meta }`。至少给一项，未知键或空正文返回 400。`title` 去掉首尾空白后为非空单行，最多 80 个 Unicode 码点。`quotaAlerts`（API 189）是布尔值，打开或关闭这个 Coordinator 的额度提醒，和现在一样就什么都不记。`autopilot` 见上文 API 200。已结束返回 409 `coordinator_ended`。 |
+| `PATCH /api/coordinators/:id`，正文 `{ title?, quotaAlerts?, autopilot?, noticeMute? }` | 200，`{ rev, summary, meta }`。至少给一项，未知键或空正文返回 400。`title` 去掉首尾空白后为非空单行，最多 80 个 Unicode 码点。`quotaAlerts`（API 189）是布尔值，打开或关闭这个 Coordinator 的额度提醒，和现在一样就什么都不记。`autopilot` 见上文 API 200。`noticeMute`（API 213）是 `{ until }` 或 `null`：不再提醒用户这个 Coordinator 的事，直到 `until`（带时区的 ISO 时间），`until` 为 `null` 是一直到取消；整个是 `null` 就是取消。时间由页面按用户那台设备的时区算好，不晚于现在的返回 400 `invalid_request`，几项里有一项不成就都不改。不写 Thread，不叫醒 Router，发 `coordinator.updated` 和 `deck.changed`。summary 里的 `noticeMute` 是 `{ until, since }` 或 `null`，`since` 是 Server 记下的设置时间；**过了期照原样给，到期也没有推送**，读的人自己和现在比。已结束返回 409 `coordinator_ended`。 |
 | `PUT /api/coordinators/:id/guidelines`，正文 `{ lines, was }` | 200，和 `PATCH` 一样。`lines` 是改完后的整个列表，逐字保存，和现在一样就什么都不记。`was` 是用户开始改时看到的列表，和库里的不一样返回 409 `guidelines_changed`，什么都不写。超过 20 条、一共超过 4,000 个 Unicode 码点，或有一条只有空白，返回 400。已结束返回 409 `coordinator_ended`。 |
 | `POST /api/coordinators/:id/end`、`…/reopen`，空正文 | 200，`{ rev, summary, meta, router }`。End 写入 `endedAt` 并请求停止 Router 和 active Worker，保留历史。Reopen 清除结束时间，恢复处理；没归档的 Worker 所在的 worktree 已经回收的，先在原处接回来，接不回来不影响这次请求（API 204）。Thread 上各记一条 `system.event`（`coordinator_ended`、`coordinator_reopened`）；程序自己结束的那条多带 `cause: 'system_upgrade'`（API 93），这个接口结束的不带。 |
 | `POST /api/coordinators/:id/router/retry` | 200，`{ rev, summary, router }`。 |
@@ -3291,7 +3311,7 @@ API 99 起每条 entry 带 `inputSession`：这条 entry 的话实际进了 Work
 
 `workerStates[].stalled` 是 `{ line, since }` 或 `null`。`silent` 从最近一次动静算（包括 Codex 查看命令），`turn` 只用于回合已结束、仅剩后台任务的 Worker：最老的后台任务过了第一次等待检查的时间才有，`since` 是那个任务的开始时间（API 177，之前从回合结束算 60 分钟）；这时没有 `silent`。`longTurnSince` 是仍在跑且超过总时长阈值的回合开始时间，否则为 `null`。两者独立。当前步骤优先显示最晚开始且仍在运行的调用，全部完成后保留最后完成的一条。全貌的 `reminders` 是待触发的 `{ id, dueAt, text, createdAt }[]`，按到点时间升序，同一时间按提醒编号升序，`id` 为 `R<n>`。已触发和已取消的提醒不在其中。两个字段都由 Coordinator 包计算。
 
-Thread 的分页与单条读取会带回八种时钟的 `system.event`：`reminder_due` 的 `reminders` 包含 `{ id, text, dueAt }`。`worker_stalled` 带 `worker`、会话编号 `session`、`line`、`count`、`since`、`lastOutputAt`、`activity`、`usedTokens`、`tasks` 和 `backgroundOnly`（API 177 起只有旧记录为真）。`worker_wait_check`（API 177，`expects` 为 `info`）带 `worker`、`session`、`count`（这次等待里的第几次，从 1 起）、`oldestSince`、`tasks` 和 `backgroundTaskDetails`，它的 `inputSession` 是收到检查的会话，那条输入在 items 中带 `origin: 'coordinator_wait_check'`。`worker_idle` 和 `conversation_idle`（接管时等待用户）带 `worker`、`since`、`tasks`。`quiet` 带 `count`、`tasks: { id, status }[]` 和 `workers: { name, state }[]`。`task_check`（API 180，`expects` 为 `act`）带 `tasks: { id, status, since, count, workers, assigned, dependsOn }[]`：`since` 是最后一次有人管它的时刻，`count` 是从那以后第几次提（从 1 起），`workers` 是分派到它的在用 Worker 和状态（`idle`、`error`，或 `waiting`：在等后台任务而没应系统的检查），`assigned` 为假是从没分派过，`dependsOn` 是它依赖的、都已做完的 Task。`flag_check`（API 184，`expects` 为 `act`）带 `everyMs`（当时隔多久看一遍）和 `flags: { id, openedAt, updatedAt, stale, finished }[]`：`stale` 是满 `everyMs` 的工作时间没有更新，`finished` 是 `{ id, status }[]`，它写明的 Task 全都结束了才列，否则是空的。这些记录不计入关注。
+Thread 的分页与单条读取会带回九种时钟的 `system.event`：`reminder_due` 的 `reminders` 包含 `{ id, text, dueAt }`。`worker_stalled` 带 `worker`、会话编号 `session`、`line`、`count`、`since`、`lastOutputAt`、`activity`、`usedTokens`、`tasks` 和 `backgroundOnly`（API 177 起只有旧记录为真）。`worker_wait_check`（API 177，`expects` 为 `info`）带 `worker`、`session`、`count`（这次等待里的第几次，从 1 起）、`oldestSince`、`tasks` 和 `backgroundTaskDetails`，它的 `inputSession` 是收到检查的会话，那条输入在 items 中带 `origin: 'coordinator_wait_check'`。`worker_idle` 和 `conversation_idle`（接管时等待用户）带 `worker`、`since`、`tasks`。`quiet` 带 `count`、`tasks: { id, status }[]` 和 `workers: { name, state }[]`。`task_check`（API 180，`expects` 为 `act`）带 `tasks: { id, status, since, count, workers, assigned, dependsOn }[]`：`since` 是最后一次有人管它的时刻，`count` 是从那以后第几次提（从 1 起），`workers` 是分派到它的在用 Worker 和状态（`idle`、`error`，或 `waiting`：在等后台任务而没应系统的检查），`assigned` 为假是从没分派过，`dependsOn` 是它依赖的、都已做完的 Task。`flag_check`（API 184，`expects` 为 `act`）带 `everyMs`（当时隔多久看一遍）和 `flags: { id, openedAt, updatedAt, stale, finished }[]`：`stale` 是满 `everyMs` 的工作时间没有更新，`finished` 是 `{ id, status }[]`，它写明的 Task 全都结束了才列，否则是空的。`file_check`（API 212，`expects` 为 `act`）带 `everyMs`（交了多久没打开才列）和 `files: { id, page, task, submittedAt, dealt }[]`：`id` 带版本，`page` 同 `artifacts[].page`，`task` 是交它时手上的 Task 和当时的状态 `{ id, status }`，没有是 `null`，`dealt` 是用户最近处理过的旧版 `{ id, state }`（`lgtm` 或 `comments`），没有是 `null`。这些记录不计入关注。
 
 额度提醒另有三种 `system.event`（API 189），`window` 是额度窗口的名字，和设备额度里的相同：
 
@@ -3379,6 +3399,7 @@ Coordinator 的列表、全貌、Thread 读接口、命令响应和 `coordinator
 |---|---|
 | `GET /api/coordinators/:id/artifacts/:key/annotations` | API 175。指定完整版本如 `A3-2`，版本不存在返回 404。200 返回 `{ annotations: { entry, at, quote, item, file, text, images, spot }[] }`，按 Thread 序号、消息内顺序列出对 Router 可见的批注。整体意见的 `quote` 是 `null`（API 178）。`item` 是验收页上那一项的编号，不是对一项写的为 `null`（API 182）。`images` 是带的图（API 193）。`spot` 是标在文件上的哪一处（API 195）。`entry` 是发批注的消息序号，`at` 是该消息时间。 |
 | `GET /api/coordinators/:id/artifacts/:key/page` | API 182。读验收页或 plan 页的一版，见上文「读一页」。API 186 增加 `unmatched`，API 187 增加 `kind`、`plan` 和 `after`，API 188 给 `said` 增加 `quote` 和 `file`，API 193 增加 `images`，API 195 增加 `spot`。 |
+| `PUT /api/coordinators/:id/artifacts/:n/versions/:version/opened` | API 212。用户打开了文件 `A<n>` 的这一版，没有正文。200，`{}`。只记第一次的时间，同时推送 `coordinator.updated`；再调什么都不改，也不推送。旧版也能记，已结束的 Coordinator 也能调。没有这一版或 Coordinator 不存在返回 404，编号不是正整数返回 400。不写 Thread，不唤醒 Router。 |
 | `GET /api/coordinators/:id/artifacts/:key/tree/*` | API 174。`key` 必须带版本，如 `A3-2`。`*` 是主文件名或同组文件的相对路径，各段分别做 URL 编码。只查该 Coordinator 该版的快照，路径含 `..` 段、没有该文件或版本时返回 404。清理后返回 410。响应头、缓存和 `view` 与按 `fileId` 读取相同。 |
 | `GET /api/coordinators/:id/files/:fileId` | 附件或 Artifact 的快照（`coordinator_files`，`cfl_…`，字节按 SHA-256 存在 `coordinator_file_bytes`，内容相同的只有一份），字节不变：`Cache-Control: private, max-age=31536000, immutable`，ETag 是 sha256，支持 Range、`If-None-Match`，`?view=page|embed|mark` 和 Issue 的文件一样（「页面视图」）。该版内容已清理时返回 410 `artifact_cleared`，不存在或属于别的 Coordinator 的 ID 返回 404 `not_found`。 |
 | `GET /api/coordinators/:id/reply-files/:n` | Worker 回复里提到的第 `n` 个文件，设备上**现在**的样子，经 `fs.stat`、`fs.readBytes` 读；没有快照可比，不带 `X-File-Changed`。只认编号，绝对路径不进 URL；没登记的编号 404；不在了 410 `file_gone`，设备离线 503 `device_offline`，别的 502 `file_unreadable`。类型按扩展名。 |

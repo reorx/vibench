@@ -6,7 +6,7 @@ import type {
   CoordinatorPageResult,
 } from '../../lib/api/types.ts';
 import { refPictures, refSpot } from '../../lib/coordinator-annotations.ts';
-import { artifactId, parseArtifactId } from '../../lib/coordinator-artifacts.ts';
+import { artifactId, newerThan, parseArtifactId } from '../../lib/coordinator-artifacts.ts';
 
 // Acceptance pages as packages/coordinator/src/components/pages.ts reads them back. The fake Server holds each
 // version's page beside the Coordinator (DemoCoordinator.pages); what the user said of the versions before, and
@@ -81,10 +81,43 @@ export function taskPages(artifacts: readonly CoordinatorArtifact[]): Map<number
   );
 }
 
+/**
+ * Mirror followsOf and followedBy (packages/coordinator/src/components/artifacts.ts): which plan page an acceptance page
+ * says it was made by, whether the user ever gave that version or a later one LGTM, and the other way round, the latest
+ * version of each result.
+ */
+export function linked(
+  artifacts: readonly CoordinatorArtifact[],
+  entries: readonly CoordinatorEntryVNext[],
+  pages: Pages,
+): CoordinatorArtifact[] {
+  const planOf = (each: CoordinatorArtifact) => pages[artifactId(each)]?.follows ?? null;
+  const approved = (plan: string) =>
+    saidOf(entries, parseArtifactId(plan)!.n).some(
+      ({ verdict }) => verdict?.verdict === 'lgtm' && versionOf(verdict.artifact) >= versionOf(plan),
+    );
+  const results = artifacts.filter((each) => planOf(each) && !newerThan(each, artifacts));
+  return artifacts.map((each) => {
+    const plan = planOf(each);
+    return {
+      ...each,
+      follows: plan ? { artifact: plan, approved: approved(plan) } : null,
+      followedBy:
+        each.page?.kind === 'plan'
+          ? results.filter((result) => parseArtifactId(planOf(result)!)!.n === each.n).map(artifactId)
+          : [],
+    };
+  });
+}
+
 /** What an Artifact has of its page: how many items of each result, and the titles of those for the user. */
-export function pageFields({ kind, items }: CoordinatorAcceptancePage): Pick<CoordinatorArtifact, 'page' | 'forUser'> {
+export function pageFields({
+  kind,
+  items,
+}: CoordinatorAcceptancePage): Pick<CoordinatorArtifact, 'page' | 'kind' | 'forUser'> {
   const of = (result: CoordinatorPageResult) => items.filter((item) => item.result === result);
   return {
+    kind: kind === 'plan' ? 'plan' : 'result',
     page: {
       kind,
       done: of('done').length,

@@ -1,6 +1,6 @@
 # Sessions（会话包）
 
-`@vibench/sessions`：一条 Agent 会话的事，Coordinator 和以后的业务经它开会话、送输入、拿回合结束。总 plan 是 `kb/plans/coordinator/index.md`：第 2 期（`adapter-move.md`）把适配层从 Server 搬进来，第 3 期（`sessions-package.md`）写会话本身，第 4 期（`sessions-recovery.md`）写进程没了之后怎么回来、空闲释放、额度、设备够不着和 Claude 暂停。Server 的旧会话模块（Issue 用的那一套）从这里引用适配层，两套并存。
+`@vibench/sessions`：一条 Agent 会话的事，Coordinator 和以后的业务经它开会话、送输入、拿回合结束。Issue 和 Coordinator 的会话跑在设备上（设备库），Server 里是它的代理（`src/remote/`）。总 plan 是 `kb/plans/coordinator/index.md`：第 2 期（`adapter-move.md`）把适配层从 Server 搬进来，第 3 期（`sessions-package.md`）写会话本身，第 4 期（`sessions-recovery.md`）写进程没了之后怎么回来、空闲释放、额度、设备够不着和 Claude 暂停。Server 的旧会话模块（Issue 用的那一套）从这里引用适配层，两套并存。
 
 ## 规则
 

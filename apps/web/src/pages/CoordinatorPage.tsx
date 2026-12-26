@@ -571,6 +571,7 @@ const Opened = memo(function Opened({
       cwd: meta.cwd,
     },
     router: detail.router,
+    noticeMute: summary.state === 'ended' ? null : summary.noticeMute,
     meta,
     quota: coordinatorQuota(detail, { device, credentials, ended: summary.state === 'ended', now }),
     status: detail.status,
@@ -757,6 +758,7 @@ const Opened = memo(function Opened({
       onRetry={ended ? undefined : () => command('retry', () => retry.mutateAsync())}
       onReloadPreference={ended ? undefined : () => sync.coordinators.reloadPreference(id)}
       onQuotaAlerts={ended ? undefined : (on) => sync.deck.setQuotaAlerts(id, meta.projectId, on)}
+      onNoticeMute={ended ? undefined : (mute) => sync.deck.setNoticeMute(id, meta.projectId, mute)}
       onGuidelines={ended ? undefined : (input) => sync.coordinators.setGuidelines(id, input)}
       threshold={ended ? undefined : threshold}
       onSwitchRouterModel={ended ? undefined : switchModel.mutateAsync}

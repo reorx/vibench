@@ -1,6 +1,7 @@
 import type { CoordinatorArtifact, CoordinatorQuestion } from './api/types.ts';
 import { fileKind } from './files.ts';
 import { dayLabel } from './format.ts';
+import { REPORT_KINDS, type ReportKind } from './report-kinds.ts';
 
 // The Artifacts of a Coordinator as the page lists them
 // (kb/plans/2026-12-16-artifact-versions-and-storage/artifact-versions.md). Every submission is a
@@ -8,12 +9,13 @@ import { dayLabel } from './format.ts';
 // Worker does. A file is one path: before versions each submission took a new number, and those are one
 // file too. Order goes by `entry`, when each was submitted, never by number.
 
-export type ArtifactKind = 'acceptance-page' | 'plan-page' | 'page' | 'doc' | 'image' | 'diff' | 'text' | 'other';
+type FileFormat = 'page' | 'doc' | 'image' | 'diff' | 'text' | 'other';
+export type ArtifactKind = ReportKind | FileFormat;
 
 /** The headings of the groups by type, in the order they are listed. */
 export const KIND_WORDS: Record<ArtifactKind, string> = {
-  'acceptance-page': '验收页',
-  'plan-page': 'plan 页',
+  plan: REPORT_KINDS.plan.name,
+  result: REPORT_KINDS.result.name,
   page: '页面',
   doc: '文档',
   image: '图片',
@@ -25,7 +27,7 @@ export const KIND_WORDS: Record<ArtifactKind, string> = {
 const KINDS = Object.keys(KIND_WORDS) as ArtifactKind[];
 
 /** What an Artifact is, by its type: a page, a document (Markdown), an image, a diff, a text, or anything else. */
-export function artifactKind(mime: string): ArtifactKind {
+export function artifactKind(mime: string): FileFormat {
   const type = mime.split(';')[0]!.trim();
   if (type === 'text/markdown') return 'doc';
   if (type === 'text/x-diff') return 'diff';
@@ -33,9 +35,9 @@ export function artifactKind(mime: string): ArtifactKind {
   return kind === 'pdf' ? 'other' : kind;
 }
 
-/** What one is in a list: an acceptance page and a plan page are JSON files only on the disk. */
-export const listedKind = ({ mime, page }: Pick<CoordinatorArtifact, 'mime' | 'page'>): ArtifactKind =>
-  page ? `${page.kind}-page` : artifactKind(mime);
+/** What one is in a list: a plan or a result, else its format. */
+export const listedKind = ({ mime, kind }: Pick<CoordinatorArtifact, 'mime' | 'kind'>): ArtifactKind =>
+  kind ?? artifactKind(mime);
 
 type ArtifactKey = Pick<CoordinatorArtifact, 'n' | 'version'>;
 
@@ -113,11 +115,14 @@ export interface ArtifactGroup {
   rows: ArtifactFile[];
 }
 
+/** What waits for the user, what they shelved, what they have not opened, the others. */
+export type ArtifactRank = 0 | 1 | 2 | 3;
+
 /**
  * What the left column draws. By time: the first `limit` rows (null for all), under their days when
  * they span more than one. By type: every row, under its type; a limit would hide whole types.
- * `rank`: what waits for the user (0) and what they shelved (1) come before the others (2). By time they stand
- * over the days and none of them is held back; by type or Worker they come first in their own group.
+ * `rank`: the first three kinds come before the others. By time they stand over the days and none of them is held
+ * back; by type or Worker they come first in their own group.
  * `rest`: how many files are not shown.
  */
 export function artifactGroups(
@@ -126,12 +131,12 @@ export function artifactGroups(
     by,
     now,
     limit,
-    rank = () => 2,
+    rank = () => 3,
   }: {
     by: 'time' | 'type' | 'worker';
     now: Date;
     limit: number | null;
-    rank?: (latest: CoordinatorArtifact) => 0 | 1 | 2;
+    rank?: (latest: CoordinatorArtifact) => ArtifactRank;
   },
 ): { groups: ArtifactGroup[]; rest: number } {
   const place = (row: ArtifactFile) => rank(row.versions[0]!);
@@ -151,7 +156,7 @@ export function artifactGroups(
     }));
     return { groups: groups.filter((group) => group.rows.length > 0), rest: 0 };
   }
-  const first = rows.filter((row) => place(row) < 2).length;
+  const first = rows.filter((row) => place(row) < 3).length;
   const shown = limit === null ? rows : rows.slice(0, Math.max(limit, first));
   const groups: ArtifactGroup[] = [];
   for (const row of shown.slice(first)) {
@@ -183,7 +188,9 @@ export function questionFiles(questions: readonly CoordinatorQuestion[], list: r
     const same = materials.filter(({ path }) => path === a.path);
     return same.some(named) ? named(a) : !newerThan(a, same);
   });
-  const main = files.filter((a) => named(a) || ['plan-page', 'page', 'doc'].includes(listedKind(a)));
+  const reads = (a: CoordinatorArtifact) =>
+    a.page ? a.page.kind === 'plan' : ['page', 'doc'].includes(artifactKind(a.mime));
+  const main = files.filter((a) => named(a) || reads(a));
   if (!main.length && files[0]) main.push(files[0]);
   const rest = files.filter((a) => !main.includes(a));
   const unit = rest.every((a) => artifactKind(a.mime) === 'image') ? '张图' : '个文件';

@@ -3,6 +3,7 @@ import type { Ctx } from '../context.ts';
 import type { Tx } from '../host.ts';
 import { crdCoordinators } from '../schema.ts';
 import { deputyClock } from './deputy.ts';
+import { fileCheckClock } from './file-check.ts';
 import { flagCheckClock } from './flag-check.ts';
 import { idleClock } from './idle.ts';
 import { quotaAlertClock } from './quota-alert.ts';
@@ -16,12 +17,12 @@ import { waitClock } from './wait.ts';
 
 // The clocks of 10b (kb/plans/coordinator/clocks-and-recovery.md「时钟」): reminders, stalls, Workers waiting for
 // background tasks, idle Workers, Questions the deputy did not judge, Questions waiting, nothing moving, Tasks nobody
-// works on, Flags nobody updates, a quota that runs low. tick (control/kick.ts) runs a round after the Router's clock; a round
+// works on, Flags nobody updates, files for the user they have not opened, a quota that runs low. tick (control/kick.ts) runs a round after the Router's clock; a round
 // runs at most every clockEveryMs, whatever tick's pace: when the last one ran is this instance's own, in
 // memory (ctx.clocksRanAt), and losing it only runs a round early, each clock keeping its next time in the
 // data (K12). A round runs each open coordinator's clocks in order, each in a transaction of its own: one
 // that throws is logged and costs only itself that round. The quiet runs after those, so what they just
-// wrote counts as something moving; the checks of the Tasks and the Flags and the quota alerts run last, and for the quiet nothing moves by them. The clocks never reach a session themselves (test/boundaries.test.ts):
+// wrote counts as something moving; the checks of the Tasks, the Flags and the files and the quota alerts run last, and for the quiet nothing moves by them. The clocks never reach a session themselves (test/boundaries.test.ts):
 // what they know of one comes from reads.ts, once for the clocks of a round (round.ts), and the work layer.
 
 export type ClockName =
@@ -34,6 +35,7 @@ export type ClockName =
   | 'quiet'
   | 'taskCheck'
   | 'flagCheck'
+  | 'fileCheck'
   | 'quotaAlert';
 
 export interface Clock {
@@ -56,6 +58,7 @@ export const CLOCKS: readonly Clock[] = [
   { name: 'quiet', run: quietClock },
   { name: 'taskCheck', run: taskCheckClock },
   { name: 'flagCheck', run: flagCheckClock },
+  { name: 'fileCheck', run: fileCheckClock },
   { name: 'quotaAlert', run: quotaAlertClock },
 ];
 

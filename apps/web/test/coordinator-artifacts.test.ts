@@ -49,10 +49,12 @@ describe('Artifact 是哪一类', () => {
     expect(artifactKind('application/json')).toBe('text');
     expect(artifactKind('application/pdf')).toBe('other');
     expect(artifactKind('application/zip')).toBe('other');
-    const page = { kind: 'acceptance' as const, done: 1, not_done: 0, not_checked: 0, needs_user: 0, planned: 0, unsure: 0, left_out: 0 };
-    expect(listedKind({ mime: 'application/json', page })).toBe('acceptance-page');
-    expect(listedKind({ mime: 'application/json', page: { ...page, kind: 'plan' } })).toBe('plan-page');
-    expect(listedKind({ mime: 'application/json', page: null })).toBe('text');
+  });
+
+  it('有类型的按类型，没有的按格式', () => {
+    expect(listedKind({ mime: 'application/json', kind: 'result' })).toBe('result');
+    expect(listedKind({ mime: 'text/html', kind: 'plan' })).toBe('plan');
+    expect(listedKind({ mime: 'text/html', kind: null })).toBe('page');
   });
 });
 
@@ -169,9 +171,20 @@ describe('左栏的分组', () => {
     ]);
     expect(rest).toBe(0);
   });
+
+  it('按类型：方案、结果在最前，原型和报告不再算进页面和文档', () => {
+    const typed = list.map((each) => ({ ...each, kind: each.n === 2 ? ('result' as const) : each.n === 1 ? ('plan' as const) : null }));
+    const { groups } = artifactGroups(artifactFiles(typed), { by: 'type', now: NOW, limit: null });
+    expect(groups.map((group) => [group.label, group.rows.map(latest)])).toEqual([
+      ['方案', ['A1-1']],
+      ['结果', ['A2-2']],
+      ['图片', ['A3-1']],
+      ['其他', ['A5-1']],
+    ]);
+  });
 });
 
-describe('等你审阅的和已搁置的排在前面', () => {
+describe('等你审阅的、已搁置的和没看过的排在前面', () => {
   // A1 waits, A3 is shelved; both are the oldest of their day.
   const list = [
     artifact(1, 'plan', { path: '/d/1.md', mime: 'text/markdown', entry: 1, createdAt: at(1) }),
@@ -180,7 +193,7 @@ describe('等你审阅的和已搁置的排在前面', () => {
     artifact(4, '列表页', { path: '/d/4.html', entry: 4, createdAt: at(0, 5) }),
     artifact(5, '用法', { path: '/d/5.md', mime: 'text/markdown', entry: 5, createdAt: at(0, 9) }),
   ];
-  const rank = ({ n }: CoordinatorArtifact) => (n === 1 ? 0 : n === 3 ? 1 : 2);
+  const rank = ({ n }: CoordinatorArtifact) => (n === 1 ? 0 : n === 3 ? 1 : 3);
   const drawn = (by: 'time' | 'type' | 'worker', limit: number | null, files = list) => {
     const { groups, rest } = artifactGroups(artifactFiles(files), { by, now: NOW, limit, rank });
     return { groups: groups.map((group) => [group.label, group.rows.map(latest)]), rest };
@@ -200,6 +213,18 @@ describe('等你审阅的和已搁置的排在前面', () => {
     expect(drawn('time', 3)).toEqual({ groups: [[null, ['A1-1', 'A3-1', 'A5-1']]], rest: 2 });
   });
 
+  it('按时间：没看过的跟在后面，也不受条数限制；都没看过就全部列出', () => {
+    const groups = (limit: number, rank: (latest: CoordinatorArtifact) => 0 | 1 | 2 | 3) => {
+      const { groups, rest } = artifactGroups(artifactFiles(list), { by: 'time', now: NOW, limit, rank });
+      return { rows: groups.map((group) => [group.label, group.rows.map(latest)]), rest };
+    };
+    expect(groups(1, ({ n }) => (n === 1 ? 0 : n === 3 ? 1 : n === 5 ? 3 : 2))).toEqual({
+      rows: [[null, ['A1-1', 'A3-1', 'A4-1', 'A2-1']]],
+      rest: 1,
+    });
+    expect(groups(1, () => 2)).toEqual({ rows: [[null, ['A5-1', 'A4-1', 'A3-1', 'A2-1', 'A1-1']]], rest: 0 });
+  });
+
   it('按类型、按 Worker：只在各组内排前，组的先后不变', () => {
     expect(drawn('type', null).groups).toEqual([
       ['页面', ['A3-1', 'A4-1']],
@@ -210,7 +235,7 @@ describe('等你审阅的和已搁置的排在前面', () => {
       by: 'worker',
       now: NOW,
       limit: null,
-      rank: ({ n }) => (n === 2 ? 0 : n === 1 ? 1 : 2),
+      rank: ({ n }) => (n === 2 ? 0 : n === 1 ? 1 : 3),
     });
     expect(groups.map((group) => [group.label, group.rows.map(latest)])).toEqual([
       [list[0]!.worker, ['A1-1', 'A5-1', 'A4-1']],
@@ -270,6 +295,22 @@ describe('任意一组 Artifact', () => {
         const firsts = files.map(({ versions }) => versions[0]!.entry);
         expect(firsts).toEqual([...firsts].sort((a, b) => b - a));
       }),
+    );
+  });
+
+  it('按时间：排在前面的三种总在最上面，先后不乱，一个不少', () => {
+    const ranks = fc.array(fc.constantFrom(0 as const, 1 as const, 2 as const, 3 as const), { minLength: 24, maxLength: 24 });
+    fc.assert(
+      fc.property(some, ranks, fc.integer({ min: 0, max: 8 }), (list, drawn, limit) => {
+        const rank = ({ n }: CoordinatorArtifact) => drawn[n - 1]!;
+        const files = artifactFiles(list);
+        const { groups } = artifactGroups(files, { by: 'time', now: NOW, limit, rank });
+        const shown = groups.flatMap((group) => group.rows).map((row) => rank(row.versions[0]!));
+        const first = files.map((row) => rank(row.versions[0]!)).filter((place) => place < 3);
+        expect(shown.slice(0, first.length)).toEqual(first.sort());
+        expect(shown.slice(first.length).every((place) => place === 3)).toBe(true);
+      }),
+      { seed: 20261225 },
     );
   });
 

@@ -27,6 +27,11 @@ const unescape = (text: string) =>
 export function parseJob(plist: string): Job & { label: string } {
   const text = readFileSync(plist, 'utf8');
   if (!/<key>KeepAlive<\/key><dict><key>SuccessfulExit<\/key><false\/><\/dict>/.test(text)) throw new Error('KeepAlive');
+  return readJob(text);
+}
+
+/** Of any plist that launchd.ts writes. */
+export function readJob(text: string): Job & { label: string } {
   const strings = (part: string) => [...part.matchAll(/<string>([^<]*)<\/string>/g)].map((match) => unescape(match[1]!));
   const after = (key: string) => text.split(`<key>${key}</key>`)[1]!;
   const env = after('EnvironmentVariables').split('</dict>')[0]!;

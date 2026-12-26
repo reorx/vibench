@@ -2,7 +2,7 @@
 
 `@vibench/test-kit`：后端各包测试的引入入口。测试照 Vitest 的写法写，从这里引入 `describe`、`it`、`expect`、`vi` 等，不直接 `from 'vitest'`。Vitest 下它原样转出 Vitest（`src/vitest.ts`）；`bun test` 下按 `bun` 导出条件换成 `src/bun.ts`，补上 Bun 1.4.2 缺的或行为不同的几样。为什么有它、各包怎么换运行命令，见 `kb/plans/2026-12-07-runtime-layering/server-on-bun.md` 的 B8、M10、M11。
 
-用它的包：`protocol`、`home`、`sessions`、`coordinator`、`http`、`connection`、`noise`、`prompts`、`apps/server`。Web、中转、e2e 留在 Vitest，不用它。
+用它的包：`protocol`、`home`、`http`、`prompts`、`work-report`、`sessions`、`coordinator`、`apps/server` 只跑 `bun test`；`connection`、`noise` 先 Vitest 再 `bun test`。Web、中转、e2e 留在 Vitest，不用它。
 
 ## 规则
 

@@ -70,34 +70,40 @@ it('A1/A2/A3: real hit creates quota outcome, attention, snapshot and persisted 
   expect((await getIssue(s.server, s.issue.id)).run.session.usageLimit).toEqual(issue.run.session.usageLimit);
   expect((await getIssue(s.server, s.issue.id)).run.attention.reason).toBe('usage_limit');
 });
-for (const [text, outcome] of [["You've hit your session limit", 'usage_limit'], ["You've reached your weekly limit", 'usage_limit'], ['Your organization has run out of credits', 'error'], ['ordinary failure', 'error']]) {
-  it(`A1: fallback classification ${text}`, async () => {
-    const s = await setup();
+it('A1: fallback classification by the text of the result', async () => {
+  const s = await setup();
+  for (const [text, outcome, status] of [
+    ['ordinary failure', 'error', 'error'],
+    ['Your organization has run out of credits', 'error', 'error'],
+    ["You've hit your session limit", 'usage_limit', 'usage_limited'],
+    ["You've reached your weekly limit", 'usage_limit', 'usage_limited'],
+  ] as const) {
     await emit(s, { type: 'result', subtype: 'success', is_error: true, result: text });
-    expect((await getItems(s.server, s.sessionId)).at(-1).outcome).toBe(outcome);
-    expect((await getIssue(s.server, s.issue.id)).run.status).toBe(outcome === 'usage_limit' ? 'usage_limited' : 'error');
-  });
-}
+    expect((await getItems(s.server, s.sessionId)).at(-1).outcome, text).toBe(outcome);
+    expect((await getIssue(s.server, s.issue.id)).run.status, text).toBe(status);
+    expect((await s.server.api.post(`/api/sessions/${s.sessionId}/messages`, { text: 'again' })).status).toBe(201);
+    await becomes(s, i => i.run.status === 'running', 'the next turn');
+  }
+});
 it('A2: a pending question outranks quota attention', async () => {
   const s = await setup();
   const e = s.dispatcher.emit('event.session.request.question', { sessionId: s.sessionId });
   await s.dispatcher.waitForAck(s.sessionId, e.seq);
   expect((await hit(s)).run.attention.reason).toBe('question');
 });
-for (const reason of ['beyond_horizon', 'reset_unknown', 'halted']) {
-  it(`A4: manual wait for ${reason}`, async () => {
-    const s = await setup();
-    if (reason === 'halted') await guard(s, 'halted');
-    const issue = await hit(s, reason === 'beyond_horizon' ? 25 * 3600_000 : 300_000, reason !== 'reset_unknown');
-    // Claude paused: the old way makes the wait one for a person; the device keeps it, and goes on once Claude is back.
-    expect(issue.run.session.usageLimit).toMatchObject(reason === 'halted'
-      ? byEngine('claude-halt-resumes', { legacy: { continueAt: null, manualReason: 'halted' }, device: { phase: 'waiting', manualReason: null } })
-      : { continueAt: null, manualReason: reason });
-    await tick(s, 30 * 3600_000);
-    expect(sent(s)).toHaveLength(0);
-  });
-}
-it('A5: automatic send only after due time, with exact prompt, provenance and activity', async () => {
+it('A4: a reset beyond the horizon, or none known, waits for a person; the latest observation counts, not an older rejection', async () => {
+  const s = await setup();
+  expect((await hit(s, 25 * 3600_000)).run.session.usageLimit).toMatchObject({ continueAt: null, manualReason: 'beyond_horizon' });
+  await tick(s, 30 * 3600_000);
+  expect(sent(s)).toHaveLength(0);
+  await emit(s, { ...fixture['85'], rate_limit_info: { ...fixture['85'].rate_limit_info, status: 'allowed' } });
+  await emit(s, fixture['95']);
+  expect(row(s).usageLimit).toMatchObject({ resetsAt: null, continueAt: null, manualReason: 'reset_unknown' });
+  expect((await getIssue(s.server, s.issue.id)).run.session.usageLimit).toMatchObject({ continueAt: null, manualReason: 'reset_unknown' });
+  await tick(s, 30 * 3600_000);
+  expect(sent(s)).toHaveLength(0);
+});
+it('A5/A12: automatic send only after due time, with exact prompt, provenance and activity; shelving only clears attention, a new hit restores it', async () => {
   const s = await setup(); await hit(s);
   await tick(s, 359_999); expect(sent(s)).toHaveLength(0);
   await tick(s, 1);
@@ -106,6 +112,12 @@ it('A5: automatic send only after due time, with exact prompt, provenance and ac
   await waitFor(async () => (await getItems(s.server, s.sessionId)).at(-1)?.delivery === 'delivered', 'delivered');
   expect((await getItems(s.server, s.sessionId)).at(-1)).toMatchObject({ text: PROMPT, origin: 'usage_limit_auto', delivery: 'delivered' });
   await waitFor(async () => (await activities(s)).some(a => a.kind === 'usage_limit_continued' && a.data.by === 'auto' && !a.data.resumed) || undefined, 'the activity');
+  const before = (await hit(s)).run;
+  expect(before.attention.reason).toBe('usage_limit');
+  expect((await s.server.api.post(`/api/issues/${s.issue.id}/shelve`)).status).toBe(200);
+  expect((await getIssue(s.server, s.issue.id)).run).toMatchObject({ attention: null, session: { usageLimit: before.session.usageLimit } });
+  await tick(s); expect(sent(s)).toHaveLength(2);
+  expect((await hit(s)).run.attention.reason).toBe('usage_limit');
 });
 it('A6: shutdown retains wait, avoids idle recovery, resumes with exact prompt when due', async () => {
   const s = await setup(); await hit(s); await ended(s);
@@ -118,10 +130,12 @@ it('A6: shutdown retains wait, avoids idle recovery, resumes with exact prompt w
   await startsWhenOnDevice(s.server, s.dispatcher, s.sessionId);
   await waitFor(() => givenTexts(s.dispatcher, s.sessionId).at(-1) === PROMPT || undefined, 'the continue as the first words');
 });
-it('A7: dispatcher reconnect and overdue wakeup keep quota schedule', async () => {
-  const s = await setup(); const before = (await hit(s)).run.session.usageLimit;
-  await s.dispatcher.close(); await tick(s, 3 * 3600_000);
-  expect((await getIssue(s.server, s.issue.id)).run.session.usageLimit).toEqual(before);
+it('A7/A15: offline, a manual continue is refused and leaves issue and wait intact; reconnect and overdue wakeup keep quota schedule', async () => {
+  const s = await setup(); const { status, session: { usageLimit: before } } = (await hit(s)).run;
+  await s.dispatcher.close();
+  expect((await postContinue(s)).body.error.code).toBe('dispatcher_offline');
+  await tick(s, 3 * 3600_000);
+  expect((await getIssue(s.server, s.issue.id)).run).toMatchObject({ status, session: { usageLimit: before } });
   // The Dispatcher is a new process: what ran there is gone.
   s.dispatcher = await s.server.connectDispatcher({ restarted: true });
   expect(starts(s)).toHaveLength(0);
@@ -153,49 +167,60 @@ it('A8: auto continuation rearms twice with lower bounds, then stops', async () 
   }
   await tick(s); expect(sent(s)).toHaveLength(3);
 });
-for (const resume of [false, true]) {
-  it(`A9: manual continue before reset, resume=${resume}, resets rearm count`, async () => {
-    const s = await setup(); await hit(s); if (resume) await ended(s);
-    const result = await startedBy(s.server, postContinue(s), s.dispatcher); expect(result.status).toBe(200); expect(result.body.issue.run.session.usageLimit).toBeNull();
-    // A resume's first words are the start's prompt on the old way, an input after the start on the device.
-    expect(givenTexts(s.dispatcher, s.sessionId).at(-1)).toBe(PROMPT);
-    expect(resume ? starts(s) : sent(s)).toHaveLength(resume ? 2 : 1);
-    expect((await getItems(s.server, s.sessionId)).findLast((item: any) => item.kind === 'user_message')).toMatchObject({ origin: 'usage_limit_manual' });
-    await hit(s); expect(row(s).usageLimit?.rearms).toBe(0);
-  });
-}
-it('A10: cancel is one-way for this wait; manual continue remains available', async () => {
+it('A9/A10: manual continue before reset resets rearm count; cancel is one-way for this wait and pushes a newer issue, manual continue remains available; bodies are empty and strict', async () => {
   const s = await setup(); await hit(s);
   const path = `/api/sessions/${s.sessionId}/auto-continue/cancel`;
-  expect((await s.server.api.post(path)).body.issue.run.session.usageLimit).toMatchObject({ continueAt: null, manualReason: 'cancelled' });
+  for (const refused of [path, `/api/sessions/${s.sessionId}/continue`]) expect((await s.server.api.post(refused, { text: 'injected' })).status).toBe(400);
+  const result = await postContinue(s); expect(result.status).toBe(200); expect(result.body.issue.run.session.usageLimit).toBeNull();
+  expect(givenTexts(s.dispatcher, s.sessionId).at(-1)).toBe(PROMPT);
+  expect(sent(s)).toHaveLength(1);
+  expect((await getItems(s.server, s.sessionId)).findLast((item: any) => item.kind === 'user_message')).toMatchObject({ origin: 'usage_limit_manual' });
+  const before = await hit(s); expect(row(s).usageLimit?.rearms).toBe(0);
+  const cancelled = (await s.server.api.post(path)).body.issue;
+  expect(cancelled.run.session.usageLimit).toMatchObject({ continueAt: null, manualReason: 'cancelled' });
+  expect(cancelled.revision > before.revision).toBe(true);
   expect((await s.server.api.post(path)).body.error.code).toBe('no_auto_continue');
-  await tick(s); expect(sent(s)).toHaveLength(0);
+  await tick(s); expect(sent(s)).toHaveLength(1);
   expect((await postContinue(s)).status).toBe(200);
 });
-for (const action of ['message', 'retry', 'resume', 'accept', 'cancel']) {
-  it(`A11: ${action} ends wait`, async () => {
-    const s = await setup(); await hit(s);
+// B9 C-gap: no Agent session to resume (as the old rows could have it; the device's copy says it here).
+it('A9: with the process gone, a manual continue needs a recoverable context, resumes it and resets rearm count', async () => {
+  const s = await setup(); await hit(s); await ended(s);
+  await waitFor(() => row(s).status === 'interrupted' || undefined, 'the session interrupted');
+  const { agentSessionId } = row(s);
+  const copy = (id: string | null) => s.server.runtime.db.update(asReplicaSessions).set({ agentSessionId: id }).where(eq(asReplicaSessions.id, s.sessionId)).run();
+  copy(null);
+  expect((await postContinue(s)).body.error.code).toBe('session_not_running');
+  expect(row(s).usageLimit?.phase).toBe('waiting');
+  copy(agentSessionId);
+  const result = await startedBy(s.server, postContinue(s), s.dispatcher); expect(result.status).toBe(200); expect(result.body.issue.run.session.usageLimit).toBeNull();
+  // A resume's first words are an input after the start.
+  expect(givenTexts(s.dispatcher, s.sessionId).at(-1)).toBe(PROMPT);
+  expect(starts(s)).toHaveLength(2);
+  expect((await getItems(s.server, s.sessionId)).findLast((item: any) => item.kind === 'user_message')).toMatchObject({ origin: 'usage_limit_manual' });
+  await hit(s); expect(row(s).usageLimit?.rearms).toBe(0);
+});
+for (const actions of [['message', 'accept'], ['retry'], ['resume', 'cancel']]) {
+  it(`A11: ${actions.join(', ')} ends wait`, async () => {
+    const s = await setup();
     s.dispatcher.on('session.stop', () => { s.dispatcher.emit('event.session.ended.stopped', { sessionId: s.sessionId }); return { kind: 'result', name: 'session.stop', ok: true, payload: {} }; });
     const text = '  user input\n';
-    let response;
-    if (action === 'message') response = await s.server.api.post(`/api/sessions/${s.sessionId}/messages`, { text });
-    if (action === 'retry') response = await startedBy(s.server, s.server.api.post(`/api/issues/${s.issue.id}/start`), s.dispatcher);
-    // A session starts again with the user's words (resume-without-text).
-    if (action === 'resume') { await ended(s); response = await startedBy(s.server, s.server.api.post(`/api/sessions/${s.sessionId}/resume`, byEngine('resume-without-text', { legacy: {}, device: { text } })), s.dispatcher); }
-    if (action === 'accept' || action === 'cancel') response = await s.server.api.post(`/api/issues/${s.issue.id}/${action}`);
-    expect(response!.status).toBeLessThan(300);
-    expect((await getIssue(s.server, s.issue.id)).run.session.usageLimit).toBeNull();
-    const count = s.dispatcher.commands.length; await tick(s); expect(s.dispatcher.commands).toHaveLength(count);
-    if (action === 'message') { expect(sent(s)[0]?.payload.text).toBe(text); await hit(s); expect(row(s).usageLimit?.rearms).toBe(0); }
+    for (const action of actions) {
+      expect((await hit(s)).run.session.usageLimit, action).not.toBeNull();
+      expect(row(s).usageLimit?.rearms, action).toBe(0);
+      let response;
+      if (action === 'message') response = await s.server.api.post(`/api/sessions/${s.sessionId}/messages`, { text });
+      if (action === 'retry') response = await startedBy(s.server, s.server.api.post(`/api/issues/${s.issue.id}/start`), s.dispatcher);
+      // A session starts again with the user's words (resume-without-text).
+      if (action === 'resume') { await ended(s); response = await startedBy(s.server, s.server.api.post(`/api/sessions/${s.sessionId}/resume`, { text }), s.dispatcher); }
+      if (action === 'accept' || action === 'cancel') response = await s.server.api.post(`/api/issues/${s.issue.id}/${action}`);
+      expect(response!.status, action).toBeLessThan(300);
+      expect((await getIssue(s.server, s.issue.id)).run.session.usageLimit, action).toBeNull();
+      const count = s.dispatcher.commands.length; await tick(s); expect(s.dispatcher.commands, action).toHaveLength(count);
+      if (action === 'message') expect(sent(s)[0]?.payload.text).toBe(text);
+    }
   });
 }
-it('A12: shelving only clears attention; automatic continue and new hit restore it', async () => {
-  const s = await setup(); const before = (await hit(s)).run.session.usageLimit;
-  expect((await s.server.api.post(`/api/issues/${s.issue.id}/shelve`)).status).toBe(200);
-  expect((await getIssue(s.server, s.issue.id)).run).toMatchObject({ attention: null, session: { usageLimit: before } });
-  await tick(s); expect(sent(s)).toHaveLength(1);
-  expect((await hit(s)).run.attention.reason).toBe('usage_limit');
-});
 it('A13: halt cancels auto wait permanently; manual blocked until clear', async () => {
   const s = await setup(); await hit(s); await guard(s, 'halted');
   // The old way makes the wait one for a person; the device keeps it, and goes on once Claude is back.
@@ -204,6 +229,10 @@ it('A13: halt cancels auto wait permanently; manual blocked until clear', async 
   await guard(s, 'clear'); await tick(s);
   const continues = byEngine('claude-halt-resumes', { legacy: 0, device: 1 });
   await waitFor(() => sent(s).length === continues || undefined, `${continues} continues`);
+  // Paused already when it hits: the same.
+  await guard(s, 'halted');
+  expect((await hit(s)).run.session.usageLimit).toMatchObject({ phase: 'waiting', manualReason: null });
+  await tick(s, 30 * 3600_000); expect(sent(s)).toHaveLength(continues);
 });
 for (const by of ['auto', 'manual']) for (const failure of ['send', 'timeout', 'resume']) {
   it(`A15: ${by} ${failure} failure becomes error and never retries`, async () => {
@@ -223,11 +252,6 @@ for (const by of ['auto', 'manual']) for (const failure of ['send', 'timeout', '
     const count = s.dispatcher.commands.length; await tick(s); expect(s.dispatcher.commands).toHaveLength(count);
   });
 }
-it('A15: offline manual preflight leaves issue and wait intact', async () => {
-  const s = await setup(); const before = await hit(s); await s.dispatcher.close();
-  expect((await postContinue(s)).body.error.code).toBe('dispatcher_offline');
-  expect((await getIssue(s.server, s.issue.id)).run).toMatchObject({ status: before.run.status, session: { usageLimit: before.run.session.usageLimit } });
-});
 it('A16: Codex errors never create Claude quota waits', async () => {
   const s = await setup({ agent: 'codex', model: 'gpt-6.1-sol' });
   await emit(s, { method: 'turn/completed', params: { threadId: 'thread', turn: { id: 'turn', status: 'failed', error: { message: fixture['95'].result } } } });
@@ -276,19 +300,6 @@ for (const by of ['manual']) {
     await tick(s, 60_001); await waitFor(() => starts(s).length === 2 || undefined, 'the second resume');
   });
 }
-it('request bodies are empty and strict', async () => {
-  const s = await setup(); await hit(s);
-  for (const suffix of ['continue', 'auto-continue/cancel']) expect((await s.server.api.post(`/api/sessions/${s.sessionId}/${suffix}`, { text: 'injected' })).status).toBe(400);
-});
-// B9 C-gap: no Agent session to resume (as the old rows could have it; the device's copy says it here).
-it('cannot continue without a recoverable context', async () => {
-  const s = await setup(); await hit(s);
-  await ended(s);
-  await waitFor(() => row(s).status === 'interrupted' || undefined, 'the session interrupted');
-  s.server.runtime.db.update(asReplicaSessions).set({ agentSessionId: null }).where(eq(asReplicaSessions.id, s.sessionId)).run();
-  expect((await postContinue(s)).body.error.code).toBe('session_not_running');
-  expect(row(s).usageLimit?.phase).toBe('waiting');
-});
 it('a quota result arriving before send receipt retains the new wait and attention', async () => {
   const s = await setup(); await hit(s);
   s.dispatcher.on('session.send', () => { s.dispatcher.emitMessage(s.sessionId, fixture['95']); return { kind: 'result', name: 'session.send', ok: true, payload: {} }; });
@@ -303,20 +314,4 @@ it('native working evidence ends a waiting period; empty interrupt leaves it int
   await emit(s, { type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'text', text: 'working' }] } });
   expect((await becomes(s, i => i.run.status === 'running' && i.run.attention === null, 'the issue running')).run).toMatchObject({ session: { usageLimit: null } });
   await tick(s); expect(sent(s)).toHaveLength(0);
-});
-
-it('cancel and halt push issue copies with a newer version for embedded wait changes', async () => {
-  const s = await setup(); let before = await hit(s);
-  const cancelled = await s.server.api.post(`/api/sessions/${s.sessionId}/auto-continue/cancel`);
-  expect(cancelled.body.issue.revision > before.revision).toBe(true);
-  // The pause changes the wait only on the old way (claude-halt-resumes).
-  return;
-  before = await hit(s); await guard(s, 'halted');
-  expect((await getIssue(s.server, s.issue.id)).revision > before.revision).toBe(true);
-});
-it('latest non-rejected observation makes reset unknown rather than reusing an older rejection', async () => {
-  const s = await setup(); await hit(s);
-  await emit(s, { ...fixture['85'], rate_limit_info: { ...fixture['85'].rate_limit_info, status: 'allowed' } });
-  await emit(s, fixture['95']);
-  expect(row(s).usageLimit).toMatchObject({ resetsAt: null, continueAt: null, manualReason: 'reset_unknown' });
 });

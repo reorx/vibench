@@ -136,6 +136,7 @@ it('a group of three Questions: one push to each subscription, with the IDs to f
       forWorker: null,
       count: 3,
       files: 0,
+      filesKind: null,
       askedEntry: (asked!.payload as { askedEntry: number }).askedEntry,
       waitedMinutes: null,
     },
@@ -207,8 +208,8 @@ it('files to review: one push for all of a request, and one reminder with the Qu
   const { id, call, submit } = await reviewing(env);
   const { coordinators } = env;
   const long = '看'.repeat(200);
-  await submit('screens.md', { title: '窄屏截图', for_user: long });
-  await submit('plan.md', { title: '总 plan' });
+  await submit('screens.md', { title: '窄屏截图', kind: 'plan', for_user: long });
+  await submit('plan.md', { title: '总 plan', kind: 'plan' });
   server.clock.advance(MIN + 1);
   expect(call('request_review', { artifacts: ['A1-1', 'A2-1'], note: '之后开始做' }).ok).toBe(true);
   await settle(server);
@@ -219,7 +220,7 @@ it('files to review: one push for all of a request, and one reminder with the Qu
       ref: 'E:' + entry,
       occurrence: 1,
       text: '窄屏截图',
-      review: { count: 2, artifact: 'A1-1', forUser: long },
+      review: { count: 2, kind: 'plan', artifact: 'A1-1', forUser: long },
     },
   ]);
   server.clock.advance(MIN);
@@ -234,7 +235,7 @@ it('files to review: one push for all of a request, and one reminder with the Qu
       ref: 'E:' + entry,
       occurrence: 1,
       text: '窄屏截图',
-      question: { forWorker: 'builder', count: 2, files: 2, askedEntry: entry, waitedMinutes: 12 },
+      question: { forWorker: 'builder', count: 2, files: 2, filesKind: 'plan', askedEntry: entry, waitedMinutes: 12 },
     }),
   ]);
   // One put aside, one approved: the next is of the Questions alone.

@@ -52,9 +52,9 @@ import { MarkingNow } from './use-marking.ts';
 import './annotations.css';
 import './acceptance-page.css';
 
-// An acceptance page in the viewer (kb/docs/coordinator/ui/02-work.md「验收页」), after
+// An acceptance page in the viewer (kb/docs/coordinator/ui/02-work.md「结果页」), after
 // kb/plans/2026-12-21-worker-questions-and-artifact-loop/mockups/acceptance-page.html: what changed for the user, item
-// by item, each with at most one thing to look at, and each to be commented on. A plan page (「plan 页」), what a plan
+// by item, each with at most one thing to look at, and each to be commented on. A plan page (「方案页」), what a plan
 // would change, is drawn as one too, after kb/plans/2026-12-22-plan-page/mockups/. What stands where, and how a pair of
 // pictures stands: lib/acceptance-page.ts. The words live on after the pictures were cleared.
 
@@ -187,7 +187,7 @@ function Page({
       {page.plan ? (
         <p className="ap-foot">
           <button type="button" className="whole" onClick={() => openBrought(page.plan!)}>
-            打开完整的 plan
+            打开完整的方案
           </button>
         </p>
       ) : null}

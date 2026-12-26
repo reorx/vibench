@@ -9,7 +9,7 @@ import { readDispatcherToml } from './config.ts';
 import type { AdminContext } from './context.ts';
 import type { BootRecord } from './launcher.ts';
 import { LABELS, plistPath, SERVICES, type ServiceName } from './launchd.ts';
-import { pathSnapshot, plistPathValue, servicePlist } from './services.ts';
+import { dispatcherConfigured, pathSnapshot, plistPathValue, servicePlist } from './services.ts';
 
 interface ServiceRegistration {
   plist: string;
@@ -50,7 +50,7 @@ export function powerValue(output: string | null, key: string): number | null {
 /** What the Dispatcher's Agents need on PATH: git always, claude unless dispatcher.toml names it. */
 function neededTools(ctx: AdminContext, service: ServiceName): string[] {
   if (service === 'server') return [];
-  const toml = readDispatcherToml(ctx.paths.dispatcherToml) ?? {};
+  const toml = readDispatcherToml(ctx.paths.dispatcherToml, {}) ?? {};
   return ['git', ...(typeof toml.claude_path === 'string' ? [] : ['claude'])];
 }
 
@@ -87,7 +87,7 @@ function registration(ctx: AdminContext, service: ServiceName, disabled: string 
   };
 }
 
-function lastBoot(ctx: AdminContext, service: ServiceName): BootRecord | null {
+export function lastBoot(ctx: AdminContext, service: ServiceName): BootRecord | null {
   const file = join(ctx.paths.boot, `${service}.json`);
   if (!existsSync(file)) return null;
   try {
@@ -97,7 +97,11 @@ function lastBoot(ctx: AdminContext, service: ServiceName): BootRecord | null {
   }
 }
 
-export function unattended(ctx: AdminContext): UnattendedReport {
+export function unattended(
+  ctx: AdminContext,
+  paired = dispatcherConfigured(ctx),
+  failures: Partial<Record<ServiceName, string>> = {},
+): UnattendedReport {
   const disabled = ctx.launchctl.printDisabled();
   const services = Object.fromEntries(
     SERVICES.map((service) => [service, registration(ctx, service, disabled)]),
@@ -119,6 +123,12 @@ export function unattended(ctx: AdminContext): UnattendedReport {
 
   const problems: string[] = [];
   for (const service of SERVICES) {
+    if (service === 'dispatcher' && !paired) {
+      problems.push('这台 Mac 还没有设置完：运行 vibench setup');
+      continue;
+    }
+    const failure = failures[service];
+    if (failure) problems.push(failure);
     const s = services[service];
     if (!s.registered) {
       problems.push(`${service} 没有注册成后台服务：运行 vibench setup（或 vibench service enable ${service}）`);

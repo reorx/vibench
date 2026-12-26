@@ -38,6 +38,12 @@ function record(content: ClockRecordContent, at = AT): EntryRow {
   };
 }
 
+/** Of a page, by result. */
+const counts = {
+  ...{ done: 0, not_done: 0, not_checked: 0, needs_user: 0 },
+  ...{ planned: 0, unsure: 0, left_out: 0 },
+};
+
 const stalled: WorkerStalledContent = {
   event: 'worker_stalled',
   worker: 'builder',
@@ -217,6 +223,51 @@ const RECORDS: [string, EntryRow][] = [
           stale: false,
           finished: [{ id: 'T3', status: 'dropped' }],
         },
+      ],
+    }),
+  ],
+  [
+    'file_check, a page with nothing to judge, one with everything, a plan page, a new version of each kind, a file',
+    record({
+      event: 'file_check',
+      everyMs: 60 * 60_000,
+      files: [
+        {
+          id: 'A124-1',
+          page: { kind: 'acceptance', ...counts, done: 4, not_checked: 1 },
+          task: { id: 'T171', status: 'done' },
+          submittedAt: '2026-12-01T09:53:00.000Z',
+          dealt: null,
+        },
+        {
+          id: 'A9-2',
+          page: { kind: 'acceptance', ...counts, done: 1, needs_user: 2, not_done: 1 },
+          task: { id: 'T12', status: 'done' },
+          submittedAt: '2026-11-29T09:13:00.000Z',
+          dealt: null,
+        },
+        {
+          id: 'A70-1',
+          page: { kind: 'plan', ...counts, planned: 3, unsure: 1 },
+          task: { id: 'T40', status: 'doing' },
+          submittedAt: '2026-12-01T06:13:00.000Z',
+          dealt: null,
+        },
+        {
+          id: 'A79-3',
+          page: { kind: 'acceptance', ...counts, done: 2 },
+          task: { id: 'T88', status: 'done' },
+          submittedAt: '2026-12-01T07:13:00.000Z',
+          dealt: { id: 'A79-2', state: 'lgtm' },
+        },
+        {
+          id: 'A80-4',
+          page: { kind: 'plan', ...counts, planned: 2, needs_user: 1 },
+          task: null,
+          submittedAt: '2026-12-01T07:13:00.000Z',
+          dealt: { id: 'A80-2', state: 'comments' },
+        },
+        { id: 'A81-1', page: null, task: { id: 'T3', status: 'doing' }, submittedAt: '2026-12-01T10:12:00.000Z', dealt: null },
       ],
     }),
   ],

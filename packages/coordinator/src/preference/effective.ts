@@ -22,6 +22,7 @@ function checkSettings({ checks }: Router, prior: CheckSettings = NO_CHECKS): Ch
   return {
     taskAfterMs: ms(checks.task_after),
     flagEveryMs: ms(checks.flag_every),
+    fileEveryMs: ms(checks.file_every),
     muteTaskMaxMs: ms(checks.mute_task_max),
     muteFlagMaxMs: ms(checks.mute_flag_max),
   };

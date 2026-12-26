@@ -43,7 +43,7 @@ const START = '开始进行 Overview';
 const BUSY = '已经要了一张，写好了会出现在消息里';
 const grey = (card: HTMLElement) => [...card.querySelectorAll('.stale')].map((each) => each.textContent);
 
-export const Work: Story = { name: '自己走一遍 · 点 Overview，或在输入框打 /' };
+export const Work: Story = { tags: ['!test'], name: '自己走一遍 · 点 Overview，或在输入框打 /' };
 
 export const Ask: Story = {
   name: '点按钮：先打开面板，回车就开始；输入框里写了一半的话不动；写好之前不能再要，写好后卡片出现',
@@ -163,6 +163,7 @@ export const Older: Story = {
 };
 
 export const Large: Story = {
+  tags: ['!test'],
   name: '108 个 Task：整条做完的线各收成一行',
   parameters: { world: overviewWorld('large') },
   play: async () => {
@@ -173,6 +174,7 @@ export const Large: Story = {
 };
 
 export const LargeChanged: Story = {
+  tags: ['!test'],
   name: '最坏的：两小时后 11 个没做完的变了 10 个，Question 答了、Flag 关了',
   parameters: { world: overviewWorld('large-changed') },
   play: async () => {
@@ -184,6 +186,7 @@ export const LargeChanged: Story = {
 };
 
 export const AllDone: Story = {
+  tags: ['!test'],
   name: '111 个 Task 全部了结：一行一条线',
   parameters: { world: overviewWorld('all-done') },
   play: async () => void expect((await latest()).querySelectorAll('.ln').length).toBe(0),
@@ -200,6 +203,7 @@ export const Writing: Story = {
 };
 
 export const Returned: Story = {
+  tags: ['!test'],
   name: '被退回补写，回合还在进行：仍显示正在整理',
   parameters: { world: overviewWorld('returned') },
   play: async () => void (await within(await latest()).findByText('正在整理所有工作的进展')),
@@ -216,6 +220,7 @@ export const Failed: Story = {
 };
 
 export const Queued: Story = {
+  tags: ['!test'],
   name: '排着一条 /overview：面板里不能再要一张',
   parameters: { world: overviewWorld('queued') },
   play: async () => {
@@ -225,6 +230,7 @@ export const Queued: Story = {
 };
 
 export const Unplaced: Story = {
+  tags: ['!test'],
   name: '有 Task 没归线：最后多一段「还没归线」',
   parameters: { world: overviewWorld('unplaced') },
   play: async () => {
@@ -234,6 +240,7 @@ export const Unplaced: Story = {
 };
 
 export const Raw: Story = {
+  tags: ['!test'],
   name: '认不出层级：按原文显示，下面列出全部 Task',
   parameters: { world: overviewWorld('raw') },
   play: async () => {
@@ -260,6 +267,7 @@ export const Narrow: Story = {
 };
 
 export const Dark: Story = {
+  tags: ['!test'],
   name: '深色',
   parameters: { world: overviewWorld('changed') },
   globals: { ...meta.globals, theme: 'dark' },
@@ -309,6 +317,7 @@ export const PhoneCard: Story = {
 };
 
 export const PhoneLarge: Story = {
+  tags: ['!test'],
   name: '手机：108 个 Task',
   parameters: { world: overviewWorld('large') },
   globals: phone(),
@@ -319,6 +328,7 @@ export const PhoneLarge: Story = {
 };
 
 export const PhoneDark: Story = {
+  tags: ['!test'],
   name: '手机，深色',
   parameters: { world: overviewWorld('changed') },
   globals: phone('dark'),

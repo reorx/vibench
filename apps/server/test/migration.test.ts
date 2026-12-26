@@ -2744,6 +2744,74 @@ it('_push_gone_at only adds: the devices that get notifications keep their value
   }
 });
 
+it.each(['_artifact_opened', '_artifact_kind'])('%s preserves earlier versions', (suffix) => {
+  const names = readdirSync(ALL_MIGRATIONS)
+    .filter((n) => /^\d{14}_/.test(n))
+    .sort();
+  const file = join(tempDir(), 'artifacts.sqlite');
+  const client = new DatabaseSync(file);
+  const own = names.findIndex((name) => name.endsWith(suffix));
+  expect(own).toBeGreaterThan(0);
+  migrate(drizzle({ client }), { migrationsFolder: migrationsFolder(names.slice(0, own)) });
+  insert(client, 'crd_coordinators', {
+    id: 'crd_1',
+    host_tag: 'prj_1',
+    created_by: 'usr_dev',
+    device_id: 'dsp_mac',
+    cwd: '/p',
+    status: 'open',
+    router_mode: 'isolated',
+    features: '{}',
+    defaults: '{}',
+    router_state: 'idle',
+    router_state_since: T0,
+    created_at: T0,
+    updated_at: T0,
+  });
+  // A page in two versions, a file with something to check whose content is cleared, and one for nobody.
+  for (const [n, version, forUser, clearedAt] of [
+    [1, 1, null, null],
+    [1, 2, null, null],
+    [2, 1, '按钮的文字', T1],
+    [3, 1, null, null],
+  ] as const)
+    insert(client, 'crd_artifacts', {
+      coordinator_id: 'crd_1',
+      n,
+      version,
+      worker: 'writer',
+      session_id: 's',
+      turn: 1,
+      entry: n,
+      title: 'a',
+      path: '/a',
+      name: 'a',
+      mime: 'text/plain',
+      size: 1,
+      sha256: 'hash',
+      file_id: `f${n}-${version}`,
+      for_user: forUser,
+      page: n === 1 ? json({ title: 'a' }) : null,
+      cleared_at: clearedAt,
+      created_at: T0,
+    });
+  const coordinators = rowsOf(client, 'crd_coordinators');
+  const artifacts = rowsOf(client, 'crd_artifacts');
+  client.close();
+  // Up to its own: what later ones add to these tables is not its doing.
+  using db = openDatabase(file, { migrationsFolder: migrationsFolder(names.slice(0, own + 1)) }).$client;
+  if (suffix === '_artifact_kind') {
+    expect(rowsOf(db, 'crd_artifacts')).toEqual(artifacts.map((row) => ({ ...row, kind: null })));
+    expect(rowsOf(db, 'crd_coordinators')).toEqual(coordinators);
+    return;
+  }
+  // When it was submitted, which no real opening is: whether they did is not known (`wasOpened`).
+  expect(rowsOf(db, 'crd_artifacts')).toEqual(
+    artifacts.map((row) => ({ ...row, opened_at: row.created_at, check_listed_at: null })),
+  );
+  expect(rowsOf(db, 'crd_coordinators')).toEqual(coordinators.map((row) => ({ ...row, file_checked_at: null })));
+});
+
 it('backfills takeover only for active Workers whose latest input was in their session', () => {
   const names = readdirSync(ALL_MIGRATIONS)
     .filter((n) => /^\d{14}_/.test(n))

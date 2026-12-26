@@ -12,6 +12,16 @@ import {
 // coordinator-interactions.md 9b).
 
 describe('submit_artifact', () => {
+  it('explains report types, page links and the three refusals', () => {
+    expect(submitArtifactText).toContain('follows');
+    expect(artifactRefusalText({ kind: 'missing_kind' })).toBe('Set kind to plan, result or other and submit again.');
+    expect(artifactRefusalText({ kind: 'page_kind' })).toBe(
+      'Omit kind for a plan page or an acceptance page. The filename determines it.',
+    );
+    expect(artifactRefusalText({ kind: 'invalid_follows' })).toBe(
+      'follows must name a version of a plan page in this Coordinator (for example A5-1).',
+    );
+  });
   it('appends the count and skipped files after the version information', () => {
     expect(artifactSubmitted('A3-2', 'A3-1', 1, [{ path: 'one.png', reason: 'changed' }])).toBe(
       'A3-2. Updates A3-1. Refer to it by this ID in your reply.\n' +

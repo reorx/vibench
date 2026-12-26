@@ -77,4 +77,27 @@ it('停顿：Server 自己记的按名字汇总；没有记录的旧日志从「
   const text = printReport(report, false);
   expect(text).toContain('0.4 秒以上 2 次');
   expect(text).toContain('5 秒以上 1 次');
+  expect(text).toContain('1 秒以上 1 次');
+  expect(text).not.toContain('读盘');
+});
+
+it('最长停顿里即使工作很多也列出读盘和等 CPU 的时间', () => {
+  const work = Array.from({ length: 8 }, (_, i) => ({ name: 'job' + i, count: 1, ms: 50 }));
+  const report = readReport([
+    line(1000, 'main thread stalled', {
+      ms: 1000,
+      cpuMs: 300,
+      pageReads: 0,
+      diskReadMb: 7.2,
+      coreWaitMs: 0,
+      load: 3,
+      work,
+      unnamedMs: 600,
+      open: [],
+    }),
+  ]);
+  const text = printReport(report, false);
+  expect(text).toContain('读盘 7.2 MB');
+  expect(text).toContain('等 CPU 0ms');
+  expect(text).toContain('1 秒以上 1 次');
 });

@@ -1,7 +1,8 @@
 // `vibench rollback` and the recovery of an upgrade cut short (spec C3): with the tables unchanged the
 // database stays as it is; with them changed the upgrade's snapshot comes back and the loss is spelled out;
 // an upgrade that died in a phase is undone by `upgrade --recover` (or rollback), also after the new Server
-// has migrated. Fake packages and the real service-run, as in upgrade.test.ts.
+// has migrated. Fake packages, their services in this process (support/instant.ts); one that died also with the real
+// service-run.
 import { afterAll, describe, expect, test } from 'bun:test';
 import { existsSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -10,7 +11,8 @@ import { recover, rollback } from '../../src/admin/upgrade.ts';
 import { upgrade } from '../../src/admin/upgrade-command.ts';
 import { fixedSystem } from './support/context.ts';
 import { readDb } from './support/fake-package.ts';
-import { healthy, installedHost } from './support/host.ts';
+import { failureOf, healthy, installedHost } from './support/host.ts';
+import { instantInstalled } from './support/instant.ts';
 import { tempDir } from '../support/run.ts';
 
 const work = tempDir('vb-rb-');
@@ -27,7 +29,7 @@ function addRow(home: string, row: string): void {
   writeFileSync(file, JSON.stringify({ ...db, rows: [...db.rows, row] }));
 }
 
-describe.concurrent('rollback', () => {
+describe('rollback', () => {
   test('back to a version signed by someone else: not refused, one line says so (P19)', async () => {
     const A = '0.16.0-local.202611130001';
     // A's own copy is signed by a team; what bin/ holds and the new package are ad-hoc.
@@ -40,7 +42,7 @@ describe.concurrent('rollback', () => {
         invalid: null,
       }),
     });
-    const host = await installedHost(root(), { system });
+    const host = await instantInstalled(root(), { system });
     try {
       await upgrade(host.ctx, { from: host.build({ version: B, migrations: 2 }).archive, yes: true, force: false });
       expect(host.io.stderr).toContain('新旧都没签名：每次升级后隐私授权都要重新点。');
@@ -52,10 +54,10 @@ describe.concurrent('rollback', () => {
     } finally {
       await host.services.stopAll();
     }
-  }, 30_000);
+  });
 
   test('the tables did not change: back to the previous version, the database as it is now', async () => {
-    const host = await installedHost(root());
+    const host = await instantInstalled(root());
     try {
       await upgrade(host.ctx, { from: host.build({ version: B, migrations: 2 }).archive, yes: true, force: false });
       addRow(host.home, 'c');
@@ -78,10 +80,10 @@ describe.concurrent('rollback', () => {
     } finally {
       await host.services.stopAll();
     }
-  }, 30_000);
+  });
 
   test('the tables changed: the upgrade snapshot comes back, the loss is said and the database it leaves kept', async () => {
-    const host = await installedHost(root());
+    const host = await instantInstalled(root());
     try {
       await upgrade(host.ctx, { from: host.build({ version: B, migrations: 3 }).archive, yes: true, force: false });
       addRow(host.home, 'written after the upgrade');
@@ -104,21 +106,21 @@ describe.concurrent('rollback', () => {
     } finally {
       await host.services.stopAll();
     }
-  }, 30_000);
+  });
 
   test('nothing to go back to: no previous version, or its folder is gone', async () => {
-    const host = await installedHost(root(), { running: false });
+    const host = await instantInstalled(root(), { running: false });
     await expect(rollback(host.ctx, { yes: true })).rejects.toThrow('没有上一个版本可以回去');
     const { symlinkSync } = await import('node:fs');
     symlinkSync('versions/0.15.0', host.ctx.paths.previous);
     await expect(rollback(host.ctx, { yes: true })).rejects.toThrow('上一个版本 0.15.0 的目录');
-  }, 30_000);
+  });
 });
 
-describe.concurrent('an upgrade cut short', () => {
+describe('an upgrade cut short', () => {
   test('in switching: other commands refuse and say how; recover goes back to the old version', async () => {
     let crash = true;
-    const host = await installedHost(root(), {
+    const host = await instantInstalled(root(), {
       hooks: { phase: (phase) => (crash && phase === 'switching' ? 'crash' : undefined) },
     });
     try {
@@ -144,17 +146,30 @@ describe.concurrent('an upgrade cut short', () => {
     } finally {
       await host.services.stopAll();
     }
-  }, 30_000);
+  });
 
+  test('recover with nothing to recover says so', async () => {
+    const host = await instantInstalled(root(), { running: false });
+    await recover(host.ctx);
+    expect(host.io.stdout).toContain('没有中断的升级或回滚');
+  });
+});
+
+/** What the stand-in is measured by: these run on both. */
+const HOSTS = [
+  ['in processes', installedHost],
+  ['in this process', instantInstalled],
+] as const;
+
+describe.concurrent.each(HOSTS)('an upgrade cut short, the services %s', (_where, hostOf) => {
   test('in starting, after the new Server migrated: rollback recovers, the snapshot comes back', async () => {
-    const host = await installedHost(root(), {
+    const host = await hostOf(root(), {
       hooks: { phase: (phase) => (phase === 'starting' ? 'crash' : undefined) },
     });
     try {
       const b = host.build({ version: B, migrations: 3 });
-      await expect(upgrade(host.ctx, { from: b.archive, yes: true, force: false })).rejects.toThrow(
-        'interrupted at starting',
-      );
+      const failure = await failureOf(upgrade(host.ctx, { from: b.archive, yes: true, force: false }));
+      expect(failure.message).toContain('interrupted at starting');
       // launchd had started the new Server before vibench died, which had the lock until then: it migrates, without
       // a copy of its own.
       writeFileSync(host.ctx.paths.lock, `${process.pid}\n`);
@@ -174,11 +189,5 @@ describe.concurrent('an upgrade cut short', () => {
     } finally {
       await host.services.stopAll();
     }
-  }, 30_000);
-
-  test('recover with nothing to recover says so', async () => {
-    const host = await installedHost(root(), { running: false });
-    await recover(host.ctx);
-    expect(host.io.stdout).toContain('没有中断的升级或回滚');
   }, 30_000);
 });

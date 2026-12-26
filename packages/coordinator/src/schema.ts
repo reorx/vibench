@@ -16,6 +16,7 @@ import type {
   HeldDetail,
   NoticeEvent,
   NoticePayload,
+  NoticeMute,
   NoticeSettlement,
   PageChecks,
   QuestionDeputy,
@@ -77,12 +78,16 @@ export const crdCoordinators = sqliteTable(
     quietEntry: integer('quiet_entry'),
     /** When the open Flags were last looked at (clocks/flag-check.ts), found any or not; null: never. */
     flagCheckedAt: text('flag_checked_at'),
+    /** The same of the files submitted for the user (clocks/file-check.ts). */
+    fileCheckedAt: text('file_checked_at'),
     /** The quota alerts given and not over (clocks/quota-alert.ts); null: none. */
     quotaAlerted: text('quota_alerted', { mode: 'json' }).$type<AlertsInForce>(),
     /** Autopilot is on since it was turned on or its minutes were changed, whichever came last; null: off. */
     autopilotSince: text('autopilot_since'),
     /** How many minutes a file waits for the user while autopilot is on; null: for ever. Kept while it is off. */
     autopilotReviewMinutes: integer('autopilot_review_minutes').default(30),
+    /** The user muted its notices (notices.ts); null: not. Not check_muted_until, which keeps the Router from being asked. */
+    noticeMute: text('notice_mute', { mode: 'json' }).$type<NoticeMute>(),
     /** Latest accepted reply that left no work outstanding. Never inferred from earlier history. */
     settledReply: text('settled_reply', { mode: 'json' }).$type<{ seq: number; at: string; preview: string }>(),
     /** The last reopen (10b): the idle and Question clocks count from it at the earliest. */
@@ -191,6 +196,8 @@ export const crdEntries = sqliteTable(
     index('crd_entries_batch').on(table.coordinatorId, table.inBatch),
     index('crd_entries_by_batch').on(table.coordinatorId, table.byBatch),
     index('crd_entries_input').on(table.inputSession, table.inputId),
+    index('crd_entries_told').on(table.inputSession, table.coordinatorId, table.kind, table.rejected, table.seq),
+    index('crd_entries_said').on(table.coordinatorId, table.kind, table.from, table.seq, table.sessionId, table.turn),
     // What the checks of every second look for (control/kick.ts). The partial ones hold next to nothing. SQLite uses
     // one only when the query's own conditions imply its WHERE, whatever is bound: no comparison with a value there.
     // in_batch, always null in the second, is there so that SQLite prefers it to crd_entries_batch, where the entries
@@ -549,6 +556,8 @@ export const crdArtifacts = sqliteTable(
     title: text('title').notNull(),
     /** What the user is to check in it, in the Worker's words (submit_artifact's for_user); null: nothing. */
     forUser: text('for_user'),
+    /** Null on pages and versions submitted before report types. */
+    kind: text('kind').$type<'plan' | 'result' | 'other'>(),
     /** The acceptance page this version is, whole: its words outlive the bytes. null: another file. */
     page: text('page', { mode: 'json' }).$type<AcceptancePage>(),
     /** What of the page the Workers' sessions do not bear out; null: another file, or a page from before the checks. */
@@ -562,6 +571,10 @@ export const crdArtifacts = sqliteTable(
     size: integer('size').notNull(),
     sha256: text('sha256').notNull(),
     fileId: text('file_id').notNull(),
+    /** When the user first opened this version; of one from before this was kept, when that began. null: never. */
+    openedAt: text('opened_at'),
+    /** When a check of the files told the Router of this version (clocks/file-check.ts); null: none did. */
+    checkListedAt: text('check_listed_at'),
     createdAt: text('created_at').notNull(),
   },
   (t) => [

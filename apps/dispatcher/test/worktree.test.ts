@@ -1,7 +1,11 @@
 // worktree.create / worktree.status / worktree.remove against real git, in throwaway repositories.
 // Each case has its own repositories, so the cases run concurrently: they spend their time waiting for git.
-import { afterAll, describe, expect, it } from 'bun:test';
+// Their limit is 15 s, not the usual 5 (kb/plans/2026-12-25-compute-usage/hot-timeouts.md): a case starts up to some 25
+// git, one after another, 20 cases at once, and on a busy machine each takes 0.2 s or more. It is what they are about,
+// so there is no doing without: whatever a case can take from the template instead of git, it does.
+import { afterAll, describe, expect, it as bunIt } from 'bun:test';
 import {
+  chmodSync,
   cpSync,
   existsSync,
   mkdirSync,
@@ -18,16 +22,23 @@ import { join, relative } from 'node:path';
 import {
   worktreeCreate,
   worktreeFastForward,
-  worktreeRemove,
+  worktreeRemove as remove,
   worktreeRepair,
   worktreeStatus,
 } from '../src/commands/worktree.ts';
 import { CommandError } from '../src/errors.ts';
+import { traced } from './support/hang-trace.ts';
+
+const LIMIT_MS = 15_000;
 
 // Not resolved on purpose: on macOS this is under /var, a symlink to /private/var, as the real worktree_root may be.
 const root = mkdtempSync(join(tmpdir(), 'vibench-wt-'));
 const worktreeRoot = join(root, 'worktrees');
-afterAll(() => rmSync(root, { recursive: true, force: true }));
+const worktreeRemove = (payload: Parameters<typeof remove>[0]) => remove(payload, worktreeRoot);
+afterAll(() => rmSync(root, { recursive: true, force: true }), LIMIT_MS);
+
+/** One that hangs says what it waits for (support/hang-trace.ts). */
+const it = (name: string, body: () => unknown) => bunIt(name, traced(name, body, LIMIT_MS), LIMIT_MS);
 
 async function git(cwd: string, ...args: string[]) {
   const proc = Bun.spawn(['git', ...args], { cwd, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' });
@@ -50,16 +61,22 @@ async function commit(dir: string, file: string, content: string, message = `cha
   writeFileSync(join(dir, file), content);
   await git(dir, 'add', file);
   await git(dir, 'commit', '-q', '-m', message);
-  return git(dir, 'rev-parse', 'HEAD');
+}
+
+async function committed(...args: Parameters<typeof commit>) {
+  await commit(...args);
+  return git(args[0], 'rev-parse', 'HEAD');
 }
 
 /** A repository on main with one commit. tmp/ and node_modules/ are ignored, as in most projects. Made once, copied per case. */
 const template = join(root, 'template');
 mkdirSync(template);
-gitSync(template, 'init', '-q', '-b', 'main');
+gitSync(template, 'init', '-q', '-b', 'main', '--template=');
 gitSync(template, 'config', 'user.email', 'test@example.com');
 gitSync(template, 'config', 'user.name', 'test');
 gitSync(template, 'config', 'commit.gpgsign', 'false');
+// Every commit and merge would start one more git, which looks whether there is something to pack.
+gitSync(template, 'config', 'maintenance.auto', 'false');
 writeFileSync(join(template, '.gitignore'), 'tmp/\nnode_modules/\n.env\n');
 writeFileSync(join(template, 'README.md'), '# demo\n');
 gitSync(template, 'add', '.gitignore', 'README.md');
@@ -78,6 +95,24 @@ const BRANCH = 'vibench/iss_1';
 
 async function newWorktree(repo: string, branch = BRANCH) {
   return worktreeCreate({ repoPath: repo, branch, mode: 'new' }, worktreeRoot);
+}
+
+/** The template with the worktree of BRANCH, where worktree.create puts it. Made once, copied per case as well. */
+const templateWithWorktree = join(root, 'with-worktree');
+cpSync(template, templateWithWorktree, { recursive: true });
+gitSync(templateWithWorktree, 'worktree', 'add', '-q', '-b', BRANCH, join(worktreeRoot, 'with-worktree', 'iss_1'));
+const baseCommit = readFileSync(join(templateWithWorktree, '.git/refs/heads/main'), 'utf8').trim();
+
+/** A repository and its worktree, for the cases that are about what comes after worktree.create: starts no git. */
+function makeRepoWithWorktree() {
+  const name = `repo-${++repos}`;
+  const [repo, path] = [join(root, name), join(worktreeRoot, name, 'iss_1')];
+  cpSync(templateWithWorktree, repo, { recursive: true });
+  cpSync(join(worktreeRoot, 'with-worktree', 'iss_1'), path, { recursive: true });
+  // The two files by which they find each other.
+  for (const file of [join(path, '.git'), join(repo, '.git/worktrees/iss_1/gitdir')])
+    writeFileSync(file, readFileSync(file, 'utf8').replace('/with-worktree/', `/${name}/`));
+  return { repo, path, baseCommit };
 }
 
 async function rejection(promise: Promise<unknown>): Promise<CommandError> {
@@ -148,7 +183,7 @@ describe.concurrent('worktree.create', () => {
   it('base 指定从哪个分支开始，它就是目标分支', async () => {
     const repo = makeRepo();
     await git(repo, 'checkout', '-q', '-b', 'release');
-    const releaseHead = await commit(repo, 'release.txt', 'r');
+    const releaseHead = await committed(repo, 'release.txt', 'r');
     await git(repo, 'checkout', '-q', 'main');
     const result = await worktreeCreate({ repoPath: repo, branch: BRANCH, mode: 'new', base: 'release' }, worktreeRoot);
     expect(result).toMatchObject({ target: 'release', baseCommit: releaseHead });
@@ -224,9 +259,8 @@ describe.concurrent('worktree.create', () => {
   });
 
   it('restore：分支还在就接着用它，在原路径重建', async () => {
-    const repo = makeRepo();
-    const created = await newWorktree(repo);
-    const work = await commit(created.path, 'feature.txt', 'work');
+    const { repo, ...created } = makeRepoWithWorktree();
+    const work = await committed(created.path, 'feature.txt', 'work');
     await git(repo, 'worktree', 'remove', created.path);
     const restored = await worktreeCreate(
       { repoPath: repo, branch: BRANCH, mode: 'restore', base: 'main', path: created.path },
@@ -243,8 +277,7 @@ describe.concurrent('worktree.create', () => {
   });
 
   it('restore：目录在终端里被直接删掉（git 还记着它）时，先清掉记录再在原路径重建', async () => {
-    const repo = makeRepo();
-    const created = await newWorktree(repo);
+    const { repo, ...created } = makeRepoWithWorktree();
     rmSync(created.path, { recursive: true, force: true });
     const restored = await worktreeCreate(
       { repoPath: repo, branch: BRANCH, mode: 'restore', base: 'main', path: created.path },
@@ -255,13 +288,12 @@ describe.concurrent('worktree.create', () => {
   });
 
   it('restore：分支因为合并被删了，就从目标分支当前的位置重新建同名分支', async () => {
-    const repo = makeRepo();
-    const created = await newWorktree(repo);
+    const { repo, ...created } = makeRepoWithWorktree();
     await commit(created.path, 'feature.txt', 'work');
     await git(repo, 'merge', '-q', '--no-ff', '-m', 'merge', BRANCH);
     await git(repo, 'worktree', 'remove', created.path);
     await git(repo, 'branch', '-D', BRANCH);
-    const mainHead = await commit(repo, 'later.txt', 'later');
+    const mainHead = await committed(repo, 'later.txt', 'later');
     const restored = await worktreeCreate(
       { repoPath: repo, branch: BRANCH, mode: 'restore', base: 'main', path: created.path },
       worktreeRoot,
@@ -286,8 +318,7 @@ describe.concurrent('worktree.create', () => {
   });
 
   it('restore：原路径被别的东西占用时报 worktree_path_exists', async () => {
-    const repo = makeRepo();
-    const created = await newWorktree(repo);
+    const { repo, ...created } = makeRepoWithWorktree();
     await git(repo, 'worktree', 'remove', created.path);
     mkdirSync(created.path, { recursive: true });
     writeFileSync(join(created.path, 'other.txt'), 'other');
@@ -302,15 +333,14 @@ describe.concurrent('worktree.create', () => {
 });
 
 describe.concurrent('worktree.status', () => {
-  async function setup() {
-    const repo = makeRepo();
-    const created = await newWorktree(repo);
-    const status = () => worktreeStatus({ repoPath: repo, path: created.path, branch: BRANCH, target: 'main' });
-    return { repo, path: created.path, baseCommit: created.baseCommit, status };
+  function setup() {
+    const made = makeRepoWithWorktree();
+    const status = () => worktreeStatus({ repoPath: made.repo, path: made.path, branch: BRANCH, target: 'main' });
+    return { ...made, status };
   }
 
   it('刚建好：没有新提交，不领先、不落后、干净、不冲突，算作已并入（head 等于 baseCommit）', async () => {
-    const { status, baseCommit } = await setup();
+    const { status, baseCommit } = setup();
     const observed = await status();
     expect(observed).toEqual({
       exists: true,
@@ -330,22 +360,22 @@ describe.concurrent('worktree.status', () => {
   });
 
   it('ahead：任务分支上的提交数，最后一次提交的标题和时间', async () => {
-    const { status, path } = await setup();
+    const { status, path } = setup();
     await commit(path, 'a.txt', 'a');
-    const last = await commit(path, 'b.txt', 'b', 'Add the login endpoint');
+    const last = await committed(path, 'b.txt', 'b', 'Add the login endpoint');
     const observed = await status();
     expect(observed).toMatchObject({ ahead: 2, behind: 0, integrated: false, wouldConflict: false });
     expect(observed.head).toMatchObject({ commit: last, subject: 'Add the login endpoint' });
   });
 
   it('behind：目标分支上的新提交数', async () => {
-    const { status, repo } = await setup();
+    const { status, repo } = setup();
     await commit(repo, 'main.txt', 'main');
     expect(await status()).toMatchObject({ ahead: 0, behind: 1, integrated: true });
   });
 
   it('dirty：改过的已跟踪文件和未跟踪的文件都算，被忽略的文件不算', async () => {
-    const { status, path } = await setup();
+    const { status, path } = setup();
     writeFileSync(join(path, 'README.md'), 'changed\n');
     writeFileSync(join(path, 'new.txt'), 'new');
     mkdirSync(join(path, 'node_modules', 'pkg'), { recursive: true });
@@ -356,25 +386,29 @@ describe.concurrent('worktree.status', () => {
     expect((await status()).dirty).toBe(2);
   });
 
-  it('wouldConflict：两边改了同一行时为 true，改的是不同文件时为 false', async () => {
-    const { status, repo, path } = await setup();
+  it('wouldConflict：两边改的是不同文件时为 false', async () => {
+    const { status, repo, path } = setup();
     await commit(path, 'README.md', '# from the issue\n');
     await commit(repo, 'other.txt', 'other');
     expect(await status()).toMatchObject({ wouldConflict: false, ahead: 1, behind: 1 });
+  });
+
+  it('wouldConflict：两边改了同一行时为 true', async () => {
+    const { status, repo, path } = setup();
+    await commit(path, 'README.md', '# from the issue\n');
     await commit(repo, 'README.md', '# from main\n');
-    expect(await status()).toMatchObject({ wouldConflict: true, ahead: 1, behind: 2 });
+    expect(await status()).toMatchObject({ wouldConflict: true, ahead: 1, behind: 1 });
   });
 
   it('integrated：任务分支用合并提交并入目标分支之后为 true，不再领先', async () => {
-    const { status, repo, path } = await setup();
+    const { status, repo, path } = setup();
     await commit(path, 'a.txt', 'a');
-    expect((await status()).integrated).toBe(false);
     await git(repo, 'merge', '-q', '--no-ff', '-m', 'merge', BRANCH);
     expect(await status()).toMatchObject({ integrated: true, ahead: 0, behind: 1 });
   });
 
   it('目录被删掉：exists 为 false、dirty 为 null，分支的数据照样给出', async () => {
-    const { status, path } = await setup();
+    const { status, path } = setup();
     await commit(path, 'a.txt', 'a');
     rmSync(path, { recursive: true, force: true });
     expect(await status()).toMatchObject({
@@ -387,7 +421,7 @@ describe.concurrent('worktree.status', () => {
   });
 
   it('目录和分支都没了：只有 exists 和 branchExists 有值', async () => {
-    const { status, repo, path } = await setup();
+    const { status, repo, path } = setup();
     await git(repo, 'worktree', 'remove', path);
     await git(repo, 'branch', '-D', BRANCH);
     expect(await status()).toEqual({
@@ -403,19 +437,20 @@ describe.concurrent('worktree.status', () => {
     });
   });
 
-  it('路径上是一个普通目录，不是这个仓库的 worktree 时，exists 为 false', async () => {
-    const { repo } = await setup();
-    const plain = join(root, `plain-${repos}`);
-    mkdirSync(plain);
-    const other = makeRepo();
-    for (const path of [plain, other, join(repo, 'sub')]) {
+  for (const [what, make] of [
+    ['一个普通目录', () => join(root, `plain-${repos}`)],
+    ['另一个仓库', () => makeRepo()],
+    ['这个仓库里的一个目录', (repo: string) => join(repo, 'sub')],
+  ] as const)
+    it(`路径上是${what}，不是这个仓库的 worktree 时，exists 为 false`, async () => {
+      const { repo } = setup();
+      const path = make(repo);
       mkdirSync(path, { recursive: true });
       expect((await worktreeStatus({ repoPath: repo, path, branch: BRANCH, target: 'main' })).exists).toBe(false);
-    }
-  });
+    });
 
   it('目标分支不存在：不报错，head、ahead、behind、wouldConflict、integrated 都为 null，目录和分支照常报告', async () => {
-    const { repo, path } = await setup();
+    const { repo, path } = setup();
     await commit(path, 'a.txt', 'a');
     writeFileSync(join(path, 'wip.txt'), 'wip');
     // merge-tree exits with 1 for a name it cannot resolve as well, which must not read as a conflict.
@@ -432,18 +467,23 @@ describe.concurrent('worktree.status', () => {
     });
   });
 
-  it('mergeBase：两边都有新提交时是分叉点，rebase 到目标分支之后是目标分支的头', async () => {
-    const { status, repo, path, baseCommit } = await setup();
+  it('mergeBase：两边都有新提交时是分叉点', async () => {
+    const { status, repo, path, baseCommit } = setup();
     await commit(path, 'a.txt', 'a');
     await commit(repo, 'main.txt', 'main');
     expect((await status()).mergeBase).toBe(baseCommit);
-    const main = await git(repo, 'rev-parse', 'main');
+  });
+
+  it('mergeBase：rebase 到目标分支之后是目标分支的头', async () => {
+    const { status, repo, path } = setup();
+    await commit(path, 'a.txt', 'a');
+    const main = await committed(repo, 'main.txt', 'main');
     await git(path, 'rebase', '-q', 'main');
     expect(await status()).toMatchObject({ mergeBase: main, ahead: 1, behind: 0 });
   });
 
   it('mergeBase：两个分支没有共同的历史时为 null', async () => {
-    const { status, path } = await setup();
+    const { status, path } = setup();
     await git(path, 'checkout', '-q', '--orphan', 'unrelated');
     await git(path, 'commit', '-q', '-m', 'unrelated root');
     await git(path, 'branch', '-f', BRANCH, 'unrelated');
@@ -456,12 +496,16 @@ describe.concurrent('worktree.repair', () => {
   it('主仓库移走以后，在新位置修一次，原来的 worktree 又能用', async () => {
     const repo = makeRepo();
     const tree = await worktreeCreate({ repoPath: repo, branch: 'vibench/moved', mode: 'new' }, worktreeRoot);
-    await worktreeCreate({ repoPath: repo, branch: 'inside', mode: 'new', path: `${repo}/.worktrees/in side` }, worktreeRoot);
+    await worktreeCreate(
+      { repoPath: repo, branch: 'inside', mode: 'new', path: `${repo}/.worktrees/in side` },
+      worktreeRoot,
+    );
     const moved = `${repo}-moved`;
     const inside = `${moved}/.worktrees/in side`;
     renameSync(repo, moved);
     // git() above says which command failed; git's own words come in the machine's language.
-    await expect(git(tree.path, 'status')).rejects.toThrow('git status: ');
+    // Not `expect(promise).rejects`: on one that has not settled, Bun loses the exits of the other cases' processes.
+    expect(await git(tree.path, 'status').catch((error: Error) => error.message)).toStartWith('git status: ');
     await worktreeRepair({ repoPath: moved, paths: [inside] });
     expect(await git(tree.path, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('vibench/moved');
     expect(await git(inside, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('inside');
@@ -478,18 +522,17 @@ describe.concurrent('worktree.repair', () => {
 });
 
 describe.concurrent('worktree.fast_forward', () => {
-  async function setup() {
-    const repo = makeRepo();
-    const created = await newWorktree(repo);
-    const payload = { repoPath: repo, path: created.path, branch: BRANCH, target: 'main' };
-    const branchHead = () => git(repo, 'rev-parse', BRANCH);
-    return { repo, path: created.path, baseCommit: created.baseCommit, payload, branchHead };
+  function setup() {
+    const made = makeRepoWithWorktree();
+    const payload = { repoPath: made.repo, path: made.path, branch: BRANCH, target: 'main' };
+    const branchHead = () => git(made.repo, 'rev-parse', BRANCH);
+    return { ...made, payload, branchHead };
   }
 
   it('没有自己的提交、没有改动：把分支快进到目标分支，worktree 里是目标分支的文件', async () => {
-    const { repo, path, baseCommit, payload, branchHead } = await setup();
+    const { repo, path, baseCommit, payload, branchHead } = setup();
     await commit(repo, 'one.txt', '1');
-    const main = await commit(repo, 'two.txt', '2');
+    const main = await committed(repo, 'two.txt', '2');
     expect(await worktreeFastForward(payload)).toEqual({ before: baseCommit, head: main, commits: 2 });
     expect(await branchHead()).toBe(main);
     expect(await git(path, 'rev-parse', 'HEAD')).toBe(main);
@@ -498,12 +541,12 @@ describe.concurrent('worktree.fast_forward', () => {
   });
 
   it('已经是最新：before 和 head 相同，什么也不变', async () => {
-    const { baseCommit, payload } = await setup();
+    const { baseCommit, payload } = setup();
     expect(await worktreeFastForward(payload)).toEqual({ before: baseCommit, head: baseCommit, commits: 0 });
   });
 
   it('有未提交的改动：报 worktree_dirty，detail 是 git status，分支不动', async () => {
-    const { repo, path, baseCommit, payload, branchHead } = await setup();
+    const { repo, path, baseCommit, payload, branchHead } = setup();
     await commit(repo, 'main.txt', 'main');
     writeFileSync(join(path, 'wip.txt'), 'wip');
     const error = await rejection(worktreeFastForward(payload));
@@ -513,15 +556,15 @@ describe.concurrent('worktree.fast_forward', () => {
   });
 
   it('分支上有自己的提交：报 not_fast_forward，分支不动', async () => {
-    const { repo, path, payload, branchHead } = await setup();
-    const own = await commit(path, 'a.txt', 'a');
+    const { repo, path, payload, branchHead } = setup();
+    const own = await committed(path, 'a.txt', 'a');
     await commit(repo, 'main.txt', 'main');
     expect((await rejection(worktreeFastForward(payload))).code).toBe('not_fast_forward');
     expect(await branchHead()).toBe(own);
   });
 
   it('目录不在：path_not_found；路径上不是这个仓库的 worktree：path_occupied', async () => {
-    const { repo, path, payload } = await setup();
+    const { repo, path, payload } = setup();
     const plain = join(root, `plain-ff-${repos}`);
     mkdirSync(plain);
     expect((await rejection(worktreeFastForward({ ...payload, path: plain }))).code).toBe('path_occupied');
@@ -533,7 +576,7 @@ describe.concurrent('worktree.fast_forward', () => {
   });
 
   it('worktree 检出的不是这个分支：path_occupied，什么也不动', async () => {
-    const { repo, path, baseCommit, payload } = await setup();
+    const { repo, path, baseCommit, payload } = setup();
     await commit(repo, 'main.txt', 'main');
     await git(path, 'checkout', '-q', '-b', 'other');
     expect((await rejection(worktreeFastForward(payload))).code).toBe('path_occupied');
@@ -542,16 +585,101 @@ describe.concurrent('worktree.fast_forward', () => {
 });
 
 describe.concurrent('worktree.remove', () => {
-  async function setup() {
-    const repo = makeRepo();
-    const { path } = await newWorktree(repo);
+  function setup() {
+    const { repo, path } = makeRepoWithWorktree();
     const keep = join(repo, 'tmp', '2026-10-22-vibench-iss_1');
     const payload = { repoPath: repo, path, branch: BRANCH, target: 'main', deleteMergedBranch: true };
     return { repo, path, keep, payload };
   }
 
+  it('目录整棵移走即答复，清理前可查和重试，启动清理包括只读目录', async () => {
+    const { path, repo, payload, keep } = setup();
+    const isolated = join(repo, 'cleanup');
+    mkdirSync(join(path, 'tmp'));
+    const pkg = join(path, 'node_modules', 'pkg');
+    mkdirSync(pkg, { recursive: true });
+    writeFileSync(join(pkg, 'file'), 'kept until cleanup');
+    const request = { ...payload, preserveTmpTo: keep };
+    expect(await remove(request, isolated, { cleanup: () => {} })).toEqual({ branchDeleted: true, preserved: keep });
+    expect(existsSync(path)).toBe(false);
+    expect(await worktreeStatus(payload)).toMatchObject({ exists: false, dirty: null });
+    expect(await remove(request, isolated)).toEqual({ branchDeleted: true, preserved: keep });
+    const bin = join(isolated, '.removing');
+    const [moved] = readdirSync(bin);
+    expect(readFileSync(join(bin, moved!, 'node_modules/pkg/file'), 'utf8')).toBe('kept until cleanup');
+    chmodSync(join(bin, moved!, 'node_modules/pkg'), 0o555);
+    mkdirSync(join(isolated, 'neighbor'));
+    const { cleanRemovals } = await import('../src/commands/worktree.ts');
+    await cleanRemovals(isolated);
+    expect(readdirSync(bin)).toEqual([]);
+    expect(existsSync(join(isolated, 'neighbor'))).toBe(true);
+  });
+
+  it('挪走后 git 拒绝，目录原样放回', async () => {
+    const { repo, path, payload } = setup();
+    const before = snapshot(path);
+    let moved = false;
+    const error = await rejection(
+      remove(payload, worktreeRoot, {
+        move(from, to) {
+          renameSync(from, to);
+          moved = true;
+          writeFileSync(join(repo, '.git/worktrees/iss_1/locked'), 'busy');
+        },
+      }),
+    );
+    expect(moved).toBe(true);
+    expect(error.code).toBe('git_failed');
+    expect(snapshot(path)).toEqual(before);
+  });
+
+  for (const reason of ['locked', 'modules']) {
+    it(`git 拒绝 ${reason}，不挪走`, async () => {
+      const { repo, path, payload } = setup();
+      if (reason === 'locked') await git(repo, 'worktree', 'lock', path);
+      else {
+        await git(path, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', template, 'sub');
+        await git(path, 'commit', '-qm', 'add submodule');
+      }
+      const error = await rejection(
+        remove(payload, worktreeRoot, {
+          move: () => {
+            throw Error('unexpected move');
+          },
+        }),
+      );
+      expect(error.code).toBe('git_failed');
+      expect(existsSync(path)).toBe(true);
+    });
+  }
+
+  it('跨盘时退回 git 删除', async () => {
+    const { path, payload } = setup();
+    let attempted = false;
+    await remove(payload, worktreeRoot, {
+      move: () => {
+        attempted = true;
+        throw Object.assign(Error('cross-device'), { code: 'EXDEV' });
+      },
+    });
+    expect(attempted).toBe(true);
+    expect(existsSync(path)).toBe(false);
+  });
+
+  it('复制期间新写的文件也挡住删除', async () => {
+    const { path, payload, keep } = setup();
+    mkdirSync(join(path, 'tmp'));
+    const error = await rejection(
+      remove({ ...payload, preserveTmpTo: keep }, worktreeRoot, {
+        copy: async () => writeFileSync(join(path, 'new'), 'work'),
+      }),
+    );
+    expect(error.code).toBe('worktree_dirty');
+    expect(readFileSync(join(path, 'new'), 'utf8')).toBe('work');
+  });
+
   it('已并入目标分支：目录和分支都删掉', async () => {
-    const { repo, path, payload } = await setup();
+    const { repo, path, payload } = setup();
     await commit(path, 'a.txt', 'a');
     await git(repo, 'merge', '-q', '--no-ff', '-m', 'merge', BRANCH);
     expect(await worktreeRemove(payload)).toEqual({ branchDeleted: true, preserved: null });
@@ -561,7 +689,7 @@ describe.concurrent('worktree.remove', () => {
   });
 
   it('没有并入：只删目录，分支保留', async () => {
-    const { repo, path, payload } = await setup();
+    const { repo, path, payload } = setup();
     await commit(path, 'a.txt', 'a');
     expect(await worktreeRemove(payload)).toEqual({ branchDeleted: false, preserved: null });
     expect(existsSync(path)).toBe(false);
@@ -569,7 +697,7 @@ describe.concurrent('worktree.remove', () => {
   });
 
   it('deleteMergedBranch 为 false 时，已并入的分支也保留', async () => {
-    const { repo, payload } = await setup();
+    const { repo, payload } = setup();
     expect(await worktreeRemove({ ...payload, deleteMergedBranch: false })).toEqual({
       branchDeleted: false,
       preserved: null,
@@ -578,7 +706,7 @@ describe.concurrent('worktree.remove', () => {
   });
 
   it('有未提交的改动：报 worktree_dirty，detail 是 git status 的前 20 行，tmp/ 不复制，目录不动', async () => {
-    const { path, keep, payload } = await setup();
+    const { path, keep, payload } = setup();
     for (let i = 0; i < 25; i++) writeFileSync(join(path, `wip-${String(i).padStart(2, '0')}.txt`), 'wip');
     mkdirSync(join(path, 'tmp'));
     writeFileSync(join(path, 'tmp', 'a.png'), 'png');
@@ -592,7 +720,7 @@ describe.concurrent('worktree.remove', () => {
   });
 
   it('force：丢掉未提交的改动删除目录，tmp/ 照样复制', async () => {
-    const { path, keep, payload } = await setup();
+    const { path, keep, payload } = setup();
     writeFileSync(join(path, 'README.md'), 'changed');
     mkdirSync(join(path, 'tmp'));
     writeFileSync(join(path, 'tmp', 'a.png'), 'png');
@@ -605,7 +733,7 @@ describe.concurrent('worktree.remove', () => {
   });
 
   it('回收前把 tmp/ 复制到 preserveTmpTo：node_modules/ 和 .env 不复制，目标里已有的文件不覆盖，项目目录其余文件不变', async () => {
-    const { repo, path, keep, payload } = await setup();
+    const { repo, path, keep, payload } = setup();
     mkdirSync(join(path, 'tmp', 'logs'), { recursive: true });
     writeFileSync(join(path, 'tmp', 'a.png'), 'new png');
     writeFileSync(join(path, 'tmp', 'logs', 'run.log'), 'log');
@@ -626,13 +754,13 @@ describe.concurrent('worktree.remove', () => {
   });
 
   it('worktree 里没有 tmp/ 时 preserved 为 null，也不建目标目录', async () => {
-    const { keep, payload } = await setup();
+    const { keep, payload } = setup();
     expect(await worktreeRemove({ ...payload, preserveTmpTo: keep })).toEqual({ branchDeleted: true, preserved: null });
     expect(existsSync(keep)).toBe(false);
   });
 
   it('目录已经不在了：清掉 git 的记录，分支照常处理', async () => {
-    const { repo, path, payload } = await setup();
+    const { repo, path, payload } = setup();
     rmSync(path, { recursive: true, force: true });
     expect(await worktreeRemove(payload)).toEqual({ branchDeleted: true, preserved: null });
     expect(await registeredWorktrees(repo)).toEqual([realpathSync(repo)]);
@@ -640,7 +768,7 @@ describe.concurrent('worktree.remove', () => {
   });
 
   it('分支已经不在了：branchDeleted 为 true', async () => {
-    const { repo, path, payload } = await setup();
+    const { repo, path, payload } = setup();
     await git(repo, 'worktree', 'remove', path);
     await git(repo, 'branch', '-D', BRANCH);
     expect(await worktreeRemove({ ...payload, deleteMergedBranch: false })).toEqual({
@@ -650,7 +778,7 @@ describe.concurrent('worktree.remove', () => {
   });
 
   it('路径上是别的东西、不是这个仓库的 worktree：报 path_occupied，不复制也不删除', async () => {
-    const { repo, path, keep, payload } = await setup();
+    const { repo, path, keep, payload } = setup();
     await git(repo, 'worktree', 'remove', path);
     mkdirSync(join(path, 'tmp'), { recursive: true });
     writeFileSync(join(path, 'tmp', 'mine.txt'), 'mine');

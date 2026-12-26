@@ -928,6 +928,25 @@ export function setArtifactForUser(tx: Tx, id: string, n: number, version: numbe
     .run();
 }
 
+/** The user has this version before them: kept the first time only. Answers whether it was; null: no such version. */
+export function openArtifact(tx: Tx, id: string, n: number, version: number, at: string): boolean | null {
+  const a = crdArtifacts;
+  const one = and(eq(a.coordinatorId, id), eq(a.n, n), eq(a.version, version));
+  const first = tx.update(a).set({ openedAt: at }).where(and(one, isNull(a.openedAt))).returning({ n: a.n }).get();
+  if (first) return true;
+  return tx.select({ n: a.n }).from(a).where(one).get() ? false : null;
+}
+
+/** A check of the files told the Router of these versions. */
+export function listArtifacts(tx: Tx, id: string, files: readonly Pick<ArtifactRow, 'n' | 'version'>[], at: string): void {
+  const a = crdArtifacts;
+  for (const { n, version } of files)
+    tx.update(a)
+      .set({ checkListedAt: at })
+      .where(and(eq(a.coordinatorId, id), eq(a.n, n), eq(a.version, version)))
+      .run();
+}
+
 export function setPageChecks(tx: Tx, id: string, n: number, version: number, pageChecks: PageChecks): void {
   tx.update(crdArtifacts)
     .set({ pageChecks })

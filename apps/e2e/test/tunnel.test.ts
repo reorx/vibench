@@ -71,6 +71,46 @@ describe('the Server of another checkout (ui-bench --compare)', () => {
   });
 });
 
+it('three 4 MiB uploads survive a five-second pause of the host behind the relay', async () => {
+  const h = await start();
+  const { device } = await enrol(h);
+  const grants: number[] = [];
+  const ready = Promise.withResolvers<void>();
+  const host = h.server.child;
+  let resume: ReturnType<typeof setTimeout> | undefined;
+  const beforeUpload = async (credit: number) => {
+    grants.push(credit);
+    if (grants.length === 3) {
+      // Only the Server started by this harness. Inject a stall while all three windows fill.
+      process.kill(host.pid, 'SIGSTOP');
+      resume = setTimeout(() => {
+        if (host.running) process.kill(host.pid, 'SIGCONT');
+        resume = undefined;
+      }, 5000);
+      ready.resolve();
+    }
+    await ready.promise;
+  };
+  try {
+    // JSON string including the two quotes is exactly 4 MiB.
+    const payload = 'x'.repeat(4 * 1024 * 1024 - 2);
+    const results = await Promise.all(
+      [1, 2, 3].map((i) =>
+        device.request('/api/attachments?name=' + i + '.txt', 'POST', payload, [], { beforeUpload }),
+      ),
+    );
+    expect(grants).toEqual([262144, 262144, 262144]);
+    for (const result of results) {
+      expect(result.status).toBe(201);
+      expect(result.json.upload.size).toBe(4 * 1024 * 1024);
+    }
+    expect((await device.request('/api/projects')).status).toBe(200);
+  } finally {
+    clearTimeout(resume);
+    if (resume && host.running) process.kill(host.pid, 'SIGCONT');
+  }
+});
+
 describe('11 · the relay only carries opaque records', () => {
   it('requests, responses, cookies, link tokens and passkey data never appear in a relayed frame', async () => {
     const h = await start();
@@ -211,7 +251,7 @@ describe('13 · replay', () => {
 });
 
 describe('14 · what a channel can reach', () => {
-  it('no Dispatcher, Agent, CLI or password login, whatever the device puts in its headers', async () => {
+  it('no Dispatcher, Agent, CLI or password login, whatever the device puts in its headers; the local entry stays the local one whatever is in its', async () => {
     const h = await start();
     const device = await h.device();
     for (const path of [
@@ -250,6 +290,31 @@ describe('14 · what a channel can reach', () => {
     device.cookies.set('vibench_session', local.headers.getSetCookie()[0]!.split(';')[0]!.split('=')[1]!);
     expect((await device.request('/api/projects')).status).toBe(401);
     expect(device.closed).toBe(false);
+
+    // Nor do headers make the local entry another one: the password logs in there, a passkey never.
+    for (const ingress of ['public', 'tunnel', 'local']) {
+      const headers = {
+        'content-type': 'application/json',
+        'x-vibench-ingress': ingress,
+        'x-forwarded-for': '203.0.113.9',
+        'x-forwarded-host': 'app.vibench.dev',
+        'x-forwarded-proto': 'https',
+        origin: 'https://app.vibench.dev',
+        ...h.localVersions,
+      };
+      const post = (path: string, body: unknown) =>
+        fetch(h.local + path, { method: 'POST', headers, body: JSON.stringify(body) });
+      const { username, password } = h.server;
+      expect((await post('/api/auth/login', { username, password })).status, ingress).toBe(200);
+      const methods = await (await fetch(`${h.local}/api/auth/methods`, { headers })).json();
+      expect(methods, ingress).toMatchObject({ ingress: 'local', password: true, passkey: false, accountMissing: false });
+      for (const path of ['link', 'register/options', 'register', 'login/options', 'login']) {
+        const response = await post(`/api/auth/passkey/${path}`, { token: 'A'.repeat(43), name: 'x', response: {} });
+        expect(response.status, `${ingress} ${path}`).toBe(403);
+        expect(await response.json(), `${ingress} ${path}`).toMatchObject({ error: { code: 'tunnel_required' } });
+        expect(response.headers.getSetCookie(), `${ingress} ${path}`).toEqual([]);
+      }
+    }
   });
 });
 

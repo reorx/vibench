@@ -6,7 +6,7 @@ import type { Tx } from '../host.ts';
 import { crdFlags, crdTasks, type FlagRow, type TaskRow } from '../schema.ts';
 import { updateCoordinator } from '../store.ts';
 import type { FlagCheckContent } from '../types.ts';
-import { inWorkHours, workMsBetween } from './work-hours.ts';
+import { lastLook, lookDue, workMsBetween } from './work-hours.ts';
 
 // kb/plans/2026-12-22-coordinator-self-check.md. The open Flags are looked at once every flagCheckMs of the user's
 // working time (work-hours.ts), and at no other time. A look finds the Flags nobody updated for that long and those
@@ -28,16 +28,8 @@ interface FlagFound {
 }
 
 /** Whether to look now, the last look being at `last`. */
-export function flagCheckDue(last: string, now: string, limits: FlagCheckLimits): boolean {
-  const { flagCheckMs, workHours, timeZone } = limits;
-  const at = Date.parse(now);
-  const from = Date.parse(last);
-  return (
-    at - from >= flagCheckMs &&
-    inWorkHours(at, workHours, timeZone) &&
-    workMsBetween(from, at, workHours, timeZone) >= flagCheckMs
-  );
-}
+export const flagCheckDue = (last: string, now: string, limits: FlagCheckLimits): boolean =>
+  lookDue(last, now, limits.flagCheckMs, limits);
 
 const namedTasks = ({ links }: Pick<Flag, 'links'>) =>
   links.flatMap((ref) => (/^T[1-9]\d*$/.test(ref) ? Number(ref.slice(1)) : []));
@@ -90,10 +82,7 @@ function tasksNamed(tx: Tx, coordinatorId: string, flags: readonly Flag[]): Task
 export function flagCheckClock(ctx: Ctx, tx: Tx, coordinatorId: string, now: string): void {
   const row = coordinatorRow(tx, coordinatorId)!;
   const limits = flagCheckLimits(ctx, row);
-  const looked = row.flagCheckedAt ?? row.createdAt;
-  const { reopenedAt } = row;
-  const last = reopenedAt && Date.parse(reopenedAt) > Date.parse(looked) ? reopenedAt : looked;
-  if (!flagCheckDue(last, now, limits)) return;
+  if (!flagCheckDue(lastLook(row, row.flagCheckedAt), now, limits)) return;
 
   updateCoordinator(tx, coordinatorId, { flagCheckedAt: now });
   const flags = openFlags(tx, coordinatorId);

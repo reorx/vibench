@@ -21,12 +21,15 @@ export function createPageOutbox({
         return () => clearTimeout(timer);
       },
     },
-    connection: {
-      downSince: () => (stream.state === 'open' ? undefined : (stream.downSince ?? opened)),
-      // The channel says it is open before what the page holds turns to the new connection (runtime.ts, onReady): sent
-      // at once, a message would have its receipt taken for the old one's, and left out of the Thread.
-      watch: (listener) => stream.watch(() => queueMicrotask(listener)),
-    },
+    connection: pageConnection(stream, opened),
     newId: localId,
   });
+}
+
+export function pageConnection(stream: PushStream, opened = Date.now()): OutboxOptions['connection'] {
+  return {
+    downSince: () => (stream.state === 'open' ? undefined : (stream.downSince ?? opened)),
+    // Wait until onReady has switched the page to this generation.
+    watch: (listener) => stream.watch(() => queueMicrotask(listener)),
+  };
 }

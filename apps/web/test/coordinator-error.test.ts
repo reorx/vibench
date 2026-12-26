@@ -1,3 +1,4 @@
+import { CancelledError } from '@tanstack/react-query';
 import { describe, expect, it } from 'vitest';
 import { ApiError, createApiClient, OutcomeUnknownError } from '../src/lib/api/client.ts';
 import {
@@ -5,6 +6,7 @@ import {
   cancelFailure,
   commandFailure,
   errorWords,
+  muteFailure,
   shelveFailure,
 } from '../src/lib/coordinator-error.ts';
 
@@ -150,6 +152,21 @@ describe('审阅没发出去', () => {
     for (const error of lost) {
       expect(shelveFailure(error)).toMatch(/^不确定搁置了没有/);
       expect(annotationFailure(error)).toMatch(/^不确定送到没有/);
+    }
+  });
+});
+
+describe('静音没成', () => {
+  it('说原因；取消静音没成也说是取消', () => {
+    const past = new ApiError(400, 'invalid_request', '选的时间已经过了，请核对这台设备的时间');
+    expect(muteFailure(past, false)).toBe('没有静音：选的时间已经过了，请核对这台设备的时间');
+    expect(muteFailure(past, true)).toBe('没有取消静音：选的时间已经过了，请核对这台设备的时间');
+    expect(muteFailure(new CancelledError(), false)).toBe('没有静音：连接换过了，可以再点一次');
+  });
+  it('答复丢在路上的：不说没静音', () => {
+    for (const error of lost) {
+      expect(muteFailure(error, false)).toMatch(/^不确定静音了没有.*名字后面没出现静音标记再点一次$/);
+      expect(muteFailure(error, true)).toMatch(/^不确定取消静音了没有.*静音标记还在再点一次$/);
     }
   });
 });

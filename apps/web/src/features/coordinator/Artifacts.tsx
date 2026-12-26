@@ -14,21 +14,21 @@ import {
 } from '../../lib/coordinator-artifacts.ts';
 import { pageNotes } from '../../lib/acceptance-page.ts';
 import { backWords, commentCount, unsentOf } from '../../lib/coordinator-annotations.ts';
-import { type GroupTitle, reviewMark, reviewOf, reviewRank } from '../../lib/coordinator-reviews.ts';
+import { type GroupTitle, notOpened, reviewMark, reviewOf, reviewRank } from '../../lib/coordinator-reviews.ts';
 import { isCancelled, type ThreadEntry } from '../../lib/coordinator-thread.ts';
 import { shortSpan } from '../../lib/coordinator-work.ts';
+import type { ReportKind } from '../../lib/report-kinds.ts';
 import { HoverTip } from './HoverTip.tsx';
 import type { WorkerView } from '../../lib/coordinator-view.ts';
 import { type ArtifactAccess, Artifacts, Ic, Section, WorkerName } from './parts.tsx';
+import { KindMark } from './KindMark.tsx';
 import { ReviewIcon } from './ReviewIcon.tsx';
 
 // The Artifacts where the page lists them (kb/docs/coordinator/ui/02-work.md): the left column
 // and the tags under a Worker's reply and on the answer panel. Each opens the
 // viewer, which whoever renders the page gives (the `Artifacts` context); without one they only show.
 
-const ICON: Record<ArtifactKind, string> = {
-  'acceptance-page': 'result',
-  'plan-page': 'plan',
+const ICON: Record<Exclude<ArtifactKind, ReportKind>, string> = {
   page: 'page',
   doc: 'doc',
   image: 'image',
@@ -37,15 +37,16 @@ const ICON: Record<ArtifactKind, string> = {
   other: 'file',
 };
 
-/** `waits`: for the user to review it, in the colour of what waits. */
+/** What a file is: a plan or a result, else its format. `waits`: for the user to review it, in the colour of what waits. */
 export function KindIcon({
   of,
   waits,
 }: {
-  of: Pick<CoordinatorArtifact, 'mime' | 'page'> | undefined;
+  of: Pick<CoordinatorArtifact, 'mime' | 'kind'> | undefined;
   waits?: boolean;
 }) {
   const kind = of ? listedKind(of) : 'other';
+  if (kind === 'plan' || kind === 'result') return <KindMark kind={kind} waits={waits} />;
   return <span className={`ic ic-${ICON[kind]}${waits ? ' amber' : ''}`} role="img" aria-label={KIND_WORDS[kind]} />;
 }
 
@@ -76,8 +77,8 @@ export const unsentFocus = (unsent: ArtifactAccess['unsent'], artifact: Coordina
 const LISTED = 6;
 
 /**
- * Every file once, by time, type or submitting Worker; what waits for the user first, then what they shelved.
- * Opening one shows its latest version.
+ * Every file once, by time, type or submitting Worker; what waits for the user first, then what they shelved, then
+ * what was submitted for them and they have not opened. Opening one shows its latest version.
  */
 export function ArtifactSection({
   artifacts,
@@ -96,7 +97,7 @@ export function ArtifactSection({
     by,
     now,
     limit: all ? null : LISTED,
-    rank: (latest) => reviewRank(reviewOf(latest, reviews)),
+    rank: (latest) => reviewRank(reviewOf(latest, reviews), latest),
   });
   const gone = allCleared(artifacts);
   const choice = (value: typeof by, words: string) => (
@@ -174,7 +175,8 @@ function Row({
   const artifact = versions[0]!;
   const { unsent, reviews } = useContext(Artifacts);
   const waiting = useUnsent(versions);
-  const mark = reviewMark(reviewOf(artifact, reviews), artifact);
+  const review = reviewOf(artifact, reviews);
+  const mark = reviewMark(review, artifact);
   const id = `A${artifact.n}`;
   const cleared = artifact.clearedAt !== null;
   const given = {
@@ -207,6 +209,12 @@ function Row({
                   {' · '}
                 </>
               ) : null}
+            </>
+          ) : null}
+          {notOpened(review, artifact) ? (
+            <>
+              <span className="rvs unopened">没看过</span>
+              {' · '}
             </>
           ) : null}
           <WorkerName name={artifact.worker} workers={workers} />

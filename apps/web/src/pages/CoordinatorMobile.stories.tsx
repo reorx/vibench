@@ -45,9 +45,9 @@ const fits = () => {
     expect(element.scrollWidth).toBeLessThanOrEqual(element.clientWidth + 1);
 };
 
-export const Dashboard: Story = { name: '01 · 从首页开始，自己走一遍', ...size(375) };
+export const Dashboard: Story = { tags: ['!test'], name: '01 · 从首页开始，自己走一遍', ...size(375) };
 
-export const Work: Story = { name: '02 · 看进展', globals: size(375).globals, parameters: { ...size(375).parameters, url: paths.coordinator('search') } };
+export const Work: Story = { tags: ['!test'], name: '02 · 看进展', globals: size(375).globals, parameters: { ...size(375).parameters, url: paths.coordinator('search') } };
 
 export const Inbox: Story = {
   name: '01 · 四件待办，打开首组，取消首题再收起',
@@ -665,18 +665,21 @@ export const InputTiles: Story = {
     const { scope, field } = line;
     server.world.answers.uploadAttachment = { holdResponse: true };
     await userEvent.upload(line.picker, await image('IMG_6059.png'));
-    await scope.findByText(/上传中…/);
+    await scope.findByText(/上传中 50%/);
+    expect(scope.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '50');
+    expect(line.send).toBeDisabled();
     await waitFor(() => expect(server.responseHeld('uploadAttachment')).toBe(true));
     delete server.world.answers.uploadAttachment;
     server.releaseResponse('uploadAttachment');
-    await waitFor(() => expect(scope.queryByText(/上传中…/)).toBeNull());
+    await waitFor(() => expect(scope.queryByText(/上传中 50%/)).toBeNull());
     server.world.answers.uploadAttachment = { fail: { status: 500, code: 'internal_error', message: '磁盘满了' } };
     await userEvent.upload(line.picker, await image('fail.png'));
-    await scope.findByText(/上传失败：磁盘满了/);
+    await scope.findByText('有附件上传失败：磁盘满了。重试或删掉之后才能发');
+    expect(scope.getByText('上传失败')).toBeVisible();
     delete server.world.answers.uploadAttachment;
     await userEvent.click(scope.getByRole('button', { name: '重试' }));
     // Retrying passes through 上传中…: wait for the upload itself, not only for the failure to go.
-    await waitFor(() => expect(scope.queryByText(/上传失败|上传中…/)).toBeNull());
+    await waitFor(() => expect(scope.queryByText(/上传失败|上传中 50%/)).toBeNull());
     await userEvent.clear(field);
     await userEvent.click(scope.getAllByRole('button', { name: '插入到消息' })[0]!);
     expect(field).toHaveValue('![[IMG_6059.png]]');

@@ -3,6 +3,7 @@ import { API_VERSION } from '@vibench/connection/version';
 import { paths, v1 } from '../app/paths.ts';
 import type { PushNoticeContent } from './api/types.ts';
 import { attentionLabel, waitingDetail } from './attention.ts';
+import { isReportKind, remindWords, waitWords } from './report-kinds.ts';
 import { askWords, reviewTitle } from './review-words.ts';
 
 // What a Web Push says (kb/plans/2026-10-29-hosted-pwa-relay/hosted-push.md「SW、点击与多标签」; the words are
@@ -235,7 +236,10 @@ const COORDINATOR_REF: Record<string, RegExp> = {
 
 const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
 
-/** The fields of its event are checked here too: the display reads them as there. */
+/**
+ * The fields of its event are checked here too: the display reads them as there. A Mac before API 214 sends no kind
+ * of its files: they read as files of no kind.
+ */
 function isCoordinatorNotice(data: unknown): data is CoordinatorNotice {
   if (!isRecord(data)) return false;
   const { coordinator, event, question, review, reply, router } = data;
@@ -251,6 +255,7 @@ function isCoordinatorNotice(data: unknown): data is CoordinatorNotice {
         (question.forWorker === null || isWorkerName(question.forWorker)) &&
         isCount(question.count) &&
         isCount(question.files) &&
+        isReportKind(question.filesKind ?? null) &&
         // What it is about is among what it counts.
         (data.ref.startsWith('Q') ? question.count : question.files) > 0 &&
         isCount(question.askedEntry) &&
@@ -262,6 +267,7 @@ function isCoordinatorNotice(data: unknown): data is CoordinatorNotice {
         isRecord(review) &&
         isCount(review.count) &&
         review.count > 0 &&
+        isReportKind(review.kind ?? null) &&
         (review.forUser === null || typeof review.forUser === 'string')
       );
     case 'question':
@@ -284,8 +290,8 @@ function isCoordinatorNotice(data: unknown): data is CoordinatorNotice {
 }
 
 /**
- * A Coordinator's notice: what is waiting (its title the Coordinator's), the start of it, and the work page
- * at that thing. One notification per thing (a group, a request to review, all reminders, a Flag, a reply, a stop):
+ * A Coordinator's notice: what is waiting, before whose it is, for the system cuts a long title off at its end; the
+ * start of it; and the work page at that thing. One notification per thing (a group, a request to review, all reminders, a Flag, a reply, a stop):
  * telling it again
  * takes the place of the one before.
  */
@@ -295,8 +301,8 @@ function coordinatorDisplay(notice: CoordinatorNotice, scope: string): ContentDi
   const page = { title: '', body: text, path: paths.coordinator(coordinator.id) };
   switch (notice.event) {
     case 'review': {
-      const { count, forUser } = notice.review!;
-      page.title = `请你审阅 ${count} 个文件`;
+      const { count, kind, forUser } = notice.review!;
+      page.title = waitWords({ count, kind });
       page.body = reviewTitle(text, count) + (forUser ? `\n${askWords({ forUser })}` : '');
       page.path = paths.coordinator(coordinator.id, { target: { kind: 'request', n } });
       break;
@@ -341,7 +347,7 @@ function coordinatorDisplay(notice: CoordinatorNotice, scope: string): ContentDi
       break;
   }
   return {
-    title: `${coordinator.title ?? '新的 Coordinator'} · ${page.title}`,
+    title: `${page.title} · ${coordinator.title ?? '新的 Coordinator'}`,
     body: page.body,
     tag: `vibench:${scope}:crd:${coordinator.id}:${event}${event === 'question_reminder' ? '' : ':' + ref}`,
     renotify: true,
@@ -349,12 +355,12 @@ function coordinatorDisplay(notice: CoordinatorNotice, scope: string): ContentDi
   };
 }
 
-/** 「1 个文件和 3 个问题还在等你」, with files among what waits; then what waited longest, and how long. */
-function reminderWords({ forWorker, count, files, waitedMinutes }: Question, ref: string, text: string) {
+/** 「1 个文件和 3 个问题还在等你」, 「2 份方案还在等你批准」, with files among what waits; then what waited longest, and how long. */
+function reminderWords({ forWorker, count, files, filesKind, waitedMinutes }: Question, ref: string, text: string) {
   const what = ref.startsWith('Q') && forWorker ? `${forWorker} 问：${text}` : text;
   const waited = `已经等了 ${waitedMinutes} 分钟`;
   return {
-    title: count > 0 ? `${files} 个文件和 ${count} 个问题还在等你` : `${files} 个文件还在等你审阅`,
+    title: count > 0 ? `${files} 个文件和 ${count} 个问题还在等你` : remindWords({ count: files, kind: filesKind }),
     body: files + count > 1 ? `最久的${waited}：${what}` : `${what}\n${waited}`,
   };
 }

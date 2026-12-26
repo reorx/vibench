@@ -2,6 +2,7 @@ import type { CoordinatorRouter } from './api/types.ts';
 import { routerNotice } from './coordinator-lifecycle.ts';
 import { workerKey } from './coordinator-work.ts';
 import type { WorkerView } from './coordinator-view.ts';
+import { type Bunch, requestWords } from './report-kinds.ts';
 
 // The one line 设置向导 leaves on the work page of the Coordinator its sixth step opened
 // (kb/plans/2026-12-17-onboarding/setup-guide.md「第 6 步」): what is being waited for, why it did not run,
@@ -16,8 +17,8 @@ export interface FirstRunFacts {
   workers: readonly Pick<WorkerView, 'status' | 'state'>[];
   /** Questions of the Coordinator waiting for the user. */
   asking: boolean;
-  /** How many files wait for the user to review them. */
-  reviewing: number;
+  /** The files that wait for the user to review them; null: none does. */
+  reviewing: Bunch | null;
   /** The agent the Coordinator runs on, as its name is shown. */
   agent: { id: string; name: string };
   /** When it was opened, and now, in ms. */
@@ -51,7 +52,7 @@ export function firstRun(facts: FirstRunFacts): FirstRun {
     return { kind: 'running', text: now - startedAt > SLOW_MS ? slow(agent) : 'Coordinator 正在启动。' };
   }
   if (asking) return { kind: 'running', text: 'Coordinator 问了你一个问题，回答以后它接着做。' };
-  if (reviewing > 0) return { kind: 'running', text: `Coordinator 请你审阅 ${reviewing} 个文件，看完它接着做。` };
+  if (reviewing) return { kind: 'running', text: `Coordinator ${requestWords(reviewing)}，看完它接着做。` };
   // It answered, or never got going: without a Worker's result the step is not done.
   if (now - startedAt <= SLOW_MS) return { kind: 'running', text: 'Coordinator 正在启动。' };
   return workers.length

@@ -55,6 +55,7 @@ export const ROUTE_WORDS: ReadonlySet<string> = new Set([
   'coordinator-preference',
   'guidelines',
   'deputy-seen',
+  'opened',
   'cards',
   ...['alerts', 'claim', 'notifications', 'notification-settings', 'notification-sounds'],
   ...['api', 'version', 'accept', 'access', 'activities', 'agent-presets', 'agents', 'answer', 'appearance'],

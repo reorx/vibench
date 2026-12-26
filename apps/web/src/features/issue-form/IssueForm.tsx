@@ -1,3 +1,4 @@
+import { attachmentHold } from '@/lib/coordinator-draft.ts';
 import { NotGitNotice } from '@/features/issue/NotGitNotice.tsx';
 import { Link } from 'react-router';
 import { matchesIssue } from '@/lib/issue-numbers.ts';
@@ -504,11 +505,7 @@ function IssueFormBody({
   const hint = notGit ? quickHint(check) : check.hint;
   const invalid = (field: (typeof check.invalid)[number]) => check.invalid.includes(field) || undefined;
   // A file still uploading, or failed and neither retried nor taken out, would be missing from the save.
-  const attachmentsHold = attachments.uploading
-    ? '附件上传中'
-    : attachments.failed
-      ? '有附件上传失败：重试或删掉之后才能保存'
-      : undefined;
+  const attachmentsHold = attachmentHold(attachments.items, '保存');
   const canSave = !block && check.ok && !attachmentsHold;
   const canStart = !notGit && !block && check.startable && !cannotStart && !attachmentsHold;
   const attachmentsFault =

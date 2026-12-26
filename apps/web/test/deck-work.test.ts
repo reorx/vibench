@@ -68,12 +68,24 @@ it('题号写还在等的范围，目标指向其中第一题，Flag 和手动�
     target: { kind: 'flag', n: 7 },
     title: '路径',
   });
-  const files = ['截图', '说明'].map((title, n) => ({ id: `A${n + 3}-1`, title, forUser: n ? null : '按钮的文字' }));
+  const files = ['截图', '说明'].map((title, n) => ({
+    id: `A${n + 3}-1`,
+    title,
+    kind: null,
+    forUser: n ? null : '按钮的文字',
+  }));
   expect(attentionItem({ ...q, kind: 'review', entry: 12, artifacts: files, note: null, due: null })).toMatchObject({
     label: 'A3-1',
     title: '截图，另有 1 个文件',
     ask: '要你看：按钮的文字',
+    waits: null,
     target: { kind: 'review', artifact: 'A3-1' },
+  });
+  const results = files.map((each) => ({ ...each, kind: 'result' as const }));
+  expect(attentionItem({ ...q, kind: 'review', entry: 12, artifacts: results, note: null, due: null })).toMatchObject({
+    report: 'result',
+    waits: '2 份结果等你看',
+    ask: '要你看：按钮的文字',
   });
   expect(attentionItem({ ...q, kind: 'router', router: { ...q.router, state: 'waiting' } })).toMatchObject({
     target: { kind: 'router' },

@@ -173,7 +173,9 @@ function hostedChecks(sha: string, dir: string) {
   run('git', 'worktree', 'add', '--detach', tree, sha);
   try {
     for (const name of ['.pc_env', 'apps/web/.env']) if (existsSync(name)) copyFileSync(name, join(tree, name));
-    for (const args of [['install', '--frozen-lockfile'], ['test:hosted']]) show('pnpm', args, { cwd: tree });
+    // Not on the test machine that this repository may name, which its worktrees read as well, and all of it again.
+    const env = { ...process.env, VIBENCH_TEST_LOCAL: '1', VIBENCH_TEST_FRESH: '1' };
+    for (const args of [['install', '--frozen-lockfile'], ['test:hosted']]) show('pnpm', args, { cwd: tree, env });
   } finally {
     run('git', 'worktree', 'remove', '--force', tree);
   }
@@ -236,7 +238,7 @@ function acceptRows({ previous }: Pick<Candidate, 'previous'>): Record<string, s
     upgrade: 'vibench upgrade --from <候选包>：数据在，服务正常，授权没丢' + app,
     resume: '会话工作中升级：升级后自动接着做',
     rollback: 'vibench rollback 再升级：两次都正常' + phone,
-    after: '升级之后：pnpm test:remote status 正常，~/vibench-remote/ 没被动过',
+    after: '升级之后：pnpm test status 正常，~/vibench-remote/ 没被动过',
   };
 }
 /** Lets a row through that did not pass: why, and the Question (`Q289`) in which the user agreed to this one. */

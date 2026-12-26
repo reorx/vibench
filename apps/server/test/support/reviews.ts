@@ -24,8 +24,11 @@ export async function reviewing(env: Env) {
     coordinators.callTool({ coordinatorId: id, sessionId: router }, tool, args);
   expect(call('open_worker', { name: 'builder', message: 'Write the files.\nAll of them.' }).ok).toBe(true);
   const worker = await start(before + 1);
-  const submit = (path: string, more: { title?: string; for_user?: string } = {}, text = `# ${Math.random()}`) =>
-    submitFile({ dispatcher, server, coordinators }, { coordinatorId: id, sessionId: worker }, path, more, text);
+  const submit = (
+    path: string,
+    more: { title?: string; for_user?: string; kind?: 'plan' | 'result' | 'other' } = {},
+    text = `# ${Math.random()}`,
+  ) => submitFile({ dispatcher, server, coordinators }, { coordinatorId: id, sessionId: worker }, path, more, text);
   return { id, path: `/api/coordinators/${id}`, router, worker, call, submit };
 }
 
@@ -33,12 +36,17 @@ async function submitFile(
   env: { dispatcher: FakeDispatcher; server: TestServer; coordinators: Env['coordinators'] },
   caller: { coordinatorId: string; sessionId: string },
   name: string,
-  { title = name, ...more }: { title?: string; for_user?: string },
+  { title = name, ...more }: { title?: string; for_user?: string; kind?: 'plan' | 'result' | 'other' },
   text: string,
 ): Promise<string> {
   const path = '/work/' + name;
   env.dispatcher.files.set(path, { bytes: Buffer.from(text), modifiedAt: env.server.clock.now().toISOString() });
-  const result = await env.coordinators.callToolAsync(caller, 'submit_artifact', { path, title, ...more });
+  const result = await env.coordinators.callToolAsync(caller, 'submit_artifact', {
+    ...(!['.plan.json', '.acceptance.json'].some((end) => name.endsWith(end)) && { kind: 'other' }),
+    path,
+    title,
+    ...more,
+  });
   expect(result).toMatchObject({ ok: true });
   return /^A\d+-\d+/.exec(result.ok ? result.text : '')![0];
 }

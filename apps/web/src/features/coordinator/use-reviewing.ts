@@ -2,12 +2,14 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { annotationDrafts, sendReview } from '@/app/runtime.ts';
 import type { CoordinatorArtifact, CoordinatorAttachment, CoordinatorReview } from '@/lib/api/types.ts';
 import type { AnnotationDraft, Going, Verdict } from '@/lib/coordinator-annotations.ts';
-import { artifactId, versionsOf } from '@/lib/coordinator-artifacts.ts';
+import { artifactId, newerThan, versionsOf } from '@/lib/coordinator-artifacts.ts';
 import { annotationFailure, reviewNotOpen } from '@/lib/coordinator-error.ts';
 import {
   dealtWords,
   type GroupTitle,
   groupTitle,
+  type KindLine,
+  kindLine,
   liveDraft,
   nextUndone,
   notOpenWords,
@@ -37,6 +39,8 @@ export interface ReviewTab {
   draft: AnnotationDraft;
   /** Where it stands, once nothing done with it is unsent. */
   words: string | null;
+  /** The version it has there is what the user is to deal with. */
+  waits: boolean;
   shown: boolean;
 }
 
@@ -44,6 +48,8 @@ export interface Reviewing {
   review: CoordinatorReview | null;
   actions: ReviewActions;
   standing: ReviewStanding;
+  /** What the file is to the user, and whether that is done; null for a file without a kind. */
+  kind: KindLine | null;
   /** What is done with the version shown, and not sent. */
   draft: AnnotationDraft;
   /** What the files are for. */
@@ -258,6 +264,7 @@ export function useReviewing({
     review: reviewOf(shown, reviews),
     actions: reviewActions(shown, { reviews, list }),
     standing: reviewStanding({ shown, reviews, list, tasks, now, draft, ended }),
+    kind: kindLine(shown, { reviews, list, ended, now }),
     draft: own,
     title: groupTitle(group, { name, question }),
     asked: name === undefined && question === undefined,
@@ -268,6 +275,7 @@ export function useReviewing({
             review: reviewOf(artifact, reviews),
             draft: live(artifact),
             words: tabWords(reviewOf(artifact, reviews), artifact, latest(artifact)),
+            waits: reviewOf(artifact, reviews)?.state === 'waiting' && !newerThan(artifact, list),
             shown: at === index,
           }))
         : null,

@@ -1,6 +1,6 @@
 import { eq } from 'drizzle-orm';
 import type { Clock } from './clocks/index.ts';
-import { DEFAULT_WORK_HOURS } from './clocks/work-hours.ts';
+import { DEFAULT_WORK_HOURS, type WorkTime } from './clocks/work-hours.ts';
 import type { RouterRun } from './control/router.ts';
 import { type CoordinatorsHost, type CoordinatorsLog, DEFAULTS, type Tx } from './host.ts';
 import { type CoordinatorRow, crdCoordinators } from './schema.ts';
@@ -86,6 +86,7 @@ export interface Limits {
   quietMs: number;
   taskCheckMs: number;
   flagCheckMs: number;
+  fileCheckMs: number;
   muteTaskMaxMs: number;
   muteFlagMaxMs: number;
   quotaAlertEveryMs: number;
@@ -133,6 +134,7 @@ const SPANS = [
   'quietMs',
   'taskCheckMs',
   'flagCheckMs',
+  'fileCheckMs',
   'muteTaskMaxMs',
   'muteFlagMaxMs',
   'quotaAlertEveryMs',
@@ -180,25 +182,36 @@ export function taskCheckLimits({ limits }: Pick<Ctx, 'limits'>, row: Pick<Coord
   };
 }
 
-export interface FlagCheckLimits {
+/** When the user of this Coordinator works. */
+const workTime = ({ host }: Pick<Ctx, 'host'>, row: Pick<CoordinatorRow, 'preference'>): WorkTime => ({
+  workHours: row.preference?.router.workHours ?? DEFAULT_WORK_HOURS,
+  timeZone: host.timeZone(),
+});
+
+export interface FlagCheckLimits extends WorkTime {
   flagCheckMs: number;
-  /** As the file has them (clocks/work-hours.ts). */
-  workHours: readonly string[];
-  timeZone: string;
+}
+export interface FileCheckLimits extends WorkTime {
+  fileCheckMs: number;
 }
 
 /** What the check of the Flags goes by, from the same places as taskCheckLimits. */
-export function flagCheckLimits(
-  { limits, host }: Pick<Ctx, 'limits' | 'host'>,
+export const flagCheckLimits = (
+  ctx: Pick<Ctx, 'limits' | 'host'>,
   row: Pick<CoordinatorRow, 'preference'>,
-): FlagCheckLimits {
-  const router = row.preference?.router;
-  return {
-    flagCheckMs: router?.checks?.flagEveryMs ?? limits.flagCheckMs,
-    workHours: router?.workHours ?? DEFAULT_WORK_HOURS,
-    timeZone: host.timeZone(),
-  };
-}
+): FlagCheckLimits => ({
+  flagCheckMs: row.preference?.router.checks?.flagEveryMs ?? ctx.limits.flagCheckMs,
+  ...workTime(ctx, row),
+});
+
+/** The same for the files submitted for the user. */
+export const fileCheckLimits = (
+  ctx: Pick<Ctx, 'limits' | 'host'>,
+  row: Pick<CoordinatorRow, 'preference'>,
+): FileCheckLimits => ({
+  fileCheckMs: row.preference?.router.checks?.fileEveryMs ?? ctx.limits.fileCheckMs,
+  ...workTime(ctx, row),
+});
 
 /** Both as `work_hours` and `checks` of the file would have them, for showing them. */
 export function checksInForce(ctx: Pick<Ctx, 'limits' | 'host'>, row: Pick<CoordinatorRow, 'preference'>) {
@@ -208,6 +221,7 @@ export function checksInForce(ctx: Pick<Ctx, 'limits' | 'host'>, row: Pick<Coord
     workHours: [...workHours],
     taskAfterMs: taskCheckMs,
     flagEveryMs: flagCheckMs,
+    fileEveryMs: fileCheckLimits(ctx, row).fileCheckMs,
     muteTaskMaxMs,
     muteFlagMaxMs,
     worktreeAfterMs: worktreeRecycleLimit(ctx, row),
@@ -323,6 +337,7 @@ export function makeCtx(host: CoordinatorsHost): Omit<Ctx, 'kick' | 'changed' | 
       quietMs: host.quietMs ?? DEFAULTS.quietMs,
       taskCheckMs: host.taskCheckMs ?? DEFAULTS.taskCheckMs,
       flagCheckMs: host.flagCheckMs ?? DEFAULTS.flagCheckMs,
+      fileCheckMs: host.fileCheckMs ?? DEFAULTS.fileCheckMs,
       muteTaskMaxMs: host.muteTaskMaxMs ?? DEFAULTS.muteTaskMaxMs,
       muteFlagMaxMs: host.muteFlagMaxMs ?? DEFAULTS.muteFlagMaxMs,
       quotaAlertEveryMs: host.quotaAlertEveryMs ?? DEFAULTS.quotaAlertEveryMs,

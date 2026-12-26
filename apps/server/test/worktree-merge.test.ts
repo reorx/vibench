@@ -208,9 +208,9 @@ describe('合并', () => {
     });
   });
 
-  it('预览用 Issue 的值渲染当前的合并提示词：命令带 --no-edit，在 worktree 里用 merge-base --is-ancestor 判断目标分支有没有动，不依赖当前目录', async () => {
+  it('预览用 Issue 的值渲染当前的合并提示词：命令带 --no-edit，在 worktree 里用 merge-base --is-ancestor 判断目标分支有没有动，不依赖当前目录；Agent 不进项目目录：对它的命令都是 git -C，合并之后的工作回到 worktree、提交到任务分支；分段给出模板文字和代入的值，带变量说明', async () => {
     const { server, project, issue, branch } = await idle({ extraRequirements: '能登录' });
-    const shown = await preview(server, issue.id);
+    const shown = (await server.api.get(`/api/issues/${issue.id}/merge/preview`)).body;
     expect(shown.text).toBe(
       mergeText(
         { id: issue.id, number: issue.number, title: '登录接口', description: '给项目加上登录接口', extraRequirements: '能登录' },
@@ -223,11 +223,8 @@ describe('合并', () => {
     expect(shown.text).toContain(`git -C "${worktreePath(branch)}" merge-base --is-ancestor main ${branch}`);
     expect(shown.text).not.toContain('--is-ancestor main HEAD');
     expect(shown.text).toContain(TRANSCRIPT);
-  });
 
-  it('默认合并提示词让 Agent 不进项目目录：对它的命令都是 git -C；合并之后的工作回到 worktree、提交到任务分支', async () => {
-    const { server, project, issue, branch } = await idle();
-    const { text } = await preview(server, issue.id);
+    const text: string = shown.text;
     const commands = [...text.matchAll(/`([^`]+)`/g)]
       .map((match) => match[1]!)
       .filter((code) => code.includes(project.path) && code !== project.path);
@@ -238,6 +235,11 @@ describe('合并', () => {
       `make any further changes you are asked for in \`${worktreePath(branch)}\` and commit them to \`${branch}\``,
     );
     expect(text).toContain('never in the project directory or on main');
+
+    expect(shown.segments.map((segment: any) => ('text' in segment ? segment.text : segment.value)).join('')).toBe(text);
+    expect(shown.segments).toContainEqual({ variable: 'target', value: 'main' });
+    expect(shown.segments).toContainEqual({ variable: 'branch', value: branch });
+    expect(shown.variables).toEqual(CATALOG.merge.variables);
   });
 
   it('默认合并提示词逐字固定；代入的值不再替换，路径带引号', () => {
@@ -364,29 +366,27 @@ describe('合并', () => {
     expect(result.body.issue.run).toMatchObject({ status: 'running', attention: null });
   });
 
-  it('合并会话用所选的 Agent、Model、Effort', async () => {
-    const { server, dispatcher, issue, db } = await idle();
-    const result = await merge(server, issue.id, { ...SELECTION, effort: 'low' });
-    const mergeId: string = result.body.issue.run.session.id;
-    expect(startPayloadOf(dispatcher)).toMatchObject({
-      model: 'claude-opus-5-5',
-      effort: 'low',
-    });
-    expect(db.select().from(sessions).where(eq(sessions.id, mergeId)).get()).toMatchObject({
-      agent: 'claude',
-      model: 'claude-opus-5-5',
-      effort: 'low',
-    });
-    expect(result.body.issue.run.session).toMatchObject({ agent: 'claude', model: 'claude-opus-5-5', effort: 'low' });
-  });
-
-  it('Agent 预检不通过：返回错误，当前会话不停，不新开会话', async () => {
+  it('Agent 预检不通过、只有空白的提示词：返回错误，当前会话不停，不新开会话；之后用所选的 Agent、Model、Effort 合并；没改提示词：发出的和预览一字不差，条目没有「改过」', async () => {
     const { server, dispatcher, issue, db } = await idle();
     const result = await merge(server, issue.id, { agent: 'claude', model: 'claude-nope' });
     expect(result.status).toBe(422);
     expect(result.body.error.code).toBe('model_unavailable');
     expect(dispatcher.commandsNamed('session.stop')).toHaveLength(0);
     expect(db.select().from(sessions).where(eq(sessions.role, 'coding')).all()).toHaveLength(1);
+    const before = dispatcher.commands.length;
+    const refused = await merge(server, issue.id, { ...SELECTION, prompt: ' \n\t' });
+    expect(refused.status).toBe(400);
+    expect(dispatcher.commands.length).toBe(before);
+
+    const shown = await preview(server, issue.id);
+    const merged = (await merge(server, issue.id, { ...SELECTION, effort: 'low' })).body.issue;
+    const chosen = { agent: 'claude', model: 'claude-opus-5-5', effort: 'low' };
+    expect(startPayloadOf(dispatcher)).toMatchObject({ model: 'claude-opus-5-5', effort: 'low' });
+    expect(db.select().from(sessions).where(eq(sessions.id, merged.run.session.id)).get()).toMatchObject(chosen);
+    expect(merged.run.session).toMatchObject(chosen);
+    const [first] = await getItems(server, merged.run.session.id);
+    expect(first).toMatchObject({ text: shown.text, origin: 'merge' });
+    expect(first).not.toHaveProperty('edited');
   });
 
   it('不能合并的情况：主分支 Issue、已结束、目录不在、草稿、设备离线、请求不对', async () => {
@@ -454,14 +454,6 @@ describe('合并', () => {
     ).toEqual([sessionId]);
   });
 
-  it('已结束的 Issue 不能合并', async () => {
-    const { server, issue } = await idle();
-    // Its branch is ahead of main: ending it asks first (worktree-end.test.ts).
-    expect((await server.api.post(`/api/issues/${issue.id}/accept`, { acknowledgeUnmerged: true })).status).toBe(200);
-    const result = await merge(server, issue.id);
-    expect([result.status, result.body.error.code]).toEqual([409, 'issue_ended']);
-  });
-
   it('同一个 Issue 的合并正在提交时，再合并或启动被拒绝', async () => {
     const { server, issue } = await idle();
     const hold = holdFirstPreflight();
@@ -507,28 +499,21 @@ describe('合并', () => {
     expect(last).toMatchObject({ sessionId: mergeId, data: { name: 'merge', trigger: 'retry' } });
   });
 
-  it('恢复合并会话：活动记为合并阶段', async () => {
+  it('合并会话的回合结束后查看 worktree；恢复它：活动记为合并阶段', async () => {
     const { server, dispatcher, issue } = await idle();
     const mergeId: string = (await merge(server, issue.id)).body.issue.run.session.id;
     await started(dispatcher, mergeId);
     // Its turn over, stopped by the user: a process that ends by itself while at work comes back on its own on the
     // device engine.
+    const looked = dispatcher.commandsNamed('worktree.status').length;
     await finishTurn(server, dispatcher, mergeId);
+    await expect.poll(() => dispatcher.commandsNamed('worktree.status').length).toBe(looked + 1);
     await issueService(server).stopSession(mergeId);
 
     const resumed = await startedBy(server, server.api.post(`/api/sessions/${mergeId}/resume`, { text: '接着合并' }));
     expect(resumed.body.startError).toBeNull();
     const last = (await activities(server, issue.id)).filter((a) => a.kind === 'session_started').at(-1);
     expect(last).toMatchObject({ sessionId: mergeId, data: { name: 'merge', trigger: 'resume' } });
-  });
-
-  it('合并会话的回合结束后查看 worktree', async () => {
-    const { server, dispatcher, issue } = await idle();
-    const mergeId: string = (await merge(server, issue.id)).body.issue.run.session.id;
-    await started(dispatcher, mergeId);
-    const before = dispatcher.commandsNamed('worktree.status').length;
-    await finishTurn(server, dispatcher, mergeId);
-    await expect.poll(() => dispatcher.commandsNamed('worktree.status').length).toBe(before + 1);
   });
 
   it('改了合并提示词：之后的预览和合并会话用新内容，已经开过的合并会话第一条消息不变', async () => {
@@ -559,26 +544,6 @@ describe('合并', () => {
 });
 
 describe('为这一次改过的合并提示词', () => {
-  const join = (segments: any[]) => segments.map((segment) => ('text' in segment ? segment.text : segment.value)).join('');
-
-  it('预览分段给出模板文字和代入的值，拼起来就是预览的全文；带合并提示词的变量说明', async () => {
-    const { server, issue, branch } = await idle();
-    const shown = (await server.api.get(`/api/issues/${issue.id}/merge/preview`)).body;
-    expect(join(shown.segments)).toBe(shown.text);
-    expect(shown.segments).toContainEqual({ variable: 'target', value: 'main' });
-    expect(shown.segments).toContainEqual({ variable: 'branch', value: branch });
-    expect(shown.variables).toEqual(CATALOG.merge.variables);
-  });
-
-  it('不改：发出的和预览一字不差，条目没有「改过」', async () => {
-    const { server, issue } = await idle();
-    const shown = await preview(server, issue.id);
-    const merged = (await merge(server, issue.id)).body.issue;
-    const [first] = await getItems(server, merged.run.session.id);
-    expect(first).toMatchObject({ text: shown.text, origin: 'merge' });
-    expect(first).not.toHaveProperty('edited');
-  });
-
   it('改过：原样发出（首尾空白、{{…}} 都不动），origin 仍是 merge，条目标着改过；提示词页的合并提示词不变；重试后仍标着', async () => {
     const { server, dispatcher, issue } = await idle();
     const shown = await preview(server, issue.id);
@@ -602,14 +567,6 @@ describe('为这一次改过的合并提示词', () => {
       [prompt, 'merge', true],
       [prompt, 'merge', true],
     ]);
-  });
-
-  it('只有空白的提示词：400，什么都不发', async () => {
-    const { server, dispatcher, issue } = await idle();
-    const before = dispatcher.commands.length;
-    const refused = await merge(server, issue.id, { ...SELECTION, prompt: ' \n\t' });
-    expect(refused.status).toBe(400);
-    expect(dispatcher.commands.length).toBe(before);
   });
 });
 
@@ -710,7 +667,7 @@ describe('提示词', () => {
     expect((await server.api.get('/api/prompts')).body.prompts.find((p: any) => p.key === 'merge').customized).toBe(false);
   });
 
-  it('预览：选一个 worktree Issue 时用它的值；用户写的内容原样代入，不再替换', async () => {
+  it('预览：选一个 worktree Issue 时用它的值；用户写的内容原样代入，不再替换；检查和保存一样：不存在的变量 400，Issue 没有 worktree 409，不存在 404；这个 Issue 结束之后不能合并', async () => {
     const description = '  描述里写着 {{branch}}\n';
     const { server, project, issue, branch } = await idle({ title: '登录 {{target}}', description });
     const content = VARIABLES.map((name) => `{{${name}}}`).join('|');
@@ -731,10 +688,7 @@ describe('提示词', () => {
         TRANSCRIPT,
       ].join('|'),
     );
-  });
 
-  it('预览的检查和保存一样：不存在的变量 400；Issue 没有 worktree 409；Issue 不存在 404', async () => {
-    const { server, project, issue } = await idle();
     const unknown = await server.api.post('/api/prompts/merge/preview', { content: '{{nope}}', issueId: issue.id });
     expect([unknown.status, unknown.body.error.code]).toEqual([400, 'invalid_request']);
     expect(unknown.body.error.message).toContain('{{nope}}');
@@ -744,5 +698,10 @@ describe('提示词', () => {
     expect((await server.api.post('/api/prompts/merge/preview', { content: 'x', issueId: 'iss_nope' })).status).toBe(
       404,
     );
+
+    // Its branch is ahead of main: ending it asks first (worktree-end.test.ts).
+    expect((await server.api.post(`/api/issues/${issue.id}/accept`, { acknowledgeUnmerged: true })).status).toBe(200);
+    const late = await merge(server, issue.id);
+    expect([late.status, late.body.error.code]).toEqual([409, 'issue_ended']);
   });
 });

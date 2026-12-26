@@ -43,6 +43,16 @@ Dispatcher 主动连接 Server 的 WebSocket 地址 `/dispatcher/ws`。消息是
 线上没有 `session.*` 命令、`event` 和 `ack`：它们在 B10 删了（见「协议 v29」）。设备自己的 runner 调 Agent 驱动用的 `session.start` 一族和驱动产生的 `session.*` 事件还在，是设备内部的调用和事件，见「设备本地的调用和事件」。
 
 
+## 协议 v54：进程组里最占 CPU 的命令
+
+`monitor.state` 的每个进程组多两个可空的字段，给设备页写出每个会话在跑什么：
+
+- **`busyCommand`** 是这次采样间隔里 CPU 时间增加最多的成员的命令行。先把名字以 token、password、secret、key 等结尾的参数和环境变量的值换成 `***`，再截到 200 字。原来的 `command`（组长的命令行）不变，也不遮。
+- **`busyStartedAt`** 是那个成员的启动时间。
+- 增加最多的也不到间隔的 5%，或者这一组是第一次采样时，两个都是 null。
+
+算法和 `cpuPercent` 相同，间隔里已经退出的成员不算，所以很快跑完的命令看不到。旧的 Dispatcher 不报这两个字段，Server 当作 null。升版本是为了让子设备跟着更新。
+
 ## 协议 v53：选文件夹
 
 七条新命令，给网页上选文件夹的窗口和「换文件夹」用。设备只说磁盘上有什么，哪个文件夹是 Project、删除过没有、范围是不是太大，都由 Server 判断。
@@ -684,8 +694,9 @@ v8 重写了从未被 Server 用过的 `worktree.create`、`worktree.remove`，�
 1. `path` 上有东西但不是这个仓库的 worktree：报 `path_occupied`，不复制、不删除。
 2. 目录存在且没有 `force`：有未提交的改动（同 `dirty`）报 `worktree_dirty`，`detail` 是 `git status --porcelain` 的前 20 行，`tmp/` 也不复制。
 3. 有 `preserveTmpTo` 并且 `<path>/tmp` 是目录时，递归复制过去，目标里已有的同名文件不覆盖，缺的父目录自动创建，`preserved` 为该路径；否则 `preserved` 为 null，也不创建目标目录。被忽略的其他文件（`node_modules/`、`.env`）不复制，随目录删除。复制失败时以 `internal_error` 失败，目录不删。
-4. 目录存在时 `git worktree remove [--force] <path>`，不存在时 `git worktree prune`。
+4. 异步复制过 `tmp/` 且没有 `force` 时再检查一次改动。把目录整体挪到 `<worktreeRoot>/.removing/`，再用 `git worktree remove [--force] <path>` 去掉登记，git 拒绝就挪回。上锁、未强制且有已初始化子模块、跨盘不能挪动时，直接让 git 按原方式处理。目录本来就不在时用 `git worktree prune`，这时若 `preserveTmpTo` 已经是目录，仍返回该路径。
 5. `deleteMergedBranch` 为真、并且分支的 head 是 `target` 的祖先时，`git branch -D <branch>`。git 拒绝删除（例如分支在项目目录里被检出）时不报错，结果写分支保留。
+6. 后台清理挪走的目录，启动时也清理上次遗留的目录。Server 等这条命令最多 10 分钟。
 - `branchDeleted` 表示命令结束时分支已经不存在，包括分支本来就不在的情况。
 
 新错误码 `worktree_no_target`、`worktree_branch_exists`、`worktree_path_exists`、`worktree_dirty` 加进了 `ERROR_CODES`。

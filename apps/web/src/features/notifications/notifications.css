@@ -166,6 +166,7 @@
 .nt-list > li:last-child { border-bottom: 1px solid var(--line); }
 .nt-list > li > div { flex: 1; min-width: 0; }
 .nt-list .nt-i + .nt-i { margin-left: -10px; }
+.nt-list .nt-muted { flex: none; color: var(--stg-muted); }
 .nt-list b { font-size: 14px; line-height: 20px; font-weight: 500; overflow-wrap: anywhere; }
 .nt-list p { font-size: 12.5px; line-height: 18px; color: var(--stg-muted); overflow-wrap: anywhere; }
 .nt-list p.red { color: var(--nt-red); font-weight: 500; }
@@ -211,6 +212,7 @@
   .nt-cols section[aria-label='这台设备'] { order: 1; }
   .nt-cols section[aria-label='通知类型'] { order: 2; }
   .nt-cols section[aria-label='我的提示音'] { order: 3; }
+  .nt-cols section[aria-label='静音中的 Coordinator'] { order: 4; }
   .nt-cols section[aria-label='接收通知的设备'] { order: 5; }
 }
 

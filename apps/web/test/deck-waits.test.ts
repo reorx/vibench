@@ -26,6 +26,7 @@ const wait = (n: number, { id, title = id, project = 'vibench', projectId = 'p-'
   since: new Date(n * 60_000).toISOString(),
   coordinatorId: id,
   coordinatorTitle: title,
+  noticeMute: null,
   router: { state: 'idle' } as DeckAttentionRow['router'],
   projectId,
   projectName: project,
@@ -33,6 +34,15 @@ const wait = (n: number, { id, title = id, project = 'vibench', projectId = 'p-'
 const numbers = (rows: readonly DeckAttentionRow[]) => rows.map((row) => row.kind === 'flag' && row.n);
 const shown = (rows: readonly DeckAttentionRow[], order: 'old' | 'new') =>
   waitGroups(rows, order).map((group) => [group.title, group.projectName, ...numbers(group.rows)]);
+
+it('静音是 Coordinator 的：每个组带着它自己的', () => {
+  const noticeMute = { until: null, since: new Date(0).toISOString() };
+  const rows = [{ ...wait(1, { id: 'a' }), noticeMute }, wait(2, { id: 'b' }), { ...wait(3, { id: 'a' }), noticeMute }];
+  expect(waitGroups(rows, 'old').map((group) => [group.id, group.noticeMute])).toEqual([
+    ['a', noticeMute],
+    ['b', null],
+  ]);
+});
 
 it('先按 Project 的名字，同一个 Project 里看各组最上面那件；换先后时 Project 的次序不变', () => {
   const search = { id: 'search' };

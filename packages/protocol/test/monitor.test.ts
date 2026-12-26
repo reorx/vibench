@@ -46,6 +46,18 @@ describe('monitor.state (v18)', () => {
     expect(dispatcherMessageSchema.parse(state)).toEqual(state);
   });
 
+  it('names the busiest member and its start (v54): null when all are idle, left out by an older dispatcher', () => {
+    const state = fixture('monitor.state');
+    const parsed: any = dispatcherMessageSchema.parse(state);
+    expect(parsed.processes.map((group: any) => [group.busyCommand, group.busyStartedAt])).toEqual([
+      ['bun test --isolate', '2026-11-15T09:55:12.000Z'],
+      [null, null],
+      [undefined, undefined],
+    ]);
+    state.processes[0].busyStartedAt = 'five minutes ago';
+    expect(dispatcherMessageSchema.safeParse(state).success).toBe(false);
+  });
+
   it('reports the agent as claude or codex only', () => {
     const state = fixture('monitor.state');
     state.processes[0].agent = 'gemini';

@@ -4,6 +4,7 @@ import {
   type WorktreeParty,
   type WorktreeRefusal,
   worktreeRefusalText,
+  worktreeRemoving,
   worktreeStands,
 } from '@vibench/prompts';
 import type { LocalCommandPayload } from '@vibench/sessions';
@@ -77,6 +78,7 @@ it('what the tools and reads return', async () => {
   git.work('vibench/notes', { tmp: true });
   await say('remove_worktree', { name: 'notes' });
   await say('list', { what: 'worktrees', archived: true });
+  said.push(block('removal in progress', worktreeRemoving('export-page')));
   await expect(`${said.join('\n\n')}\n`).toMatchFileSnapshot(snapshot('worktree-replies.txt'));
 });
 
@@ -104,7 +106,13 @@ it('what the system says of worktrees by itself', async () => {
       seen: { ...seen, ahead: 3, dirty: 2, integrated: false },
       since,
     }),
-    record({ event: 'worktree_idle', ...one, target: 'master', seen: { ...seen, exists: false, dirty: null, ahead: 1, integrated: false }, since }),
+    record({
+      event: 'worktree_idle',
+      ...one,
+      target: 'master',
+      seen: { ...seen, exists: false, dirty: null, ahead: 1, integrated: false },
+      since,
+    }),
     record({
       event: 'worktree_restore_failed',
       name: one.name,
@@ -148,7 +156,7 @@ it('every reason a worktree is refused', async () => {
     },
     { kind: 'worktree_dirty', name, files: ' M src/page.ts\n?? notes.txt' },
     { kind: 'worktree_failed', action: 'make', name, problem: 'target branch does not exist: gone' },
-    { kind: 'worktree_failed', action: 'remove', name, problem: 'the device is offline', unanswered: true },
+    { kind: 'worktree_failed', action: 'remove', name, problem: 'the device disconnected', unanswered: true },
   ];
   const texts = [
     ...all.map((reason) => block(reason.kind, worktreeRefusalText(reason))),

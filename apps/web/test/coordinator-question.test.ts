@@ -624,6 +624,7 @@ describe('首页认 question', () => {
         title: 'search-api 问：第 2 个问题？',
         sub: 'T3 停在这里',
         ago: '20m',
+        report: null,
         target: { kind: 'question', n: 2 },
       },
       expect.objectContaining({

@@ -18,6 +18,7 @@ import { useDeckAttention, useDeckCoordinators, useDeckProjects } from '@/app/qu
 import { mac, useShortcut } from '@/app/shortcuts.tsx';
 import type { NarrowList } from '@/features/deck/sections.ts';
 import { ProjectCounts, RowIcon } from '@/features/deck/DeckList.tsx';
+import { MutedLine, MuteMark, MuteWords } from '@/features/coordinator/NoticeMute.tsx';
 import { useNow } from '@/features/workbench/use-now.ts';
 import type { DeckCounts } from '@/lib/api/types.ts';
 import {
@@ -95,6 +96,7 @@ function Coordinators(opened: Opened) {
       {(row, tab) => {
         if (row.kind !== 'coordinator') return null;
         const { title, tags, icon, line, wait, ago } = coordinatorLine(row.of, now);
+        const mute = row.of.state === 'ended' ? null : row.of.noticeMute;
         return (
           <>
             <RowIcon icon={icon} />
@@ -102,11 +104,13 @@ function Coordinators(opened: Opened) {
               <span className="a">
                 <span className="nm">{title}</span>
                 {tags && <span className="sub">{tags}</span>}
+                <MuteMark mute={mute} />
                 {row.current && <Here />}
               </span>
               <span className="b">
                 {line}
                 {wait && <span className={'sep-dot ' + wait.tone}>{wait.text}</span>}
+                <MuteWords mute={mute} />
               </span>
             </span>
             <span className="r">
@@ -171,8 +175,17 @@ function Attention(opened: Opened) {
         if (row.kind !== 'attention') return null;
         const item = attentionItem(row.of);
         const ask = 'ask' in item ? item.ask : null;
+        const waits = 'waits' in item ? item.waits : null;
         // Grouped, the Coordinator and its project are in the heading.
-        const second = [grouped ? null : (row.of.coordinatorTitle ?? UNTITLED), ask].filter(Boolean).join(' · ');
+        const second = grouped ? (
+          [waits, ask].filter(Boolean).join(' · ')
+        ) : (
+          <MutedLine
+            mute={row.of.noticeMute}
+            name={[waits, row.of.coordinatorTitle ?? UNTITLED].filter(Boolean).join(' · ')}
+            rest={ask ? ` · ${ask}` : ''}
+          />
+        );
         return (
           <>
             <RowIcon icon={item.icon} />
@@ -447,11 +460,12 @@ function Bar({
       <div ref={body} className="cb-list">
         <ReadState query={query} />
         <div id={id} role="listbox" aria-label={name}>
-          {groups.map(({ key, head, note, rows }) => (
+          {groups.map(({ key, head, mute, note, rows }) => (
             <div key={key} role="group" aria-label={head ?? undefined}>
               {head && (
                 <div className={'cb-h' + (mode === 'coordinators' ? ' quiet' : '')} aria-hidden>
                   {head}
+                  <MuteMark mute={mute} />
                   {note && <small>{note}</small>}
                 </div>
               )}

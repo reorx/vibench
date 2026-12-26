@@ -117,7 +117,9 @@ esac`,
 case "$*" in
  '-s relay:release status --host vibench-hosted') jq -Rnc '{current:input}' $WORLD/relay;;
  '-s release verify '*) cat $WORLD/verified 2> /dev/null || echo '{"intel":null}';;
- 'install --frozen-lockfile'|test:hosted) ;;
+ 'install --frozen-lockfile') ;;
+ # The checks of a release stay on this machine and run whether or not they passed before.
+ test:hosted) test "$VIBENCH_TEST_LOCAL$VIBENCH_TEST_FRESH" = 11 || exit 9;;
  '-s hosted build --profile app --ref '*' --release '*' --install-script '*)
    rm -rf page; mkdir page; echo built >> $WORLD/builds; cp $WORLD/builds page/index.html
    cp "$9" page/release.json; cp "\${11}" page/install.sh

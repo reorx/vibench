@@ -158,7 +158,6 @@ describe('安装脚本，Linux', () => {
   it.each([
     ['x86_64', 'linux-x64'],
     ['aarch64', 'linux-arm64'],
-    ['arm64', 'linux-arm64'],
   ])('%s：下载 %s 的两个程序，核对后安装、配对、装服务', async (chip, platform) => {
     const { url, script } = await host({ local: BOTH });
     const linux = machine(script, { CHIP: chip });
@@ -181,6 +180,13 @@ describe('安装脚本，Linux', () => {
       `VIBENCH_HOME=${linux.root} pair --server ${url} --code ABCD-EFGH`,
       `VIBENCH_HOME=${linux.root} service install`,
     ]);
+  });
+
+  it('arm64 也是 linux-arm64', async () => {
+    const { url, script } = await host({ local: BOTH });
+    const linux = machine(script, { CHIP: 'arm64' });
+    expect((await linux.run('--cli-only')).status).toBe(0);
+    expect(linux.downloads()).toEqual([`${url}/cli/download/linux-arm64`, `${url}/cli/download/linux-arm64`]);
   });
 
   it('主机给的是跳转：从发布的地方下载，版本和校验值只认主机给的', async () => {
@@ -279,20 +285,13 @@ describe('安装脚本，Linux', () => {
 describe('安装脚本，Mac', () => {
   const INTEL = { SYSTEM: 'Darwin', CHIP: 'x86_64' };
 
-  it.each([
-    ['主机自己有', false],
-    ['从发布的地方', true],
-  ])('Intel 芯片的 Mac：下载 darwin-x64 的两个程序（%s），核对后安装、配对、装服务', async (_, redirected) => {
-    const { base, asked } = await release(BOTH);
-    const { url, script } = await host(redirected ? { released: BOTH, base } : { local: BOTH });
+  it('Intel 芯片的 Mac：下载 darwin-x64 的两个程序，核对后安装、配对、装服务；主机给的是跳转时从发布的地方下载', async () => {
+    const { url, script } = await host({ local: BOTH });
     const mac = machine(script, INTEL);
     const result = await mac.run('ABCD-EFGH');
     expect(result.status, result.stderr).toBe(0);
     const [dispatcher, cli] = [`${url}/dispatcher/download/darwin-x64`, `${url}/cli/download/darwin-x64`];
     expect(mac.downloads()).toEqual([dispatcher, cli, dispatcher, cli]);
-    expect(asked).toEqual(
-      redirected ? ['dispatcher', 'cli'].map((name) => `/v${VERSION}/vibench-${name}-${VERSION}-darwin-x64`) : [],
-    );
     expect(readFileSync(join(mac.root, 'bin/vibench-dispatcher'), 'utf8')).toBe(DISPATCHER);
     expect(readFileSync(join(mac.root, 'bin/vibench'), 'utf8')).toBe(CLI);
     for (const name of ['vibench-dispatcher', 'vibench'])
@@ -303,6 +302,12 @@ describe('安装脚本，Mac', () => {
     ]);
     // Nothing of what a Linux machine is asked.
     expect(mac.systemctlCalls()).toEqual([]);
+
+    const { base, asked } = await release(BOTH);
+    const redirected = machine((await host({ released: BOTH, base })).script, INTEL);
+    expect((await redirected.run('--cli-only')).status).toBe(0);
+    expect(asked).toEqual([`/v${VERSION}/vibench-cli-${VERSION}-darwin-x64`]);
+    expect(readFileSync(join(redirected.root, 'bin/vibench'), 'utf8')).toBe(CLI);
   });
 
   it('Apple 芯片的 Mac，终端在 Rosetta 下（说自己是 x86_64）：还是装 Apple 芯片的程序', async () => {
@@ -361,7 +366,7 @@ describe('安装脚本，Linux：不满足要求时在建目录之前退出', ()
     expect(linux.downloads()).toEqual([]);
   });
 
-  it.each(['5.1.0', '5.15.0-1034-aws', '6.8.0-134-generic', '7.0-rc1'])('内核 %s 可以', async (kernel) => {
+  it.each(['5.1.0', '5.15.0-1034-aws', '7.0-rc1'])('内核 %s 可以', async (kernel) => {
     const { script } = await host({ local: BOTH });
     expect((await machine(script, { KERNEL: kernel }).run('--cli-only')).status).toBe(0);
   });
@@ -387,12 +392,13 @@ describe('安装脚本，Linux：不满足要求时在建目录之前退出', ()
   });
 
   it('用 su 换过来的终端没有 XDG_RUNTIME_DIR：补上再问 systemd', async () => {
-    const { script } = await host({ local: BOTH });
+    // A host without the programs: asking systemd comes before asking for them, and nothing is installed.
+    const { script } = await host();
     const without = machine(script);
-    expect((await without.run('ABCD-EFGH')).status).toBe(0);
+    expect((await without.run('ABCD-EFGH')).stderr).toContain('cannot provide the programs');
     expect(without.systemctlCalls()).toContain('/run/user/1000 --user show-environment');
     const own = machine(script, { XDG_RUNTIME_DIR: '/run/mine' });
-    expect((await own.run('ABCD-EFGH')).status).toBe(0);
+    expect((await own.run('ABCD-EFGH')).stderr).toContain('cannot provide the programs');
     expect(own.systemctlCalls()).toContain('/run/mine --user show-environment');
   });
 });

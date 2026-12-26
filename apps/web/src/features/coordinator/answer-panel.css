@@ -16,7 +16,7 @@
   .crd .qp-head { padding-inline: 6px; }
   .crd .qp-from { gap: 3px; }
   .crd .qp-from .qp-whole { padding-inline: 5px; }
-  .crd .qp-from .qp-whole .ic, .crd .qp-from .wref .si { display: none; }
+  .crd .qp-from .qp-whole :is(.ic, .kd), .crd .qp-from .wref .si { display: none; }
 }
 .crd .qp-ic { flex: none; width: 30px; height: 30px; display: grid; place-items: center; border-radius: 8px; color: var(--text-2); }
 .crd .qp-ic:hover { background: var(--row-hover); color: var(--text-1); }

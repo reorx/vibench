@@ -29,7 +29,7 @@ async function review() {
     const result = await w.coordinators.callToolAsync(
       { coordinatorId: id, sessionId: t.session() },
       'submit_artifact',
-      { path: 'plan.md', title: 'Plan' },
+      { kind: 'other', path: 'plan.md', title: 'Plan' },
     );
     expect(result.ok).toBe(true);
   };

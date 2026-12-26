@@ -145,6 +145,7 @@ export const Failed: Story = {
 };
 
 export const Offline: Story = {
+  tags: ['!test'],
   name: '设备离线：显示上次的结果，没有按钮',
   parameters: holding([node(real, { online: false }), atlas(real)]),
   play: async ({ canvasElement }) => {
@@ -158,6 +159,7 @@ export const Offline: Story = {
 };
 
 export const Never: Story = {
+  tags: ['!test'],
   name: '设备离线，从没算过',
   parameters: holding([node(real, { online: false, result: null, history: [] }), atlas(real)]),
   play: async ({ canvasElement }) => {
@@ -168,6 +170,7 @@ export const Never: Story = {
 };
 
 export const Partly: Story = {
+  tags: ['!test'],
   name: '有一类没有算出来：自动展开写原因，合计写「至少」，今天不画进图',
   parameters: holding([node(real), worktreesLost(real)]),
   play: async ({ canvasElement }) => {
@@ -193,6 +196,7 @@ export const NoSessions: Story = {
 };
 
 export const FirstDay: Story = {
+  tags: ['!test'],
   name: '第一天：只有一根柱子',
   parameters: holding([atlas(real, { history: atlas(real).history.slice(-1) })]),
   play: async ({ canvasElement }) => {

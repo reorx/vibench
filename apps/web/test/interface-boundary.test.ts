@@ -17,6 +17,8 @@ it('两个菜单之外，页面和功能区只引用本界面的地址', () => {
       if (file === 'features/issue/NotGitNotice.tsx' && group === 'paths' && name === 'deck') continue;
       // An Issue has no address of its own in the new interface yet.
       if (file === 'features/storage/OwnerLink.tsx' && name === 'issue') continue;
+      // Both interfaces share the device page, and a Coordinator has an address in the new one alone.
+      if (file === 'features/devices/ProcessPanel.tsx' && name === 'coordinator') continue;
       // The Claude API Key is set on the old interface's Agents page alone.
       if (file === 'features/setup-guide/AgentsStep.tsx' && name === 'agents') continue;
       if (

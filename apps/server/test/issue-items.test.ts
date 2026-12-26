@@ -74,17 +74,11 @@ function stopLikeTheDispatcher(dispatcher: FakeDispatcher, sessionId: string, re
 }
 
 describe('版本的产生', () => {
-  it('还没有 plan 的 Issue：items 是空的', async () => {
-    const { server, issue } = await planning();
-
-    const response = await server.api.get(`/api/issues/${issue.id}/items`);
-
-    expect(response.status).toBe(200);
-    expect(response.body).toEqual({ items: [] });
-  });
-
-  it('claude 第一次请求退出 plan mode：Issue 有了一个 plan item 和它的第一版，等你审阅', async () => {
+  it('还没有 plan 时 items 是空的；claude 第一次请求退出 plan mode：Issue 有了一个 plan item 和它的第一版，等你审阅；真实的那份 plan 原样存着，时间线上的请求指向它，仍带着 claude 的原始输入', async () => {
     const { server, dispatcher, issue, sessionId } = await planning();
+    const none = await server.api.get(`/api/issues/${issue.id}/items`);
+    expect(none.status).toBe(200);
+    expect(none.body).toEqual({ items: [] });
 
     emitPlan(dispatcher, sessionId);
     await dispatcher.waitForAck(sessionId, 2);
@@ -121,6 +115,22 @@ describe('版本的产生', () => {
     ]);
     const [item] = await getIssueItems(server, issue.id);
     expect(item.versions[0].issueItemId).toBe(item.id);
+
+    const { version } = (await server.api.get(await planVersionPath(server, issue.id))).body;
+    expect(version.content).toBe(exitPlanMode().input.plan);
+    expect(version.content).toHaveLength(8650);
+
+    const request = await requestItem(server, sessionId, PLAN_REQUEST_ID);
+    expect(request).toMatchObject({
+      kind: 'request',
+      toolName: 'ExitPlanMode',
+      state: 'pending',
+      input: exitPlanMode().input,
+      issueItemVersionId: version.id,
+    });
+    expect(request).not.toHaveProperty('review');
+    expect(request).not.toHaveProperty('answer');
+    expect((await server.api.get(`/api/sessions/${sessionId}/requests/${PLAN_REQUEST_ID}`)).body.item).toEqual(request);
   });
 
   it('读一版：列表里的这一版加上全文，全文与请求里的 input.plan 逐字相同', async () => {
@@ -134,44 +144,6 @@ describe('版本的产生', () => {
     expect(response.status).toBe(200);
     expect(response.body).toEqual({ version: { ...(await planVersion(server, issue.id)), content: plan } });
     expect(response.body.version.content).toBe(plan);
-  });
-
-  it('真实的那份 plan（8650 字）原样存成第一版', async () => {
-    const { server, dispatcher, issue, sessionId } = await planning();
-    emitPlan(dispatcher, sessionId);
-    await dispatcher.waitForAck(sessionId, 2);
-
-    const { version } = (await server.api.get(await planVersionPath(server, issue.id))).body;
-
-    expect(version.content).toBe(exitPlanMode().input.plan);
-    expect(version.content).toHaveLength(8650);
-  });
-
-  it('时间线上的请求指向这一版，仍带着 claude 的原始输入；没有 review 和 answer', async () => {
-    const { server, dispatcher, issue, sessionId } = await planning();
-    emitPlan(dispatcher, sessionId);
-    await dispatcher.waitForAck(sessionId, 2);
-
-    const item = await requestItem(server, sessionId, PLAN_REQUEST_ID);
-
-    expect(item).toMatchObject({
-      kind: 'request',
-      toolName: 'ExitPlanMode',
-      state: 'pending',
-      input: exitPlanMode().input,
-      issueItemVersionId: (await planVersion(server, issue.id)).id,
-    });
-    expect(item).not.toHaveProperty('review');
-    expect(item).not.toHaveProperty('answer');
-    expect((await server.api.get(`/api/sessions/${sessionId}/requests/${PLAN_REQUEST_ID}`)).body.item).toEqual(item);
-  });
-
-  it('请求里没有 planFilePath：filePath 是 null', async () => {
-    const { server, dispatcher, issue, sessionId } = await planning();
-    emitPlan(dispatcher, sessionId, { input: { plan: '# 没有路径\n' } as never });
-    await dispatcher.waitForAck(sessionId, 2);
-
-    expect(await planVersion(server, issue.id)).toMatchObject({ version: 1, filePath: null });
   });
 
   it('批注发回之后 claude 再次请求：同一个 item 的第二版，第一版是已发回', async () => {
@@ -194,13 +166,13 @@ describe('版本的产生', () => {
     expect((await server.api.get(versionPath(issue.id, items[0].id, 1))).body.version.content).toBe('# 第 1 版\n');
   });
 
-  it('作废的一版也占号：之后再来的是下一个号，编了号不再变', async () => {
+  it('作废的一版也占号：之后再来的是下一个号，编了号不再变；内容相同的重新提交也是新的一版', async () => {
     const { server, dispatcher, issue, sessionId } = await planning();
     submit(dispatcher, sessionId, 1);
     cancel(dispatcher, sessionId, 'req_plan_1');
     submit(dispatcher, sessionId, 2);
     cancel(dispatcher, sessionId, 'req_plan_2');
-    submit(dispatcher, sessionId, 3);
+    submit(dispatcher, sessionId, 3, '# 第 2 版\n');
     await dispatcher.waitForAck(sessionId, 6);
 
     const [item] = await getIssueItems(server, issue.id);
@@ -210,18 +182,6 @@ describe('版本的产生', () => {
       [2, 'cancelled', 'req_plan_2'],
       [3, 'pending', 'req_plan_3'],
     ]);
-  });
-
-  it('内容相同的重新提交也是新的一版', async () => {
-    const { server, dispatcher, issue, sessionId } = await planning();
-    submit(dispatcher, sessionId, 1, '# 同一份\n');
-    cancel(dispatcher, sessionId, 'req_plan_1');
-    submit(dispatcher, sessionId, 2, '# 同一份\n');
-    await dispatcher.waitForAck(sessionId, 4);
-
-    const [item] = await getIssueItems(server, issue.id);
-
-    expect(item.versions.map((version: any) => version.version)).toEqual([1, 2]);
   });
 
   it('执行之后，执行会话里又请求退出 plan mode：接着编号，记在执行会话名下', async () => {
@@ -243,7 +203,7 @@ describe('版本的产生', () => {
     ]);
   });
 
-  it('读不出的 plan（input.plan 不是字符串）：不建版本，条目不指向任何版本，请求的内容原样在条目上', async () => {
+  it('读不出的 plan（input.plan 不是字符串，或没有）：不建版本，条目不指向任何版本，请求的内容原样在条目上；不占号，之后读得出的一版是 V1；没有 planFilePath 的 filePath 是 null', async () => {
     const { server, dispatcher, issue, sessionId } = await planning();
     const input = { plan: 42, planFilePath: PLAN_FILE };
 
@@ -257,15 +217,11 @@ describe('版本的产生', () => {
       input,
       issueItemVersionId: null,
     });
-  });
 
-  it('读不出的 plan 不占号：之后读得出的一版是 V1', async () => {
-    const { server, dispatcher, issue, sessionId } = await planning();
     emitPlan(dispatcher, sessionId, { requestId: 'req_unreadable', input: {} as never });
-    submit(dispatcher, sessionId, 1);
-    await dispatcher.waitForAck(sessionId, 3);
-
-    expect(await planVersion(server, issue.id)).toMatchObject({ version: 1, requestId: 'req_plan_1' });
+    emitPlan(dispatcher, sessionId, { requestId: 'req_plan_1', input: { plan: '# 没有路径\n' } as never });
+    await dispatcher.waitForAck(sessionId, 4);
+    expect(await planVersion(server, issue.id)).toMatchObject({ version: 1, requestId: 'req_plan_1', filePath: null });
   });
 
   it('提问不建 item；时间线上别的条目都带着 issueItemVersionId: null', async () => {
@@ -361,29 +317,20 @@ describe('推送 issue.item.updated', () => {
     expect(pushed.find((event) => event.type === 'session.updated').session).toMatchObject({ id: sessionId, waitingForUser: 'plan' });
   });
 
-  it('没有订阅这条会话的连接也收到', async () => {
+  it('没有订阅这条会话的连接也收到；多了一版：推送的 item 带着两版', async () => {
     const { server, dispatcher, issue, sessionId } = await planning();
-    const stream = await openStream(server);
-
-    emitPlan(dispatcher, sessionId);
-    const pushed = await stream.waitForEvent('issue.item.updated');
-    await stream.close();
-
-    expect(pushed.issueId).toBe(issue.id);
-    expect(stream.events.filter((event) => event.type.startsWith('session.item.'))).toEqual([]);
-  });
-
-  it('多了一版：推送的 item 带着两版', async () => {
-    const { server, dispatcher, sessionId } = await planning();
+    const first = await openStream(server);
     submit(dispatcher, sessionId, 1);
+    expect((await first.waitForEvent('issue.item.updated')).issueId).toBe(issue.id);
+    await first.close();
+    expect(first.events.filter((event) => event.type.startsWith('session.item.'))).toEqual([]);
+
     cancel(dispatcher, sessionId, 'req_plan_1');
     await dispatcher.waitForAck(sessionId, 3);
     const stream = await openStream(server);
-
     submit(dispatcher, sessionId, 2);
     const pushed = await stream.waitForEvent('issue.item.updated');
     await stream.close();
-
     expect(pushed.item.versions.map((version: any) => [version.version, version.state])).toEqual([
       [1, 'cancelled'],
       [2, 'pending'],
@@ -418,17 +365,9 @@ describe('推送 issue.item.updated', () => {
 });
 
 describe('读 item 和版本：对象不存在', () => {
-  it('Issue 不存在：404', async () => {
-    const { server } = await planning();
-
-    const response = await server.api.get('/api/issues/iss_missing/items');
-
-    expect(response.status).toBe(404);
-    expect(response.body.error.code).toBe('not_found');
-  });
-
-  it('Issue、item、版本号不存在，版本号不是正整数，item 属于另一个 Issue：都是 404 not_found', async () => {
+  it('Issue、item、版本号不存在，版本号不是正整数，item 属于另一个 Issue：都是 404 not_found；没有登录：401', async () => {
     const { server, dispatcher, issue, sessionId } = await planning();
+    expect((await server.anonymous().get(`/api/issues/${issue.id}/items`)).status).toBe(401);
     const other = await startedBy(server, createIssue(server, issue.projectId, { planMode: true, start: true }));
     submit(dispatcher, sessionId, 1);
     submit(dispatcher, other.run.session.id, 1);
@@ -438,6 +377,7 @@ describe('读 item 和版本：对象不存在', () => {
     const [theirs] = await getIssueItems(server, other.id);
 
     for (const path of [
+      '/api/issues/iss_missing/items',
       versionPath('iss_missing', mine.id, 1),
       versionPath(issue.id, 'ii_missing', 1),
       versionPath(issue.id, mine.id, 2),
@@ -452,12 +392,6 @@ describe('读 item 和版本：对象不存在', () => {
       expect(response.body.error.code, path).toBe('not_found');
     }
     expect((await server.api.get(versionPath(issue.id, mine.id, 1))).status).toBe(200);
-  });
-
-  it('没有登录：401', async () => {
-    const { server, issue } = await planning();
-
-    expect((await server.anonymous().get(`/api/issues/${issue.id}/items`)).status).toBe(401);
   });
 });
 

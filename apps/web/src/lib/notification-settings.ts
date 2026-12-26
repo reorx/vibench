@@ -25,7 +25,7 @@ import { type WholeSetting, wholeSaveOptions } from './whole-save.ts';
 /** In the order the page lists them; `when`: what it comes for. */
 export const NOTICE_TYPES = [
   { event: 'question', name: '问题', when: 'Coordinator 提了问题，等你回答' },
-  { event: 'review', name: '请你审阅', when: '有方案、设计稿或别的文件要你看' },
+  { event: 'review', name: '请你审阅', when: '有方案、结果或别的文件要你看' },
   { event: 'flag', name: 'Flag 挡住进展', when: '有件事挡住了工作，要你来处理' },
   { event: 'router_stopped', name: 'Coordinator 停下了', when: '它出错了，或者在等额度，自己继续不了' },
   { event: 'reply', name: '回复', when: 'Coordinator 或 Worker 回复了你说的话' },

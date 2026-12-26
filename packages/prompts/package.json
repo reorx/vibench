@@ -7,7 +7,7 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "test": "mise exec -- node ../../scripts/test-lock.ts vitest run ::: bun test --isolate --",
+    "test": "mise exec -- node ../../scripts/test-lock.ts bun test --isolate --",
     "typecheck": "tsc -p tsconfig.json"
   },
   "devDependencies": {

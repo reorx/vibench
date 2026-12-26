@@ -161,6 +161,7 @@ function artifactLines(artifacts: unknown): string[] {
         title: string;
         path: string;
         files?: number;
+        kind?: 'plan' | 'result';
         page?: PageRecord;
         marks?: PageMark[];
       })[])
@@ -170,6 +171,7 @@ function artifactLines(artifacts: unknown): string[] {
         'Artifacts:',
         ...list.flatMap((a) => [
           a.id +
+            (a.kind ? ' [' + a.kind + ']' : '') +
             (a.files ? ' (+' + a.files + (a.files === 1 ? ' file)' : ' files)') : '') +
             ' ' +
             a.title +

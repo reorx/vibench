@@ -20,7 +20,11 @@ async function review() {
   const submit = async (path: string, text: string) => {
     device.write('/work/app/' + path, text);
     const scope = { coordinatorId: id, sessionId: t.session() };
-    const result = await w.coordinators.callToolAsync(scope, 'submit_artifact', { path, title: path });
+    const result = await w.coordinators.callToolAsync(scope, 'submit_artifact', {
+      ...(!path.endsWith('.json') && { kind: 'other' }),
+      path,
+      title: path,
+    });
     expect(result.ok).toBe(true);
   };
   await submit('plan.md', '# Plan');

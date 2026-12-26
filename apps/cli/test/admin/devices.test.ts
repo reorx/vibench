@@ -10,7 +10,8 @@ import { listFiles } from '../../src/admin/package.ts';
 import { rollback } from '../../src/admin/upgrade.ts';
 import { upgrade } from '../../src/admin/upgrade-command.ts';
 import type { FakePackage } from './support/fake-package.ts';
-import { healthy, installedHost } from './support/host.ts';
+import { healthy } from './support/host.ts';
+import { instantInstalled } from './support/instant.ts';
 import { tempDir } from '../support/run.ts';
 
 const work = tempDir('vb-dev-');
@@ -28,7 +29,7 @@ const PROGRAMS = [
   'linux-x64/vibench',
   'linux-x64/vibench-dispatcher',
 ];
-type Host = Awaited<ReturnType<typeof installedHost>>;
+type Host = Awaited<ReturnType<typeof instantInstalled>>;
 
 const placed = (host: Host) =>
   existsSync(host.ctx.paths.deviceBinaries) ? listFiles(host.ctx.paths.deviceBinaries) : [];
@@ -36,9 +37,9 @@ const of = (version: string, paths = PROGRAMS) => paths.map((path) => `${version
 const install = (host: Host, pkg: FakePackage, force = false) =>
   upgrade(host.ctx, { from: pkg.archive, yes: true, force });
 
-describe.concurrent('upgrade --from with device programs next to the package', () => {
+describe('upgrade --from with device programs next to the package', () => {
   test('puts them under the new version, for the Server it starts; a rollback leaves both versions theirs', async () => {
-    const host = await installedHost(root());
+    const host = await instantInstalled(root());
     try {
       const b = host.build({ version: B, devices: true });
       await install(host, b);
@@ -58,10 +59,10 @@ describe.concurrent('upgrade --from with device programs next to the package', (
     } finally {
       await host.services.stopAll();
     }
-  }, 30_000);
+  });
 
   test('one that is not what devices.json says: refused with nothing stopped or changed', async () => {
-    const host = await installedHost(root());
+    const host = await instantInstalled(root());
     try {
       const b = host.build({ version: B, devices: true });
       const before = listFiles(host.ctx.paths.versions);
@@ -85,10 +86,10 @@ describe.concurrent('upgrade --from with device programs next to the package', (
     } finally {
       await host.services.stopAll();
     }
-  }, 30_000);
+  });
 
   test('none next to it, or none of one platform: upgrades with what is there', async () => {
-    const host = await installedHost(root(), { running: false });
+    const host = await instantInstalled(root(), { running: false });
     rmSync(host.ctx.paths.dispatcherToml);
     try {
       const b = host.build({ version: B, devices: true });
@@ -104,10 +105,10 @@ describe.concurrent('upgrade --from with device programs next to the package', (
     } finally {
       await host.services.stopAll();
     }
-  }, 30_000);
+  });
 
   test('the version installed already, with --force: brings the ones it did not have, and keeps the ones it has', async () => {
-    const host = await installedHost(root(), { running: false, installed: { devices: true } });
+    const host = await instantInstalled(root(), { running: false, installed: { devices: true } });
     rmSync(host.ctx.paths.dispatcherToml);
     try {
       // As install.sh, or a `vibench upgrade` from before there were any, leaves it.
@@ -120,10 +121,10 @@ describe.concurrent('upgrade --from with device programs next to the package', (
     } finally {
       await host.services.stopAll();
     }
-  }, 30_000);
+  });
 
   test('an upgrade that is taken back takes them back too', async () => {
-    const host = await installedHost(root(), { config: { 'service.health_seconds': '2' } });
+    const host = await instantInstalled(root());
     try {
       const b = host.build({ version: B, devices: true, start: 'exit' });
       await expect(install(host, b)).rejects.toThrow('已退回');
@@ -132,10 +133,10 @@ describe.concurrent('upgrade --from with device programs next to the package', (
     } finally {
       await host.services.stopAll();
     }
-  }, 30_000);
+  });
 
   test('they go when their version is cleaned up', async () => {
-    const host = await installedHost(root(), { running: false, config: { 'service.keep_versions': '2' } });
+    const host = await instantInstalled(root(), { running: false, config: { 'service.keep_versions': '2' } });
     rmSync(host.ctx.paths.dispatcherToml);
     try {
       await install(host, host.build({ version: B, devices: true }));
@@ -149,7 +150,7 @@ describe.concurrent('upgrade --from with device programs next to the package', (
     } finally {
       await host.services.stopAll();
     }
-  }, 30_000);
+  });
 });
 
 test('devices.json reads as in the release scripts, but for a platform only a later version knows', () => {
