@@ -162,6 +162,8 @@ describe('what the Router is sent', () => {
     const launch = routerLaunch(w.coordinator(id), 'isolated', '/vb/coordinators/crd_1/router', RUNTIME);
     await expect(launch.launch?.systemPrompt).toMatchFileSnapshot(snapshot('router-system-prompt.txt'));
     const tools = w.coordinators.routerTools();
+    expect(tools.some((tool) => tool._meta?.['anthropic/alwaysLoad'] === false)).toBe(true);
+    expect(launch.launch?.claudeTools?.search).toBe(true);
     await expect(`${JSON.stringify(tools, null, 2)}\n`).toMatchFileSnapshot(snapshot('router-tools.json'));
   });
 

@@ -220,7 +220,19 @@ describe('what a start hands the driver', () => {
       ok: true,
       value: undefined,
     });
-    expect(r.driver.last.options.env).toMatchObject({ VIBENCH_SESSION: fixtureOf('env').env.VIBENCH_SESSION, VIBENCH_DEVICE_HOME: home });
+    expect(r.driver.last.options.env).toMatchObject({
+      VIBENCH_SESSION: fixtureOf('env').env.VIBENCH_SESSION,
+      VIBENCH_DEVICE_HOME: home,
+    });
+    r.close();
+  });
+
+  it('passes Claude tool selection to the driver only when requested', async () => {
+    const r = await started();
+    expect(r.driver.last.options).not.toHaveProperty('claudeTools');
+    const claudeTools = { search: true, without: ['Workflow'] };
+    expect(await secondStart(r, { claudeTools })).toEqual({ ok: true, value: undefined });
+    expect(r.driver.last.options.claudeTools).toEqual(claudeTools);
     r.close();
   });
 

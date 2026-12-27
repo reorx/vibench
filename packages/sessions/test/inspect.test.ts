@@ -24,6 +24,36 @@ it('preserves line breaks in a single text return and suppresses private SDK con
   expect(result([{ type: 'private', payload: 'SENTINEL' }]).text).not.toContain('SENTINEL');
 });
 
+it('reads what Pi said, called and got', () => {
+  const said = nativeBlocks({
+    type: 'message_end',
+    message: {
+      content: [
+        { type: 'text', text: ' hi ' },
+        { type: 'toolCall', id: 'a', name: 'bash', arguments: { command: 'ls', env: { x: 'SECRET' } } },
+      ],
+    },
+  });
+  expect(said).toMatchObject([
+    { kind: 'text', text: ' hi ' },
+    { kind: 'call', toolId: 'a', tool: 'bash' },
+  ]);
+  expect(JSON.stringify(said)).not.toContain('SECRET');
+  expect(
+    nativeBlocks({
+      type: 'tool_execution_end',
+      toolCallId: 'a',
+      toolName: 'bash',
+      isError: true,
+      content: [{ type: 'text', text: 'a\nb' }],
+    }),
+  ).toMatchObject([{ kind: 'result', text: 'a\nb', toolId: 'a', tool: 'bash', failed: true, omitted: false }]);
+  expect(nativeBlocks({ type: 'compaction_start', reason: 'manual' })).toMatchObject([{ kind: 'compact' }]);
+  // A request that failed has no words but its error's.
+  const failed = { content: [], stopReason: 'error', errorMessage: '401: no' };
+  expect(nativeBlocks({ type: 'message_end', message: failed })).toMatchObject([{ kind: 'event', text: '401: no' }]);
+});
+
 it('keeps block order and explicit ids, drops private fields and unknown events', () => {
   const rows = nativeBlocks({
     type: 'assistant',

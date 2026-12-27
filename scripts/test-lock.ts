@@ -38,7 +38,8 @@ export function needsLock(pkg: string, command: string, args: string[], env: Nod
     args.some((arg) => /^--(browser|project)([.=]|$)/.test(arg))
   )
     return true;
-  if (['home', 'http', 'prompts', 'protocol', 'connection', 'test-kit', 'work-report'].includes(pkg)) return false;
+  if (['home', 'http', 'perf', 'prompts', 'protocol', 'connection', 'test-kit', 'work-report'].includes(pkg))
+    return false;
   // Unknown filters (a directory, substring or test name) can select the whole package.
   const files: string[] = [];
   for (let i = 0; i < args.length; i++) {

@@ -194,8 +194,7 @@ test('installs a local package into ~/.vibench, labels the binaries and puts bin
   assert.equal(read(join(home, '.zprofile')), `# Vibench\n${PATH_LINE}\n`);
   assert.ok(!existsSync(join(home, '.bash_profile')), 'no ~/.bash_profile when there was none');
   assert.match(r.stdout, /\.zprofile/);
-  assert.ok(r.stdout.includes(`在这个终端里运行 ${PATH_LINE}）`), r.stdout);
-  assert.match(r.stdout, /vibench setup/);
+  assert.ok(r.stdout.includes("~/.vibench/bin/vibench setup"));
 });
 
 test('appends to an existing ~/.bash_profile too; a second run adds no line and leaves config.toml and data alone', async (t) => {
@@ -560,7 +559,7 @@ test('a host that has data only takes the package it runs: another version is fo
   write(root, 'data/vibench.sqlite', '1');
   const r = await install(home, ['--package', pkgs['0.16.0-local.1']!.archive]);
   assert.equal(r.status, 1);
-  assert.match(r.stderr, /已经装了 0\.16\.0-local\.2，并且有数据。换版本请用 vibench upgrade --from .+\.tar\.gz：/);
+  assert.match(r.stderr, /已经装了 0\.16\.0-local\.2，并且有数据。换版本请用 ~\/\.vibench\/bin\/vibench upgrade --from .+\.tar\.gz：/);
   assert.equal(readlinkSync(join(root, 'current')), 'versions/0.16.0-local.2');
   assert.equal(read(join(root, 'bin/vibench.version')), '0.16.0-local.2\n');
 });
@@ -588,6 +587,7 @@ test('VIBENCH_HOME installs elsewhere and the PATH line names it', async (t) => 
   const elsewhere = join(home, 'other place');
   const r = await install(home, ['--package', pkgs['0.16.0-local.1']!.archive], { VIBENCH_HOME: elsewhere });
   assert.equal(r.status, 0, r.stderr);
+  assert.ok(r.stdout.includes(`"${elsewhere}/bin/vibench" setup`));
   assert.equal(readlinkSync(join(elsewhere, 'current')), 'versions/0.16.0-local.1');
   assert.ok(!existsSync(join(home, '.vibench')));
   assert.equal(lines(join(home, '.zprofile'), `export PATH="${elsewhere}/bin:$PATH"`), 1);

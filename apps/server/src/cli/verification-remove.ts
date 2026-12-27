@@ -80,7 +80,7 @@ function replicaIdle(replica: Row): boolean {
  * with an outstanding command or input: the whole delete refuses.
  */
 function requireStopped(db: DatabaseSync, session: Row, submittedVerification: boolean): void {
-  const stopFirst = `会话 ${session.id} 尚未结束：先停掉它（vibench stop-session ${session.id}，开发库用 pnpm session:stop）再删除`;
+  const stopFirst = `会话 ${session.id} 尚未结束：先停掉它（~/.vibench/bin/vibench stop-session ${session.id}，开发库用 pnpm session:stop）再删除`;
   const replica = replicaOf(db, session.id);
   // On the device: ended, and not about to come back by itself (a lost one may, Claude paused, a usage limit).
   if (replica) {

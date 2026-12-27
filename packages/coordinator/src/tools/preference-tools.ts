@@ -18,9 +18,16 @@ import type { Ctx } from '../context.ts';
 import type { Tx } from '../host.ts';
 import type { CoordinatorRow } from '../schema.ts';
 import { effectivePreference } from '../preference/effective.ts';
+import { shownModels } from '../preference/pi-names.ts';
 import { writeGuidelines } from '../preference/own-guidelines.ts';
 import { patchSchema } from '../preference/schema.ts';
-import { changePreference, inspectPreference, PreferenceError, type Inspection } from '../preference/runtime.ts';
+import {
+  changePreference,
+  inspectAgain,
+  inspectPreference,
+  PreferenceError,
+  type Inspection,
+} from '../preference/runtime.ts';
 import { ToolRejection, type ToolDef } from './table.ts';
 
 const args = patchSchema
@@ -70,24 +77,29 @@ function editOwn(ctx: Ctx, tx: Tx, row: CoordinatorRow, edit: GuidelineEdit): st
 export function preferenceTools(ctx: Ctx): ToolDef[] {
   const initial: ToolDef = {
     name: 'initial_instructions',
+    onDemand: true,
     description: initialDescription,
     args: z.strictObject({}),
+    scope: 'local',
     sideEffect: false,
     async prepare({ coordinator: c }) {
       return { ok: true, value: await inspectPreference(ctx, c, c.defaults.router.provider, 'known') };
     },
     handler(_tx, _context, _args, value) {
       const data = value as Inspection;
-      return { text: initialInstructions(effectivePreference(data.files, data), data.catalog, ROUTER_AGENTS) };
+      const preference = effectivePreference(data.files, data);
+      return { text: initialInstructions(preference, shownModels(data.catalog), ROUTER_AGENTS) };
     },
   };
   const set: ToolDef<z.infer<typeof args>> = {
     name: 'set_preference',
+    onDemand: true,
     description: setDescription,
     args,
+    scope: 'local',
     sideEffect: true,
     async prepare({ coordinator: c }, a) {
-      const value = a.reload ? await inspectPreference(ctx, c, c.defaults.router.provider, 'live') : undefined;
+      const value = a.reload ? await inspectAgain(ctx, c) : undefined;
       return { ok: true, value };
     },
     handler(tx, { coordinator }, a, value) {

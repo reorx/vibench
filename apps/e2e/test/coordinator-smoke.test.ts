@@ -214,10 +214,18 @@ it('pins both sessions to the selected smoke model and rejects an unrelated mode
   expect(smokeChoice(undefined)).toEqual({ agent: 'claude', model: 'claude-sonnet-5', effort: 'high' });
   expect(smokeChoice('codex')).toEqual({ agent: 'codex', model: 'gpt-6.2-sol', effort: 'medium' });
   expect(smokeChoice('agy')).toEqual({ agent: 'agy', model: 'gemini-4-neon', effort: 'medium' });
-  for (const model of ['gemini-hydrogen/high', 'gemini-4-hydrogen/high']) {
+  for (const model of ['gemini-hydrogen:high', 'gemini-4-hydrogen:high']) {
     expect(smokeChoice('agy', model)).toEqual({ agent: 'agy', model: 'gemini-4-hydrogen', effort: 'high' });
     expect(() => smokeChoice('codex', model)).toThrow();
   }
-  expect(() => smokeChoice('agy', 'gemini-hydrogen/medium')).toThrow();
+  expect(smokeChoice('pi')).toEqual({ agent: 'pi', model: 'anthropic/claude-sonnet-5-6', effort: 'medium' });
+  expect(smokeChoice('pi', 'openai-codex/gpt-6.2-sol:medium')).toEqual({
+    agent: 'pi',
+    model: 'openai-codex/gpt-6.2-sol',
+    effort: 'medium',
+  });
+  for (const model of ['gpt-6.2-sol:medium', 'openai-codex/gpt-6.2-sol', 'openai-codex/:medium'])
+    expect(() => smokeChoice('pi', model)).toThrow();
+  expect(() => smokeChoice('agy', 'gemini-hydrogen:medium')).toThrow();
   expect(() => smokeChoice('other')).toThrow();
 });

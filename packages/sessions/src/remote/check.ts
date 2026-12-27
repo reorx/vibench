@@ -1,3 +1,4 @@
+import { agentIdSchema } from '@vibench/protocol';
 import { getTableColumns } from 'drizzle-orm';
 import type { SQLiteTable } from 'drizzle-orm/sqlite-core';
 import { asReplicaItems, asReplicaSessions } from './schema.ts';
@@ -12,7 +13,7 @@ type Row = Record<string, unknown>;
 /** Columns whose text is one of a few words the reads rely on. */
 const WORDS: Record<string, readonly string[]> = {
   status: ['starting', 'running', 'ended'],
-  agent: ['claude', 'codex', 'agy'],
+  agent: agentIdSchema.options,
   delivery: ['queued', 'sending', 'delivered', 'failed', 'unknown'],
 };
 

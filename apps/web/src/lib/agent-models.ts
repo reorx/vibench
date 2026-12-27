@@ -2,10 +2,14 @@ import type { AgentId, AgentEntry, AgentModel, ProtocolError } from './api/types
 import { deviceErrorWords, isPrivacyCode } from './device-error.ts';
 import { AGENT_NAMES, accountText } from './devices.ts';
 import { changedWhen } from './prompts.ts';
-import { ANSWERED, LOGIN } from './setup-guide.ts';
+import { byProvider } from './pi-models.ts';
+import { ANSWERED, GUIDE_AGENTS, LOGIN } from './setup-guide.ts';
 
 // What the model page says of one agent on one device, and what a refresh of it found
 // (kb/plans/2026-12-22-model-refresh/index.md, 「界面」). The page only draws it. Texts mark `code` as Markdown does.
+
+/** The agents the page has a card for: the setup guide's, and Pi, which the guide does not mention. */
+export const PAGE_AGENTS: readonly AgentId[] = [...GUIDE_AGENTS, 'pi'];
 
 export type Tone = 'ok' | 'amber' | 'red' | 'gray';
 
@@ -33,6 +37,8 @@ export interface CatalogView {
   rows: CatalogRow[];
   /** The API's catalog is the subscription's: one line until it is opened. */
   same: boolean;
+  /** One of several providers of Pi, each with many models: open, and it can be folded. */
+  foldable: boolean;
   /** Why there is no catalog. */
   fault?: string;
 }
@@ -191,7 +197,10 @@ export function agentCard({
   }
   if (inspection && (answered || inspection.installed)) {
     if (!installed(main)) {
-      card.empty = `${device.name} 上没有找到 ${name} 的命令行 \`${agent}\`。装好并登录以后，${REFRESH}。没有安装，也就不能在这里更新。`;
+      card.empty =
+        agent === 'pi'
+          ? '这台设备没有装 Pi。装好以后在终端运行 `pi`，输入 `/login` 登录一家供应商，再点刷新。'
+          : `${device.name} 上没有找到 ${name} 的命令行 \`${agent}\`。装好并登录以后，${REFRESH}。没有安装，也就不能在这里更新。`;
       return card;
     }
     card.facts = [
@@ -237,6 +246,7 @@ function whenOf(main: AgentEntry | undefined, answered: boolean, checking: boole
 
 function emptyWords(main: AgentEntry, agent: AgentId, device: string, api: boolean): string | null {
   if (!loggedIn(main)) {
+    if (agent === 'pi') return 'Pi 还没有登录任何供应商。在设备的终端运行 `pi`，输入 `/login` 登录，再点刷新。';
     const what = api ? '订阅没有登录，读不到订阅的模型目录' : '没有登录，读不到模型目录';
     return `${what}。在 ${device} 的终端运行 \`${LOGIN[agent as keyof typeof LOGIN] ?? agent}\`，然后${REFRESH}。`;
   }
@@ -256,6 +266,7 @@ function catalogsOf(
 ): CatalogView[] {
   const views: CatalogView[] = [];
   const models = modelsOf(main);
+  if (agent === 'pi') return providerCatalogs(models);
   const account = main?.inspection?.account;
   if (models.length > 0) {
     views.push({
@@ -264,6 +275,7 @@ function catalogsOf(
       about: [api && account ? accountText(account) : '', `${models.length} 个模型`].filter(Boolean).join(' · '),
       rows: rowsOf('main', models),
       same: false,
+      foldable: false,
     });
   }
   if (!api) return views;
@@ -282,9 +294,23 @@ function catalogsOf(
       .join(' · '),
     rows: rowsOf('api', listed),
     same,
+    foldable: false,
     ...(broken ? { fault: `没有检查成功：${faultWords(broken, agent, device)}。` } : {}),
   });
   return views;
+}
+
+/** Pi's models by the provider they come from, whose ID is what the user writes in the config file. */
+function providerCatalogs(models: readonly AgentModel[]): CatalogView[] {
+  const groups = byProvider(models);
+  return groups.map(([provider, held]) => ({
+    key: `main/${provider}`,
+    title: provider,
+    about: `${held.length} 个模型`,
+    rows: rowsOf('main', held),
+    same: false,
+    foldable: groups.length > 1,
+  }));
 }
 
 const rowsOf = (provider: 'main' | 'api', models: readonly AgentModel[]): CatalogRow[] =>
@@ -344,11 +370,18 @@ export function refreshOutcome({
   // Without a catalog from before there is nothing to compare with, and nothing in it is new.
   const known = pairs.filter(({ was }) => was.length > 0);
   if (known.length === 0) return { kind: 'read', title: '刚刚刷新 · 读到了模型目录', added: [] };
-  return compared(known);
+  // Two providers of Pi have models of one name.
+  return compared(known, agent === 'pi' ? ({ id }) => id : ({ displayName }) => displayName);
 }
+
+/** How many models a line names before it only counts them: one more provider of Pi brings hundreds. */
+const NAMED = 8;
+const list = (names: ReadonlySet<string>) =>
+  [...names].slice(0, NAMED).join('、') + (names.size > NAMED ? ` 等 ${names.size} 个` : '');
 
 function compared(
   pairs: { provider: 'main' | 'api'; was: AgentModel[]; now: AgentModel[] }[],
+  nameOf: (model: AgentModel) => string,
 ): Exclude<RefreshOutcome, { kind: 'failed' }> {
   const added: string[] = [];
   const names = { added: new Set<string>(), gone: new Set<string>(), efforts: new Set<string>() };
@@ -361,13 +394,12 @@ function compared(
       held.delete(model.id);
       if (!old) {
         added.push(`${provider}/${model.id}`);
-        names.added.add(model.displayName);
-      } else if (effortsOf(old) !== effortsOf(model)) names.efforts.add(model.displayName);
+        names.added.add(nameOf(model));
+      } else if (effortsOf(old) !== effortsOf(model)) names.efforts.add(nameOf(model));
     }
-    for (const model of held.values()) names.gone.add(model.displayName);
+    for (const model of held.values()) names.gone.add(nameOf(model));
   }
   if (!differs) return { kind: 'same', title: '刚刚刷新 · 模型目录没有变化', added };
-  const list = (each: Set<string>) => [...each].join('、');
   const text = [
     names.added.size > 0 ? `新增 ${list(names.added)}。之后按别名开的会话会用新模型。` : '',
     names.gone.size > 0 ? `不在目录里了：${list(names.gone)}。` : '',

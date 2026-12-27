@@ -55,6 +55,6 @@ describe('agy 可选', () => {
   });
 
   it('适配器登记表里有 agy', () => {
-    expect(agents.list().map((adapter) => adapter.agent)).toEqual(['claude', 'codex', 'agy']);
+    expect(agents.list().map((adapter) => adapter.agent)).toEqual(['claude', 'codex', 'agy', 'pi']);
   });
 });

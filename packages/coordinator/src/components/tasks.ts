@@ -5,9 +5,12 @@ import type { Tx } from '../host.ts';
 import { crdBatches, crdTaskNotes, crdTasks, crdEntries, crdAssignments, crdWorkers, type TaskRow } from '../schema.ts';
 import { insertTask, insertTaskNote, NOT_MUTED, updateTask } from '../store.ts';
 import { visibleToRouter } from '../entries.ts';
+import { kept } from '../kept.ts';
 
 export function allTasks(tx: Tx, id: string): TaskRow[] {
-  return tx.select().from(crdTasks).where(eq(crdTasks.coordinatorId, id)).orderBy(crdTasks.n).all();
+  return kept(tx, id, 'tasks', ['crdTasks'], () =>
+    tx.select().from(crdTasks).where(eq(crdTasks.coordinatorId, id)).orderBy(crdTasks.n).all(),
+  );
 }
 /** Whether the words name the Task: T1 is not in T12, nor in PORT1. */
 export const namesTask = (text: string, n: number) => new RegExp(`(?<![A-Za-z0-9])T${n}(?!\\d)`).test(text);

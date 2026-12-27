@@ -154,6 +154,7 @@ export {
   BUILTIN_PREFERENCE,
   BUILTIN_PREFERENCE_YAML,
 } from './coordinator/builtin-preference.ts';
+export * from './coordinator/model-text.ts';
 export * from './coordinator/preference.ts';
 export * from './coordinator/own-guidelines.ts';
 export * from './coordinator/deputy.ts';
@@ -188,7 +189,14 @@ export {
   routerInterruptedText,
 } from './coordinator/direct.ts';
 export type { RouterInterruptedInput } from './coordinator/direct.ts';
-export type { FileCheckInput, FlagCheckInput, QuietInput, TaskCheckInput, WorkerIdleInput, WorkerStalledInput } from './coordinator/clocks.ts';
+export type {
+  FileCheckInput,
+  FlagCheckInput,
+  QuietInput,
+  TaskCheckInput,
+  WorkerIdleInput,
+  WorkerStalledInput,
+} from './coordinator/clocks.ts';
 export {
   LIST_ERRORS,
   ROUTER_TOOL_TEXT,
@@ -271,3 +279,4 @@ export type {
 /** What is written for a Question without an answer. */
 export { NO_ANSWER } from './blocks/answers.ts';
 export { backgroundFields, processText, waitingText } from './coordinator/background.ts';
+export * from './coordinator/broadcast.ts';

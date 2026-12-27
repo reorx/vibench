@@ -37,12 +37,12 @@ it('device directory coalesces queries, caches, refreshes and marks offline data
   ]);
   expect(a.status).toBe(200);
   expect(b.body).toEqual(a.body);
-  expect(baseEntries(a)).toHaveLength(3);
-  expect(dispatcher.commandsNamed('agent.inspect')).toHaveLength(3);
+  expect(baseEntries(a)).toHaveLength(4);
+  expect(dispatcher.commandsNamed('agent.inspect')).toHaveLength(4);
   await server.api.get(`/api/devices/${id}/agents`);
-  expect(dispatcher.commandsNamed('agent.inspect')).toHaveLength(3);
+  expect(dispatcher.commandsNamed('agent.inspect')).toHaveLength(4);
   await server.api.get(`/api/devices/${id}/agents?refresh=1`);
-  expect(dispatcher.commandsNamed('agent.inspect')).toHaveLength(6);
+  expect(dispatcher.commandsNamed('agent.inspect')).toHaveLength(8);
   await dispatcher.close();
   const offline = await server.api.get(`/api/devices/${id}/agents`);
   expect(baseEntries(offline).every((a: any) => a.stale && a.inspection.models[0].id === 'fixed')).toBe(true);
@@ -81,8 +81,8 @@ it('an old in-flight inspection cannot overwrite the reconnected directory or se
   const original = server.runtime.gateway.sendCommand.bind(server.runtime.gateway);
   const spy = vi.spyOn(server.runtime.gateway, 'sendCommand').mockImplementation(async (...args) => {
     const result = await original(...args);
-    if (args[1] === 'agent.inspect' && ++count <= 3) {
-      if (count === 3) captured.resolve();
+    if (args[1] === 'agent.inspect' && ++count <= 4) {
+      if (count === 4) captured.resolve();
       await release.promise;
     }
     return result;
@@ -111,7 +111,7 @@ it('an old in-flight inspection cannot overwrite the reconnected directory or se
     );
     const cached = await server.api.get('/api/devices/' + id + '/agents');
     expect(cached.body).toEqual(current.body);
-    expect(next.commandsNamed('agent.inspect')).toHaveLength(3);
+    expect(next.commandsNamed('agent.inspect')).toHaveLength(4);
   } finally {
     release.resolve();
     spy.mockRestore();
@@ -129,12 +129,12 @@ it('without reconnect the same directory remains cached for 60 seconds and expir
   server.clock.advance(60_000);
   await dispatcher.heartbeat();
   expect((await server.api.get('/api/devices/' + id + '/agents')).body).toEqual(first.body);
-  expect(dispatcher.commandsNamed('agent.inspect')).toHaveLength(6);
+  expect(dispatcher.commandsNamed('agent.inspect')).toHaveLength(8);
   server.clock.advance(1);
   await dispatcher.heartbeat();
   await server.api.get('/api/devices/' + id + '/agents');
   // Nobody waits for them (agent-known-answer.test.ts).
-  await waitFor(() => dispatcher.commandsNamed('agent.inspect').length === 9, 'the checks');
+  await waitFor(() => dispatcher.commandsNamed('agent.inspect').length === 12, 'the checks');
 });
 
 const inspected=(agent:string)=>({kind:'result',name:'agent.inspect',ok:true,payload:{agent,installed:true,authenticated:true,models:[{id:agent==='claude'?'claude-opus-5-5':'gpt-6.1-sol',displayName:'Test model',isDefault:true,efforts:['high'],defaultEffort:'high'}]}});
@@ -155,11 +155,12 @@ it('the guard snapshot a dispatcher sends again after welcome keeps the Claude d
     ['claude', false, undefined],
     ['codex', false, undefined],
     ['agy', false, undefined],
+    ['pi', false, undefined],
   ]);
   dispatcher.send({ kind: 'claude.guard', guard: claudeGuard });
   await sleep(50);
   expect((await server.api.get(`/api/devices/${id}/agents`)).body).toEqual(first.body);
-  expect(dispatcher.commandsNamed('agent.inspect')).toHaveLength(3);
+  expect(dispatcher.commandsNamed('agent.inspect')).toHaveLength(4);
 });
 
 it('a new guard snapshot voids the Claude directory and the probe in flight, never Codex', async () => {
@@ -176,12 +177,13 @@ it('a new guard snapshot voids the Claude directory and the probe in flight, nev
   dispatcher.send({ kind: 'claude.guard', guard: later(1) });
   await sleep(50);
   await server.api.get(`/api/devices/${id}/agents`);
-  await waitFor(() => dispatcher.commandsNamed('agent.inspect').length === 4, 'the check of Claude');
+  await waitFor(() => dispatcher.commandsNamed('agent.inspect').length === 5, 'the check of Claude');
   await dispatcher.heartbeat();
   expect(dispatcher.commandsNamed('agent.inspect').map((command) => command.payload.agent)).toEqual([
     'claude',
     'codex',
     'agy',
+    'pi',
     'claude',
   ]);
   dispatcher.on('agent.inspect', (command) => {
@@ -211,10 +213,11 @@ it('the entries of an offline device carry dispatcher_offline, the last director
     payload: { agent: command.payload.agent, installed: true, authenticated: true, models: [] },
   }));
   const online = await server.api.get(`/api/devices/${id}/agents`);
-  expect(baseEntries(online).map((entry: any) => entry.error)).toEqual([undefined, undefined, undefined]);
+  expect(baseEntries(online).map((entry: any) => entry.error)).toEqual([undefined, undefined, undefined, undefined]);
   await dispatcher.close();
   const offline = await server.api.get(`/api/devices/${id}/agents`);
   expect(baseEntries(offline).map((entry: any) => [entry.stale, entry.error, entry.inspection.installed])).toEqual([
+    [true, { code: 'dispatcher_offline', message: 'Dispatcher 不在线' }, true],
     [true, { code: 'dispatcher_offline', message: 'Dispatcher 不在线' }, true],
     [true, { code: 'dispatcher_offline', message: 'Dispatcher 不在线' }, true],
     [true, { code: 'dispatcher_offline', message: 'Dispatcher 不在线' }, true],

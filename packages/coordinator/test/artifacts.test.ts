@@ -839,7 +839,7 @@ it('shares versions across Workers, pins turn links, questions and Router links,
   expect(await t.submit({ ...args, title: 'Third' })).toMatchObject({ text: expect.stringMatching(/^A1-3.*A1-2/) });
   const refs = w.coordinators.questionReferences(id);
   expect(refs.get(1)?.materials).toEqual(['A1-2']);
-  expect(refs.get(2)?.materials.sort()).toEqual(['A1-1', 'A1-2']);
+  expect(refs.get(2)?.materials.toSorted()).toEqual(['A1-1', 'A1-2']);
   expect(refs.get(3)?.materials).toEqual(['A1-1']);
   for (const row of [w.coordinators.decisions(id)[0], w.coordinators.flags(id)[0]])
     expect(row?.links).toEqual(['A1-2', 'A1-1', 'A1-2']);

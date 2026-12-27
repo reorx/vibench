@@ -1,4 +1,7 @@
 import { Database } from 'bun:sqlite';
+import fc from 'fast-check';
+import { readRecords } from '@vibench/perf';
+import { DevicePerformance } from '../src/performance.ts';
 import { afterAll, afterEach, describe, expect, it } from 'bun:test';
 import {
   existsSync,
@@ -70,6 +73,7 @@ function setup(
     log?: Logger;
     timing?: Partial<Timing>;
     monitor?: DispatcherDeps['monitor'];
+    perf?: DevicePerformance;
     sdk?: FakeSdk;
     codex?: FakeCodex;
   } = {},
@@ -114,6 +118,7 @@ function setup(
     log,
     timing,
     monitor: options.monitor,
+    perf: options.perf,
     // Never the real ~/.claude: on this Mac it points into iCloud Drive (privacy-commands.test.ts has those cases).
     privacy: { ...defaultPrivacy(tmp, {}), locations: [] },
   });
@@ -168,6 +173,54 @@ function deviceRunner(dispatcher: Dispatcher): LocalRunner {
   return device.device.running.runner;
 }
 
+it('设备的启动、命令、失败和内存只记录固定词汇，查不到不报错', async () => {
+  const dir = mkdtempSync(join(tmp, 'perf-'));
+  const log = createLogger('error', () => {});
+  const perf = new DevicePerformance(dir, log);
+  const { server, dispatcher, running } = setup({ log: perf.log, perf });
+  await handshake(server);
+  const secrets: string[] = [];
+  await fc.assert(
+    fc.asyncProperty(fc.uuid(), async (secret) => {
+      secrets.push(secret);
+      for (const name of ['fs.stat', 'fs.readBytes']) {
+        const result = await server.command(name, (c) => {
+          c.id += '_' + secret;
+          c.payload.path = join(tmp, secret);
+        });
+        expect(result.ok).toBe(false);
+        expect(typeof result.tookMs).toBe('number');
+      }
+      perf.log.warn('private ' + secret, { name: secret, code: secret, message: secret });
+    }),
+    { seed: 256, numRuns: 10 },
+  );
+  expect(await server.command('agent.inspect', (c) => (c.payload.agent = 'claude'))).toHaveProperty('tookMs');
+  expect(await server.command('perf.memory')).toMatchObject({
+    ok: true,
+    tookMs: expect.any(Number),
+    payload: { objects: { Array: expect.any(Number) } },
+  });
+  await dispatcher.shutdown();
+  await running;
+  const rows = await readRecords(dir);
+  const minute = rows.find((r) => r.kind === 'minute')!;
+  expect(minute.memMb).toBeGreaterThan(0);
+  expect(minute.cmd['fs.stat']?.[0]).toBe(10);
+  expect(minute.err.some((e) => e.operation === 'fs.stat')).toBe(false);
+  expect(minute.err).toContainEqual(expect.objectContaining({ operation: 'fs.readBytes', count: 10, total: 10 }));
+  const boot = rows.find((r) => r.kind === 'startup');
+  if (boot?.kind !== 'startup') throw Error('startup was not recorded');
+  expect(boot.spans.map((s) => s[0])).toEqual(
+    expect.arrayContaining(['config', 'processes', 'open', 'migrate', 'sessions', 'connect', 'handshake', 'align']),
+  );
+  const inspect = rows.find((r) => r.kind === 'command' && r.name === 'agent.inspect');
+  expect(inspect).toMatchObject({
+    spans: expect.arrayContaining([['agent', expect.any(Number), expect.any(Number), -1, 'claude']]),
+  });
+  for (const secret of secrets) expect(JSON.stringify(rows)).not.toContain(secret);
+});
+
 describe('进程与资源（v18）', () => {
   const machine = async () => ({
     cpuCount: 10, load1: 1, load5: 1, load15: 1, memTotalBytes: 32, memUsedBytes: 16, memPressure: 'normal' as const,
@@ -190,7 +243,8 @@ describe('进程与资源（v18）', () => {
 });
 
 it('dispatches v10 file commands and rejects oversized chunks over WebSocket', async () => {
-  const { server } = setup();
+  const logs: string[] = [];
+  const { server } = setup({ log: createLogger('debug', (line) => void logs.push(line)) });
   await handshake(server);
   const path = join(tmp, 'v10-evidence.bin');
   writeFileSync(path, Buffer.from([0, 255, 1, 128]));
@@ -221,11 +275,22 @@ it('dispatches v10 file commands and rejects oversized chunks over WebSocket', a
     'path_not_found',
   );
   expectError(
+    await server.command('fs.stat', (c) => {
+      c.payload.path = tmp;
+    }),
+    'not_a_file',
+  );
+  expectError(
     await server.command('fs.readBytes', (c) => {
       c.payload.path = tmp;
     }),
     'not_a_file',
   );
+  expect(logs.filter((line) => line.includes('command failed'))).toEqual([
+    expect.stringMatching(/DEBUG .*fs\.stat.*path_not_found/),
+    expect.stringMatching(/DEBUG .*fs\.stat.*not_a_file/),
+    expect.stringMatching(/WARN .*fs\.readBytes.*not_a_file/),
+  ]);
   expect(server.violations).toEqual([]);
 });
 

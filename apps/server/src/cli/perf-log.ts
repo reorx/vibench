@@ -10,8 +10,10 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { resolveVibenchHome } from '@vibench/home';
 import { API_ROUTES } from '../http/api-contract.ts';
-import type { StallLine } from '../stalls.ts';
+import type { StallLine } from '@vibench/perf';
 import { quantile, table } from './table.ts';
+export { readRecords } from '@vibench/perf';
+export { summary, errors, hour, day } from '../../../../packages/perf/src/summary.ts';
 
 export interface LogLine {
   at: number;
@@ -105,7 +107,7 @@ function patternOf(method: string, path: string): string {
   return found?.path ?? parts.map((part) => (/^[a-z]+_[0-9A-Za-z]{8,}$/.test(part) ? ':id' : part)).join('/');
 }
 
-function accessOf({ at, message, fields }: LogLine): Access | undefined {
+export function accessOf({ at, message, fields }: LogLine): Access | undefined {
   if ((message !== 'web' && message !== 'tunnel') || typeof fields.access !== 'string') return undefined;
   const [, method, path, ms] = /^(\S+) (.+) \S+ (\d+)ms(?: \S+)?$/.exec(fields.access) ?? [];
   // A push channel is open for hours: its time says nothing.

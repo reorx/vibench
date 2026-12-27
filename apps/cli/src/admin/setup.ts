@@ -3,6 +3,7 @@
 // Server's LaunchAgent (every later step needs a running Server). The system's permissions, the Agents and the
 // phone are the setup guide's, which it opens in the browser at the end. Running it again skips what is done: an
 // account, a joined relay, a paired Dispatcher.
+import { CLI } from '../display-command.ts';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
@@ -85,7 +86,7 @@ export async function setup(ctx: AdminContext, options: SetupOptions): Promise<v
   heading(ctx, '4. 后台服务');
   ctx.io.out(
     `Server 和 Dispatcher 都已注册成 LaunchAgent，登录后自动启动（${plistPath(ctx.osHome, LABELS.server)}、${plistPath(ctx.osHome, LABELS.dispatcher)}）。\n` +
-      '无人值守还要满足的条件（自动登录、不睡眠）见 vibench status。\n',
+      `无人值守还要满足的条件（自动登录、不睡眠）见 ${CLI} status。\n`,
   );
   openGuide(ctx, config);
 }
@@ -110,7 +111,7 @@ async function prepare(ctx: AdminContext, options: SetupOptions, record: SetupRe
     for (const port of [s.server.port, s.server.webPort])
       if (await portTaken(port))
         throw new Error(
-          `端口 ${port} 已经被占用：换一个（vibench config set ${port === s.server.port ? 'server.port' : 'server.web_port'} <端口>）再运行 vibench setup`,
+          `端口 ${port} 已经被占用：换一个（${CLI} config set ${port === s.server.port ? 'server.port' : 'server.web_port'} <端口>）再运行 ${CLI} setup`,
         );
   } else if (changed) await ctx.services.stop('server');
   await ctx.services.start('server', { freshPath: true });
@@ -137,7 +138,7 @@ export async function portlessStep(
   if (record.portless || config.values['portless.name'] !== undefined) return config;
   const bin = ctx.system.which('portless', pathSnapshot(ctx.env.PATH, ctx.osHome));
   if (!bin) return config;
-  const later = '以后可以 vibench config set portless.name <名字>';
+  const later = `以后可以 ${CLI} config set portless.name <名字>`;
   const skip = (why: string) => {
     io.out(`${why}${later}\n`);
     record.portless = 'declined';
@@ -188,14 +189,14 @@ async function account(ctx: AdminContext): Promise<void> {
   heading(ctx, '1. 账号');
   const current = currentUser(ctx);
   if (current !== null) {
-    ctx.io.out(`这台 Mac 已经有账号，用户名：${current}。重设密码：vibench user ${current}\n`);
+    ctx.io.out(`这台 Mac 已经有账号，用户名：${current}。重设密码：${CLI} user ${current}\n`);
     return;
   }
   ctx.io.out('这组用户名和密码只保存在这台 Mac 上，只用来登录这台 Mac 的 Vibench 网页，和别的 Mac 无关。\n');
   const name = await askUsername(ctx);
   const password = await askPassword(ctx);
   // Only when an account was made since the name was read.
-  if (!setUser(ctx, name, password)) throw new Error('这台 Mac 已经有另一个账号了，什么都没有改。再运行一次 vibench setup');
+  if (!setUser(ctx, name, password)) throw new Error(`这台 Mac 已经有另一个账号了，什么都没有改。再运行一次 ${CLI} setup`);
   ctx.io.out(`账号 ${name} 已设置。\n`);
 }
 
@@ -206,7 +207,7 @@ async function askUsername(ctx: AdminContext): Promise<string> {
     if (name) return name;
     ctx.io.out('没有账号就登不进网页，起一个名字。\n');
   }
-  throw new Error('没有设置账号。想好名字后再运行 vibench setup，做过的步骤会跳过');
+  throw new Error(`没有设置账号。想好名字后再运行 ${CLI} setup，做过的步骤会跳过`);
 }
 
 /** 2. The relay: Vibench's with an invite, one of the person's own, or later. */
@@ -227,7 +228,7 @@ async function relayStep(ctx: AdminContext, config: HostConfig): Promise<HostCon
     await ctx.io.ask('手机经中转连这台 Mac：1) 粘贴准入码加入 Vibench 的中转  2) 自建的中转  3) 先跳过  [1]：')
   ).trim();
   if (choice === '3') {
-    ctx.io.out('跳过了。以后用 vibench relay join 加入，或在本机网页的「账号 → 连接新设备」继续。\n');
+    ctx.io.out(`跳过了。以后用 ${CLI} relay join 加入，或在本机网页的「账号 → 连接新设备」继续。\n`);
     return config;
   }
   let url: string | undefined;
@@ -246,7 +247,7 @@ async function relayStep(ctx: AdminContext, config: HostConfig): Promise<HostCon
   } else if (choice && choice !== '1') throw new Error(`没有这个选项：${choice}`);
   const invite = (await askRelayCode(ctx)).trim();
   if (!invite) {
-    ctx.io.out('没有输入准入码，跳过了。以后可重新运行 vibench setup 加入。\n');
+    ctx.io.out(`没有输入准入码，跳过了。以后可重新运行 ${CLI} setup 加入。\n`);
     return config;
   }
   const joined = relayJoin(ctx, invite, url);
@@ -313,7 +314,7 @@ async function dispatcherStep(ctx: AdminContext, options: SetupOptions, config: 
     const value = answer || 'none';
     if (value !== 'none' && !PROXY.test(value)) throw new Error('Claude 的代理要是 none 或 http(s)://主机:端口');
     updateDispatcherToml(paths.dispatcherToml, { claude_proxy: value });
-    ctx.io.out(`Claude 的代理：${value}（改：vibench config set dispatcher.claude_proxy <值>）\n`);
+    ctx.io.out(`Claude 的代理：${value}（改：${CLI} config set dispatcher.claude_proxy <值>）\n`);
   }
   if (!ctx.services.loaded('dispatcher'))
     ctx.io.out('接下来这台 Mac 上可能会弹出几个授权框，先别急着点，网页上会逐项说明。\n');

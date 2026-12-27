@@ -65,6 +65,7 @@ export function coordinatorRow(summary: CoordinatorSummary, projects: ReadonlyMa
     router: summary.router,
     attention: summary.attention,
     attentionCount: summary.attentionCount,
+    pendingToolConfirmations: summary.pendingToolConfirmations,
     autopilot: summary.autopilot,
     noticeMute: summary.noticeMute,
     deputyUnseen: summary.deputyUnseen,

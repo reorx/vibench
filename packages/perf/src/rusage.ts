@@ -22,19 +22,23 @@ function macCounters() {
     return {
       cpuMs: Number(info[2]! + info[3]!) * ms,
       diskBytes: Number(info[18]!),
+      writtenBytes: Number(info[19]!),
+      footprint: Number(info[9]!),
       runnableMs: Number(info[36]!) * ms,
     };
   };
 }
 const counters = process.platform === 'darwin' && process.versions.bun ? macCounters() : undefined;
 
-export function usage(): Usage {
+export function usage(): Usage & { writtenBytes?: number; footprint?: number } {
   const { userCPUTime, systemCPUTime, majorPageFault } = process.resourceUsage();
   const native = counters?.();
   return {
     pageReads: majorPageFault,
     cpuMs: native?.cpuMs ?? (userCPUTime + systemCPUTime) / 1000,
     diskBytes: native?.diskBytes ?? null,
+    writtenBytes: native?.writtenBytes,
+    footprint: native?.footprint,
     runnableMs: native?.runnableMs ?? null,
   };
 }

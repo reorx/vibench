@@ -265,6 +265,19 @@ export const asItems = sqliteTable(
     index('as_items_request').on(table.sessionId, table.requestId),
     uniqueIndex('as_items_input_uuid').on(table.sessionId, table.inputUuid),
     uniqueIndex('as_items_ord').on(table.sessionId, table.ord),
+    // Latest compaction, including sessions without one. Keep kind before id on the partial indexes
+    // too, or SQLite prefers this full index for finishToolCalls. See test/index-use.test.ts.
+    index('as_items_kind').on(table.sessionId, table.kind, table.id),
+    // Restart looks across sessions. For one session, ord keeps queued inputs off as_items_ord.
+    index('as_items_delivery')
+      .on(table.delivery, table.sessionId, table.ord)
+      .where(sql`${table.delivery} IS NOT NULL`),
+    index('as_items_running')
+      .on(table.sessionId, table.kind, table.id)
+      .where(sql`${table.kind} = 'tool_call' AND json_extract(${table.data}, '$.state') = 'running'`),
+    index('as_items_pending')
+      .on(table.sessionId, table.kind, table.id)
+      .where(sql`${table.kind} = 'request' AND json_extract(${table.data}, '$.state') = 'pending'`),
   ],
 );
 

@@ -32,6 +32,7 @@ const relayCommands = [
  * server_status are only for a running Server (no offline fallback): a code for the host's own
  * dispatcher to pair with over loopback (`vibench setup`), and what that Server is (`vibench status`).
  */
+const perfDevice = z.union([z.literal(true), z.string().min(1).max(100).regex(/^\S+$/)]).optional();
 const hostCommands = [
   z.strictObject({
     command: z.literal('pair_code'),
@@ -40,6 +41,12 @@ const hostCommands = [
   }),
   z.strictObject({ command: z.literal('permission_check') }),
   z.strictObject({ command: z.literal('server_status') }),
+  z.strictObject({
+    command: z.literal('perf_record'),
+    device: perfDevice,
+    seconds: z.number().int().min(5).max(120).default(30),
+  }),
+  z.strictObject({ command: z.literal('perf_memory'), device: perfDevice }),
   z.strictObject({ command: z.literal('stop_session'), sessionId: z.string().min(1), dbPath: z.string().min(1) }),
   z.strictObject({ command: z.literal('pair_link') }),
   z.strictObject({ command: z.literal('get_user') }),
@@ -63,6 +70,9 @@ export type ManagementCommand = z.infer<typeof commandSchema>;
  */
 export const STOP_SESSION_TIMEOUT_MS = 135_000;
 const errorCodes = new Set([
+  'recording_busy',
+  'sampler_unavailable',
+  'record_write_failed',
   'state_busy',
   'direct_unavailable',
   'direct_listen_failed',
@@ -131,6 +141,7 @@ export async function startManagement(
       }
       const value = JSON.parse(body);
       if (value?.command === 'stop_session') req.socket.setTimeout(STOP_SESSION_TIMEOUT_MS);
+      if (value?.command === 'perf_record') req.socket.setTimeout(135000);
       const result = await handle(value);
       res.setHeader('content-type', 'application/json');
       res.end(JSON.stringify({ ok: true, result }));
@@ -151,7 +162,12 @@ export async function startManagement(
   });
   return server;
 }
-export function callManagement(dir: string, command: ManagementCommand, timeoutMs = 10000): Promise<unknown> {
+export function callManagement(
+  dir: string,
+  command: ManagementCommand,
+  timeoutMs = command.command === 'perf_record' ? (command.seconds + 15) * 1000 : 10000,
+): Promise<unknown> {
+  const limit = command.command === 'perf_memory' || command.command === 'perf_record' ? 256 * 1024 : 8192;
   return new Promise((resolve, reject) => {
     const body = JSON.stringify(command);
     const req = request(
@@ -166,7 +182,7 @@ export function callManagement(dir: string, command: ManagementCommand, timeoutM
         let text = '';
         res.on('data', (chunk) => {
           text += chunk.toString();
-          if (Buffer.byteLength(text) > 8192) req.destroy(new Error('management_unavailable'));
+          if (Buffer.byteLength(text) > limit) req.destroy(new Error('management_unavailable'));
         });
         res.on('error', () => reject(new Error('management_unavailable')));
         res.on('end', () => {

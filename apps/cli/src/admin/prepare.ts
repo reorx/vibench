@@ -2,6 +2,7 @@
 // updater.md P3): unpack it, who signed it, whether it runs, whether there is room, and whether its migrations go through
 // on a copy of the database. Nothing changes but the folder it is unpacked into (staged.ts). upgrade.ts asks again what
 // may have changed since, right before it stops anything.
+import { CLI } from '../display-command.ts';
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statfsSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { at, type AdminContext } from './context.ts';
@@ -178,7 +179,7 @@ export function rehearse(ctx: AdminContext, root: string, from: string): void {
     if (build.migrations < applied)
       throw new Error(
         `${version} 比现在的库旧：库已经有 ${applied} 条迁移，${version} 只有 ${build.migrations} 条，装上会让旧 Server 跑在新表结构上（--force 也不行）。` +
-          `要回到旧版本用 vibench rollback（它会恢复升级前的快照）`,
+          `要回到旧版本用 ${CLI} rollback（它会恢复升级前的快照）`,
       );
   });
   checkDiskSpace(ctx, root);

@@ -1,7 +1,7 @@
 /**
  * Measures how long an Agent takes to start working, a Router to hand out work, the Dispatcher to come back and each
  * tool to run, from what is already recorded: the Server's database, the device stores, the Dispatcher's log and
- * claude's transcripts. Reads only; keeps nothing. What each number means: kb/docs/server-cli.md「量 Agent 的快慢」.
+ * Claude and Pi transcripts. Reads only; keeps nothing. What each number means: kb/docs/server-cli.md「量 Agent 的快慢」.
  *
  *   pnpm agent:latency [--since <time>] [--until <time>] [--json]
  *                      [--db <database>] [--device-db <store>] [--log <dispatcher.log>] [--transcripts <directory>]
@@ -17,6 +17,7 @@ import { parseArgs } from 'node:util';
 import { resolveVibenchHome, vibenchPaths } from '@vibench/home';
 import { openDatabaseReadOnly } from '../db/client.ts';
 import { deviceStorePaths } from './session-inspect.ts';
+export { deviceStorePaths };
 import { quantile, table } from './table.ts';
 
 export interface Sources {
@@ -26,7 +27,7 @@ export interface Sources {
   deviceDbs: string[];
   /** The Dispatcher's log; the rotated ones beside it are read too. */
   log: string;
-  /** Where claude's transcripts are now, when not where the device store says. */
+  /** Where Claude and Pi transcripts are now, when not where the device store says. */
   transcripts?: string;
 }
 
@@ -78,6 +79,8 @@ export interface Report {
     extraTrip: Spread | null;
     /** How many made the Task and opened the Worker in one call. */
     oneCall: number;
+    writeArgs: Spread | null;
+    escapes: { escaped: number; total: number } | null;
   };
   /** From starting to the first connection; null when it never got one. */
   dispatcher: { connected: Spread | null; starts: { at: string; ms: number | null }[] };
@@ -99,6 +102,9 @@ export interface Request {
 export interface Call {
   name?: string;
   /** When claude had written the call, when the tool started, when its result was there. */
+  worker?: string;
+  writeMs?: number;
+  escaped?: boolean;
   asked?: number;
   start?: number;
   end?: number;
@@ -111,7 +117,8 @@ export interface Transcript {
 }
 
 /** Only what is on record: `api-request` for a request, `call-started` for the start of a tool. */
-export function readTranscript(lines: Iterable<string>): Transcript {
+export function readTranscript(lines: Iterable<string>, router = true): Transcript {
+  const answers = new Map<string, { chars: number; chinese: number; tokens?: number; opens: Call[] }>();
   const requests = new Map<string, Request>();
   const calls = new Map<string, Call>();
   // Requests and answers: a record can hold one more than once, an answer has a line for each of its blocks.
@@ -146,17 +153,41 @@ export function readTranscript(lines: Iterable<string>): Transcript {
     } else if (line.type === 'assistant' && !line.isApiErrorMessage) {
       if (!seen.has(line.message.id) && current) current.output ??= at;
       seen.add(line.message.id);
+      if (line.uuid && seen.has(line.uuid)) continue;
+      if (line.uuid) seen.add(line.uuid);
+      const { id, usage } = line.message;
+      let answer = answers.get(id);
+      if (!answer) answers.set(id, (answer = { chars: 0, chinese: 0, opens: [] }));
+      const thinking = usage?.output_tokens_details?.thinking_tokens;
+      if (typeof thinking === 'number' && typeof usage.output_tokens === 'number')
+        answer.tokens = usage.output_tokens - thinking;
       for (const block of blocks(line)) {
+        if (block.type !== 'tool_use' && block.type !== 'text') continue;
+        const words = !router ? undefined : block.type === 'text' ? block.text : JSON.stringify(block.input);
+        if (words) {
+          answer.chars += [...words].length;
+          answer.chinese += words.match(/[\u3000-\u9fff\uff00-\uffef]/g)?.length ?? 0;
+        }
         if (block.type !== 'tool_use') continue;
         const call = callOf(block.id);
         call.name ??= block.name;
         call.asked ??= at;
+        if (block.name === 'mcp__coordinator__open_worker' || block.name === 'open_worker') {
+          call.worker = block.input?.name;
+          if (typeof line.toolInputStreamMs === 'number') call.writeMs = line.toolInputStreamMs;
+          answer.opens.push(call);
+        }
       }
     } else if (line.type === 'user') {
       const results = blocks(line).filter((block) => block.type === 'tool_result');
       for (const block of results) callOf(block.tool_use_id).end ??= at;
       if (!results.length) input(line.uuid);
     }
+  }
+  // Claude reports usage for the whole answer, even when each block has a line of its own.
+  for (const { chars, chinese, tokens, opens } of answers.values()) {
+    if (tokens === undefined || chinese < 200 || chinese < 0.4 * chars) continue;
+    for (const call of opens) call.escaped = tokens / chars >= 1.6;
   }
   return { requests, calls };
 }
@@ -187,10 +218,10 @@ function isConversation(querySource: string | undefined): boolean {
 const BULK = Buffer.from('{"type":"api-request-');
 
 /** The lines of a file but the bulky ones, a piece of the file at a time: a transcript can have a hundred megabytes. */
-function* linesOf(path: string): Generator<string> {
+function* linesOf(path: string, chunkSize = 1 << 20): Generator<string> {
   const fd = openSync(path, 'r');
   try {
-    let buffer = Buffer.allocUnsafe(1 << 20);
+    let buffer = Buffer.allocUnsafe(chunkSize);
     // The beginning of a line whose end was not read yet.
     let held = 0;
     for (let read = 1; read > 0; ) {
@@ -246,8 +277,20 @@ function readSessions(store: DatabaseSync, roles: Map<string, string>): Session[
   }));
 }
 
+/** Only a new Pi session has this marker. Stop at the first reply in older transcripts. */
+function piRequest(path: string, sent: number): number | undefined {
+  if (!statSync(path, { throwIfNoEntry: false })?.isFile()) return;
+  for (const text of linesOf(path, 16 * 1024)) {
+    const line = parsed(text);
+    if (line?.type === 'message' && line.message?.role === 'assistant') break;
+    if (line?.type !== 'custom' || line.customType !== 'vibench-first-request') continue;
+    const at = time(line.timestamp);
+    return at >= sent ? at - sent : undefined;
+  }
+}
+
 /** Goes from input to input by the indexes: reading every item of a store takes a minute on a busy machine. */
-function startsReader(store: DatabaseSync) {
+function startsReader(store: DatabaseSync, transcripts?: string) {
   const inputsOf = store.prepare(
     'SELECT id, input_uuid, created_at, sent_at FROM as_items WHERE session_id = ? AND input_uuid IS NOT NULL',
   );
@@ -290,13 +333,17 @@ function startsReader(store: DatabaseSync) {
               ? 'idle'
               : 'busy';
       const start: Start = { role, agent, situation, ready: sent - created };
+      if (agent === 'pi' && situation === 'new') {
+        const path = transcriptOf(session, transcripts);
+        if (path) start.request = piRequest(path, sent);
+      }
       const request = requests.get(String(row.input_uuid));
       if (request) start.request = request.at - sent;
       if (request?.output) {
         start.output = request.output - request.at;
         start.total = request.output - created;
       }
-      // Other Agents keep no record of their requests. While one is busy its next output may answer something else.
+      // Outside Claude, only the total is available for output. A busy agent may answer something else.
       if (agent !== 'claude' && situation !== 'busy') {
         const output = next(
           id,
@@ -353,13 +400,15 @@ function groupTools(calls: Call[]): Report['tools'] {
 
 const DISPATCH = ['open_worker', 'message_worker'];
 
-function measureRouter(db: DatabaseSync, within: (at: number) => boolean): Report['router'] {
+function measureRouter(db: DatabaseSync, within: (at: number) => boolean) {
+  const openings = new Map<string, { began: number; end: number; call?: Call }>();
   const batches = new Map<string, number>();
   for (const row of db.prepare('SELECT coordinator_id, n, created_at FROM crd_batches').all() as Row[])
     batches.set(`${row.coordinator_id} ${row.n}`, time(row.created_at));
   const calls = db
     .prepare(`
       SELECT coordinator_id, by_batch, at, links, json_extract(content, '$.tool') AS tool,
+             json_extract(content, '$.args.name') AS worker,
              json_extract(content, '$.args.task') AS task, json_type(content, '$.args.new_task') AS new_task
       FROM crd_entries
       WHERE kind = 'router.call' AND by_batch IS NOT NULL AND rejected = 0
@@ -387,18 +436,19 @@ function measureRouter(db: DatabaseSync, within: (at: number) => boolean): Repor
         made.add(JSON.parse(String(call.links))[0]);
       } else if (call.tool === 'open_worker' && (call.new_task || made.has(call.task))) {
         open.push(at(call) - began);
+        openings.set(`${call.coordinator_id} ${call.worker}`, { began, end: at(call) });
         if (call.new_task) oneCall++;
         else extraTrip.push(at(call) - at(lastMade!));
         break;
       }
     }
   }
-  return { dispatch: spread(dispatch), open: spread(open), extraTrip: spread(extraTrip), oneCall };
+  return { dispatch: spread(dispatch), open: spread(open), extraTrip: spread(extraTrip), oneCall, openings };
 }
 
 // ---- the Dispatcher ----
 
-function measureDispatcher(log: string, within: (at: number) => boolean): Report['dispatcher'] {
+export function measureDispatcher(log: string, within: (at: number) => boolean): Report['dispatcher'] {
   const starts: { at: number; ms: number | null }[] = [];
   for (const path of logFiles(log))
     for (const [, time, what] of readFileSync(path, 'utf8').matchAll(/(\S+) INFO (starting|connected)(?= \{|$)/gm)) {
@@ -423,15 +473,18 @@ function logFiles(log: string): string[] {
 
 // ---- all of it ----
 
-export function measure(sources: Sources, range: Range = {}): Report {
+export function measure(sources: Sources, range: Range = {}, onStarts?: (starts: Start[]) => void): Report {
   const { since = -Infinity, until = Infinity } = range;
   const within = (at: number) => at >= since && at < until;
   const db = openStore(sources.db);
   const roles = new Map<string, string>();
+  const routers = new Map<string, string>();
   for (const role of ['router', 'worker'])
-    for (const row of db.prepare(`SELECT session_id FROM crd_${role}_sessions`).all() as Row[])
+    for (const row of db.prepare(`SELECT coordinator_id, session_id FROM crd_${role}_sessions`).all() as Row[]) {
       roles.set(String(row.session_id), role);
-  const router = measureRouter(db, within);
+      if (role === 'router') routers.set(String(row.session_id), String(row.coordinator_id));
+    }
+  const { openings, ...router } = measureRouter(db, within);
   db.close();
 
   const starts: Start[] = [];
@@ -439,24 +492,38 @@ export function measure(sources: Sources, range: Range = {}): Report {
   let missingTranscripts = 0;
   for (const path of sources.deviceDbs) {
     const store = openStore(path);
-    const startsOf = startsReader(store);
+    const startsOf = startsReader(store, sources.transcripts);
     for (const session of readSessions(store, roles)) {
-      const transcript = transcriptOf(session, sources.transcripts);
+      const transcript = session.agent === 'claude' ? transcriptOf(session, sources.transcripts) : null;
       const file = transcript && statSync(transcript, { throwIfNoEntry: false });
       if (transcript && !file) missingTranscripts++;
       // Not written to since: nothing of the range is in it.
-      const read = file && file.mtimeMs >= since ? readTranscript(linesOf(transcript)) : undefined;
+      const read =
+        file && file.mtimeMs >= since ? readTranscript(linesOf(transcript), session.role === 'router') : undefined;
       starts.push(...startsOf(session, read?.requests ?? new Map(), within));
-      for (const call of read?.calls.values() ?? [])
+      for (const call of read?.calls.values() ?? []) {
         if (within(call.start ?? call.asked ?? Number.NaN)) calls.push(call);
+        // Worker names are permanent. In a batch with refusals take the last attempt before registration.
+        if (!call.worker || call.asked === undefined || session.role !== 'router') continue;
+        const opening = openings.get(`${routers.get(session.id)} ${call.worker}`);
+        if (opening && call.asked >= (opening.call?.asked ?? opening.began) && call.asked <= opening.end)
+          opening.call = call;
+      }
     }
     store.close();
   }
+  onStarts?.(starts);
+  const written = [...openings.values()].map(({ call }) => call);
+  const known = written.filter((call) => call?.escaped !== undefined);
   return {
     since: iso(range.since),
     until: iso(range.until),
     starts: groupStarts(starts),
-    router,
+    router: {
+      ...router,
+      writeArgs: spread(written.map((call) => call?.writeMs)),
+      escapes: known.length ? { escaped: known.filter((call) => call?.escaped).length, total: known.length } : null,
+    },
     dispatcher: measureDispatcher(sources.log, within),
     tools: groupTools(calls),
     missingTranscripts,
@@ -464,7 +531,7 @@ export function measure(sources: Sources, range: Range = {}): Report {
 }
 
 function transcriptOf(session: Session, directory: string | undefined): string | null {
-  const path = session.agent === 'claude' ? session.transcript : null;
+  const path = session.transcript;
   return path && directory ? join(directory, basename(dirname(path)), basename(path)) : path;
 }
 
@@ -524,9 +591,11 @@ export function printReport(report: Report): string {
       ['', '次数', 'p50 / p90 / p95', '最长'],
       spreadRow('收到一批 → 第一次派工', router.dispatch),
       spreadRow('收到一批 → 新 Task 的第一个 Worker 开出来', router.open),
+      spreadRow('　其中：写 open_worker 的参数', router.writeArgs),
       spreadRow('　其中分两步的：建好 Task → 开 Worker', router.extraTrip),
     ]),
     `新 Task 的第一个 Worker，${router.oneCall} 次是一步开出来的。`,
+    `写成转义的（估算）：${router.escapes ? router.escapes.escaped + ' / ' + router.escapes.total : NONE}`,
     '## Dispatcher 启动到连上 Server',
     table([['', '次数', 'p50 / p90 / p95', '最长'], spreadRow('启动 → 连上', dispatcher.connected)]),
     dispatcher.starts.length

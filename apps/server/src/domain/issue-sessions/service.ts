@@ -37,6 +37,7 @@ import type { AgentAccess } from '../agent-access.ts';
 import type { AgentDirectory } from '../agent-directory.ts';
 import { executionSelection, lastKnownSelection, resolveSelection, type AgentSelection } from '../agent-selection.ts';
 import { latestActivity, subjectActivityEvents } from './activities.ts';
+import { issueAgent } from './agents.ts';
 import { raiseAttention } from './attention.ts';
 import { AttachmentDeliveryError, deliverAttachments, type Delivered } from '../attachment-delivery.ts';
 import { runOf, setRunStatus } from './runs.ts';
@@ -1151,7 +1152,7 @@ export class IssueSessionService {
     const place = projectPlace(requireProject(this.db, issue.projectId));
     const queueMerge = () => {
       const selection = {
-        agent: input.agent,
+        agent: issueAgent(input.agent),
         model: input.model,
         effort: input.effort ?? null,
         provider: input.provider,

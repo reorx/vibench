@@ -12,8 +12,8 @@ interface Offered {
  * version wants that one, and is told when it is missing.
  */
 export function latestModel<M extends Offered>(agent: AgentId, name: string, models: readonly M[]): M | undefined {
-  // A suffix like [1m] says which variant, not which version. A slash would be read as an Agent or an effort.
-  if (/[\d/]/.test(name.replace(/\[[^\[\]]+\]$/, ''))) return undefined;
+  // A suffix like [1m] says which variant, not which version. A slash would be read as an Agent, a colon as an effort.
+  if (/[\d/:]/.test(name.replace(/\[[^\[\]]+\]$/, ''))) return undefined;
   const catalog = { [agent]: Object.fromEntries(models.map(({ id, efforts }) => [id, efforts])) };
   const { choice } = resolveModel(`${agent}/${name}`, catalog);
   return choice ? models.find(({ id }) => id === choice.model) : undefined;

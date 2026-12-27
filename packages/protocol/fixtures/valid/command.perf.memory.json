@@ -1,0 +1,6 @@
+{
+  "kind": "command",
+  "id": "cmd_perf",
+  "name": "perf.memory",
+  "payload": {}
+}

@@ -1,6 +1,7 @@
 // The text an agent reads. What people wrote (descriptions, criteria, first messages, summaries,
 // plans, messages) is printed exactly as the server gave it, each on lines of its own; only a
 // missing final newline is added.
+import { SESSION_CLI as CLI } from './display-command.ts';
 import { coordinatorAuthorName } from '@vibench/prompts';
 import type {
   CliClient, IssueRun, Project, StartResult, WorkbenchList,
@@ -54,7 +55,7 @@ export function renderIssue(issue: Omit<AgentIssue, 'extraRequirements'> & { ext
       `Target branch: ${issue.worktree.target}`,
       `Working directory: ${issue.worktree.path}`,
     );
-  if (issue.comments) lines.push(`Comments: ${issue.comments} — vibench comments --issue ${issue.number}`);
+  if (issue.comments) lines.push(`Comments: ${issue.comments} — ${CLI} comments --issue ${issue.number}`);
   if (issue.dependsOn?.length) lines.push(`Depends on: ${issue.dependsOn.map(d => `#${d.number} ${d.title} (${d.status})`).join(', ')}`);
   const requirements = issue.extraRequirements ?? issue.acceptanceCriteria;
   const criteria =
@@ -223,7 +224,7 @@ export function renderPlan(plan: AgentPlan, clientIssue: number | null = null): 
   if (shown) out += `State: ${shown.state}\n`;
   const lines = plan.content.length === 0 ? 0 : plan.content.split('\n').length - (plan.content.endsWith('\n') ? 1 : 0);
   out += `${plan.content.length} characters · ${lines} lines\n\n`;
-  const next = clientIssue !== null ? `Read the full text with vibench plan show --issue ${clientIssue}.\n` :
+  const next = clientIssue !== null ? `Read the full text with ${CLI} plan show --issue ${clientIssue}.\n` :
     'Read the full text with vibench plan show; download a copy to edit with vibench plan download.\n';
   return out + 'Versions:\n' + plan.versions.map(renderVersion).join('') + next;
 }

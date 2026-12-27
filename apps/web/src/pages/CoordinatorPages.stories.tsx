@@ -862,11 +862,15 @@ export const CreateInFlight: Story = {
 // 连着失败到线、advisor 换会话、标题菜单里的读项目和换 Router 会话。
 
 /** c-search changed by `change`, the only Coordinator on the server besides the other two of appStart. */
-function searchWorld(change: (work: ReturnType<typeof appStart>['coordinators'][number]['demo']['work']) => object) {
+function searchWorld(
+  change: (work: ReturnType<typeof appStart>['coordinators'][number]['demo']['work']) => object,
+  held: Pick<ReturnType<typeof appStart>['coordinators'][number], 'defaults'> = {},
+) {
   const coordinators = appStart().coordinators.map((record) =>
     record.id === 'c-search'
       ? {
           ...record,
+          ...held,
           script: 'none' as const,
           demo: { ...record.demo, work: { ...record.demo.work, ...change(record.demo.work) } },
         }
@@ -1454,10 +1458,12 @@ export const BackgroundWait: Story = {
   },
 };
 
+const ON_CODEX = { agent: 'codex', model: 'gpt-6.1-sol', effort: null } as const;
+
 /** The Router and a Worker on Codex, neither gets an answer from the model; the Worker long enough to be stalled. */
 export const CodexRetrying: Story = {
   beforeEach: showToolsOnly,
-  name: 'Codex 连不上网络：Thread、Worker 列表和会话末尾写正在重连和多久，模型满载另有说法，恢复后写回原样',
+  name: 'Codex 连不上网络：Thread、Worker 列表和会话末尾写正在重连和多久，模型满载另有说法，换成 Pi 不提 ChatGPT，恢复后写回原样',
   parameters: {
     url: paths.coordinator('c-search'),
     world: searchWorld((work) => ({
@@ -1483,7 +1489,7 @@ export const CodexRetrying: Story = {
       ),
       entries: [...work.entries, userSays(13, minutesAgo(4), '现在到哪一步了？', 3)],
       blocks: [...work.blocks, { n: 3, state: 'processing' }],
-    })),
+    }), { defaults: { router: ON_CODEX, default: ON_CODEX } }),
   },
   play: async ({ canvasElement }) => {
     const page = await workPage(canvasElement);
@@ -1504,18 +1510,24 @@ export const CodexRetrying: Story = {
     // Whole in the column, however long it takes.
     await expect(end()!.scrollWidth).toBeLessThanOrEqual(end()!.clientWidth);
 
-    const retry = (retrying: { cause: string; since: string } | null) =>
+    const retry = (retrying: { cause: string; since: string } | null, agent: 'codex' | 'pi' = 'codex') =>
       playCoordinator(server, 'c-search', (demo) => ({
         ...demo,
         work: {
           ...demo.work,
           router: { ...demo.work.router, retrying },
-          workers: demo.work.workers.map((held) => (held.name === 'search-api' ? { ...held, retrying } : held)),
+          workers: demo.work.workers.map((held) =>
+            held.name === 'search-api' ? { ...held, retrying, agent } : held,
+          ),
         },
       }));
     retry({ cause: 'overloaded', since: minutesAgo(72) });
     await waitFor(() => expect(live()).toHaveTextContent(/^模型满载，正在重试 · 1 小时 \d+ 分$/), LONG);
     await waitFor(() => expect(end()).toHaveTextContent(/^模型满载，正在重试 · 1 小时 \d+ 分$/), LONG);
+    // The Worker on Pi: whose service it is, is not known. The Router is on Codex still.
+    retry({ cause: 'unreachable', since: minutesAgo(5) }, 'pi');
+    await waitFor(() => expect(end()).toHaveTextContent(/^连不上模型服务，正在重连 · \d+ 分钟$/), LONG);
+    await expect(live()).toHaveTextContent(/^连不上 ChatGPT，正在重连 · \d+ 分钟$/);
     // The model answered: nothing is left of it.
     retry(null);
     await waitFor(() => expect(live()).toHaveTextContent(/^处理中$/), LONG);

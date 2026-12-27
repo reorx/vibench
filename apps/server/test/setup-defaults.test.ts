@@ -159,4 +159,12 @@ describe('issueDefault', () => {
   it.each(['ready', 'unknown'] as const)('Claude 是 %s：不设', (login) => {
     expect(issueDefault(read(login))).toBeNull();
   });
+
+  it('选出来的是 Pi：Issue 用不了，看下一个，都是 Pi 就不设', () => {
+    const pi = choice('pi', 'anthropic/claude-opus-5-6');
+    const develop = [{ name: 'develop', choice: pi }];
+    expect(issueDefault(read('not_installed', develop))).toEqual(choice('codex', 'sol-mini'));
+    expect(issueDefault({ agents: logins('not_installed'), models: { ...models(develop), worker: pi } })).toBeNull();
+    expect(issueDefault({ agents: logins('not_installed'), models: { ...models(), worker: pi } })).toBeNull();
+  });
 });

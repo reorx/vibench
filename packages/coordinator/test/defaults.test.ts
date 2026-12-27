@@ -1,4 +1,5 @@
 import { describe, expect, it } from '@vibench/test-kit';
+import { modelText } from '@vibench/prompts';
 import { FakeDeviceFiles } from './support/files.ts';
 import type { RoleDefaults } from '../src/types.ts';
 import { crdWorkers } from '../src/schema.ts';
@@ -24,7 +25,7 @@ async function world() {
     claude: { [sonnet.model]: [], [opus.model]: ['xhigh'], [haiku.model]: ['high'] },
     codex: { [codex.model]: ['high'] },
   });
-  const list = (c: RoleDefaults[string]) => [[c.agent, c.model, c.effort].filter(Boolean).join('/')];
+  const list = (c: RoleDefaults[string]) => [modelText(c)];
   return Object.assign(w, {
     async replace(id: string, next: RoleDefaults) {
       files.write(

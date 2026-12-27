@@ -30,6 +30,8 @@ export interface FakePackageOptions {
   appVersion?: string;
   /** Folders in server/drizzle. */
   migrations: number;
+  /** The last migration is the one that came with opus:high; without it the version reads opus/high alone. */
+  colon?: true;
   /** What build.json says the Dispatcher's device store has; null: a package from before it said so. Default 1. */
   deviceMigrations?: number | null;
   /**
@@ -147,8 +149,9 @@ export function buildPackage(out: string, options: FakePackageOptions): FakePack
       put(`server/cli/${name}.mjs`, readFileSync(join(SUPPORT, 'ops.mjs')));
   }
   for (let i = 1; i <= options.migrations; i++) {
-    const broken = options.brokenMigration && i === options.migrations;
-    put(`server/drizzle/${String(i).padStart(14, '0')}_m${i}${broken ? '_broken' : ''}/migration.sql`, `-- ${i}\n`);
+    const last = i === options.migrations;
+    const name = options.brokenMigration && last ? `m${i}_broken` : options.colon && last ? 'coordinator_config_colon' : `m${i}`;
+    put(`server/drizzle/${String(i).padStart(14, '0')}_${name}/migration.sql`, `-- ${i}\n`);
   }
   put('web/index.html', `<!doctype html><title>${version}</title>\n`);
   const devices: Record<string, string> = {};
@@ -233,6 +236,8 @@ export interface FakeDatabase {
   rows: string[];
   /** Of a device store, by instant.ts: when its last migration ran. The others tell by the file's time. */
   appliedAt?: string;
+  /** The folders of the host's Projects. */
+  projects?: string[];
 }
 
 export function writeDb(home: string, db: FakeDatabase): void {

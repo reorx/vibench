@@ -9,6 +9,7 @@ export const probe: ToolDef = {
   name: 'probe',
   description: 'A tool of the tests.',
   args: z.looseObject({}),
+  scope: 'local',
   sideEffect: true,
   handler: () => ({ text: 'probed' }),
 };
@@ -18,6 +19,7 @@ export const leaky: ToolDef = {
   name: 'leaky',
   description: 'A tool of the tests that writes, then refuses.',
   args: z.object({}),
+  scope: 'local',
   sideEffect: true,
   handler(tx, context) {
     updateCoordinator(tx, context.caller.coordinatorId, { goal: 'leaked' });
@@ -44,6 +46,7 @@ export const broken: ToolDef = {
   name: 'broken',
   description: 'A tool of the tests that throws.',
   args: z.object({}),
+  scope: 'local',
   sideEffect: true,
   handler() {
     throw new TypeError('cannot read properties of undefined');

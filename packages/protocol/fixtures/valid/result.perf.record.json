@@ -1,0 +1,18 @@
+{
+  "kind": "result",
+  "id": "cmd_perf",
+  "name": "perf.record",
+  "payload": {
+    "file": "device-record-1798217335174.cpuprofile",
+    "stack": [
+      [
+        "run",
+        "main.ts",
+        12,
+        25.5
+      ]
+    ]
+  },
+  "ok": true,
+  "tookMs": 30.2
+}

@@ -1,5 +1,6 @@
 // Only loaded outside a Vibench session. Approval codes and URLs may be displayed;
 // the device code and bearer token stay in the private credentials file.
+import { CLI } from './display-command.ts';
 import {
   closeSync,
   constants,
@@ -105,7 +106,7 @@ export async function withCredentialLock(path: string, action: (fd: number) => P
   }
 }
 
-export const loginNeeded = () => new CliError('未登录，请运行 vibench login；指定 Server 可加 --server <地址>');
+export const loginNeeded = () => new CliError(`未登录，请运行 ${CLI} login；指定 Server 可加 --server <地址>`);
 
 export async function logout(path: string, url: string): Promise<void> {
   await withCredentials(path, async (entries) => {
@@ -135,7 +136,7 @@ function loopbackUrl(url: string): boolean {
 function showAuthorization(pending: CliAuthorizationResponse, server: string): void {
   const lines = [
     '为这个终端申请访问 Vibench 的权限，供终端里的 Agent 或脚本使用，要在 Vibench 网页上批准。',
-    '这里不用输入用户名和密码。网页的登录密码忘了，在装 Vibench 的那台 Mac 上运行 vibench user <用户名> 重设。',
+    `这里不用输入用户名和密码。网页的登录密码忘了，在装 Vibench 的那台 Mac 上运行 ${CLI} user <用户名> 重设。`,
     `验证码：${pending.userCode}`,
   ];
   const local = loopbackUrl(server);
@@ -172,7 +173,7 @@ export async function login(path: string, url: string, name: string, wait: numbe
       } catch (error) {
         if (error instanceof Error && pending && Date.parse(pending.expiresAt) > Date.now())
           throw new CliError(
-            `${error.message}\n旧验证码 ${pending.userCode} 仍可批准，运行 vibench login 会继续等待原申请。`,
+            `${error.message}\n旧验证码 ${pending.userCode} 仍可批准，运行 ${CLI} login 会继续等待原申请。`,
           );
         throw error;
       }
@@ -189,7 +190,7 @@ export async function login(path: string, url: string, name: string, wait: numbe
     }
     delete entries[url];
     save(path, entries);
-    throw new CliError(result.status === 'denied' ? '登录申请已拒绝' : '登录申请已过期，请重新运行 vibench login');
+    throw new CliError(result.status === 'denied' ? '登录申请已拒绝' : `登录申请已过期，请重新运行 ${CLI} login`);
   });
 }
 
@@ -216,5 +217,5 @@ async function waitForApproval(url: string, pending: CliAuthorizationResponse, w
     await Bun.sleep(Math.max(0, Math.min(pending.intervalSeconds * 1000, deadline - Date.now())));
   } while (Date.now() < deadline);
   if (Date.now() >= expires) return { status: 'expired' };
-  throw new CliError('等待批准超时，再次运行 vibench login 会继续等待同一个申请', 4);
+  throw new CliError(`等待批准超时，再次运行 ${CLI} login 会继续等待同一个申请`, 4);
 }

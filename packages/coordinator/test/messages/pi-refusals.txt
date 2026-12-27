@@ -1,0 +1,6 @@
+pi/opus is a model of Pi, not of claude. For Pi, omit agent. For claude, pass one of its own models.
+opus without pi/ is never one of Pi’s, though this role runs on Pi. If the user said Pi, pass model pi/opus. If they only named the model, pass agent claude (or codex, agy) with a model of that Agent.
+The effort goes after a colon. Pass model pi/opus:high.
+Unknown model. Choose an available model: pi/openai/gpt-5.4-mini, pi/openai/gpt-4o-mini
+Unknown model. Choose an available model: pi/anthropic/claude-haiku-5-5, pi/anthropic/claude-opus-5-6, pi/openai/gpt-5.4-mini, pi/openai/gpt-4o-mini, pi/openai/gpt-6.2-sol (12 more not listed)
+Pi is not logged in to openrouter, or openrouter has no such model. Another provider charges another account: ask the user before using it instead. Available models: pi/anthropic/claude-haiku-5-5, pi/anthropic/claude-opus-5-6, pi/openai/gpt-5.4-mini, pi/openai/gpt-4o-mini, pi/openai/gpt-6.2-sol

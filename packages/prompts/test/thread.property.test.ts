@@ -9,14 +9,15 @@ it('keeps role descriptions, model problems and restrictions separate', () => {
       description: 'Inspect.',
       independentCheck: true,
       models: [
-        { text: 'neon/high', problem: 'unknown_model' },
+        { text: 'neon:high', problem: 'unknown_model' },
+        { text: 'codex/sol/high', problem: 'slash_effort' },
         { text: 'astra', problem: null },
       ],
     },
   ];
   expect(roleList(roles)).toBe('- review: Inspect.');
   expect(roleList(roles, { models: true })).toBe(
-    '- review: Inspect.\n  Models: neon/high (unknown_model), astra. Independent check.',
+    '- review: Inspect.\n  Models: neon:high (unknown_model), codex/sol/high (write it as codex/sol:high), astra. Independent check.',
   );
   expect(modelList({ claude: { sonnet: ['low', 'high'], haiku: [] }, codex: false })).toBe(
     '- claude: sonnet (low, high), haiku\n- codex: unavailable\n- agy: unknown',

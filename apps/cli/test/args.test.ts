@@ -1,3 +1,4 @@
+import { SESSION_CLI as CLI } from '../src/display-command.ts';
 import { expect, test } from 'bun:test';
 import { READ_COMMANDS, READ_OTHER_ISSUE, composeLaunch, composeSessionNote } from '@vibench/prompts';
 import { MAX_MESSAGES, parseArgs, USAGE } from '../src/args.ts';
@@ -45,7 +46,7 @@ test('plan download prompts omit --force while help retains it and usage errors 
   }
   expect(USAGE).toContain('plan download [--version <N>] [--force]');
   expect(USAGE).toContain('unless --force is given');
-  expect(() => parseArgs(['plan', 'download', 'unexpected'])).toThrow('运行 vibench --help 查看用法。');
+  expect(() => parseArgs(['plan', 'download', 'unexpected'])).toThrow(`运行 ${CLI} --help 查看用法。`);
 });
 
 test.each([['--plan', './plans/design.md'], ['--plan=./plans/design.md']].map(flags => [flags] as const))('parses one plan path: %p', flags => {
@@ -58,7 +59,7 @@ test.each([['--plan'], ['--plan', ' '], ['--plan', 'a.md', '--plan', 'b.md'], ['
 });
 
 test('plan flag belongs only to report and help explains its session restriction', () => {
-  expect(() => parseArgs(['issue', '--plan', 'a.md'])).toThrow('--plan 只能用在 vibench report 后面');
+  expect(() => parseArgs(['issue', '--plan', 'a.md'])).toThrow(`--plan 只能用在 ${CLI} report 后面`);
   expect(USAGE).toContain('--plan is for an initial or new session without plan mode, not for execution, Code Review, verification or merge.');
 });
 
@@ -81,7 +82,7 @@ test.each(['overview', 'show', 'download'] as const)('plan mode %s accepts issue
 test('force belongs only to plan download', () => {
   expect(parseArgs(['plan', 'download', '--force'])).toMatchObject({ mode: 'download', force: true });
   for (const args of [['plan'], ['plan', 'show'], ['issue'], ['report']])
-    expect(() => parseArgs([...args, '--force'])).toThrow('--force 只能用在 vibench plan download 后面');
+    expect(() => parseArgs([...args, '--force'])).toThrow(`--force 只能用在 ${CLI} plan download 后面`);
   for (const args of [['plan', 'unknown'], ['plan', 'show', 'extra'], ['plan', 'download', '--force=true']]) expect(() => parseArgs(args)).toThrow();
 });
 
@@ -94,7 +95,7 @@ test('comments takes an optional issue; comment needs --issue and a non-blank --
     ['comment', '--issue', '2', '--text', '--dashes'], ['comment', '--issue', '0', '--text', 'x'], ['comment', '--issue', '2', '--text', 'a', '--text', 'b']]) {
     try { parseArgs(args); throw new Error(`accepted ${args.join(' ')}`); } catch (error) { expect((error as { exitCode?: number }).exitCode).toBe(2); }
   }
-  expect(() => parseArgs(['issue', '--text', 'x'])).toThrow('--text 只能用在 vibench comment 后面');
+  expect(() => parseArgs(['issue', '--text', 'x'])).toThrow(`--text 只能用在 ${CLI} comment 后面`);
   expect(() => parseArgs(['issues', '--issue', '2'])).toThrow('report 只作用于自己的 Issue');
   expect(USAGE).toContain('vibench comment --issue <N> --text <text>');
 });
@@ -143,13 +144,13 @@ test('session --transcript: the whole conversation, with --turns and --tools onl
 });
 
 test.each([
-  [['session', '2', '--tools'], '--tools 只能和 vibench session <n> --transcript 一起用'],
-  [['session', '2', '--turns', '2'], '--turns 只能和 vibench session <n> --transcript 一起用'],
+  [['session', '2', '--tools'], `--tools 只能和 ${CLI} session <n> --transcript 一起用`],
+  [['session', '2', '--turns', '2'], `--turns 只能和 ${CLI} session <n> --transcript 一起用`],
   [['session', '2', '--transcript', '--messages', '3'], '--transcript 和 --messages 不能一起用'],
-  [['issue', '--transcript'], '--transcript 只能用在 vibench session <n> 后面'],
-  [['sessions', '--transcript'], '--transcript 只能用在 vibench session <n> 后面'],
-  [['issue', '--tools'], '--tools 只能和 vibench session <n> --transcript 一起用'],
-  [['plan', '--turns', '1'], '--turns 只能和 vibench session <n> --transcript 一起用'],
+  [['issue', '--transcript'], `--transcript 只能用在 ${CLI} session <n> 后面`],
+  [['sessions', '--transcript'], `--transcript 只能用在 ${CLI} session <n> 后面`],
+  [['issue', '--tools'], `--tools 只能和 ${CLI} session <n> --transcript 一起用`],
+  [['plan', '--turns', '1'], `--turns 只能和 ${CLI} session <n> --transcript 一起用`],
   [['session', '2', '--transcript', '--turns', '0'], '--turns'],
   [['session', '2', '--transcript', '--turns', '3-2'], '--turns'],
   [['session', '2', '--transcript', '--turns', '0-3'], '--turns'],
@@ -167,7 +168,7 @@ test.each([
   } catch (error) {
     expect((error as { exitCode?: number }).exitCode).toBe(2);
     expect((error as Error).message).toContain(message);
-    expect((error as Error).message).toContain('运行 vibench --help 查看用法。');
+    expect((error as Error).message).toContain(`运行 ${CLI} --help 查看用法。`);
   }
 });
 

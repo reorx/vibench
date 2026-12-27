@@ -206,5 +206,55 @@ function overviewCoordinator(latest?: LatestOverview): DemoCoordinator {
   };
 }
 
+export function broadcastWorld(restore = false, checking = false) {
+  const record = overviewCoordinator();
+  const { work } = record.demo;
+  const serverTime = new Date().toISOString();
+  const text = '/broadcast_model ' + (restore ? '恢复到现在的全局配置' : 'Coordinator、plan 临时都用 astra:high');
+  const instruction = userSays(3, serverTime, text, 2);
+  if (instruction.kind === 'user.message') instruction.content.broadcastModel = true;
+  record.demo.work = {
+    ...work,
+    entries: [...work.entries, instruction],
+    blocks: [...work.blocks, { n: 2, state: 'processing' }],
+    router: routerAt('processing', serverTime, { n: 1, id: 'as_router' }),
+    questions: [],
+    flags: [],
+  };
+  record.toolConfirmations = [
+    {
+      key: 'demo',
+      tool: 'broadcast_models',
+      instruction: 'E:3',
+      text,
+      phase: checking ? 'checking' : 'pending',
+      serverTime,
+      deadline: new Date(Date.parse(serverTime) + 42000).toISOString(),
+      preview: {
+        mode: restore ? 'restore' : 'temporary',
+        summary: [
+          restore ? 'Coordinator → opus:medium，plan → opus:xhigh' : 'Coordinator、plan → astra:high　无备选',
+          '1 处　新 plan 可以创建和撤销任务',
+          '1 处　下一次会话不再读取项目',
+          '1 处　立即重试未完成的工作，可能重复操作',
+        ],
+        targets: [record.id, 'docs', 'site'].map((id, i) => ({
+          id,
+          title: ['1.0.0 发布', '文档整理', '网站上线'][i]!,
+          switched: i === 2 ? 'now' : 'next',
+          added: i === 0 ? ['design', 'advisor'] : [],
+          removed: i === 0 ? ['release'] : [],
+          changed: i === 0 ? ['plan 从不能建撤任务改为可以'] : [],
+          settings: i === 0 ? ['下一次会话不再读取项目'] : [],
+          models: restore
+            ? ['Coordinator　astra:high → opus:medium', 'plan　astra:high → opus:xhigh']
+            : ['Coordinator　opus:medium → astra:high', 'plan　opus:xhigh → astra:high'],
+        })),
+      },
+    },
+  ];
+  return coordinatorWorld({ coordinators: [record] });
+}
+
 export const overviewWorld = (latest?: LatestOverview) =>
   coordinatorWorld({ coordinators: [overviewCoordinator(latest)] });

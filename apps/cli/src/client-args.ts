@@ -1,4 +1,5 @@
 // The client adds options around the same issue reads that a session parses in args.ts.
+import { CLI } from './display-command.ts';
 import { hostname } from 'node:os';
 import { parseArgs, splitAtDashes, type Command } from './args.ts';
 import { CliError } from './client.ts';
@@ -20,23 +21,23 @@ export interface ClientArgs {
 
 export const CLIENT_USAGE = `
 命令行客户端：让你自己终端里的 Agent 或脚本读写 Vibench。
-先运行 vibench login，再到 Vibench 网页上批准。它不是网页登录，只用网页和手机时不需要它。
-  vibench login [--name <名字>] [--server <地址>] [--wait <秒>] [--new]
-  vibench logout
-  vibench whoami
-  vibench overview
-  vibench projects
-  vibench issues [--project P] [--all | --status s1,s2]
-  vibench issue N [--project P]
-  vibench issue create --title T (--description TEXT | --description-file FILE) [--attach FILE]...
+先运行 ${CLI} login，再到 Vibench 网页上批准。它不是网页登录，只用网页和手机时不需要它。
+  ${CLI} login [--name <名字>] [--server <地址>] [--wait <秒>] [--new]
+  ${CLI} logout
+  ${CLI} whoami
+  ${CLI} overview
+  ${CLI} projects
+  ${CLI} issues [--project P] [--all | --status s1,s2]
+  ${CLI} issue N [--project P]
+  ${CLI} issue create --title T (--description TEXT | --description-file FILE) [--attach FILE]...
           [--workspace main|worktree] [--requirements TEXT] [--depends-on N]... [--start] [--project P]
-  vibench comment --issue N --text TEXT [--project P]
-  vibench skill
+  ${CLI} comment --issue N --text TEXT [--project P]
+  ${CLI} skill
 可用 --server <地址> 或 VIBENCH_SERVER 指定 Server。其他设备可用 --server http://<主机 tailnet 地址>:4631 连接子设备入口。
 客户端可用 plan show --issue N 读 plan 全文。其余 Issue 读命令带 --issue N。--project 接受项目 id 或名字；省略时按当前目录选择。
 `;
 
-const bad = (message: string) => new CliError(message + '\n运行 vibench --help 查看用法。', 2);
+const bad = (message: string) => new CliError(message + `\n运行 ${CLI} --help 查看用法。`, 2);
 
 /** The client's own options come before a `--`, like the read's; what follows it is passed on as names. */
 export function parseClientArgs(argv: string[]): ClientArgs {
@@ -84,7 +85,7 @@ export function parseClientArgs(argv: string[]): ClientArgs {
   } else {
     command = parseArgs(options.length < argv.length ? [...remaining, '--', ...names] : remaining);
     if (command.kind === 'plan' && command.mode === 'download')
-      throw new CliError('命令行客户端只能读取 plan，请用 vibench plan show --issue N 读全文');
+      throw new CliError(`命令行客户端只能读取 plan，请用 ${CLI} plan show --issue N 读全文`);
     if (command.kind === 'report') throw new CliError('这个写命令只能在 Vibench 启动的会话里使用');
   }
   return { command, server, project, statuses, all };

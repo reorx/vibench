@@ -7,6 +7,8 @@ import { claudeTurnReader } from './adapters/claude/turns.ts';
 import { codexViewAdapter } from './adapters/codex/adapter.ts';
 import { codexTurnReader } from './adapters/codex/turns.ts';
 import type { TurnReader, ViewAdapter } from './adapters/interface.ts';
+import { piViewAdapter } from './adapters/pi/adapter.ts';
+import { piTurnReader } from './adapters/pi/turns.ts';
 import { DEFAULTS, type SessionsHost, type SessionsLog, type Tx } from './host.ts';
 import { asItems, asSessions, type ItemRow, OWN_TABLES, type ReadTables, type SessionRow } from './schema.ts';
 import { readSession } from './reads.ts';
@@ -17,6 +19,7 @@ const turnReaders: Record<AgentId, TurnReader> = {
   claude: claudeTurnReader,
   codex: codexTurnReader,
   agy: agyTurnReader,
+  pi: piTurnReader,
 };
 
 export function mcpServer(agent: AgentId, item: Record<string, unknown>) {
@@ -156,6 +159,7 @@ export function makeCtx(
       claude: claudeViewAdapter,
       codex: codexViewAdapter({ declined: host.codexDeclined }),
       agy: agyViewAdapter,
+      pi: piViewAdapter,
     },
     readers: { ...turnReaders },
     gitJobs: new Map(),

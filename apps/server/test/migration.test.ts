@@ -5,12 +5,16 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { drizzle } from 'drizzle-orm/node-sqlite';
 import { migrate } from 'drizzle-orm/node-sqlite/migrator';
+import { resolveModel } from '@vibench/coordinator';
+import { toColon } from '@vibench/prompts';
 import { afterEach, describe, expect, it } from '@vibench/test-kit';
+import { resolveSlashed } from '../../../packages/coordinator/test/support/slash-notation.ts';
 import { MIGRATIONS_DIR, openDatabase, openDatabaseReadOnly } from '../src/db/client.ts';
 import { guideState, type Decisions } from '../src/domain/setup-guide/steps.ts';
 import type { Logger } from '../src/logger.ts';
 import { startTestServer, USERNAME } from './support/harness.ts';
 import { exitPlanMode } from './support/plans.ts';
+import { fc } from './support/property.ts';
 
 // How the server migrates a database (src/db/client.ts): a backup before every pending migration; foreign keys
 // off while migrating, so a DROP TABLE does not cascade; afterwards the foreign keys and the row counts are
@@ -2883,4 +2887,82 @@ it('backfills takeover only for active Workers whose latest input was in their s
   } finally {
     db.$client.close();
   }
+});
+
+describe('_coordinator_config_colon: the settings held write an effort after a colon', () => {
+  const EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
+  const catalog = {
+    claude: { 'claude-opus-5-6': ['high', 'max'], 'claude-opus-v1:0': ['low'], 'claude-sonnet-5-6': [] },
+    codex: { 'gpt-6.2-sol': EFFORTS },
+    agy: false as const,
+  };
+  const word = fc.constantFrom(...EFFORTS).chain((w) => fc.constantFrom(w, w[0]!.toUpperCase() + w.slice(1)));
+  const name = fc.constantFrom('opus', 'claude/opus', 'codex/sol', 'sol', 'sonnet', 'agy/neon', 'opus-v1:0', 'missing');
+  const entry = fc.oneof(
+    { weight: 4, arbitrary: fc.tuple(name, word).map((words) => words.join('/')) },
+    fc.constantFrom('opus', 'codex/sol', 'opus/hgih', 'opus:high', 'say "opus/high","choice":', 'opus/high","choice":'),
+    fc.string(),
+  );
+  const settings = fc.record({
+    guidelines: fc.constantFrom('', 'Use opus/high.', '"text":"opus/high","choice":null', '\\/high","choice":'),
+    router: fc.record({ models: fc.array(entry, { maxLength: 4 }) }),
+    roles: fc.array(fc.record({ name: fc.constant('review'), models: fc.array(entry, { maxLength: 3 }) }), { maxLength: 2 }),
+  });
+  type Settings = typeof settings extends fc.Arbitrary<infer T> ? T : never;
+  const held = <Entry>({ guidelines, router, roles }: Settings, resolve: (text: string) => Entry) => ({
+    guidelines,
+    router: { models: router.models.map(resolve) },
+    roles: roles.map((role) => ({ ...role, models: role.models.map(resolve) })),
+  });
+
+  it('names the same models as before, in every one, and changes nothing else', () => {
+    const names = readdirSync(ALL_MIGRATIONS)
+      .filter((n) => /^\d{14}_/.test(n))
+      .sort();
+    const file = join(tempDir(), 'colon.sqlite');
+    const client = new DatabaseSync(file);
+    const own = names.findIndex((n) => n.endsWith('_coordinator_config_colon'));
+    migrate(drizzle({ client }), { migrationsFolder: migrationsFolder(names.slice(0, own)) });
+    const written = fc.sample(settings, 300);
+    const row = (id: string, preference: string | null) =>
+      insert(client, 'crd_coordinators', {
+        id,
+        host_tag: 'prj_1',
+        created_by: 'usr_1',
+        device_id: 'dsp_1',
+        cwd: '/repo',
+        status: 'open',
+        router_mode: 'isolated',
+        features: '{}',
+        defaults: '{}',
+        router_state: 'idle',
+        router_state_since: T0,
+        created_at: T0,
+        updated_at: T0,
+        preference,
+      });
+    written.forEach((each, i) => row(`crd_${i}`, json(held(each, (text) => resolveSlashed(text, catalog)))));
+    row('crd_none', null);
+    const before = rowsOf(client, 'crd_coordinators');
+    client.close();
+
+    const db = openDatabase(file, { migrationsFolder: ALL_MIGRATIONS });
+    try {
+      const after = rowsOf(db.$client, 'crd_coordinators');
+      expect(after.map((r) => ({ ...r, preference: null }))).toEqual(before.map((r) => ({ ...r, preference: null })));
+      const preference = new Map(after.map((r) => [r.id, r.preference as string | null]));
+      expect(preference.get('crd_none')).toBeNull();
+      written.forEach((each, i) => {
+        const now = JSON.parse(preference.get(`crd_${i}`)!);
+        // What was chosen stays as it is, the words are the update's.
+        expect(now).toEqual(held(each, (text) => ({ ...resolveSlashed(text, catalog), text: toColon(text) })));
+        // And they are read as the same choice.
+        const choices = (resolve: (text: string) => { choice: unknown }) => held(each, (text) => resolve(text).choice);
+        expect(choices((text) => resolveModel(toColon(text), catalog))).toEqual(choices((text) => resolveSlashed(text, catalog)));
+      });
+      expect(rowsOf(db.$client, 'coordinator_config_rewrite')).toEqual([{ id: 1, remaining: null }]);
+    } finally {
+      db.$client.close();
+    }
+  });
 });

@@ -17,7 +17,7 @@ tags:
 
 Server 管理者先按[部署说明](deployment.md#多设备安装与升级入口)配置 `VIBENCH_PUBLIC_URL`，让 `/dispatcher/install.sh`、`/dispatcher/download/<平台>`、`/cli/download/<平台>`、`/dispatcher/pair` 和 `/dispatcher/ws` 在这个地址可用，并编译匹配当前 Server 的 Dispatcher。地址必须是新设备能访问的 HTTP(S) 地址；`localhost`、`127.0.0.1` 和 `.localhost` 域名只指向访问者自己，不能当作跨设备入口。局域网以外使用 HTTPS 或可信私有网络。安装版 live 通过独立的子设备入口提供这些路径，浏览器入口仍对 `/dispatcher/*` 返回 404（见下一节）。
 
-主机是安装版（`vibench setup` 装的）时，不用设环境变量，见下一节「安装版的子设备入口」。
+主机是安装版（`~/.vibench/bin/vibench setup` 装的）时，不用设环境变量，见下一节「安装版的子设备入口」。
 
 在新 Mac 上登录要长期运行 Dispatcher 的用户，打开终端执行安装；服务属于这个用户的 GUI 登录会话，注销后不保证继续运行，重新登录会自动启动。无需 sudo。macOS 的 `curl`、`shasum` 和 `launchctl` 用于安装。不要用另一个管理员账号代装。Linux 见下一节。
 
@@ -51,7 +51,7 @@ systemctl --user stop vibench-dispatcher       # 停掉
 | 设备重启后告诉 Router | 不报 |
 | `vibench` 命令行 | Agent 用的和客户端命令都能用；`setup`、`status`、`upgrade` 这些管理主机的命令拒绝执行 |
 
-**程序从哪来**：主机的安装包里只有 Mac 的程序。主机是稳定版时，设备向主机要，主机给出版本号、协议版本和 SHA-256，再跳转到 GitHub 上同一个版本的文件，所以设备要能访问 GitHub，主机也要能访问（SHA-256 从那里读）。这些程序由 GitHub 在版本公开之后才打，刚公开的一段时间里还没有：安装命令会说还没准备好、什么都不装，过一会儿重跑；已经接入的设备每 10 分钟自己再试；内容和主机给的 SHA-256 对不上就不装。两个程序共约 236 MB，下载在兑换配对码之前，而配对码 15 分钟过期：平均不到约 260 KB/s 的网络装不完，要换快一点的网络或代理再试。主机是本地构建的版本时由主机自己发，程序由 `vibench upgrade --from` 从包旁边带进来，没有时安装命令会说明先在主机上装稳定版（见[部署说明](deployment.md#设备程序)）。
+**程序从哪来**：主机的安装包里只有 Mac 的程序。主机是稳定版时，设备向主机要，主机给出版本号、协议版本和 SHA-256，再跳转到 GitHub 上同一个版本的文件，所以设备要能访问 GitHub，主机也要能访问（SHA-256 从那里读）。这些程序由 GitHub 在版本公开之后才打，刚公开的一段时间里还没有：安装命令会说还没准备好、什么都不装，过一会儿重跑；已经接入的设备每 10 分钟自己再试；内容和主机给的 SHA-256 对不上就不装。两个程序共约 236 MB，下载在兑换配对码之前，而配对码 15 分钟过期：平均不到约 260 KB/s 的网络装不完，要换快一点的网络或代理再试。主机是本地构建的版本时由主机自己发，程序由 `~/.vibench/bin/vibench upgrade --from` 从包旁边带进来，没有时安装命令会说明先在主机上装稳定版（见[部署说明](deployment.md#设备程序)）。
 
 `<根目录>` 默认也是 `~/.vibench`，布局和 Mac 相同。
 
@@ -68,21 +68,21 @@ Intel 芯片的 Mac 只能当设备，不能当主机。要 macOS 15 及以上�
 
 ## 安装版的子设备入口
 
-安装版的 Server 平时只监听 127.0.0.1。要接子设备，在主机上给它开第二个入口（spec T11、D1）：
+安装版的 Server 平时只监听 127.0.0.1。以下命令按默认安装目录写，安装位置不同请换成对应设备的实际路径。要接子设备，在主机上给它开第二个入口（spec T11、D1）：
 
 ```sh
-vibench config set devices.bind 100.101.102.103                 # 这台 Mac 自己的一个 IP，通常是 tailnet 地址
-vibench config set devices.public_url http://100.101.102.103:4631  # 子设备连主机用的地址，也可以写 tailnet 主机名
-vibench service restart server
-vibench status                                                   # 「子设备入口：监听 100.101.102.103:4631」
+~/.vibench/bin/vibench config set devices.bind 100.101.102.103                 # 这台 Mac 自己的一个 IP，通常是 tailnet 地址
+~/.vibench/bin/vibench config set devices.public_url http://100.101.102.103:4631  # 子设备连主机用的地址，也可以写 tailnet 主机名
+~/.vibench/bin/vibench service restart server
+~/.vibench/bin/vibench status                                                   # 「子设备入口：监听 100.101.102.103:4631」
 ```
 
 - 这个入口（`devices.port`，默认 4631）提供 `/dispatcher/*`（含 WebSocket）、`/cli/download/*`、`/agent/v1/*` 和 `/healthz`。在 `/api` 下，只开放命令行的申请、轮询，以及用客户端令牌按权限读项目、Workbench、Issue 选项、登录信息、上传附件、创建 Issue（可请求启动）和退出。子设备上的做事会话通过这个入口可以读 Issue 和写评论（`/agent/v1`）；带会话头的 `/api` 请求返回 404，因此无法在这里建草稿。带 cookie 的 `/api` 请求、密码登录、批准页和账号管理在这里都返回 404。
-- 在另一台能访问该地址的设备上运行 `vibench login --server http://<主机 tailnet 地址>:4631`。用已登录的主机浏览器或手机核对验证码并批准，终端轮询领取令牌。
+- 在另一台能访问该地址且已安装命令行的设备上运行 `~/.vibench/bin/vibench login --server http://<主机 tailnet 地址>:4631`。用已登录的主机浏览器或手机核对验证码并批准，终端轮询领取令牌。
 - `devices.bind` 必须是这台 Mac 的一个具体 IP。`0.0.0.0`、`::` 会在所有网卡上开，要加 `--allow-any`。不在 Tailscale 网段（`100.64.0.0/10`、`fd7a:115c:a1e0::/48`）的地址会提示：入口默认是明文 HTTP，Dispatcher 的令牌和会话内容会以明文经过那个网络，要确认（或 `--yes`）。tailnet 里的流量由 Tailscale 加密。
 - `devices.public_url` 就是 Server 的 `VIBENCH_PUBLIC_URL`：设备页据它生成安装命令，子设备的会话用它连 Server。设了 `devices.bind` 而没设它时，命令会提示下一步。
 - 子设备装上的 Dispatcher 和命令行都从这个入口下载，和主机同一个版本；主机升级或回滚之后，子设备的 Dispatcher 在协议版本变了时自我更新，命令行在下次运行时跟上。回合 git 改动查询要求协议 v21，升级后要确认主设备和子设备的 Dispatcher 都已重新连上。
-- 端口绑不上（地址不是本机的、端口被占）不影响 Server 的其他部分，它每 10 秒重试；`vibench status` 显示原因。
+- 端口绑不上（地址不是本机的、端口被占）不影响 Server 的其他部分，它每 10 秒重试；`~/.vibench/bin/vibench status` 显示原因。
 - 不想开第二个监听器时，仍可以照下文 dev 的做法用 `tailscale serve --tcp` 把 Server 主端口转出去，再把 `devices.public_url` 指向转发地址。经该地址访问时适用主端口的规则，子设备上的做事会话可以用自己的凭据在本项目建草稿。
 
 ## 子设备 TLS 入口
@@ -90,18 +90,18 @@ vibench status                                                   # 「子设备�
 子设备的 Claude API 默认关闭。若需开放，准备一组受客户端信任的 TLS 证书链与私钥（PEM 文件），证书的 SAN 要匹配子设备访问的地址，私钥仅给运行主机服务的账号读取权限。在主机上将设备入口绑定到一个具体的私网 IP，并配置对应的 HTTPS 地址。
 
 ```sh
-vibench config set devices.bind 100.101.102.103
-vibench config set devices.tls_cert /绝对路径/fullchain.pem
-vibench config set devices.tls_key /绝对路径/privkey.pem
-vibench config set devices.public_url https://mini.example.net:4631
-vibench config set devices.claude_api true
-vibench service restart server
-vibench status
+~/.vibench/bin/vibench config set devices.bind 100.101.102.103
+~/.vibench/bin/vibench config set devices.tls_cert /绝对路径/fullchain.pem
+~/.vibench/bin/vibench config set devices.tls_key /绝对路径/privkey.pem
+~/.vibench/bin/vibench config set devices.public_url https://mini.example.net:4631
+~/.vibench/bin/vibench config set devices.claude_api true
+~/.vibench/bin/vibench service restart server
+~/.vibench/bin/vibench status
 ```
 
 子设备直接连接此监听器，由 Server 终止 TLS 并校验配对令牌。子设备正常校验证书链和主机名。入口改成 HTTPS 后，旧子设备可保留令牌与设备 ID，将自己 `dispatcher.toml` 中的 `server_url` 改成上述 HTTPS 地址，再重启该设备的 Dispatcher。**改 `server_url` 的主机或端口之前先挪设备库**：设备库在 `<根目录>/dispatcher/<设备 id>@<Server 的主机_端口>/sessions.sqlite`，目录名里带着 Server 的地址，改了主机或端口 Dispatcher 就换到一个新目录、建一个新的空设备库，Server 看到设备库的 ID 变了，会把这台设备上还没结束的 Coordinator 会话记成「设备上的记录丢了」（Issue 的会话不受影响）。要保留它们：停 Dispatcher，把旧目录里的 `sessions.sqlite`、`sessions.sqlite-wal`、`sessions.sqlite-shm` 三个文件挪到新目录（目录名按新地址，下划线代替端口前的冒号；新地址用协议的默认端口（`https://host` 不写端口）时目录名里没有端口，是 `<设备 id>@<host>`，不要多写 `_443`；新目录还没有就先建，权限 0700），再改 `server_url`、重启。只改协议（`http` 换 `https`）不换主机和端口的不用挪。新子设备使用设备页生成的 HTTPS 安装命令。若证书或私钥配置不全、读不到或装载失败，设备入口关闭并在 Server 日志记录原因，本机入口照常运行。
 
-刷新设备的 Claude API 探测，确认 `provider: "api"` 已就绪。开启开关但未配置 TLS、TLS 在其他代理终止后以明文进入 Server、通配绑定、普通 LAN 明文、经主端口转发，都会拒绝发送 Key。回退时执行 `vibench config set devices.claude_api false`、`vibench service restart server`，原 TLS 入口继续提供订阅和 Codex。若也要取消 TLS，先确认子设备应使用的地址，再取消两个 PEM 路径并重启 Server。
+刷新设备的 Claude API 探测，确认 `provider: "api"` 已就绪。开启开关但未配置 TLS、TLS 在其他代理终止后以明文进入 Server、通配绑定、普通 LAN 明文、经主端口转发，都会拒绝发送 Key。回退时执行 `~/.vibench/bin/vibench config set devices.claude_api false`、`~/.vibench/bin/vibench service restart server`，原 TLS 入口继续提供订阅和 Codex。若也要取消 TLS，先确认子设备应使用的地址，再取消两个 PEM 路径并重启 Server。
 
 ## 安装、重跑和重新配对
 
@@ -186,7 +186,7 @@ Git 服务端判断的是是否非快进，而不是客户端有没有写 `-f`�
 
 ## 自动升级
 
-主机有 Linux 或 Intel Mac 设备时，新版公开后要等它们的程序也好了才提示主机更新，最多等 24 小时。点「检查更新」看得到在等什么，不想等就在主机的终端运行 `vibench upgrade`，这些设备可能要等程序好了才能重新连上。
+主机有 Linux 或 Intel Mac 设备时，新版公开后要等它们的程序也好了才提示主机更新，最多等 24 小时。点「检查更新」看得到在等什么，不想等就在主机的终端运行 `~/.vibench/bin/vibench upgrade`，这些设备可能要等程序好了才能重新连上。
 
 安装命令写入 `auto_update = true`。Server 在握手时发现协议不兼容，会通知期望版本，设备从同一 Server 下载二进制，核对协议头及 SHA-256，然后原子替换自身并以非零退出，由 launchd（Linux 上是 systemd）重启。没有协议变化的普通发布不会自动触发下载。自动升级只换二进制，不重写后台服务的 plist 或单元文件。主 Mac 原来以 process-compose 运行的 Dispatcher 默认不自动升级，继续沿用原来的更新方式。实测（2026-11-15，live 从协议 17 升到 18）：node 在 Server 重启后 12 秒内自己下载、替换、由 launchd 重启并重连，没人动手。
 

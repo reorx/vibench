@@ -167,7 +167,14 @@ describe('record_decision', () => {
       text: expect.stringContaining('D1'),
     });
     expect(w.db.select().from(crdDecisions).all()).toEqual([
-      expect.objectContaining({ coordinatorId: id, n: 1, chose: 'Stripe', by: 'user', links: ['E:1'], createdEntry: 2 }),
+      expect.objectContaining({
+        coordinatorId: id,
+        n: 1,
+        chose: 'Stripe',
+        by: 'user',
+        links: ['E:1'],
+        createdEntry: 2,
+      }),
     ]);
     expect(lastCall(w, id)).toMatchObject({ links: ['D1'] });
     expect(w.call(sent, 'record_decision', { chose: 'B', why: 'c' })).toMatchObject({
@@ -307,10 +314,12 @@ describe('the tools as the Router sees them', () => {
       expect(JSON.stringify(schema)).not.toContain('$ref');
       // Optional is "may be left out", never "may be null".
       expect(JSON.stringify(schema)).not.toContain('"null"');
+      // This command's usage and examples belong exclusively to the marked user batch.
       for (const [name, property] of Object.entries(
         (schema.properties ?? {}) as Record<string, { description?: string }>,
       ))
-        expect(property.description, `${tool.name}.${name}`).toEqual(expect.any(String));
+        if (tool.name === 'broadcast_models') expect(property.description).toBeUndefined();
+        else expect(property.description, `${tool.name}.${name}`).toEqual(expect.any(String));
     }
     const write = tools.find((tool) => tool.name === 'write_status')!;
     expect(write.inputSchema.required ?? []).toEqual([]);
@@ -369,20 +378,31 @@ it('translates only the entry arguments of historical calls for display', () => 
 for (const outcome of ['ok', 'throw', 'reject', 'fill', 'rollback']) {
   it('host callbacks follow the outer commit: ' + outcome, async () => {
     const seen: string[] = [];
-    const { w, id, sent } = await processing({ hostTools: [{ for: 'all', tool: {
-      ...probe,
-      handler(_, { afterCommit, coordinator }) {
-        afterCommit(() => { throw Error('publish failed'); });
-        afterCommit(() => seen.push(coordinator.id));
-        if (outcome === 'throw') throw Error('handler failed');
-        if (outcome === 'reject') return { committedRefusal: { kind: 'worker_not_working' } };
-        return { text: 'done' };
-      },
-    } }] });
+    const { w, id, sent } = await processing({
+      hostTools: [
+        {
+          for: 'all',
+          tool: {
+            ...probe,
+            handler(_, { afterCommit, coordinator }) {
+              afterCommit(() => {
+                throw Error('publish failed');
+              });
+              afterCommit(() => seen.push(coordinator.id));
+              if (outcome === 'throw') throw Error('handler failed');
+              if (outcome === 'reject') return { committedRefusal: { kind: 'worker_not_working' } };
+              return { text: 'done' };
+            },
+          },
+        },
+      ],
+    });
     const call = () => w.call(sent, 'probe');
     if (outcome === 'fill' || outcome === 'rollback') {
       if (outcome === 'fill') {
-        w.client.exec("CREATE TRIGGER fail_fill BEFORE UPDATE ON crd_entries BEGIN SELECT RAISE(ABORT, 'fill failed'); END");
+        w.client.exec(
+          "CREATE TRIGGER fail_fill BEFORE UPDATE ON crd_entries BEGIN SELECT RAISE(ABORT, 'fill failed'); END",
+        );
       } else {
         w.client.exec(`PRAGMA foreign_keys = ON;
           CREATE TABLE pending (id TEXT REFERENCES crd_coordinators(id) DEFERRABLE INITIALLY DEFERRED);

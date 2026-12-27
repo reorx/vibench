@@ -7,9 +7,10 @@ import { ApiFault, CautionBox } from '@/components/panel.tsx';
 import { Button } from '@/components/ui/button';
 import { GeminiQuota, ProviderStatus, useProviderStatus } from '@/features/agents/ProviderStatus.tsx';
 import { latestName } from '@/lib/agent-picker.ts';
-import type { AgentSelection, ClaudeProvider } from '@/lib/api/types.ts';
+import type { AgentModel, AgentSelection, ClaudeProvider } from '@/lib/api/types.ts';
 import { directoryEntry, providerOf, providerLabel } from '@/lib/claude-provider.ts';
 import { SIGNAL_BOX_AGENTS } from '@/lib/device-error.ts';
+import { byProvider } from '@/lib/pi-models.ts';
 import { selectionIssue } from '@/lib/selection-problem.ts';
 
 /** The agents and models of the device a session will run on: `deviceId` when chosen, the project's master otherwise. */
@@ -41,7 +42,7 @@ export function useDeviceDirectory(deviceId: string | undefined, projectId?: str
 export { agentLabel } from '@/lib/labels.ts';
 
 /**
- * agents: the agents offered (both unless told; the side agent's model is Claude only).
+ * agents: the agents offered (the three an issue runs on unless told; the side agent's model is Claude only).
  * effortOptional: no effort is offered as the model's own default instead of asking for one.
  * legend: what the choice is for, when a form has another one (the verification agent of the issue form).
  */
@@ -102,7 +103,7 @@ export function AgentSelector({
           label="Agent"
           value={value?.agent ?? ''}
           onChange={(agent) => {
-            if (agent === 'claude' || agent === 'codex' || agent === 'agy')
+            if (agent === 'claude' || agent === 'codex' || agent === 'agy' || agent === 'pi')
               pickProvider(agent, agent === 'claude' ? 'subscription' : null);
           }}
         >
@@ -114,6 +115,7 @@ export function AgentSelector({
           {agents.includes('claude') && <option value="claude">Claude Code</option>}
           {agents.includes('codex') && <option value="codex">Codex</option>}
           {agents.includes('agy') && <option value="agy">Antigravity</option>}
+          {agents.includes('pi') && <option value="pi">Pi</option>}
         </Choice>
         {!providerLocked && value?.agent === 'claude' && (
           <Choice
@@ -144,11 +146,15 @@ export function AgentSelector({
           onChange={(model) => pickModel(model)}
         >
           {!model && <option value={value?.model ?? ''}>{(value && latestName(value)) || value?.model || '请选择模型'}</option>}
-          {models.map((m) => (
-            <option key={m.id} value={m.id}>
-              {m.displayName} · {m.id}
-            </option>
-          ))}
+          {value?.agent === 'pi' ? (
+            byProvider(models).map(([provider, held]) => (
+              <optgroup key={provider} label={provider}>
+                <ModelOptions models={held} />
+              </optgroup>
+            ))
+          ) : (
+            <ModelOptions models={models} />
+          )}
         </Choice>
         <Choice
           id={`${id}-effort`}
@@ -216,6 +222,13 @@ export function AgentSelector({
     </fieldset>
   );
 }
+
+const ModelOptions = ({ models }: { models: AgentModel[] }) =>
+  models.map((model) => (
+    <option key={model.id} value={model.id}>
+      {model.displayName} · {model.id}
+    </option>
+  ));
 
 function Choice({
   id,

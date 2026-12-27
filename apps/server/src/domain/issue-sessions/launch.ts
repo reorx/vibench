@@ -18,6 +18,7 @@ import { newId } from '../../ids.ts';
 import type { CliLocator } from '../agent-access.ts';
 import type { AgentSelection } from '../agent-selection.ts';
 import { recordActivity, planTitle } from './activities.ts';
+import { issueAgent } from './agents.ts';
 import { clearAttention } from './attention.ts';
 import type { Delivered } from '../attachment-delivery.ts';
 import { assertClaudeAllowed } from '../claude-guard.ts';
@@ -357,7 +358,7 @@ export function startOnDevice(
     .values({
       id: newId('ses'),
       issueId,
-      agent: selection.agent,
+      agent: issueAgent(selection.agent),
       model: selection.model,
       effort: selection.effort ?? null,
       role: 'coding',
@@ -668,7 +669,7 @@ export function appendOnDevice(
       source: append.source,
       purpose: append.purpose ?? null,
       deviceId: placement.deviceId,
-      agent: selection.agent,
+      agent: issueAgent(selection.agent),
       model: selection.model,
       effort: selection.effort,
       provider: selection.agent === 'claude' ? (selection.provider ?? 'subscription') : null,

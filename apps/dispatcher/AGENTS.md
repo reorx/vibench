@@ -1,6 +1,6 @@
 # Dispatcher
 
-运行在用户机器上的程序：连接 Server，执行它下发的命令，通过 Claude Agent SDK、Codex app-server 或 agy 的 ACP 驱动 Agent。会话（`as_` 开头）由会话包跑在设备库上，事件进设备库、由设备侧同步推给 Server，不再有原始事件经连接上报。交付物是一个用 Bun 编译的单个二进制文件。
+运行在用户机器上的程序：连接 Server，执行它下发的命令，通过 Claude Agent SDK、Codex app-server、agy 的 ACP 或 Pi 的 RPC 驱动 Agent。会话（`as_` 开头）由会话包跑在设备库上，事件进设备库、由设备侧同步推给 Server，不再有原始事件经连接上报。交付物是一个用 Bun 编译的单个二进制文件。
 
 本文只留在这个目录里做任何改动都要守的规则。某一块的实现细节、测试写法和真实检查写进实现说明，这里最多留一句规则和节名。其余在这几处：
 
@@ -31,6 +31,7 @@
 | `src/main.ts`、`signals.ts` | 入口：`ssh-gate`、`--help`、`--version` 先处理，再过根目录守卫，然后分到 `service`、`pair` 或运行。SIGTERM、SIGINT 走 `shutdown`。 |
 | `src/home.ts`、`config.ts`、`version.ts` | 根目录与守卫（布局在 `@vibench/home`）；配置（TOML 加环境变量，环境变量优先，格式见 `dispatcher.example.toml`）；版本号（二进制旁边的 `.version` 文件，没有就用编译时的）。 |
 | `src/dispatcher.ts` | 把连接、设备的会话和命令处理接在一起：hello、命令分发、停机。旧版留下的 `sessions/*.jsonl` 不读、不发、不删（手工清理，`kb/next-up.md`）。 |
+| `src/performance.ts` | 设备性能记录。启动各段、命令和按需录制见实现说明「设备性能记录」。记录只用固定名称，不传入命令正文、路径或错误原文。 |
 | `src/connection.ts` | WebSocket：握手、存活检查、断线重连、致命错误。各关闭码的处理见协议文档「建立连接」。 |
 | `src/event-log.ts` | 给会话事件编 seq、打时间，马上交给出口（本地 runner 接会话包）。不存、不重发、不上连接。 |
 | `src/orphans.ts`、`monitor.ts` | Agent 进程组的登记（`<state_dir>/agent-processes/<pid>.json`）、对账和按组结束，启动时清理上一个进程留下的；`ProcessMonitor` 定时采样登记过的进程组和整机资源，发 `monitor.state`。 |
@@ -38,14 +39,15 @@
 | `src/session-store.ts`、`local-runner.ts`、`device-sessions.ts` | 设备自己运行的会话（`sessions.*`）：设备库 `<state_dir>/sessions.sqlite` 的打开、迁移、坏库挪开；本地 runner（唯一的 `SessionManager`，`as_runs`）；会话包和设备侧同步接到连接上。启动顺序和写库失败（D22）见实现说明「设备自己运行的会话（v27）」。 |
 | `src/process-table.ts` | 进程表：macOS 用 `ps`，Linux 读 `/proc`；进程的身份怎么比（`sameProcess`）。 |
 | `src/privacy.ts` | macOS 隐私授权（TCC）的探测和打开 Agent 的期限。 |
-| `src/agents/` | `interface.ts`（Driver 接口）、`registry.ts`（按 Agent ID 选 Driver；会话快照由 Server 传入，不从进程环境替代用户选择）、`environment.ts`（Agent 和 git 进程的环境）、`priority.ts`（Agent 跑的命令、codex 和 agy 降一档优先级，见实现说明「进程的优先级」）、`kill-guard.ts` 和 `kill-guard.sh`（会话里的 `pkill`、`killall`）、`own-program.ts`（往 `state_dir` 写给 Agent 用的小程序）、`mcp.ts`（会话的 MCP 服务：允许的主机、NO_PROXY 的主机、凭据变量的检查）、`mcp-relay.ts`（MCP 中继：Server 连不上时扣住会话的 MCP 调用）、`stdio-rpc.ts`（Codex 和 agy 共用的 stdio JSON-RPC 与进程的起停）、`maintenance.ts` 和 `releases.ts`（三家共用的版本检查与更新）、`run-command.ts`（跑一条命令到结束）、`process-group.ts`（按组结束进程）。 |
+| `src/agents/` | `interface.ts`（Driver 接口）、`registry.ts`（按 Agent ID 选 Driver；会话快照由 Server 传入，不从进程环境替代用户选择）、`environment.ts`（Agent 和 git 进程的环境）、`priority.ts`（Agent 跑的命令、codex 和 agy 降一档优先级，见实现说明「进程的优先级」）、`kill-guard.ts` 和 `kill-guard.sh`（会话里的 `pkill`、`killall`）、`own-program.ts`（往 `state_dir` 写给 Agent 用的小程序）、`mcp.ts`（会话的 MCP 服务：允许的主机、NO_PROXY 的主机、凭据变量的检查）、`mcp-relay.ts`（MCP 中继：Server 连不上时扣住会话的 MCP 调用）、`stdio-process.ts`（Codex、agy 和 Pi 共用的进程起停与分帧）、`stdio-rpc.ts`（它上面 Codex 和 agy 共用的 JSON-RPC）、`maintenance.ts` 和 `releases.ts`（四家共用的版本检查与更新）、`run-command.ts`（跑一条命令到结束）、`process-group.ts`（按组结束进程）。 |
 | `src/agents/claude/` | `sdk-driver.ts` 是唯一引用 Agent SDK 的模块；`process.ts`、`guard.ts`、`proxy.ts` 管进程组、halt 门禁和代理；`runtime.ts` 翻译 `claudeRuntime`；`inspect.ts` 是 `agent.inspect`；`transcript.ts` 算会话记录的位置。 |
 | `src/agents/codex/` | `driver.ts`、`inspect.ts`、`handshake.ts`、`contracts.ts`、`transport.ts`，见下面「Codex」。 |
 | `src/agents/agy/` | `driver.ts`、`handshake.ts`、`process.ts`、`turns.ts`、`updates.ts`、`models.ts`、`inspect.ts`，见下面「agy」。 |
+| `src/agents/pi/` | `driver.ts`、`process.ts`、`rpc.ts`、`turns.ts`、`updates.ts`、`extension.ts`、`vibench.ts`（在 Pi 里运行的扩展）、`models.ts`、`inspect.ts`，见下面「Pi」。 |
 | `src/commands/` | `repo.*`、`fs.*`（列文件夹的在 `folders.ts`）、`dialog.*`、`attachment.*`、`worktree.*`、`access.*`、`device.check`、`process.end`。运行 git 一律经 `src/git.ts`。 |
 | `src/pair.ts`、`identity.ts`、`service.ts`、`systemd.ts`、`self-update.ts`、`download.ts`、`ssh-gate.ts` | 配对、设备身份（SSH 密钥）、`service install`（launchd，Linux 上是 `systemd.ts`）、自动升级、下载校验、SSH 访问闸门。 |
 | `src/herdr/` | herdr 桥（`socket.ts`、`normalize.ts`、`bridge.ts`）和 control 终端（`terminal.ts`、`pane-size.ts`）。 |
-| `test/support/` | 假 Server（读协议的示例消息）、假驱动、假 SDK、假 codex、假 agy、假 herdr。 |
+| `test/support/` | 假 Server（读协议的示例消息）、假驱动、假 SDK、假 codex、假 agy、假 Pi、假 herdr；`pi-stubs.ts` 是给真实的 Pi 用的替身模型、替身工具和临时的 HOME。 |
 
 - **命令**（在本目录）：`pnpm test`（只跑一个文件用 `pnpm test test/<文件>`）、`pnpm typecheck`、`pnpm build`（编译到 `dist/vibench-dispatcher`）、`pnpm build:<平台>`（`darwin-x64`、`linux-x64`、`linux-arm64`，编译到 `dist/<平台>/`；`darwin-x64` 的签名是失效的，重新签名后才能运行）。
 - **真实检查不在 `pnpm test` 里**：真实 claude 的驱动测试、编译后的全流程、长挂起和运行方式探针，命令、用时和输出位置在实现说明「真实 claude 的检查」；Codex、Reporter、herdr 的在各自的节。`scripts/e2e-real.ts` 和 `scripts/long-hold.ts` 用 `sessions.*`、会话副本和业务通知核对编译出的二进制，纳入类型检查。
@@ -84,7 +86,7 @@
 - **进程登记与结束（v18）**：发信号只对本 `state_dir` 里登记过、pid 和启动时间都对得上的进程组，不按命令行找、不扫全机；组长不在的还要用登记的 `seenAt` 证明是原来那一组，证明不了就不动。新加启动 Agent 进程的地方（探测进程也算）要经 `RecordProcess` 登记。读登记一律先列记录、后取进程表。哪个进程不属于会话由 Server 判断，Dispatcher 只报 `sessionId` 和 `held`。测试的替身进程组用 `detached` 的 `sleep`，登记目录用临时目录。（「进程登记与监控（v18）」）
 - **会话里的 `pkill`、`killall`**：会话的 `PATH` 最前面是守卫脚本，匹配到不是本会话启动的进程就一个都不停。Codex 的命令另外要在 thread 的配置里设 `PATH`，值只能用 app-server 自己答的，否则 `apply_patch` 会找不到。拿不准的一律拦下，不放行；测试和试验的匹配模式只用自己临时目录里的标记。（「会话里按名字结束进程的守卫」）
 - **设备自己运行的会话（v27，`sessions.*`）**：所有会话（`as_` 开头，Issue 的和 Coordinator 的）在这里用会话包跑在设备库 `<state_dir>/sessions.sqlite` 上，库是它们唯一的事件日志（`EventLog` 只编号、不存）；没有别的路径：协议里没有 `session.*` 命令、`event`、`ack`。库打不开、迁移失败、触发器不全或运行中写库失败时（D22）Dispatcher 照常运行，只是不带会话包（`sessions.*` 回 `store_unavailable`、hello 报 `unavailable`），不要让它变成整个进程起不来；库损坏时只把 `sessions.sqlite`、`-wal`、`-shm` 三个文件各自改名加 `.corrupt-<UTC>`，不用通配符、不删。开库后在别的写入之前先 `markBoot`；启动的顺序固定（清孤儿 → 开库 → 会话包和同步 → 补 `as_runs` 的 `session.ended` → `attachLocal` → tick → 连 Server），补 `session.ended` 必须在整理之前，否则正在送的输入会变成 `input_unknown`。关库一律 `close(true)`。设备库、备份和坏库的权限都是 0600，MCP 凭据（`as_secrets`）、Claude API Key 不进日志；不要在 Dispatcher 里写认识 Issue、Coordinator 的代码，设备库里的表名 `as_` 只是会话包的前缀。**设备侧会话包对 Server 可见的行为变了，就把 `PROTOCOL_VERSION` 加 1**（D26）：子设备只在协议版本不一致时自动升级。（「设备自己运行的会话（v27）」）
-- **只做机械动作的命令**：停后台任务（v16）不检查 task id，停哪条由 Server 决定；附件（v12）只按命令写副本，不记录、不清理、不判断该给 Agent 哪些；`fs.*`（v10、v53）只读文件、列文件夹，不判断产物业务，也不判断哪个是 Project；`device.check` 只读状态，不安装或修改配置；`repo.status/prepare` 只做 git 读取和目录准备。
+- **只做机械动作的命令**：停后台任务（v16）不检查 task id，停哪条由 Server 决定；附件（v12）只按命令写副本，不记录、不清理、不判断该给 Agent 哪些；`fs.*`（v10、v53）只读文件、列文件夹，不判断产物业务，也不判断哪个是 Project；`fs.create`、`fs.replace` 写什么、什么时候写由 Server 决定；`device.check` 只读状态，不安装或修改配置；`repo.status/prepare` 只做 git 读取和目录准备。
 - **worktree（v8）**：只调用 git，不依赖 Worktrunk，不存任何 worktree 状态。比较路径一律先 `realpathSync`（macOS 的临时目录在符号链接 `/var` 下，git 报告的是 `/private/var`），返回给 Server 的 `path` 不做 realpath。`git worktree remove` 不加 `--force` 也会删掉被忽略的文件，所以 `tmp/` 必须在删除之前复制。普通目录先整体移到 `<worktreeRoot>/.removing/` 再去掉 git 登记，成功后和启动时串行清理，只动这里自己生成的目录，不能动还可能回滚的目录。（「worktree 与子设备目录」）
 - **配对、安装与自动升级**：`pair` 不覆盖其他 Server 的或不完整的配置，`--replace` 只换四个身份键、其余每一行原样保留。`service install` 仅由编译二进制执行；bootout 成功不代表 job 已消失，要等 `launchctl print` 退出码 113 再 bootstrap。自升级先换二进制再写 `.version`，源码模式拒绝自替换。（「配对、设备身份与自动升级」「安装（service install）」）
 - **SSH 访问闸门**：`access.*` 先写临时文件再替换，只修改带精确 `vibench:<id>` 标记的 authorized_keys 行。闸门里 Git 与 `/usr/bin/rsync` 按绝对路径执行，不依赖 sshd 的 PATH，不经 shell 解释 `SSH_ORIGINAL_COMMAND`；`ssh-gate` 不过根目录守卫。真实 ssh 的验证先备份真实 authorized_keys，不绕过用户授权。（「设备检查与 SSH 访问闸门」）
@@ -109,3 +111,12 @@
 - **送达未知不重发**，恢复用原会话，失败不新建。
 - 做不到的选项（plan mode、只读权限等）在 `assertSupported` 里以 `capability_unavailable` 拒绝，不悄悄忽略。
 - 真实 agy 花用户的订阅额度：实验用 `gemini-4-neon-low`、临时的 `--gemini-dir` 和 cwd，数着次数，不改 HOME。
+
+## Pi
+
+- **默认直连**：不跟随 `claude_proxy`，不继承代理变量，只认 `pi_proxy`。新加起 Pi 进程的地方都经 `agents/pi/process.ts`。
+- **用用户自己的 `~/.pi/agent`**：不打开 `auth.json`，不改它的配置，不清理它的历史。
+- **打开以后先核对再发消息**：型号、档位不对时 Pi 会悄悄换成别的。改启动参数、报到或核对之前先读实现说明「Pi」。
+- **`vibench.ts` 在 Pi 里运行**：以文字形式带进二进制，只能引用 `node:` 模块，不引用仓库里的别的文件。
+- 回合由驱动认（`turns.ts`），送达未知不重发，做不到的选项以 `capability_unavailable` 拒绝。
+- **测试和试验里真实的 `pi` 只对着替身模型、在临时的 HOME 里跑**（`test/support/pi-stubs.ts`），不对用户的 Pi 运行 `pi update`。升级 Pi 以后跑 `scripts/pi-surface.ts`。

@@ -262,7 +262,7 @@ export class DeviceService {
   /** Also for a removed device, whose last view is still pushed. */
   private agentsOf(device: DeviceRow): DeviceAgent[] {
     const deviceId = device.id;
-    return (['claude', 'codex', 'agy'] as const).map((agent) => {
+    return (['claude', 'codex', 'agy', 'pi'] as const).map((agent) => {
       const stored = this.storedAgent(deviceId, agent);
       return {
         agent,

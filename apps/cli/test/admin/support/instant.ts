@@ -32,8 +32,8 @@ import { listedLaunchd } from './listed-launchd.ts';
 const read = (path: string) => JSON.parse(readFileSync(path, 'utf8')) as FakeDatabase;
 const migrationsOf = (dir: string) => readdirSync(join(dir, 'server', 'drizzle')).length;
 
-/** support/package/db-tools.mjs, in this process. */
-function instantDbTools(): DbTools {
+/** support/package/db-tools.mjs of the version in `versionDir`, in this process. */
+function instantDbTools(versionDir: string): DbTools {
   return {
     snapshot(database, dir) {
       mkdirSync(dir, { recursive: true });
@@ -46,6 +46,11 @@ function instantDbTools(): DbTools {
       existsSync(store)
         ? { migrations: read(store).migrations, lastAppliedAt: read(store).appliedAt ?? new Date(0).toISOString() }
         : { migrations: 0, lastAppliedAt: null },
+    endDeviceSessions: () => ({ ended: 0 }),
+    projectPaths(database) {
+      if (!existsSync(versionDir)) throw new Error(`no db-tools in ${versionDir}`);
+      return { paths: read(database).projects ?? [] };
+    },
     migrateCheck: (_copy, folder) => ({ applied: [], migrations: readdirSync(folder).length, migrationsDir: folder }),
   };
 }

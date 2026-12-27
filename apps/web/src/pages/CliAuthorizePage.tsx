@@ -75,7 +75,7 @@ function Authorization({ code }: { code: string | undefined }) {
       return (
         <section className="space-y-3">
           <p className="text-[0.9375rem] leading-relaxed">
-            在终端里运行 <code className="font-mono text-[0.8125rem]">vibench login</code>
+            在终端里运行 <code className="font-mono text-[0.8125rem]">~/.vibench/bin/vibench login</code>
             ，它会打印批准链接和验证码。打不开链接时，在这里输入验证码。
           </p>
           {state.invalid !== undefined && (
@@ -103,8 +103,8 @@ function Authorization({ code }: { code: string | undefined }) {
             <p className="font-semibold">验证码已失效</p>
             <p>
               申请后 20 分钟内有效；过期了，或者验证码不对，都会这样。在终端里重新运行{' '}
-              <code className="font-mono text-[0.8125rem] whitespace-nowrap">vibench login</code>，照它给的验证码输入。终端里还是原来那个验证码的话，申请还没过期，核对一下输的是否一致；要换一个就运行{' '}
-              <code className="font-mono text-[0.8125rem] whitespace-nowrap">vibench login --new</code>。
+              <code className="font-mono text-[0.8125rem] [overflow-wrap:anywhere]">~/.vibench/bin/vibench login</code>，照它给的验证码输入。终端里还是原来那个验证码的话，申请还没过期，核对一下输的是否一致；要换一个就运行{' '}
+              <code className="font-mono text-[0.8125rem] [overflow-wrap:anywhere]">~/.vibench/bin/vibench login --new</code>。
             </p>
           </CautionBox>
           <UserCodeForm />

@@ -33,10 +33,13 @@ const id = z.string().min(1);
 export const relayJoinBody = z.strictObject({
   code: relayInviteSchema,
 }) satisfies z.ZodType<RelayJoinRequest>;
+/** What an Issue can run on. */
 const agentChoiceSchema = z.enum(['claude', 'codex', 'agy']);
+/** With Pi: a device's Agents, a Coordinator's model and the presets. */
+const anyAgentSchema = z.enum(['claude', 'codex', 'agy', 'pi']);
 /** GET /api/devices/:id/agents?agent=: that one alone, without waiting for the others. */
-export const agentQuery = agentChoiceSchema.optional();
-export const agentParam = agentChoiceSchema;
+export const agentQuery = anyAgentSchema.optional();
+export const agentParam = anyAgentSchema;
 
 export const usagePageBody = z
   .object({
@@ -567,7 +570,7 @@ export const createCoordinatorBody = z
     provider: providerField,
     routerMode: coordinatorRouterMode.optional(),
     routerModel: z
-      .strictObject({ agent: agentChoiceSchema, model: filled('Model'), effort: z.string().nullable() })
+      .strictObject({ agent: anyAgentSchema, model: filled('Model'), effort: z.string().nullable() })
       .optional(),
     features: z
       .strictObject({ notify_router: z.boolean().optional(), worker_messages: z.boolean().optional() })
@@ -589,7 +592,7 @@ export const coordinatorRouterThresholdBody = z.strictObject({
 });
 export const coordinatorRouterModelBody = z.union([
   z.strictObject({
-    model: z.strictObject({ agent: agentChoiceSchema, model: filled('Model'), effort: z.string().min(1).nullable() }),
+    model: z.strictObject({ agent: anyAgentSchema, model: filled('Model'), effort: z.string().min(1).nullable() }),
   }),
   z.strictObject({ followFile: z.literal(true) }),
 ]);
@@ -628,6 +631,8 @@ const spot = z.strictObject({
   pageWidth: z.number().optional(),
   shot: z.number().int().min(0).nullable(),
 });
+
+export const coordinatorToolDecisionBody = z.strictObject({ decision: z.enum(['approve', 'reject']) });
 
 /** Blank words are allowed only with attachments (9b), annotations, review or handled; the ids are checked when the words are taken. */
 export const coordinatorMessageBody = z
@@ -862,7 +867,7 @@ export const cliUpdateBody = z
 
 export const saveAgentPresetBody = z
   .object({
-    agent: z.enum(['claude', 'codex', 'agy']),
+    agent: anyAgentSchema,
     provider: providerField,
     model: z
       .string()

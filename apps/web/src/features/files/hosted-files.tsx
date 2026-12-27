@@ -22,6 +22,7 @@ import type { FileRef } from '@/lib/api/types.ts';
 import { inlinePage } from '@/lib/artifact-bundle.ts';
 import { type PageSandbox, type SandboxStatus, SandboxView } from '@/lib/page-sandbox.ts';
 import type { DownloadHandle, DownloadState } from '@/lib/tunnel/download.ts';
+import { DeskView } from './DeskView.tsx';
 import { fileShown, isMarkablePage, Markable, useMarksOver } from './markable.ts';
 import type { SourceBundle } from './source.ts';
 import {
@@ -210,15 +211,17 @@ function SandboxedPage({
       {/* The shell at the sandbox's origin (allow-same-origin keeps it there, so its messages can be told by
           it); the page runs a frame further in, at an opaque origin. No colour scheme set here: the page
           follows the system's, not the app's theme. */}
-      <iframe
-        key={opening}
-        ref={frame}
-        title={`${file.name} 的页面`}
-        src={sandbox.frame}
-        sandbox="allow-scripts allow-same-origin"
-        referrerPolicy="no-referrer"
-        className={cn('min-h-0 w-full flex-1 bg-white', status !== 'rendered' && 'invisible')}
-      />
+      <DeskView>
+        <iframe
+          key={opening}
+          ref={frame}
+          title={`${file.name} 的页面`}
+          src={sandbox.frame}
+          sandbox="allow-scripts allow-same-origin"
+          referrerPolicy="no-referrer"
+          className={cn('min-h-0 w-full flex-1 bg-white', status !== 'rendered' && 'invisible')}
+        />
+      </DeskView>
       {status !== 'rendered' && <div className="absolute inset-x-0 top-0">{LOADING}</div>}
     </div>
   );

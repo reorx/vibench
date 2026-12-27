@@ -216,6 +216,24 @@ it('keeps device free pages out of payloads and preserves all backup and install
   });
 });
 
+it('measures a file database without scanning tables on the server connection', async () => {
+  const dbPath = join(removeAfter(mkdtempSync(join(tmpdir(), 'storage-scan-'))), 'server.sqlite');
+  const s = await startTestServer({ dbPath });
+  const client = s.runtime.db.$client;
+  const prepare = client.prepare.bind(client);
+  const scans: string[] = [];
+  client.prepare = (sql) => {
+    if (/dbstat|sum\(octet_length/i.test(sql)) scans.push(sql);
+    return prepare(sql);
+  };
+  await s.connectDispatcher();
+  await s.runtime.storage.pending(id);
+  const result = s.runtime.storage.view().devices[0]!.result!;
+  expect(result.server!.bytes).toBeGreaterThan(0);
+  expect(result.complete).toBe(true);
+  expect(scans).toEqual([]);
+});
+
 it('reuses the in-flight command; keeps the breakdown on a timeout, restart and offline day', async () => {
   const dbPath = join(removeAfter(mkdtempSync(join(tmpdir(), 'storage-restore-'))), 'server.sqlite');
   const s = await startTestServer({ dbPath });

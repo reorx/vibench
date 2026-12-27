@@ -1,6 +1,6 @@
 # 落地页文案清单
 
-> 由 `landing-design/site/build.py` 从 `copy.toml` 生成，共 199 条，不要直接改这个文件。
+> 由 `landing-design/site/build.py` 从 `copy.toml` 生成，共 200 条，不要直接改这个文件。
 > 润色改 `copy.toml` 里的 `text`，再运行 `python3 landing-design/site/build.py`，页面和这份清单一起更新。
 > 对照位置：打开 `review.html`，页面上每段文字下面标着编号和想传达什么。
 
@@ -23,6 +23,7 @@
 | 编号 | 初稿 | 想传达什么 | 不能变的 |
 |---|---|---|---|
 | `nav.docs` | 文档 | 去同站的文档（/docs） |  |
+| `nav.blog` | 博客 | 去同站的博客（/blog），讲新做法和我们自己怎么用 |  |
 | `nav.github` | GitHub | 去源码 |  |
 | `nav.discord` | Discord | 顶栏和页脚：去社区 | 用户定的（Q185，2026-12-21） |
 | `nav.install` | 安装 | 跳到安装一段 |  |
@@ -198,7 +199,7 @@
 | `install.copied` | 安装遇到问题、想第一时间知道新版本，来 {discord} 找我们。 | 点了「复制」以后命令下面出现的一行，给刚要动手装的人：卡住了去哪问，以后去哪看更新 | 用户定的（Q185，2026-12-21）。{discord} 是链接，文字在 install.copied.link |
 | `install.copied.link` | Discord 社区 | install.copied 里的链接文字 | 用户定的（Q185，2026-12-21） |
 | `install.license` | 源码公开，按 AGPL-3.0 授权。 | 可以自己看、自己改 |  |
-| `install.upgrade` | 以后有新版本，在网页上点一下就能更新，也可以运行 {command}。每一版的说明在 {releases}。 | 以后怎么升级 | {releases} 链接到 GitHub Releases，{command} 是 vibench upgrade。不写当前版本号 |
+| `install.upgrade` | 以后有新版本，在网页上点一下就能更新，也可以运行 {command}。每一版的说明在 {releases}。 | 以后怎么升级 | {releases} 链接到 GitHub Releases，{command} 是 ~/.vibench/bin/vibench upgrade。不写当前版本号 |
 | `copy.button` | 复制 | 复制命令的按钮 |  |
 | `copy.done` | 已复制 | 复制成功 |  |
 | `copy.fail` | 选中再复制 | 浏览器不让自动复制时 |  |

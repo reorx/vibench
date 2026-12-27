@@ -1,4 +1,5 @@
 // Installed-host commands for the Tailscale Serve route and the Server's direct entry.
+import { CLI } from '../display-command.ts';
 import { lookup } from 'node:dns/promises';
 import { existsSync } from 'node:fs';
 import { get } from 'node:https';
@@ -51,8 +52,8 @@ const CERTIFICATE_TIMEOUT_MS = 60_000;
 const APP_BIN = '/Applications/Tailscale.app/Contents/MacOS';
 const DNS_LABEL = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?';
 const DIRECT_URL = new RegExp('^wss://(?:' + DNS_LABEL + '[.])+ts[.]net/vibench/[A-Za-z0-9_-]{8}$');
-const START_SERVER = 'Vibench 的 Server 没在运行：先运行 vibench service start server';
-const RESTART_SERVER = '先运行 vibench service restart server，再运行 vibench direct on';
+const START_SERVER = `Vibench 的 Server 没在运行：先运行 ${CLI} service start server`;
+const RESTART_SERVER = `先运行 ${CLI} service restart server，再运行 ${CLI} direct on`;
 
 const realNetwork: DirectNetwork = {
   probe: (url, ip, timeoutMs) =>
@@ -90,7 +91,7 @@ function setDirect(ctx: AdminContext, address: URL, port: number): void {
   const error = scriptFailure(ran);
   if (error === 'direct_listen_failed') {
     throw new Error(
-      `直连端口 ${port} 被占用：用 vibench config set server.direct_port <端口> 换一个，${RESTART_SERVER}`,
+      `直连端口 ${port} 被占用：用 ${CLI} config set server.direct_port <端口> 换一个，${RESTART_SERVER}`,
     );
   }
   if (error === 'management_unavailable') throw new Error(START_SERVER);
@@ -197,7 +198,7 @@ async function waitForCertificate(network: DirectNetwork, url: URL, ip: string):
       if (pause > 0) await network.sleep(pause);
     }
   }
-  throw new Error('证书还没签下来：稍后再运行一次 vibench direct on');
+  throw new Error(`证书还没签下来：稍后再运行一次 ${CLI} direct on`);
 }
 
 async function tellDirectEnabled(ctx: AdminContext, address: URL, network: DirectNetwork, alreadyEnabled: boolean): Promise<void> {
@@ -220,7 +221,7 @@ async function directOn(ctx: AdminContext, network: DirectNetwork): Promise<void
   if ('error' in relay) throw new Error('读取中转状态失败：' + relay.error);
   if (relay.stale) throw new Error(START_SERVER);
   if (relay.membership === 'unjoined' || !relay.hostId)
-    throw new Error('直连要用加入中转时登记的主机身份，设备也要先经中转配对：先运行 vibench relay join');
+    throw new Error(`直连要用加入中转时登记的主机身份，设备也要先经中转配对：先运行 ${CLI} relay join`);
 
   const run = tailscaleCommand(ctx);
   const tailscale = tailscaleStatus(run);
@@ -280,7 +281,7 @@ async function enableDirect(
     checkServePort(config, url);
     checkMount(config, url);
     if (localTarget(handlers(config, url)?.[url.pathname]) !== target)
-      throw new Error('等待证书时 Tailscale 转发已改变，请重新运行 vibench direct on');
+      throw new Error(`等待证书时 Tailscale 转发已改变，请重新运行 ${CLI} direct on`);
     setDirect(ctx, url, port);
   } catch (error) {
     if (add) {
@@ -300,9 +301,9 @@ function showForward(ctx: AdminContext, address: URL, port: number): string {
     const config = serveConfig(tailscaleCommand(ctx));
     checkServePort(config, address);
     const handler = handlers(config, address)?.[address.pathname];
-    if (!handler) return '已丢失，请重新运行 vibench direct on';
+    if (!handler) return `已丢失，请重新运行 ${CLI} direct on`;
     if (localTarget(handler) !== `http://127.0.0.1:${port}`)
-      return `指向 ${describeHandler(handler)}，应指向 127.0.0.1:${port}，请检查后重新运行 vibench direct on`;
+      return `指向 ${describeHandler(handler)}，应指向 127.0.0.1:${port}，请检查后重新运行 ${CLI} direct on`;
     return '在';
   } catch (error) {
     return '无法确认（' + (error as Error).message + '）';
@@ -322,7 +323,7 @@ function showDirectStatus(ctx: AdminContext, status: DirectStatus): void {
 
 export async function directCommand(ctx: AdminContext, action: string | undefined, network = realNetwork): Promise<void> {
   if (action === 'on') return directOn(ctx, network);
-  if (action !== 'status' && action !== 'off') throw new Error('用法：vibench direct on | off | status');
+  if (action !== 'status' && action !== 'off') throw new Error(`用法：${CLI} direct on | off | status`);
   const status = directStatus(ctx);
   if (action === 'status') return showDirectStatus(ctx, status);
   const ran = serverScript(ctx, 'direct', ['clear'], { timeoutMs: 12_000 });

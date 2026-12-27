@@ -17,11 +17,11 @@ group: 查阅
 <!-- 事实：vibench logs 看日志，默认 server 的最后 200 行；另一份日志记 Agent 那一侧；-f 持续输出，-n 指定行数（facts: C-logs）。正文写「Agent 那一侧的日志」，后台程序名只作为命令参数出现 -->
 
 ```sh
-vibench status
-vibench logs
+~/.vibench/bin/vibench status
+~/.vibench/bin/vibench logs
 ```
 
-`vibench status` 会列出版本、后台服务、中转、设备、快照，以及无人值守还要满足的条件（加 `--json` 方便程序读取）。`vibench logs` 默认看主服务最近 200 行日志；要看 Agent 那一侧的日志，运行 `vibench logs dispatcher`。加 `-f` 可以持续滚动查看，`-n <行数>` 指定行数。
+`~/.vibench/bin/vibench status` 会列出版本、后台服务、中转、设备、快照，以及无人值守还要满足的条件（加 `--json` 方便程序读取）。`~/.vibench/bin/vibench logs` 默认看主服务最近 200 行日志；要看 Agent 那一侧的日志，运行 `~/.vibench/bin/vibench logs dispatcher`。加 `-f` 可以持续滚动查看，`-n <行数>` 指定行数。
 
 ## 页面上说后台没在运行
 
@@ -29,21 +29,21 @@ vibench logs
 <!-- 事实：后台服务登录后自动启动；不写名字时 service start 两个都启动（facts: C-setup-7、C-service） -->
 
 ```sh
-vibench service start dispatcher
+~/.vibench/bin/vibench service start dispatcher
 ```
 
 - **你看到**：页面上方出现红条，写着「『设备名』上的 Vibench 后台没在运行，现在查不了也改不了。在终端里运行下面这条，这一页会自己恢复。」
 - **原因**：负责运行 Agent 的后台服务停了（比如手动停过，或异常退出）。正常情况下它会在登录 Mac 后自动启动。
-- **怎么办**：在 Mac 的终端里运行上面这条命令，服务起来后页面会自动恢复。没有恢复的话，运行 `vibench status`：写着「反复退出」时，原因在 `vibench logs dispatcher` 的最后几行。
+- **怎么办**：在 Mac 的终端里运行上面这条命令，服务起来后页面会自动恢复。没有恢复的话，运行 `~/.vibench/bin/vibench status`：写着「反复退出」时，原因在 `~/.vibench/bin/vibench logs dispatcher` 的最后几行。
 
 ## 页面上说这台 Mac 还没有设置完
 
 <!-- 事实：kb/plans/2026-12-26-unpaired-guidance：红条、设备页空状态、service start、status 的文字；在网页上移除过本机设备时 setup 重新配对 -->
 ```sh
-vibench setup
+~/.vibench/bin/vibench setup
 ```
 
-- **你看到**：设置向导里的红条写着「这台 Mac 还没有设置完，Vibench 的后台还不能运行。」，或者 `vibench status` 写着同样的意思。
+- **你看到**：设置向导里的红条写着「这台 Mac 还没有设置完，Vibench 的后台还不能运行。」，或者 `~/.vibench/bin/vibench status` 写着同样的意思。
 - **原因**：安装时的设置中途停了，这台 Mac 还没和自己配对；在网页的「设备」里移除过这台 Mac 也会这样。这时启动后台服务没有用。
 - **怎么办**：在 Mac 的终端里运行上面这条命令，按提示做完，页面会自动恢复。做过的步骤会自动跳过。
 
@@ -53,12 +53,12 @@ vibench setup
 <!-- 事实：vibench service start 不写名字时两个后台服务都启动（facts: C-service） -->
 
 ```sh
-vibench service start
+~/.vibench/bin/vibench service start
 ```
 
 - **你看到**：浏览器打开 `http://127.0.0.1:4638`（如果你改过端口，用改后的端口）打不开或连接失败。
 - **原因**：多半是后台服务没有在运行。
-- **怎么办**：在 Mac 的终端里运行上面这条命令（不写服务名会同时启动两个后台服务）。如果还是打不开，运行 `vibench logs` 看具体报错。
+- **怎么办**：在 Mac 的终端里运行上面这条命令（不写服务名会同时启动两个后台服务）。如果还是打不开，运行 `~/.vibench/bin/vibench logs` 看具体报错。
 
 ## 安装好的 App 打不开
 
@@ -79,24 +79,24 @@ vibench service start
 不用卸载重装。在装 Vibench 的那台 Mac 上打开终端，就能查用户名、重设密码，项目和 Coordinator 都不受影响。
 
 ```sh
-vibench user
+~/.vibench/bin/vibench user
 ```
 
 - **你看到**：登录页提示「用户名或密码不正确」，或者「登录失败次数过多，已锁定」。
 - **原因**：Vibench 没有云端账号，一台 Mac 一个账号。用户名和密码是安装时在终端里设的，只保存在这台 Mac 上，只能登录这台 Mac 的网页，别的 Mac 上的在这里不能用。
 - **怎么办**：
 
-    1. **查用户名**：运行上面这条命令，它会显示「这台 Mac 上 Vibench 的用户名：……」，不会改动任何东西。如果显示「这台 Mac 还没有设置账号」，运行 `vibench setup` 设一组就能登录。
-    2. **重设密码**：运行 `vibench user <用户名>`，把 `<用户名>` 换成上一步看到的用户名，按提示输两次新密码，不需要旧密码。
+    1. **查用户名**：运行上面这条命令，它会显示「这台 Mac 上 Vibench 的用户名：……」，不会改动任何东西。如果显示「这台 Mac 还没有设置账号」，运行 `~/.vibench/bin/vibench setup` 设一组就能登录。
+    2. **重设密码**：运行 `~/.vibench/bin/vibench user <用户名>`，把 `<用户名>` 换成上一步看到的用户名，按提示输两次新密码，不需要旧密码。
     3. **重新登录**：用新密码登录网页。重设后所有登录都会退出（包括手机）；手机的通行密钥还在，重新登录就行；批准过的[命令行客户端](glossary.md#命令行客户端)要重新批准。
 
 连错 5 次会锁 10 分钟，重设密码不会提前解锁，等时间到了再登录。
 
-想换一个用户名，运行 `vibench user <新用户名>`。它会先问你要不要改名，确认后再设新密码。项目、Coordinator 和手机的通行密钥都还在；原来的登录会全部退出，批准过的命令行客户端要重新批准。
+想换一个用户名，运行 `~/.vibench/bin/vibench user <新用户名>`。它会先问你要不要改名，确认后再设新密码。项目、Coordinator 和手机的通行密钥都还在；原来的登录会全部退出，批准过的命令行客户端要重新批准。
 
-如果 `vibench user` 只显示「用法：vibench user <名字>」，说明你装的版本还不能这样查用户名。先运行 `{upgrade}` 升级，再运行一次。
+如果 `~/.vibench/bin/vibench user` 只显示「用法：~/.vibench/bin/vibench user <名字>」，说明你装的版本还不能这样查用户名。先运行 `{upgrade}` 升级，再运行一次。
 
-`vibench login` 不是用来登录账号的，它给终端里的 Agent 或脚本申请访问权限，不能找回或重设密码。
+`~/.vibench/bin/vibench login` 不是用来登录账号的，它给终端里的 Agent 或脚本申请访问权限，不能找回或重设密码。
 
 ## 换一台 Mac
 
@@ -108,13 +108,42 @@ vibench user
 Vibench 没有云端账号，账号、项目记录和 Coordinator 都保存在原来那台 Mac 上，不会跟到新 Mac。新 Mac 是一次全新安装：
 
 - **账号**：在新 Mac 上[安装](install.md)，按提示设一组新的用户名和密码。原来那台 Mac 的用户名和密码在这里不能用。
-- **原来的数据**：Vibench 没有把数据搬到另一台 Mac 的功能，数据只留在原来那台 Mac 上。确定不再需要之前，不要在那台 Mac 上运行 `vibench uninstall --full`，它会把数据一起删掉，没有另外备份就找不回来。
+- **原来的数据**：Vibench 没有把数据搬到另一台 Mac 的功能，数据只留在原来那台 Mac 上。确定不再需要之前，不要在那台 Mac 上运行 `~/.vibench/bin/vibench uninstall --full`，它会把数据一起删掉，没有另外备份就找不回来。
 - **手机和官方中转**：准入码只能用于一台 Mac，换机要先联系维护者，见[在手机上用 · 更换 Mac](phone.md#更换-mac)。新 Mac 加入中转后，手机要重新配对。
 
 ## Mac 很忙，想知道是谁在占
 
 <!-- 事实：kb/docs/web/devices-and-worktrees.md「进程」：按 CPU 排，写出最占 CPU 的命令和时长，30 秒一次；脱离会话的后台命令看不到 -->
 从右上角菜单进「设备」，点这台 Mac，看「进程」。清单按 CPU 从高到低排，每个 Worker 和 Coordinator 下面写着这段时间里最占 CPU 的命令和它跑了多久，点标题就打开那一个。清单每 30 秒更新一次，很快跑完的命令看不到，脱离了会话的后台命令也看不到。
+
+## Vibench 很卡、很慢
+
+<!-- 事实：kb/docs/performance.md；apps/cli/src/perf/index.ts 的用法和默认 32h；查看已有记录时 Server 停着也能用，录制和内存要 Server 在运行 -->
+Vibench 会记下每次操作花了多久，卡的时候能查出慢在哪。在 Mac 的终端运行：
+
+```
+~/.vibench/bin/vibench perf report --open
+```
+
+运行后会生成一个网页文件并打开，断网也能看：哪几项没达到目标、最慢的几次各慢在哪一段、哪种报错变多了。默认看最近 32 小时，加 `--since 7d` 看 7 天。
+
+只想在终端里看：
+
+| 想知道 | 运行 |
+|---|---|
+| 哪几项没达到目标 | `~/.vibench/bin/vibench perf` |
+| 最慢的是哪几次 | `~/.vibench/bin/vibench perf slow`，后面加编号看每一段 |
+| 更新以后是不是变慢了 | `~/.vibench/bin/vibench perf compare` |
+| 哪种报错变多了 | `~/.vibench/bin/vibench perf errors` |
+| 正在卡，想知道程序在忙什么 | `~/.vibench/bin/vibench perf record`，然后把慢的操作再做一次 |
+| 内存被什么占着 | `~/.vibench/bin/vibench perf memory` |
+
+<!-- 事实：record 默认 30 秒，--seconds 5–120；前五条读文件，record、memory 要运行中的 Server -->
+`perf record` 默认录 30 秒。它和 `perf memory` 要 Vibench 正在运行，别的命令在 Vibench 停着时也能用。
+
+<!-- 事实：kb/plans/2026-12-26-full-observability/index.md 验收标准 7（记录、报告、命令输出里没有标题、正文、名字、ID、完整路径）；kb/docs/performance.md（没有堆快照、函数参数、用户目录、查询参数值；不上传；最多 30 天、录制 7 天） -->
+<!-- 事实：旧日志只有停顿和刷新（apps/cli/src/perf/index.ts oldRows） -->
+记录只存在这台 Mac 上，不上传。里面没有对话内容、标题、名字和完整路径，最多留 30 天，录下的文件留 7 天。详细的记录从装上这一版起才有，更早的时段只有停顿和刷新快慢。把报告发给别人之前，自己先打开看一遍。
 
 ## Agent 一直不动
 
@@ -141,6 +170,7 @@ Vibench 没有云端账号，账号、项目记录和 Coordinator 都保存在�
 - **原因**：你那家 Agent 订阅的额度用完了。
   - **Claude Code / Codex**：知道恢复时间时会自动等，额度恢复后自己接着做；只有在恢复时间未知、超过 24 小时，或连续第 4 次碰到时，才会停下来交给你。
   - **Antigravity**：不会自动等，自动重试两次后停下来，显示「Coordinator 停下了，要你处理」。
+  - **Pi**：密钥失效、余额或额度用完时停下来，页面写明原文；处理好后点「重试」。
 - **怎么办**：等待额度交给你处理时（「Coordinator 在等额度，要你处理」），等额度恢复后点「重试」。Antigravity 停下来（「Coordinator 停下了，要你处理」）时，等额度恢复后，桌面端可点「重试」或「换一条会话再试」，手机端在可以换会话时只保留「换一条会话再试」。不想额度一满就停住整支团队，可以让 Coordinator 改用 Claude 或 Codex 运行，见[为什么 Coordinator 优先用 Claude](how-it-works.md#为什么-coordinator-优先用-claude)。
 
 ## Coordinator 停下了，要你处理
@@ -149,7 +179,7 @@ Vibench 没有云端账号，账号、项目记录和 Coordinator 都保存在�
 <!-- 事实：「换一条会话再试」：从一份简报开一条新会话接着做，进度不丢（facts: H5） -->
 - **你看到**：页面显示「Coordinator 停下了，要你处理」。桌面端下面有「重试」和「换一条会话再试」两个按钮；手机端在可以换会话时只保留「换一条会话再试」。
 - **原因**：自动重试两次仍然没有恢复（可能是额度用完、网络中断，或当前这条会话出了状况）。
-- **怎么办**：桌面端可以先点「重试」，如果还不行再点「换一条会话再试」；手机端直接点「换一条会话再试」——程序会从一份简报开一条新会话接着做，进度不会丢。两者都不行时，运行 `vibench logs` 看日志，或按最后一节去报告。
+- **怎么办**：桌面端可以先点「重试」，如果还不行再点「换一条会话再试」；手机端直接点「换一条会话再试」——程序会从一份简报开一条新会话接着做，进度不会丢。两者都不行时，运行 `~/.vibench/bin/vibench logs` 看日志，或按最后一节去报告。
 
 ## 回复以后很久才有动静
 
@@ -195,17 +225,17 @@ Vibench 没有云端账号，账号、项目记录和 Coordinator 都保存在�
 <!-- 事实：配对的二维码 15 分钟过期、只能用一次（facts: U-phone-4） -->
 - **你看到**：手机打不开、连不上 Mac，或者页面整页提示版本对不上、扫码配对失败。
 - **原因**：一切都在你的 Mac 上跑，手机只是连回来看和说话；Mac 睡眠或关机，Coordinator 就停了，手机也连不上。也可能是 Mac 和手机网页版本对不上，或者配对二维码已经过期（15 分钟内有效，只能用一次）。
-- **怎么办**：先确认 Mac 开着、没有睡眠（在终端运行 `vibench status` 可以查看无人值守还要满足的条件）。遇到版本提示时照页面上的说明操作，详见[在手机上用](phone.md#mac-升级前后)。配对二维码过期了，重新打开一个再扫。
+- **怎么办**：先确认 Mac 开着、没有睡眠（在终端运行 `~/.vibench/bin/vibench status` 可以查看无人值守还要满足的条件）。遇到版本提示时照页面上的说明操作，详见[在手机上用](phone.md#mac-升级前后)。配对二维码过期了，重新打开一个再扫。
 
 ## 升级失败
 
 <!-- 事实：upgrade.md「出了问题」 -->
 - **还没重启就失败**（下载、校验或试跑迁移）：原版本不会动，网页或终端会写明原因，可以再试一次。
 - **新版本起不来**：程序会自动换回原来的版本，数据和重启前一样。
-- **中途断电或 Mac 重启了**：从 1.4.0 及之后的版本更新时，重新登录后会自动换回原来的版本；从更早的版本更新，或者等不及，就在终端运行 `vibench upgrade --recover`。
-- **网页写着「更新后一直没有连上」，或者打不开**：在 Mac 的终端运行 `vibench status`，看停在哪一步，照它写的命令做；日志用 `vibench logs` 看。
+- **中途断电或 Mac 重启了**：从 1.4.0 及之后的版本更新时，重新登录后会自动换回原来的版本；从更早的版本更新，或者等不及，就在终端运行 `~/.vibench/bin/vibench upgrade --recover`。
+- **网页写着「更新后一直没有连上」，或者打不开**：在 Mac 的终端运行 `~/.vibench/bin/vibench status`，看停在哪一步，照它写的命令做；日志用 `~/.vibench/bin/vibench logs` 看。
 
-装好后想手动退回上一版，运行 `vibench rollback`。详见[升级](upgrade.md#出了问题)。
+装好后想手动退回上一版，运行 `~/.vibench/bin/vibench rollback`。详见[升级](upgrade.md#出了问题)。
 
 ## 下载不下来
 
@@ -229,11 +259,11 @@ Vibench 不会自动上报错误，需要由你自己预览、检查后再决定
 - **网页白屏、服务没起来或升级失败（Mac 终端）**：在 Agent 会话外的 Mac 终端运行下面的命令（在 Agent 会话内运行会被拒绝）：
 
 ```sh
-vibench diagnostics
-vibench diagnostics --events
+~/.vibench/bin/vibench diagnostics
+~/.vibench/bin/vibench diagnostics --events
 ```
 
-默认 `vibench diagnostics` 只做本机只读检查（安装版本、是否有未完成的升级或回滚阶段、主服务与设备服务状态及重启次数、监听与设备就绪状态、缺失的建议系统授权），**不读取日志**。需要事发前后的主机线索时，再运行 `vibench diagnostics --events`，它会限量只读当前两份日志末尾并只归类最近 10 分钟内已知的 5 类主机故障（可能涉及同一台 Mac 上的其他项目）。主服务停止或部分文件缺失时仍会尽量输出已取得的项。
+默认 `~/.vibench/bin/vibench diagnostics` 只做本机只读检查（安装版本、是否有未完成的升级或回滚阶段、主服务与设备服务状态及重启次数、监听与设备就绪状态、缺失的建议系统授权），**不读取日志**。需要事发前后的主机线索时，再运行 `~/.vibench/bin/vibench diagnostics --events`，它会限量只读当前两份日志末尾并只归类最近 10 分钟内已知的 5 类主机故障（可能涉及同一台 Mac 上的其他项目）。主服务停止或部分文件缺失时仍会尽量输出已取得的项。
 
 **终端复制范围**：运行后请先逐行检查，**只复制 `----- 诊断摘要开始 -----` 与 `----- 诊断摘要结束 -----` 两条标记之间的内容**；不要复制终端提示符、命令行或原始日志。
 
@@ -241,15 +271,15 @@ vibench diagnostics --events
 
 如果你还在使用 1.1.1 或更早版本、还没装好、或者网页和终端命令都打不开，直接按下面手填反馈，不要求先升级或重启：
 
-- **写明基本信息**：你的 **Vibench 版本**（不知道可填「未知」，或在本机运行 `vibench status` 只看第一行）、**浏览器与系统大版本**、**操作步骤**、**预期结果**、**实际现象**和**出现频率**（每次 / 偶尔 / 仅一次）。
-- **切勿直接粘贴整份 `vibench status` 输出**（其中包含本机目录、设备名与编号、监听地址、备份路径和报错原文），也不要贴配置文件、原始日志、密钥、准入码、项目原名、真实对话或未遮挡截图。
+- **写明基本信息**：你的 **Vibench 版本**（不知道可填「未知」，或在本机运行 `~/.vibench/bin/vibench status` 只看第一行）、**浏览器与系统大版本**、**操作步骤**、**预期结果**、**实际现象**和**出现频率**（每次 / 偶尔 / 仅一次）。
+- **切勿直接粘贴整份 `~/.vibench/bin/vibench status` 输出**（其中包含本机目录、设备名与编号、监听地址、备份路径和报错原文），也不要贴配置文件、原始日志、密钥、准入码、项目原名、真实对话或未遮挡截图。
 - 可以公开复现的一般问题发到 [GitHub Issues]({repo}/issues)；不方便公开的一般故障发邮件给 `vibench-support@intake.llc`，另写发生时间和时区。
 
 ### 公开提 Issue 还是发邮件
 
 | 渠道 | 适合什么情况 | 可以附什么 | 不要放什么 |
 |---|---|---|---|
-| [GitHub Issues]({repo}/issues) | 可以公开讨论和复现的一般问题 | 复现步骤、现象、版本号，或点「GitHub 公开反馈」生成的「公开模板」 | 诊断摘要、整份 `vibench status`、终端输出、项目原名、真实消息、未遮挡截图 |
+| [GitHub Issues]({repo}/issues) | 可以公开讨论和复现的一般问题 | 复现步骤、现象、版本号，或点「GitHub 公开反馈」生成的「公开模板」 | 诊断摘要、整份 `~/.vibench/bin/vibench status`、终端输出、项目原名、真实消息、未遮挡截图 |
 | [GitHub Issues]({repo}/issues)，标题以「功能建议：」开头 | 想要新功能，或希望哪里改得更好用 | 想做什么、现在哪里不方便、希望怎么做。点右上角菜单的「反馈与建议 → 提功能建议 → 去 GitHub 填写」，标题和模板会自动填好（1.5.0 及更早版本没有这一项，直接新建 Issue 就行） | 项目原名、真实消息、未遮挡截图 |
 | `vibench-support@intake.llc` | 不方便公开，或需要附诊断摘要的一般故障 | 网页「邮件私下排查」摘要与 Mac 终端标记内摘要（贴在同一封邮件里），另写发生时间、时区和操作步骤，可附公开 Issue 链接 | 原始日志、配置文件、整库、Debug 原文导出、凭据或准入码 |
 

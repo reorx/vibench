@@ -15,6 +15,7 @@ export const toolInfo = (tool: ToolDef) => ({
   name: tool.name,
   description: tool.description,
   inputSchema: toolJsonSchema(tool),
+  ...(tool.onDemand && { _meta: { 'anthropic/alwaysLoad': false as const } }),
 });
 /**
  * One MCP POST body. Asynchronous: submit_artifact waits for its file. A JSON-RPC batch runs its requests
@@ -26,6 +27,7 @@ export async function mcp(
   path: CallerPath,
   sessionId: string,
   body: unknown,
+  request?: { started: number; signal: AbortSignal },
 ): Promise<Response | Response[] | null> {
   const caller = { coordinatorId, sessionId };
   async function one(req: unknown): Promise<Response | null> {
@@ -56,7 +58,9 @@ export async function mcp(
       case 'tools/call': {
         const parsed = params.safeParse(req.params);
         if (!parsed.success) return error(id, -32602, 'Invalid params');
-        const answer = await callToolAsync(ctx, caller, parsed.data.name, parsed.data.arguments ?? {});
+        if ((Array.isArray(body) || id === null) && ctx.tools.get(parsed.data.name)?.scope === 'global')
+          return error(id, -32600, 'Invalid Request');
+        const answer = await callToolAsync(ctx, caller, parsed.data.name, parsed.data.arguments ?? {}, request);
         return result(id, answer.ok ? content(answer.text, false) : content(answer.reason, true));
       }
       default:

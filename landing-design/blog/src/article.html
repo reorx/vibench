@@ -1,0 +1,24 @@
+<main>
+  <article>
+    <header class="col">
+      <a class="back-to" href="/blog/">← 全部文章</a>
+      <h1>$title</h1>
+      <p class="sum">$summary</p>
+      <time class="date" datetime="$date">$date</time>
+    </header>
+    <div class="col prose">
+$content
+    </div>
+  </article>
+  <div class="col">
+    <section class="try">
+      <h2>在你的 Mac 上用起来</h2>
+      <div class="cmd"><code>$install</code></div>
+      <div class="keys">
+        <a class="kb sm" href="/docs/install">安装说明</a>
+        <a class="kb sm" href="$discord">到 Discord 聊聊这篇</a>
+      </div>
+    </section>
+    <nav class="pager" aria-label="翻页">$pager</nav>
+  </div>
+</main>

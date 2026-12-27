@@ -23,7 +23,7 @@ export type RetryCause = 'unreachable' | 'overloaded' | 'error';
 
 /**
  * API 176: in its turn the agent gets no answer from the model and tries again by itself; gone with the model's next
- * answer or the turn's end. since: its first report of it. Only Codex says so.
+ * answer or the turn's end. since: its first report of it. Codex and Pi say so.
  */
 export interface SessionRetry {
   cause: Open<RetryCause>;

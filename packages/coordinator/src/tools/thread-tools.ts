@@ -145,6 +145,7 @@ export function searchTool(ctx: Ctx, reader: ThreadReader): ToolDef<z.infer<type
     name: 'search',
     description,
     args: searchArgs,
+    scope: 'local',
     sideEffect: false,
     handler(tx, context, { query, project, ...args }) {
       const narrow: Partial<NarrowedInput> = {

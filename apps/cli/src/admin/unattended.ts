@@ -3,6 +3,7 @@
 // the Agents need on their PATH, automatic login of this user, no system sleep. Each unmet condition is one
 // problem line with its fix. Not restarting after a power cut (pmset autorestart) is not checked: the user keeps
 // it off on purpose.
+import { CLI } from '../display-command.ts';
 import { accessSync, constants, existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { readDispatcherToml } from './config.ts';
@@ -124,27 +125,27 @@ export function unattended(
   const problems: string[] = [];
   for (const service of SERVICES) {
     if (service === 'dispatcher' && !paired) {
-      problems.push('这台 Mac 还没有设置完：运行 vibench setup');
+      problems.push(`这台 Mac 还没有设置完：运行 ${CLI} setup`);
       continue;
     }
     const failure = failures[service];
     if (failure) problems.push(failure);
     const s = services[service];
     if (!s.registered) {
-      problems.push(`${service} 没有注册成后台服务：运行 vibench setup（或 vibench service enable ${service}）`);
+      problems.push(`${service} 没有注册成后台服务：运行 ${CLI} setup（或 ${CLI} service enable ${service}）`);
       continue;
     }
     if (!s.matches)
       // restart, not enable: enable rewrites the file and leaves the running service with what it was loaded with.
       problems.push(
-        `${service} 的 plist 和这个版本写的不一样：运行 vibench service restart ${service} 重写并重启${service === 'dispatcher' ? '（会结束进行中的会话，之后自动恢复）' : ''}`,
+        `${service} 的 plist 和这个版本写的不一样：运行 ${CLI} service restart ${service} 重写并重启${service === 'dispatcher' ? '（会结束进行中的会话，之后自动恢复）' : ''}`,
       );
     if (s.enabled === false)
-      problems.push(`${service} 被 launchctl disable 了，登录后不会启动：运行 vibench service enable ${service}`);
-    if (!s.loaded) problems.push(`${service} 没有在运行：运行 vibench service start ${service}`);
+      problems.push(`${service} 被 launchctl disable 了，登录后不会启动：运行 ${CLI} service enable ${service}`);
+    if (!s.loaded) problems.push(`${service} 没有在运行：运行 ${CLI} service start ${service}`);
     if (s.missingTools.length)
       problems.push(
-        `${service} 的 PATH 里没有 ${s.missingTools.join('、')}：装好后在终端里运行 vibench service enable ${service}（用这个终端的 PATH 重写），再 vibench service restart ${service}`,
+        `${service} 的 PATH 里没有 ${s.missingTools.join('、')}：装好后在终端里运行 ${CLI} service enable ${service}（用这个终端的 PATH 重写），再 ${CLI} service restart ${service}`,
       );
     const boot = boots[service];
     if (boot?.ok === false)

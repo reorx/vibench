@@ -2,10 +2,32 @@
 // otherwise VIBENCH_HOME or ~/.vibench under the P1 guard, and only an installed home (with current/)
 // is accepted. The production home here is a temporary directory.
 import { afterAll, describe, expect, test } from 'bun:test';
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, realpathSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { adminHome, adminPaths, ensureHomeDir, installedHome } from '../../src/admin/home.ts';
 import { tempDir } from '../support/run.ts';
+import { displayCommand } from '../../src/display-command.ts';
+
+test('terminal hints address the installed launcher, including from a versioned updater', () => {
+  const home = '/Users/lee';
+  expect(displayCommand(home + '/.vibench/versions/1.0.0/bin/vibench', home, home + '/.vibench')).toBe('~/.vibench/bin/vibench');
+  expect(displayCommand("/Volumes/Lee's Mac/bin/vibench", home)).toBe("'/Volumes/Lee'\\''s Mac/bin/vibench'");
+});
+
+test('custom paths survive pasting into a shell as one word (seed 20261226)', () => {
+  let seed = 20261226;
+  const letters = "ab 空'\`$*()!\\\"";
+  const names = Array.from({ length: 32 }, () => {
+    const name = Array.from({ length: 12 }, () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return letters[seed % letters.length];
+    }).join('');
+    return '/Volumes/' + name + '/bin/vibench';
+  });
+  const words = names.map((name) => displayCommand(name, '/Users/lee'));
+  expect(execFileSync('/bin/sh', ['-c', "printf '%s\\n' " + words.join(' ')], { encoding: 'utf8' })).toBe(names.join('\n') + '\n');
+});
 
 const work = tempDir('vibench-admin-home-');
 afterAll(() => work.remove());

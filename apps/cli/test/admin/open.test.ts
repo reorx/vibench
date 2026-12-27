@@ -83,7 +83,7 @@ describe.concurrent('vibench open', () => {
     const h = await host({ running: false });
     const { openCommand } = await import('../../src/admin/open.ts');
     expect((await failureOf(openCommand(h.ctx))).message).toContain(
-      `Vibench 的网页没有响应（${h.address}），没有打开浏览器。运行 vibench status 看后台服务，运行 vibench logs server 看报错`,
+      `Vibench 的网页没有响应（${h.address}），没有打开浏览器。运行 ~/.vibench/bin/vibench status 看后台服务，运行 ~/.vibench/bin/vibench logs server 看报错`,
     );
     expect(h.opened).toEqual([]);
     expect(await h.open()).toBe(1);

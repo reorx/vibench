@@ -1,3 +1,4 @@
+import type { RequestTiming } from '../http/web-entry.ts';
 import { promisify } from 'node:util';
 import { gzip } from 'node:zlib';
 import type { TunnelBudget } from './budget.ts';
@@ -7,6 +8,7 @@ import type { Authenticated } from '../auth/service.ts';
 
 /** What one request through the tunnel took, filled in on its way; http-tunnel.ts writes its line. */
 export interface TunnelTiming {
+  operation?: RequestTiming;
   /** The method and the route's pattern, without IDs. Not set for a request that no route was looked up for. */
   route?: string;
   /** Until the API had its response. */
@@ -174,6 +176,7 @@ async function readJsonBody(body: ReadableStream<Uint8Array>, signal: AbortSigna
 
 const requestHeaders = new Set(['content-type', 'accept', 'range', 'if-range']);
 const responseHeaders = new Set([
+  'server-timing',
   'content-type',
   'content-length',
   'content-disposition',
@@ -266,7 +269,12 @@ export function createTunnelDispatch(
     signal.throwIfAborted();
     if (bytes.length < 1024) return new Response(bytes, init);
     const encoded = await compress(bytes);
-    if (timing) timing.gzipMs = performance.now() - compressing;
+    const gzipMs = performance.now() - compressing;
+    if (timing) {
+      timing.gzipMs = gzipMs;
+      timing.operation?.gzip(gzipMs);
+    }
+    if (filtered.has('server-timing')) filtered.append('server-timing', 'gzip;dur=' + gzipMs.toFixed(2));
     signal.throwIfAborted();
     filtered.delete('content-length');
     filtered.set('content-encoding', 'gzip');

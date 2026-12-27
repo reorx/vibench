@@ -4,6 +4,7 @@
 // the hosted site's address (changing it signs out every hosted device), and dispatcher.claude_proxy, a key of
 // dispatcher.toml offered here so the Claude proxy is set the same way. Changes take effect when the service
 // that reads them restarts; the command says which.
+import { CLI } from '../display-command.ts';
 import { existsSync, readFileSync } from 'node:fs';
 import { inTailnet } from '@vibench/connection/web-bind';
 import { isIP } from 'node:net';
@@ -33,14 +34,17 @@ export const CLAUDE_PROXY_KEY = 'dispatcher.claude_proxy';
 const dispatcherKeys = new Map([
   [CLAUDE_PROXY_KEY, 'claude_proxy'],
   ['dispatcher.agy_proxy', 'agy_proxy'],
+  ['dispatcher.pi_proxy', 'pi_proxy'],
   ['dispatcher.codex_path', 'codex_path'],
   ['dispatcher.agy_path', 'agy_path'],
+  ['dispatcher.pi_path', 'pi_path'],
 ]);
 
 /** The fields of dispatcherKeys that are a path, and what `list` says while one is not set. */
 const pathFallbacks = new Map([
   ['codex_path', '（在 PATH 中查找，找不到再看 ChatGPT 应用自带的）'],
   ['agy_path', '（在 PATH 中查找）'],
+  ['pi_path', '（在 PATH 中查找）'],
 ]);
 
 export interface ConfigOptions {
@@ -106,11 +110,11 @@ async function warnHeldName(ctx: AdminContext, config: HostConfig, name: string)
 
 /** Which service reads a key, for the hint after a change. */
 function readBy(key: string): string {
-  if (key === 'server.claude_api_local') return 'vibench service restart（会结束进行中的会话，之后自动恢复）';
+  if (key === 'server.claude_api_local') return `${CLI} service restart（会结束进行中的会话，之后自动恢复）`;
   if (dispatcherKeys.has(key) || key.startsWith('agent_env.'))
-    return 'vibench service restart dispatcher（会结束进行中的会话，之后自动恢复）';
+    return `${CLI} service restart dispatcher（会结束进行中的会话，之后自动恢复）`;
   if (key.startsWith('service.')) return '下一次升级或服务启动';
-  return 'vibench service restart server';
+  return `${CLI} service restart server`;
 }
 
 function load(ctx: AdminContext): HostConfig {
@@ -141,7 +145,7 @@ async function set(ctx: AdminContext, key: string, value: string, options: Confi
     if (key === 'portless.name') await warnHeldName(ctx, next, value);
     if (key === 'devices.bind' && next.values['devices.public_url'] === undefined)
       ctx.io.err(
-        `还要设子设备连主机用的地址，设备页才能给出安装命令：vibench config set devices.public_url http://${value.includes(':') ? `[${value}]` : value}:${getValue(next, 'devices.port')}\n`,
+        `还要设子设备连主机用的地址，设备页才能给出安装命令：${CLI} config set devices.public_url http://${value.includes(':') ? `[${value}]` : value}:${getValue(next, 'devices.port')}\n`,
       );
   }
   ctx.io.out(`已设置 ${key}。${readBy(key)} 之后生效。\n`);
@@ -149,7 +153,7 @@ async function set(ctx: AdminContext, key: string, value: string, options: Confi
 
 export async function configCommand(ctx: AdminContext, args: string[], options: ConfigOptions): Promise<void> {
   const [action, key, value, ...rest] = args;
-  const usage = '用法：vibench config get <键> | set <键> <值> | unset <键> | list [--reveal] | import-live-env <文件>';
+  const usage = `用法：${CLI} config get <键> | set <键> <值> | unset <键> | list [--reveal] | import-live-env <文件>`;
   switch (action) {
     case 'get': {
       if (!key || value !== undefined) throw new Error(usage);

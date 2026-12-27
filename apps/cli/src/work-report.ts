@@ -1,3 +1,4 @@
+import { SESSION_CLI as CLI } from './display-command.ts';
 import { access, stat, writeFile } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
@@ -8,8 +9,8 @@ import { findBrowser, readCard } from './report-browser.ts';
 
 export const REPORT_USAGE = `
 工作报告
-  vibench work-report [--coordinator <ID>] [--json]
-  vibench work-report export --out <目录> [--with-internal-titles] [--coordinator <ID>] [--no-images] [--json]
+  ${CLI} work-report [--coordinator <ID>] [--json]
+  ${CLI} work-report export --out <目录> [--with-internal-titles] [--coordinator <ID>] [--no-images] [--json]
 Worker 只能读所在的 Coordinator。会话外省略 --coordinator 时列出最近的 Coordinator。
 默认导出公开版到已有目录，同名文件会覆盖。--no-images 只写网页。
 只有用户明确要不打码的报告时才加 --with-internal-titles，用户明确要求外发这一份才能往外发。

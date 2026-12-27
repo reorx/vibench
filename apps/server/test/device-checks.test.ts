@@ -1,9 +1,11 @@
 import { expect, it, vi } from '@vibench/test-kit';
 import { eq } from 'drizzle-orm';
 import type { DeviceCheck } from '@vibench/http';
-import type { Hello } from '@vibench/protocol';
+import type { AgentInspection, Hello } from '@vibench/protocol';
 import { devices, deviceAgents, deviceAccess } from '../src/db/schema.ts';
 import type { DispatcherGateway } from '../src/gateway/gateway.ts';
+import { inspect, pi } from './support/coordinator.ts';
+import { noPi } from './support/fake-dispatcher.ts';
 import { createProject, startTestServer } from './support/harness.ts';
 import { loadFixture } from './support/fixtures.ts';
 import { waitFor } from './support/wait.ts';
@@ -69,9 +71,9 @@ it('hello sends checks without blocking welcome; detail persists accounts and pr
     },
   });
   const id = (await server.api.get('/api/devices')).body.devices[0].id;
-  await waitFor(() => server.runtime.db.select().from(deviceAgents).all().length === 3, 'persisted agents');
+  await waitFor(() => server.runtime.db.select().from(deviceAgents).all().length === 4, 'persisted agents');
   const detail = (await server.api.get(`/api/devices/${id}`)).body.device;
-  expect(detail.agents).toHaveLength(3);
+  expect(detail.agents).toHaveLength(4);
   expect(detail.agents[0]).toMatchObject({ account: { label: 'fixture@example.test', plan: 'prolite' }, stale: false });
   expect(detail.checks.find((x: any) => x.id === 'git')).toMatchObject({
     status: 'missing',
@@ -153,7 +155,7 @@ it('readiness gates every subdevice requirement, while master ignores subdevice 
   const checks = new DeviceChecks(db, gateway, svc, directory, server.clock.now);
   await directory.list(project.deviceId);
   await directory.list('dsp_sub');
-  await waitFor(() => db.select().from(deviceAgents).all().length === 6, 'automatic agents');
+  await waitFor(() => db.select().from(deviceAgents).all().length === 8, 'automatic agents');
   const good = [
     ...report().items,
   ];
@@ -204,4 +206,35 @@ it('readiness gates every subdevice requirement, while master ignores subdevice 
   await sub.close();
   await waitFor(() => !gateway.isOnline('dsp_sub'), 'subdevice offline');
   expect(checks.readiness('dsp_sub', 'codex').reasons.some((r) => r.id === 'offline')).toBe(true);
+});
+
+it('whether a device is ready does not depend on Pi: none, not logged in, or silent', async () => {
+  // Whoever waited for a silent Pi would wait longer than a test may run.
+  const server = await startTestServer({ commandTimeoutMs: 60_000 });
+  const state = async (onPi: Partial<AgentInspection> | 'silent', others = true) => {
+    const dispatcher = await server.connectDispatcher({
+      prepare: (d) => {
+        d.on('device.check', (c) => ({ kind: 'result', name: c.name, ok: true, payload: report() }));
+        const none = { installed: false, authenticated: false, models: [] };
+        inspect(d, others ? {} : none, others ? {} : none, onPi, others ? {} : none);
+      },
+    });
+    const id = server.runtime.db.select().from(devices).get()!.id;
+    const answer = await server.api.post(`/api/devices/${id}/check`);
+    expect(answer.status).toBe(200);
+    const { checks, readiness } = answer.body.device;
+    await dispatcher.close();
+    await waitFor(() => !server.runtime.gateway.isOnline(id), 'the device to go');
+    return { checks: checks.map(({ id, status }: DeviceCheck) => [id, status]), readiness };
+  };
+  const without = await state(noPi);
+  expect(without.readiness.state).toBe('ready');
+  expect(without.checks.filter(([id]: [string]) => /^pi_|_installed$/.test(id))).toEqual([
+    ['claude_installed', 'pass'],
+    ['codex_installed', 'pass'],
+    ['agy_installed', 'pass'],
+  ]);
+  for (const onPi of ['silent', { ...noPi, installed: true }, pi] as const) expect(await state(onPi)).toEqual(without);
+  // Nor is one with only Pi: no Issue can run there.
+  expect((await state(pi, false)).readiness).toMatchObject({ state: 'blocked', reasons: [{ id: 'agent' }] });
 });

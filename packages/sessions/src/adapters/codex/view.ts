@@ -195,7 +195,7 @@ function messageView(view: DerivedView, message: Record<string, unknown>, contex
  * reports, already its effective one. Only these two are read: after a compaction Codex reports its
  * estimate with every other count 0. Anything that does not read as two positive numbers is skipped.
  */
-function tokenUsage(value: unknown): ContextUsagePatch | undefined {
+export function tokenUsage(value: unknown): ContextUsagePatch | undefined {
   if (!isRecord(value) || !isRecord(value.last)) return undefined;
   const usedTokens = value.last.totalTokens;
   const windowTokens = value.modelContextWindow;
@@ -249,7 +249,7 @@ function changeSummary(changes: unknown): string {
 }
 
 function itemView(view: DerivedView, item: NativeItem, turnId: unknown, completed: boolean) {
-  if (item.type === 'contextCompaction') {
+  if (isCompaction(item)) {
     view.compaction = { state: completed ? 'done' : 'running', key: item.id };
     return;
   }
@@ -283,7 +283,11 @@ function itemView(view: DerivedView, item: NativeItem, turnId: unknown, complete
   });
 }
 
-function toolSummary(item: NativeItem): string {
+export function isCompaction(item: Params) {
+  return item.type === 'contextCompaction';
+}
+
+export function toolSummary(item: NativeItem): string {
   if (item.type === 'fileChange') return changeSummary(item.changes);
   if (item.type === 'imageView' && typeof item.path === 'string') {
     const name = item.path
@@ -299,7 +303,7 @@ function isTurn(value: unknown): value is NativeTurn {
   return isRecord(value) && typeof value.id === 'string';
 }
 
-function isItem(value: unknown): value is NativeItem {
+export function isItem(value: unknown): value is NativeItem {
   return isRecord(value) && typeof value.id === 'string' && typeof value.type === 'string';
 }
 

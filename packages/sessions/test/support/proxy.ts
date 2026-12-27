@@ -1,3 +1,4 @@
+import { watchWrites } from '../../src/writes.ts';
 import { DatabaseSync } from 'node:sqlite';
 import { asc, eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-sqlite';
@@ -57,7 +58,7 @@ function proxyStatements(): Promise<string[]> {
   return ddl;
 }
 
-async function proxyDb(): Promise<TestDb> {
+export async function proxyDb(): Promise<TestDb> {
   const client = new DatabaseSync(':memory:');
   for (const statement of await proxyStatements()) client.exec(statement);
   return { db: drizzle({ client }) as unknown as SessionsDb, client };
@@ -171,6 +172,8 @@ export class ProxyWorld {
   host(): SessionsProxyHost {
     return {
       db: this.server.db,
+      writes: watchWrites(this.server.client, true),
+      checkKept: true,
       now: this.clock.now,
       newId: () => `as_${++this.ids}`,
       newUuid: this.uuid,

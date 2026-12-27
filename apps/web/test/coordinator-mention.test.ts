@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { fc } from '../../../packages/connection/test/support/property.ts';
 import {
+  emptyBroadcast,
   fillStart,
   mentionCandidates,
   mentionQuery,
@@ -105,14 +106,16 @@ describe('slashCandidates：开头的 / 列出 /recap、/overview，打完整了
     expect(slashCandidates('/', 1)).toEqual([
       { name: '/recap', about: '总结你上次发消息之后的事。后面可以写从什么时候开始' },
       { name: '/overview', about: '看所有工作现在各到哪了、在等谁。后面可以写侧重看什么' },
+      { name: '/broadcast_model', about: '调整所有开着的 Coordinator 的模型。后面写改动要求，确认后才广播' },
     ]);
+    expect(names('/broad')).toEqual(['/broadcast_model']);
     expect(names('/rec')).toEqual(['/recap']);
     expect(names('/re 从昨天', 2)).toEqual(['/recap']);
     expect(names('/ov')).toEqual(['/overview']);
   });
 
   it('只列给出的几个：还没说过话时没有 /recap', () => {
-    expect(names('/')).toEqual(['/recap', '/overview']);
+    expect(names('/')).toEqual(['/recap', '/overview', '/broadcast_model']);
     expect(slashCandidates('/', 1, new Set(['overview'])).map(({ name }) => name)).toEqual(['/overview']);
     expect(slashCandidates('/', 1, new Set())).toEqual([]);
   });
@@ -128,6 +131,20 @@ describe('slashCandidates：开头的 / 列出 /recap、/overview，打完整了
     expect(names('/re 从昨天', 6)).toEqual([]);
     expect(names('')).toEqual([]);
     expect(names('/Rec')).toEqual([]);
+  });
+
+  it('只有裸命令和空白要求拦截，补全保留原文', () => {
+    fc.assert(
+      fc.property(fc.string(), (suffix) => {
+        const text = '/broadcast_model ' + suffix;
+        expect(emptyBroadcast(text)).toBe(!suffix.trim());
+        expect(emptyBroadcast(' ' + text)).toBe(false);
+        expect(fillStart('/bro ' + suffix, '/broadcast_model')).toEqual({ text, caret: 17 });
+      }),
+      { seed: 4312 },
+    );
+    expect(emptyBroadcast('/broadcast_model')).toBe(true);
+    expect(emptyBroadcast('/broadcast_models')).toBe(false);
   });
 
   it('选中后换成 /recap 加一个空格，后面已经写的留着', () => {

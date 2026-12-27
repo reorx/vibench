@@ -50,7 +50,7 @@ describe('启动没有发生：startError 怎么显示', () => {
     );
     expect(fault.reason).toBe('Atlas 上出了意外错误');
     expect(fault.detail).toBe('Query closed before response received');
-    expect(fault.note).toContain('vibench logs dispatcher');
+    expect(fault.note).toContain('如果出错的是主机，在主机终端运行 ~/.vibench/bin/vibench logs dispatcher。');
   });
 
   it('其他码照旧：有说法的给说法，原始文本照样显示', () => {

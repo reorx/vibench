@@ -13,7 +13,7 @@ export const QUOTA_RULE = {
 };
 
 const sonnet = {
-  text: 'sonnet/high',
+  text: 'sonnet:high',
   choice: { agent: 'claude', model: 'claude-sonnet-5-5', effort: 'high' },
   problem: null,
 } as const;

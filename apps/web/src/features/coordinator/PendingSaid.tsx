@@ -10,6 +10,7 @@ import {
   useSyncExternalStore,
 } from 'react';
 import type { CoordinatorAttachment } from '../../lib/api/types.ts';
+import { operations } from '../../lib/page-operations.ts';
 import { type DraftStore, workerDraftKey } from '../../lib/coordinator-draft.ts';
 import {
   first,
@@ -50,11 +51,19 @@ export function useOutgoing(worker?: string): { sendKey: string; rows: readonly 
 
 /** This page's own pictures of a message it sent, under the host's until those are read. */
 export function useOwnPictures(sendId: string | undefined): ((name: string) => string | undefined) | undefined {
+  useMessageShown(sendId);
   const outbox = useContext(Sending)?.outbox;
   return useMemo(
     () => (sendId === undefined || !outbox ? undefined : (name: string) => outbox.picture(sendId, name)),
     [outbox, sendId],
   );
+}
+
+/** Whichever the user sees first, the optimistic bubble or its confirmed replacement. */
+function useMessageShown(sendId: string | undefined) {
+  useEffect(() => {
+    if (sendId) operations.drawn('message', sendId);
+  }, [sendId]);
 }
 
 /** Draws again once `at` has come; nothing else says so. */
@@ -113,6 +122,7 @@ function PendingWords({
   sending: NonNullable<React.ContextType<typeof Sending>>;
 } & Drawing) {
   const { sendId, attachments } = row;
+  useMessageShown(sendId);
   const downSince = useSyncExternalStore(outbox.subscribe, outbox.downSince);
   const words = sendingWords(row, { head, downSince, ended, now: Date.now() });
   useAgainAt(words.changesAt);

@@ -12,7 +12,7 @@
 
 ## 只在本地预览
 
-整站包含文档。拼站前先按[文档说明](../docs/README.md)生成正式版。草稿或过期时拼站会退出，原有 dist 不会更新。只看文档草稿用 `uv run ../docs/build.py --draft --serve`。
+整站包含文档和博客。拼站前先按[文档说明](../docs/README.md)和[博客说明](../blog/README.md)生成正式版。草稿、过期或博客还没有文章时拼站会退出，原有 dist 不会更新。只看文档草稿用 `uv run ../docs/build.py --draft --serve`。
 
 ```sh
 uv run --no-project python -B assemble.py

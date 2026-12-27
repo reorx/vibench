@@ -8,7 +8,8 @@ const messages = {
   duplicate_name:
     'Worker names are permanent. Archiving a Worker does not free its name. Choose a new name and call open_worker now without asking the user.',
   empty_brief: 'Supply a non-blank initial message and call open_worker again.',
-  two_tasks: 'Supply task for an existing Task or new_task for a new one, not both.',
+  two_tasks: 'Supply task for an existing Task or new_task_title and new_task_content for a new one, not both.',
+  incomplete_task: 'Supply new_task_title and new_task_content together to create a Task.',
   relative_cwd: 'Supply an absolute directory.',
   unknown_worker: 'Unknown Worker. List Workers and choose an active Worker.',
   deputy_worker:
@@ -51,11 +52,18 @@ const messages = {
 } as const;
 export type WorkRefusal =
   | WorktreeRefusal
+  | { kind: 'copy_override' }
   | { kind: 'unknown_role'; names: string[] }
   | { kind: 'role_models_unavailable'; models: string[]; catalog: ModelCatalog }
   | { kind: keyof typeof messages }
   | { kind: 'worker_taken_over'; proposing: true }
-  | { kind: 'unavailable_agent' | 'unknown_model' | 'unsupported_effort'; choices: string[] }
+  | { kind: 'unavailable_agent' | 'unsupported_effort'; choices: string[] }
+  /** more: how many are not among the choices. provider: written, and it has no such model or is not logged in. */
+  | { kind: 'unknown_model'; choices: string[]; more?: number; provider?: string }
+  | { kind: 'agent_mismatch'; agent: string; model: string }
+  /** write: the model as it is to be written for Pi. */
+  | { kind: 'pi_prefix'; model: string; write: string }
+  | { kind: 'slash_effort'; write: string }
   | { kind: 'missing_question'; ref: string }
   | { kind: 'missing_artifact'; ref: string; versions: string[] }
   | { kind: 'cleared_artifact'; refs: string[] }
@@ -84,6 +92,8 @@ export function workRefusalText(reason: WorkRefusal): string {
       return 'proposing' in reason
         ? 'The user has taken over. Ask them directly in your reply.'
         : messages.worker_taken_over;
+    case 'copy_override':
+      return 'The current global copy controls new Workers. Retry with a current role and omit agent, provider, model, effort and can_write_tasks.';
     case 'unknown_role':
       return 'unknown_role. Available roles: ' + reason.names.join(', ');
     case 'role_models_unavailable':
@@ -136,7 +146,19 @@ export function workRefusalText(reason: WorkRefusal): string {
     case 'unknown_model':
       if (!reason.choices.length)
         return 'This device lists no models for the selected Agent. Check the role defaults in read_status. If they are usable and meet the request, retry open_worker without agent, model or effort. Otherwise choose a listed Agent and model that fit the request and role. If none fit, ask the user to make the required model available on this device.';
-      return 'Unknown model. Choose an available model: ' + reason.choices.join(', ');
+      return (
+        (reason.provider
+          ? `Pi is not logged in to ${reason.provider}, or ${reason.provider} has no such model. Another provider charges another account: ask the user before using it instead. Available models: `
+          : 'Unknown model. Choose an available model: ') +
+        reason.choices.join(', ') +
+        (reason.more ? ` (${reason.more} more not listed)` : '')
+      );
+    case 'agent_mismatch':
+      return `${reason.model} is a model of Pi, not of ${reason.agent}. For Pi, omit agent. For ${reason.agent}, pass one of its own models.`;
+    case 'pi_prefix':
+      return `${reason.model} without pi/ is never one of Pi’s, though this role runs on Pi. If the user said Pi, pass model ${reason.write}. If they only named the model, pass agent claude (or codex, agy) with a model of that Agent.`;
+    case 'slash_effort':
+      return `The effort goes after a colon. Pass model ${reason.write}.`;
     case 'unsupported_effort':
       if (!reason.choices.length)
         return 'This device lists no effort options for this selection. Check the role defaults in read_status. If effort is optional and omitting it leaves it unset, retry open_worker without effort. Otherwise choose a listed Agent and model that support the required settings and role. If none fit, ask the user how to proceed.';

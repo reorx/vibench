@@ -94,7 +94,7 @@ Coordinator（新版）从 `/` 进入，Signal Box（旧版）从 `/v1` 进入�
 ## 文档
 
 - `kb/docs/web/herdr.md` — 改 herdr 的列表、终端、输入与手势、分组排序、导航数字、设备页 herdr 情况或通知落点之前读。
-- `kb/docs/ui-bench.md` — 改打开、站内切换、打字、列表或时间线的画法，要量快慢或和旧版对比时读（`apps/e2e` 里 `pnpm ui-bench`，手机上用记录面板）。
+- `kb/docs/ui-bench.md` — 改打开、站内切换、打字、列表或时间线的画法，或改操作计时时读。登录后的计时在 `lib/page-operations.ts`，只送路由模板、固定词表和数字。逐帧检查只在记录面板开启时运行。
 - `kb/docs/web/data.md` — 改缓存的写入、时间线的分页和重连补齐、回合号、Coordinator 页面的读取和补读、接口版本闸门或刷新前的草稿交接之前读。
 - `kb/docs/web/workbench.md` — 改 Workbench、Issue 页（桌面两栏和手机）、会话页、Issue 栏、会话列表、会话栏、会话的按钮和启动结果、等额度、新建会话、Issue 的草稿和设置页、提问或 plan 审阅之前读。
 - `kb/docs/web/follow-ups.md` — 改 Issue 表单的初始会话（规划、设计、默认）或后续会话（执行、Code Review、验证、合并）、验证结论、Code Review 报告、验证记录和 Code Review 记录，或本机页面的文件查看（产物、报告、证据）之前读。

@@ -1,6 +1,6 @@
 ---
 created: 2026-11-15
-updated: 2026-12-25
+updated: 2026-12-26
 tags:
   - dispatcher
   - implementation
@@ -22,6 +22,12 @@ tags:
 - **配置**（`src/config.ts`）：默认位置 `<根目录>/dispatcher.toml`；根目录是默认的 `~/.vibench` 时，新位置没有文件就读旧位置 `~/.config/vibench/dispatcher.toml`（`main.ts` 打警告）。没配的路径（`ssh/`、`worktrees/`、`attachments/`、`dispatcher/<id>@<主机>`）都在根目录下。
 - **孤儿进程**（`src/orphans.ts`）：被强制结束的 Dispatcher 名下正在跑工具的 claude 不会马上退出。启动时在连接 Server 之前按登记结束它们，见「进程登记与监控（v18）」。
 - **旧的事件日志**：B10 之前 Issue 会话的事件写在 `<state_dir>/sessions/<会话 ID>.jsonl`（`event-store.ts`、`durable-sync.ts`，已删）。现在事件只进设备库（`event-log.ts` 只给事件编号、马上交给本地 runner）。Dispatcher 不读、不发、也不删那个目录里的文件：离线很久的设备上，那里可能有从没送到 Server 的事件的唯一一份，升级的快照和设备库的备份都没有它们（审阅 rl-p6-rev9 B4，决定 32）。清理以后手工做，什么时候能删见 `kb/next-up.md`。设备库的 30 天清理管的是库里的 `as_events`，不碰这个目录。开发版留下的 `.legacy-since` 同样不再读。测试在 `test/dispatcher.test.ts`「启动时 state_dir 里留下的东西」。
+
+## 设备性能记录
+
+- 每次启动从读配置记到第一次送出 `sessions.synced`，即使不到 300 毫秒也写一条。依次看 `config`、`processes`、`open`、`sessions`、`connect`、`handshake`、`align`。开库时按实际经过的步骤另列 `read`、`check`、`backup`、`migrate`。顺序读用日志里的 `readMs`。连接重试会再次出现连接和握手，停机时还没完成的标 `cut`。Server 另记从收到 `hello` 到放行的用时。
+- 收到帧到执行前算 `queue`，执行算 `handle`，检查 Agent 则分 Agent 记在 `agent`。只用协议名和固定的错误分类，查文件没找到或目标不是文件只计次数。每次设备维护时只读最多 101 条仍挂接、等待发送的事件，超过 100 条或等超过一秒就记一次，积压解除后再报。
+- 设备自己写 `logs/perf/device-*`，总预算 50 MB。每分钟记录资源用量、命令和错误，每六小时在空闲时统计对象数量。平时只查主线程停顿，收到录制命令才开 CPU 采样。停机打断录制并等写入结束，性能目录写不进会告警，主服务仍能运行和退出。
 
 ## 进程登记与监控（v18）
 
@@ -87,7 +93,8 @@ tags:
 方案在 `kb/plans/2026-12-07-runtime-layering/sessions-on-device.md`（问题 5、7，D8、D22，「逻辑变动」apps/dispatcher）。Dispatcher 上的会话只有一套：会话包跑在设备库上（`sessions.*`），Issue 的和 Coordinator 的会话都是。B10 之前 Issue 的会话还走 `session.*` 命令、`SessionManager` 和磁盘事件日志，这条路和它的协议消息都已删除。
 
 - **设备库在哪、里面有什么**：`<state_dir>/sessions.sqlite`（`state_dir` 默认 `<根目录>/dispatcher/<Dispatcher id>@<Server 的主机_端口>/`，live 是 `~/.vibench/dispatcher/dsp_<主机名>@127.0.0.1_4630/`）。表分两组，都在会话包里（`packages/sessions`）：会话包自己的四张（`as_sessions`、`as_items`、`as_events`、`as_outbox`，会话的全部事实，也是这些会话的事件日志，D8），和只在设备上的旁表（`src/device/schema.ts`）：`as_sync`（每条会话的变更序号、Server 确认到第几号、启动标记）、`as_changes`（改过没推的行）、`as_outbox_uid`（事件的去重随机值）、`as_reports`（额度和余额的观测）、`as_applied`（执行过的命令的键和结果）、`as_secrets`（MCP 凭据和 Agent 命令行的凭据 `cli`，不进副本、不进日志）、`as_runs`（有进程的会话）、`as_meta`（`store_id`、`decline_words`；第 6 期起另有 `server_url`、`idle_timeout_ms`、`auto_resume`，上一次 welcome 给的配置）。`as_sync.detached_at` 记标 detached 的时间，30 天按它算。`as_sync`、`as_changes`、`as_outbox_uid` 由 `as_sessions`、`as_items`、`as_outbox` 上的触发器维护，Dispatcher 开库后核对它们都在。库的权限 0600，`-wal`、`-shm` 同；整库的备份和被挪开的坏库里也有凭据和原生事件，同样 0600。
-- **设备库的打开**（`src/session-store.ts`）：bun:sqlite 加 `drizzle({ client })`。`openDeviceStore` 不抛错，打不开就返回 `unavailable` 和原因（hello 的 `reason`）。打开时：文件不在就以 0600 新建，三个文件（库、`-wal`、`-shm`）每次 chmod 0600；先取走正常关库的标记，标记对得上就跳过检查（见下一条），否则跑 `PRAGMA quick_check`，不是 `ok` 或报 `SQLITE_NOTADB` / `SQLITE_CORRUPT*` 的，把存在的那几个文件改名成 `<文件>.corrupt-<UTC>`（0600）再新建，别的文件不动；WAL、`synchronous = FULL`（要显式设）、`busy_timeout`；迁移按名字记在 `__device_migrations`，库里有程序不认识的迁移（回滚过版本）回 `store_ahead`、不动库；有待跑的迁移且库里已经有迁移时，先 `VACUUM INTO <库>.bak-<UTC>-before-<第一个待跑的>`（0600）；迁移在一个事务里，失败回滚、回 `migration_failed`；最后核对触发器都在（`triggers_missing`）、`markBoot`。关库一律 `close(true)`：bun:sqlite 的 `close()` 在有没 finalize 的 `prepare()` 时不真关（WAL 不 checkpoint、文件还占着），坏库紧接着要改名（`tmp/2026-12-07-runtime-layering/rl-p5-s7/probe-close.ts`）。
+- **设备库的打开**（`src/session-store.ts`）：bun:sqlite 加 `drizzle({ client })`。`openDeviceStore` 不抛错，打不开就返回 `unavailable` 和原因（hello 的 `reason`）。打开时：文件不在就以 0600 新建，三个文件（库、`-wal`、`-shm`）每次 chmod 0600；先取走正常关库的标记，标记对得上就跳过检查（见下一条），否则跑 `PRAGMA quick_check`，不是 `ok` 或报 `SQLITE_NOTADB` / `SQLITE_CORRUPT*` 的，把存在的那几个文件改名成 `<文件>.corrupt-<UTC>`（0600）再新建，别的文件不动；WAL、`synchronous = FULL`（要显式设）、`busy_timeout`；迁移按名字记在 `__device_migrations`，库里有程序不认识的迁移（回滚过版本）回 `store_ahead`、不动库；有待跑的迁移且库里已经有迁移时，先把 WAL 并回主文件（`wal_checkpoint(TRUNCATE)`），成功后克隆到 `<库>.bak-<UTC>-before-<第一个待跑的>`（0600）。副本切到 DELETE 日志模式，关库并清掉残留的 `-shm`，可单文件只读打开。并回时遇忙或不能克隆则用 `VACUUM INTO`，备份失败回 `backup_failed`，不迁移；迁移在一个事务里，失败回滚、回 `migration_failed`；最后核对触发器都在（`triggers_missing`）、`markBoot`。关库一律 `close(true)`：bun:sqlite 的 `close()` 在有没 finalize 的 `prepare()` 时不真关（WAL 不 checkpoint、文件还占着），坏库紧接着要改名（`tmp/2026-12-07-runtime-layering/rl-p5-s7/probe-close.ts`）。
+- **顺序读盘**：要做全库检查时，在检查前用 8 MiB 的缓冲区顺序读一遍主文件，让系统把页留在内存里。已有库要迁移时，在备份后、迁移前同样读一次。同一次打开最多读一遍，空文件或超过物理内存一半就跳过。正常重启且无迁移时不预读。`device store opened` 的 `readMs` 是预读用时（毫秒，跳过为 0），计入 `ms`，不计入 `checkMs`。
 - **正常关库的标记**（`<state_dir>/sessions.sqlite.clean`）：`quick_check` 要读完整个库，期间 Dispatcher 什么都不做，它要找的是异常退出留下的损坏，所以正常关过的库不再查。
   - **写**：`close(true)` 成功、`-wal` 不在或是空的（macOS 的 SQLite 关库后留一个 0 字节的 `-wal`，别的系统删掉它），就记下主文件的大小和修改时间（纳秒），先写 `.tmp` 再改名，0600。写不成只记一行日志。
   - **读**：开库时先读标记并删掉它，再碰库。标记和主文件一致、`-wal` 没有内容才跳过。没有标记、对不上、读不出、删不掉都照旧检查。日志 `checking the whole device store` 带原因（`why`）和库的大小，`device store opened` 带有没有查（`checked`）、检查和整个开库的用时。
@@ -96,6 +103,8 @@ tags:
 - **本地 runner**（`src/local-runner.ts`）：会话包的 `SessionRunner`。每个调用先过它的 schema（会话的七个调用是 `@vibench/sessions` 的 `localCommandSchema`，名字仍是 `session.start` 等，只在设备内部；`repo.status`、附件、`fs.*` 用协议的 `commandSchema`；不符回 `invalid_command`），再交给唯一的 `SessionManager`；启动时的检查和 Server 的命令一样：正在停机 `shutting_down`、Claude 暂停 `claude_halted`、上次的 Claude API 凭证没清掉时带 Key 的启动 `capability_unavailable`；回答和日志里的 Key 经 `claudeKeyRedactor` 遮掉。它的 `EventLog` 什么也不留（D8）：事件来了编好号就 `handleEvent`，没有确认和重发。`firstSeq` 取命令给的和库里 `lastSeq + 1` 的较大者。`SessionRunner` 的方法一一对应：`compact` 和 `send`、`answer` 一样先过 Claude 暂停的检查（Claude 会话才查）；`stopTask` 不过（只拿走工作）；`send` 带的 `images` 经 `SessionManager.send` 原样交给驱动。启动的权限 `permissions`（`full`、`read`、`read_with_cli`）和 `cli` 原样交给驱动，不再翻译成 `role`（B10 前叫 `coding`、`side`、`reporter` 和 `reporterCli`）。
 - **`as_runs`**：进程报了 pid（`claim`）就记一行（pid、是否正因 Claude 暂停而被停），`session.ended` 之后删。Claude 暂停时先把这些行标成 halted 再停进程。启动时剩下的行就是没报结束就没了的进程：会话还没结束的补一条 `session.ended`（`halted` 或 `lost`），接着库里的 `lastSeq` 编号。
 - **启动的顺序**（`src/device-sessions.ts`、`dispatcher.ts` 的 `run()`）：清孤儿和 Claude 凭证目录 → `openDeviceStore`（含 `markBoot`）→ 会话包、runner、设备侧同步 → 补 `as_runs` 的 `session.ended` → `attachLocal`（重启后的整理）→ 每秒 tick → 连 Server。补 `session.ended` 必须在整理之前：正在送的输入才会出现在 `ended` 的 `handed` 里，而不是变成 `input_unknown`。
+- **启动整理不扫历史**：`as_items_delivery` 找在送和排队的输入，`as_items_pending` 找未完成的请求，`as_items_running` 找还在跑的工具调用，`as_items_kind` 找最近一次压缩。请求和工具调用的查询用与部分索引一致的字面量。改查询或索引列顺序时用会话包的 `test/index-use.test.ts` 核对重启、回合结束和进程退出的查询计划。
+- **查文件**：回复中的文件名可能只是举例。`fs.stat` 返回 `path_not_found` 或 `not_a_file` 时只记 debug。答复照发，其他命令失败仍记警告。
 - **接到连接上**：hello 的 `sessionsStore`、`sync` 来自设备侧同步（还没开起来时报 `not_started`）；welcome 交给它（`serverUrl`、`idleTimeoutMs`、`autoResume` 放内存并存进 `as_meta`，还没连上时用存下的；`declineWords` 存进 `as_meta` 的 `decline_words`）；`sessions.*` 的三种下行消息交给它；`sessions.*` 命令不经 Claude 门禁（只写意图，门在会话包里）。`onInvalid` 认顶层的 `claudeAuth.apiKey`，畸形的 `sessions.claude_api` 只记 kind 和遮过的 requestId；别的畸形命令带着的会话凭据（`sessions.open` 的 `credential`、`cliCredential`，`session.start` 环境里的 `VIBENCH_SESSION_AUTH`、`VIBENCH_MCP_TOKEN`）在日志和答复里遮住，`id` 里带着凭据的不答复。本地 runner 的日志和错误同样遮这几样（`credentialsRedactor`）。
 - **一个 manager**：`shutdownAll`、Claude 暂停、进程监控的 `held`、`process.end` 都看它（`Dispatcher.runningProcesses()` 取设备会话的那张表）。
 - **「Server 够得着」是一道不上报的门**（D18）：设备侧同步对 welcome 之后、对账做完并发出 `sessions.synced` 才算够得着，断线即不够。只挡离不开 Server 的会话的启动和送输入（带 MCP 服务的、用 Claude API 凭证的，Coordinator 的会话都是），过不去的启动留在恢复队列里等、输入排着，不记等待、不发事件；Server 一回来这道门开了、会话自己接着做（真实走查 C3）。停止、打断、拒绝请求、空闲释放、收掉多余的进程都不过这道门：Server 不在时到点的空闲释放照样做（C6）。
@@ -118,10 +127,17 @@ tags:
 - **真实检查**：`apps/server/src/cli/sessions-real.ts` 对着真实 claude 跑会话包的场景（`base`、`kill`、`restart`、`agent`、`resend`，以及 Issue 会话的 `ask`、`plan`、`compact`、`tasks`、`retry`、`forget`、`cli`、`image`，后八个只跑 claude，`image` 也能跑 agy；不写 Agent 时跑 claude 和 codex，agy 要点名），Server 一侧只用代理加网关，设备一侧是真的本地 runner；花额度，只在改了会话的流程、Dispatcher、协议或升级了 Agent 之后跑一次。走查的步骤（C1 到 C7、升级和回滚演练）在 `kb/docs/verification-steps.md`。读这些会话的事件（只在设备库里）：`pnpm session:inspect <会话 ID> --device-db <路径>`，见 `kb/docs/server-cli.md`。
 - **测试**：`test/session-store.test.ts`（新建、boot 标记、迁移先备份、迁移失败回滚、`store_ahead`、`triggers_missing`、两种坏库挪开、权限、关库后改名）、`test/local-runner.test.ts`（11 份录制经 `FakeRunner` 加 `FakeDevice` 和经本地 runner 的对照，`ts` 用注入的时钟；拒绝）、`test/local-runner-commands.test.ts`（`compact`、`stopTask`、带图片的 `send`、三种 `permissions` 的启动、启动交给驱动的 env 和 `VIBENCH_DEVICE_HOME`、`claudeRuntime`）、`test/device-sessions.test.ts`（启动的顺序、`as_runs` 补 `lost` 和 `halted`、`seq` 接着编、D22）、`test/dispatcher.test.ts`「the sessions this dispatcher runs itself」（hello、`sessions.synced`、命令、Claude 暂停和 `process.end` 看设备会话、畸形帧、库打不开）；设备会话的启动在 `test/support/local-runner.ts` 给的本地 runner 上测（隐私、API Key 的遮盖）。`test/session-manager.test.ts` 的事件出口是 `EventLog`，`events.online(收事件的函数)`。回放用 `test/support/replay-driver.ts`：送输入和打断等测试放行，对应录制里的回执。
 
+### 会话的 context 用量（v57）
+
+`DeviceSessions.context` 直接读设备库。会话包的 `contextMakeup` 固定末尾序号，从后往前找最近一次压缩或清空，每读 64 个事件让出一次，不跨批持有事务。压缩后还要从头读到第一次请求以估算摘要。找不到开工前的分类时，只向前翻事件名，找到才读内容。详见[会话详情方案](../plans/2026-12-26-session-inspect/index.md)。
+
+`session.context_start` 只存进 `as_events` 并推进本地序号，跟随原始记录清理。不产生时间线项或待发事件，`inspectEvents` 也跳过它。恢复进程时可以再报，取最近一份。没有分类仍可算出开工前的合计。Antigravity 不报分类。Pi 的会话还不能分类，`sessions.context` 答 `unsupported`，只有总数。
+
 ## Claude 驱动（Agent SDK）
 
 改 `src/agents/claude/sdk-driver.ts` 或它的测试之前读。下面几条来自实测，细节见 `kb/notes/2026-09-28-tech-verification.md`；每条行为由哪个测试守着见 [Claude 行为](claude-code-behavior.md)。
 
+- **开工前的分类**。首个有用量的主回应触发一次 `getContextUsage({ detail: 'summary' })`。不阻塞消息处理，最多等 5 秒，进程退出后丢弃。只保留已知类别、工具名、记忆文件路径、估算和加载标记，见 [M7](claude-code-behavior.md)。
 - **claude 的路径必须显式传给 SDK**（`pathToClaudeCodeExecutable`）。SDK 自带的 claude 不会被打进二进制，不传会报 `Native CLI binary for darwin-arm64 not found`。路径来自配置，默认从 `PATH` 里找。
 - **SDK 默认用精简的系统提示词**，不是 Claude Code 的。要和用户自己运行 claude 时一样，必须传 `systemPrompt: {type: 'preset', preset: 'claude_code'}`。`settingSources` 默认加载全部设置，我们仍然显式写上。
 - **SDK 会打印一条误导性的警告**，说最大权限下回调不会被调用。实际上提问和退出 plan mode 仍然会调用回调。
@@ -211,6 +227,8 @@ macOS 的隐私授权框没人点时，在 iCloud 云盘、桌面、文稿、下
 
 ## Codex
 
+- **开工前的分类**。主线程首次上报用量时，异步从 `thread.path` 开头最多读 512 KiB，到第一条有效用量为止。只按固定分类累计 UTF-8 字节数，用户输入、返回内容和元数据不算。缺少开头或用量、读不到文件或格式变了就略过，不把记录里的文字写入事件。
+
 - **隔离选项（v39）**。`handshake.ts` 在启动与恢复时用 `baseInstructions` 替换提示并清空开发者说明。严格 MCP 模式下，`config/read` 列出的其他服务器逐个关闭，会话指定的命名空间直接可调。禁用设置时个人 `~/.codex/AGENTS.md` 仍保留。`none` 关闭执行环境、搜索和子 Agent 等功能。即使 `exec` 的工具说明里列了 `apply_patch`，实际调用也会因没有执行环境失败。`read_bash` 允许命令、项目说明和补丁，靠提示约束只读。
 
 改 `src/agents/codex/` 之前读。准入策略和 skill 隐藏的协议侧说明见[协议文档](dispatcher-protocol.md)「协议 v5：能力探测与双 Agent」。
@@ -258,6 +276,34 @@ macOS 的隐私授权框没人点时，在 iCloud 云盘、桌面、文稿、下
 - **测试**：`test/agy-driver.test.ts` 用真实的子进程 `test/support/fake-agy.ts`（要做的步骤以 JSON 写在输入里），其中一条按固定种子打乱输入、打断、压缩的次序，核对每条输入只属于一个回合。
 - **真实检查**：`apps/server` 里 `mise exec -- bun src/cli/sessions-real.ts agy`（`base`、`kill`、`restart`、`agent`、`resend`、`image`，约 15 次提问，花用户的订阅额度，结尾会打印次数）。配置和对话在沙盒的 `--gemini-dir` 里，不进用户的历史。实验也一律用临时的 `--gemini-dir` 和 cwd，不改 HOME。
 
+## Pi
+
+改 `src/agents/pi/` 之前读。Pi 自己的行为和实测在 `kb/notes/2026-12-25-pi-rpc-behavior.md`，设计在 `kb/plans/2026-12-25-pi-support/device-session.md`。
+
+- **文件**：`driver.ts` 打开、核对、停下一条会话；`process.ts` 是所有 Pi 进程共用的参数、环境和优先级；`rpc.ts` 配对命令和响应，顺手取消扩展的弹窗；`turns.ts` 是回合、排队和打断的规则（纯状态机，时间由外面给）；`updates.ts` 筛消息；`extension.ts` 写出扩展、读它的报到，`vibench.ts` 是扩展本身；`inspect.ts`、`models.ts` 查登录和模型。进程的起停和分帧在 `src/agents/stdio-process.ts`，和 Codex、agy 共用。
+- **路径与代理**：`pi_path` / `VIBENCH_PI_PATH`，缺省从 PATH 查找。Pi **默认直连**，不跟随 `claude_proxy`，不继承 Dispatcher 的代理变量，要走代理就设 `pi_proxy` / `VIBENCH_PI_PROXY`。设了代理时本机地址不走它。
+- **用用户自己的 `~/.pi/agent`**：我们从不打开 `auth.json`，登录了哪几家由 Pi 自己说；不改用户的设置，不清理历史。会话都带名字（`--name vibench-…`），用户装的自动起名扩展就不会为它调用付费模型。
+- **三种会话，别的组合拒绝**（`process.ts` 的 `kindOf`）：普通的带用户的全部扩展、skill 和说明；只有工具的什么都不带；项目的只留 `read`、`bash`、skill 和说明文件。后两种的系统提示和工具名单由参数定死，恢复时也一样。
+- **扩展 `vibench.ts`**：以文字形式编进二进制，启动会话时写到 `<state_dir>/pi/vibench.ts`，用 `-e` 带上。它跑在 Pi 里（Node），只能引用 `node:` 模块。它连好 Vibench 的工具、写进我们的说明（系统提示里单独一段 `<vibench>`）、藏起 herdr 的两个 skill，然后经状态行报到。要什么由环境变量 `VIBENCH_PI_SESSION` 告诉它，凭据另在一个变量里，读完两个都从环境里删掉，所以会话里的命令看不到。不用 Pi 自带的 MCP 客户端：它在隔离的会话里也会去连用户的服务器，还会把超过 20 KB 的结果截断。
+- **打开时的核对**：供应商或型号不认识、档位不对时 Pi 照样启动，换成别的，一句话不说。所以每次都核对报到和 `get_state`，不对就关掉进程、报错，这时还没有发出任何消息。错误码的表在 plan 里。扩展没报到、响应缺字段，说明 Pi 的版本变了，报 `agent_protocol_error`。会话包对 Pi 一律等这个错误，不拿进程的退出当原因（`ingest.ts` 的 `closedAfterFailure`）。
+- **回合**：一个回合是 Pi 的一次 run，从 `agent_start` 到 `agent_settled`，中间的重试和自动压缩都算在里面。每条输入 Pi 都会答 `started`、`queued` 或 `handled`，归属照它说的记，不用推断。Pi 说完一条用户的消息就已经把它写进会话文件，驱动随即报 `vibench/inputsRecorded`（`inputIds`）：之后进程没了，恢复出来的会话里有这条，Router 不用再发一遍。回合的结束由驱动报 `vibench/turnEnded`，带 `inputIds` 和结局。进程没了不补结束，由会话包恢复。
+- **首个模型请求**：扩展只在新会话第一次收到 `before_provider_request` 时调用 `pi.appendEntry('vibench-first-request')`。Pi 在会话文件里为这条自定义记录打时间，不写请求内容，不放进模型上下文。恢复和重试都不补记。性能报告按设备记下的会话路径读取，算从交出首条输入到发请求前的时间。
+- **打断**：先 `clear_queue` 再 `abort`。清出来的消息等 Pi 停下以后，用我们留着的原文和图片重发，成为下一个回合。
+- **压缩**：手动压缩是一个没有输入的回合，期间 Pi 拒收消息，驱动扣着，压缩完再发。Pi 先说开始，再看有没有东西可压缩，所以开始之后等 250 毫秒才算数。Pi 自己的压缩（到了阈值，或放不下了）在当时的回合里。
+- **筛选**（`updates.ts`）：只留回答、工具的结果、重试和压缩。去掉思考和图片数据，压缩的摘要换成前后的 token 数，edit 的补丁换成文件名和增减行数，超过 64 KB 的文字截断并标明。
+- **模型**：ID 是 `供应商/型号`，第一个斜线前是供应商，型号里可以再有斜线和冒号。档位按 Pi 自己的算法从 `thinkingLevelMap` 算（`models.ts`）。
+- **`agent.inspect`**：同时跑 `pi --version` 和 `pi update --models`（只更新型号目录，最多 5 秒，失败不管），再起一个什么都不带的 RPC 进程问目录。没装时不起进程，立刻回答。装了的，登没登录都约 1.1 秒；拉不到目录约 0.3 秒；拉目录卡住约 5.2 秒。这是 2026-12-25、Pi 1.10.0、拉目录按 0.8 秒算的中位数。
+- **更新**：`pi update` 只更新 Pi 自己，不动用户的扩展。最新版本问 `https://pi.dev/api/latest-version`。
+- **关闭**：关 stdin 等 5 秒，还在就按进程组结束。被 SIGKILL 的 Pi 会留下正在跑的命令（它在自己的进程组里），由 Dispatcher 的登记收掉。
+- **已知的简化**：
+  - 用户的子 Agent 扩展默认在后台跑。主回合结束以后它还在跑，会话显示空闲，打断停不了它；停下会话、归档 Worker 和空闲释放会结束它。它做完时 Pi 自己开始一个回合，`inputIds` 是空的。
+  - 用户的扩展在进程里换了会话，新的那条没有我们的工具。
+  - 扩展在 `session_start` 里弹窗的，没有人能回答，打开会超时。
+  - Pi 自己的 run 刚好在开始前压缩时来的输入，可能在打断之后才开始，或者和别的输入换了先后。不会丢，也不会算错回合。
+- **测试**：`test/pi-turns.property.test.ts` 按固定种子打乱发送、打断、压缩和 Pi 的应答，核对每条输入只属于一个回合；`test/pi-driver.test.ts` 用真实的子进程 `test/support/fake-pi.ts`；`test/pi-extension.test.ts` 直接跑扩展。
+- **升级 Pi 以后跑 `scripts/pi-surface.ts`**（`apps/dispatcher` 里 `mise exec -- bun scripts/pi-surface.ts`，约 3 秒，不花钱）：真实的 `pi`、替身模型、临时的 HOME，查隔离、Worker 的说明、工具、回合的次序、每种开不了的错误码、被杀以后恢复，并核对 `fake-pi.ts` 写的报文和真的一样。`--negative` 去掉隔离参数，必须失败。`--record=<目录>` 重录会话包测试用的 `pi-*.json`。
+- **真实检查**：`apps/server` 里 `mise exec -- bun src/cli/sessions-real.ts pi`（`base`、`kill`、`restart`、`agent`、`resend`）。**花用户的钱，先问**：用 `anthropic/claude-haiku-5-5`，一遍不到 0.2 美元。Pi 沿用用户的登录和扩展，会话记录在沙盒里，不进用户的历史。加 `--pi-agent-dir <目录> --pi-model <供应商/型号>` 换成另一份配置，里面只放替身模型就不花钱。
+
 ## Agent 的版本与更新（v47）
 
 改 `src/agents/maintenance.ts`、`run-command.ts`、`releases.ts`、`process-group.ts` 之前读。协议上的说法见[协议文档](dispatcher-protocol.md)「协议 v47」，各家命令行的实测见[实测行为](claude-code-behavior.md)「命令行的版本与更新」。
@@ -295,7 +341,7 @@ Claude 认证的临时目录由本次启动持有。会话停止时拒绝未确�
 - **检查的顺序**（`session-manager.ts` 的 `start`）：停机中 → MCP 服务（`assertMcpServers`：主机，凭据变量不是 `VIBENCH_DEVICE_HOME`；在任何事之前，两种 Agent 都查）→ 隐私位置 → 会话已存在 → 取驱动、Agent 做不到的选项（驱动的 `assertSupported`）→ `ensureCwd` 建目录 → 目录存在 → 驱动打开。凡是会拒绝的检查都在建目录之前，拒绝时什么都不留下。允许的主机是回环和 `server_url` 的主机，由 `dispatcher.ts` 以 `SessionPlace` 传进构造函数；不传（只有测试）时只放回环、`ensureCwd` 一律拒绝。
 - **建目录**（`ensureCwd`）：`cwd` 里有 `..` 段先拒绝（`realPath` 按名字折叠 `..`，文件系统从链接指向处往上，两者不一致就会建到根目录外面）；没有 `..` 时检查、`mkdirSync` 和交给驱动的是同一个路径。然后 `cwd` 和根目录都用 `@vibench/home` 的 `realPath` 解析，`cwd` 要严格在根目录之下（根目录本身不算）；还没有的那几段里有链接（含断掉的，`realPath` 把它当成普通的名字）就拒绝；`mkdirSync` 之后再解析、再比一次。
 - **凭据**：两个驱动在起进程之前用 `assertMcpCredentials` 再查一次 `bearerTokenEnv` 在 `env` 里（协议已经查过，驱动不信任调用方）。Claude 的配置里写 `Bearer ${变量名}`，Codex 写 `bearer_token_env_var`，值只在进程环境里。agy 的请求头照原样发，没有变量替换，所以驱动把值放进 `session/new`、`session/resume` 的 `headers`，从 stdin 传，不进参数和日志。
-- **Claude**（`sdk-driver.ts` 的 `startOptions`，只加在全部权限那一支）：没有新字段时一个键都不加，选项和 v22 逐项相同（`test/session-options.test.ts` 钉着键的顺序，基准是改之前录下的）。`interactive: false` 删掉 `canUseTool`，`disallowedTools` 是运行方式给的加上那三个。NO_PROXY 的主机（`mcpHosts`，去端口、去 IPv6 的方括号）在构造时算一次，`this.env`、`settings.env`、`spawn` 三处都传；探测（inspect、版本）不传。
+- **Claude**（`sdk-driver.ts` 的 `startOptions`，只加在全部权限那一支）：没有新字段时一个键都不加，选项和 v22 逐项相同（`test/session-options.test.ts` 钉着键的顺序，基准是改之前录下的）。`interactive: false` 删掉 `canUseTool`。`disallowedTools` 按顺序合并运行方式禁用的工具、关闭交互时禁用的三个工具、`claudeTools.without`（v55）。`claudeTools.search` 为真时，只在显式的 `tools` 名单里追加 `ToolSearch`，默认全开时不写 `tools`。服务级的 `alwaysLoad: true` 保留，单个工具可以在 `tools/list` 返回 `_meta["anthropic/alwaysLoad"]: false`。NO_PROXY 的主机（`mcpHosts`，去端口、去 IPv6 的方括号）在构造时算一次，`this.env`、`settings.env`、`spawn` 三处都传；探测（inspect、版本）不传。
 - **Codex**（`driver.ts`）：`assertSupported`（权限和工具范围）由 `SessionManager` 在建目录之前调一次，`create`、`resume` 里再调一次，规则只有这一份。`read_bash_write` 仍会被拒绝。必需的服务带 `required=true`，连接失败在送入第一条消息前报 `mcp_not_connected`。`mcpConfigArgs` 把服务写成 `-c mcp_servers.<名>.url=<JSON 字符串>`，经 `TransportFactory` 的第四个参数交给 `StdioTransport`。`-c` 只能传 Codex 认识的键：0.178.0 起遇到不认识的键直接报错退出（以前只警告），2026-12-16 原来固定带的 `service_name` 因此让所有 Codex 会话起不来，已去掉。恢复时进程重起，参数再给一遍（实测恢复后工具照常可用）。
 - **MCP 服务的状态**（`session.started.mcpServers`）：`sdk-driver.ts` 的 `mcpServers()` 在 `initializationResult()` 之后、`markStarted` 之前调 `mcp-status.ts` 的 `settledMcpStatus`。只有 `options.mcpServers` 不空才查；只看这条会话自己的服务（按名字）有没有 `pending`，有就每 100 毫秒再查，报 SDK 给的整张表，每项只取 `name`、`status`，类型是会话包的 `EventPayload<'session.started'>['mcpServers']`，Dispatcher 不另写。5 秒（`MCP_STATUS_TIMING`）管住整个等待：每次查询都和剩下的时间赛跑（`answerBy`），到时用最后一次的结果，晚到的回复或失败丢掉；第一次查询到时还没回就算查询失败。时钟经 `SdkDriver` 构造函数的最后一个参数注入，测试用假的，它的 `sleep` 收一个信号，赛跑结束就清掉定时器。查询失败、或启动被取消（`options.signal`）时启动失败（`spawn_failed`），不会不带这个字段就报 `started`。恢复走同一条路。`SessionManager` 把驱动 `started` 的字段原样放进 `session.started`。
 - **输入的 ID**（`session.send.inputId`）：`SessionManager.send` 把它作为驱动 `send` 的第三个参数传下去。Claude 的驱动拿它当交给 SDK 的 `uuid`，回执照旧按这个 uuid 对；它还在等回执时同一个 ID 再来，以 `invalid_command` 拒绝、不送进 claude（不然两条共用一个回执，先超时的那条会把另一条的也删掉）。Codex 在启动回合和追加时都带 `clientUserMessageId`，追加遇到回合刚结束改开新回合时沿用同一编号。

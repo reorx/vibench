@@ -1,6 +1,6 @@
 {
   "name": "@vibench/cli",
-  "version": "1.6.1",
+  "version": "1.7.1",
   "private": true,
   "type": "module",
   "scripts": {
@@ -20,6 +20,7 @@
   },
   "dependencies": {
     "@vibench/connection": "workspace:*",
+    "@vibench/coordinator": "workspace:*",
     "@vibench/home": "workspace:*",
     "@vibench/prompts": "workspace:*",
     "@vibench/protocol": "workspace:*",

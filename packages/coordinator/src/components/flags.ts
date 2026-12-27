@@ -1,3 +1,4 @@
+import { kept } from '../kept.ts';
 import { questionRow } from './questions.ts';
 import { resolveArtifact } from './artifacts.ts';
 import { refuse } from '../refusal.ts';
@@ -108,6 +109,9 @@ export function flagRow(tx: Tx, id: string, n: number) {
     .get();
 }
 export function allFlags(tx: Tx, id: string): FlagRow[] {
+  return kept(tx, id, 'flags', ['crdFlags'], () => readFlags(tx, id));
+}
+function readFlags(tx: Tx, id: string): FlagRow[] {
   return tx.select().from(crdFlags).where(eq(crdFlags.coordinatorId, id)).orderBy(crdFlags.n).all();
 }
 export function openFlag(

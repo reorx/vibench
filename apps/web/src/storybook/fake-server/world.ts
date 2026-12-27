@@ -2,7 +2,7 @@ import type { AgentPreset, DeviceCoordinatorPreferenceResponse } from '@/lib/api
 import type { ApiClient } from '@/lib/api/client.ts';
 import type { FakeVersion } from './agent-versions.ts';
 import type { HeldUpload } from './attachments.ts';
-import type { SetupGuide } from '@vibench/http';
+import type { ContextMakeup, SetupGuide } from '@vibench/http';
 import type { InstallFacts } from '@/lib/app-install.ts';
 import type { ConnectionMode } from '@/lib/connection/version-control.ts';
 import type { VersionPair } from '@/lib/connection/versions.ts';
@@ -87,6 +87,12 @@ type Answer =
   | { startError: ProtocolError }
   | { holdResponse: true }
   | { holdResponse: true; startError: ProtocolError };
+
+type Counted<T> = T extends { state: 'offline' | 'timeout' | 'failed' }
+  ? never
+  : Omit<T, 'agent' | 'model' | 'effort' | 'device'>;
+/** A device's answer to `sessions.context`: what the server adds is not in it. */
+export type DeviceContext = Counted<ContextMakeup>;
 
 export interface ReceivedDecision {
   sessionId: string;
@@ -416,6 +422,8 @@ export interface World {
   projects: Project[];
   /** Projects whose folder is not where it was, by id. */
   missingFolders?: string[];
+  /** What a device counts in its sessions' contexts, by session; without one, a split of what the card shows. */
+  contexts?: Record<string, DeviceContext>;
   /** What is on the disks of the devices, by their ids (fake-server/folders.ts); without one, a usual home folder. */
   disks?: Record<string, import('./folders.ts').DemoDisk>;
   /** Switching to a worktree asks for confirmation when the project directory is dirty. */

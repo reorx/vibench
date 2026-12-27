@@ -23,6 +23,7 @@ import {
   threadView,
   toolLabel,
   withGaps,
+  workerReplyLine,
 } from '../src/lib/coordinator-thread.ts';
 import {
   blockSummary,
@@ -293,6 +294,26 @@ describe('excerpt：一行摘录', () => {
     expect(excerpt('\nT5 写完了：`vibench search <词>`，**9 个**用例都过了。\n第二行')).toBe(
       'T5 写完了：vibench search <词>，9 个用例都过了。',
     );
+  });
+});
+
+describe('workerReplyLine：Worker 交回的那一行', () => {
+  const error = '401: {"type":"authentication_error","message":"invalid x-api-key"}';
+
+  it('有回复就摘回复，出错的那一轮也一样', () => {
+    expect(workerReplyLine({ reply: '改到一半。\n剩下的没做', outcome: 'error', error })).toBe('改到一半。');
+    expect(workerReplyLine({ reply: '**改完了**', outcome: 'completed', error: null })).toBe('改完了');
+  });
+
+  it('一个字都没说就出错的（Pi 的错误不写进回复），说出错的原文，不留空行', () => {
+    expect(workerReplyLine({ reply: '', outcome: 'error', error })).toBe(`这一轮出错了：${error}`);
+    expect(workerReplyLine({ reply: ' \n', outcome: 'error', error: null })).toBe('这一轮出错了');
+    expect(workerReplyLine({ reply: '', outcome: 'usage_limit', error })).toBe('额度用完了');
+    expect(workerReplyLine({ reply: '', outcome: 'interrupted', error: null })).toBe('这一轮被打断了');
+  });
+
+  it('正常结束又没有回复的，仍是空的', () => {
+    expect(workerReplyLine({ reply: '', outcome: 'completed', error: null })).toBe('');
   });
 });
 
@@ -1781,6 +1802,13 @@ describe('「你要求给 Coordinator 换一条会话」（走查修复 A2，API
     expect(pendingSwitchRequest([a, b], waiting)).toBe(4);
     expect(systemWords(a)).toMatch(/换成 .*sonnet.*high$/i);
     expect(systemWords(b, false, true)).toMatch(/换回配置文件里的 .*high · 下一批话生效/);
+  });
+
+  it('换成 Pi 的模型写明是 Pi', () => {
+    const model = { agent: 'pi', model: 'anthropic/claude-opus-5-6', effort: 'high' } as const;
+    expect(systemWords(systemEvent(3, at(1), { event: 'switch_requested', who: 'router', model }))).toBe(
+      '你把 Coordinator 的模型换成 Pi · anthropic/claude-opus-5-6 · high',
+    );
   });
 
   it('记录本身一句；要求还没生效时接「· 下一批话生效」', () => {

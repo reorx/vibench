@@ -16,6 +16,7 @@
 // The dispatcher's protocol is another boundary, in @vibench/protocol.
 
 export type { UsagePageRequest } from './usage.ts';
+export type * from './page-perf.ts';
 export type * from './context.ts';
 export type * from './common.ts';
 export type * from './herdr.ts';

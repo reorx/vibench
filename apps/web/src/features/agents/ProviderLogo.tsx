@@ -22,7 +22,8 @@ interface Mark {
  * one of https://antigravity.google/favicon.svg) of SVG Logos (https://github.com/gilbarbara/logos, as
  * Iconify's `logos` set has them), CC0-1.0, with their fill taken off so that they draw in
  * currentColor. The marks are Anthropic's, OpenAI's and Google's trademarks, their shapes unaltered and
- * in one colour only to say whose model a choice is (kb/docs/web/agent-config.md「怎么写」).
+ * in one colour only to say whose model a choice is (kb/docs/web/agent-config.md「怎么写」). Pi's is not a maker's: a
+ * plain π drawn here, unlike Pi's own logo, to say that Pi runs the model, whoever made it.
  */
 const MARKS: Record<string, Mark | undefined> = {
   claude: {
@@ -42,6 +43,12 @@ const MARKS: Record<string, Mark | undefined> = {
     box: 'h-[0.75em]',
     lift: 'mt-[calc((1lh_-_0.75em)/2_-_var(--logo-lift,0.167em))]',
     d: 'M21.751 22.607c1.34 1.005 3.35.335 1.508-1.508C17.73 15.74 18.904 1 12.037 1S6.342 15.74.815 21.1c-2.01 2.009.167 2.511 1.507 1.506c5.192-3.517 4.857-9.714 9.715-9.714s4.522 6.197 9.714 9.715',
+  },
+  pi: {
+    viewBox: '1 0 22 20',
+    box: 'h-[0.6875em]',
+    lift: 'mt-[calc((1lh_-_0.6875em)/2_-_var(--logo-lift,0.167em))]',
+    d: 'M1 0h22v4h-4.5v10.2c0 1.5.6 2 1.6 2 .8 0 1.5-.2 2.2-.6v3.5c-1 .6-2.2.9-3.6.9-2.9 0-4.4-1.7-4.4-5V4H9.7l-.9 16H4.6L5.5 4H1z',
   },
 };
 

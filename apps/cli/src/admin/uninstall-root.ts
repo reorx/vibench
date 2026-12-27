@@ -1,3 +1,4 @@
+import { CLI } from '../display-command.ts';
 import {
   constants,
   copyFileSync,
@@ -235,7 +236,7 @@ export function backup(ctx: AdminContext) {
   const saved = join(dir, 'config.toml');
   copyFileSync(paths.config, saved, constants.COPYFILE_EXCL);
   ctx.io.out(
-    `已备份　${printable(saved)}（含密钥）。重装后先放回 ${printable(paths.config)}，再运行 vibench setup。\n`,
+    `已备份　${printable(saved)}（含密钥）。重装后先放回 ${printable(paths.config)}，再运行 ${CLI} setup。\n`,
   );
 }
 

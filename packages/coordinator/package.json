@@ -4,7 +4,8 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./rewrite-models": "./src/preference/rewrite-models.ts"
   },
   "scripts": {
     "test": "mise exec -- node ../../scripts/test-lock.ts bun test --isolate --",

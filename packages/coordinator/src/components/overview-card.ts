@@ -1,6 +1,7 @@
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, gt } from 'drizzle-orm';
 import { overviewCorrection, overviewRead, overviewWords, reviewLine } from '@vibench/prompts';
 import type { Tx } from '../host.ts';
+import { since } from '../kept.ts';
 import type { OverviewCard, OverviewReview, OverviewText } from '../types.ts';
 import { crdEntries as e } from '../schema.ts';
 import { visibleToRouter } from '../entries.ts';
@@ -13,11 +14,22 @@ import { allTasks, taskWorkers } from './tasks.ts';
 import { localTime, recapObjects } from './recap.ts';
 import { parse, check, merge, parseWaiting } from './overview-text.ts';
 
-export function latestOverview(tx: Tx, id: string, batch?: number) {
+type Latest = { seq: number; at: string; card: OverviewCard } | undefined;
+export function latestOverview(tx: Tx, id: string, batch?: number): Latest {
+  if (batch !== undefined) return readLatest(tx, id, 0, batch);
+  return since<Latest>(tx, id, 'overview', undefined, (had, after) => readLatest(tx, id, after) ?? had);
+}
+function readLatest(tx: Tx, id: string, after: number, batch?: number): Latest {
   const row = tx
     .select({ seq: e.seq, at: e.at, content: e.content })
     .from(e)
-    .where(and(wroteCard(id, 'overview'), batch === undefined ? undefined : eq(e.byBatch, batch)))
+    .where(
+      and(
+        wroteCard(id, 'overview'),
+        batch === undefined ? undefined : eq(e.byBatch, batch),
+        after ? gt(e.seq, after) : undefined,
+      ),
+    )
     .orderBy(desc(e.seq))
     .limit(1)
     .get();

@@ -71,7 +71,7 @@ test('a plist of a version before ProcessType is reported, and a restart rewrite
   expect(SERVICES.map((service) => before.services[service].matches)).toEqual([false, false]);
   for (const service of SERVICES)
     expect(before.problems.join('\n')).toContain(
-      `${service} 的 plist 和这个版本写的不一样：运行 vibench service restart ${service} 重写并重启`,
+      `${service} 的 plist 和这个版本写的不一样：运行 ~/.vibench/bin/vibench service restart ${service} 重写并重启`,
     );
   for (const service of SERVICES) await ctx.services.start(service);
   const after = unattended(ctx);

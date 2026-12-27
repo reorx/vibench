@@ -50,6 +50,7 @@ export interface VibenchPaths {
   sshGate: string;
   /** `logs/` */
   logs: string;
+  perf: string;
   /** `agy/`: what Vibench adds to agy's own config (`--add-dir`), only `.agents/skills.json`. */
   agy: string;
   /** Private per-session --add-dir trees, discarded on restart. */
@@ -92,6 +93,7 @@ export function vibenchPaths(root: string): VibenchPaths {
     sshConfig: at('ssh', 'config'),
     sshGate: at('ssh-gate'),
     logs: at('logs'),
+    perf: at('logs', 'perf'),
     agy: at('agy'),
     agyAgents: at('agy-agents'),
     coordinators: at('coordinators'),

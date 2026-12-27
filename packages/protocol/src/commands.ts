@@ -318,19 +318,29 @@ export const DEFAULT_FS_READ_MAX_BYTES = 1024 * 1024;
 /** Protocol v10: bounded binary chunks, before base64 encoding. */
 export const FS_READ_BYTES_MAX = 4 * 1024 * 1024;
 
-/** What fs.create writes at most, in UTF-8 bytes. */
+/** What fs.create and fs.replace write at most, in UTF-8 bytes. */
 export const FS_CREATE_MAX_BYTES = 64 * 1024;
 
+/** UTF-8 text, written as it is. */
+const fileContent = z
+  .string()
+  .max(FS_CREATE_MAX_BYTES)
+  .refine((content) => new TextEncoder().encode(content).length <= FS_CREATE_MAX_BYTES, {
+    message: `content is over ${FS_CREATE_MAX_BYTES} bytes`,
+  });
+
 /** Makes a new file, and the directories above it. Never changes one that is there (file_exists). */
-export const fsCreatePayload = z.object({
+export const fsCreatePayload = z.object({ path: absolutePathSchema, content: fileContent });
+
+/**
+ * Protocol v58: gives a file that is there (path_not_found) new content, all of it or, when anything fails, none.
+ * The file a symbolic link leads to is the one replaced; its permissions stay.
+ */
+export const fsReplacePayload = z.object({
   path: absolutePathSchema,
-  /** UTF-8 text, written as it is. */
-  content: z
-    .string()
-    .max(FS_CREATE_MAX_BYTES)
-    .refine((content) => new TextEncoder().encode(content).length <= FS_CREATE_MAX_BYTES, {
-      message: `content is over ${FS_CREATE_MAX_BYTES} bytes`,
-    }),
+  /** Of the bytes the new content was made from. The file has others by now: file_changed. */
+  sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  content: fileContent,
 });
 
 export const fsStatPayload = z.object({
@@ -498,8 +508,19 @@ export type SessionsPolicy = z.infer<typeof sessionsPolicySchema>;
 /** The tools a session may use: everything, read-only ones, or those with one command line besides. */
 export const sessionsPermissionsSchema = z.enum(['full', 'read', 'read_with_cli']);
 
-/** The v23 launch options a session that is read only or in plan mode must not carry. */
+/** v55. Built-in tool names only, never MCP names or permission rules. */
+export const claudeToolsSchema = z.object({
+  search: z.boolean().optional(),
+  without: z
+    .array(z.string().regex(/^[A-Z][A-Za-z]*$/))
+    .max(20)
+    .optional(),
+});
+export type ClaudeTools = z.infer<typeof claudeToolsSchema>;
+
+/** Launch options a session that is read only or in plan mode must not carry. */
 const SESSIONS_LAUNCH_V23_OPTIONS = [
+  'claudeTools',
   'mcpServers',
   'mcpStrict',
   'builtinTools',
@@ -529,6 +550,7 @@ const sessionsLaunchSchema = z
     interactive: z.boolean().optional(),
     ensureCwd: z.boolean().optional(),
     claudeRuntime: claudeRuntimeSchema.optional(),
+    claudeTools: claudeToolsSchema.optional(),
     /** v29: start in plan mode, and again on every resume. */
     planMode: z.boolean().optional(),
     /** v29: 'decline' (absent): every request of the Agent is declined; 'ask': questions and plans wait for the user. */
@@ -561,21 +583,26 @@ const sessionsLaunchSchema = z
   });
 
 /** packages/sessions OpenOptions on the wire. A field added there has to be added here, or it is dropped. */
-export const sessionsOpenOptionsSchema = z.object({
-  owner: z.string().min(1),
-  deviceId: idSchema,
-  cwd: absolutePathSchema,
-  agent: agentIdSchema,
-  provider: z.enum(['subscription', 'api']).nullable().optional(),
-  claudeCredentialUserId: z.string().min(1).nullable().optional(),
-  model: z.string().min(1).nullable().optional(),
-  effort: z.string().min(1).nullable().optional(),
-  launch: sessionsLaunchSchema.optional(),
-  observeGit: z.boolean().optional(),
-  autoInput: sessionsAutoInputSchema.nullable().optional(),
-  /** v29. */
-  policy: sessionsPolicySchema.omit({ autoInput: true }).optional(),
-});
+export const sessionsOpenOptionsSchema = z
+  .object({
+    owner: z.string().min(1),
+    deviceId: idSchema,
+    cwd: absolutePathSchema,
+    agent: agentIdSchema,
+    provider: z.enum(['subscription', 'api']).nullable().optional(),
+    claudeCredentialUserId: z.string().min(1).nullable().optional(),
+    model: z.string().min(1).nullable().optional(),
+    effort: z.string().min(1).nullable().optional(),
+    launch: sessionsLaunchSchema.optional(),
+    observeGit: z.boolean().optional(),
+    autoInput: sessionsAutoInputSchema.nullable().optional(),
+    /** v29. */
+    policy: sessionsPolicySchema.omit({ autoInput: true }).optional(),
+  })
+  .refine((options) => !options.launch?.claudeTools || options.agent === 'claude', {
+    message: 'claudeTools is for claude sessions only',
+    path: ['launch', 'claudeTools'],
+  });
 
 /** A wait the server reported while the device was away, for the device to carry on and end. */
 export const sessionsWaitSchema = z.object({
@@ -740,8 +767,18 @@ function command<Name extends string, Payload extends z.ZodType>(name: Name, pay
   return z.object({ kind: z.literal('command'), id: idSchema, name: z.literal(name), payload });
 }
 
+/** Time spent executing the command on the device, excluding the wait before dispatch. */
+const tookMs = z.number().nonnegative().optional();
+
 function success<Name extends string, Payload extends z.ZodType>(name: Name, payload: Payload) {
-  return z.object({ kind: z.literal('result'), id: idSchema, name: z.literal(name), ok: z.literal(true), payload });
+  return z.object({
+    kind: z.literal('result'),
+    id: idSchema,
+    name: z.literal(name),
+    ok: z.literal(true),
+    payload,
+    tookMs,
+  });
 }
 
 export const commandSchema = z.discriminatedUnion('name', [
@@ -775,6 +812,7 @@ export const commandSchema = z.discriminatedUnion('name', [
   command('sessions.forget', sessionsForgetPayload),
   command('fs.read', fsReadPayload),
   command('fs.create', fsCreatePayload),
+  command('fs.replace', fsReplacePayload),
   command('fs.stat', fsStatPayload),
   command('fs.readBytes', fsReadBytesPayload),
   command('fs.places', z.object({}).strict()),
@@ -804,8 +842,11 @@ export const commandSchema = z.discriminatedUnion('name', [
       })
       .strict(),
   ),
+  command('sessions.context', z.strictObject({ sessionId: idSchema })),
   command('storage.measure', z.object({}).strict()),
   command('process.end', processEndPayload),
+  command('perf.record', z.strictObject({ seconds: z.int().min(5).max(120) })),
+  command('perf.memory', z.strictObject({})),
 ]);
 
 export const COMMAND_NAMES = [
@@ -839,6 +880,7 @@ export const COMMAND_NAMES = [
   'sessions.forget',
   'fs.read',
   'fs.create',
+  'fs.replace',
   'fs.stat',
   'fs.readBytes',
   'fs.places',
@@ -855,8 +897,11 @@ export const COMMAND_NAMES = [
   'worktree.fast_forward',
   'worktree.repair',
   'sessions.inspect',
+  'sessions.context',
   'storage.measure',
   'process.end',
+  'perf.record',
+  'perf.memory',
 ] as const;
 
 export const successResultSchema = z.discriminatedUnion('name', [
@@ -890,6 +935,7 @@ export const successResultSchema = z.discriminatedUnion('name', [
   success('sessions.forget', emptyResult),
   success('fs.read', fsReadResult),
   success('fs.create', emptyResult),
+  success('fs.replace', emptyResult),
   success('fs.stat', fsStatResult),
   success('fs.readBytes', fsReadBytesResult),
   success('fs.places', fsPlacesResult),
@@ -933,8 +979,71 @@ export const successResultSchema = z.discriminatedUnion('name', [
       })
       .strict(),
   ),
+  success(
+    'sessions.context',
+    z.union([
+      z.strictObject({
+        state: z.enum(['missing', 'expired', 'empty', 'compacted', 'unsupported']),
+        usedTokens: z.int().nonnegative().nullable(),
+        windowTokens: z.int().positive().nullable(),
+      }),
+      z.strictObject({
+        state: z.literal('available'),
+        usedTokens: z.int().nonnegative(),
+        windowTokens: z.int().positive().nullable(),
+        start: z.strictObject({
+          tokens: z.int().nonnegative(),
+          parts: z.array(
+            z.strictObject({
+              kind: z.enum(['system', 'tools', 'instructions']),
+              name: z.string(),
+              tokens: z.int().nonnegative(),
+              loaded: z.boolean(),
+            }),
+          ),
+        }),
+        input: z.int().nonnegative(),
+        output: z.int().nonnegative(),
+        summary: z.int().nonnegative(),
+        tools: z.array(
+          z.strictObject({
+            name: z.string(),
+            calls: z.int().positive(),
+            tokens: z.int().nonnegative(),
+            largest: z.array(z.strictObject({ text: z.string().max(200), tokens: z.int().nonnegative() })).max(3),
+          }),
+        ),
+      }),
+    ]),
+  ),
   success('storage.measure', storageMeasureResult),
   success('process.end', emptyResult),
+  success(
+    'perf.record',
+    z.strictObject({
+      file: z.string().regex(/^device-record-\d{13}\.cpuprofile$/),
+      stack: z
+        .array(
+          z.tuple([
+            z.string().regex(/^[\w.$<>]+$/),
+            z.string().regex(/^[\w.:-]+$/),
+            z.int(),
+            z.number().min(0).max(100),
+          ]),
+        )
+        .max(10),
+    }),
+  ),
+  success(
+    'perf.memory',
+    z.strictObject({
+      file: z
+        .string()
+        .regex(/^device-memory-\d{13}\.json$/)
+        .optional(),
+      objects: z.record(z.string().regex(/^[\w.$<> ]+$/), z.int().nonnegative()),
+    }),
+  ),
 ]);
 
 export const failureResultSchema = z.object({
@@ -945,6 +1054,7 @@ export const failureResultSchema = z.object({
   name: z.string().min(1),
   ok: z.literal(false),
   error: errorSchema,
+  tookMs,
 });
 
 export const resultSchema = z.union([successResultSchema, failureResultSchema]);

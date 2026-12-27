@@ -59,6 +59,7 @@ describe('启动会话', () => {
   it('coding 会话按原样把 prompt、plan mode、模型交给 claude', async () => {
     await manager.start(startPayload('session.start.plan', { model: 'claude-sonnet-5' }));
     expect(driver.last.options).toEqual({
+      sessionId: SESSION,
       permissions: 'full',
       cwd,
       planMode: true,
@@ -887,6 +888,19 @@ it('halts Claude only while Codex continues accepting input', async () => {
   await manager.send({ sessionId: 'ses_codex', text: 'continue codex' });
   expect(other.last.sent.at(-1)).toBe('continue codex');
   await manager.shutdownAll();
+});
+
+it('a process that was killed is called by the name of its Agent', async () => {
+  const other = new FakeDriver();
+  const pi = { agent: 'pi' as const, create: other.create.bind(other), resume: other.resume.bind(other),
+    inspect: async () => ({ agent: 'pi' as const, installed: true, authenticated: true, models: [] }),
+    version: other.version.bind(other), update: other.update.bind(other) };
+  const events = new EventLog();
+  events.online(event => sent.push(event));
+  manager = new SessionManager(new DriverRegistry([driver, pi]), events, createLogger('error'));
+  await manager.start(startPayload('session.start', { agent: 'pi' }));
+  other.last.exit(null);
+  expect(sent.at(-1)?.payload).toMatchObject({ reason: 'failed', error: { message: expect.stringMatching(/^pi exited with signal /) } });
 });
 
 it('keeps halt as the end reason when shutdown races with SDK close', async () => {

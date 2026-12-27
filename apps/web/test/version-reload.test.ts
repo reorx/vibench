@@ -607,7 +607,7 @@ describe('版本提示', () => {
     expect(notice?.title).toContain('地址');
     expect(notice?.body).toContain('安装');
     // How to open it from the network, as the Server's refusal page says.
-    expect(notice?.body).toContain('vibench config set server.web_bind <这台 Mac 的 IP>');
+    expect(notice?.body).toContain('~/.vibench/bin/vibench config set server.web_bind <这台 Mac 的 IP>');
     expect(notice?.body).not.toContain('不支持');
     expect(notice?.action?.kind).toBe('recheck');
   });
@@ -680,7 +680,7 @@ describe('版本提示', () => {
 
     expect(notice!.title).toBe('这台 Mac 上的 Vibench 需要更新');
     expect(notice!.copy?.kind).toBe('copy_command');
-    expect(notice!.body).toContain('vibench upgrade');
+    expect(notice!.body).toContain('~/.vibench/bin/vibench upgrade');
     expect(notice!.action?.kind).not.toBe('refresh');
   });
 
@@ -712,7 +712,7 @@ describe('版本提示', () => {
 
     expect(say('host_older').title).toBe('这台 Mac 上的 Vibench 太久没更新');
     expect(say('host_older').body).toContain('请先在 Mac 上更新');
-    expect(say('host_older').body).toContain('vibench upgrade');
+    expect(say('host_older').body).toContain('~/.vibench/bin/vibench upgrade');
     expect(say('host_older').copy?.kind).toBe('copy_command');
     expect(say('web_older').title).toBe('网页还没有这个版本');
     expect(say('web_older').action?.kind).toBe('recheck');
@@ -726,7 +726,7 @@ describe('版本提示', () => {
 
     expect(notice!.title).toBe('网页和 Mac 的版本对不上');
     expect(notice!.versions).toEqual(['网页 API 1 · 隧道 2', '主机 API 2 · 隧道 1 · 构建 dev']);
-    expect(notice!.body).toContain('vibench upgrade');
+    expect(notice!.body).toContain('~/.vibench/bin/vibench upgrade');
     expect(notice!.copy?.kind).toBe('copy_command');
   });
 

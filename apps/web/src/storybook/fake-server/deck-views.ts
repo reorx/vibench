@@ -246,6 +246,7 @@ export function coordinatorList(stage: Stage, q?: DeckScopeQuery) {
         endedAt,
         issues,
         quotaAlerts,
+        ...(summary.pendingToolConfirmations ? { pendingToolConfirmations: summary.pendingToolConfirmations } : {}),
         autopilot: summary.autopilot,
         noticeMute: summary.noticeMute,
         deputyUnseen: summary.deputyUnseen,

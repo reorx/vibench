@@ -1,3 +1,4 @@
+import { DevicePerformance } from './performance.ts';
 import { installService } from './service.ts';
 import { runGate } from './ssh-gate.ts';
 import { pair } from './pair.ts';
@@ -8,6 +9,7 @@ import { join } from 'node:path';
 import { vibenchPaths } from '@vibench/home';
 import { AgyDriver } from './agents/agy/driver.ts';
 import { CodexDriver } from './agents/codex/driver.ts';
+import { PiDriver } from './agents/pi/driver.ts';
 import { StdioTransport } from './agents/codex/transport.ts';
 import { processRecorder } from './orphans.ts';
 import { SdkDriver } from './agents/claude/sdk-driver.ts';
@@ -38,7 +40,7 @@ config at the old location ~/.config/vibench/dispatcher.toml is still read; serv
 Every setting can also come from the environment, which wins over the file:
   VIBENCH_SERVER_URL, VIBENCH_DISPATCHER_TOKEN, VIBENCH_DISPATCHER_ID, VIBENCH_DISPATCHER_NAME,
   VIBENCH_CLAUDE_PATH, VIBENCH_CLAUDE_PROXY, VIBENCH_CODEX_PATH, VIBENCH_AGY_PATH, VIBENCH_AGY_PROXY,
-  VIBENCH_WORKTREE_ROOT, VIBENCH_ATTACHMENT_ROOT, VIBENCH_STATE_DIR
+  VIBENCH_PI_PATH, VIBENCH_PI_PROXY, VIBENCH_WORKTREE_ROOT, VIBENCH_ATTACHMENT_ROOT, VIBENCH_STATE_DIR
 Events the server has not acknowledged are kept in the state directory and resent after a
 restart. It defaults to <home>/dispatcher/<dispatcher id>@<server host>.
 VIBENCH_LOG_LEVEL sets the log level: debug, info (default), warn, error. Logs go to stderr.
@@ -91,7 +93,8 @@ async function main() {
     return;
   }
   const level = process.env.VIBENCH_LOG_LEVEL;
-  const log = createLogger(isLogLevel(level) ? level : 'info');
+  const perf = new DevicePerformance(vibenchPaths(vibenchHome).perf, createLogger(isLogLevel(level) ? level : 'info'));
+  const log = perf.log;
   const config = loadConfig({ argv, env: process.env, home: homedir(), vibenchHome });
   if (config.configPath === legacyConfigPath(homedir()))
     log.warn('reading the config from its old location; run service install or move it to the Vibench home', {
@@ -126,6 +129,7 @@ async function main() {
     stateDir: config.stateDir,
   });
   const dispatcher = new Dispatcher(config, {
+    perf,
     driver,
     guard,
     additionalDrivers: [
@@ -143,6 +147,11 @@ async function main() {
         proxy: config.agyProxy,
         record,
         stateDir: config.stateDir,
+      }),
+      new PiDriver(() => config.piPath ?? Bun.which('pi') ?? undefined, log, {
+        stateDir: config.stateDir,
+        proxy: config.piProxy,
+        record,
       }),
     ],
     log,

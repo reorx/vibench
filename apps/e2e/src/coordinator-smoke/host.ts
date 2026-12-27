@@ -1,4 +1,4 @@
-import { BUILTIN_PREFERENCE_YAML } from '@vibench/prompts';
+import { BUILTIN_PREFERENCE_YAML, modelText } from '@vibench/prompts';
 import { type SmokeChoice } from './model.ts';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -169,7 +169,7 @@ export class SmokeHost {
       });
 
       // A bare "sonnet" can match a newer model than the one under test.
-      const spec = [agent, model, this.choice.effort].join('/');
+      const spec = modelText(this.choice);
       writeFileSync(
         join(state.root, 'agent-home', '.agents', 'coordinator.yaml'),
         BUILTIN_PREFERENCE_YAML.replace(/models: \[[^\n]*?\]/g, 'models: [' + spec + ']'),

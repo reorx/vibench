@@ -5,6 +5,7 @@ import { reviewRows } from './reviews.ts';
 import { and, asc, desc, eq, lt, isNull, sql } from 'drizzle-orm';
 import { visibleToRouter } from '../entries.ts';
 import type { Tx } from '../host.ts';
+import { kept } from '../kept.ts';
 import {
   crdEntries as e,
   crdTasks,
@@ -83,6 +84,11 @@ export function previousRecap(tx: Tx, id: string, before?: number) {
   );
 }
 export function recapChoices(tx: Tx, id: string) {
+  const { last, ...rest } = kept(tx, id, 'recap', ['e:user.message', 'e:held'], () => readChoices(tx, id));
+  const end = tx.select({ seq: e.seq }).from(e).where(eq(e.coordinatorId, id)).orderBy(desc(e.seq)).limit(1).get();
+  return { last: last ? { ...last, after: end!.seq - last.seq } : null, ...rest };
+}
+function readChoices(tx: Tx, id: string) {
   const [last, ...earlier] = tx
     .select({ seq: e.seq, at: e.at, text: sql<string>`json_extract(${e.content},'$.text')` })
     .from(e)
@@ -98,8 +104,7 @@ export function recapChoices(tx: Tx, id: string) {
     .orderBy(desc(e.seq))
     .limit(3)
     .all();
-  const end = tx.select({ seq: e.seq }).from(e).where(eq(e.coordinatorId, id)).orderBy(desc(e.seq)).limit(1).get();
-  return { last: last ? { ...last, after: end!.seq - last.seq } : null, earlier, previous: previousRecap(tx, id) };
+  return { last, earlier, previous: previousRecap(tx, id) };
 }
 export function recapEntries(tx: Tx, id: string) {
   return tx

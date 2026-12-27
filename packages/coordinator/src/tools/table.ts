@@ -1,3 +1,5 @@
+import { globalErrors } from '@vibench/prompts';
+import { withConfirmation, type GlobalPlan, type RequestTime } from './confirmation.ts';
 import { resolveCaller } from './caller.ts';
 import { workerTurn } from '../workers/sessions.ts';
 import { taskTurnInstruction } from '@vibench/prompts';
@@ -61,13 +63,29 @@ interface CommittedRefusal {
   committedRefusal: WorkRefusal | string;
 }
 
-export interface ToolDef<Args = unknown> {
+export type ToolDef<Args = unknown> = ToolBase<Args> &
+  (
+    | { scope: 'local' }
+    | {
+        scope: 'global';
+        sideEffect: true;
+        describe?: never;
+        prepare?: never;
+        waits?: never;
+        preview(context: PrepareContext, args: Args): Promise<GlobalPlan>;
+      }
+  );
+interface ToolBase<Args> {
+  /** Claude with ToolSearch loads this tool’s description only when needed. */
+  onDemand?: true;
   name: string;
   /** What the caller is told the tool does. */
   description: string;
   describe?(coordinator: CoordinatorRow): ToolDef;
   /** The arguments; their descriptions are the parameters' in the JSON Schema. */
   args: z.ZodType<Args>;
+  /** What the caller is shown in place of args, when a call may give more than that. */
+  shown?: z.ZodType;
   /**
    * Whether a call changes anything: those are what a retry tells the Router it already did. One that
    * does not is a read: its call keeps the arguments and the ids it returned, not what it returned.
@@ -99,8 +117,7 @@ export interface PrepareContext {
 }
 export type Prepared<P> =
   /** stands: what was done outside the database, said with a refusal that comes after it. */
-  | { ok: true; value: P; stands?: string }
-  | { ok: false; reason: string };
+  { ok: true; value: P; stands?: string } | { ok: false; reason: string };
 
 const mustPrepare = (tool: ToolDef, args: unknown) => !!tool.prepare && (tool.waits?.(args) ?? true);
 
@@ -155,7 +172,7 @@ export function reject(rejection: RouterToolRejection): never {
 
 /** The JSON Schema of a tool's arguments, as both harnesses take it: an object at the top, no $schema. */
 export function toolJsonSchema(tool: ToolDef): Record<string, unknown> {
-  const { $schema: _, ...schema } = z.toJSONSchema(tool.args, { io: 'input' }) as Record<string, unknown>;
+  const { $schema: _, ...schema } = z.toJSONSchema(tool.shown ?? tool.args, { io: 'input' }) as Record<string, unknown>;
   return schema;
 }
 
@@ -185,11 +202,25 @@ export function callTool(ctx: Ctx, caller: ToolCaller, name: string, args: unkno
  * outside any transaction, then callTool's one transaction, which checks the coordinator and the caller
  * again (writing nothing when they no longer hold) and records what prepare said.
  */
-export async function callToolAsync(ctx: Ctx, caller: ToolCaller, name: string, args: unknown): Promise<ToolResult> {
+export async function callToolAsync(
+  ctx: Ctx,
+  caller: ToolCaller,
+  name: string,
+  args: unknown,
+  request?: RequestTime,
+): Promise<ToolResult> {
   const coordinator = coordinatorRow(ctx.db, caller.coordinatorId);
   const identity = coordinator?.status === 'open' ? resolveCaller(ctx, ctx.db, coordinator.id, caller.sessionId) : null;
   if (!coordinator || !identity?.ok) return runCall(ctx, caller, name, args);
   const tool = toolsFor(ctx, identity.worker, caller, coordinator).find((t) => t.name === name);
+  if (tool?.scope === 'global' && !identity.worker) {
+    const parsed = tool.args.safeParse(args);
+    if (!parsed.success) return runCall(ctx, caller, name, args);
+    const turn = callerTurn(ctx, ctx.db, null, caller, coordinator.id);
+    return withConfirmation(ctx, caller, tool, parsed.data, request, (prepared, authorize) =>
+      runCall(ctx, caller, name, parsed.data, { prepared, turn, authorize }),
+    );
+  }
   const parsed = tool?.prepare ? tool.args.safeParse(args) : null;
   if (!tool?.prepare || !parsed?.success || !mustPrepare(tool, parsed.data)) return runCall(ctx, caller, name, args);
   const attempt = identity.worker ? null : openAttempt(ctx.db, coordinator.id);
@@ -211,7 +242,7 @@ export async function callToolAsync(ctx: Ctx, caller: ToolCaller, name: string, 
     });
   if (ctx.closed)
     return { ok: false, reason: composeToolRejection({ kind: 'failed', message: 'the server is stopping' }) };
-  return runCall(ctx, caller, name, args, { prepared, turn });
+  return runCall(ctx, caller, name, args, { prepared, turn, version: coordinator.preference?.broadcast?.id });
 }
 
 function callerTurn(
@@ -231,7 +262,7 @@ function runCall(
   caller: ToolCaller,
   name: string,
   args: unknown,
-  waited?: { prepared: Prepared<unknown>; turn: number | null },
+  waited?: { prepared: Prepared<unknown>; turn: number | null; version?: string; authorize?: (tx: Tx) => boolean },
 ): ToolResult {
   const prepared = waited?.prepared;
   const callbacks: (() => void)[] = [];
@@ -281,8 +312,21 @@ function runCall(
     }
     const parsed = tool.args.safeParse(args);
     if (!parsed.success) return rejected(composeToolRejection({ kind: 'bad_arguments', issues: issues(parsed.error) }));
-    if (mustPrepare(tool, parsed.data) && !prepared) throw new Error(`${name} waits for its prepare: call it with callToolAsync`);
+    if (tool.scope === 'global' && (worker || !waited?.authorize))
+      return rejected(prepared && !prepared.ok ? prepared.reason : globalErrors.unavailable);
+    if (
+      tool.scope === 'local' &&
+      waited &&
+      (name === 'open_worker' || name === 'set_preference') &&
+      waited.version !== coordinator.preference?.broadcast?.id
+    )
+      return rejected(globalErrors.stale);
+    if (name === 'set_preference' && coordinator.routerSwitch && coordinator.preference?.broadcast)
+      return rejected(globalErrors.stale);
+    if (mustPrepare(tool, parsed.data) && !prepared)
+      throw new Error(`${name} waits for its prepare: call it with callToolAsync`);
     if (prepared && !prepared.ok) return rejected(prepared.reason);
+    if (tool.scope === 'global' && !waited?.authorize?.(tx)) return rejected(globalErrors.changed);
     const context: ToolContext = {
       coordinator,
       afterCommit: (run) => callbacks.push(run),
@@ -293,6 +337,8 @@ function runCall(
       turn,
     };
     let output: ToolOutput | CommittedRefusal;
+    const publish = ctx.afterCommit;
+    if (tool.scope === 'global') ctx.afterCommit = context.afterCommit;
     try {
       output = tx.transaction((savepoint) =>
         tool.handler(savepoint, context, parsed.data, prepared?.ok ? prepared.value : undefined),
@@ -304,6 +350,8 @@ function runCall(
       return rejected(
         composeToolRejection({ kind: 'failed', message: error instanceof Error ? error.message : String(error) }),
       );
+    } finally {
+      ctx.afterCommit = publish;
     }
     if ('committedRefusal' in output)
       return rejected(

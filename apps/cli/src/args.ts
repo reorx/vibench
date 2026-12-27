@@ -4,6 +4,7 @@ import type { AgentReportManifest, AgentTreeType, Workspace } from '@vibench/htt
 import { READ_COMMANDS, READ_OTHER_ISSUE } from '@vibench/prompts';
 import { basename, resolve } from 'node:path';
 import { CliError } from './client.ts';
+import { SESSION_CLI as CLI } from './display-command.ts';
 
 /** A report, evidence file or standalone artifact handed in by a write command. */
 export interface HandedIn {
@@ -74,6 +75,8 @@ const HELP_WIDTH = 110;
 
 export const USAGE = `vibench <command> [--json]
 
+  ${CLI} perf [slow [编号] | compare [版本 [版本]] | errors | report [--open]] [--json]  查看本机性能
+
 Reads any issue in this Vibench project. With no issue number, reads this session’s issue. Only Reporter can write a report, using report; it stages a report until Reporter ends its turn normally. Coding sessions can also write comments on any issue, using comment.
 
 ${readUsage()}
@@ -143,7 +146,7 @@ function wrap(text: string, width: number): string[] {
 }
 
 function usage(message: string): CliError {
-  return new CliError(`${message}\n运行 vibench --help 查看用法。`, 2);
+  return new CliError(`${message}\n运行 ${CLI} --help 查看用法。`, 2);
 }
 
 /** Where an option that takes a value belongs, what to say when it is used elsewhere, and whether it can be repeated. */
@@ -153,9 +156,9 @@ interface FlagHome {
   repeatable?: true;
 }
 
-const TURNS_MISPLACED = '--turns 只能和 vibench session <n> --transcript 一起用';
-const reportFlag = (flag: string, repeatable?: true): FlagHome => ({ commands: ['report'], misplaced: `${flag} 只能用在 vibench report 后面`, repeatable });
-const createFlag = (flag: string, repeatable?: true): FlagHome => ({ commands: ['issue create'], misplaced: `${flag} 只能用在 vibench issue create 后面`, repeatable });
+const TURNS_MISPLACED = `--turns 只能和 ${CLI} session <n> --transcript 一起用`;
+const reportFlag = (flag: string, repeatable?: true): FlagHome => ({ commands: ['report'], misplaced: `${flag} 只能用在 ${CLI} report 后面`, repeatable });
+const createFlag = (flag: string, repeatable?: true): FlagHome => ({ commands: ['issue create'], misplaced: `${flag} 只能用在 ${CLI} issue create 后面`, repeatable });
 const VALUE_FLAGS = {
   '--description': createFlag('--description'),
   '--description-file': createFlag('--description-file'),
@@ -165,14 +168,14 @@ const VALUE_FLAGS = {
   '--depends-on': createFlag('--depends-on', true),
   '--project': createFlag('--project'),
   '--issue': { commands: ['sessions', 'session', 'plan', 'submission', 'record', 'artifacts', 'artifact', 'tree', 'activity', 'comments', 'comment'], misplaced: '--issue 只能用于 sessions、session、plan、submission、artifacts、artifact、tree、activity、comments 或 comment；report 只作用于自己的 Issue' },
-  '--type': { commands: ['tree'], misplaced: '--type 只能用在 vibench tree 后面' },
-  '--text': { commands: ['comment'], misplaced: '--text 只能用在 vibench comment 后面' },
-  '--last': { commands: ['activity'], misplaced: '--last 只能用在 vibench activity 后面' },
-  '--messages': { commands: ['session'], misplaced: '--messages 只能用在 vibench session <n> 后面' },
+  '--type': { commands: ['tree'], misplaced: `--type 只能用在 ${CLI} tree 后面` },
+  '--text': { commands: ['comment'], misplaced: `--text 只能用在 ${CLI} comment 后面` },
+  '--last': { commands: ['activity'], misplaced: `--last 只能用在 ${CLI} activity 后面` },
+  '--messages': { commands: ['session'], misplaced: `--messages 只能用在 ${CLI} session <n> 后面` },
   '--turns': { commands: ['session'], misplaced: TURNS_MISPLACED },
   // record is the hidden alias of submission from 0.11, where --version meant --number.
-  '--version': { commands: ['plan', 'artifact', 'record'], misplaced: '--version 后面带版本号时只能用在 vibench plan 或 artifact 后面；第几次验证或 Code Review 用 vibench submission verification|review --number <N>' },
-  '--number': { commands: ['submission'], misplaced: '--number 只能用在 vibench submission verification|review 后面；plan 和产物用 --version' },
+  '--version': { commands: ['plan', 'artifact', 'record'], misplaced: `--version 后面带版本号时只能用在 ${CLI} plan 或 artifact 后面；第几次验证或 Code Review 用 ${CLI} submission verification|review --number <N>` },
+  '--number': { commands: ['submission'], misplaced: `--number 只能用在 ${CLI} submission verification|review 后面；plan 和产物用 --version` },
   '--development': reportFlag('--development'),
   '--verification': reportFlag('--verification'),
   '--verdict': reportFlag('--verdict'),
@@ -309,9 +312,9 @@ export function splitAtDashes(argv: readonly string[]): { options: string[]; nam
 
 /** `--issue` and `--text` are both required, and the text is not blank; checked here so nothing is sent otherwise. */
 function parseComment(given: Map<ValueFlag, Array<string | undefined>>, json: boolean): Command {
-  if (!given.has('--issue')) throw usage('vibench comment 要带 --issue <N>，写自己的 Issue 也要写出序号');
+  if (!given.has('--issue')) throw usage(`${CLI} comment 要带 --issue <N>，写自己的 Issue 也要写出序号`);
   const text = given.get('--text')?.[0];
-  if (text === undefined || !text.trim()) throw usage('vibench comment 要带非空的 --text <内容>；以 -- 开头的内容写成 --text=<内容>');
+  if (text === undefined || !text.trim()) throw usage(`${CLI} comment 要带非空的 --text <内容>；以 -- 开头的内容写成 --text=<内容>`);
   return { kind: 'comment', issue: issueNumber(given.get('--issue')![0]), text, json };
 }
 
@@ -378,11 +381,11 @@ export function parseArgs(argv: string[], cwd = process.cwd()): Command {
 
   const [command, ...rest] = positional;
   const creating = command === 'issue' && rest[0] === 'create';
-  if (start && !creating) throw usage('--start 只能用在 vibench issue create 后面');
-  if (force && (command !== 'plan' || rest[0] !== 'download')) throw usage('--force 只能用在 vibench plan download 后面');
-  if (transcript && command !== 'session') throw usage('--transcript 只能用在 vibench session <n> 后面');
-  if (tools && !transcript) throw usage('--tools 只能和 vibench session <n> --transcript 一起用');
-  if (full && command !== 'tree') throw usage('--full 只能用在 vibench tree 后面');
+  if (start && !creating) throw usage(`--start 只能用在 ${CLI} issue create 后面`);
+  if (force && (command !== 'plan' || rest[0] !== 'download')) throw usage(`--force 只能用在 ${CLI} plan download 后面`);
+  if (transcript && command !== 'session') throw usage(`--transcript 只能用在 ${CLI} session <n> 后面`);
+  if (tools && !transcript) throw usage(`--tools 只能和 ${CLI} session <n> --transcript 一起用`);
+  if (full && command !== 'tree') throw usage(`--full 只能用在 ${CLI} tree 后面`);
   if (given.has('--turns') && !transcript) throw usage(TURNS_MISPLACED);
   for (const [flag, values] of given) {
     const home: FlagHome = VALUE_FLAGS[flag];
@@ -403,7 +406,7 @@ export function parseArgs(argv: string[], cwd = process.cwd()): Command {
     case 'sessions':
       return { kind: command, issue: given.has('--issue') ? issueNumber(value('--issue')) : null, json };
     case 'session':
-      if (target === undefined) throw usage('vibench session 要带会话的序号，例如 vibench session 2');
+      if (target === undefined) throw usage(`${CLI} session 要带会话的序号，例如 ${CLI} session 2`);
       if (transcript && given.has('--messages')) throw usage('--transcript 和 --messages 不能一起用');
       return {
         kind: 'session',
@@ -429,13 +432,13 @@ export function parseArgs(argv: string[], cwd = process.cwd()): Command {
       };
     case 'submission':
     case 'record': {
-      if (target !== 'verification' && target !== 'review') throw usage(`vibench ${command} 要带 verification 或 review`);
+      if (target !== 'verification' && target !== 'review') throw usage(`${CLI} ${command} 要带 verification 或 review`);
       const flag = command === 'record' ? '--version' : '--number';
       return { kind: 'submission', submissionKind: target, issue: given.has('--issue') ? issueNumber(value('--issue')) : null,
         number: given.has(flag) ? count(value(flag), Number.MAX_SAFE_INTEGER, `${flag} 要是正整数`) : null, json };
     }
     case 'artifact':
-      if (target === undefined || !target.trim()) throw usage('vibench artifact 要带产物名字');
+      if (target === undefined || !target.trim()) throw usage(`${CLI} artifact 要带产物名字`);
       return { kind: command, name: target, issue: given.has('--issue') ? issueNumber(value('--issue')) : null,
         version: given.has('--version') ? count(value('--version'), Number.MAX_SAFE_INTEGER, '--version 要是正整数') : null, json };
     case 'artifacts':

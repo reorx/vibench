@@ -24,6 +24,7 @@ import {
 import { type IncomingMessage, type Server, type ServerResponse, createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { text } from 'node:stream/consumers';
 import { Api } from './api.ts';
 import { NOAUTH_DIR, keepArtifacts } from './artifacts.ts';
@@ -38,6 +39,7 @@ import { type Child, E2E_DIR, Run, childEnv } from './run.ts';
 import { type ServerHandle, USERNAME, freePort, killServer, relaunchServer, startServer } from './server.ts';
 import { waitFor } from './wait.ts';
 import { isolatedCodexHome, startWithAgent, type AgentConfig } from './codex.ts';
+import { writePiWrapper } from './pi.ts';
 import { type HostedBuild, type HostedSite, buildHostedWeb, serveHostedWeb, serveSandbox } from './hosted/web.ts';
 import { FAULT_MODES, type FaultSpec, RecordingProxy } from './tunnel/proxy.ts';
 import { hostConnected, hostPublicKey, hostVersionEnv, joinRelay, startRelay } from './tunnel/harness.ts';
@@ -62,6 +64,10 @@ export interface StackOptions {
   /** Isolate native Codex records; Claude-only walkthroughs keep their existing setup. */
   agy?: boolean;
   codex?: boolean;
+  /** Also Pi, with the user's own login; its conversations stay in the run (pi.ts). */
+  pi?: boolean;
+  /** Pi with this configuration in place of the user's. */
+  piAgentDir?: string;
   /** Where the log directory of this run is created. */
   logsIn?: string;
   username?: string;
@@ -186,6 +192,7 @@ export class Stack {
   private coordinatorLimits?: string;
   private readonly stateFile: string;
   private agyPath?: string;
+  private piPath?: string;
   private codexHome?: string;
   private server?: ServerHandle;
   private api?: Api;
@@ -234,6 +241,8 @@ export class Stack {
     model = MODEL,
     agy = false,
     codex = false,
+    pi = false,
+    piAgentDir,
     stateFile = STATE_FILE,
     hosted = false,
     herdrSession,
@@ -283,6 +292,7 @@ exec agy "$@"
           { mode: 0o755 },
         );
       }
+      if (pi || piAgentDir !== undefined) stack.piPath = writePiWrapper(stack.run.root, piAgentDir);
       if (codex) stack.codexHome = isolatedCodexHome(stack.run);
       if (!noCoordinatorConfig) {
         const folder = join(stack.run.root, 'agent-home', '.agents');
@@ -567,6 +577,7 @@ exec agy "$@"
       env: {
         VIBENCH_FAKE_PERMISSIONS: process.env.VIBENCH_FAKE_PERMISSIONS ?? join(this.run.root, 'permissions.json'),
         VIBENCH_AGY_PATH: this.agyPath ?? join(this.run.root, 'agy-disabled'),
+        VIBENCH_PI_PATH: this.piPath ?? join(this.run.root, 'pi-disabled'),
         ...(this.codexHome ? { CODEX_HOME: this.codexHome } : {}),
         ...(mode === 'logged-out' ? { CLAUDE_CONFIG_DIR: join(this.run.root, NOAUTH_DIR) } : {}),
       },
@@ -680,11 +691,15 @@ exec agy "$@"
   /**
    * Starts the server again: the same port, database, secret and user, so the web, the relay and
    * the dispatcher find it where it was. Waits until the dispatcher, if one runs, is online again
-   * (it reconnects on its own, at most 30 seconds after its last attempt).
+   * (it reconnects on its own, at most 30 seconds after its last attempt). With `installed` it runs as the installed
+   * Server of that version, until it is started again without.
    */
-  async startServer(): Promise<ServerStartResult> {
+  async startServer(installed?: string): Promise<ServerStartResult> {
     const server = this.server!;
     if (server.child.running) throw new ControlError(409, 'Server 已经在运行，先 server kill');
+    if (installed) this.assertOwnHomes();
+    delete server.env.VIBENCH_VERSION;
+    if (installed) server.env.VIBENCH_VERSION = installed;
     const started = Date.now();
     await relaunchServer(this.run, server);
     const ms = Date.now() - started;
@@ -695,6 +710,22 @@ exec agy "$@"
     const result = { pid: server.child.pid, ms, deviceOnlineMs };
     this.log('server started', result);
     return result;
+  }
+
+  /** An installed Server writes below the HOME its device reported (coordinator.yaml): never the user's. */
+  private assertOwnHomes(): void {
+    const db = new DatabaseSync(join(this.run.root, 'server.sqlite'));
+    const homes = db
+      .prepare('SELECT home FROM devices')
+      .all()
+      .map(({ home }) => home);
+    db.close();
+    const own = join(this.run.root, 'agent-home');
+    if (!homes.length || homes.some((home) => home !== own))
+      throw new ControlError(
+        409,
+        `设备的 HOME 不全是 ${own}：${homes.map(String).join('、') || '还没有设备连过'}。安装版的 Server 会改那里的 coordinator.yaml，没有启动`,
+      );
   }
 
   /**
@@ -834,7 +865,7 @@ exec agy "$@"
       case 'POST /server/kill':
         return { killed: await this.killServer() };
       case 'POST /server/start':
-        return { started: await this.startServer() };
+        return { started: await this.startServer(typeof body.installed === 'string' ? body.installed : undefined) };
       case 'POST /server/pause':
       case 'POST /tunnel/pause':
         this.pause(pausable(route), typeof body.resumeAfterSeconds === 'number' ? body.resumeAfterSeconds : undefined);

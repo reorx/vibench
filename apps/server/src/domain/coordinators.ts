@@ -1,8 +1,9 @@
 import { currentQuotas } from './agent-quota.ts';
+import { ToolConfirmations } from './tool-confirmations.ts';
 import { observeProjectGit, projectChanged } from './project-git.ts';
 import type { WebEventBus } from '../bus.ts';
 import type { CliLocator } from './agent-access.ts';
-import { deckCoordinatorBackground } from '@vibench/prompts';
+import { deckCoordinatorBackground, modelText } from '@vibench/prompts';
 import type { AdmissionCheck } from './issues/core.ts';
 import { isBlank } from './text.ts';
 import { coordinatorTransaction, startDeck } from './deck/start.ts';
@@ -130,6 +131,8 @@ function loginOf(agent: AgentId, entry?: AgentEntry): Login {
 
 interface Options {
   db: Db;
+  writes?: import('@vibench/sessions').WriteWatch;
+  checkKept?: boolean;
   bus: WebEventBus;
   gateway: DispatcherGateway;
   agentDirectory: AgentDirectory;
@@ -141,9 +144,18 @@ interface Options {
   logger: Logger;
   coordinatorLimits?: Config['coordinatorLimits'];
   sessionProcess: MonitorDirectory['processOf'];
+  configReady: () => Promise<void>;
 }
 
 export class CoordinatorService {
+  readonly confirmations = new ToolConfirmations((id) => {
+    const event = this.updated(id);
+    if (event)
+      this.options.bus.publish([
+        event,
+        { type: 'deck.changed', projectId: event.summary.projectId, coordinatorId: id },
+      ]);
+  });
   readonly coordinators: Coordinators;
   private readonly options: Options;
 
@@ -153,6 +165,10 @@ export class CoordinatorService {
     this.coordinators = createCoordinators(
       {
         ...options.coordinatorLimits,
+        writes: options.writes,
+        confirmGlobal: (request) => this.confirmations.wait(request),
+        checkBroadcast: (tx, { deviceId, createdBy }, defaults) =>
+          this.checkRouter(tx as Tx, deviceId, createdBy, defaults),
         db,
         now,
         timeZone: () => Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -184,6 +200,7 @@ export class CoordinatorService {
           db.select({ boot: devices.boot }).from(devices).where(eq(devices.id, deviceId)).get()?.boot ?? undefined,
         agentQuota: (deviceId) => currentQuotas(db, deviceId, now()),
         localDeviceId: () => options.gateway.localDeviceId(),
+        configReady: options.configReady,
         sessionProcess: options.sessionProcess,
         inspectCatalog: (deviceId, userId, provider, check, only) => {
           this.assertDevice(db, deviceId);
@@ -191,11 +208,17 @@ export class CoordinatorService {
         },
         agentCatalog: (deviceId, userId, provider) => this.agentCatalog(deviceId, userId, provider),
       },
-      { tools: coordinatorIssueTools(db, options.gateway, sessions, options.bus, now, options.isAdmitting) },
+      {
+        checkKept: options.checkKept,
+        tools: coordinatorIssueTools(db, options.gateway, sessions, options.bus, now, options.isAdmitting),
+      },
     );
   }
 
-  /** All agents in one read: each is what the directory has once the last of them has answered (list). only: these. */
+  /**
+   * In one read: each is what the directory has once the last of them has answered (list). only: these. Without it
+   * Pi is not among those waited for (CoordinatorsHost.inspectCatalog).
+   */
   private async readCatalog(
     deviceId: string,
     userId: string,
@@ -204,12 +227,14 @@ export class CoordinatorService {
     only?: readonly AgentId[],
   ) {
     const { agentDirectory, now } = this.options;
-    const ids = (['claude', 'codex', 'agy'] as const).filter((agent) => !only || only.includes(agent));
+    const ids = only ?? (['claude', 'codex', 'agy'] as const);
     const choice = { provider: provider ?? 'subscription', userId };
     const from = now().toISOString();
-    const read = (agent?: AgentId) => agentDirectory.list(deviceId, check, undefined, agent, choice);
-    const entries = (await Promise.all(only ? ids.map(read) : [read()])).flatMap(({ agents }) => agents);
-    const catalog: ReturnType<AgentDirectory['agentCatalog']> = {};
+    const listing = agentDirectory.list(deviceId, check, undefined, ids, choice);
+    if (!only) agentDirectory.askAside(deviceId, 'pi', check);
+    const { agents: entries } = await listing;
+    const { pi } = agentDirectory.agentCatalog(deviceId);
+    const catalog: ReturnType<AgentDirectory['agentCatalog']> = only || pi === undefined ? {} : { pi };
     const agents = ids.map((agent) => {
       const entry = entries.find((each) => each.agent === agent);
       const login = loginOf(agent, entry);
@@ -306,8 +331,12 @@ export class CoordinatorService {
 
   async devicePreference(deviceId: string, createdBy: string): Promise<DeviceCoordinatorPreferenceResponse> {
     this.assertDevice(this.options.db, deviceId);
-    const { catalog, agents } = await this.readCatalog(deviceId, createdBy, 'subscription', 'known');
-    const preference = await this.coordinators.previewPreference({ deviceId, createdBy }, catalog);
+    let agents: DeviceCoordinatorPreferenceResponse['agents'] = [];
+    const preference = await this.coordinators.previewPreference({ deviceId, createdBy }, async (only) => {
+      const read = await this.readCatalog(deviceId, createdBy, 'subscription', 'known', only);
+      if (!only) agents = read.agents;
+      return read;
+    });
     return { preference, agents, models: previewModels(preference) };
   }
 
@@ -315,8 +344,7 @@ export class CoordinatorService {
     const { db } = this.options;
     const { deviceId, path } = requireLiveProject(db, projectId);
     this.assertDevice(db, deviceId);
-    const { catalog } = await this.readCatalog(deviceId, createdBy, 'subscription', 'known');
-    return { preference: await this.coordinators.previewPreference({ createdBy, deviceId, cwd: path }, catalog) };
+    return { preference: await this.coordinators.previewPreference({ createdBy, deviceId, cwd: path }, 'known') };
   }
 
   private async prepare(
@@ -339,9 +367,7 @@ export class CoordinatorService {
     const settings = await this.coordinators
       .preparePreference(target, provider, {
         ...(routerMode ? { read_project: routerMode === 'in-project' } : {}),
-        ...(routerModel
-          ? { models: [[routerModel.agent, routerModel.model, routerModel.effort].filter(Boolean).join('/')] }
-          : {}),
+        ...(routerModel ? { models: [modelText(routerModel)] } : {}),
         notify: features?.notify_router,
         worker_messages: features?.worker_messages,
       })
@@ -361,6 +387,10 @@ export class CoordinatorService {
     const { hostTag, deviceId, cwd, createdBy, defaults } = input;
     const project = requireLiveProject(tx, hostTag);
     if (project.deviceId !== deviceId || project.path !== cwd) throw projectChanged();
+    this.checkRouter(tx, deviceId, createdBy, defaults);
+  }
+
+  private checkRouter(tx: Tx, deviceId: string, createdBy: string, defaults: CreateInput['defaults']) {
     this.assertDevice(tx, deviceId);
     assertClaudeAllowed(tx, deviceId, defaults.router.agent);
     if (defaults.router.provider === 'api') {
@@ -411,8 +441,19 @@ export class CoordinatorService {
     return readCommits(this.options.db, this.options.gateway, this.coordinators, id);
   }
 
-  overview(id: string, user: string, have?: Record<string, string>) {
-    return overviewRead(this.detail(id, user), have);
+  overview(id: string, user: string, have?: Record<string, string>, human = false) {
+    const read = () => {
+      const detail = this.detail(id, user);
+      if (human) {
+        const cards = this.confirmations.list(id);
+        if (cards.length) detail.meta.toolConfirmations = cards;
+        detail.summary = this.confirmations.withCount(detail.summary);
+      }
+      return overviewRead(detail, have);
+    };
+    const result = this.options.writes?.reading(read) ?? read();
+    if (!have) this.coordinators.recheck(id);
+    return result;
   }
 
   task(id: string, n: number): CoordinatorTaskDetail {

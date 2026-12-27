@@ -1,11 +1,11 @@
 sonnet now points to claude-sonnet-5-6 (was claude-sonnet-5-5).
 neon now points to gemini-4-neon (was not usable).
-opus/xhigh is no longer usable: claude-opus-5-6 does not support that effort. Worker default has no usable model left. design now uses sol/high.
+opus:xhigh is no longer usable: claude-opus-5-6 does not support that effort. Worker default has no usable model left. design now uses sol:high.
 claude-opus-5-5 is no longer usable: claude-opus-5-5 is no longer in the device model catalog.
 This applies to new Workers and your next session. Open sessions keep their models.
 
 --- in a brief ---
 sonnet now points to claude-sonnet-5-6 (was claude-sonnet-5-5).
   neon now points to gemini-4-neon (was not usable).
-  opus/xhigh is no longer usable: claude-opus-5-6 does not support that effort. Worker default has no usable model left. design now uses sol/high.
+  opus:xhigh is no longer usable: claude-opus-5-6 does not support that effort. Worker default has no usable model left. design now uses sol:high.
   claude-opus-5-5 is no longer usable: claude-opus-5-5 is no longer in the device model catalog.

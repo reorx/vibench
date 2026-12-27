@@ -38,6 +38,7 @@ const sample = (secret: string): Source =>
       workers: [
         { name: secret, status: 'active', agent: secret, state: { state: 'working' }, stalled: { line: 'silent' } },
         { status: 'active', agent: 'codex', state: { state: 'waiting_system', reason: { kind: 'usage_limit' } } },
+        { status: 'active', agent: 'pi', state: { state: 'working' } },
         { status: 'archived', agent: 'agy', state: { state: 'working' } },
       ],
       title: secret,
@@ -169,6 +170,7 @@ it('固定种子替换私密字段、注入开放枚举与未知键，冻结和�
     expect(issue).not.toMatch(/UTC|直连|构建|51b63c|Worker|连接/);
     expect(mail).toContain('等额度');
     expect(mail).toContain('停滞 1');
+    expect(mail).toContain('、Pi、');
     expect(mail).not.toContain('Antigravity');
     expect(privateSummary(snap, { base: false, work: false, events: false })).not.toMatch(/API|Worker|直连/);
     expect(JSON.stringify(snap)).not.toContain('SECRET');

@@ -18,6 +18,8 @@
 
 ## 这个目录用 Bun，不用 Node
 
+`perf` 在 `src/perf/`，会话内外都可用，独立于管理命令分发。只读本机，报告写当前目录。只输出统计和登记过的名称，不要透传原始日志、会话信息或异常。见 [性能排查](../../kb/docs/performance.md)。
+
 和 Dispatcher 一样：开发、测试、编译都在 Bun 上，`package.json` 的脚本都经过 `mise exec --`，类型用 `@types/bun`。依赖只用 `pnpm add` 装，不要 `bun add`、`bun install`。原因见 `apps/dispatcher/AGENTS.md`「这个目录用 Bun，不用 Node」。
 
 | 命令（在本目录） | 做什么 |

@@ -18,7 +18,7 @@ import {
   WorkerNote,
 } from '@/features/coordinator/preference.tsx';
 import { useDeviceDirectory } from '@/features/session/AgentSelector.tsx';
-import { modelLabel } from '@/lib/agent-picker.ts';
+import { plainModel } from '@/lib/agent-picker.ts';
 import type { AgentEntry, CoordinatorPreference, DeckProject } from '@/lib/api/types.ts';
 import { errorWords } from '@/lib/coordinator-error.ts';
 import { apiProblem, COORDINATOR_PROVIDER_CHOICE, type StartDraft } from '@/lib/deck-composer.ts';
@@ -267,7 +267,7 @@ function CoordinatorRows({
 }
 
 const fileModel = (file: ModelRow, entries: AgentEntry[] | undefined) =>
-  file.kind === 'runs' ? `${modelLabel(file.choice, entries)} · ${file.choice.effort ?? '默认 effort'}` : file.text;
+  file.kind === 'runs' ? `${plainModel(file.choice, entries)} · ${file.choice.effort ?? '默认 effort'}` : file.text;
 
 /** Beside a setting changed here: what the file says (when it is known), and back to it. */
 function Original({ words, restore }: { words: string | undefined; restore: () => void }) {

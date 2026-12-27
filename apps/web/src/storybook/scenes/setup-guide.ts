@@ -131,8 +131,8 @@ export const failing = (agent: AgentId, code: string, message = ''): AgentEntry 
 
 const YAML = `# Vibench 的 Coordinator 配置，对这台 Mac 上所有的 Project 生效。
 # 删掉这个文件，就回到 Vibench 内置的配置。
-coordinator: { models: [sonnet, sol/medium, gemini-neon/medium, gemini-hydrogen/high] }
-worker: { models: [sonnet, sol/medium, gemini-neon/medium, gemini-hydrogen/high] }
+coordinator: { models: [sonnet, sol:medium, gemini-neon:medium, gemini-hydrogen:high] }
+worker: { models: [sonnet, sol:medium, gemini-neon:medium, gemini-hydrogen:high] }
 `;
 type Login = DeviceCoordinatorPreferenceResponse['agents'][number]['login'];
 const SONNET = { agent: 'claude' as const, model: 'claude-sonnet-5-5', effort: null };

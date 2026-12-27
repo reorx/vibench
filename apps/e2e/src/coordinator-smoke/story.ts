@@ -38,6 +38,7 @@ const tools = {
   claude: { read: 'Read', shell: 'Bash', foreground: 'run_in_background=false，timeout 至少 100000 毫秒' },
   codex: { read: 'commandExecution', shell: 'commandExecution', foreground: '前台执行，yield_time_ms 设为 100000' },
   agy: { read: 'read_file', shell: 'run_command', foreground: '前台执行，等待至少 100000 毫秒' },
+  pi: { read: 'read', shell: 'bash', foreground: '前台执行，timeout 至少 100 秒' },
 };
 const ref = (entry: Entry) => `E:${entry.seq}`;
 const routerIdle = ({ router }: CoordinatorDetailVNext) =>
@@ -522,7 +523,7 @@ export class SmokeStory {
     requireEvidence(
       agent === 'codex'
         ? String(detail?.input?.command).includes(filename)
-        : [detail?.input?.file_path, detail?.input?.Path].some(
+        : [detail?.input?.file_path, detail?.input?.Path, detail?.input?.path].some(
             (path) => path === filename || String(path).endsWith('/' + filename),
           ),
       'model',

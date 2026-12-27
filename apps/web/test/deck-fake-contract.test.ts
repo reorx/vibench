@@ -456,7 +456,7 @@ it('刷新出新的模型后，开着的 Coordinator 的别名跟过去并记一
   const change = {
     event: 'models_changed',
     moved: [{ alias: 'sonnet', from: 'claude-sonnet-5-5', to: 'claude-sonnet-5-6' }],
-    skipped: [{ text: 'opus/xhigh', problem: 'unsupported_effort', model: 'claude-opus-5-6', usedBy: ['reviewer'] }],
+    skipped: [{ text: 'opus:xhigh', problem: 'unsupported_effort', model: 'claude-opus-5-6', usedBy: ['reviewer'] }],
   };
   const meta = (await answer(api.getCoordinator(open.summary.id))).parts.meta!;
   expect(await last(open.summary.id)).toMatchObject({

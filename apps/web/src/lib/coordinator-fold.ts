@@ -31,6 +31,7 @@ const CALLS: Record<ActionRow['kind'], boolean> = {
   tools: true,
   question: false,
   review: false,
+  broadcast: false,
 };
 
 export function isFold<Row>(row: Row | CallFold<Row>): row is CallFold<Row> {

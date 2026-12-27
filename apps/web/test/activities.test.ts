@@ -127,10 +127,11 @@ describe('Timeline 显示映射', () => {
   it('未知 Agent 和工作区保留值，不回退到 Claude 或主工作区', () => {
     const shown = activityDisplay(activity('edited', { changes: [
       { field: 'agent', before: 'codex', after: 'future' },
+      { field: 'agent', before: 'agy', after: 'pi' },
       { field: 'workspace', before: 'main', after: 'remote' },
     ] }));
     if (shown.content.type !== 'edited') throw new Error('expected edits');
-    expect(shown.content.changes.map(c => c.summary)).toEqual(['Agent：Codex → future', '工作区：主工作区 → remote']);
+    expect(shown.content.changes.map(c => c.summary)).toEqual(['Agent：Codex → future', 'Agent：Antigravity → Pi', '工作区：主工作区 → remote']);
   });
 
   it.each([

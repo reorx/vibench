@@ -17,11 +17,11 @@ group: 上手
 <!-- 事实：Vibench 不替你调用模型。Coordinator 本身就是一条 Claude Code、Codex 或 Antigravity 的会话，每个 Worker 也是；Vibench 在你的 Mac 上替你开这些会话、把它们连起来（foundation 01-overview.md「两层」：现在一切 Agent 都经 harness 运行，Server 不直接调模型。facts: H1） -->
 <!-- 事实：「harness」第一次出现时解释成「Claude Code、Codex 这类 Agent 的命令行程序」（pages.md G1） -->
 <!-- 事实：你和 Agent 的对话不经过 Vibench 的服务器；Agent 和它自己的模型服务商通信，和你平时用它一样（facts: P2） -->
-Vibench 不替你调用模型，也不经我们的服务器转发你和 Agent 的对话。Coordinator 本身就是一条 Claude Code、Codex 或 Antigravity 的会话，每个 Worker 也是；Vibench 做的事，是在你的 Mac 上替你开起这些会话，把它们连成一支队伍。我们把 Claude Code、Codex、Antigravity 这类 Agent 的命令行程序叫做 **harness**——在这里，所有工作都跑在你自己的 harness 上。
+Vibench 不替你调用模型，也不经我们的服务器转发你和 Agent 的对话。Coordinator 本身就是一条 Claude Code、Codex、Antigravity 或 Pi 的会话，每个 Worker 也是；Vibench 做的事，是在你的 Mac 上替你开起这些会话，把它们连成一支队伍。我们把 Claude Code、Codex、Antigravity 这类 Agent 的命令行程序叫做 **harness**——在这里，所有工作都跑在你自己的 harness 上。
 
 这是 Vibench 和云端编排工具最根本的区别。对你来说，这意味着：
 
-- **用的是你已经有的订阅额度，不用另买**。你手头给 Claude Code、Codex 或 Antigravity 付的订阅直接派上用场；额度用完，就是那家订阅本身的额度用完。
+- **用的是你已经有的订阅额度，不用另买**。你手头给 Claude Code、Codex 或 Antigravity 付的订阅直接派上用场；额度用完，就是那家订阅本身的额度用完。用 [Pi](https://pi.dev) 时走的是你在 Pi 里登录的账号，用 API Key 的按量计费，账单在供应商那里看，Vibench 里不显示花了多少。
 - **各家自己的登录、模型和执行工具原样可用**。内置配置只写不带版本号的模型名，各家出新版本时，你的配置通常不用改。（部分角色会按分工收窄工具——比如 Coordinator 默认隔离项目、不开放内置代码工具，只读角色在使用 Claude 时也会收窄工具；Coordinator 默认不加载你的个人设置，但用 Codex 时 `~/.codex/AGENTS.md` 里的个人说明仍会被读到，见下文。）
 - **对话只留在你的 Mac 和你选的模型服务商之间**。Agent 照常和它自己的服务商通信，不经过 Vibench 的服务器（完整的数据去向见[隐私与数据](privacy.md)）。
 
@@ -86,7 +86,7 @@ Vibench 不在 Agent 之间设层层审批，也不加只为防绕过的机制�
 <!-- 意图：G2 唯一完整的出处。先说结论和「三家都能用」，再给理由，最后说不用 Claude 会怎样、这条只针对 Coordinator。理由的措辞是从实现材料整理的，不是用户原话，用户读稿时可能补自己的理由。 -->
 <!-- 事实：三家都能运行 Coordinator，功能一样（facts: G2-0） -->
 <!-- 事实：登录了 Claude 时，内置配置默认就让 Coordinator 用 Claude（facts: G2-default） -->
-Claude Code、Codex 和 Antigravity 三家都能运行 Coordinator，功能一样；如果你有 Claude 的订阅，Coordinator 优先用 Claude。登录了 Claude 时，内置配置默认就选它，不用你额外设置。
+Claude Code、Codex 和 Antigravity 三家都能运行 Coordinator，功能一样；装了 Pi 的，也能用 Pi 运行 Coordinator 和 Worker，接各家的 API Key。如果你有 Claude 的订阅，Coordinator 优先用 Claude。登录了 Claude 时，内置配置默认就选它，不用你额外设置。
 
 <!-- 事实（已核）G2-1 历史：Coordinator 一开始只能用 Claude 运行，2026-12-17 才开放 Codex（4364c0178）和 Antigravity（b9b1d1ad1）。按 Q205 照历史写，不写成「它更稳」，不写「通过了同样的检查」 -->
 <!-- 事实（已核）G2-2 额度用完时：Claude 和 Codex 都会等到额度恢复后自动接着做（恢复时间未知、超过 24 小时或连续第 4 次碰到时才交给你）；Antigravity 不会自动等，自动重试 2 次后停下，显示「Coordinator 停下了，要你处理」，按钮「重试」「换一条会话再试」（packages/sessions/src/quota.ts planWait；apps/web/src/lib/coordinator-lifecycle.ts:36,62-83；facts: G2-2）。一律写按钮上的「重试」（已定，J2；向导里的「再试一次」由产品改） -->
@@ -98,6 +98,8 @@ Claude Code、Codex 和 Antigravity 三家都能运行 Coordinator，功能一�
 1. **我们先为 Claude 做的，它跑得最久、验得最多。** Coordinator 一开始只能用 Claude 运行，2026-12-17 才开放 Codex 和 Antigravity。
 2. **额度用完时不会停住整支团队。** Claude 和 Codex 额度用完会等到恢复后自动接着做（只有在恢复时间未知、超过 24 小时，或连续第 4 次碰到时才交给你）；Antigravity 不会自动等，自动重试两次后停下来，显示「Coordinator 停下了，要你处理」，等你回来点「重试」或「换一条会话再试」（手机端在可以换会话时只保留「换一条会话再试」）。Coordinator 停下，它派出去的工作也就没人接着安排了。
 3. **你自己的设置不会混进来。** Coordinator 默认不加载你自己的设置：用 Claude 时一份都不读（包括 `~/.claude/CLAUDE.md`）；用 Codex 时，你写在 `~/.codex/AGENTS.md` 里的个人说明仍会被它读到，可能改变 Coordinator 的做法。
+
+用 Pi 运行时没有订阅额度可看：密钥失效、余额用完这类报错会让它停下来，写明原文，处理好后点「重试」。
 
 不用 Claude 会怎样？照样能用——派 Worker、提问、跨天接着做都一样，差别只是上面这三条。
 

@@ -170,6 +170,14 @@ export const exemptions: Exemption[] = [
     pattern: /验证和验收/g,
   },
   {
+    files: [
+      'landing-design/blog/posts/what-agents-bring-you/index.md', 'landing-design/blog/html/what-agents-bring-you.html',
+      'landing-design/blog/html/index.html', 'landing-design/blog/html/feed.xml',
+    ],
+    reason: '博客文章里说用户自己收下结果',
+    pattern: /三十秒内?完成验收|设计验收体验|写验收总结/g,
+  },
+  {
     files: ['LICENSE'],
     reason: '许可证原文',
     pattern: /acceptance/gi,

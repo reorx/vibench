@@ -6,6 +6,7 @@ import type {
   BuiltinTools,
   ClaudeAuth,
   ClaudeRuntime,
+  ClaudeTools,
   JsonObject,
   McpServer,
   ResumeHandle,
@@ -33,6 +34,7 @@ export interface OpenOptions {
   env?: Record<string, string>;
   /** session.start claudeRuntime (v11). Claude only; without it claude starts as it did before. */
   claudeRuntime?: ClaudeRuntime;
+  claudeTools?: ClaudeTools;
   /** Used only when opening Claude. Never part of a stored launch snapshot. */
   claudeAuth?: ClaudeAuth;
   /**
@@ -65,6 +67,7 @@ export type DriverEvent =
     }
   /** claude went on in a session of its own with another id (after /clear): its messages carry it from now on. Before the first of them. */
   | { type: 'agent_session_changed'; agentSessionId: string; transcriptPath?: string }
+  | { type: 'context_start'; parts: EventPayload<'session.context_start'>['parts'] }
   | { type: 'message'; message: JsonObject }
   | { type: 'request'; requestId: string; name: string; toolUseId?: string; input: JsonObject }
   | { type: 'request_cancelled'; requestId: string; reason: RequestCancelReason }

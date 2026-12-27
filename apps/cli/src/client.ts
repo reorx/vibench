@@ -1,6 +1,7 @@
 // Talking to the server's /agent/v1 (kb/docs/server-api.md) as the session the server started:
 // the address and credential come from the three variables it put in the agent's environment.
 
+import { CLI } from './display-command.ts';
 import { API_VERSION, API_VERSION_HEADER, TUNNEL_VERSION, TUNNEL_VERSION_HEADER } from '@vibench/connection/version';
 
 const versions = { [API_VERSION_HEADER]: String(API_VERSION), [TUNNEL_VERSION_HEADER]: String(TUNNEL_VERSION) };
@@ -193,7 +194,7 @@ export function missingRoute(reply: Reply): boolean {
 /** What an answer other than 2xx means to the agent. */
 export function refusal(reply: Reply, client = false): CliError {
   const error = serverError(reply.body);
-  if (client && reply.status === 401) return new CliError('未登录或登录已撤销，请运行 vibench login 重新登录');
+  if (client && reply.status === 401) return new CliError(`未登录或登录已撤销，请运行 ${CLI} login 重新登录`);
   if (client && error?.code === 'client_not_allowed' && !error.message.includes('账号页'))
     return new CliError(`${error.message}（${error.code}），请到账号页修改客户端权限`);
   if (reply.status === 429 && error?.code === 'too_many_authorizations')

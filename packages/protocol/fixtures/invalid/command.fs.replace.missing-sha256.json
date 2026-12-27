@@ -1,0 +1,9 @@
+{
+  "kind": "command",
+  "id": "cmd_fs",
+  "name": "fs.replace",
+  "payload": {
+    "path": "/Users/me/.config/demo/settings.yaml",
+    "content": "# 说明\nroles: { writer: {} }\n"
+  }
+}

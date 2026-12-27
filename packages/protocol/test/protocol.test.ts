@@ -294,9 +294,26 @@ describe.each(['agent.inspect'])('%s claudeAuth (v25)', (name) => {
   });
 });
 
+describe('device performance', () => {
+  it('limits the recorder and rejects negative elapsed times, also on failures', () => {
+    const cmd = fixture('command.perf.record');
+    for (const seconds of [4, 121, 30.1]) {
+      expect(serverMessageSchema.safeParse({ ...cmd, payload: { seconds } }).success).toBe(false);
+    }
+    const result = fixture('result.perf.memory');
+    const failure = { ...result, ok: false, error: { code: 'internal_error', message: 'failed' } };
+    expect(dispatcherMessageSchema.parse(failure)).toMatchObject({ tookMs: 30.2 });
+    for (const r of [result, failure]) {
+      expect(dispatcherMessageSchema.safeParse({ ...r, tookMs: -1 }).success).toBe(false);
+      expect(dispatcherMessageSchema.safeParse({ ...r, tookMs: undefined }).success).toBe(true);
+    }
+  });
+});
+
 describe('connection constants', () => {
-  it('is at protocol version 54: a process group names its busiest member', () => {
-    expect(PROTOCOL_VERSION).toBe(54);
+  it('is at protocol version 58: Pi is an agent, and a file that is there can be replaced', () => {
+    expect(PROTOCOL_VERSION).toBe(58);
+    expect(ERROR_CODES).toContain('file_changed');
     expect(ERROR_CODES).toContain('mcp_not_connected');
     expect(fixture('hello').protocolVersion).toBe(PROTOCOL_VERSION);
     expect(fixture('welcome').protocolVersion).toBe(PROTOCOL_VERSION);

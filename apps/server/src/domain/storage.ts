@@ -1,4 +1,8 @@
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { statSync } from 'node:fs';
+import { json } from 'node:stream/consumers';
+import { pipeline } from 'node:stream/promises';
 import { basename, relative, resolve } from 'node:path';
 import { and, asc, eq, gte, isNull, lt } from 'drizzle-orm';
 import type {
@@ -24,7 +28,13 @@ type Report = ResultPayload<'storage.measure'>;
 type Reading = typeof storageLatest.$inferSelect.reading;
 const DAY = 86400000;
 
-function database(db: Db, config: Config, items: StorageItem[]) {
+type Source = Pick<Db, '$client'>;
+type Settings = Pick<
+  Config,
+  'dbPath' | 'version' | 'keepSnapshots' | 'keepVersions' | 'stepDetailRetentionDays' | 'artifactRetentionDays'
+>;
+
+function database(db: Source, config: Settings, items: StorageItem[]) {
   const sql = db.$client;
   const pages = sql
     .prepare(
@@ -129,7 +139,7 @@ function classify(root: string, entry: Report['entries'][number]): [StorageItem[
   return ['other', 'other'];
 }
 
-function directoryItems(db: Db, config: Config, id: string, local: boolean, report: Report) {
+function directoryItems(db: Source, config: Settings, id: string, local: boolean, report: Report) {
   const result = new Map<string, StorageItem>();
   const seen = new Set<string>();
   if (local) for (const suffix of ['', '-wal', '-shm']) seen.add(resolve(config.dbPath) + suffix);
@@ -153,8 +163,7 @@ function directoryItems(db: Db, config: Config, id: string, local: boolean, repo
     if (local && kind === 'upgradeBackup') item.keepCount = config.keepSnapshots;
     if (local && kind === 'version') item.keepCount = config.keepVersions;
     if (category === 'backup' || kind === 'version' || kind === 'worktree') {
-      const owner =
-        kind === 'worktree' ? worktreeOwner(db, id, path) : undefined;
+      const owner = kind === 'worktree' ? worktreeOwner(db, id, path) : undefined;
       (item.parts ??= []).push({
         path,
         bytes: entry.bytes,
@@ -187,7 +196,7 @@ function directoryItems(db: Db, config: Config, id: string, local: boolean, repo
 const PROJECT_NAME = "p.name || iif(p.deletedAt IS NULL, '', '（已删除）')";
 
 /** The Issue whose worktree it is, or the Coordinator that has it on record. */
-function worktreeOwner(db: Db, deviceId: string, path: string) {
+function worktreeOwner(db: Source, deviceId: string, path: string) {
   return (
     db.$client
       .prepare(`SELECT 'issue' kind,i.id,i.title,i.number,${PROJECT_NAME} projectName,p.id projectId,
@@ -218,7 +227,7 @@ function ownerOf(row: Record<string, unknown>): StorageOwner {
 }
 
 // Attribute payloads only. Shared indexes and unoccupied pages have no single owner.
-function largest(db: Db, local: boolean, report: Report) {
+function largest(db: Source, local: boolean, report: Report) {
   const sql = db.$client;
   const sizes = new Map<string, number>();
   const files = new Map<string, number>();
@@ -260,8 +269,8 @@ function largest(db: Db, local: boolean, report: Report) {
 }
 
 export function storageResult(
-  db: Db,
-  config: Config,
+  db: Source,
+  config: Settings,
   id: string,
   local: boolean,
   report: Report,
@@ -318,6 +327,42 @@ export function storageResult(
     complete: !items.some((x) => x.error),
     store: store ? { bytes: store.bytes, freeBytes: store.freeBytes, eventBytes, itemBytes } : null,
   };
+}
+
+export type Scan = { config: Settings; id: string; report: Report; at: string; previous?: StorageResult | null };
+
+// Both dbstat and the payload ranking can read most of the database. Keep them
+// together on a separate read-only connection, passing only storage settings.
+export async function scanFile(
+  config: Settings,
+  id: string,
+  report: Report,
+  at: string,
+  previous?: StorageResult | null,
+) {
+  const { dbPath, version, keepVersions, keepSnapshots, stepDetailRetentionDays, artifactRetentionDays } = config;
+  const scan: Scan = {
+    config: { dbPath, version, keepVersions, keepSnapshots, stepDetailRetentionDays, artifactRetentionDays },
+    id,
+    report,
+    at,
+    previous,
+  };
+  const entry = import.meta.dirname.startsWith('/$bunfs/')
+    ? '__db-tools'
+    : resolve(import.meta.dirname, '../cli/db-tools.ts');
+  const child = spawn(process.execPath, [entry, 'storage', dbPath], {
+    stdio: ['pipe', 'pipe', 'ignore'],
+    env: { PATH: process.env.PATH },
+    timeout: 120000,
+  });
+  const [[code], result] = await Promise.all([
+    once(child, 'close'),
+    json(child.stdout),
+    pipeline([JSON.stringify(scan)], child.stdin),
+  ]);
+  if (code !== 0) throw new Error('storage scan failed');
+  return result as StorageResult;
 }
 
 function day(now: Date, offset = 0) {
@@ -417,7 +462,12 @@ export class StorageDirectory {
       const now = this.now(),
         at = now.toISOString();
       const { diskTotalBytes, diskFreeBytes } = outcome.payload;
-      const result = storageResult(this.db, this.config, id, local, outcome.payload, at, this.last(id)?.result);
+      const previous = this.last(id)?.result;
+      const result =
+        local && this.config.dbPath !== ':memory:'
+          ? await scanFile(this.config, id, outcome.payload, at, previous)
+          : storageResult(this.db, this.config, id, local, outcome.payload, at, previous);
+      if (this.closed || !this.devices().some((row) => row.id === id)) return;
       const reading = { result, local, diskTotalBytes, diskFreeBytes };
       const sample = { deviceId: id, date: day(now), at, categories: result.complete ? result.categories : null };
       this.db.transaction((tx) => {
@@ -438,7 +488,7 @@ export class StorageDirectory {
       if (result.complete) this.partial.delete(id);
       else this.partial.set(id, reading);
     } catch {
-      this.errors.set(id, 'unavailable');
+      if (!this.closed && this.devices().some((row) => row.id === id)) this.errors.set(id, 'unavailable');
     }
   }
   view(): StorageResponse {

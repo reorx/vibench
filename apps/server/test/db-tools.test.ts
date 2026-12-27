@@ -4,7 +4,7 @@ import { join, relative } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from '@vibench/test-kit';
 import { MIGRATIONS_DIR, openDatabase } from '../src/db/client.ts';
-import { appliedMigrations, checkIntegrity, deviceMigrations, migrateCheck, snapshot } from '../src/db/tools.ts';
+import { appliedMigrations, checkIntegrity, deviceMigrations, endDeviceSessions, migrateCheck, projectPaths, snapshot } from '../src/db/tools.ts';
 import { smoke } from '../src/smoke.ts';
 import { SERVER_DIR, runCli } from './support/host.ts';
 
@@ -191,6 +191,93 @@ describe('device-migrations（设备库，Dispatcher 的 sessions.sqlite）', ()
   });
 });
 
+describe('end-device-sessions（退回不认识这个 Agent 的版本之前）', () => {
+  /** A store with the Dispatcher's real tables: a session of each Agent that runs, and one of Pi that is over. */
+  function store(running: string[]): string {
+    const path = join(temp(), 'sessions.sqlite');
+    const client = new DatabaseSync(path);
+    client.exec('PRAGMA journal_mode = WAL');
+    const folder = join(SERVER_DIR, '..', '..', 'packages', 'sessions', 'drizzle');
+    for (const name of readdirSync(folder).sort())
+      client.exec(readFileSync(join(folder, name, 'migration.sql'), 'utf8').replaceAll('--> statement-breakpoint', ''));
+    const add = client.prepare(
+      "INSERT INTO as_sessions (id, owner, device_id, cwd, agent, launch, observe_git, status, turn_active, created_at, updated_at) VALUES (?, 'o', 'dsp_1', '/', ?, '{}', 0, ?, ?, '2026-12-26', '2026-12-26')",
+    );
+    for (const agent of running) {
+      add.run(`as_${agent}`, agent, 'running', 1);
+      client.prepare('INSERT INTO as_runs (session_id, pid) VALUES (?, 7)').run(`as_${agent}`);
+    }
+    add.run('as_over', 'pi', 'ended', 0);
+    client.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+    client.close();
+    return path;
+  }
+  function rows(path: string) {
+    const client = new DatabaseSync(path);
+    const all = (sql: string) => client.prepare(sql).all().map((row) => Object.values(row));
+    const read = {
+      sessions: all('SELECT id, status, turn_active, end_reason, ended_at IS NOT NULL FROM as_sessions ORDER BY id'),
+      runs: all('SELECT session_id FROM as_runs ORDER BY session_id').flat(),
+    };
+    client.close();
+    return read;
+  }
+
+  it('没有正常停下、还标着在运行的，记成已结束，也不再等着恢复；别的 Agent 的不动', () => {
+    const path = store(['claude', 'pi']);
+    expect(endDeviceSessions(path, 'pi')).toEqual({ ended: 1 });
+    expect(rows(path)).toEqual({
+      sessions: [
+        ['as_claude', 'running', 1, null, 0],
+        ['as_over', 'ended', 0, null, 0],
+        ['as_pi', 'ended', 0, 'lost', 1],
+      ],
+      runs: ['as_claude'],
+    });
+    expect(endDeviceSessions(path, 'pi')).toEqual({ ended: 0 });
+  });
+
+  it('没有要改的就不写：主文件的大小和时间不变，Dispatcher 的 .clean 标记仍然有效', () => {
+    const path = store(['claude']);
+    const before = statSync(path, { bigint: true });
+    expect(endDeviceSessions(path, 'pi')).toEqual({ ended: 0 });
+    const after = statSync(path, { bigint: true });
+    expect([after.size, after.mtimeNs]).toEqual([before.size, before.mtimeNs]);
+  });
+
+  it('没有库、还没有会话的表时是 0，也不建库', () => {
+    const none = join(temp(), 'sessions.sqlite');
+    expect(endDeviceSessions(none, 'pi')).toEqual({ ended: 0 });
+    expect(statSync(none, { throwIfNoEntry: false })).toBeUndefined();
+    new DatabaseSync(none).close();
+    expect(endDeviceSessions(none, 'pi')).toEqual({ ended: 0 });
+  });
+});
+
+describe('project-paths（回滚时要换写法的配置文件在哪些项目里）', () => {
+  it('这台设备的全部项目，删掉的也在，别的设备的不在', () => {
+    const path = database();
+    const db = new DatabaseSync(path);
+    for (const id of ['dsp_1', 'dsp_2'])
+      db.exec(
+        `INSERT INTO devices (id, name, version, os, arch, createdAt) VALUES ('${id}', '${id}', '1', 'darwin', 'arm64', '2026-11-13T00:00:00Z')`,
+      );
+    const add = (id: string, device: string, folder: string, deletedAt: string | null) =>
+      db
+        .prepare(
+          "INSERT INTO projects (id, deviceId, name, path, deletedAt, createdAt) VALUES (?, ?, ?, ?, ?, '2026-11-13T00:00:00Z')",
+        )
+        .run(id, device, id, folder, deletedAt);
+    add('prj_1', 'dsp_1', '/b', null);
+    add('prj_2', 'dsp_1', '/a', '2026-11-14T00:00:00Z');
+    add('prj_3', 'dsp_2', '/c', null);
+    db.close();
+    expect(projectPaths(path, 'dsp_1')).toEqual({ paths: ['/a', '/b'] });
+    expect(projectPaths(path, 'dsp_3')).toEqual({ paths: [] });
+    expect(() => projectPaths(join(temp(), 'none.sqlite'), 'dsp_1')).toThrow('none.sqlite');
+  });
+});
+
 describe('命令行 db-tools', () => {
   it('输出一行 JSON；失败时退出码 1，标准错误里有原因', async () => {
     const path = database();
@@ -207,14 +294,16 @@ describe('命令行 db-tools', () => {
     // migrate-check changes the file it is given (and puts it back when it fails), so like an upgrade it gets one that
     // nothing else is reading.
     const checked = database();
-    const [count, device, failed, usage] = await Promise.all([
+    const [count, device, folders, failed, usage] = await Promise.all([
       runCli('db-tools.ts', ['migrations', path], {}),
       runCli('db-tools.ts', ['device-migrations', join(temp(), 'sessions.sqlite')], {}),
+      runCli('db-tools.ts', ['project-paths', path, 'dsp_1'], {}),
       runCli('db-tools.ts', ['migrate-check', checked, '--migrations', folder], {}),
       runCli('db-tools.ts', ['snapshot', path], {}),
     ]);
     expect(JSON.parse(count.stdout)).toEqual({ migrations: MIGRATION_NAMES.length });
     expect(JSON.parse(device.stdout)).toEqual({ migrations: 0, lastAppliedAt: null });
+    expect(JSON.parse(folders.stdout)).toEqual({ paths: [] });
     expect(failed.code).toBe(1);
     expect(failed.stdout).toBe('');
     expect(JSON.parse(failed.stderr.trim().split('\n').at(-1)!)).toMatchObject({

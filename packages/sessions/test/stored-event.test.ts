@@ -62,7 +62,7 @@ it('only changes image bytes, once, without mutating the native message', () => 
           },
         },
       };
-      for (const agent of ['claude', 'codex', 'agy'] as const) expect(storedEvent(agent, plain).payload).toBe(plain);
+      for (const agent of ['claude', 'codex', 'agy', 'pi'] as const) expect(storedEvent(agent, plain).payload).toBe(plain);
       const patch = diff('a', text);
       expect(storedEvent('codex', patch)).toEqual({ payload: patch, turnId: 'a' });
       expect(

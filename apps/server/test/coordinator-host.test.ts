@@ -131,6 +131,7 @@ it('creates with the expected defaults, picks the reported home, and keeps Codex
       };
     if (agent === 'agy')
       return { kind: 'result', name, ok: false, error: { code: 'agent_protocol_error', message: 'No Gemini models' } };
+    if (agent === 'pi') return undefined;
     replyToCodex = () =>
       dispatcher.send({
         kind: 'result',
@@ -247,6 +248,7 @@ it('rechecks the Claude guard after waiting for the required Codex answer', asyn
       };
     if (agent === 'agy')
       return { kind: 'result', name, ok: false, error: { code: 'agent_protocol_error', message: 'No Gemini models' } };
+    if (agent === 'pi') return undefined;
     replyToCodex = () =>
       dispatcher.send({
         kind: 'result',

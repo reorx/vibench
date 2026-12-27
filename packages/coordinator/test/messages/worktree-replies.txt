@@ -1,4 +1,4 @@
-### Router: open_worker {"name":"coder","message":"go","new_worktree":"export-page","new_task":{"title":"Export page","content":"The page that exports."}}
+### Router: open_worker {"name":"coder","message":"go","new_worktree":"export-page","new_task_title":"Export page","new_task_content":"The page that exports."}
 Created T1. Accepted coder. Do not reopen this Worker. A startup failure will be reported separately. Made worktree export-page: /vb/worktrees/app/export-page, on branch vibench/export-page, started from master.
 
 ### Router: open_worker {"name":"checker","message":"go","worktree":"export-page"}

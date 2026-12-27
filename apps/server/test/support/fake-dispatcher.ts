@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { connect as connectSocket } from 'node:net';
 import {
+  type AgentInspection,
   type Command,
   type CommandName,
   type CommandOf,
@@ -142,6 +143,15 @@ export class FakeDispatcher {
     // Like the device's: makes a file, never changes one.
     this.on('fs.create', ({ name, payload: { path, content } }) => {
       if (this.files.has(path)) return { kind: 'result', name, ok: false, error: { code: 'file_exists', message: '文件已存在' } };
+      this.files.set(path, { bytes: new TextEncoder().encode(content), modifiedAt: new Date().toISOString() });
+      return { kind: 'result', name, ok: true, payload: {} };
+    });
+    // Like the device's: changes a file that is there, and only one with the content the command names.
+    this.on('fs.replace', ({ name, payload: { path, sha256, content } }) => {
+      const fail = (code: string) => ({ kind: 'result', name, ok: false, error: { code, message: code } });
+      const file = this.files.get(path);
+      if (!file) return fail('path_not_found');
+      if (createHash('sha256').update(file.bytes).digest('hex') !== sha256) return fail('file_changed');
       this.files.set(path, { bytes: new TextEncoder().encode(content), modifiedAt: new Date().toISOString() });
       return { kind: 'result', name, ok: true, payload: {} };
     });
@@ -433,6 +443,13 @@ export class FakeDispatcher {
   }
 
   private defaultReply(command: ScriptedCommand): Reply {
+    if (command.name === 'sessions.context' && this.machine) {
+      const { name } = command;
+      void this.machine
+        .context(command.payload.sessionId)
+        .then((payload) => this.reply(command, { kind: 'result', name, ok: true, payload }));
+      return undefined;
+    }
     if (isSessionsCommand(command.name)) return this.runOnDevice(command as Command);
     // The device's own runner stopping a process: as the real dispatcher does, the process ends (what it still waited
     // on cancelled) before the answer. The package waits for that end; the old way took the answer for it.
@@ -480,6 +497,14 @@ function runnerResultOf(reply: Record<string, unknown>): RunnerResult<unknown> {
 }
 
 export const FAKE_ATTACHMENT_ROOT = '/Users/me/.vibench/attachments';
+/** What a device without Pi answers (apps/dispatcher/src/agents/pi/inspect.ts). */
+export const noPi: AgentInspection = {
+  agent: 'pi',
+  installed: false,
+  authenticated: false,
+  models: [],
+  error: { code: 'agent_not_found', message: 'Pi was not found; set pi_path' },
+};
 
 /**
  * A reply that ends a command with exactly the outcome the gateway gives one that got no answer in time
@@ -507,6 +532,8 @@ function defaultResponder(command: ScriptedCommand): Reply {
       ok: false,
       error: { code: 'internal_error', message: 'device checks are not scripted in this scenario' },
     };
+  if (command.name === 'agent.inspect' && command.payload.agent === 'pi')
+    return { kind: 'result', name: command.name, ok: true, payload: noPi };
   if (command.name === 'agent.inspect')
     return {
       kind: 'result',

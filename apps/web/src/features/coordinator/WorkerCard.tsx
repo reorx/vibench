@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowRightLeft, Info, Palette, Pin, PinOff, X } from 'lucide-react';
+import { useParams } from 'react-router';
+import { ArrowRightLeft, Grid3x3, Info, Palette, Pin, PinOff, X } from 'lucide-react';
 import { Popover as PopoverPrimitive } from 'radix-ui';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover.tsx';
 import { pastSessionTarget } from '../../lib/coordinator-talk.ts';
@@ -7,12 +8,13 @@ import type { WorkerDisplayInput } from '../../lib/api/types.ts';
 import { providerLabel } from '../../lib/claude-provider.ts';
 import { commandFailure } from '../../lib/coordinator-error.ts';
 import type { WorkerView } from '../../lib/coordinator-view.ts';
-import { canSwitchWorker, workerContextCard, workerModel, workerSessionOption } from '../../lib/coordinator-work.ts';
+import { canSwitchWorker, workerContextCard, workerModelName, workerSessionOption } from '../../lib/coordinator-work.ts';
 import { agentLabel } from '../../lib/labels.ts';
 import { ClaudeAuthObservation } from '../session/ClaudeAuthObservation.tsx';
 import { workerTimes } from '../../lib/session-facts.ts';
 import { workerWorktreeWords } from '../../lib/worktree.ts';
 import { useNow } from '../workbench/use-now.ts';
+import { SessionDetail, type SessionDetailControl } from './SessionDetail.tsx';
 import { SessionFacts, TimingNote } from './SessionFacts.tsx';
 import { ModelFace } from './Models.tsx';
 import { Ic } from './parts.tsx';
@@ -200,6 +202,8 @@ interface Props {
   onSwitch?: (name: string) => Promise<void>;
   onArchive?: (name: string) => Promise<void>;
   onDisplay?: WorkerDisplayAction;
+  /** 「会话详情」 over the card. */
+  detail: SessionDetailControl;
   close: () => void;
 }
 
@@ -212,8 +216,11 @@ export function WorkerCard({
   onSwitch,
   onDisplay,
   onArchive,
+  detail,
   close,
 }: Props) {
+  const { coordinatorId } = useParams();
+  const detailButton = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const archiveButton = useRef<HTMLButtonElement>(null);
   const [colorsOpen, setColorsOpen] = useState(false);
@@ -267,8 +274,9 @@ export function WorkerCard({
   const card = workerContextCard(worker, new Date(now), ended);
   const archived = worker.status === 'archived';
   const last = ended || archived;
-  const model = workerModel(worker).model;
+  const model = workerModelName(worker);
   const current = worker.currentSession?.id ?? null;
+  const inUse = current ?? worker.sessions.at(-1)?.id;
   const held = worker.sessions.find((s) => s.id === (viewing ?? current)) ?? worker.sessions.at(-1);
   const past = pastSessionTarget(worker, viewing) !== null;
   const pinLabel = worker.pinnedAt ? '取消置顶' : '置顶';
@@ -366,6 +374,19 @@ export function WorkerCard({
                   </button>
                 </HoverPanel>
               </div>
+              {coordinatorId && inUse && (
+                <button
+                  ref={detailButton}
+                  type="button"
+                  className="wc-switch wc-detail"
+                  aria-haspopup="dialog"
+                  aria-expanded={detail.open}
+                  onClick={detail.show}
+                >
+                  <Grid3x3 size={14} />
+                  会话详情
+                </button>
+              )}
               {!card.blocked && onSwitch && (canSwitchWorker(worker) || (worker.fullContext && !!card.request)) && (
                 <SwitchSession name={worker.name} onSwitch={onSwitch} request={card.request} />
               )}
@@ -445,6 +466,20 @@ export function WorkerCard({
           </dl>
         </section>
       </div>
+      {coordinatorId && inUse && detail.open && (
+        <SessionDetail
+          coordinatorId={coordinatorId}
+          sessionId={inUse}
+          role="worker"
+          name={worker.name}
+          last={last}
+          runs={{ agent: worker.agent, model: worker.model, effort: worker.observedEffort }}
+          usage={worker.contextUsage}
+          limit={card.blocked ? null : (worker.contextSwitch?.tokens ?? null)}
+          close={detail.close}
+          opener={detailButton.current}
+        />
+      )}
     </>
   );
 }

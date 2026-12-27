@@ -23,6 +23,7 @@ export const asReplicaItems = sqliteTable(
   { id: integer('id').notNull(), ...itemColumns() },
   (table) => [
     primaryKey({ columns: [table.sessionId, table.id] }),
+    index('as_replica_items_kind').on(table.sessionId, table.id, table.kind),
     index('as_replica_items_turn').on(table.sessionId, table.turn),
     index('as_replica_items_request').on(table.sessionId, table.requestId),
     index('as_replica_items_tool_use').on(table.sessionId, table.toolUseId),

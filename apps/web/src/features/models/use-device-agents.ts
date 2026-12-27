@@ -3,10 +3,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, sync } from '@/app/runtime.ts';
 import type { AgentEntry, AgentId, Device } from '@/lib/api/types.ts';
 import { ApiError } from '@/lib/api/client.ts';
-import { faultWords, type RefreshOutcome, refreshOutcome } from '@/lib/agent-models.ts';
+import { faultWords, PAGE_AGENTS, type RefreshOutcome, refreshOutcome } from '@/lib/agent-models.ts';
 import { errorWords } from '@/lib/coordinator-error.ts';
 import { queryKeys } from '@/lib/query-keys.ts';
-import { GUIDE_AGENTS } from '@/lib/setup-guide.ts';
 
 /**
  * The agents of a device, each read by itself: the Server answers once it has checked the agent, and the first
@@ -15,7 +14,7 @@ import { GUIDE_AGENTS } from '@/lib/setup-guide.ts';
 export function useDeviceAgents({ id, online }: Device) {
   const client = useQueryClient();
   const queries = useQueries({
-    queries: GUIDE_AGENTS.map((agent) => ({
+    queries: PAGE_AGENTS.map((agent) => ({
       queryKey: queryKeys.deviceAgent(id, agent),
       queryFn: () => api.listAgents(id, undefined, false, agent),
       staleTime: 0,
@@ -27,7 +26,7 @@ export function useDeviceAgents({ id, online }: Device) {
     if (online && !was.current) void client.invalidateQueries({ queryKey: ['agents', id] });
     was.current = online;
   }, [client, id, online]);
-  return GUIDE_AGENTS.map((agent, index) => ({ agent, ...queries[index]! }));
+  return PAGE_AGENTS.map((agent, index) => ({ agent, ...queries[index]! }));
 }
 
 /** Why asking for an agent failed before it reached the device. */

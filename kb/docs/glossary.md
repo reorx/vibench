@@ -1,6 +1,6 @@
 ---
 created: 2026-11-05
-updated: 2026-12-25
+updated: 2026-12-26
 tags:
   - glossary
 ---
@@ -11,6 +11,7 @@ tags:
 
 ## 先读这里
 
+- **让用户在终端执行的命令**：默认安装写 `~/.vibench/bin/vibench upgrade` 这样的完整路径，不依赖 `PATH`。安装位置不同用实际路径，含空格时加引号。手机上允许折行，复制与显示用同一份文字。程序调用、Agent 会话内命令和已发布的更新记录不改。
 - **代码是唯一来源（SSOT）**：每节都写了取值和显示名在哪段代码里，本文只是给人读的索引。两边对不上时以代码为准，再把本文改过来。
 - **改了代码就改本文**：下面引用的代码位置都有注释指回本文。新增、删除或改名一个取值，或者改了它的显示名、含义，在同一个提交里更新本文。
 - **一个词有三种写法**：
@@ -33,6 +34,7 @@ tags:
 | Router、Coordinator（界面上） | Router 是 Coordinator 里收你的话、拆 Task、派 Worker 的那个 Agent。代码、接口字段、发给 Agent 的文字和内部文档用这个名字。 | 普通界面、读屏名称、悬停提示和通知写「Coordinator」，Worker 仍写 Worker。Debug 的 Inspect context 特例保留技术身份 Router 和「Router 启动简报」。`apps/web/test/interface-words.test.ts` 检查 Web 源码。 |
 | Router 启动简报 | 换 Router 会话时，批次正文前实际附上的交接内容。由留存的首条输入、对应的发送尝试和批次正文共同确认。 | 和会话创建时的「启动指令」分开。普通首次启动未附简报，证据缺失时显示「无法确认简报范围」。 |
 | `coordinator:` | `coordinator.yaml` 里主会话的配置。旧键 `router:` 仍可读取，同时出现时采用 `coordinator:`。 | 界面写「Coordinator」，内部字段与 `set_preference` 参数仍叫 `router`。 |
+| 供应商、`pi/…` | Pi 里提供模型的那一家，如 `anthropic`、`openai`、`openrouter`，写在 `pi/anthropic/opus` 的中间。用户在 Pi 里登录了哪几家就有哪几家。不带 `pi/` 的名字永远不指 Pi。 | 界面写「供应商」，写出它在 Pi 里的 ID。和 Provider 不是一回事：Provider 是 Claude 的认证与计费来源。`ambiguous_provider` 写「Pi 里几家供应商都有，要写明哪一家，如 pi/anthropic/opus」。 |
 | `router_unsupported` | 这家 Agent 还不能用作主会话，仍可用作 Worker。 | 还不能运行 Coordinator。历史快照里的 `claude_only` 保留原文。 |
 | Coordinator（新版）、一个 Coordinator | Coordinator 是新版界面，入口为 `/`，也指在项目里组织工作的一个 Coordinator。 | 旧版菜单里带「新版」小字的是界面入口。项目里可以新建多个 Coordinator。 |
 | In Progress、工作中、运行中、进行中 | 类别 In Progress，也就是看板上的一列。<br>Workbench 侧栏和首页的「工作中」：Agent 在工作或在排队的 Issue，按下一步谁动分的一组，不是类别（见「Web 的界面」的「侧栏的 Tab」）。<br>执行状态 `running`，显示「运行中」。<br>会话状态 `running`，显示「运行中」，表示进程还活着，会话栏写作「进程运行中」。<br>回合进行中，即会话的 `busy`。 | 在哪一列看类别；「工作中」和类别对不上：In Progress 列里在等你的 Issue 在「轮到你」，To Merge 列里在跑合并会话的在「工作中」；Issue 走到哪一步看状态；进程在不在看会话状态；Agent 此刻是否在干活看 `busy` 和指示灯。 |
@@ -357,6 +359,7 @@ plan 版本的状态存在版本上：用户的决定（`decision`：`revise` �
 | 系统说明 | `systemAppend` | 见上面「容易混的词」。 |
 | 总结 | `summary`、`summaryStatus` | 会话自己写的总结文件（比如 私有会话归档 下的），由 Side Agent 找出来，Vibench 只读不写。`summaryStatus` 有四种：`locating` 在找、`found` 找到了、`not_found` 没有、`failed` 出错。 |
 | context 占用 | `contextUsage` | Agent 的 context 用了多少，按 Agent 自己终端上的算法换算成百分比。 |
+| 会话详情 | `ContextMakeup`、`SessionDetail` | 从 Coordinator 标题菜单或 Worker 卡片的「当前会话」点开的弹窗：Agent、模型、Effort，和 context 花在哪。界面上的几类：系统说明、工具说明、项目和你的说明（开工前就占着的），收到的消息、它自己写的、工具返回的内容、压缩后的摘要（干活时积累的）。和 Debug 的 Inspect context（逐条看记录）是两样东西。 |
 | 时间线条目（item） | `session_items` | 从原始事件推出来、可以直接渲染的会话记录：`user_message`、`assistant_text`、`tool_call`、`request`、`turn_end`、`session_started`、`session_ended`、`interrupt`、`session_interrupted`、`unrenderable_event`、`compaction`（压缩上下文）、`context_cleared`（`/clear` 清空了 claude 的上下文，不算回合的内容），以及不从事件推出、由 Server 停后台任务时写的 `background_stopped`（`reason` 为 `orphan`：已结束的子 agent 留下的；`timeout`：主回合结束后等满时限）。它和会话就绪、打断一样不算回合的内容。页面上那一行的文字（「停掉了已结束的子 agent 留下的后台任务：…」「后台任务在回合结束后等了 N 分钟，已停止：…」）在 `apps/web/src/lib/labels.ts` 的 `backgroundStoppedLine`。`turn_end` 带 `backgroundPending: true` 表示回合结束时还有后台任务在跑。 |
 | 原始事件 | 设备库 `as_events` | 驱动产生的原生事件。设备库里 Claude 图片只留类型和字节数，Codex 每回合只留最后一份累计 diff。排查时在会话所在设备读取；升级前的 Issue 会话只能从升级前备份读。 |
 | 代发（origin） | `MessageOrigin` | 不是用户逐字写的消息，标明由谁拼出来：`auto_resume`、`question_answer`、`plan_review`、`usage_limit_auto`、`usage_limit_manual`、`background_timeout`（后台任务等满时限、停掉之前告诉 Agent）、`merge`、`rebase`、`review`、`verification`、`planning`、`design`、`execute`。后三项分别显示「按规划 / 设计 / 执行提示词生成的消息」；关闭 plan mode 的初始规划使用 planning；开启时仍发原文。回合卡标题下和动态里的那一句（如「Server 代发了后台任务超时被停止的消息」）在 `apps/web/src/lib/activities.ts` 的 `messageOriginNote`，时间线上那一行按送达情况的说法（如「后台任务超时被停止，已让 Agent 收尾」）在 `apps/web/src/lib/labels.ts` 的 `serverMessageLine`。 |
@@ -584,7 +587,7 @@ Reporter 是代主会话整理事实的辅助会话（source `report`，role `si
 
 | 词 | 值 | 说明 |
 |---|---|---|
-| Agent | `claude` / `codex` / `agy` | 显示为 Claude Code / Codex / Antigravity（`apps/web/src/lib/labels.ts` 的 `agentLabel`）。 |
+| Agent | `claude` / `codex` / `agy` / `pi` | 显示为 Claude Code / Codex / Antigravity / Pi（`apps/web/src/lib/labels.ts` 的 `agentLabel`）。`pi` 只给 Coordinator 和它的 Worker 用，Issue 的会话不能用。 |
 | Provider | `subscription` / `api` | Claude 的认证与计费来源。显示为「Claude 订阅」和「Claude API」。Codex 的 Provider 为 `null`。历史 Claude 会话的 `null` 显示「未记录」，运行沿用订阅。 |
 | Claude API 凭证 | `ClaudeApiCredentialsView` | 账号保存的一份 Claude API Key。视图只显示脱敏预览、保存时间、是否无法读取和余额不足时间。 |
 | Claude API 需要受保护的 Dispatcher 连接 | `claude_api_transport_unprotected` | 当前连接需要经本机 owner socket 或子设备 TLS 入口。API Key 发送前即拒绝，可按部署文档核对配置。 |
@@ -776,6 +779,8 @@ Vibench 的 Discord 服务器，用来通知新版本、交流用法、反馈问
 
 ## Coordinator
 
+**广播模型**（`/broadcast_model`）在发起处经本人确认，把当时的全局配置整份复制到所有开着的 Coordinator。临时调整只替换副本中点名的模型列表，恢复则重新复制当前全局配置。两种操作都不改文件。已有 Worker 沿用原登记，新 Worker 采用副本中的角色和权限。
+
 **Recap** 是用户在 Coordinator 发 `/recap` 后由 Router 写的分段回顾。范围从所选记录到请求前，默认从上一条手动消息开始。
 
 **Overview** 是用户发 `/overview` 后 Router 按工作线整理的全局进展卡片。程序按写入时的记录补齐 Task 的事实。代码中卡片叫 `overviewCard`，概况读取 `CoordinatorOverviewRead` 指页面用到的各部分数据。
@@ -808,7 +813,7 @@ Vibench 的 Discord 服务器，用来通知新版本、交流用法、反馈问
 | 工作时段 | `coordinator.yaml` 的 `work_hours`；读取里的 `workHours` | 用户平常工作的几段时间，默认 9:00-13:00、15:00-23:00，按运行 Server 的那台电脑的时区。只管 Flag 的检查和文件的检查什么时候进行，和 Task 的检查、通知、提醒无关。写成空列表，这两种就都不查。一段可以跨午夜（`22:00-02:00`）。 |
 | 静音（检查） | 工具 `mute_check`；读取里的 `checkMute`：`{ until, reason }` 或空 | Router 认为一个 Task 或 Flag 等着是正常的，让系统在一段时间内不查它，写明原因。Task 最长 24 小时，Flag 最长 7 天，配置文件可改。Task 换状态或它的 Worker 开了新回合、Flag 被更新或关闭就提前失效。界面在详情里写「检查已静音到 〈时间〉：〈原因〉」，过了就不写。和不提醒用户的「通知静音」是两回事。文件的检查不能静音。 |
 | 通知静音 | `crd_coordinators.notice_mute`；读取里的 `noticeMute`：`{ until, since }` 或空（API 213） | 用户让一个 Coordinator 在一段时间里不提醒他：六类通知都不弹、不响、不推送，所有设备一样。`until` 是到什么时候，空是一直到取消；`since` 是什么时候设的，页面靠它认出选的是哪一项。过了期的值照原样留着，读的人自己和现在比（`isNoticeMuted`）。静音期间的通知当场按 `muted` 了结，以后不补发；还没处理的问题和文件由到期后的下一次「还在等你」提醒。Coordinator 不知道自己被静音，Thread 上没有记录，「等你处理」照样列、照样计数。界面上动作写「静音通知」「取消静音」，状态写「静音到 19:27」「一直静音」。和 Router 用的「静音（检查）」是两回事。 |
-| 正在重连、正在重试 | 会话读取里的 `retrying`：`{ cause, since }` 或空；`cause`：`unreachable` / `overloaded` / `error` | Codex 在回合里得不到模型的回应，正自己反复重试。仍算工作中，只是换字：`unreachable`（断网、代理不通、取不到路由）写「连不上 ChatGPT，正在重连」，`overloaded` 写「模型满载，正在重试」，`error` 和不认识的写「ChatGPT 出错，正在重试」，后面接「· 3 分钟」，从 Codex 第一次报告重试算起。地方窄时只写「正在重连」或「正在重试」。界面：代替 Thread 的「处理中」、Worker 会话末尾的「工作中」和 Workers 栏第二行的当前步骤；手机标签和旧版 Issue 的会话列表、主会话栏写短的（`apps/web/src/lib/retrying.ts`）。比「停滞」优先，右边的时间仍按停滞变色。模型一有回应、回合结束或进程没了就清空，不留记录。Claude、Antigravity 不报，总是空。不显示第几次，Codex 的次数会从头数，等网络时又没有次数。 |
+| 正在重连、正在重试 | 会话读取里的 `retrying`：`{ cause, since }` 或空；`cause`：`unreachable` / `overloaded` / `error` | Codex 或 Pi 在回合里得不到模型的回应，正自己反复重试。仍算工作中，只是换字：`unreachable`（断网、代理不通、取不到路由）写「连不上 ChatGPT，正在重连」，`overloaded` 写「模型满载，正在重试」，`error` 和不认识的写「ChatGPT 出错，正在重试」。Pi 接的供应商很多，把 ChatGPT 换成「模型服务」。后面接「· 3 分钟」，从 Agent 第一次报告重试算起。地方窄时只写「正在重连」或「正在重试」。界面：代替 Thread 的「处理中」、Worker 会话末尾的「工作中」和 Workers 栏第二行的当前步骤；手机标签和旧版 Issue 的会话列表、主会话栏写短的（`apps/web/src/lib/retrying.ts`）。比「停滞」优先，右边的时间仍按停滞变色。模型一有回应、回合结束或进程没了就清空，不留记录。Claude、Antigravity 不报，总是空。不显示第几次，Codex 的次数会从头数，等网络时又没有次数。 |
 | 在会话里说话 | `user.message` 的 `via: 'session'`、请求中的 `takenOver` | 未接管时原话作为 `info` 给 Router，正常回复叫醒它。接管期间原话私密，记录回合时仍在接管且只有会话发话引起的正常或被打断回合也私密。旧 `opens` 只供回读。 |
 | 接管 Worker | `takeOver`、`taken_over`、`takeover`、`takeoverAsked` | 用户明确接管，Router 不能发话、打断或归档。空着时是 `waiting_user` / `conversation`。首次会话发话或接管后记为已问过。`@名字` 不改变接管。 |
 | 重新启用 | `reactivate`、系统记录 `worker_reactivated` | 用户明确指定归档 Worker 并确认发送时恢复它的登记。旧任务分配留作历史，重新分配后才算在手上。界面：在归档 Worker 的会话里说话，输入框上方先问「重新启用〈名字〉并发送这句话？」，按「重新启用它并发送」才带 `reactivate` 发出。 |
@@ -836,7 +841,7 @@ Vibench 的 Discord 服务器，用来通知新版本、交流用法、反馈问
 | 只在这个 Coordinator 的 Guidelines | `ownGuidelines`；系统记录 `guidelines_changed` | 用户给一个 Coordinator 单独定的规则，一条一行，最多 20 条、4,000 字。不在配置文件里，和文件的 Guidelines 冲突时以它为准。用户在标题菜单的设置里加、改、去掉，也能对 Coordinator 说。Thread 上写「Guidelines 加了 1 条：…」「Guidelines 改了第 2 条：…」「Guidelines 去掉了 1 条：…」，改的那条下面写「原来是：…」。 |
 | Coordinator 的模型快照 | `defaults` | Router、Worker 和单独指定列表的 role 各取第一个可用模型。未写列表的 role 跟着 Worker。模型目录变化时重新解析。 |
 | Agent 的版本与更新 | `AgentVersion`、`update.state` 为 `idle` / `running` / `failed` | 设备上每个 Agent 命令行的当前版本和最新版本，以及用户点了之后在设备上运行它自己的更新命令。`failed` 也包括结果不明（断线、等待超时），由 `error.code` 区分。`GET /api/devices/:id/agents/versions`。 |
-| 别名、别名跟随 | `models_changed` 的 `moved`、`skipped` | 别名是 coordinator.yaml 里不带版本号的模型名，如 `opus`、`sonnet/high`，指向模型目录里版本最高的那个。`moved` 是指向变了的别名（`from` 为空表示原来用不了），`skipped` 是原来能用、现在作废的项，`usedBy` 写原来用着它的 `router`、`default`（Worker 默认）或 role 名，只作备选时为空。 |
+| 别名、别名跟随 | `models_changed` 的 `moved`、`skipped` | 别名是 coordinator.yaml 里不带版本号的模型名，如 `opus`、`sonnet:high`、`pi/opus`，指向模型目录里版本最高的那个。`moved` 是指向变了的别名（`from` 为空表示原来用不了），`skipped` 是原来能用、现在作废的项，`usedBy` 写原来用着它的 `router`、`default`（Worker 默认）或 role 名，只作备选时为空。 |
 | 自动换会话阈值 | `router.session.contextSwitch` | 只对当前 Coordinator 会话生效。实测用量严格超过 `tokens`，空闲时下次投递才按用量换会话。`overrideTokens` 为空表示跟随本 Coordinator 的默认值。按会话覆盖、配置快照（文件 `context_limit`，代码 `contextLimit`）、主机 `contextLimit`、内置 300,000 token 的顺序取值。编辑期间会话、阈值或窗口条件不再匹配时返回 `router_threshold_changed`。 |
 | Worker 的登记与运行 | `active` / `archived`；state 为 `error`、`waiting_system`、`working`、`waiting_user`、`idle` | Worker 登记的是永久名字和 role 等快照，工作边界写在 Task 里。state 和进入时间从会话的事实计算。 |
 | Coordinator 的进程归属 | `DeviceProcess.coordinator` 的 `who` 是 `router` 或 Worker 名字 | `sessionId` 是 `as_` 会话 ID。`title` 来自 Status，第一次写入前为空。 |
@@ -853,7 +858,7 @@ Vibench 的 Discord 服务器，用来通知新版本、交流用法、反馈问
 | 结果依据的方案 | 结果页的 `follows`、读取里的 `followedBy` | 结果页可写明照哪一版方案页做的，界面上写「照你批准的方案 A4-3 做的」。读方案时也能找到照它做的结果，写「做完的结果 A5-1」。 |
 | 要你看什么 | `submit_artifact` 的 `for_user`；`crd_artifacts.for_user` | Worker 交文件时写给用户的一行，原样显示。只有事情在等用户看它时才写。没人请用户看的文件，写过的也照样显示。结果页和方案页的这一行由程序从 `needs_user` 的项取。 |
 | 结果页（以前叫「验收页」，别的文档里还这样写；界面上写「结果」） | 名字以 `.acceptance.json` 结尾的 Artifact；`crd_artifacts.page`，程序核对的结果在 `page_checks` | 一件事做完，用户打开就能判断的一页：开头一两句，下面是几项结果。只有用户看得见变化时才有，没有不算缺。和 Issue 的「验收、完成」不同，那是用户点的「确认通过」。 |
-| 方案页（以前叫「plan 页」，别的文档里还这样写；界面上写「方案」） | 名字以 `.plan.json` 结尾的 Artifact；`crd_artifacts.page` 里带 `plan` 的；接口上 `kind: plan` | 用户批准一份 plan 时看的一页：要解决什么，做完以后什么样，替他定了什么，哪里没把握，什么不做。和结果页是同一种页。完整的 plan 跟着收进同一版的 `plan/`。和 Issue 的 plan 审阅不同，那边审的是 plan 全文。 |
+| 方案页（以前叫「plan 页」，别的文档里还这样写；界面上写「方案」） | 名字以 `.plan.json` 结尾的 Artifact；`crd_artifacts.page` 里带 `plan` 的；接口上 `kind: plan` | 用户审阅的简版叫「方案」，附带的详细 Markdown 文档叫「spec」。方案说明要解决什么，做完以后什么样，替他定了什么，哪里没把握，什么不做。和结果页是同一种页。spec 跟着收进同一版的 `plan/`。和 Issue 的 plan 审阅不同，那边审的是 plan 全文。 |
 | 页上的一项 | `items[]`，编号 `C1`；`result` | 一项一个结论。结果页：`done` 做到了，`not_done` 没做到，`not_checked` 没验到，`needs_user` 要用户判断。方案页：`planned` 打算做，`needs_user` 替用户定了、他可能想改，`unsure` 没把握，`left_out` 这次不做。改了再交时编号不变，意见按编号对上。 |
 | 以前、现在、做完以后 | `before`、`now`、`after` | 一项上可看的，各是一张图或一段产品显示的原文。以前是改动前的样子，不是同一流程的上一步。结果页用 `now`，方案页用 `after`，两种页的 `before` 意思相同。 |
 | 你上次说 | 读一页的 `said` | 用户对之前各版写过的意见，原样带到新版上，直到用户在更新的一版上又写了意见，或给了没有附意见的 LGTM。对附带文件里一段说的，带着文件的路径和那一段当时的原文。 |

@@ -1,6 +1,7 @@
 // The two manifests of an installed version (spec T1, 数据变动 2 and 3): build.json came in the tar and
 // never changes; release.json sits next to it and carries the version and channel. Only the fields the
 // management commands read are checked here; deploy/release writes them.
+import { CLI } from '../display-command.ts';
 import { existsSync, readFileSync } from 'node:fs';
 
 export interface ReleaseInfo {
@@ -38,7 +39,7 @@ export function readBuild(path: string): BuildInfo {
 }
 
 function readJson(path: string): Record<string, unknown> {
-  if (!existsSync(path)) throw new Error(`缺少 ${path}：安装不完整，重新运行安装脚本或 vibench upgrade --from <包>`);
+  if (!existsSync(path)) throw new Error(`缺少 ${path}：安装不完整，重新运行安装脚本或 ${CLI} upgrade --from <包>`);
   let data: unknown;
   try {
     data = JSON.parse(readFileSync(path, 'utf8'));

@@ -1,17 +1,22 @@
 import { useState } from 'react';
 import type { CatalogView } from '@/lib/agent-models.ts';
 
-/** The models of one catalog, `added` marked. The API's stays one line while it is the subscription's. */
+/**
+ * The models of one catalog, `added` marked. The API's is one line at first while it is the subscription's; each of
+ * several providers of Pi is open and can be folded.
+ */
 export function Catalog({ view, added }: { view: CatalogView; added: readonly string[] }) {
-  const [open, setOpen] = useState(false);
-  const shut = view.same && !open;
+  const [turned, setTurned] = useState(false);
+  const open = view.same ? turned : !turned;
+  const folds = view.same || view.foldable;
+  const shut = folds && !open;
   return (
     <section className="mdl-catalog" aria-label={view.title}>
       <div className="mdl-catalog-head">
         <h3>{view.title}</h3>
         <span>{view.about}</span>
-        {view.same && (
-          <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
+        {folds && (
+          <button type="button" aria-expanded={open} onClick={() => setTurned(!turned)}>
             {open ? '收起' : '展开'}
           </button>
         )}

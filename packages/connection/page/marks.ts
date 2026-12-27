@@ -237,14 +237,23 @@ function wheel({ deltaX, deltaY, deltaMode, clientX, clientY, ctrlKey }: WheelEv
   scroll([clientX, clientY], deltaX * by, deltaY * by);
 }
 
-/** The page would scroll by itself but for what is laid over it. */
-function scroll([x, y]: Point, left: number, top: number): void {
-  scrollerOf(under(x, y, over?.host ?? null), left, top).scrollBy({ left, top, behavior: 'instant' });
+/** The page would scroll by itself but for what is laid over it. What is left of it. */
+function scroll([x, y]: Point, left: number, top: number): Point {
+  const scroller = scrollerOf(under(x, y, over?.host ?? null), left, top);
+  const { scrollLeft, scrollTop } = scroller;
+  scroller.scrollBy({ left, top, behavior: 'instant' });
+  return [left - (scroller.scrollLeft - scrollLeft), top - (scroller.scrollTop - scrollTop)];
+}
+
+/** With two fingers. On a phone the frame may be larger than the screen: then it is what is left that moves it. */
+function pan(at: Point, by: Point): void {
+  const [left, top] = scroll(at, ...by);
+  if (left || top) say({ type: 'panned', left, top });
 }
 
 function down(event: PointerEvent, at: Point): void {
   const touch = event.pointerType === 'touch';
-  if (touch) fingers.set(event.pointerId, at);
+  if (touch) fingers.set(event.pointerId, onScreen(event));
   if (fingers.size > 1) {
     press = null;
     return soon();
@@ -268,12 +277,16 @@ function down(event: PointerEvent, at: Point): void {
   press = { kind: open?.tool && el ? 'draw' : 'aim', pointer, from: at, points: [at] };
 }
 
+/** Not in the window, which moves under the finger where the frame does. */
+const onScreen = ({ screenX, screenY }: PointerEvent): Point => [screenX, screenY];
+
 function moved(event: PointerEvent, at: Point): void {
   const was = fingers.get(event.pointerId);
   if (was) {
-    fingers.set(event.pointerId, at);
+    const now = onScreen(event);
+    fingers.set(event.pointerId, now);
     // Each finger moves the page by its share.
-    if (fingers.size > 1) return scroll(at, (was[0] - at[0]) / fingers.size, (was[1] - at[1]) / fingers.size);
+    if (fingers.size > 1) return pan(at, [(was[0] - now[0]) / fingers.size, (was[1] - now[1]) / fingers.size]);
   }
   if (!press) {
     if (event.pointerType === 'touch' || open || !aim.on) return;

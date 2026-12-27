@@ -8,7 +8,7 @@ import type { CoordinatorRow, WorkerRow } from '../schema.ts';
 import type { RouterMode } from '../types.ts';
 
 // The Router's start (kb/plans/coordinator/coordinator-loop.md「Composer」), isolated: its own empty
-// directory (made if missing), no built-in tools, no settings, only the coordinator's MCP server and it
+// directory (made if missing), only Claude's ToolSearch, no settings, only the coordinator's MCP server and it
 // must connect, no questions or plan mode of the harness's own, no git, no input sent on its own.
 // in-project (coordinator-interactions.md「`in-project` 的 Router」): the coordinator's directory as it is
 // (not made: a project not there is a failed start), read-only tools and Bash, the settings loaded, the
@@ -88,6 +88,7 @@ export function routerLaunch(
       mcpServers: [{ name: ROUTER_MCP, path: routerMcpPath(coordinator.id), required: true }],
       mcpStrict: true,
       builtinTools: inProject ? 'read_bash' : 'none',
+      ...(agent === 'claude' ? { claudeTools: { search: true } } : {}),
       loadSettings: inProject,
       interactive: false,
       ...(inProject ? {} : { ensureCwd: true }),

@@ -189,12 +189,12 @@ Worker 交上来的、要给用户看的主文件和它引用的文件：plan、
 
 ### plan 页
 
-给用户批准一份 plan 用的一页（[规划](../../../plans/2026-12-22-plan-page/index.md)）。它是验收页的第二种，格式、校验、存储、请用户看、LGTM、意见、「你上次说」和「没表态的项留到新版」都用上面的规则。不同的只有下面这些，放在 `packages/prompts/src/coordinator/acceptance-page.ts` 的 `PAGE_KINDS` 一张表里。
+用户审阅的简版叫「方案」，附带的详细文档叫「spec」（[规划](../../../plans/2026-12-22-plan-page/index.md)）。它是验收页的第二种，格式、校验、存储、请用户看、LGTM、意见、「你上次说」和「没表态的项留到新版」都用上面的规则。不同的只有下面这些，放在 `packages/prompts/src/coordinator/acceptance-page.ts` 的 `PAGE_KINDS` 一张表里。
 
 | | 验收页 | plan 页 |
 |---|---|---|
 | 文件名 | `.acceptance.json` | `.plan.json` |
-| `plan` | 没有 | 必填，一份 Markdown 的路径，按 `submit_artifact` 的路径规则认 |
+| `plan` | 没有 | 必填，Markdown spec 的路径，按 `submit_artifact` 的路径规则认 |
 | 新的样子写在 | `now` | `after` |
 | 结论 | `done`、`not_done`、`not_checked`、`needs_user` | `planned`、`needs_user`、`unsure`、`left_out` |
 | 第一项 | `done` 或 `needs_user` | `planned` 或 `needs_user` |
@@ -202,14 +202,14 @@ Worker 交上来的、要给用户看的主文件和它引用的文件：plan、
 | 各组最多 | `done` 5，`needs_user` 3 | `planned` 5，其余各 3 |
 
 - **哪一种不另存**。`crd_artifacts.page` 里有 `plan` 的就是 plan 页，所以没有迁移，以前的页都是验收页。接口上写明 `kind`。
-- **plan 跟着一起交**。程序在交的时候读那份 plan，连同它引用的同目录文件放进这一版的 `plan/` 下，相对位置不变（`plan/index.md`、`plan/mockups/a.html`）。先收图，再收 plan，最后收它引用的文件，一起算 30 秒、50 个文件和 16 MiB。plan 读不到或放不下，整页退回，和别的问题一次说全。它引用的文件没收进来只列出原因。只改 plan 也会产生新版。
-- **给实现的人**。Worker 的回合记录和 `read` 里多一行 plan 在设备上的绝对路径，Router 把它和页的编号交给实现的 Worker。
+- **spec 跟着一起交**。程序在交的时候读那份 spec，连同它引用的同目录文件放进这一版的 `plan/` 下，相对位置不变（`plan/index.md`、`plan/mockups/a.html`）。先收图，再收 spec，最后收它引用的文件，一起算 30 秒、50 个文件和 16 MiB。spec 读不到或放不下，整页退回，和别的问题一次说全。它引用的文件没收进来只列出原因。只改 spec 也会产生新版。
+- **给实现的人**。Worker 的回合记录和 `read` 里多一行 spec 在设备上的绝对路径，Router 把它和批准的版本号交给实现的 Worker。
 - **Task 的页**。一个 Task 两种页都有时取验收页，不论先后。只有 plan 页时取它。
 - **没有谁验的**。上面写的还没做，`checked` 是 `null`，「没做到」也只算验收页。
 - **只核对图**。页上的文字还没做出来，一定找不到出处，所以不核对原文。
-- **页和 plan 是不是一回事，程序不查**。写法要求交之前两边逐条对。实现的 Worker 发现矛盾就停下来问。批准过的页上每一项，做完时都要在验收页或回复里有交代。这些都只写在写法里，不拦提交，也不拦 `done`。
+- **页和 spec 是不是一回事，程序不查**。写法要求交之前两边逐条对。实现的 Worker 发现矛盾就停下来问。批准过的页上每一项，做完时都要在验收页或回复里有交代。这些都只写在写法里，不拦提交，也不拦 `done`。
 
-plan 页的写法给谁：不是只读、也不做独立检查的 Worker，能建 Task 的也有。他们写的每份 plan 都交成 plan 页，草稿也是，不再单独交。
+plan 页的写法给谁：不是只读、也不做独立检查的 Worker，能建 Task 的也有。他们写的每份 spec 都随方案一起交，草稿也是，不再单独交。
 
 ## 公共规则
 

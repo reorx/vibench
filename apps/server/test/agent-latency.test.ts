@@ -54,7 +54,33 @@ const result = (seconds: number, id: string) => ({
 
 const jsonl = (lines: object[]) => lines.map((line) => JSON.stringify(line));
 
+function dispatch(seconds: number, name: string, message: string, tokens: number) {
+  const line = says(seconds, name, { ...use(name, 'mcp__coordinator__open_worker'), input: { name, message } });
+  return {
+    ...line,
+    toolInputStreamMs: 750,
+    message: {
+      ...line.message,
+      usage: { output_tokens: tokens + 500, output_tokens_details: { thinking_tokens: 500 } },
+    },
+  };
+}
+
 describe('readTranscript', () => {
+  it('按整条回答估计转义，排除短文、中文不足四成及无用量的旧记录', () => {
+    const { calls } = readTranscript(
+      jsonl([
+        dispatch(1, 'a', '文'.repeat(300), 800),
+        dispatch(2, 'b', '文'.repeat(199), 800),
+        dispatch(3, 'c', '文'.repeat(250) + 'x'.repeat(500), 2000),
+        says(4, 'd', use('d', 'open_worker')),
+        says(5, 'e', { type: 'text', text: '文'.repeat(400) }),
+        dispatch(6, 'e', '文'.repeat(300), 800),
+      ]),
+    );
+    expect([...calls.values()].map((call) => call.escaped)).toEqual([true, undefined, undefined, undefined, false]);
+  });
+
   const lines = jsonl([
     user(0, 'u1'),
     request(1, 'r1'),
@@ -111,7 +137,29 @@ const input = (created: number, sent: number, uuid: string): Item => ({ kind: 'u
 const item = (created: number, kind: string): Item => ({ kind, created });
 
 function fillStore(path: string, transcripts: string) {
-  const sessions: { id: string; agent: 'claude' | 'codex'; owner?: string; items: Item[]; transcript?: object[] }[] = [
+  const sessions: {
+    id: string;
+    agent: 'claude' | 'codex' | 'pi';
+    owner?: string;
+    items: Item[];
+    transcript?: object[];
+  }[] = [
+    {
+      id: 'as_pi',
+      agent: 'pi',
+      items: [input(0, 0.6, 'p1'), item(2, 'assistant_text'), input(4, 4, 'p2')],
+      transcript: [
+        { type: 'custom', customType: 'other', timestamp: at(0.62) },
+        { type: 'custom', customType: 'vibench-first-request', timestamp: at(0.75) },
+        { type: 'custom', customType: 'vibench-first-request', timestamp: at(1) },
+      ],
+    },
+    {
+      id: 'as_old_pi',
+      agent: 'pi',
+      items: [input(0, 0.7, 'old'), item(3, 'assistant_text')],
+      transcript: [{ type: 'message', message: { role: 'assistant' }, timestamp: at(2) }],
+    },
     {
       id: 'as_worker',
       agent: 'claude',
@@ -164,7 +212,12 @@ function fillStore(path: string, transcripts: string) {
       id: 'as_router',
       agent: 'claude',
       items: [input(0, 0.1, 'r1')],
-      transcript: [user(0.1, 'r1')], // from before claude wrote api-request lines
+      transcript: [
+        user(0.1, 'r1'),
+        dispatch(1009, 'first', '文'.repeat(300), 350),
+        dispatch(2003, 'second', '文'.repeat(300), 850),
+        dispatch(3002, 'other', '文'.repeat(300), 850),
+      ], // from before claude wrote api-request lines
     },
     {
       id: 'as_issue',
@@ -209,6 +262,7 @@ function fillServer(path: string) {
   const { $client: db } = openDatabase(path, { backup: false, logger: quiet });
   db.exec(`
     INSERT INTO crd_worker_sessions (coordinator_id, name, n, session_id, started_at) VALUES
+      ('crd_T', 'pi', 1, 'as_pi', '${at(0)}'), ('crd_T', 'old-pi', 1, 'as_old_pi', '${at(0)}'),
       ('crd_T', 'SECRET-worker', 1, 'as_worker', '${at(0)}'), ('crd_T', 'SECRET-codex', 1, 'as_codex', '${at(0)}');
     INSERT INTO crd_router_sessions (coordinator_id, n, session_id, mode, started_at)
       VALUES ('crd_T', 1, 'as_router', 'full', '${at(0)}');
@@ -230,10 +284,10 @@ function fillServer(path: string) {
   calls(1, 1000, [
     [1006, 'create_task', { title: 'SECRET' }, ['T1']],
     [1008, 'open_worker', { task: 'T1' }, [], true],
-    [1010, 'open_worker', { task: 'T1', message: 'SECRET' }, ['w', 'T1']],
+    [1010, 'open_worker', { name: 'first', task: 'T1', message: 'SECRET' }, ['w', 'T1']],
   ]);
   // One step.
-  calls(2, 2000, [[2004, 'open_worker', { new_task: { title: 'SECRET' }, task: 'T2' }, ['w', 'T2']]]);
+  calls(2, 2000, [[2004, 'open_worker', { name: 'second', new_task: { title: 'SECRET' }, task: 'T2' }, ['w', 'T2']]]);
   // A Worker for a Task that was there before: a dispatch, but not of a new Task.
   calls(3, 3000, [
     [3002, 'create_task', { title: 'SECRET' }, ['T3']],
@@ -299,6 +353,11 @@ describe('measure', () => {
     expect(p50(start('issue', 'claude', 'new'))).toEqual({ ready: 1000, request: 1000, output: 3000, total: 5000 });
   });
 
+  it('Pi 只取第一条输入的首个请求标记，旧会话和后续输入不推算', () => {
+    expect(start('worker', 'pi', 'new')).toMatchObject({ inputs: 2, request: { n: 1, p50: 150 }, total: { n: 2 } });
+    expect(start('worker', 'pi', 'busy')?.request).toBeNull();
+  });
+
   it('没有请求那一行就没有数据，不推算；Codex 只有就绪和合计，正忙时连合计也没有', () => {
     const none = { request: undefined, output: undefined };
     expect(p50(start('router', 'claude', 'new'))).toEqual({ ready: 100, ...none, total: undefined });
@@ -313,6 +372,9 @@ describe('measure', () => {
     expect(open).toMatchObject({ n: 2, p50: 10_000 });
     expect(extraTrip).toMatchObject({ n: 1, p50: 4000 });
     expect(oneCall).toBe(1);
+    expect(report.router.writeArgs).toMatchObject({ n: 2, p50: 750 });
+    expect(report.router.escapes).toEqual({ escaped: 1, total: 2 });
+    expect(printReport(report)).toContain('写成转义的（估算）：1 / 2');
   });
 
   it('Dispatcher：从启动到第一次连上；重连不算，没连上的写出来', () => {
@@ -325,7 +387,7 @@ describe('measure', () => {
   });
 
   it('工具按名字合计，没有开始时间的只计次数', () => {
-    expect(report.tools).toMatchObject([
+    expect(report.tools.filter((row) => !row.tool.endsWith('open_worker'))).toMatchObject([
       { tool: 'Bash', calls: 1, time: { n: 1, p50: 5000 }, totalMs: 5000 },
       { tool: 'Read', calls: 1, time: null, totalMs: 0 },
     ]);
@@ -340,6 +402,8 @@ describe('measure', () => {
     ]);
     expect(later.dispatcher.starts).toEqual([{ at: at(100), ms: null }]);
     expect(later.router.dispatch).toBeNull();
+    expect(later.router.escapes).toBeNull();
+    expect(later.router.writeArgs).toBeNull();
     expect(printReport(later)).toContain('没有数据');
   });
 

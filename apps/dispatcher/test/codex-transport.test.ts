@@ -118,6 +118,10 @@ test('root crash kills descendants that inherited stdout before emitting exit',a
  const pid=await childPid.promise;process.kill(rpc.pid,'SIGKILL');
  try {
   await Promise.race([exited.promise,Bun.sleep(1000).then(()=>{throw Error('root exit waits on leaked child pipes');})]);
-  expect(()=>process.kill(pid,0)).toThrow();
+  // Killed, but kill(pid, 0) finds it until launchd has reaped it: a moment later than its pipes close.
+  const limit=performance.now()+1000;
+  const there=()=>{try{return process.kill(pid,0);}catch{return false;}};
+  while(there()&&performance.now()<limit)await Bun.sleep(1);
+  expect(there()).toBe(false);
  }finally{await rpc.close();}
 });

@@ -80,7 +80,6 @@ import {
   sentDirectTo,
   talkWords,
   type DrawnPiece,
-  excerpt,
   firstLine,
   heldWords,
   isCancelled,
@@ -98,6 +97,7 @@ import {
   type ThreadInput,
   threadView,
   withGaps,
+  workerReplyLine,
 } from '../../lib/coordinator-thread.ts';
 import { restartWords, type ThreadRestart } from '../../lib/coordinator-restart.ts';
 import { MODELS_CHANGED_NOTE } from '../../lib/coordinator-models.ts';
@@ -162,6 +162,8 @@ import { ProposalTag } from './ProposedQuestions.tsx';
 import { QuotaButton, QuotaLayer } from './QuotaButton.tsx';
 import { OverviewCard, Overviews } from './OverviewCard.tsx';
 import { RecapCard, Recaps } from './RecapCard.tsx';
+import { BroadcastConfirmations } from './BroadcastConfirmations.tsx';
+import { BroadcastStart } from './BroadcastStart.tsx';
 import { CommandMenu, type CommandSend, type PanelPlace } from './CommandPanel.tsx';
 import { type OverviewSending, OverviewStart } from './OverviewStart.tsx';
 import { type RecapSending, RecapStart } from './RecapStart.tsx';
@@ -390,7 +392,9 @@ export function ThreadColumn({
       ? undefined
       : entries.find(
           (entry) =>
-            entry.seq > saidAfter && entry.kind === 'user.message' && (entry.content.recap || entry.content.overview),
+            entry.seq > saidAfter &&
+            entry.kind === 'user.message' &&
+            (entry.content.recap || entry.content.overview || entry.content.broadcastModel),
         )?.seq;
   useLayoutEffect(() => {
     if (recapSaid !== undefined) follow.end();
@@ -591,7 +595,9 @@ export function ThreadColumn({
     },
     [coordinatorId, debug],
   );
-  const menu = mobile ? mobile.layer === 'menu' : desktopMenu;
+  // 「会话详情」 stands over the menu, which stays under it.
+  const layer = mobile?.layer === 'makeup' ? mobile.surface : mobile?.layer;
+  const menu = mobile ? layer === 'menu' : desktopMenu;
   const start = useRef(0);
   const groups = useMemo(() => questionGroups(questions), [questions]);
   const card = useStable(onCard);
@@ -815,7 +821,7 @@ export function ThreadColumn({
         <main
           className="col center"
           aria-label="Thread"
-          inert={!!mobile?.layer && !['menu', 'quota', 'answer', 'commands'].includes(mobile.layer)}
+          inert={!!layer && !['menu', 'quota', 'answer', 'commands'].includes(layer)}
         >
           <header
             className="head"
@@ -872,6 +878,7 @@ export function ThreadColumn({
           {menu ? (
             <TitleMenu
               work={work}
+              mobile={mobile}
               onFeedback={() => {
                 dismissFeedback.current = feedback(readFeedback);
               }}
@@ -1093,6 +1100,9 @@ export function ThreadColumn({
                   </div>
                 </>
               )}
+              {!ended && coordinatorId && !!work.meta?.toolConfirmations?.length && (
+                <BroadcastConfirmations key={coordinatorId} id={coordinatorId} requests={work.meta.toolConfirmations} />
+              )}
               <PendingNote rows={unread} drawn={!historyOnly} scroll={scroll} onShow={toPending} />
               {ended ? (
                 <div className="endbar">
@@ -1113,6 +1123,7 @@ export function ThreadColumn({
                     mobile={mobile}
                     recap={work.recap?.last && askCommand ? { choices: work.recap, send: askCommand } : undefined}
                     overview={askOverview ? { busy: overviewBusy, ask: askOverview } : undefined}
+                    broadcast={askCommand}
                     newestCards={{ recap: newestWritten(states), overview: newestWritten(overviewStates) }}
                     onCard={onEntry}
                     entries={entries}
@@ -1812,7 +1823,7 @@ function TurnEnd({
         <span className="ln">
           <WorkerName className="who" name={entry.from} workers={workers} onWorker={taps ? open : undefined} />
           {task ? <span className="tid">{task}</span> : null}
-          <span className="t ex">{excerpt(entry.content.reply)}</span>
+          <span className="t ex">{workerReplyLine(entry.content)}</span>
         </span>
       </span>
       <span className="end">
@@ -2011,6 +2022,12 @@ function Action({
   const live = useContext(LiveWorkers) ?? workers;
   if (row.kind === 'question')
     return <AskedAt entry={row.entry} workers={workers} onWorker={onWorker} asked={asked} ended={ended} />;
+  if (row.kind === 'broadcast')
+    return (
+      <div role="status" className="bm-result">
+        <b>广播模型</b>　{row.result}
+      </div>
+    );
   if (row.kind === 'review') return <ReviewCard entry={row.entry} />;
   if (row.kind === 'issue') return <IssueCallCard entry={row.entry} call={row.call} />;
   // What it was opened with, the role's defaults included, is in its registration, not in the call.
@@ -2312,6 +2329,7 @@ function Composer({
   mobile,
   recap,
   overview,
+  broadcast,
   newestCards,
   onCard,
   entries,
@@ -2335,8 +2353,9 @@ function Composer({
   recap?: RecapSending;
   /** Without it no one to ask. */
   overview?: OverviewSending;
+  broadcast?: CommandSend;
   /** The block of the newest Recap and of the newest Overview written. */
-  newestCards: Record<CommandKey, number | null>;
+  newestCards: Record<'recap' | 'overview', number | null>;
   /** Takes the reader to a card of theirs, by its entry. */
   onCard?: (seq: number) => void;
   entries: readonly ThreadEntry[];
@@ -2385,6 +2404,7 @@ function Composer({
   const query = draft.reply ? null : mentionQuery(draft.text, caret);
   const offered = new Set<CommandKey>([
     ...(recap ? (['recap'] as const) : []),
+    ...(broadcast ? (['broadcast_model'] as const) : []),
     ...(overview ? (['overview'] as const) : []),
   ]);
   const commands = query === null ? slashCandidates(draft.text, caret, offered) : [];
@@ -2419,6 +2439,7 @@ function Composer({
     <>
       {recap ? <RecapStart recap={recap} now={now} entries={entries} {...place('recap')} /> : null}
       {overview ? <OverviewStart overview={overview} {...place('overview')} /> : null}
+      {broadcast ? <BroadcastStart key={draftKey} send={broadcast} {...place('broadcast_model')} /> : null}
     </>
   );
   const candidates =
@@ -2502,7 +2523,6 @@ function Composer({
             {!phone && strip}
             {phone && files.strip}
             {phone && files.iconPicker}
-            {phone && windows}
             {mobile && menuItems.length > 0 && draft.text === '' ? (
               <CommandMenu
                 items={menuItems}
@@ -2593,41 +2613,39 @@ function Composer({
           {sentDirectNote(sentTo)}
         </p>
       ) : null}
-      {!phone && (
-        <div className="under">
-          <span className="autopilot" aria-disabled="true">
-            <span className="tr" />
-            Autopilot
-          </span>
-          {windows}
-          {menuItems.length > 0 ? (
-            <CommandMenu
-              items={menuItems}
-              phone={false}
-              open={menuOpen}
-              onOpenChange={setMenuOpen}
-              box={box}
-              onPick={pick}
-            />
-          ) : null}
-          {search ? <SearchButton {...search} anchor={box} /> : null}
-          {files.picker(search ? undefined : 'ml-auto')}
-          {button ? (
-            <button
-              type="button"
-              className="send-b ml-2.5"
-              aria-label="发送消息"
-              disabled={button.disabled || files.asking}
-              onClick={() => {
-                files.sent();
-                onSend();
-              }}
-            >
-              发送
-            </button>
-          ) : null}
-        </div>
-      )}
+      <div className={menuItems.length === 3 ? 'under three' : 'under'} hidden={phone}>
+        <span className="autopilot" aria-disabled="true">
+          <span className="tr" />
+          Autopilot
+        </span>
+        {windows}
+        {!phone && menuItems.length > 0 ? (
+          <CommandMenu
+            items={menuItems}
+            phone={false}
+            open={menuOpen}
+            onOpenChange={setMenuOpen}
+            box={box}
+            onPick={pick}
+          />
+        ) : null}
+        {search ? <SearchButton {...search} anchor={box} /> : null}
+        {!phone && files.picker(search ? undefined : 'ml-auto')}
+        {!phone && button ? (
+          <button
+            type="button"
+            className="send-b ml-2.5"
+            aria-label="发送消息"
+            disabled={button.disabled || files.asking}
+            onClick={() => {
+              files.sent();
+              onSend();
+            }}
+          >
+            发送
+          </button>
+        ) : null}
+      </div>
     </>
   );
 }

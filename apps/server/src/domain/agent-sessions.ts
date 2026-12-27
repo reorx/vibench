@@ -54,6 +54,8 @@ interface AgentSessionsGateway {
 
 export interface AgentSessionsOptions {
   db: Db;
+  writes?: import('@vibench/sessions').WriteWatch;
+  checkKept?: boolean;
   gateway: AgentSessionsGateway;
   /** The key of the MCP credentials: the server's agent key, which the command line's credentials use too. */
   secret: string;
@@ -85,6 +87,8 @@ export class AgentSessions {
     const { gateway } = options;
     const host: SessionsProxyHost = {
       db: options.db as SessionsDb,
+      writes: options.writes,
+      checkKept: options.checkKept,
       now: options.now,
       newId: () => newId('as'),
       newUuid: () => randomUUID(),

@@ -237,6 +237,7 @@ async function openTestServer(
     agents,
     testReporter: immediateReporter,
     openDatabase: memoryDatabase,
+    checkKept: true,
     ...options,
   });
   let closing: Promise<void> | undefined;

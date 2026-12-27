@@ -63,6 +63,15 @@ token = "change-me"
 # VIBENCH_AGY_PROXY
 # agy_proxy = "http://127.0.0.1:7890"
 
+# The pi executable (pi.dev); otherwise discovered on PATH. It uses this account's own ~/.pi/agent.
+# VIBENCH_PI_PATH
+# pi_path = "~/.pi/agent/bin/pi"
+
+# Proxy for Pi processes: an HTTP(S) proxy URL. Unset or "none": Pi connects to its providers directly. It follows
+# neither claude_proxy nor the proxy variables the dispatcher was started with.
+# VIBENCH_PI_PROXY
+# pi_proxy = "http://127.0.0.1:7890"
+
 # Pair sets this to true; legacy configurations default to false.
 # VIBENCH_AUTO_UPDATE (true/false). When true, a compiled dispatcher that the server turns away for
 # its protocol version downloads the server's build, verifies it, replaces itself and exits for the

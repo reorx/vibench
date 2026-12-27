@@ -97,8 +97,10 @@ case $root in
   *[\"\$\`\\]*) die "根目录里不能有 \" \$ \` \\：$root" ;;
 esac
 if [ "$root" = "$HOME/.vibench" ]; then
+  cli='~/.vibench/bin/vibench'
   path_line='export PATH="$HOME/.vibench/bin:$PATH"'
 else
+  cli="\"$root/bin/vibench\""
   path_line="export PATH=\"$root/bin:\$PATH\""
 fi
 
@@ -224,8 +226,8 @@ if [ -e "$database" ]; then
     running=$(plutil -extract version raw -o - "$root/current/release.json" 2>/dev/null || printf '另一个版本')
     if [ "$running" != "$version" ] || [ "$(plutil -extract contentId raw -o - "$root/current/build.json" 2>/dev/null || true)" != "$content" ]; then
       case $package in
-        https://*|http://*) upgrade="vibench upgrade" ;;
-        *) upgrade="vibench upgrade --from $package" ;;
+        https://*|http://*) upgrade="$cli upgrade" ;;
+        *) upgrade="$cli upgrade --from $package" ;;
       esac
       die "这台 Mac 已经装了 ${running}，并且有数据。换版本请用 ${upgrade}：它先做快照、检查新版本能不能起来，失败会自动退回"
     fi
@@ -314,8 +316,8 @@ if [ "$setup" = yes ]; then
 fi
 cat <<EOF
 
-下一步：新开一个终端窗口（或在这个终端里运行 ${path_line}），然后运行
-  vibench setup
+下一步：在终端运行
+  $cli setup
 EOF
 }
 

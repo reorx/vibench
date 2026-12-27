@@ -162,6 +162,34 @@ describe('Claude', () => {
     expect(options).not.toHaveProperty('tools');
   });
 
+  test('adds ToolSearch only to explicit tool lists', async () => {
+    const claudeTools = { search: true };
+    expect((await claudeOptions({ ...isolated, claudeTools })).tools).toEqual(['ToolSearch']);
+    expect((await claudeOptions({ ...plain, builtinTools: 'read_bash', claudeTools })).tools).toEqual([
+      'Read',
+      'Grep',
+      'Glob',
+      'Bash',
+      'ToolSearch',
+    ]);
+    expect(await claudeOptions({ ...plain, builtinTools: 'all', claudeTools })).not.toHaveProperty('tools');
+  });
+
+  test('merges exclusions with runtime and interaction rules, including interactive starts', async () => {
+    const without = ['Workflow', 'ScheduleWakeup', 'ListAgents'];
+    const claudeTools = { without };
+    const claudeRuntime: ClaudeRuntime = {
+      artifact: 'design_skills',
+      claudeAiSkills: false,
+      claudeAiPlugins: false,
+      gitInstructions: false,
+      manualOnlySkills: [],
+    };
+    const worker = await claudeOptions({ ...plain, interactive: false, claudeRuntime, claudeTools });
+    expect(worker.disallowedTools).toEqual([...ARTIFACT_TOOLS, ...NO_ASK, ...without]);
+    expect((await claudeOptions({ ...plain, claudeTools })).disallowedTools).toEqual(without);
+  });
+
   test('a server without a credential gets no headers', async () => {
     const options = await claudeOptions({
       ...plain,

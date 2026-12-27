@@ -197,7 +197,7 @@ function parts(stage: Stage, deviceId: string): DeviceParts {
   const details = (stage.world.deviceDetails ??= {});
   return (details[deviceId] ??= {
     access: { subDevices: [], masters: [] },
-    agents: [unknownAgent('claude'), unknownAgent('codex'), unknownAgent('agy')],
+    agents: [unknownAgent('claude'), unknownAgent('codex'), unknownAgent('agy'), unknownAgent('pi')],
     checks: [],
     permissions: null,
   });

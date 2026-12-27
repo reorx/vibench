@@ -1,6 +1,6 @@
 import { MAX_SUMMARY_CHARS } from '../items.ts';
 
-// A tool call's line on the timeline, for the adapters of Claude and agy.
+// A tool call's line on the timeline, for the adapters of Claude, agy and Pi.
 
 /** suffix: kept whole at the end of a line that has to be cut. */
 export function oneLine(text: string, suffix = ''): string {

@@ -16,7 +16,7 @@ export interface GitOutput {
 export const GIT_QUERY_TIMEOUT_MS = 20_000;
 
 function spawnGit(cwd: string, args: string[], extra: Record<string, string> = {}) {
-  // repo.commits distinguishes a plain directory from other failures by Git's diagnostic.
+  // outsideRepository reads Git's diagnostic.
   const env = agentEnvironment({ ...extra, LC_ALL: 'C' });
   return Bun.spawn(['git', ...args], { cwd, env, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' });
 }
@@ -29,6 +29,13 @@ async function output(proc: Subprocess<'ignore', 'pipe', 'pipe'>): Promise<GitOu
   ]);
   return { exitCode, stdout, stderr };
 }
+
+/**
+ * The failure is that there is no repository here, which only git's words tell. The second are those of git 2.56.1 in a
+ * worktree whose repository was moved or deleted; 2.54 has the first there too.
+ */
+export const outsideRepository = ({ stderr }: GitOutput): boolean =>
+  /not a git repository|gitfile does not point to a valid repository/.test(stderr);
 
 /**
  * Runs git in `cwd`. Never throws on a non-zero exit; the caller decides what that means.

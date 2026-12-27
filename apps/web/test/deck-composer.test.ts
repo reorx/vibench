@@ -293,6 +293,14 @@ it('刷新交接保留范围、标签、显式模型和上传时间，未上传�
   expect(restoreComposer({ text: 3 })).toBeUndefined();
 });
 
+it('Coordinator 选了 Pi 的模型，刷新交接后还在', () => {
+  const pi = { agent: 'pi', model: 'anthropic/claude-opus-5-6', effort: 'high' } as const;
+  const kept = JSON.parse(JSON.stringify(handOver({ ...words, routerModel: pi })));
+  const restored = restoreComposer(kept)!;
+  expect(restored).toMatchObject({ text: words.text, routerModel: pi });
+  expect(composerRequest(restored, 'start', target)).toMatchObject({ kind: 'start', input: { routerModel: pi } });
+});
+
 it('Provider 现在不给选：交接来的草稿选过 Claude API 的，改回订阅', () => {
   const restored = restoreComposer(handOver({ ...words, provider: 'api', routerModel: sonnet }))!;
   expect(restored).toMatchObject({ provider: 'subscription', routerModel: sonnet, text: words.text });

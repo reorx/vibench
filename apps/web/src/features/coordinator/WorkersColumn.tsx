@@ -56,6 +56,8 @@ import { cancelledRows, heldWords, type BlockRef, type ThreadEntry } from '../..
 import { SentMessage } from './SentMessage.tsx';
 import { CancelButton, CancelledLine, CancelMessages } from './CancelMessage.tsx';
 import { isDeputy, type WorkerView } from '../../lib/coordinator-view.ts';
+import { useSessionDetail } from './SessionDetail.tsx';
+import type { MobileWork } from './use-mobile-work.ts';
 import { WorkerCard, RowPin, type WorkerDisplayAction } from './WorkerCard.tsx';
 export type { WorkerDisplayAction } from './WorkerCard.tsx';
 import { providerErrorWords, SIGNAL_BOX_AGENTS } from '../../lib/device-error.ts';
@@ -128,6 +130,8 @@ export interface WorkerSessionView {
 
 interface Props {
   phone?: boolean;
+  /** The phone's layers: 「会话详情」 is one of them. */
+  mobile?: MobileWork;
   showTools: boolean;
   renderThought?: (sessionId: string) => ReactNode;
   onClose?: () => void;
@@ -162,6 +166,7 @@ interface Props {
 
 export function WorkersColumn({
   phone,
+  mobile,
   showTools,
   renderThought,
   blocks = [],
@@ -189,7 +194,16 @@ export function WorkersColumn({
   const [cardFor, setCardFor] = useState<string | null>(null);
   const showing = !!open && open === cardFor;
   const close = () => setCardFor(null);
-  useEffect(close, [open, session?.sessionId]);
+  const detail = useSessionDetail(mobile, 'worker');
+  // Another session of the Worker closes its card, but not under the detail, which goes on with the new one.
+  useEffect(() => {
+    if (!detail.open) close();
+  }, [session?.sessionId]);
+  useEffect(close, [open]);
+  useEffect(() => {
+    // Nothing for it to stand over: the page was loaded again on the phone, or another Worker opened.
+    if (detail.open && !showing) detail.close();
+  }, [detail.open, showing]);
   const expanded = !!open && full === open;
   const current = open ? workers.find((worker) => worker.name === open) : undefined;
   const past =
@@ -252,6 +266,7 @@ export function WorkersColumn({
           onSwitch={onSwitch}
           onArchive={isDeputy(current) ? undefined : onArchive}
           onDisplay={onDisplay}
+          detail={detail}
           close={close}
         />
       )}
@@ -399,7 +414,7 @@ function WorkerList({
                               </span>
                             ) : line && 'retrying' in line ? (
                               <span className="t2">
-                                <RetryLine retry={line.retrying} />
+                                <RetryLine retry={line.retrying} agent={worker.agent} />
                               </span>
                             ) : workerKey(worker) === 'working' ? (
                               <span className="worker-progress">
@@ -775,6 +790,7 @@ function WorkerSession({
                     turn={turn}
                     live={workerKey(worker) === 'working' && turn === turns.at(-1)}
                     retrying={current === null ? workerRetry(worker) : null}
+                    agent={worker.agent}
                     workers={workers}
                     onWorker={onWorker}
                   />
@@ -980,6 +996,7 @@ function Turn({
   turn,
   live,
   retrying,
+  agent,
   workers,
   onWorker,
 }: {
@@ -988,6 +1005,7 @@ function Turn({
   live: boolean;
   /** The session looked at tries the model again: said in place of 「工作中」. */
   retrying: SessionRetry | null;
+  agent: string;
   workers: readonly WorkerView[];
   onWorker: (name: string) => void;
 }) {
@@ -1030,7 +1048,7 @@ function Turn({
             <i />
             <i />
           </span>
-          {retrying ? <RetryLine retry={retrying} /> : <span>工作中</span>}
+          {retrying ? <RetryLine retry={retrying} agent={agent} /> : <span>工作中</span>}
         </div>
       ) : null}
     </>

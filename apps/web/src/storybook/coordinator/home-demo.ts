@@ -45,6 +45,7 @@ import {
 type Script = 'search' | 'halted' | 'fresh' | 'none';
 
 export interface DemoCoordinator {
+  toolConfirmations?: CoordinatorMeta['toolConfirmations'];
   preference?: CoordinatorMeta['preference'];
   /** The guidelines of its own; none: it has none. */
   ownGuidelines?: string[];

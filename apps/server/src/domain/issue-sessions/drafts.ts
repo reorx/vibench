@@ -18,8 +18,11 @@ import { choicesChanged, rememberChoices } from './issue-choices.ts';
 import { insertRun, runOf, updateSettings } from './runs.ts';
 import type { WorktreeService } from './worktrees.ts';
 
+/** Without Pi, which no Issue runs on. */
+type WithoutPi<T> = { [Key in keyof T]: Exclude<T[Key], 'pi'> };
+
 /** The fields of a new issue, and changes to one, as the request checks them: an override only of known values. */
-export type IssueFields = Omit<IssueInput, 'claudeRuntimeOverride'> & {
+export type IssueFields = WithoutPi<Omit<IssueInput, 'claudeRuntimeOverride'>> & {
   claudeRuntimeOverride?: ClaudeRuntimeOverride | null;
 };
 

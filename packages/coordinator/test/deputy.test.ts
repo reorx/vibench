@@ -662,7 +662,7 @@ describe('turning autopilot on and off', () => {
     const t = await deputyWorld();
     const caller = { coordinatorId: t.id, sessionId: t.w.routerSessions(t.id).at(-1)!.sessionId };
     const patch = (args: object) => t.w.coordinators.callToolAsync(caller, 'set_preference', args);
-    expect(await patch({ deputy: { models: ['nothing-of-the-kind', 'opus/medium'] } })).toMatchObject({ ok: true });
+    expect(await patch({ deputy: { models: ['nothing-of-the-kind', 'opus:medium'] } })).toMatchObject({ ok: true });
     await t.ask(1);
     expect(t.only()).toMatchObject({ model: 'claude-opus-5-6', effort: 'medium' });
     expect(await patch({ roles: [{ name: 'deputy', description: 'Mine.' }] })).toMatchObject({ ok: false });

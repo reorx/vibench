@@ -14,6 +14,7 @@
     <a class="wordmark" href="/">VIBENCH</a>
     <nav>
       <a href="/docs/">文档</a>
+      <a href="/blog/">博客</a>
       <a href="https://github.com/reorx/vibench">GitHub</a>
       <a class="kb go sm" href="/#install">安装</a>
     </nav>
@@ -83,14 +84,14 @@
 <p>用准入码<a href="/docs/phone#让-mac-加入中转">让 Mac 加入中转</a>，再给手机或另一台电脑<a href="/docs/phone#配对">配对</a>，登记登录用的通行密钥。官方中转最多容纳 300 台 Mac。用 iPhone 收通知，记得<a href="/docs/phone#iphone-要先加到主屏幕">先加到主屏幕</a>，再在主屏幕 App 里配对。</p>
 <p>以后打开 <a href="https://app.vibench.dev">app.vibench.dev</a> 或主屏幕 App 就能用。Mac 要保持唤醒、联网，它会主动连接 <code>relay.vibench.dev</code>。每次请求都经过中转，多走一程可能会慢一些。中转只转发密文，设备会核对配对时记住的 Mac 公钥。详见<a href="/docs/privacy#中转看得到什么">中转看得到什么</a>。</p>
 <p>在 Mac 的终端运行以下命令查看连接状态。</p>
-<pre><code class="language-sh">vibench relay status
+<pre><code class="language-sh">~/.vibench/bin/vibench relay status
 </code></pre>
-<p>想暂停中转，运行 <code>vibench relay off</code>，设置会保留。恢复时运行 <code>vibench relay on</code>。如果退出中转后再加入，所有设备都要重新配对。</p>
+<p>想暂停中转，运行 <code>~/.vibench/bin/vibench relay off</code>，设置会保留。恢复时运行 <code>~/.vibench/bin/vibench relay on</code>。如果退出中转后再加入，所有设备都要重新配对。</p>
 <h2 id="用-tailscale-直连">用 Tailscale 直连</h2>
 <p><strong>直连也要先用准入码加入中转。</strong> Mac 在中转登记身份，设备经中转配对。开启直连后，你仍然打开同一个托管网页，网页通过 Tailscale 直接连到 Mac。加密方式不变，传输工作内容时不再受中转快慢的影响。</p>
 <h3 id="在-mac-上开启">在 Mac 上开启</h3>
 <p>确认 Mac 上的 Vibench 正在运行，Mac 和要用的设备都装了 Tailscale，登录了同一个网络（tailnet）。在 Tailscale 管理后台的 DNS 页打开「HTTPS Certificates」，然后在 Mac 的终端运行：</p>
-<pre><code class="language-sh">vibench direct on
+<pre><code class="language-sh">~/.vibench/bin/vibench direct on
 </code></pre>
 <p>第一次可能要等证书签发，命令最多等约 60 秒。如果提示证书还没签下来，稍后再运行一次。成功后会打印直连地址，网页会自己获取，不用手动填。</p>
 <h3 id="在手机或另一台电脑上切换">在手机或另一台电脑上切换</h3>
@@ -105,15 +106,15 @@
 </ul>
 <h3 id="查看状态或关闭直连">查看状态或关闭直连</h3>
 <p>在 Mac 的终端查看直连地址、监听端口、直连设备数和 Tailscale 转发状态：</p>
-<pre><code class="language-sh">vibench direct status
+<pre><code class="language-sh">~/.vibench/bin/vibench direct status
 </code></pre>
 <p>如果默认端口 4632 被占用，选一个空闲端口替换下面的 4633，再依次运行：</p>
-<pre><code class="language-sh">vibench config set server.direct_port 4633
-vibench service restart server
-vibench direct on
+<pre><code class="language-sh">~/.vibench/bin/vibench config set server.direct_port 4633
+~/.vibench/bin/vibench service restart server
+~/.vibench/bin/vibench direct on
 </code></pre>
 <p>暂停中转后，已经用直连的设备还能用。还没选过连接方式的设备要等中转恢复，才能拿到地址试直连。要关闭直连并撤掉 Tailscale 转发，在 Mac 上运行：</p>
-<pre><code class="language-sh">vibench direct off
+<pre><code class="language-sh">~/.vibench/bin/vibench direct off
 </code></pre>
 <h2 id="在-mac-本机打开">在 Mac 本机打开</h2>
 <p>在运行 Vibench 的 Mac 上，如果配置了 Portless，优先打开安装时显示的 <code>https://名称.localhost</code>，用密码登录。这里不用准入码，「连接」页显示「本机入口」，没有中转和直连可选。</p>
@@ -125,9 +126,9 @@ vibench direct on
 <p>浏览器不把 <code>http://192.168.1.10</code> 这样的地址当作安全上下文，无法接收通知、录提示音、安装主屏幕 App，复制内容也可能要手动操作。需要这些功能，建议用托管网页。</p>
 <h3 id="仍然要用时怎么开启">仍然要用时怎么开启</h3>
 <p>只在你信任的网络里开启。先在 Mac 的「系统设置 → 网络」里选正在用的 Wi-Fi 或以太网，点「详细信息…」查看 IP 地址。把下面的 <code>192.168.1.20</code> 换成这个地址，在终端依次运行：</p>
-<pre><code class="language-sh">vibench config set server.web_bind 192.168.1.20
-vibench service restart server
-vibench status
+<pre><code class="language-sh">~/.vibench/bin/vibench config set server.web_bind 192.168.1.20
+~/.vibench/bin/vibench service restart server
+~/.vibench/bin/vibench status
 </code></pre>
 <p>第一条命令会提醒明文 HTTP 的风险，输入 <code>y</code> 确认。等状态里的「局域网入口」显示监听的地址，就可以在同一网络的其他设备上打开它，例如 <code>http://192.168.1.20:4638</code>，用 Vibench 的用户名和密码登录。如果打不开，macOS 防火墙可能拦住了传入连接。</p>
 <p>这里只能填 Mac 自己的一个局域网或 Tailscale IPv4 地址，不能填 <code>0.0.0.0</code>、公网地址或 IPv6 地址。不要在路由器上把端口映射到公网。从公网 IP 或域名打开，包括用 DDNS 和内网穿透，都会被拒绝。</p>
@@ -137,8 +138,8 @@ vibench status
 <p>如果状态显示「没有监听上」和 <code>EADDRNOTAVAIL</code>，说明 Mac 现在没有你设置的那个 IP。Mac 本机网页照常能用，Vibench 每 10 秒重试一次，这个 IP 恢复后会自动开启。</p>
 <h3 id="关闭局域网入口">关闭局域网入口</h3>
 <p>在 Mac 的终端依次运行：</p>
-<pre><code class="language-sh">vibench config unset server.web_bind
-vibench service restart server
+<pre><code class="language-sh">~/.vibench/bin/vibench config unset server.web_bind
+~/.vibench/bin/vibench service restart server
 </code></pre>
 <p>如果怀疑密码已经泄露，关闭后再<a href="/docs/troubleshooting#忘了用户名或密码">重设密码</a>，已有的登录会全部退出。</p>
 <h2 id="其他办法">其他办法</h2>

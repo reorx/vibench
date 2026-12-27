@@ -1,8 +1,9 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { expect, userEvent, waitFor, within } from 'storybook/test';
 import { paths } from '@/app/paths.ts';
-import { agentPresets } from '@/storybook/fixtures.ts';
+import { agentDirectory, agentPresets, piEntry, piPreset } from '@/storybook/fixtures.ts';
 import { server } from '@/storybook/runtime.ts';
+import { idle, worker } from '@/storybook/coordinator/build.ts';
 import { freshCoordinator } from '@/storybook/coordinator/home-demo.ts';
 import { coordinatorWorld } from '@/storybook/scenes/coordinators.ts';
 import { CoordinatorsPage } from './CoordinatorsPage.tsx';
@@ -46,8 +47,10 @@ function configuredWorld() {
         independentCheck: true,
         canWriteTasks: false,
         models: [
-          { text: 'neon/high', choice: null, problem: 'unknown_model' },
-          { text: 'sol/high', choice: { agent: 'codex', model: 'gpt-6.1-sol', effort: 'high' }, problem: null },
+          { text: 'neon:high', choice: null, problem: 'unknown_model' },
+          { text: 'opus/high', choice: null, problem: 'slash_effort' },
+          { text: 'pi/opus', choice: null, problem: 'ambiguous_provider' },
+          { text: 'sol:high', choice: { agent: 'codex', model: 'gpt-6.1-sol', effort: 'high' }, problem: null },
           claude,
         ],
       },
@@ -138,7 +141,10 @@ export const TitleMenu: Story = {
     await expect(section.getByText('交给你看的文件超过 1 个工作小时没打开过，也让它看一下')).toBeVisible();
     await userEvent.click(section.getByRole('button', { name: '展开 1 个' }));
     const role = section.getByRole('list', { name: 'Roles' });
-    await expect(role).toHaveTextContent('跳过了 neon/high，这台设备上没有');
+    await expect(role).toHaveTextContent(
+      '跳过了 neon:high，这台设备上没有；opus/high，effort 要写在冒号后面，改成 opus:high；' +
+        'pi/opus，Pi 里几家供应商都有，要写明哪一家，如 pi/anthropic/opus',
+    );
     await expect(role).toHaveTextContent('Codex 的只读只靠说明约束，工具仍可写入');
     await expect(role).not.toHaveTextContent('记录证据');
     for (const note of section.getAllByRole('button', { name: /的说明$/ })) await userEvent.click(note);
@@ -352,6 +358,36 @@ export const FirstModel: Story = {
     await waitFor(() => expect(column).toHaveTextContent(/换成 gpt-6.1-sol · high · 第一句话开会话时用它/));
     await expect(column).toHaveTextContent('换成 claude-opus-5-5 · high');
     await expect(column).not.toHaveTextContent('换成 claude-opus-5-5 · high · 第一句话开会话时用它');
+  },
+};
+
+/** Pi on the device, a preset of it, and a Worker that runs on it beside those of Claude. */
+function piWorld() {
+  const world = configuredWorld();
+  const { work } = world.coordinators!.find((row) => row.id === 'c-search')!.demo;
+  const onPi = { role: 'execute', agent: 'pi', provider: null, model: 'anthropic/claude-opus-5-6' } as const;
+  work.workers = [worker('search-docs', idle('2026-12-03T07:00:00.000Z'), onPi), ...work.workers];
+  const agents = [...agentDirectory().filter(({ agent }) => agent !== 'pi'), piEntry()];
+  return { ...world, agents, agentPresets: [...agentPresets(), piPreset()] };
+}
+
+export const SwitchToPi: Story = {
+  name: '换成 Pi 的模型：菜单里有 Pi 的标记，Worker 那一行和对话里的记录写「Pi · …」',
+  parameters: { world: piWorld() },
+  play: async ({ canvasElement }) => {
+    const menu = await openMenu(canvasElement);
+    await choose(menu, /^Pi · anthropic\/claude-opus-5-6 · high/);
+    const name = await menu.findByText('Claude Opus 5.6');
+    await expect(name.closest('.model-face')!.querySelector('[data-provider-logo="pi"]')).toBeVisible();
+    const page = within(canvasElement);
+    await userEvent.click(page.getByRole('button', { name: '关掉菜单' }));
+    await waitFor(() =>
+      expect(page.getByRole('main', { name: 'Thread' })).toHaveTextContent(
+        '你把 Coordinator 的模型换成 Pi · anthropic/claude-opus-5-6 · high',
+      ),
+    );
+    const row = page.getByText('search-docs', { selector: '.row.w *' }).closest('button');
+    await expect(row).toHaveTextContent('· Pi · opus-5-6 · high');
   },
 };
 

@@ -1,6 +1,6 @@
 ---
 created: 2026-09-29
-updated: 2026-12-25
+updated: 2026-12-26
 tags:
   - deploy
   - live
@@ -91,7 +91,6 @@ live 是安装版，根目录是 `~/.vibench`，代码在 `versions/<版本>/`�
 
 升级由后台更新程序做、升级前复制设备库，这两样 2026-12-25 升到 1.4.0 时第一次在 live 上走，都正常。
 
-- **「没看过的文件」带一份会改旧数据的迁移**（`20261225153550_artifact_opened`）：加三列，把已有的 Artifact 版本都记成打开过。2026-12-26 在 live 库的拷贝上演练，1610 个版本都填上，连同之前四份迁移和备份共 46 秒（当时机器忙），行数和完整性没变。升级后只读核对一次：`select count(*) from crd_artifacts where opened_at is null` 应当只有升级之后交的。
 - **在测试机的长期安装上还有四步没走。** 1.4.0 公开之前不走（2026-12-24 定的），以后补做时照这里。 开发时的走查（2026-12-24）在沙箱里做，后台服务和 Agent 都是替身，这四样看不到。测试机上要先装着带这套流程的版本，再往上升一版；走之前先问用户，并确认没有远程测试在跑。
   1. 真实的 claude 正在执行一条命令时升级，看到 `run/upgrade.json` 的 `phase` 是 `starting` 时，对自己启动的 `vibench upgrade` 那个进程 `kill -9`。应当在一两分钟内自动回到旧版本，会话能接着做，那条没做完的命令没有重复的记录。
   2. 接着在 5 分钟内再中断一次同一条会话。应当停在「会话已中断」，要人发消息才继续，不会反复自动继续。
@@ -163,7 +162,7 @@ live 是安装版，根目录是 `~/.vibench`，代码在 `versions/<版本>/`�
 第 5 期起 Coordinator 的会话（`as_` 开头）、第 6 期起新开的 Issue 会话（`ses_` 开头）都在设备上运行。会话、条目和原生事件存于设备库 **`<根目录>/dispatcher/<Dispatcher id>@<Server 的主机_端口>/sessions.sqlite`**（带 `-wal`、`-shm`），权限 0600。live 主设备的库在 `~/.vibench/dispatcher/dsp_<主机名>@127.0.0.1_4630/`，子设备用各自的根目录。Server 的库里只有副本。
 
 - **升级**：`vibench upgrade` 依次停止 Dispatcher、停止 Server、创建快照（连同本机设备库的副本）、切换版本、启动 Server 和 Dispatcher。Server 迁移保留升级前的 Issue 会话和时间线，使之只读。第 5 期迁过的 Coordinator 会话继续使用设备库。子设备发现协议版本不同后下载 Server 附带的二进制。
-- **设备库迁移**：Dispatcher 打开库时迁移。已有迁移且还要继续迁移时，先用 `VACUUM INTO` 在同一目录留下 `sessions.sqlite.bak-<UTC>-before-<迁移名>`（权限 0600）。每次成功开库后，按文件名里的 UTC 时间只留最近一份迁移备份。开库、迁移、触发器检查失败时都不删。删除失败记日志，下次启动再试。只清理本机当前 `state_dir` 里符合自动命名的文件，手动改名的副本、`.corrupt-*`、`backups/` 和 Server 的备份都保留。升级前的 Issue 原生事件在 Server 旧快照里。
+- **设备库迁移**：Dispatcher 打开库时迁移。已有迁移且还要继续迁移时，先将 WAL 并回主文件，在同一目录克隆一份可只读打开的 `sessions.sqlite.bak-<UTC>-before-<迁移名>`（权限 0600）。并回遇忙或无法克隆时用 `VACUUM INTO`。备份失败不迁移。全库检查前或备份后建索引前，主文件不超过物理内存一半就顺序读一遍，同次启动只读一次。每次成功开库后，按文件名里的 UTC 时间只留最近一份迁移备份。开库、迁移、触发器检查失败时都不删。删除失败记日志，下次启动再试。只清理本机当前 `state_dir` 里符合自动命名的文件，手动改名的副本、`.corrupt-*`、`backups/` 和 Server 的备份都保留。升级前的 Issue 原生事件在 Server 旧快照里。
 - **只回滚了 Server 的库**（Dispatcher 保持新版本，设备上比快照走得更远）：连上时的对账把设备上的行整条重推、Server 漏掉的事件重推一遍，Coordinator 从快照的状态接着处理。已知的限制：快照里已经结束、没排着命令的会话，设备上在快照之后又跑了一轮再次结束，两边的 hello、welcome 都不列它，副本停在快照里那次结束的样子；下次它再有改动（再给它发消息）时才补上那一轮的 item 和事件。
 - **设备库不可用时**：可用的 `state_dir` 中开库或写库失败时，Dispatcher 继续运行；`state_dir` 本身无法使用时，Dispatcher 启动失败。开库或写库失败时，hello 报 `sessionsStore.state = 'unavailable'` 和原因，`sessions.*` 回 `store_unavailable`，Server 把它当作没送到，超过 30 秒页面上显示等设备；原因只在 Dispatcher 和 Server 的日志里。坏库（`quick_check` 不过）被改名成 `sessions.sqlite.corrupt-<UTC>`（连同 `-wal`、`-shm`）并新建，这台设备上的会话在 Server 看来是「设备上的记录丢了」。程序被回滚到不认识库里迁移的版本时（`store_ahead`）库不动、同样不可用。
 - **备份和归档**：`vibench upgrade` 把本机设备库的副本放在快照旁边的 `device-store/`，只供退回和回滚用，只留最近一次升级的那份，不算备份：它和原库在同一块盘上。要整台机器的备份或归档 `~/.vibench` 时，设备库里有 MCP 凭据和原生事件，按密钥同等对待；原生事件在会话结束后保留 7 天。开发主机上 Dispatcher 迁移前的副本和换下来的设备库例外，照「备份归档到备份盘」搬过去。Claude 图片只留类型和字节数，Codex 每回合只留最后一份累计 diff，调整前的原图无法从改写后的库恢复。
@@ -175,6 +174,8 @@ live 是安装版，根目录是 `~/.vibench`，代码在 `versions/<版本>/`�
 #### 设备库迁移后的整批回滚
 
 主设备不用手工处理：`vibench rollback` 和升级失败后的自动退回，把程序、Server 的库、本机的设备库一起换回同一个版本（见「升级与回滚」）。换回去之后，快照之后新开的 Issue 和 Coordinator 会话不在了，原有的会话能继续。
+
+两版的设备库迁移相同时设备库不换，里面留着新版开的会话，旧版连上 Server 后会把它们停掉搁置。退到不认识 Pi 的版本（没有 `coordinator_config_colon` 迁移的）之前，`vibench` 先把设备库里还标着在运行的 Pi 会话记成已结束（`db-tools end-device-sessions`）：设备端崩溃或被强制结束时会留下这样的行，旧版一启动就去恢复它们，会因此打不开这台机器的任何会话。
 
 要手工换的是下面两种，用的是 Dispatcher 迁移前自己留的 `sessions.sqlite.bak-<UTC>-before-<迁移名>`。它只能退回最近一批设备库迁移之前：先确认文件名里的迁移名和时间与目标版本对应，跨多次迁移要另找手工留存的备份，找不到就先停下。开发主机上它满一天会搬到备份盘，原处是链接，先接上盘。
 
@@ -593,6 +594,7 @@ CLI 把整个升级交给后台更新程序，先打印安装目录下的 `logs/
   3. `switching`：`.incoming` 改名为 `versions/<新>`，设备程序改名为 `device-binaries/<新>`，`previous` 指旧、`current` 指新，复制 `bin/*` 和 `.version`。
   4. `starting`：起 Server，等 `/healthz` 和浏览器入口的 `/api/auth/me` 返回 401；再起 Dispatcher，等它在线，并且会话数据可用（升级前就不可用的不要求）。各自最多等 `service.health_seconds`，有迁移的库每 GB 再加 60 秒，不用自己调。这一阶段值守进程给 Server 加 `VIBENCH_MIGRATION_BACKUP=off`，所以一次升级只留一份整库。
 - **确认正常之前不开门**：`starting` 阶段的 Server 只让本机的 Dispatcher 和这个升级命令连上。手机、子设备、中转、局域网入口都要等确认之后，网页接口答 503 `updating`。升级失败退回时，它们都没有见过新版本，也就不会跟着换程序。`run/upgrade.json` 一删就开门。
+- **effort 改用冒号写的那一版**（第一个能用 Pi 的版本）：开门并且主设备连上以后，新的 Server 把全局和主设备上每个 Project 的 `.agents/coordinator.yaml` 从 `opus/high` 换成 `opus:high`，注释和别的内容不动，只换一次。更新没有确认成功，文件就没有动过。没换成的写在 `logs/server.log`，下次启动再试。做法见 [Server 内部](server-internals.md)「启动与安装版」。
 - **成功**：`run/state.json` 记一条；`versions/` 留 `service.keep_versions`（3）个，永远留 `current`、`previous`，清掉的版本连它的 `device-binaries/<版本>` 一起清；升级快照留 `service.keep_snapshots`（5）份，只删自己建的（名字是 `<UTC>-<版本>` 且有 `backup.json`），不删回滚要用的那份、符号链接、`identity-*`、`pre-*`、`before-rollback-*`；`device-store/` 只留最近一次升级的。`data/failed-*` 和设备库旁边的 `sessions.sqlite.failed-*` 不自动删，`vibench status` 列出它们占多少。
 - **失败**（任何阶段）：停掉起来的；设备库的迁移条数和副本的不同（新版本已经迁移）或者读不出，就把现在的改名为 `sessions.sqlite.failed-<UTC>`、换回副本；Server 的库同样判断，换下来的挪到 `data/failed-<UTC>/`；最后切回 `current`、`previous`、`bin/`，删掉这次建的 `versions/<新>` 和 `device-binaries/<新>`；起旧版本并检查健康；打印原因和日志的位置。旧版本也起不来时停在原地，不循环。
 - **中断**（进程被杀、断电）：
@@ -606,6 +608,12 @@ CLI 把整个升级交给后台更新程序，先打印安装目录下的 `logs/
   - 设备库同样判断（`build.json.deviceMigrations`；`previous` 没有这个字段时，看最后一条迁移是不是升级到当前版本之后跑的）。要换就换回升级前的副本，现在的留作 `sessions.sqlite.failed-<UTC>`；没有副本就拒绝，怎么办见「设备库迁移后的整批回滚」。
   - 要换回的，确认之前写明从哪个时间起的数据会丢、换下来的留在哪里。
   - `previous` 不在或它的目录已被清理就报错。回滚之后 `previous` 指刚离开的版本，可以再 `vibench upgrade --from <包>`。两个版本的设备程序都留着，Linux 设备跟着换回去。回滚中途失败或被中断，按上面同样的规则回到回滚之前。
+  - `previous` 不认 `opus:high` 这种写法时（1.6.1 及更早），把全局和主设备上每个 Project 的 `.agents/coordinator.yaml` 换回 `opus/high`，打印换了哪几个。换不了的列出来，要自己改，回滚照样算成功：没有权限写、格式有错误，或者写了 `opus: high`（冒号后面有空格，旧版会因为它整份文件都读不了）。更新失败后先用着新版、之后才选退回的，也会换。
+  - **更新没成功、自动退回时，配置文件没有动过**：新版等更新确认成功、`run/upgrade.json` 清掉以后才对外开放，开放以后才换文件。
+  - **两种少见的情况不会换回，要自己改**。接着做完的是旧版的程序，它不认识新写法：
+    - 更新失败，自动退回也失败了（例如磁盘满），新版照常启动，这时文件已换成冒号。之后运行 `vibench upgrade --recover` 选了退回，退回途中又断电或被杀。中途没断的会换回。
+    - `vibench rollback` 刚换回旧程序、还没换文件就被杀，又抢在自动恢复之前手工运行 `vibench upgrade --recover`。
+    - 没换回时，旧版把 `opus:high` 当成不认识的模型跳过。列表里全是这种写法就开不了新的 Coordinator，开着的不受影响。
 
 ### 后台服务
 
@@ -647,7 +655,8 @@ LaunchAgent 只在图形登录后加载，所以开机自启要靠自动登录�
 - **浏览器入口**：`http://127.0.0.1:<server.web_port>`（默认 4638），是排障的后路。要从其他设备访问见[局域网入口](#局域网入口)。`server.secure_cookie = true`（setup 登记 Portless 时设的）时请用 Chrome 从回环 HTTP 地址登录（见「HTTPS 与登录 cookie」）。登记了 Portless 时（`portless.name`；`setup` 默认 `vibench`，作者的 live 由 `import-live-env` 写 `vibench-live`），Server 启动前先 `portless list` 查这个名字：没有登记就 `portless alias <名> <web_port>`；已经指向本机的 web 端口就不再登记；指向别的端口就**不登记**，在 `logs/server.log` 写「<名>.localhost 已经指向 localhost:<端口>，没有覆盖；换名字用 vibench config set portless.name <名字>」；查不了（输出认不出、失败、超时）也不登记，日志写原因。查和登记共 3 秒时限，Server 照常启动。地址 `https://<名>.localhost`；没装 Portless 不影响任何功能，`http://127.0.0.1:<web_port>` 也不受影响。已经写了 `portless.name` 的主机不迁移（例如 Orbit 的 `vibench-live`），要改就 `vibench config set portless.name vibench`。
 - **`config.toml`**（0600）：`vibench config get <键> | set <键> <值> | unset <键> | list [--reveal] | import-live-env <文件>`。键和默认值见 spec「数据变动」4，逐键规格在 `apps/cli/src/admin/config.ts` 的 `KEYS`。写入前检查、原子替换；`list` 遮住密钥；不认识的键原样保留，只警告。改完按提示重启读它的服务（`server.*`、`devices.*`、`portless.*` → `vibench service restart server`；`agent_env.*` → Dispatcher）。改 `server.web_origin` 会让所有托管设备的通行密钥和推送订阅失效，要确认。`server.idle_timeout_minutes` 是会话等你多久后 Server 释放它的进程（分钟，0 不释放；没设时 Server 默认 60，见 `server-api.md`「空闲释放」），改完重启 Server。`config set portless.name <名字>` 时名字已经指向别的端口，照样设，但提示一句启动器不会覆盖它（旧路由可能是没清掉的，`portless alias --remove <名字>`）。`import-live-env` 翻完 `live.env` 的白名单，再写 live 形态的两个固定值 `portless.name = vibench-live`、`server.secure_cookie = true`（标「（live 的固定值）」，原来有不同的值时再标「（替换了原有的值）」）。
 - **Claude 的代理**：`vibench config set dispatcher.claude_proxy none|http(s)://主机:端口`，写进 `dispatcher.toml` 的 `claude_proxy`。不能清掉：要直连（不走代理）就设成 `none`，效果和没有这个键一样，但写明了是有意不用代理（`config list` 和设备页看得出，`setup` 也不再问）。没设置时 `config list` 显示 `dispatcher.claude_proxy = （没有设置，不走代理）`。
-- **Codex 和 Antigravity 的路径**：`vibench config set dispatcher.codex_path <路径>`、`dispatcher.agy_path <路径>`，写进 `dispatcher.toml`，重启 Dispatcher 后生效，`unset` 回到自动查找。必须是绝对路径或以 `~/` 开头，不检查文件在不在：设错了，模型页面上显示没安装。没设时在 PATH 里找，codex 找不到再用 ChatGPT 应用自带的那份。只装了 Dispatcher 的子设备没有这个命令，改它自己的 `dispatcher.toml`。
+- **Codex、Antigravity 和 Pi 的路径**：`vibench config set dispatcher.codex_path <路径>`、`dispatcher.agy_path <路径>`、`dispatcher.pi_path <路径>`，写进 `dispatcher.toml`，重启 Dispatcher 后生效，`unset` 回到自动查找。必须是绝对路径或以 `~/` 开头，不检查文件在不在：设错了，模型页面上显示没安装。没设时在 PATH 里找，codex 找不到再用 ChatGPT 应用自带的那份。只装了 Dispatcher 的子设备没有这个命令，改它自己的 `dispatcher.toml`。
+- **Pi 的代理**：`vibench config set dispatcher.pi_proxy http(s)://主机:端口`，重启 Dispatcher 后生效。没设或设成 `none` 就是直连，不跟随 Claude 的代理。走不走代理只看这一项，终端里的 `HTTPS_PROXY` 对 Vibench 开的 Pi 不起作用。
 - **子设备入口**：`devices.bind`、`devices.port`、`devices.public_url`，见 `kb/docs/multi-device.md`「安装版的子设备入口」。
 - **账号**：`vibench user` 显示用户名，只读，升级中断时也能用。`vibench user <用户名>` 建账号或重设密码；名字和现有账号不同时，问密码之前先确认改名（`--yes` 跳过确认，没有终端又没有 `--yes` 就拒绝）。改名只改用户名，项目、Issue 和通行密钥不变。重设和改名都结束全部登录，并撤销命令行客户端。
 - **其他命令**：`vibench pair-link`、`vibench relay join [--url <中转>] | status | on | off | leave --yes | pair-link`、`vibench dir`。作者的运维命令 `import-issues`、`stop-session`、`remove-verification`、`import-dev`、`sync-dev` 只操作本机主机的库（`import-dev`、`sync-dev` 的 `--from` 必填），`vibench help --all` 才列出。
@@ -691,14 +700,20 @@ LaunchAgent 只在图形登录后加载，所以开机自启要靠自动登录�
 pnpm release prepare [--ref <提交>] [--notes <文件>] [--minor]
 ```
 
-它只读线上，约 20 秒。问题一次列全。有一处没解决就不留下版本提交和标签，改好重跑同一条命令。代码在 `deploy/release/prepare.ts`。
+它只读线上，检查约 20 秒。问题一次列全。有一处没解决就不留下版本提交和标签，改好重跑同一条命令。代码在 `deploy/release/prepare.ts`。
+
+**性能对比**在版本提交就位后再跑一次。约 2.5 GiB 的 live 库实测用时约 27 秒，其中放大和复测约 8 秒，机器忙时可能要几分钟。只读 live，在去掉凭据的临时副本上量，结束就删。没有 live 库、CI、`VIBENCH_RELEASE_REPO` 试运行或工作区的 Server 和依赖代码与版本提交不同时会说明跳过。跳过、量测失败、超过 5 分钟或变慢都不拦发布。
+
+- 看「增加 30% 或更多」里的查询次数、返回行数和第一次读的 MB。一起看 big、mid、small 的记录和 Worker 数变化，样本可能换了。数据差不多却要多读很多时，把项目和增幅告诉用户。CPU 和拨快时钟的例行检查首次读盘量在同一份代码上也能差三成，单列为「仅供参考」。[怎样进一步量](server-cli.md#量-server-的读取)。
+- 读数在本机 `tmp/release/<版本>/perf-<版本提交>.json`。只与 GitHub 上最新的正式公开版对应的 `source/vX.Y.Z` 提交比。没有它的读数时只存本次结果，不拿准备过但没公开的版本代替。
+- 「三倍数据」比较同一版代码在当前数据和放大后的表现。把 Worker 最多的 Coordinator 的条目、Task、会话和问题扩到三倍，列出查询数、行数或中位用时达到两倍的项目，CPU 不参与判断。没有上一版读数也照量。放大后的读数不作下一次的基准。
 
 - **版本号**：`apps/cli/package.json` 里的号没人装过就用它，否则取 GitHub 上公开过的、这台 Mac 打过包的和它三者里最大的，最后一位加一。`--minor` 加中间一位。打过包的号不再用，所以可能跳号。
 - **版本提交**只改 `apps/cli/package.json` 和 `CHANGELOG.md`。`--ref`（默认 HEAD）就是 master 的 HEAD 时直接放在 master 上，是更早的提交时放在分支 `release/X.Y.Z` 上。只看提交里的内容，工作区没提交的改动不算。
 - **标签 `source/vX.Y.Z`** 打在版本提交上，留住私有来源，也占住版本号。`deploy_all.sh` 认它，打稳定版包也认它。没有引用的提交会被 git 回收，之后的快照和急修就找不到来源。
 - **怎么写更新说明**：它会原样出现在网页上。首页的卡片只取前三条，每条最多两行，所以把用户最在意的改动写在最前面，一条说一件事。支持 `**加粗**` 和行内代码，别的标记不支持。
   - 不再以「请先在 Mac 上运行 `vibench upgrade`」开头：从带「在网页上更新」的版本起，网页上直接能点。从更早的版本升上来的用户，看到的还是旧卡片和终端命令。
-  - **怎么升级单独写成一条，放在最后**：只写一条，带上 `vibench upgrade`，开头不加粗，例如「在网页首页点「下载更新」，或者在 Mac 上运行 `vibench upgrade`。」每一版公开后，更新说明都会原样自动发成 Discord 公告，带 `vibench upgrade` 的那条会整条挪到末尾，前面加上「升级：」。和别的改动写在一条里，那个改动会跟着挪走，两个标签叠在一起。1.4.0 的说明就是这样，补发公告时只能另外拆开。
+  - **怎么升级单独写成一条，放在最后**：只写一条，带上 `~/.vibench/bin/vibench upgrade`，开头不加粗，例如「在网页首页点「下载更新」，或者在 Mac 上运行 `~/.vibench/bin/vibench upgrade`。」每一版公开后，更新说明都会原样自动发成 Discord 公告，带 `~/.vibench/bin/vibench upgrade` 的那条会整条挪到末尾，前面加上「升级：」。和别的改动写在一条里，那个改动会跟着挪走，两个标签叠在一起。1.4.0 的说明就是这样，补发公告时只能另外拆开。
 - **程序没有改动就不发**：上一版以来只改了文档、官网、脚本这类文件时直接拒绝。
 
 | 会拦下的 | 说明 |
@@ -792,6 +807,14 @@ pnpm release public X.Y.Z --confirm <树前 12 位>
 - Discord 公告仍按第 3 种手动发，01:15 发出。
 - **准备时自己的分支要先合入本地 master**：`prepare --ref` 指的提交不在 master 上时照样打包，但结尾写「这是急修」，`deploy_all.sh` 不发它。合入以后重跑一次 `prepare` 就好，公开内容的树不变，版本提交会换一个。
 - **合回 `release/X.Y.Z` 时 `apps/cli/package.json` 可能冲突**：发布期间有人改 CLI、升了版本号。留 master 上较大的那个。
+
+**第四次，1.6.1**，2026-12-26 10:11:53 开始，10:35:41 做完，约 24 分钟，一次成功。
+
+- 机器闲，托管检查用了 8 分 23 秒。编译出的命令行检查（`binary.test.ts`）第一次在真实发布里跑，37 秒通过。
+- 服务停了约 10 秒（10:23:41 到 10:23:51），10:24:04 设备连上、升级做完，带 4 个迁移。其中改旧数据的那份核对过：已有的 1674 个 Artifact 版本都记成打开过。在工作的 5 条会话都接着做了，丢了 6 个后台任务。
+- 上传 271 秒，10:30:09 公开，app 站随后切好，官网 250 秒。Linux 和 Intel Mac 的程序都附上了。
+- Discord 公告仍按第 3 种手动发，10:38 发出。
+- **`prepare` 要在主目录里跑**：`deploy_all.sh` 从它所在检出的 `tmp/release/X.Y.Z/` 读打包结果，在别的 worktree 里打的包它看不到，报「--confirm … 不是 X.Y.Z 准备好的内容（）」。master 还停在 `--ref` 上时版本提交直接接到 master，没有要合回的。
 
 ### 在测试仓库上试跑
 

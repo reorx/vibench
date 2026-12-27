@@ -269,6 +269,40 @@ export const checkPageMarks = (engine: BrowserType) => {
     expect(colours).toEqual([[200, 0, 200]]);
   });
 
+  it('手机上两根手指：先滚页面里能滚的，滚不动的那一份告诉查看器，由它挪动外面的画面；没在标注时什么都不说', async () => {
+    const frame = await opened();
+    const [x, y] = await middle(frame, '.inner');
+    /** Two fingers go on together, as the script hears of them: the frame itself may move under them meanwhile. */
+    const fingers = (type: string, by: [number, number]) =>
+      frame.evaluate(
+        ([type, x, y, across, down]) => {
+          for (const pointerId of [1, 2]) {
+            const at = { clientX: x, clientY: y, screenX: 100 + across, screenY: 100 + down };
+            const event = { ...at, pointerId, pointerType: 'touch', button: 0, bubbles: true, cancelable: true };
+            document.elementFromPoint(x, y)!.dispatchEvent(new PointerEvent(type, event));
+          }
+        },
+        [type, x, y, ...by] as [string, number, number, number, number],
+      );
+    await fingers('pointerdown', [0, 0]);
+    await fingers('pointermove', [-30, -30]);
+    await fingers('pointerup', [-30, -30]);
+    await turned(frame);
+    expect(await all('panned')).toEqual([]);
+
+    await aim(true);
+    await heard('ready', 2);
+    await fingers('pointerdown', [0, 0]);
+    // Up and to the left: the box takes what is down in it, and nothing scrolls across.
+    await fingers('pointermove', [-60, -40]);
+    const sum = (said: Said<'panned'>[], way: 'left' | 'top') => said.reduce((all, each) => all + each[way], 0);
+    await expect.poll(async () => sum(await all('panned'), 'left')).toBe(60);
+    expect(sum(await all('panned'), 'top')).toBe(0);
+    expect(await frame.locator('.inner').evaluate((el) => el.scrollTop)).toBe(40);
+    await fingers('pointerup', [-60, -40]);
+    expect(await all('picked')).toEqual([]);
+  });
+
   it('打开着的对话框也能标，截到的是它和暗下去的背后', async () => {
     const frame = await opened(
       `<!doctype html><style>body { margin: 0; background: #fff } dialog { width: 200px; height: 100px; border: 0; padding: 0; background: rgb(0, 200, 0) } dialog::backdrop { background: rgb(0, 0, 0) }</style><button onclick="d.showModal()">打开</button><dialog id="d"><p style="margin: 0">确定吗</p><button onclick="d.close()">好</button></dialog>`,
@@ -325,7 +359,7 @@ export const checkPageMarks = (engine: BrowserType) => {
     const touch = (type: string, pointerId: number, x: number, y: number) =>
       frame.evaluate(
         ([type, pointerId, clientX, clientY]) => {
-          const options = { pointerId: +pointerId!, clientX: +clientX!, clientY: +clientY!, pointerType: 'touch', bubbles: true, cancelable: true }; // prettier-ignore
+          const options = { pointerId: +pointerId!, clientX: +clientX!, clientY: +clientY!, screenX: +clientX!, screenY: +clientY!, pointerType: 'touch', bubbles: true, cancelable: true }; // prettier-ignore
           window.document.body.dispatchEvent(new PointerEvent(`${type}`, options));
         },
         [type, pointerId, x, y] as const,

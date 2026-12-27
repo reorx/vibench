@@ -34,6 +34,8 @@ describe('submit_artifact', () => {
     expect(submitArtifactText).not.toMatch(/such as|screenshot/i);
   });
   it('shows the format of either kind of page by one that is accepted as it stands', () => {
+    expect(submitArtifactText).toMatch(/方案.*plan field.*Markdown spec/);
+    expect(submitArtifactText).toContain('"after": {"image": "flow.png"}');
     const pages = [...submitArtifactText.matchAll(/^\{"format"[^]*?\]\}$/gm)].map(
       ([json]) => JSON.parse(json) as { plan?: string; items: unknown[] },
     );
@@ -44,9 +46,9 @@ describe('submit_artifact', () => {
     ]);
   });
   it('says what went along with a plan page apart from its pictures', () => {
-    expect(planIncluded(0, [])).toEqual('Included the plan.');
+    expect(planIncluded(0, [])).toEqual('Included the spec.');
     expect(planIncluded(2, [{ path: '../a.md', reason: 'outside' }])).toBe(
-      'Included the plan and 2 referenced files.\nSkipped:\n- "../a.md" (outside the plan’s directory)',
+      'Included the spec and 2 referenced files.\nSkipped:\n- "../a.md" (outside the spec’s directory)',
     );
   });
 

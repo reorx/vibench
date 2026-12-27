@@ -211,6 +211,11 @@ describe('the proxy and the package show the user the same', () => {
     'agy-mid-turn',
     'agy-interrupt',
     'agy-background',
+    'pi-tools',
+    'pi-mid-turn',
+    'pi-interrupt',
+    'pi-compact',
+    'pi-retry',
   ];
   for (const name of recordings)
     it(`the recording ${name}, step by step`, async () => {

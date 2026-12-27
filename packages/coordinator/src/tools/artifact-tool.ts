@@ -92,6 +92,7 @@ export function artifactTool(ctx: Ctx): ToolDef {
     name: 'submit_artifact',
     description: submitArtifactText,
     args,
+    scope: 'local',
     sideEffect: true,
     prepare: ({ caller, worker, coordinator }, a) => {
       // The time is the caller's from when the call came, also while it waits behind another (rl-att-mcp 5).

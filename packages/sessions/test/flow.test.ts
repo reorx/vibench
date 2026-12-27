@@ -95,6 +95,7 @@ describe('open → start → started → one input → one turn', () => {
         mcpServers: [{ name: 'coordinator', path: '/mcp/coordinator' }],
         mcpStrict: true,
         builtinTools: 'none',
+        claudeTools: { search: true },
       },
     });
     await r.settle();
@@ -105,6 +106,7 @@ describe('open → start → started → one input → one turn', () => {
       ],
       mcpStrict: true,
       builtinTools: 'none',
+      claudeTools: { search: true },
       env: { VIBENCH_MCP_TOKEN: r.sessions.credentialOf(id) },
     });
     expect(r.sessions.verifyCredential(payload.env!.VIBENCH_MCP_TOKEN!)).toBe(id);

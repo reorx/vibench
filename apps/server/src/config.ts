@@ -170,6 +170,8 @@ const envSchema = z
     VIBENCH_KEEP_VERSIONS: z.coerce.number().int().positive().optional(),
     VIBENCH_KEEP_SNAPSHOTS: z.coerce.number().int().positive().optional(),
     VIBENCH_DB_PATH: z.string().min(1).default('./data/vibench.sqlite'),
+    VIBENCH_PERF_DIR: z.string().min(1).optional(),
+    VIBENCH_PERF_SAMPLER: z.enum(['on', 'off']).optional(),
     VIBENCH_RELAY_STATE_DIR: z.string().min(1).optional(),
     VIBENCH_COOKIE_SECURE: z.enum(['auto', 'true', 'false']).default('auto'),
     VIBENCH_LOGIN_TTL_DAYS: integer(180),
@@ -275,6 +277,8 @@ export interface Config {
   claudeApiProtectedDeviceEntry?: boolean;
   /** A file path, or `:memory:`. */
   dbPath: string;
+  perfDir?: string;
+  perfSampler?: boolean;
   keepVersions?: number;
   keepSnapshots?: number;
   /** Isolated host registration; in-memory test runtimes leave it unset unless explicitly requested. */
@@ -363,6 +367,8 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     claudeApiLoopback: parsed.VIBENCH_CLAUDE_API_LOOPBACK === 'true',
     claudeApiProtectedDeviceEntry: parsed.VIBENCH_CLAUDE_API_PROTECTED_DEVICE_ENTRY === 'true',
     dbPath: parsed.VIBENCH_DB_PATH,
+    perfDir: parsed.VIBENCH_PERF_DIR,
+    perfSampler: parsed.VIBENCH_PERF_SAMPLER !== 'off',
     keepVersions: parsed.VIBENCH_KEEP_VERSIONS,
     keepSnapshots: parsed.VIBENCH_KEEP_SNAPSHOTS,
     relayStateDir:

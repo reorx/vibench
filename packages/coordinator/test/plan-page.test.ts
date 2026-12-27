@@ -45,7 +45,7 @@ describe('the plan of a page', () => {
   it('of one file: the version has it beside the pictures, whole', async () => {
     const t = await reviewWorld();
     const { text } = await submitted(t, PAGE, { plan: '# 计划\n\n全文。' });
-    expect(text).toContain('A1-1. Refer to it by this ID in your reply.\nIncluded the plan.\nThe page has 1 planned, ');
+    expect(text).toContain('A1-1. Refer to it by this ID in your reply.\nIncluded the spec.\nThe page has 1 planned, ');
     expect(files(t)).toEqual(['c1-after.png', 'plan/new.md']);
     const plan = t.w.coordinators.artifacts(t.id)[0]!.files.find((file) => file.path === 'plan/new.md')!;
     expect(new TextDecoder().decode(t.files.read(t.id, plan.fileId))).toBe('# 计划\n\n全文。');
@@ -71,11 +71,11 @@ describe('the plan of a page', () => {
     ]);
     expect(text).toContain(
       [
-        'Included the plan and 3 referenced files.',
+        'Included the spec and 3 referenced files.',
         'Skipped:',
-        '- "../old.md" (outside the plan’s directory)',
+        '- "../old.md" (outside the spec’s directory)',
         '- "gone.md" (not found)',
-        '- "../../notes/n.md" (outside the plan’s directory)',
+        '- "../../notes/n.md" (outside the spec’s directory)',
         'The page has',
       ].join('\n'),
     );
@@ -127,11 +127,11 @@ describe('the plan of a page', () => {
     beside('a.png', 10);
     beside('b.png', 1);
     expect(await refused(t, PAGE, { plan: plan + 'x'.repeat(11) })).toEqual([
-      `- plan names ${PLAN}, which does not fit: the page, its pictures and the plan are over the size limit together. Make them smaller.`,
+      `- plan names ${PLAN}, which does not fit: the page, its pictures and the spec are over the size limit together. Make them smaller.`,
     ]);
     const { text } = await submitted(t, PAGE, { plan });
     expect(files(t)).toEqual(['c1-after.png', 'plan/a.png', 'plan/new.md']);
-    expect(text).toContain('Included the plan and 1 referenced file.\nSkipped:\n- "b.png" (size limit)');
+    expect(text).toContain('Included the spec and 1 referenced file.\nSkipped:\n- "b.png" (size limit)');
     expect(t.w.coordinators.artifacts(t.id)[0]!.bundleSize).toBe(most);
   });
 
@@ -175,7 +175,7 @@ describe('once a plan page is there', () => {
       '- C2 for the user to judge: 夜里也照常检查 · 没人看着时最容易忘事。',
       '- C3 unsure: 会多叫多少次，只有估算 · 一天最多约 19 次。',
       '- C4 left out: 不查等你回答很久的问题',
-      `The complete plan: ${PLAN}`,
+      `The spec: ${PLAN}`,
     ];
     const batch = t.router.unplayed()[0]!.text;
     expect(batch).toContain(lines.map((line) => '  ' + line).join('\n'));

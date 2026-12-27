@@ -1,7 +1,8 @@
 import type { AgentCatalog } from '../host.ts';
 import type { LoadedFile } from './load.ts';
 import { parsePreference } from './parse.ts';
-import { resolveModel } from './resolve.ts';
+import { resolveModel, splitAgent } from './resolve.ts';
+import { ROUTER_AGENTS } from './router-agents.ts';
 import {
   type CheckSettings,
   type Config,
@@ -65,6 +66,18 @@ interface Options {
   appliedAt: string;
 }
 
+/** The file in force: the project's replaces the global one whole. */
+const selectedFile = (files: readonly LoadedFile[]) =>
+  files.find((f) => f.scope === 'project' && f.data) ?? files.find((f) => f.scope === 'global' && f.data);
+
+/** Whether a model of Pi's is written where it can be used. router: what is chosen in place of the file's list. */
+export function namesPi(files: readonly LoadedFile[], router: readonly string[] = []): boolean {
+  const { router: own, worker, deputy, roles = [] } = selectedFile(files)?.data ?? {};
+  const lists = [worker, deputy, ...roles].flatMap((list) => list?.models ?? []);
+  if (ROUTER_AGENTS.includes('pi')) lists.push(...(own?.models ?? []), ...router);
+  return lists.some((text) => splitAgent(text).agent === 'pi');
+}
+
 export function effectivePreference(
   files: LoadedFile[],
   { builtin, catalog, appliedAt }: Options,
@@ -72,8 +85,7 @@ export function effectivePreference(
 ): Preference {
   const defaults = parsePreference(builtin).data;
   if (!defaults) throw new Error('内置配置无效');
-  const selected =
-    files.find((f) => f.scope === 'project' && f.data) ?? files.find((f) => f.scope === 'global' && f.data);
+  const selected = selectedFile(files);
   const config = selected?.data ?? defaults;
   const result: Preference = {
     source: selected?.scope ?? 'builtin',

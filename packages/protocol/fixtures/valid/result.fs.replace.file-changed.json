@@ -1,0 +1,10 @@
+{
+  "kind": "result",
+  "id": "cmd_fs",
+  "name": "fs.replace",
+  "ok": false,
+  "error": {
+    "code": "file_changed",
+    "message": "file is not what it was: /Users/me/.config/demo/settings.yaml"
+  }
+}

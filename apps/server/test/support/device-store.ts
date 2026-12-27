@@ -9,7 +9,7 @@ import { drizzle } from 'drizzle-orm/node-sqlite';
 
 export interface StoreSession {
   id: string;
-  agent?: 'claude' | 'codex';
+  agent?: 'claude' | 'codex' | 'pi';
   status?: 'running' | 'ended';
   endedAt?: string;
   /** What the device stored of the session's events. */

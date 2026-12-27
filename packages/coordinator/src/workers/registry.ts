@@ -21,6 +21,7 @@ import {
   updateTask,
 } from '../store.ts';
 import type { AgentChoice } from '../types.ts';
+import { readPiCall } from './pi-call.ts';
 import { hasWaitingInputs, waitingForWorker } from '../entries.ts';
 import {
   activeSession,
@@ -71,10 +72,12 @@ export function validName(name: string): boolean {
 }
 export function chooseAgent(
   base: AgentChoice,
-  input: Choice,
+  call: Choice,
   catalog: AgentCatalog | ((provider: AgentChoice['provider']) => AgentCatalog),
   fallback: AgentChoice = base,
 ): AgentChoice {
+  const ask = typeof catalog === 'function' ? catalog : () => catalog;
+  const input = readPiCall(base, call, ask(null).pi);
   const agent = input.agent ?? base.agent;
   if (input.provider && agent !== 'claude') refuse({ kind: 'unavailable_agent', choices: ['claude'] });
   const inherited = base.agent === 'claude' ? base.provider : fallback.agent === 'claude' ? fallback.provider : null;
@@ -87,12 +90,13 @@ export function chooseAgent(
     provider === (base.agent === 'claude' ? (base.provider ?? 'subscription') : null)
       ? base.effort
       : null);
-  const available = typeof catalog === 'function' ? catalog(provider) : catalog;
+  const available = ask(provider);
   const models = available[agent];
   if (models === false)
     refuse({
       kind: 'unavailable_agent',
-      choices: Object.keys(available).filter((a) => available[a as AgentChoice['agent']] !== false),
+      // Not Pi: it is used only when the user or the configuration names it.
+      choices: Object.keys(available).filter((a) => a !== 'pi' && available[a as AgentChoice['agent']] !== false),
     });
   if (models && model !== null && !Object.hasOwn(models, model))
     refuse({ kind: 'unknown_model', choices: Object.keys(models) });
@@ -191,6 +195,17 @@ export function workerToOpen(
   );
   const createdAt = host.now().toISOString();
   const behavior = configured ?? workerRoleDefinition(role);
+  if (coordinator.preference?.broadcast) {
+    const expected = chooseAgent(workerChoice(coordinator.defaults, role), {}, {}, coordinator.defaults.default);
+    if (
+      choice.agent !== expected.agent ||
+      choice.model !== expected.model ||
+      choice.effort !== expected.effort ||
+      choice.provider !== expected.provider ||
+      (input.canWriteTasks !== undefined && input.canWriteTasks !== behavior.canWriteTasks)
+    )
+      refuse({ kind: 'copy_override' });
+  }
   const worker: WorkerRow = {
     ...newWorker({ coordinatorId: id, name, cwd, createdAt, choice }),
     worktree: input.worktree?.name ?? null,

@@ -77,7 +77,7 @@ export const UPDATE_SCENES = {
       blocked: {
         code: 'needs_earlier_version',
         message: '1.4.0 不能从 1.3.1 直接更新，要先更新到 1.3.9。',
-        command: 'vibench upgrade',
+        command: '~/.vibench/bin/vibench upgrade',
       },
     },
     { card: NEW, row: '可以更新到 1.4.0 现在 1.3.1', panel: [NEW, '复制', '检查更新'] },

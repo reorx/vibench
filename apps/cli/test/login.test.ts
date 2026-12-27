@@ -14,7 +14,7 @@ const credentials = () => join(env().VIBENCH_CONFIG_DIR, 'credentials.json');
 const requests = () => server.requests.filter(r => r.path === '/api/cli/authorizations').length;
 /** What the request is for and that it takes no password, right before the code. */
 const EXPLAINED = `为这个终端申请访问 Vibench 的权限，供终端里的 Agent 或脚本使用，要在 Vibench 网页上批准。
-这里不用输入用户名和密码。网页的登录密码忘了，在装 Vibench 的那台 Mac 上运行 vibench user <用户名> 重设。
+这里不用输入用户名和密码。网页的登录密码忘了，在装 Vibench 的那台 Mac 上运行 ~/.vibench/bin/vibench user <用户名> 重设。
 验证码：BCDF-GHJK
 `;
 
@@ -55,7 +55,7 @@ test('等待超时保留同一申请，批准后只保存令牌，退出撤销�
   expect((await cli('logout')).code).toBe(0);
   expect(server.requests.at(-1)?.path).toBe('/api/cli/logout');
   expect(existsSync(credentials()) && readFileSync(credentials(), 'utf8').includes('test-client-token')).toBe(false);
-  expect((await cli('whoami')).stderr).toContain('vibench login');
+  expect((await cli('whoami')).stderr).toContain('~/.vibench/bin/vibench login');
 });
 
 test.each([['denied', '拒绝'], ['expired', '过期']] as const)('%s 提示原因，下次可以重新申请', async (status, message) => {
@@ -71,7 +71,7 @@ test.each([['denied', '拒绝'], ['expired', '过期']] as const)('%s 提示原�
 test('撤销后提示重新登录，旧令牌不会挡住新申请', async () => {
   expect((await cli('login', '--server', server.url)).code).toBe(0);
   server.revoke();
-  expect((await cli('projects')).stderr).toContain('vibench login');
+  expect((await cli('projects')).stderr).toContain('~/.vibench/bin/vibench login');
   expect((await cli('login')).code).toBe(0);
   expect(requests()).toBe(2);
 });
@@ -160,7 +160,7 @@ test.each([
   const result = await cli('login', '--new', '--wait', '0');
   expect(result.code).toBe(1);
   expect(readFileSync(credentials(), 'utf8')).toBe(saved);
-  for (const hint of [refusal.code, userCode, '批准', 'vibench login']) expect(result.stderr).toContain(hint);
+  for (const hint of [refusal.code, userCode, '批准', '~/.vibench/bin/vibench login']) expect(result.stderr).toContain(hint);
   expect(result.stdout + result.stderr).not.toContain(deviceCode);
   if (refusal.status === 429) {
     expect(result.stderr).toContain('5');

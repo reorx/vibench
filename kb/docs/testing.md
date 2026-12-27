@@ -36,6 +36,8 @@ property test 用固定种子，每次输入相同，失败就是代码的问题
 
 ## 写完的测试
 
+主要读取确实需要多查固定几次时，调整 `apps/server/test/perf-budget.test.ts` 中该项的查询上限，在提交说明里写清原因，四份数据仍不能比一份多查。
+
 - 必须运行过。
 - 单个测试文件 5 秒以内，不占满 CPU。超过了就精简（删重复、减数据量）或提效（假时钟、可注入的时限），再提交。
 - 后端各包（除中转、e2e）的测试从 `@vibench/test-kit` 引入 `describe`、`it`、`expect`、`vi`，不直接 `from 'vitest'`：同一份测试要能在 Vitest 和 `bun test` 下跑。例外和它补了什么见 `packages/test-kit/AGENTS.md`。

@@ -4,6 +4,7 @@
 // operations (import-issues, stop-session, remove-verification, import-dev, sync-dev)
 // with the same arguments. Their output is collected and printed through the terminal (AdminIO), so a
 // pairing link's QR code is printed for the terminal.
+import { CLI } from '../display-command.ts';
 import { existsSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import type { AdminContext } from './context.ts';
@@ -23,7 +24,7 @@ function printed(ctx: AdminContext, ran: Ran, what: string): void {
 
 export const APPLY_CODE = '没有准入码？填写调查获取 https://vibench.dev/survey';
 export const REVOKED =
-  '这台 Mac 的中转登记已失效。可能是维护者撤销了资格，也可能是这台 Mac 已用同一枚码重新加入。若要恢复这份安装，请运行 vibench relay leave --yes，再用原准入码加入。这会取代上一次登记。仍被拒绝或要换机，请联系维护者。';
+  `这台 Mac 的中转登记已失效。可能是维护者撤销了资格，也可能是这台 Mac 已用同一枚码重新加入。若要恢复这份安装，请运行 ${CLI} relay leave --yes，再用原准入码加入。这会取代上一次登记。仍被拒绝或要换机，请联系维护者。`;
 
 export function askRelayCode(ctx: AdminContext) {
   return ctx.io.ask('粘贴准入码（输入不显示）：', { secret: true });
@@ -82,8 +83,8 @@ export async function userCommand(ctx: AdminContext, name?: string, options: { y
   if (!name) {
     ctx.io.out(
       current === null
-        ? '这台 Mac 还没有设置账号。运行 vibench setup 完成设置。\n'
-        : `这台 Mac 上 Vibench 的用户名：${current}\n重设密码：vibench user ${current}\n`,
+        ? `这台 Mac 还没有设置账号。运行 ${CLI} setup 完成设置。\n`
+        : `这台 Mac 上 Vibench 的用户名：${current}\n重设密码：${CLI} user ${current}\n`,
     );
     return;
   }
@@ -92,7 +93,7 @@ export async function userCommand(ctx: AdminContext, name?: string, options: { y
   const password = await askPassword(ctx);
   // Only when an account was made since the name was read.
   if (!setUser(ctx, name, password, { rename }))
-    throw new Error('这台 Mac 已经有另一个账号了，什么都没有改。运行 vibench user 查看用户名');
+    throw new Error(`这台 Mac 已经有另一个账号了，什么都没有改。运行 ${CLI} user 查看用户名`);
   ctx.io.out(
     rename
       ? `账号已改名为 ${name} 并设了新密码，原来的登录都已退出。\n`
@@ -120,12 +121,12 @@ export async function relayCommand(
     const invite = (await askRelayCode(ctx)).trim();
     if (!invite) throw new Error('没有输入准入码，什么都没有改');
     const status = relayJoin(ctx, invite, options.url);
-    ctx.io.out(`已加入中转 ${status.relayUrl ?? ''}。用 vibench relay pair-link 生成手机配对链接。\n`);
+    ctx.io.out(`已加入中转 ${status.relayUrl ?? ''}。用 ${CLI} relay pair-link 生成手机配对链接。\n`);
     return;
   }
   if (command === 'pair-link') return pairLink(ctx);
   if (!command || !['status', 'on', 'off', 'leave'].includes(command))
-    throw new Error('用法：vibench relay join [--url <中转>] | status | on | off | leave --yes | pair-link');
+    throw new Error(`用法：${CLI} relay join [--url <中转>] | status | on | off | leave --yes | pair-link`);
   const confirmedLeave = command === 'leave' && options.yes;
   const run = () =>
     printed(
@@ -169,15 +170,15 @@ export async function serviceCommand(
   options: { undo?: boolean } = {},
 ): Promise<void> {
   if (action === 'use-app') {
-    if (service) throw new Error('vibench service use-app 不接受服务名（只切换本机 dispatcher）');
-    if (yes) throw new Error('vibench service use-app 不支持 --yes：需要在屏幕前确认授权和切换');
+    if (service) throw new Error(`${CLI} service use-app 不接受服务名（只切换本机 dispatcher）`);
+    if (yes) throw new Error(`${CLI} service use-app 不支持 --yes：需要在屏幕前确认授权和切换`);
     await useAppCommand(ctx, { undo: options.undo === true });
     return;
   }
-  if (options.undo) throw new Error('--undo 只能和 vibench service use-app 一起用');
+  if (options.undo) throw new Error(`--undo 只能和 ${CLI} service use-app 一起用`);
   const skipDispatcher =
     service !== 'server' && ['start', 'enable', 'restart'].includes(action) && !dispatcherConfigured(ctx);
-  const guidance = '没有启动 dispatcher：这台 Mac 还没有设置完。运行 vibench setup，做过的步骤会自动跳过。';
+  const guidance = `没有启动 dispatcher：这台 Mac 还没有设置完。运行 ${CLI} setup，做过的步骤会自动跳过。`;
   if (skipDispatcher && service === 'dispatcher') throw new Error(guidance);
   const starts = targets(skipDispatcher ? 'server' : service, true);
   const stopsDispatcher = service !== 'server' && ['stop', 'restart', 'disable'].includes(action);
@@ -203,7 +204,7 @@ export async function serviceCommand(
     case 'stop':
     case 'restart':
     case 'disable':
-      if (stopsDispatcher) await confirmStop(ctx.io, `vibench service ${action}`, yes);
+      if (stopsDispatcher) await confirmStop(ctx.io, `${CLI} service ${action}`, yes);
       if (!service && action !== 'disable') await stopAll(ctx.services);
       else
         for (const name of targets(service, false))
@@ -215,13 +216,13 @@ export async function serviceCommand(
             ? `server 已重启。\n${guidance}\n`
             : '已重启。\n'
           : action === 'stop'
-            ? '已停止；下次登录仍会自动启动（不想要就 vibench service disable）。\n'
-            : '已停止，登录后不再自动启动（vibench service enable 恢复）。\n',
+            ? `已停止；下次登录仍会自动启动（不想要就 ${CLI} service disable）。\n`
+            : `已停止，登录后不再自动启动（${CLI} service enable 恢复）。\n`,
       );
       return;
     default:
       throw new Error(
-        '用法：vibench service start|stop|restart|status|enable|disable [server|dispatcher] [--yes] | use-app [--undo]',
+        `用法：${CLI} service start|stop|restart|status|enable|disable [server|dispatcher] [--yes] | use-app [--undo]`,
       );
   }
 }
@@ -242,7 +243,7 @@ export function opsCommand(ctx: AdminContext, command: string, args: string[], c
   switch (command) {
     case 'import-issues': {
       const [folder, ...rest] = args;
-      if (!folder) throw new Error('用法：vibench import-issues <目录> [--project <项目>]');
+      if (!folder) throw new Error(`用法：${CLI} import-issues <目录> [--project <项目>]`);
       const path = fromHere(folder, cwd);
       if (!existsSync(join(path, 'project.json'))) throw new Error(`${path} 里没有 project.json`);
       [script, scriptArgs] = ['dev-to-live', ['import-json', path, ...rest, '--to', db]];
@@ -257,7 +258,7 @@ export function opsCommand(ctx: AdminContext, command: string, args: string[], c
     case 'import-dev':
     case 'sync-dev': {
       const from = args.indexOf('--from');
-      if (from < 0 || !args[from + 1]) throw new Error(`vibench ${command} 要 --from <开发库的路径>`);
+      if (from < 0 || !args[from + 1]) throw new Error(`${CLI} ${command} 要 --from <开发库的路径>`);
       const rest = [...args];
       rest[from + 1] = fromHere(args[from + 1]!, cwd);
       [script, scriptArgs] = ['dev-to-live', [command === 'import-dev' ? 'import' : 'sync', ...rest, '--to', db]];

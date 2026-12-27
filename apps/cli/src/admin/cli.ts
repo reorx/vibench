@@ -2,6 +2,7 @@
 // commands.ts, after the in-session refusal. It reads the arguments, finds the installed home, builds the real
 // context and runs the command; errors print as `vibench：<reason>` with exit code 1. A change while an upgrade
 // or a rollback was cut short is refused with how to recover; reading commands only warn.
+import { CLI } from '../display-command.ts';
 import { closeSync, mkdirSync, openSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs, type ParseArgsOptionsConfig } from 'node:util';
@@ -27,30 +28,30 @@ import { recoverInBackground } from './updater.ts';
 
 export const ADMIN_USAGE = `管理这台 Mac 上安装的 Vibench（~/.vibench，VIBENCH_HOME 可改）：
 
-  vibench setup [--claude-proxy none|<地址>] [--adopt-device <设备 id>] [--yes]
-                                         初始化：账号、中转、本机 Dispatcher、后台服务，最后在浏览器里打开设置向导；可以重复运行
-  vibench status [--json]                版本、服务、中转、设备、快照、无人值守的条件
-  vibench open                           按端口在浏览器里打开这台 Mac 的网页，并显示地址
-  vibench diagnostics [--events]         在会话外生成私下排查摘要。仅加 --events 时读取最近 10 分钟的主机事件
-  vibench upgrade [--from <包>] [--yes] [--force]
-                                         升级到最新稳定版，或用 --from 指定 .tar.gz 或包目录
-  vibench upgrade --check [--json]       只检查稳定版，不下载包
-  vibench upgrade --recover              收拾被中断的升级或回滚
-  vibench rollback [--yes]               回到上一个版本
-  vibench pair-link                      手机的配对链接和二维码
-  vibench user [<用户名>] [--yes]        查看登录网页用的用户名；带上用户名可建账号、重设密码或改名（--yes 跳过改名的确认）
-  vibench relay join [--url <中转>] | status | on | off | leave --yes | pair-link
-  vibench direct on | off | status       经 Tailscale 直连主机
-  vibench logs [server|dispatcher] [-f] [-n <行数>]
-  vibench service start|stop|restart|status|enable|disable [server|dispatcher] [--yes]
-  vibench service use-app [--undo]       将本机 Dispatcher 切换到 Vibench.app 身份（或 --undo 撤回）
-  vibench config get <键> | set <键> <值> [--allow-any] [--yes] | unset <键> | list [--reveal]
+  ${CLI} setup [--claude-proxy none|<地址>] [--adopt-device <设备 id>] [--yes]
+                                                         初始化：账号、中转、本机 Dispatcher、后台服务，最后在浏览器里打开设置向导；可以重复运行
+  ${CLI} status [--json]                版本、服务、中转、设备、快照、无人值守的条件
+  ${CLI} open                           按端口在浏览器里打开这台 Mac 的网页，并显示地址
+  ${CLI} diagnostics [--events]         在会话外生成私下排查摘要。仅加 --events 时读取最近 10 分钟的主机事件
+  ${CLI} upgrade [--from <包>] [--yes] [--force]
+                                                         升级到最新稳定版，或用 --from 指定 .tar.gz 或包目录
+  ${CLI} upgrade --check [--json]       只检查稳定版，不下载包
+  ${CLI} upgrade --recover              收拾被中断的升级或回滚
+  ${CLI} rollback [--yes]               回到上一个版本
+  ${CLI} pair-link                      手机的配对链接和二维码
+  ${CLI} user [<用户名>] [--yes]        查看登录网页用的用户名；带上用户名可建账号、重设密码或改名（--yes 跳过改名的确认）
+  ${CLI} relay join [--url <中转>] | status | on | off | leave --yes | pair-link
+  ${CLI} direct on | off | status       经 Tailscale 直连主机
+  ${CLI} logs [server|dispatcher] [-f] [-n <行数>]
+  ${CLI} service start|stop|restart|status|enable|disable [server|dispatcher] [--yes]
+  ${CLI} service use-app [--undo]       将本机 Dispatcher 切换到 Vibench.app 身份（或 --undo 撤回）
+  ${CLI} config get <键> | set <键> <值> [--allow-any] [--yes] | unset <键> | list [--reveal]
                  | import-live-env <文件>
-  vibench uninstall [--yes]              移除服务和程序，保留数据、主机身份和配置备份
-  vibench uninstall --purge-data --yes   移除服务并删除安装根目录
-  vibench uninstall --full --dry-run     只读预览彻底卸载清单
-  vibench uninstall --full               彻底卸载，逐项选择共享设置，在终端输入 uninstall 确认
-  vibench dir                            打印 Vibench 目录
+  ${CLI} uninstall [--yes]              移除服务和程序，保留数据、主机身份和配置备份
+  ${CLI} uninstall --purge-data --yes   移除服务并删除安装根目录
+  ${CLI} uninstall --full --dry-run     只读预览彻底卸载清单
+  ${CLI} uninstall --full               彻底卸载，逐项选择共享设置，在终端输入 uninstall 确认
+  ${CLI} dir                            打印 Vibench 目录
 
 会停掉 Dispatcher 的命令（upgrade、rollback、service stop|restart|disable、uninstall）会结束进行中的会话，
 要确认或加 --yes（--full 不接受 --yes）。会话内只开放 status 和经用户明确同意、单独确认结束会话的发布包升级。
@@ -58,11 +59,11 @@ export const ADMIN_USAGE = `管理这台 Mac 上安装的 Vibench（~/.vibench�
 
 export const OPS_USAGE = `运维（只操作这台主机的库）：
 
-  vibench import-issues <目录> [--project <项目>]
-  vibench stop-session <会话 id>
-  vibench remove-verification <Issue id> --number <n> [--apply]
-  vibench import-dev [<项目>] --from <开发库> …
-  vibench sync-dev <项目> --from <开发库> …
+  ${CLI} import-issues <目录> [--project <项目>]
+  ${CLI} stop-session <会话 id>
+  ${CLI} remove-verification <Issue id> --number <n> [--apply]
+  ${CLI} import-dev [<项目>] --from <开发库> …
+  ${CLI} sync-dev <项目> --from <开发库> …
 `;
 
 /** Commands that only read: they run while an upgrade is cut short, with a warning. */
@@ -188,10 +189,10 @@ async function dispatch(
     case 'service':
       if (!positionals[0])
         throw new Error(
-          '用法：vibench service start|stop|restart|status|enable|disable [server|dispatcher] | use-app [--undo]',
+          `用法：${CLI} service start|stop|restart|status|enable|disable [server|dispatcher] | use-app [--undo]`,
         );
       if (positionals[0] === 'use-app' && positionals[1] !== undefined)
-        throw new Error('vibench service use-app 不接受服务名（只切换本机 dispatcher）');
+        throw new Error(`${CLI} service use-app 不接受服务名（只切换本机 dispatcher）`);
       await serviceCommand(ctx, positionals[0], service(positionals[1]), yes, { undo: values.undo === true });
       return 0;
     case 'config':
@@ -274,7 +275,7 @@ export async function runAdmin(
     // Do not echo rejected arguments, home paths, raw exceptions or the usual interrupted-upgrade warning.
     if (command === 'diagnostics') {
       if (rest.length && (rest.length !== 1 || rest[0] !== '--events')) {
-        process.stderr.write('用法：vibench diagnostics [--events]\n');
+        process.stderr.write(`用法：${CLI} diagnostics [--events]\n`);
         return 1;
       }
       const home = adminHome(sources);

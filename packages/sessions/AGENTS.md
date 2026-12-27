@@ -4,6 +4,8 @@
 
 ## 规则
 
+- **Server 代理复用会话状态**：`src/remote/proxy.ts` 的 `readFacts` 只记库里能查到的事实。加读取时同时更新监听规则和 `checkKept` 的表清单。尤其注意条目的种类，输入和待答请求都会影响状态。同步连接状态每次重算。临时触发器只在 Server 的写连接上建，和设备库里的同步触发器分开。
+
 - **不引用 `apps/` 的任何文件，也不引用 `@vibench/prompts`**：包外只引用 `@vibench/protocol`、`@vibench/http`、`zod`（只给 `runner-commands.ts`、`runner-events.ts` 的 schema 用）和 `drizzle-orm`，相对导入不出 `src/`；只用静态导入（不用 `import()`、`import.meta`、`require`、副作用导入）。数据库只经 `drizzle-orm`，连接由 host 给：只许 `drizzle-orm` 和 `drizzle-orm/sqlite-core` 两个入口（定义表、类型、拼查询），驱动的入口（`drizzle-orm/node-sqlite` 之类，类型也算）会自己开连接，不许。`test/boundaries.test.ts` 守着这几条：先抹掉注释、字符串和正则再查，查法本身的负例也在里面。
 - **`@vibench/http` 不引用本包**：本包建在契约上，反过来不行，类型也不行。`packages/http/test/boundaries.test.ts` 守着。
 - **要发给 Agent 的文字由 host 给**：包里不拼文字（总 plan 的 K15），需要时收一个函数或现成的文字。现在只有一处：Codex 的请求 Vibench 回答不了时，时间线上显示、回给 Codex 的理由（`codexViewAdapter({ declined })`、`codexDeriveView(declined)`），Server 给的是 `@vibench/prompts` 的 `composeReply({ kind: 'declined', … })`。理由的种类 `CodexDeclined` 在这里和 `@vibench/prompts` 各有一份：这里多出一种，Server 绑定文字的那一行（`apps/server/src/agents/codex/requests.ts`）类型检查就过不去；两边要一起改。
@@ -31,7 +33,7 @@
 |---|---|---|
 | `@vibench/sessions`（`src/index.ts`） | 包的使用者 | `createSessions(host)` 和 `Sessions`（= `SessionsApi` 给业务用的命令和读取，第 6 期起含请求和 `compact`、`release`、`configure`，代理同样实现 + `SessionsDevice` 给网关的设备入口）、`SessionsHost`、`SessionRunner`、事件和读取的类型（`src/types.ts`）、四张表；`planWait` 和 `UsageLimitWait`（额度用完之后的等待，旧会话模块的 `domain/sessions/usage-limit.ts` 从这里转出）；item 的类型（`ItemData` 和它用到的 `RequestBody`、提问和回答、plan 的审阅、额度和 context 的观测）；`ViewAdapter`、`DerivedView`、`ViewContext`；`claudeViewAdapter`、`codexViewAdapter({ declined })`；`claudeTurnReader`、`codexTurnReader`；`mergeContextUsage`；Server 一侧的代理 `createSessionsProxy`、`ReplicaRejected` 和它的表（`src/remote/`） |
 | `@vibench/sessions/testing` | 使用者的测试 | 假设备 `FakeSessionsDevice`（第 5 期步骤 6：真的设备侧同步加会话包加 `FakeRunner`，接在调用方给的库上，经一条按顺序的内存链路连 `SessionsServerEnd`，`dropUp`、`dropDown` 丢帧，`disconnect` 丢掉路上的；重启就是在同一个库上新建一个）；假的 `SessionRunner`（`FakeRunner`：记命令、按种类扣住或指定结果）和设备（`FakeDevice`：上下线、hello、补发，日志跨 Server 重启；`crash()` 是 Dispatcher 被杀、下次连上补报 lost，`shutdown()` 是正常退出、当场报 shutdown，`fail(id)` 是一条会话的进程被杀，`halt()`、`unhalt()` 是 Claude 暂停与解除，暂停和退出途中按 Dispatcher 的样子拒绝启动和输入）；`claude`、`codex` 两组原生消息的帮手；`restart`（关掉旧的、同一个库造新的）；`twice`（同一个事件交两次） |
-| `@vibench/sessions/claude`、`/codex`、`/agy` | Server 原处的转出文件 | 各 Agent 读的函数一个一个出（`deriveView`、`readRequest`、`readQuota`、`fileTraces` 等），Server 的 `src/agents/claude/`、`codex/` 原来的位置照旧导出它们，旧会话模块和测试的 import 不用改 |
+| `@vibench/sessions/claude`、`/codex`、`/agy`、`/pi` | Server 原处的转出文件 | 各 Agent 读的函数一个一个出（`deriveView`、`readRequest`、`readQuota`、`fileTraces` 等），Server 的 `src/agents/claude/`、`codex/` 原来的位置照旧导出它们，旧会话模块和测试的 import 不用改 |
 
 `ViewAdapter` 是 Server 的 `AgentAdapter` 里产生 item 的那一半（`deriveView`、`readQuota`）；`AgentAdapter` 继承它，加上回答提问、改 plan、决定权限、后台任务，这些留在 Server（要用 `@vibench/prompts`、`AppError` 和数据库）。拒绝请求的**格式**在包里（`adapters/decline.ts` 和 `claude/`、`codex/` 各自的 `decline.ts`，入口导出 `declineResponse`、`codexDeclinedText`），文字由 host 给：Server 用 `@vibench/prompts` 拼，设备用 welcome 的 `declineWords`（第 5 期 spec D21）。
 
@@ -45,8 +47,9 @@
 | `src/seen.ts`、`adapters/*/calls.ts` | `seen(sessionIds, look)`：几条会话的 Agent 打开过哪些图、各在什么时候，哪几段文字没有在工具的结果里出现过。给「它没看过」这种会让用户当真的话用，所以没把握就不说：少一条会话、代理的副本不全、把活交给过别的 Agent，返回 `undefined`；有结果截断过，就没有「没出现过」。每种 Agent 哪些工具打开文件、写文件、派出别的 Agent，写在各自的 `calls.ts`（`CallReader`），接新的 Agent 或工具改名时改它。最大的会话约 0.2 秒 |
 | `src/step-details.ts` | 会话停下几天后，清掉它每一步的完整输入和输出，每次一小批。设备同步和代理各用它清自己的表，最后两边一样。`makesCommit` 认出的命令留着，Server 的工作报告用同一个函数认提交，改它要两边一起想。清掉的找不回来，改规则先跑 `test/step-details.test.ts` 和 `test/proxy-steps.test.ts` |
 | `src/adapters/quota.ts` | Claude 和 Codex 共用的原生额度字段读取 |
-| `src/adapters/summary.ts` | Claude 和 agy 共用的工具摘要压成一行 |
+| `src/adapters/summary.ts` | Claude、agy 和 Pi 共用的工具摘要压成一行 |
 | `src/adapters/agy/` | `view.ts`、`turns.ts`、`adapter.ts`、`decline.ts`。回合的始末和 `inputIds` 来自驱动的 `vibench/*` 消息，归属不用推断；回复是回合里最后一段正文；编辑的增减行数到结束才知道，由 `ToolResultPatch.summary` 换掉摘要；没有请求，`agyDecline` 走到就抛错；还不读额度 |
+| `src/adapters/pi/` | 文件和 agy 的一样，另有 `calls.ts`。回合的始末、结局和 `inputIds` 来自驱动的 `vibench/*` 消息；回复是回合里最后一条有文字的回答。失败的回答（`stopReason: 'error'`）整条不显示，Pi 会丢掉它重新请求；被打断的只留文字，里面的调用没有执行过。重试的原因先看原文开头的 HTTP 状态码，没有才认几个词。Pi 没有请求，也不读额度 |
 | `src/adapters/claude/`、`codex/` | `view.ts`（原生消息读成 item；claude 自己的空回合不产生 `turn_end`，`claude-code-behavior.md` D7）、`requests.ts`（原生请求读成数据，Claude 另有 `questions.ts`、`plans.ts`）、`decline.ts`（拒绝请求的格式；选理由在上一层的 `adapters/decline.ts`）、`quota.ts`、`adapter.ts`（这个 Agent 的 `ViewAdapter`）、`turns.ts`（`TurnReader`：提到和回合处理了的输入、回复的片段、MCP 服务状态）、`index.ts`（子路径入口） |
 | `src/sessions.ts` | `createSessions`：把下面这些接起来；`SessionsApi`、`SessionsDevice` 两个接口 |
 | `src/reads.ts` | 读的函数（会话的状态，`states(ids)` 一次读多条，`get` 是它的单个版本，推导只有 `toStates` 一份，代理的 `statesOf` 在它之上加命令和同步状态，两者对得上由 `test/states.property.test.ts` 守着；`among` 把一组值放进一个参数，几个值都是同一条语句；当前回合、输入、输入的原文、item 的分页和一条 item、打断的结果），都收 `ReadTables`。`inputText(sessionId, inputId)` 按输入 ID 读当初交出去的原文（Coordinator 换会话时原样带过去，`kb/plans/coordinator/clocks-and-recovery.md` S1），不裁剪不改写。`said(sessionIds, words)` 找 Agent 写的话（`assistant_text`）里几个词都有的，不排序。副本表有给它的索引 `as_replica_items_said`，查询的写法要和索引一致，`test/said.test.ts` 看查询计划 |

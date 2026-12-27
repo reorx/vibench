@@ -299,7 +299,7 @@ function AccountMissing({ checking, recheck }: { checking: boolean; recheck: () 
   return (
     <div className="space-y-5">
       <p className="text-[0.9375rem] leading-relaxed">
-        这台 Mac 还没有设置账号。在这台 Mac 的终端运行 <Command>vibench setup</Command>，设好用户名和密码后回到这里。
+        这台 Mac 还没有设置账号。在这台 Mac 的终端运行 <Command>~/.vibench/bin/vibench setup</Command>，设好用户名和密码后回到这里。
       </p>
       <Button type="button" size="lg" className="w-full" disabled={checking} onClick={recheck}>
         {checking ? '检查中…' : '重新检查'}
@@ -309,7 +309,7 @@ function AccountMissing({ checking, recheck }: { checking: boolean; recheck: () 
 }
 
 function Command({ children }: { children: string }) {
-  return <code className="font-mono text-[0.8125rem] whitespace-nowrap">{children}</code>;
+  return <code className="font-mono text-[0.8125rem] [overflow-wrap:anywhere]">{children}</code>;
 }
 
 /**
@@ -399,8 +399,8 @@ function PasswordLogin() {
         </p>
       )}
       <p className="text-[0.8125rem] leading-relaxed text-muted-foreground">
-        用户名和密码是安装时在这台 Mac 的终端里设的，只对这台 Mac 有效。忘了：在终端运行 <Command>vibench user</Command>{' '}
-        查看用户名，运行 <Command>{'vibench user <用户名>'}</Command> 重设密码。
+        用户名和密码是安装时在这台 Mac 的终端里设的，只对这台 Mac 有效。忘了：在终端运行 <Command>~/.vibench/bin/vibench user</Command>{' '}
+        查看用户名，运行 <Command>{'~/.vibench/bin/vibench user <用户名>'}</Command> 重设密码。
       </p>
     </form>
   );

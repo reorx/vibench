@@ -107,7 +107,18 @@ export function nativeBlocks(message: unknown): Block[] {
     if (t === 'tool_call') block('call', u.rawInput, u.toolCallId, u.name);
     if ((t === 'tool_call' || t === 'tool_call_update') && (u.status === 'completed' || u.status === 'failed'))
       block('result', u.rawOutput ?? u.content, u.toolCallId, u.name, u.status === 'failed', u.truncated === true);
-  } else if (m.subtype === 'compact_boundary') block('compact', m.subtype);
+  } else if (m.type === 'message_end') {
+    const { content: parts, errorMessage } = obj(m.message);
+    for (const value of Array.isArray(parts) ? parts : []) {
+      const b = obj(value);
+      if (b.type === 'text') block('text', b.text);
+      if (b.type === 'toolCall') block('call', b.arguments, b.id, b.name);
+    }
+    if (typeof errorMessage === 'string') block('event', errorMessage);
+  } else if (m.type === 'tool_execution_end')
+    block('result', content(m.content), m.toolCallId, m.toolName, m.isError === true, m.truncated === true);
+  else if (m.type === 'compaction_start' || m.type === 'compaction_end') block('compact', m.type);
+  else if (m.subtype === 'compact_boundary') block('compact', m.subtype);
   else if (m.method === 'turn/diff/updated' && typeof p.diff === 'string') block('event', p.diff);
   else if (m.type === 'result') block('event', label(m.subtype) ?? 'result');
   if (!rows.length)
@@ -171,6 +182,7 @@ export function inspectEvents(db: Tx, device: string, q: CommandPayload<'session
     .orderBy(asEvents.seq)
     .all();
   for (const { seq, at, payload, name, problem } of events) {
+    if (name === 'session.context_start') continue;
     // An echoed user frame can only be coalesced with its own exact saved input.
     const message = obj(payload.message);
     if (!problem && name === 'session.message' && message.type === 'user' && typeof message.uuid === 'string') {

@@ -130,3 +130,33 @@ it('groups calls by preceding speech, folds only after four, never duplicates li
   expect(live.current.map((step) => step.summary)).toEqual(['a', 'b']);
   expect(live.groups.flatMap((group) => group.calls)).toHaveLength(5);
 });
+
+it("shows Pi's tools as the same tools of the other agents", () => {
+  const words = (name: string, summary: string) => stepWords({ name, summary });
+  expect(words('read', 'apps/web/src/app.tsx')).toMatchObject({ kind: 'read', tool: 'Read', object: 'app.tsx' });
+  expect(words('grep', '"pi" in src')).toMatchObject({ kind: 'read', tool: 'Grep', object: '"pi" in src' });
+  expect(words('find', '*.ts in src')).toMatchObject({ kind: 'read', tool: 'Find', object: '*.ts in src' });
+  expect(words('ls', 'src/lib')).toMatchObject({ kind: 'read', tool: 'LS', object: 'src/lib' });
+  expect(words('write', 'src/new.ts')).toEqual({ kind: 'edit', tool: 'Write', object: 'new.ts' });
+  expect(words('edit', 'app.tsx')).toEqual({ kind: 'edit', tool: 'Edit', object: 'app.tsx' });
+  expect(words('edit', 'app.tsx +12 −3')).toEqual({
+    kind: 'edit',
+    tool: 'Edit',
+    object: 'app.tsx',
+    added: '12',
+    removed: '3',
+  });
+  expect(words('bash', 'cd /tmp && CI=1 pnpm test')).toMatchObject({ kind: 'run', tool: 'Bash', object: 'pnpm test' });
+  const calls = [make.step(at, 'bash', 'pnpm test'), make.step(at, 'edit', 'a.ts +1 −0'), make.step(at, 'read', 'b.ts')];
+  expect(stepSummary(calls).map(({ tool, objects }) => [tool, ...objects])).toEqual([
+    ['Edit', 'a.ts'],
+    ['Bash', 'pnpm test'],
+    ['Read', 'b.ts'],
+  ]);
+  const doing = (text: string) => workerStep({ text, since: at }, new Date(at));
+  expect(doing('bash cd /tmp && pnpm test')).toMatchObject({ tool: 'Bash', detail: 'pnpm test' });
+  expect(doing('read src/lib/a.ts')).toMatchObject({ tool: 'Read', detail: 'src/lib/a.ts' });
+  expect(doing('edit a.ts +1 −0')).toMatchObject({ tool: 'Edit', detail: 'a.ts +1 −0' });
+  // Only Pi's own: a tool of an MCP server with such a name is that server's.
+  expect(words('mcp__notes__find', 'x')).toMatchObject({ kind: 'tool', tool: 'find' });
+});

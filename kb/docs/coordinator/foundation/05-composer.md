@@ -61,7 +61,7 @@ Composer 按下表给出参数，会话包原样传下去，Dispatcher 只把它
 | name | 它的名字 |
 | role | 它的 role，和这个 role 的方法 |
 | 现状 | 别的 `active` 的 Worker，每个一行：名字、role、手上的 Task 的短 ID、目录。只有它一个时不出现 |
-| Task | 仅 `open_worker` 带了 Task 的 ID 或用 `new_task` 新建时附全文 |
+| Task | 仅 `open_worker` 带了 Task 的 ID 或用 `new_task_title` 和 `new_task_content` 新建时附全文 |
 | Router 的话 | 原样，后面接它用 `quote` 引用的原话 |
 
 另加一句说明有哪些 Coordinator 工具，需要时查。Worker 常驻说明按开关交代中途通知和互发消息。普通进度写 Task note，最终结果仍在回合结束时回复。

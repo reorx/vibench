@@ -84,6 +84,7 @@ it('opens read-only Codex with instructions, all tools and no strict MCP flag', 
   const start = w.runner.of('start', sessionId)[0]!.payload;
   expect(start).toMatchObject({ builtinTools: 'all' });
   expect(start).not.toHaveProperty('mcpStrict');
+  expect(start).not.toHaveProperty('claudeTools');
   expect(w.inputs(id, sessionId)[0]!.text).toContain('Leave project files unchanged');
 });
 
@@ -93,20 +94,37 @@ it('applies each behavior independently for arbitrary role names', async () => {
   expect(w.call(id, 'open_worker', { name, task: 'T1', message: 'go' }).ok).toBe(true);
   const sessionId = currentSession(w.db, id, name)!.sessionId;
   const composer = workerComposer(w.db, id, w.host);
-  fc.assert(fc.property(fc.record({
-    role: fc.stringMatching(/^custom-[a-z]{1,12}$/),
-    readOnly: fc.boolean(), fullContext: fc.boolean(), independentCheck: fc.boolean(), canWriteTasks: fc.boolean(),
-  }), (fields) => {
-    w.db.update(crdWorkers).set(fields).where(eq(crdWorkers.name, name)).run();
-    const worker = workerRow(w.db, id, name)!;
-    const { launch } = composer.launch(worker);
-    expect(launch.mcpStrict).toBe(fields.readOnly);
-    expect(launch.systemAppend.includes('Leave project files unchanged')).toBe(fields.readOnly);
-    expect(launch.systemAppend.includes('Inspect the diff independently')).toBe(fields.independentCheck);
-    expect(launch.systemAppend.includes('shared paths')).toBe(fields.canWriteTasks);
-    const tools = w.coordinators.toolsFor({ coordinatorId: id, sessionId });
-    expect(tools.some((tool) => tool.name === 'create_task')).toBe(fields.canWriteTasks);
-    expect(tools.find((tool) => tool.name === 'read')!.description.includes('entry or Worker')).toBe(fields.fullContext);
-    expect(taskWorkers(w.db, id, 1, { implementersOnly: true }).includes(name)).toBe(!fields.independentCheck);
-  }), { numRuns: runs(32) });
+  fc.assert(
+    fc.property(
+      fc.record({
+        role: fc.stringMatching(/^custom-[a-z]{1,12}$/),
+        readOnly: fc.boolean(),
+        fullContext: fc.boolean(),
+        independentCheck: fc.boolean(),
+        canWriteTasks: fc.boolean(),
+      }),
+      (fields) => {
+        w.db.update(crdWorkers).set(fields).where(eq(crdWorkers.name, name)).run();
+        const worker = workerRow(w.db, id, name)!;
+        const { launch } = composer.launch(worker);
+        expect(launch.mcpStrict).toBe(fields.readOnly);
+        expect(launch.claudeTools).toEqual(
+          fields.readOnly ? undefined : { without: ['Workflow', 'ScheduleWakeup', 'ListAgents'] },
+        );
+        expect(launch.systemAppend.includes('Leave project files unchanged')).toBe(fields.readOnly);
+        expect(launch.systemAppend.includes('Inspect the diff independently')).toBe(fields.independentCheck);
+        expect(launch.systemAppend.includes('shared paths')).toBe(fields.canWriteTasks);
+        const tools = w.coordinators.toolsFor({ coordinatorId: id, sessionId });
+        expect(tools.some((tool) => tool.name === 'create_task')).toBe(fields.canWriteTasks);
+        expect(tools.filter((tool) => tool._meta).map((tool) => tool.name)).toEqual(
+          fields.canWriteTasks ? ['drop_task'] : [],
+        );
+        expect(tools.find((tool) => tool.name === 'read')!.description.includes('entry or Worker')).toBe(
+          fields.fullContext,
+        );
+        expect(taskWorkers(w.db, id, 1, { implementersOnly: true }).includes(name)).toBe(!fields.independentCheck);
+      },
+    ),
+    { numRuns: runs(32) },
+  );
 });

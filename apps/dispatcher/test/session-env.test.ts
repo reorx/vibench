@@ -27,6 +27,8 @@ import { loadConfig } from '../src/config.ts';
 import { Probes } from '../src/permissions/children.ts';
 import { runtimeHome } from '../src/home.ts';
 import { StdioTransport } from '../src/agents/codex/transport.ts';
+import { inspectPi } from '../src/agents/pi/inspect.ts';
+import { startPi } from '../src/agents/pi/process.ts';
 import type { OpenOptions } from '../src/agents/interface.ts';
 import { createLogger } from '../src/log.ts';
 import { test } from './support/event-loop.ts';
@@ -202,6 +204,22 @@ async function agyProcessEnvironment(sessionEnv?: Record<string, string>): Promi
   const rpc = startAgy(pickingCodex(), { home }, { args: [], cwd: home, env: sessionEnv }, { message: () => {}, exit: () => {} });
   try {
     return (await rpc.request('initialize', {})) as Record<string, string>;
+  } finally {
+    await rpc.close();
+  }
+}
+
+/** A pi that answers its first command with the variables PICKED keeps, and exits as its stdin is closed. */
+async function piProcessEnvironment(sessionEnv?: Record<string, string>): Promise<Record<string, string>> {
+  const dir = tempDir();
+  const pi = join(dir, 'pi');
+  const answer = `{ type: "response", id: "q1", success: true, data: ${PICKED} }`;
+  writeFileSync(pi, `#!/bin/sh\nread -r line\n'${process.execPath}' -e 'console.log(JSON.stringify(${answer}))'\nexec cat\n`);
+  chmodSync(pi, 0o755);
+  const none = () => {};
+  const rpc = startPi(pi, { stateDir: dir }, { args: [], cwd: dir, env: sessionEnv }, { event: none, cancelled: none, exit: none });
+  try {
+    return (await rpc.request({ type: 'get_state' })) as Record<string, string>;
   } finally {
     await rpc.close();
   }
@@ -530,7 +548,7 @@ test('Codex: the app-server runs with the dispatcher environment plus env', asyn
   expect(seen.HOME).toBe(process.env.HOME!);
 });
 
-describe("the dispatcher's own VIBENCH_ variables stay out of every claude, codex and agy process", () => {
+describe("the dispatcher's own VIBENCH_ variables stay out of every claude, codex, agy and pi process", () => {
   // What dev, stack and e2e hand the dispatcher (the token is the server's dispatcherSecret there),
   // and what a dispatcher started inside a Vibench session inherits from that session.
   const own = {
@@ -643,6 +661,16 @@ describe("the dispatcher's own VIBENCH_ variables stay out of every claude, code
     for (const process of ['--version', 'models', 'acp']) expect(readFileSync(join(dir, `${process}-env`), 'utf8')).toBe('');
   });
 
+  test('Pi: only the variables of env in a session; none in an inspection', async () => {
+    expect(vibench(await piProcessEnvironment(env))).toEqual(env);
+    const dir = tempDir();
+    const pi = join(dir, 'pi');
+    writeFileSync(pi, `#!/bin/sh\nenv | grep '^VIBENCH_' | cut -d= -f1 > '${dir}/'"$1"'-env'\n[ "$1" = --version ] && echo 1.10.0 && exit\nexit 1\n`);
+    chmodSync(pi, 0o755);
+    await inspectPi(pi, { stateDir: tempDir() }, AbortSignal.timeout(10000)).catch(() => {});
+    for (const process of ['--version', 'update', '--mode']) expect(readFileSync(join(dir, `${process}-env`), 'utf8')).toBe('');
+  });
+
   test("none of the variables the dispatcher reads its configuration from; the user's own as they are", async () => {
     // As runtimeHome and loadConfig read them, not a copy of their lists; main.ts reads VIBENCH_LOG_LEVEL too.
     const read = new Set(['VIBENCH_LOG_LEVEL']);
@@ -661,7 +689,7 @@ describe("the dispatcher's own VIBENCH_ variables stay out of every claude, code
       const sdk = new FakeSdk();
       const session = await claudeDriver(sdk).create(options, () => {});
       const claude = await claudeProcessEnvironment(sdk.options!).finally(() => session.stop());
-      for (const seen of [claude, await codexProcessEnvironment(env), await agyProcessEnvironment(env)]) {
+      for (const seen of [claude, await codexProcessEnvironment(env), await agyProcessEnvironment(env), await piProcessEnvironment(env)]) {
         expect(vibench(seen)).toEqual(env);
         expect(seen).toMatchObject({ HOME: process.env.HOME!, PATH: process.env.PATH!, ...USER_VARIABLES });
       }

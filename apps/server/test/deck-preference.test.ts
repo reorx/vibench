@@ -29,7 +29,7 @@ it('开工前读到的配置和随后开工用的一致：都没有、只有全�
     [
       '只有全局',
       () =>
-        write(globalFile, 'guidelines: 先问我\nroles: [{name: scout, description: 看, models: [missing, sol/high]}]'),
+        write(globalFile, 'guidelines: 先问我\nroles: [{name: scout, description: 看, models: [missing, sol:high]}]'),
       {
         source: 'global',
         guidelines: '先问我',
@@ -47,7 +47,7 @@ it('开工前读到的配置和随后开工用的一致：都没有、只有全�
     [
       '项目替换全局',
       () =>
-        write(projectFile, 'router: {models: [opus/max], read_project: true, notify: true, worker_messages: false}'),
+        write(projectFile, 'router: {models: [opus:max], read_project: true, notify: true, worker_messages: false}'),
       {
         source: 'project',
         guidelines: '',
@@ -77,10 +77,10 @@ it('开工前读到的配置和随后开工用的一致：都没有、只有全�
 
 it('模型用不了时照样返回配置和原因，不写库', async () => {
   const { write, preview, start, projectFile, coordinators } = await setUp();
-  write(projectFile, 'router: {models: [opus-9/high]}');
+  write(projectFile, 'router: {models: [opus-9:high]}');
   expect(await preview()).toMatchObject({
     status: 200,
-    body: { preference: { router: { models: [{ text: 'opus-9/high', choice: null, problem: 'unknown_model' }] } } },
+    body: { preference: { router: { models: [{ text: 'opus-9:high', choice: null, problem: 'unknown_model' }] } } },
   });
   expect(await start()).toMatchObject({ status: 422, body: { error: { code: 'coordinator_model_unavailable' } } });
   expect(coordinators.list()).toEqual([]);
@@ -160,14 +160,19 @@ it('没有任何项目时，只读全局文件，同一次检查区分未安装�
     'unknown',
   ]);
   expect(result.body.preference.router.models.every((m: { problem: string }) => !!m.problem)).toBe(true);
-  expect(dispatcher.commandsNamed('agent.inspect')).toHaveLength(3);
+  expect(dispatcher.commandsNamed('agent.inspect').map(({ payload }) => payload.agent)).toEqual([
+    'claude',
+    'codex',
+    'agy',
+    'pi',
+  ]);
 });
 it('预览、开工和实际 Worker 用同一条退路', async () => {
   const { server, write, dispatcher, coordinators, start } = await setUp();
   const path = (await server.api.get(devicePath)).body.preference.files[0].path;
   write(
     path,
-    'coordinator: {models: [opus/max]}\nworker: {models: [missing]}\nroles: [{name: scout, description: Find, models: [missing]}]',
+    'coordinator: {models: [opus:max]}\nworker: {models: [missing]}\nroles: [{name: scout, description: Find, models: [missing]}]',
   );
   const { body } = await server.api.get(devicePath);
   expect(body.models.roles).toEqual([{ name: 'scout', choice: body.models.coordinator }]);

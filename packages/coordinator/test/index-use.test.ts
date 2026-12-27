@@ -54,9 +54,22 @@ it('详情、列表、推送摘要、Thread 首页和时钟不按主键翻整条
       );
   });
   expect(scans).toEqual([]);
+  // Home cards and the session list must select a coordinator, even with several Workers.
+  const full = reads.flatMap((query) =>
+    w.client
+      .prepare('EXPLAIN QUERY PLAN ' + query)
+      .all()
+      .filter(({ detail }) =>
+        /^SCAN crd_(worker_sessions|router_sessions|workers|tasks|questions|task_notes|assignments)\b/.test(
+          String(detail),
+        ),
+      )
+      .map(({ detail }) => ({ query, detail })),
+  );
+  expect(full).toEqual([]);
   // A kind-only lookup still reads every turn instead of the batches named by the questions.
   const turns = reads.filter((sql) =>
-    sql.startsWith('select "seq", "kind", "from", "content", "in_batch", "by_batch"'),
+    /^select "seq", "kind", "from", (?:"content", )?"in_batch", "by_batch"/.test(sql),
   );
   const plans = turns.flatMap((sql) =>
     w.client

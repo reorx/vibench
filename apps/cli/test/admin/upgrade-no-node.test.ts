@@ -76,12 +76,15 @@ describe('a version without node/', () => {
       await rollback(host.ctx, { yes: true });
       expect(readlinkSync(paths.current)).toBe(A);
       expect(readDb(host.home)).toEqual({ migrations: 2, rows: ['a', 'b'] });
-      // The checks before the rollback, then the copies of the database and the store it leaves, by B's own program.
+      // The checks before the rollback, the copies of the database and the store it leaves, the sessions A does not
+      // know, then the Projects whose coordinator.yaml is turned back, all by B's own program.
       expect(host.stand()).toEqual([
         asks(`versions/${B}`, MIGRATIONS),
         asks(`versions/${B}`, STORE),
         asks(`versions/${B}`, 'snapshot data/vibench.sqlite backups/before-rollback-<time>'),
         asks(`versions/${B}`, STORE),
+        asks(`versions/${B}`, 'end-device-sessions dispatcher/dsp_host@<server>/sessions.sqlite pi'),
+        asks(`versions/${B}`, 'project-paths backups/before-rollback-<time>/vibench.sqlite dsp_host'),
       ]);
       expect(host.nodes).toEqual([]);
       // Back on A, which carries node/: its Server is its Node again.

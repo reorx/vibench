@@ -190,6 +190,8 @@ export class Stage {
   readonly timelineReads: Array<{ sessionId: string; query: ItemsQuery }> = [];
   /** Every Thread page read, in order (coordinators.ts). */
   readonly threadReads: Array<{ id: string; query: { after?: number; before?: number; limit?: number } }> = [];
+  /** The sessions whose context was counted, in order (coordinators.ts). */
+  readonly contextReads: string[] = [];
   /** Every Coordinator command at API entry, failed ones included, its words exactly as given (`create`: the project's id). */
   readonly coordinatorWrites: Array<{
     call: string;
@@ -236,6 +238,7 @@ export class Stage {
     this.streamUrls.length = 0;
     this.timelineReads.length = 0;
     this.threadReads.length = 0;
+    this.contextReads.length = 0;
     this.coordinatorWrites.length = 0;
     this.logoutCalls = 0;
     this.passkeyCalls.length = 0;
@@ -490,6 +493,7 @@ export class Stage {
         unknownAgent('claude'),
         unknownAgent('codex'),
         unknownAgent('agy'),
+        unknownAgent('pi'),
       ],
       processes: monitor
         ? {

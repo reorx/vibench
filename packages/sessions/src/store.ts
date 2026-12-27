@@ -71,7 +71,7 @@ export function finishToolCalls(tx: Tx, sessionId: string, now: string): ItemRow
     .where(
       and(
         eq(asItems.sessionId, sessionId),
-        eq(asItems.kind, 'tool_call'),
+        sql`${asItems.kind} = 'tool_call'`,
         sql`json_extract(${asItems.data}, '$.state') = 'running'`,
       ),
     )
@@ -119,7 +119,7 @@ const CODEX_BASELINE_TOKENS = 12000;
 
 /**
  * The context usage as the server's views show it (views.ts toContextUsage and promptCacheExpiresAt). How long
- * Google keeps a prompt cached, agy does not say.
+ * Google keeps a prompt cached, agy does not say, and with Pi it is each provider's own affair.
  */
 export function toContextUsageView(agent: AgentId, usage: ContextUsageObservation | null): ContextUsageView | null {
   if (!usage) return null;
@@ -132,7 +132,7 @@ export function toContextUsageView(agent: AgentId, usage: ContextUsageObservatio
     at: usage.at,
     percent: percentOf(agent, usage),
     promptCacheExpiresAt:
-      usage.usedTokens != null && !usage.estimated && agent !== 'agy'
+      usage.usedTokens != null && !usage.estimated && agent !== 'agy' && agent !== 'pi'
         ? new Date(Date.parse(usage.at) + cacheTtlMinutes * 60_000).toISOString()
         : null,
   };

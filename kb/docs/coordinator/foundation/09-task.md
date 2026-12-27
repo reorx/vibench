@@ -67,7 +67,7 @@ Task 是计划的结构：一开始定的方向。它不追着实际的工作走
 Router 创建 Worker 或给它发话时，可以带上 Task 的 ID。
 
 - Router 每次都给一段话，可以很短（开始做这个 Task），也可以补充要注意的事。
-- **新工作开新 Worker 只调一次**：`open_worker` 的 `new_task` 建好 Task 并分派给它，同一个事务，名字重复或依赖不存在时两样都不留。不能同时给 `task`。Thread 上这次调用带新 Task 的编号，和分两次调用读起来一样。
+- **新工作开新 Worker 只调一次**：`open_worker` 的 `new_task_title` 和 `new_task_content` 建好 Task 并分派给它，同一个事务，名字重复或依赖不存在时两样都不留。不能同时给 `task`。Thread 上这次调用带新 Task 的编号，和分两次调用读起来一样。
 - **用户和 Worker 的原话按编号引用**：`quote` 给条目编号，Server 接上原文。Router 不用重抄，也不会抄错。
 - `open_worker` 带 ID 时附 Task 全文。`message_worker` 给已有 Worker 首派、切回另一件事、重新启用后重派或派独立验证时带 ID，只附一行编号、标题和按需 `read` 的提示。分派成功后程序记一条 assignment，`todo` 的 Task 变成 `doing`。
 - **跟进当前 Task 时省略 ID。** 即使 Router 重复传了 ID，同时满足以下条件也只送原话，不再记分派。消息有非空白文字，Worker 未开启 `independent_check`，自最近一次重新启用以来最近一笔分派唯一且与本次同号，没有其他未完成的 Task，上次分派的输入已确认送达当前会话，本次也发到这个会话。缺记录或送达不确定时保留分派。每条消息照常投递，Thread 保留调用的参数（引用已展开）和链接。

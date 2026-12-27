@@ -1,6 +1,6 @@
 Selected on reload if valid: builtin
 
-All keys are optional. Model lists use [agent/]model[/effort] in priority order. Agents: claude, codex, agy (Antigravity). Coordinator agents: claude. The coordinator key in the file corresponds to router in set_preference. read_project allows project inspection, notify lets Workers wake you mid-turn with notify_router, worker_messages lets Workers message each other. In the file only, context_limit sets the automatic Router session switch threshold in tokens (integer, 1000 to 10000000), work_hours lists the user’s working hours, the same every day by the clock of the Vibench host (default ["09:00-13:00", "15:00-23:00"], [] for none), and checks sets the checks of unfinished Tasks, open Flags and files for the user: task_after, how long a Task goes without anyone on it before you are told (default 20m), flag_every, how much working time passes between two looks at the Flags (default 3h, 1h to 24h), file_every, how much between two looks at the files the user has not opened (default 1h, 15m to 24h), mute_task_max and mute_flag_max, the longest mute_check may last (defaults 24h and 7d). Write the spans as a number and m, h or d. quota_alerts lists rules of agent (claude, codex or agy), below (a whole number, 1 to 99) and instructions (at most 2000 characters): when less than below percent of a 7-day quota of that agent is left, you are given the instructions, once until the quota resets. worktrees sets recycle_after, how long a git worktree nobody uses stays before the system recycles it, when it is merged and clean (default 7d, 1h to 90d). Change work_hours, checks, quota_alerts and worktrees only as the user asks. roles replaces all roles. Each needs a unique name and description. instructions go to the Worker. read_only limits editing (instructions only on Codex and Antigravity), can_write_tasks enables Task creation, independent_check excludes implementers, full_context includes Thread history. guidelines is free text for the Router.
+All keys are optional. Model lists use [agent/]model[:effort] in priority order. Agents: claude, codex, agy (Antigravity). Coordinator agents: claude. The coordinator key in the file corresponds to router in set_preference. read_project allows project inspection, notify lets Workers wake you mid-turn with notify_router, worker_messages lets Workers message each other. In the file only, context_limit sets the automatic Router session switch threshold in tokens (integer, 1000 to 10000000), work_hours lists the user’s working hours, the same every day by the clock of the Vibench host (default ["09:00-13:00", "15:00-23:00"], [] for none), and checks sets the checks of unfinished Tasks, open Flags and files for the user: task_after, how long a Task goes without anyone on it before you are told (default 20m), flag_every, how much working time passes between two looks at the Flags (default 3h, 1h to 24h), file_every, how much between two looks at the files the user has not opened (default 1h, 15m to 24h), mute_task_max and mute_flag_max, the longest mute_check may last (defaults 24h and 7d). Write the spans as a number and m, h or d. quota_alerts lists rules of agent (claude, codex or agy), below (a whole number, 1 to 99) and instructions (at most 2000 characters): when less than below percent of a 7-day quota of that agent is left, you are given the instructions, once until the quota resets. worktrees sets recycle_after, how long a git worktree nobody uses stays before the system recycles it, when it is merged and clean (default 7d, 1h to 90d). Change work_hours, checks, quota_alerts and worktrees only as the user asks. roles replaces all roles. Each needs a unique name and description. instructions go to the Worker. read_only limits editing (instructions only on Codex and Antigravity), can_write_tasks enables Task creation, independent_check excludes implementers, full_context includes Thread history. guidelines is free text for the Router.
 
 Example:
 coordinator: {models: [sonnet], read_project: true, notify: false, worker_messages: true}
@@ -10,45 +10,45 @@ guidelines: Ask before deployment.
 
 Built-in coordinator.yaml (save verbatim):
 coordinator:
-  models: [sonnet, sol/medium, gemini-neon/medium, gemini-hydrogen/high]
+  models: [sonnet, sol:medium, gemini-neon:medium, gemini-hydrogen:high]
   read_project: false
   notify: false
   worker_messages: true
-worker: { models: [sonnet, sol/medium, gemini-neon/medium, gemini-hydrogen/high] }
+worker: { models: [sonnet, sol:medium, gemini-neon:medium, gemini-hydrogen:high] }
 roles:
   - name: plan
-    description: Discuss and write the tech plan.
-    models: [fable/high, astra/high, gemini-neon/high, gemini-hydrogen/high]
+    description: Discuss and write the technical spec.
+    models: [fable:high, astra:high, gemini-neon:high, gemini-hydrogen:high]
     can_write_tasks: true
-    instructions: Deliver the findings and a plan for the user to review, without implementing it. Use a plan-writing skill if one is available.
+    instructions: Deliver the findings and a plan page for the user to review, without implementing it. Use a plan-writing skill if one is available.
   - name: design
-    description: Make visual designs, and write a plan if needed. Use this rather than plan when the work is mostly UI and not of the hardest kind.
-    models: [opus/xhigh, astra/high, gemini-neon/high, gemini-hydrogen/high]
+    description: Make visual designs, and write a spec if needed. Use this rather than plan when the work is mostly UI and not of the hardest kind.
+    models: [opus:xhigh, astra:high, gemini-neon:high, gemini-hydrogen:high]
   - name: advisor
     description: Help with the Router's problems about the project and with decisions when needed.
-    models: [fable/high, astra/high, gemini-neon/high, gemini-hydrogen/high]
+    models: [fable:high, astra:high, gemini-neon:high, gemini-hydrogen:high]
     read_only: true
     full_context: true
   - name: develop
     description: General code writing.
-    models: [astra/medium, opus/high, sonnet/high, sol/high, gemini-neon/medium, gemini-hydrogen/high]
+    models: [astra:medium, opus:high, sonnet:high, sol:high, gemini-neon:medium, gemini-hydrogen:high]
   - name: ui-develop
     description: Replaces develop when the work is mostly UI.
-    models: [opus/high, astra/medium, gemini-neon/medium, gemini-hydrogen/high]
+    models: [opus:high, astra:medium, gemini-neon:medium, gemini-hydrogen:high]
   - name: core-develop
     description: Difficult or core work, and refactoring.
-    models: [astra/high, opus/xhigh, gemini-neon/high, gemini-hydrogen/high]
+    models: [astra:high, opus:xhigh, gemini-neon:high, gemini-hydrogen:high]
   - name: review
     description: Review code when a Worker's result is not convincing. Use a different model from the one that did the work.
-    models: [opus/high, astra/high, sonnet/high, sol/high, gemini-hydrogen/high, gemini-neon/high]
+    models: [opus:high, astra:high, sonnet:high, sol:high, gemini-hydrogen:high, gemini-neon:high]
     independent_check: true
   - name: verify
     description: Verify the work after development is completed.
-    models: [sonnet/high, sol/high, gemini-hydrogen/high, gemini-neon/medium]
+    models: [sonnet:high, sol:high, gemini-hydrogen:high, gemini-neon:medium]
     independent_check: true
   - name: chore
     description: Odd jobs such as releases and disk cleanup.
-    models: [sonnet/high, sol/high, gemini-hydrogen/high, gemini-neon/medium]
+    models: [sonnet:high, sol:high, gemini-hydrogen:high, gemini-neon:medium]
 
 
 Available models:

@@ -59,7 +59,7 @@ describe.concurrent('vibench service', () => {
     const { ctx } = host;
     writeFileSync(ctx.paths.dispatcherToml, 'claude_proxy = "none"');
     for (const action of ['start', 'enable', 'restart'])
-      await expect(serviceCommand(ctx, action, 'dispatcher', false)).rejects.toThrow('运行 vibench setup');
+      await expect(serviceCommand(ctx, action, 'dispatcher', false)).rejects.toThrow('运行 ~/.vibench/bin/vibench setup');
     expect(existsSync(join(host.launchctlDir, 'launchctl.log'))).toBe(false);
     await serviceCommand(ctx, 'start', 'server', false);
     expect(host.io.stdout).toBe('已启动。\n');
@@ -78,7 +78,7 @@ describe.concurrent('vibench service', () => {
       await serviceCommand(ctx, action, undefined, false);
       expect(host.log().slice(-2)).toEqual(['bootout server', 'bootstrap server']);
       expect(host.io.stdout).toEndWith(
-        'server 已启动。\n没有启动 dispatcher：这台 Mac 还没有设置完。运行 vibench setup，做过的步骤会自动跳过。\n',
+        'server 已启动。\n没有启动 dispatcher：这台 Mac 还没有设置完。运行 ~/.vibench/bin/vibench setup，做过的步骤会自动跳过。\n',
       );
     }
     await serviceCommand(ctx, 'disable', undefined, true);
@@ -145,7 +145,7 @@ describe.concurrent('vibench service', () => {
     expect(readFileSync(join(host.launchctlDir, 'launchctl.log'), 'utf8')).toContain(
       'disable gui/501/com.vibench.server',
     );
-    await expect(serviceCommand(ctx, 'reload', undefined, false)).rejects.toThrow('用法：vibench service');
+    await expect(serviceCommand(ctx, 'reload', undefined, false)).rejects.toThrow('用法：~/.vibench/bin/vibench service');
   }, 30_000);
 });
 
@@ -165,10 +165,10 @@ describe.concurrent('vibench user', () => {
   test('without a name: this Mac’s user name and how to set its password, or that there is none; asks and changes nothing', async () => {
     const alice = await userHost({ account: 'alice', interactive: false });
     await userCommand(alice.ctx);
-    expect(alice.io.stdout).toBe('这台 Mac 上 Vibench 的用户名：alice\n重设密码：vibench user alice\n');
+    expect(alice.io.stdout).toBe('这台 Mac 上 Vibench 的用户名：alice\n重设密码：~/.vibench/bin/vibench user alice\n');
     const none = await userHost({ interactive: false });
     await userCommand(none.ctx);
-    expect(none.io.stdout).toBe('这台 Mac 还没有设置账号。运行 vibench setup 完成设置。\n');
+    expect(none.io.stdout).toBe('这台 Mac 还没有设置账号。运行 ~/.vibench/bin/vibench setup 完成设置。\n');
     for (const host of [alice, none]) {
       expect(host.io.asked).toEqual([]);
       expect(ops(host.home)).toMatchObject([{ script: 'set-user', args: ['--show'], stdin: '' }]);

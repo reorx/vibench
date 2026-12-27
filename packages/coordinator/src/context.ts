@@ -42,7 +42,11 @@ export interface DeliveredFile {
  */
 export interface DeviceFiles {
   deliverFiles(deviceId: string, scope: string, files: DeliverableFile[]): Promise<FilesResult<DeliveredFile[]>>;
-  statFile(deviceId: string, path: string, options?: { timeoutMs?: number }): Promise<FilesResult<{ size: number; modifiedAt: string }>>;
+  statFile(
+    deviceId: string,
+    path: string,
+    options?: { timeoutMs?: number },
+  ): Promise<FilesResult<{ size: number; modifiedAt: string }>>;
   readFile(
     deviceId: string,
     path: string,
@@ -229,10 +233,13 @@ export function checksInForce(ctx: Pick<Ctx, 'limits' | 'host'>, row: Pick<Coord
 }
 
 /** How long a worktree nobody uses stays, by the file of the Coordinator that made it. */
-export const worktreeRecycleLimit = ({ limits }: Pick<Ctx, 'limits'>, row?: Pick<CoordinatorRow, 'preference'>): number =>
-  row?.preference?.worktrees?.recycleAfterMs ?? limits.worktreeRecycleMs;
+export const worktreeRecycleLimit = (
+  { limits }: Pick<Ctx, 'limits'>,
+  row?: Pick<CoordinatorRow, 'preference'>,
+): number => row?.preference?.worktrees?.recycleAfterMs ?? limits.worktreeRecycleMs;
 
 export interface Ctx {
+  globalChecks: Set<(id?: string) => void>;
   host: CoordinatorsHost;
   db: Tx;
   log: CoordinatorsLog;
@@ -302,6 +309,7 @@ const NO_FILES: DeviceFiles = { deliverFiles: unavailable, statFile: unavailable
 export function makeCtx(host: CoordinatorsHost): Omit<Ctx, 'kick' | 'changed' | 'router' | 'clocks'> {
   return {
     host,
+    globalChecks: new Set(),
     db: host.db,
     log: host.log ?? silent,
     limits: checkLimits({
@@ -355,7 +363,7 @@ export function makeCtx(host: CoordinatorsHost): Omit<Ctx, 'kick' | 'changed' | 
     pending: { deliveries: new Map(), lookups: new Set(), lookupAfter: new Map(), generation: 0 },
     worktrees: { queues: new Map(), removing: new Set(), lookedAt: new Map(), recycling: false },
     closed: false,
-    afterCommit: effect => effect(),
+    afterCommit: (effect) => effect(),
     tools: new Map(),
     workerTools: new Map(),
     fullContextTools: new Map(),

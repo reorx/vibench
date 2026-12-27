@@ -1,6 +1,6 @@
 import type { AgentEntry, AgentId, AgentModel, CoordinatorPreferredModel } from '@/lib/api/types.ts';
 import type { World } from '../fake-server/world.ts';
-import { agentDirectory, device } from '../fixtures.ts';
+import { agentDirectory, device, piEntry } from '../fixtures.ts';
 import { coordinatorWorld } from './coordinators.ts';
 
 // The model page (pages/ModelsPage.stories.tsx): Atlas runs the Server and lists last week's Claude models until it
@@ -69,10 +69,21 @@ const missing = (agent: AgentId, checkedAt: string) =>
 
 const OF_CHATGPT = { code: 'agent_update_unsupported', message: 'codex comes with ChatGPT.app, which updates it' };
 
+const piLoggedOut = (checkedAt: string): AgentEntry => ({
+  ...piEntry({
+    authenticated: false,
+    account: null,
+    models: [],
+    error: { code: 'agent_not_authenticated', message: 'no provider is logged in' },
+  }),
+  checkedAt,
+});
+
 /** A device whose Claude lists other models once it is refreshed, or updated to the release that has them. */
 export function modelsWorld(parts: Partial<World> = {}): World {
   const at = minutesAgo(3);
   const codex = entry('codex', at, { version: '0.171.0', models: CODEX });
+  const others = [missing('agy', at), missing('pi', at)];
   const old = minutesAgo(2 * 24 * 60 + 20);
   return coordinatorWorld({
     devices: [
@@ -87,15 +98,16 @@ export function modelsWorld(parts: Partial<World> = {}): World {
       updatedAt: minutesAgo(60 * 24),
     },
     directories: {
-      dev_local: [entry('claude', at, { version: '2.1.320', models: CLAUDE_OLD }), codex, missing('agy', at)],
+      dev_local: [entry('claude', at, { version: '2.1.320', models: CLAUDE_OLD }), codex, ...others],
       dev_orbit: [
         entry('claude', old, { version: '2.1.301', models: CLAUDE_OLD }),
         entry('codex', old, { version: '0.169.0', models: CODEX.slice(1) }),
         missing('agy', old),
+        missing('pi', old),
       ],
     },
     foundOnRefresh: {
-      dev_local: [entry('claude', at, { version: '2.1.354', models: CLAUDE_NEW }), codex, missing('agy', at)],
+      dev_local: [entry('claude', at, { version: '2.1.354', models: CLAUDE_NEW }), codex, ...others],
     },
     agentVersions: {
       dev_local: {
@@ -107,11 +119,51 @@ export function modelsWorld(parts: Partial<World> = {}): World {
   });
 }
 
+/** The models of Pi's two providers: Opus is Claude Code's too, under another ID. */
+const PI = [
+  { ...model('anthropic/claude-opus-5-6', 'Claude Opus 5.6', 'off low medium high xhigh max', true) },
+  model('anthropic/claude-sonnet-5-6', 'Claude Sonnet 5.6', 'off low medium high xhigh max'),
+  model('anthropic/claude-haiku-4-5', 'Claude Haiku 4.5', 'off minimal low medium high'),
+  model('openai/gpt-6.3-astra', 'GPT-6.3 Astra', 'off low medium high xhigh'),
+  model('openai/gpt-6.1-sol', 'GPT-6.1 Sol', 'off low medium high xhigh'),
+  model('openai/gpt-5-nano', 'GPT-5 nano', ''),
+].map((each) => (each.efforts.length ? { ...each, defaultEffort: 'medium' } : each));
+
+/**
+ * Three devices as Pi has it: Atlas has two providers logged in, Orbit is without Pi, and Devbox has it with none
+ * logged in until it is refreshed.
+ */
+export function piModelsWorld(): World {
+  const at = minutesAgo(3);
+  const others = [
+    entry('claude', at, { version: '2.1.354', models: CLAUDE_NEW }),
+    entry('codex', at, { version: '0.171.0', models: CODEX }),
+    missing('agy', at),
+  ];
+  const pi = (inspection: Parameters<typeof piEntry>[0]) => ({ ...piEntry(inspection), checkedAt: at });
+  return modelsWorld({
+    devices: [
+      device({ id: 'dev_local', name: 'Atlas' }),
+      device({ id: 'dev_orbit', name: 'Orbit' }),
+      device({ id: 'dev_devbox', name: 'Devbox' }),
+    ],
+    directories: {
+      dev_local: [...others, pi({ models: PI })],
+      dev_orbit: [...others, missing('pi', at)],
+      dev_devbox: [...others, piLoggedOut(at)],
+    },
+    foundOnRefresh: {
+      dev_devbox: [...others, pi({ account: { label: 'anthropic' }, models: PI.slice(0, 3) })],
+    },
+    agentVersions: { dev_local: { pi: { latest: '0.81.0', sessions: 1 } } },
+  });
+}
+
 const UPDATE_OUTPUT = `Updating Codex via the standalone installer...
 Downloading codex 0.179.0 (darwin-arm64)
 mktemp: mkdtemp failed on /var/folders/xx/T/tmp.8Zk1: Operation not permitted`;
 
-/** What goes wrong: Claude paused by the device's protection, Codex logged out and not updated, Antigravity never read. */
+/** What goes wrong: Claude paused by the device's protection, Codex logged out and not updated, Antigravity never read, Pi logged out. */
 export function troubledModelsWorld(): World {
   const at = minutesAgo(40);
   return modelsWorld({
@@ -136,6 +188,7 @@ export function troubledModelsWorld(): World {
           stale: true,
           error: { code: 'agent_failed', message: 'agy models 退出了（exit 1）：invalid value for "proxy"' },
         }),
+        piLoggedOut(at),
       ],
     },
     foundOnRefresh: undefined,
@@ -174,7 +227,7 @@ export const ALIAS_FILE: NonNullable<World['coordinatorFile']> = {
       canWriteTasks: false,
       independentCheck: true,
       fullContext: false,
-      models: [asked('opus/xhigh', 'claude-opus-5-5', 'xhigh'), asked('sonnet/high', 'claude-sonnet-5-5', 'high')],
+      models: [asked('opus:xhigh', 'claude-opus-5-5', 'xhigh'), asked('sonnet:high', 'claude-sonnet-5-5', 'high')],
     },
   ],
 };

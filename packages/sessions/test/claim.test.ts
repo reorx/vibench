@@ -24,28 +24,35 @@ function crash(r: Rig): void {
 }
 
 describe('what the start reports', () => {
-  it('agy warmup cleanup before the resume answer preserves the retryable MCP error', async () => {
+  const ALONE = { systemPrompt: 'test', builtinTools: 'none', mcpStrict: true, loadSettings: false } as const;
+  const agyEnded = (inputId: string) => ({
+    method: 'vibench/turnEnded',
+    params: { inputIds: [inputId], turnId: 't', stopReason: 'end_turn', interrupted: false },
+  });
+  const piEnded = (inputId: string) => ({
+    type: 'vibench/turnEnded',
+    inputIds: [inputId],
+    turnId: 't',
+    outcome: 'completed',
+  });
+  // Both are open before all is well, and close by themselves when it is not: agy with a prompt of ours, Pi always.
+  const clean = claude.ended('exited', { exitCode: 0 });
+  /** It did not go when it was asked to. */
+  const killed = claude.ended('failed', { exitCode: null, message: 'exited with signal SIGTERM' });
+  it.each([
+    ['agy', ALONE, agyEnded, clean],
+    ['pi', ALONE, piEnded, clean],
+    ['pi', {}, piEnded, clean],
+    ['pi', {}, piEnded, killed],
+  ] as const)('%s closed before the resume is answered: the answer says why', async (agent, launch, ended, end) => {
     const r = await rig();
-    const id = await running(r, {
-      agent: 'agy',
-      launch: { systemPrompt: 'test', builtinTools: 'none', mcpStrict: true, loadSettings: false },
-    });
+    const id = await running(r, { agent, launch });
     const device = r.runner.device(DEVICE);
     sendInput(r, id, 'first');
     await r.settle();
     device.emit(id, {
       name: 'session.message',
-      payload: {
-        message: {
-          method: 'vibench/turnEnded',
-          params: {
-            inputIds: [r.runner.inputId(id, 'first')],
-            turnId: 't',
-            stopReason: 'end_turn',
-            interrupted: false,
-          },
-        },
-      },
+      payload: { message: ended(r.runner.inputId(id, 'first')) },
     });
     await r.settle();
     device.disconnect();
@@ -53,8 +60,8 @@ describe('what the start reports', () => {
     await r.settle();
     r.runner.start = async (_, payload) => {
       device.opened(id, payload.firstSeq!, payload.agent);
-      device.emit(id, claude.ended('exited', { exitCode: 0 }));
-      return fail('mcp_not_connected', 'agy did not fetch MCP tools');
+      device.emit(id, end);
+      return fail('mcp_not_connected', 'the tools are not there');
     };
     crash(r);
     await r.settle();

@@ -10,7 +10,7 @@
     "prompt": "把登录接口的错误码整理成一张表。",
     "planMode": false,
     "env": {
-      "VIBENCH_MCP_TOKEN": "as_01K9C0M1N2P3Q4R5S6T7V8W9X0.q3Zr0xQm8yJb2nVfL5tKc9WsHd1pGe7aUo4iRz6XlEw"
+      "VIBENCH_MCP_TOKEN": "as_01K9C0M1N2P3Q4R5S6T7V8W9X0.test-session-auth"
     },
     "mcpServers": [
       {

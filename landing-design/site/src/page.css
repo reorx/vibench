@@ -294,6 +294,8 @@
   .tour { padding-top: 60px; }
   .log li { grid-template-columns: 56px 22px minmax(0, 1fr); padding-inline: 0; }
 }
+/* 手机上顶栏放不下五项，GitHub 留在页脚。博客的同一条在 blog/src/blog.css */
+@media (max-width: 480px) { .bar nav .gh { display: none; } }
 @media (max-width: 350px) { .phone { zoom: 0.8; } }
 @media (prefers-reduced-motion: reduce) { .start-win .dk-start-go.lit, .spot *, .spot *::before, .spot *::after, .fv-layer, .begin-steps, .copied, .on-screen .head { animation: none !important; } .spot i::before { display: none; } .bar, .way, .way::after { transition: none; } }
 @media (prefers-reduced-motion: reduce) {

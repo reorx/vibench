@@ -36,7 +36,7 @@ Web 的 API、全部数据、全部业务逻辑。Hono + SQLite（`node:sqlite`�
 | `src/domain/kanban/` | 类别、看板位置和移动。`follow.ts` 在状态变化时选列。 |
 | `src/domain/issue-views/` | 合成 Issue、动态、Workbench 和 Agent 命令行的读取结果及推送。 |
 | `src/domain/` | `issue-service.ts` 协调入口，`issue-subscriptions.ts` 登记订阅。其余包括项目、设备、文件、提示词、Agent 配置和 Web Push。`views.ts` 映射共用的 HTTP 结构，`queries.ts` 提供共用查询。 |
-| `src/agents/` | Agent 抽象层：`interface.ts` 定义纯函数的 Adapter，`registry.ts` 注册 Claude 和 Codex，`claude/`、`codex/` 各自编码回答。读原始消息和原生请求、读额度的一半（`ViewAdapter`）在 `@vibench/sessions`（`packages/sessions/src/adapters/`），这里原来的文件只转出；Codex 被拒请求的理由文字在这里绑上（`codex/requests.ts`）。 |
+| `src/agents/` | Agent 抽象层：`interface.ts` 定义纯函数的 Adapter，`registry.ts` 注册 Claude、Codex、Antigravity 和 Pi，各自的目录里编码回答（Pi 不提问、没有规划模式，`pi/` 只有读的一半）。读原始消息和原生请求、读额度的一半（`ViewAdapter`）在 `@vibench/sessions`（`packages/sessions/src/adapters/`），这里原来的文件只转出；Codex 被拒请求的理由文字在这里绑上（`codex/requests.ts`）。 |
 | `src/http/` | 给 Web 的接口（`app.ts`）和请求的校验（`schemas.ts`），版本闸门，Agent 命令行的 `/agent/v1`（`agent.ts`），给设备的下载和安装脚本，浏览器入口和子设备入口。 |
 | `src/auth/` | 密码与通行密钥登录、配对链接、撤销，经 owner socket 做的事（`owner-commands.ts`）。 |
 | `src/relay/` | 主机中转：注册、后台的 control WS、owner socket。`data.ts` 管中转配对和数据连接，`direct.ts` 管独立的直连监听器和按来源分配的匿名名额。两种入口共用 `device-channel.ts` 的设备隧道。 |
@@ -73,7 +73,9 @@ Web 的 API、全部数据、全部业务逻辑。Hono + SQLite（`node:sqlite`�
 
 代码与测试：
 
-- **新加定时跑的检查、设备或 Agent 触发的入口，给它一个名字**：`runtime.ts` 里的 `stalls.run('tick …', …)`，中间会等待的用 `stalls.begin`。主线程停顿的日志靠它写明是谁（`src/stalls.ts`）。名字不带 ID 和用户的文字。HTTP 接口、设备的帧和 MCP 工具已经统一加好。
+- **新加定时跑的检查、设备或 Agent 触发的入口，给它一个名字**。用 `runtime.ts` 里的 `stalls.run('tick …', …)`，中间会等待的用 `stalls.begin`。主线程停顿的日志靠它写明是谁（`packages/perf/src/stalls.ts`）。名字不带 ID 和用户的文字。HTTP 接口、设备的帧和 MCP 工具已经统一加好。
+- **性能记录只登记代码常量**。新增工作名、固定的 warn/error 消息和错误码要在 `src/logger.ts` 登记，路由模板和协议里的命令、错误码自动登记。查询只传 SQL 模板，值用参数绑定。表示「没有」的正常答复和 `fs.stat` 一起登记在 `packages/perf/src/recorder.ts`。
+- **程序采样**和对象计数只经 owner socket 操作，复用 `serverPerformance` 的采样器和文件预算。只取函数、文件、行号、占比和对象分类数量，不取堆快照。操作见 [录制和内存](../../kb/docs/performance.md#录制和内存)。
 - 读 `crd_entries` 时，按 `seq` 排序或取最小值又带别的条件，SQLite 可能按主键翻整条 Thread。写完用 `EXPLAIN QUERY PLAN` 核对实际用到的索引和列。
 - Signal Box 以后只给主流程加测试。
 

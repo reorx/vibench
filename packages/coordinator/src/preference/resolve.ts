@@ -1,7 +1,10 @@
+import { toColon } from '@vibench/prompts';
 import { ROUTER_AGENTS } from './router-agents.ts';
 import type { AgentCatalog } from '../host.ts';
+import { resolvePi } from './pi-names.ts';
 import type { PreferredModel } from './schema.ts';
 
+/** Where a name without an Agent is looked for. Not Pi: its opus is another one, and is only meant by pi/opus. */
 export const agents = ['claude', 'codex', 'agy'] as const;
 type Agent = (typeof agents)[number];
 
@@ -44,24 +47,50 @@ function matches(name: string, catalog: AgentCatalog, scope: readonly Agent[]) {
   return exact.length ? exact : partial.length ? partial : versionless;
 }
 
-/** [agent/]model[/effort], in the case it was written. rest: more than that, so not a model. */
-export function splitModel(text: string) {
-  const tokens = text.split('/');
-  const prefix = tokens[0]!.toLowerCase();
-  const agent = tokens.length > 1 ? agents.find((a) => a === prefix) : undefined;
-  if (agent) tokens.shift();
-  const [name = '', effort, ...rest] = tokens;
-  return { agent, name, effort, rest };
+/** The Agent written before the model, and the rest in the case it was written. */
+export function splitAgent(text: string) {
+  const at = text.indexOf('/');
+  const prefix = text.slice(0, Math.max(at, 0)).toLowerCase();
+  const agent = ([...agents, 'pi'] as const).find((a) => a === prefix);
+  return { agent, rest: agent ? text.slice(at + 1) : text };
+}
+
+/** [agent/]model[:effort]. The whole is looked for first: a model may have a colon of its own, and no effort then. */
+function read(agent: Agent | undefined, rest: string, catalog: AgentCatalog) {
+  const scope: readonly Agent[] = agent ? [agent] : agents;
+  const whole = matches(rest.toLowerCase(), catalog, scope);
+  const at = rest.lastIndexOf(':');
+  if (whole.length || at < 0) return { scope, name: rest, found: whole };
+  const name = rest.slice(0, at);
+  return { scope, name, effort: rest.slice(at + 1), found: matches(name.toLowerCase(), catalog, scope) };
+}
+
+/** The model of an entry in the words it was written in, without the effort. Without the Agent too, but for Pi's. */
+export function modelName(text: string, catalog: AgentCatalog) {
+  const { agent, rest } = splitAgent(text);
+  return agent === 'pi' ? 'pi/' + resolvePi(rest, catalog.pi || {}).words : read(agent, rest, catalog).name;
+}
+
+function resolvePiModel(text: string, rest: string, { pi }: AgentCatalog, router: boolean): PreferredModel {
+  const { problem, model, effort } = resolvePi(rest, pi || {});
+  const skip = (why: PreferredModel['problem']): PreferredModel => ({ text, choice: null, problem: why });
+  if (problem === 'slash_effort') return skip(problem);
+  if (!rest || rest.endsWith(':')) return skip('unknown_model');
+  // Its models have nothing to say to this, and are not waited for.
+  if (router && !ROUTER_AGENTS.includes('pi')) return skip('router_unsupported');
+  if (!pi) return skip(pi === false ? 'agent_unavailable' : 'catalog_unknown');
+  return problem ? skip(problem) : { text, choice: { agent: 'pi', model, effort }, problem: null };
 }
 
 export function resolveModel(text: string, catalog: AgentCatalog, router = false): PreferredModel {
   const skip = (problem: NonNullable<PreferredModel['problem']>): PreferredModel => ({ text, choice: null, problem });
-  const { agent, name: written, rest, ...split } = splitModel(text);
-  const name = written.toLowerCase();
+  const { agent, rest } = splitAgent(text);
+  if (agent === 'pi') return resolvePiModel(text, rest, catalog, router);
+  const { scope, name, found, ...split } = read(agent, rest, catalog);
   const effort = split.effort?.toLowerCase();
-  if (!name || rest.length || effort === '') return skip('unknown_model');
-  const scope: readonly Agent[] = agent ? [agent] : agents;
-  const found = matches(name, catalog, scope);
+  // Told by the words alone: with any models, and with none known, the same entry gets the same reason.
+  if (!found.length && toColon(text) !== text) return skip('slash_effort');
+  if (!name || effort === '' || (!found.length && name.includes('/'))) return skip('unknown_model');
   const first = found[0];
   if (!first) {
     if (agent && catalog[agent] === false) return skip('agent_unavailable');

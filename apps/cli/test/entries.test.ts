@@ -114,6 +114,7 @@ describe('__db-tools', () => {
       ['device-migrations', () => ['device-migrations', store]],
       ['device-migrations of no store', () => ['device-migrations', join(dir, 'none.sqlite')]],
       ['device-migrations of something else', () => ['device-migrations', DB_TOOLS]],
+      ['end-device-sessions of a store without any', () => ['end-device-sessions', store, 'pi']],
       ['integrity', () => ['integrity', db]],
       ['snapshot', (side) => ['snapshot', db, join(dir, `snap-${side}`)]],
       ['snapshot onto one already there', () => ['snapshot', db, dir]],

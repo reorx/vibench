@@ -1,6 +1,6 @@
 import type { AgentPreset, AgentPresetState } from './api/types.ts';
 import type { AgentEntry, AgentModel, AgentSelection } from './api/types.ts';
-import { agentLabel } from './labels.ts';
+import { agentLabel, modelInWords } from './labels.ts';
 import { directoryEntry, providerLabel, providerOf } from './claude-provider.ts';
 
 // The shared agent picker (follow-up PRD「共用的 Agent 选择组件」, redrawn by
@@ -113,6 +113,10 @@ export function modelLabel(selection: Shown, entries: AgentEntry[] | undefined):
   );
 }
 
+/** The model where words are all there is: `modelLabel`, with Pi named before it (`modelInWords`). */
+export const plainModel = (selection: Shown, entries: AgentEntry[] | undefined): string =>
+  modelInWords(selection.agent, modelLabel(selection, entries));
+
 /**
  * The effort a card writes: a preset's as saved, any other choice's resolved to the model's
  * default; null (默认, no gauge) when nobody names one.
@@ -121,11 +125,11 @@ function shownEffort(selection: Shown, entries: AgentEntry[] | undefined): strin
   return (selection.modelName === undefined ? resolvedSelection(entries, selection).effort : selection.effort) ?? null;
 }
 
-/** The Provider for Claude, the model's name and the effort, as shown on the cards. */
+/** The Provider for Claude, the model's name (Pi's with Pi before it) and the effort, as shown on the cards. */
 export function shortText(selection: Shown, entries: AgentEntry[] | undefined, providerLocked = false): string {
   const provider =
     selection.agent === 'claude' && !providerLocked ? `${providerLabel(selection.provider ?? 'subscription')} · ` : '';
-  return `${provider}${modelLabel(selection, entries)} · ${shownEffort(selection, entries) ?? '默认'}`;
+  return `${provider}${plainModel(selection, entries)} · ${shownEffort(selection, entries) ?? '默认'}`;
 }
 
 /**
@@ -335,7 +339,7 @@ export function textWidth(text: string, px: number): number {
 
 /** How wide the agent's mark is before a name, in em of the name (`ProviderLogo`); 0 for an agent with none. */
 export function markWidth(agent: string): number {
-  return ({ claude: 1, codex: 0.8615, agy: 0.8136 } as Record<string, number | undefined>)[agent] ?? 0;
+  return ({ claude: 1, codex: 0.8615, agy: 0.8136, pi: 0.7563 } as Record<string, number | undefined>)[agent] ?? 0;
 }
 
 /**
@@ -483,6 +487,14 @@ function withoutClaude(entries: AgentEntry[]): boolean {
   return Boolean(inspection && !(inspection.installed && inspection.authenticated));
 }
 
+/** The preset of another agent than Pi that was used last; none when none ever was. */
+function usedBeforePi(presets: AgentPreset[]): AgentPreset | undefined {
+  const when = ({ usedAt }: AgentPreset) => (usedAt ? Date.parse(usedAt) : 0);
+  return presets
+    .filter((preset) => preset.agent !== 'pi' && preset.usedAt)
+    .reduce<AgentPreset | undefined>((held, preset) => (held && when(held) >= when(preset) ? held : preset), undefined);
+}
+
 /**
  * A new issue's initial session before the user chooses: what the last new issue chose (`last`,
  * 上次新建 Issue 的选择), then the preset used last. An API choice stays selected even if it cannot
@@ -491,7 +503,8 @@ function withoutClaude(entries: AgentEntry[]): boolean {
  * the newest Opus (BUILT_IN_EXECUTION). Until the directory is read either is taken to run. The last
  * choice that a preset is (`presetOf`: no effort read as the model's default) is that preset's,
  * effort and all, so that saving the issue marks it used: the server knows a preset only to the
- * letter. One that follows the newest Opus stays so, whichever preset that is now.
+ * letter. One that follows the newest Opus stays so, whichever preset that is now. Pi runs Coordinators
+ * and their Workers only, never an issue: when the preset used last is Pi's, the one used last before it is taken.
  */
 export function defaultExecution(
   presets: AgentPresetState | undefined,
@@ -499,7 +512,8 @@ export function defaultExecution(
   last?: AgentSelection | null,
   execute?: AgentSelection | null,
 ): AgentSelection {
-  const recent = presets?.presets.find((preset) => preset.id === presets.lastUsedId);
+  const latest = presets?.presets.find((preset) => preset.id === presets.lastUsedId);
+  const recent = latest?.agent === 'pi' ? usedBeforePi(presets!.presets) : latest;
   const chosenFields = ({ agent, provider, model, effort }: AgentSelection) => ({
     agent,
     model,

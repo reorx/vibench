@@ -22,6 +22,9 @@ importers:
       '@vibench/connection':
         specifier: workspace:*
         version: link:../../packages/connection
+      '@vibench/coordinator':
+        specifier: workspace:*
+        version: link:../../packages/coordinator
       '@vibench/home':
         specifier: workspace:*
         version: link:../../packages/home
@@ -56,6 +59,9 @@ importers:
       '@vibench/home':
         specifier: workspace:*
         version: link:../../packages/home
+      '@vibench/perf':
+        specifier: workspace:*
+        version: link:../../packages/perf
       '@vibench/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
@@ -167,6 +173,9 @@ importers:
       '@vibench/noise':
         specifier: workspace:*
         version: link:../../packages/noise
+      '@vibench/perf':
+        specifier: workspace:*
+        version: link:../../packages/perf
       '@vibench/prompts':
         specifier: workspace:*
         version: link:../../packages/prompts
@@ -502,6 +511,21 @@ importers:
       vitest:
         specifier: 5.0.2
         version: 5.0.2(@types/node@26.6.3)(@vitest/browser-playwright@5.0.2)(@vitest/ui@5.0.2)(vite@8.3.5(@types/node@26.6.3)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15))
+
+  packages/perf:
+    devDependencies:
+      '@types/node':
+        specifier: ^26.6.3
+        version: 26.6.3
+      '@vibench/test-kit':
+        specifier: workspace:*
+        version: link:../test-kit
+      fast-check:
+        specifier: ^4.10.2
+        version: 4.10.2
+      typescript:
+        specifier: ^7.0.2
+        version: 7.0.2
 
   packages/prompts:
     dependencies:

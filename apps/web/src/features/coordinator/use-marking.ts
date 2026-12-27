@@ -116,6 +116,7 @@ export function useMarking({
   keep,
   onFile,
   onEscape,
+  onPanned,
 }: {
   annotating: Annotating | undefined;
   wide: boolean;
@@ -127,6 +128,8 @@ export function useMarking({
   onFile: (file: string | undefined) => void;
   /** Escape was pressed in the web page shown, and meant nothing here. */
   onEscape: () => void;
+  /** Two fingers went on, on the web page shown, where it scrolls no further. */
+  onPanned: (left: number, top: number) => void;
 }): Marking | null {
   const { artifact, file, draft, sent, ended } = annotating ?? {};
   const key = `${artifact ?? ''} ${file ?? ''}`;
@@ -358,6 +361,8 @@ export function useMarking({
           open: was.open && at && !was.open.sent ? { ...was.open, at } : was.open,
         }));
       }
+      case 'panned':
+        return aiming ? onPanned(said.left, said.top) : undefined;
       case 'escaped':
         if (open) return close();
         return aiming ? aim(false) : onEscape();

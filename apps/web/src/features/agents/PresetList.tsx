@@ -9,7 +9,7 @@ import { EffortGauge } from './EffortGauge.tsx';
 import { ProviderLogo } from './ProviderLogo.tsx';
 
 /** The agents' groups of the list, in this order. */
-const GROUPS = ['claude', 'codex', 'agy'] as const;
+const GROUPS = ['claude', 'codex', 'agy', 'pi'] as const;
 
 /** A button that reads like a link: 收起 here, 全部 and 撤销 in the picker. */
 export const LINK_BUTTON =

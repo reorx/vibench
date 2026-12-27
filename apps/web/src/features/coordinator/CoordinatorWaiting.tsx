@@ -227,7 +227,7 @@ function StillDock({ phone, ended, draft }: { phone: boolean; ended: boolean; dr
     <div className="dock wt-still" aria-hidden="true">
       <div className="dock-in">
         <div className="composer">{field('说要做的事，或者问进展')}</div>
-        <div className="under">
+        <div className="under three">
           <span className="autopilot">
             <span className="tr" />
             Autopilot

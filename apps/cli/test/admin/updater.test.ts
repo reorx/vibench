@@ -563,7 +563,7 @@ describe('asked for', () => {
       host.site.offer(b, { minUpgradeFrom: '1.3.5' });
       expect(await refused(webRequest('download', B))).toEqual([
         'needs_earlier_version',
-        '请先用 vibench upgrade --from <包> 升到 1.3.5',
+        '请先用 ~/.vibench/bin/vibench upgrade --from <包> 升到 1.3.5',
       ]);
       host.site.offer(b);
       const { system } = host.ctx;
@@ -755,7 +755,7 @@ describe('at a terminal', () => {
     withHost(
       async (host) => {
         await expect(upgrade(host.ctx, { yes: false, force: false })).rejects.toThrow('没有确认，什么都没有改');
-        expect(host.io.stderr).toContain('已下载好，之后在网页上点「重启更新」，或再运行 `vibench upgrade`');
+        expect(host.io.stderr).toContain('已下载好，之后在网页上点「重启更新」，或再运行 `~/.vibench/bin/vibench upgrade`');
         expect(host.ready()?.version).toBe(B);
         expect(host.told()).toMatchObject({ kind: 'download', state: 'succeeded', log: null });
         const { version, archive } = host.site.manifest as { version: string; archive: string };

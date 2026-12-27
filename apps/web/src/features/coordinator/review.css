@@ -275,6 +275,63 @@
 .rv-leave .kept .tt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rv-leave .buttons { margin-top: 18px; }
 
+/* ── The bar at the foot of a phone: also of one on its side, while a page has all of it ── */
+.rv-bar { display: flex; flex: none; align-items: center; gap: 10px; margin-bottom: calc(-1 * env(safe-area-inset-bottom)); padding: 9px 12px max(12px, env(safe-area-inset-bottom)); border-top: 1px solid var(--rule); background: var(--card); }
+.rv-bar .rv-dec { flex: 1 1 0; min-width: 0; height: 46px; border-radius: 12px; }
+.rv-bar .rv-dec .d { flex: 1 1 63px; gap: 4px; min-width: 0; padding: 0; font-size: 15px; }
+.rv-bar .rv-dec .d.write { flex-basis: 80px; }
+.rv-bar .rv-dec .d.shelve { flex-basis: 51px; }
+.rv-bar .rv-dec > * + *::before { inset-block: 12px; }
+.rv-bar .rv-dec > :first-child { border-radius: 11px 0 0 11px; }
+.rv-bar .rv-dec > :last-child { border-radius: 0 11px 11px 0; }
+.rv-bar .rv-dec > :only-child { border-radius: 11px; }
+.rv-bar .end { width: 98px; height: 46px; padding: 0; border-radius: 12px; font-size: 15px; }
+.rv-bar .count { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 99px; background: var(--foreground); color: var(--card); font-size: 12.5px; font-weight: 600; line-height: 1; }
+.rv-bar .solid .count { background: var(--card); color: var(--foreground); }
+
+/* ── 「电脑宽度」 (DeskView.tsx, DeskBar.tsx): a web page has the phone's whole screen, laid out as on a desktop ── */
+.rv-desk-in { position: relative; display: inline-flex; flex: none; align-items: center; gap: 5px; height: 28px; padding: 0 10px 0 9px; border: 1px solid var(--rv-edge); border-radius: 8px; color: var(--foreground); font-weight: 500; white-space: nowrap; cursor: pointer; }
+.rv-desk-in::after { content: ''; position: absolute; inset: -9px -4px; }
+.rv-desk-in:active:enabled { background: var(--pressed); }
+.rv-desk-in:disabled { opacity: 0.45; cursor: default; }
+.rv-desk-in svg { flex: none; width: 15px; height: 15px; }
+.rv-desk-in:focus-visible, .rv-desk-looks button:focus-visible { outline: 2px solid var(--rv-link); outline-offset: 2px; }
+
+/* What is around the file is out of sight and keeps its place in it: the tabs are where they were after. */
+.rv-bare { padding-right: env(safe-area-inset-right); padding-left: env(safe-area-inset-left); font-size: 15px; line-height: 21px; }
+.rv-bare :is(.rv-head, .rv-strip, .rkbar, .rv-back, .file > .rv-lead) { position: absolute; top: 0; right: 0; left: 0; visibility: hidden; }
+.rv-bare .rv-body { border-top: 0; }
+
+.rv-desk { position: relative; flex: 1; min-height: 0; }
+.rv-desk:not([data-look='off']) { background: var(--pressed); }
+.rv-desk-scroll { position: absolute; inset: 0; display: grid; grid-template: 100% / 100%; overflow: hidden; overscroll-behavior: contain; scrollbar-width: none; }
+.rv-desk-scroll::-webkit-scrollbar { display: none; }
+[data-look='full'] > .rv-desk-scroll { overflow: auto; }
+.rv-desk-size { position: relative; width: 100%; height: 100%; margin: auto; overflow: hidden; background: #fff; }
+.rv-desk-size > iframe { position: absolute; top: 0; left: 0; width: var(--rv-desk-w, 100%); max-width: none; height: var(--rv-desk-h, 100%); transform-origin: 0 0; }
+[data-look='all'] > .rv-desk-scroll > .rv-desk-size { overflow: visible; box-shadow: 0 0 0 1px var(--rv-edge), 0 6px 20px rgb(0 0 0 / 12%); }
+[data-look='all'] > .rv-desk-scroll > .rv-desk-size > iframe { transform: scale(var(--rv-desk-by)); }
+.rv-desk-pick { position: absolute; inset: 0; cursor: zoom-in; -webkit-tap-highlight-color: transparent; }
+/* What was in sight before: over a page, which is light whatever the theme. */
+.rv-desk-seen { position: absolute; border: 2px solid #2a6bd1; border-radius: 5px; background: rgb(42 107 209 / 10%); }
+.rv-desk-tip { position: absolute; right: 0; left: 0; font-size: 14px; text-align: center; color: var(--muted-foreground); }
+.rv-desk-hint { position: absolute; bottom: 14px; left: 50%; padding: 7px 14px; border-radius: 99px; background: rgb(29 29 29 / 88%); color: #fff; font-size: 14px; white-space: nowrap; opacity: 0; translate: -50% 0; transition: opacity 0.25s; pointer-events: none; }
+.rv-desk-hint[data-on] { opacity: 1; }
+
+.rv-desk-bar > .rv-b { height: 46px; padding: 0 13px; border-radius: 12px; font-size: 15px; }
+.rv-desk-bar > .rv-b svg { width: 17px; height: 17px; }
+.rv-desk-bar > .rv-b:first-child { gap: 3px; padding-left: 9px; }
+.rv-desk-looks { display: flex; flex: 1; min-width: 0; height: 46px; padding: 3px; border-radius: 12px; background: var(--pressed); }
+.rv-desk-looks button { flex: 1; min-width: 0; border-radius: 9px; font-size: 15px; font-weight: 500; color: var(--muted-foreground); cursor: pointer; }
+.rv-desk-looks button[aria-pressed='true'] { background: var(--card); color: var(--foreground); font-weight: 600; box-shadow: 0 1px 2px rgb(0 0 0 / 18%); }
+[data-theme='dark'] .rv-desk-looks button[aria-pressed='true'] { background: #5c5c5c; }
+/* On its side a phone has no height to spare. */
+@media (max-height: 499px) {
+  .rv-bare .rv-bar { padding-block: 5px max(5px, calc(env(safe-area-inset-bottom) - 8px)); }
+  .rv-bare .rv-bar > :is(.rv-b, .rv-desk-looks) { height: 38px; }
+  .rv-bare .mk-bar p { display: flex; align-items: center; gap: 12px; height: 38px; padding: 0; }
+}
+
 /* ── The phone: at the top only what one reads, at the bottom only what one presses ── */
 @media (max-width: 639px) {
   .rv-viewer { --rv-x: 16px; font-size: 15px; line-height: 21px; }
@@ -319,19 +376,6 @@
   .rv-body .md { padding-top: 16px; }
   .md > .rv-lead { margin: -16px calc(-1 * var(--rv-x)) 14px; }
   .file > .rv-lead { flex: none; max-height: 32dvh; overflow-y: auto; }
-
-  .rv-bar { display: flex; flex: none; align-items: center; gap: 10px; margin-bottom: calc(-1 * env(safe-area-inset-bottom)); padding: 9px 12px max(12px, env(safe-area-inset-bottom)); border-top: 1px solid var(--rule); background: var(--card); }
-  .rv-bar .rv-dec { flex: 1 1 0; min-width: 0; height: 46px; border-radius: 12px; }
-  .rv-bar .rv-dec .d { flex: 1 1 63px; gap: 4px; min-width: 0; padding: 0; font-size: 15px; }
-  .rv-bar .rv-dec .d.write { flex-basis: 80px; }
-  .rv-bar .rv-dec .d.shelve { flex-basis: 51px; }
-  .rv-bar .rv-dec > * + *::before { inset-block: 12px; }
-  .rv-bar .rv-dec > :first-child { border-radius: 11px 0 0 11px; }
-  .rv-bar .rv-dec > :last-child { border-radius: 0 11px 11px 0; }
-  .rv-bar .rv-dec > :only-child { border-radius: 11px; }
-  .rv-bar .end { width: 98px; height: 46px; padding: 0; border-radius: 12px; font-size: 15px; }
-  .rv-bar .count { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 99px; background: var(--foreground); color: var(--card); font-size: 12.5px; font-weight: 600; line-height: 1; }
-  .rv-bar .solid .count { background: var(--card); color: var(--foreground); }
 
   .rv-leave { inset: auto 0 0; width: 100%; max-width: none; max-height: 86%; padding: 12px 16px max(14px, env(safe-area-inset-bottom)); border-width: 1px 0 0; border-radius: 18px 18px 0 0; translate: none; animation: rv-rise 0.22s cubic-bezier(0.2, 0.8, 0.2, 1); }
   .rv-leave .top { display: flex; align-items: flex-start; gap: 8px; }
@@ -389,7 +433,7 @@
 @media (max-width: 359px) {
   .rv-bar .rv-ic { display: none; }
   .rv-bar .end { width: 90px; }
-  .rv-bar :is(.rv-dec .d, .end) { font-size: 14px; }
+  .rv-bar :is(.rv-dec .d, .end, .rv-b, .rv-desk-looks button) { font-size: 14px; }
 }
 
 /* ── Motion: only what has just changed, and short ── */

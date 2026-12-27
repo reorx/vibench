@@ -1,6 +1,7 @@
 import { expect, it } from '@vibench/test-kit';
+import type { ContextMakeup } from '@vibench/http';
 import { briefRange, uniqueCall } from '../src/domain/coordinator-context.ts';
-import { coordinatorProject, started } from './support/coordinator.ts';
+import { coordinatorProject, deviceId, started } from './support/coordinator.ts';
 
 it('reads only its own retained batch without changing read marks or duplicating delivery', async () => {
   const { server, host, project, user, dispatcher } = await coordinatorProject();
@@ -68,4 +69,66 @@ it('directory is read only and unknown session and malformed search fail closed'
   expect(await server.api.get(path + '/sessions/not-here')).toMatchObject({ status: 404 });
   expect(await server.api.post(path + '/search', { query: 'secret', extra: 1 })).toMatchObject({ status: 400 });
   expect(dispatcher.commandsNamed('session.start')).toHaveLength(0);
+});
+
+it('counts what a session holds on its device at each request, and says why it cannot', async () => {
+  const { server, host, project, user, dispatcher } = await coordinatorProject();
+  const id = await host.create(project.id, user),
+    other = await host.create(project.id, user);
+  const root = '/api/coordinators/' + id;
+  await server.api.post(root + '/messages', { text: '看一下' });
+  const { sessionId: sid } = (await dispatcher.waitForCommand('session.start')).payload;
+  await started(dispatcher, sid, { effort: 'high' });
+  await dispatcher.waitForCommand('session.send');
+  const path = root + '/context/sessions/' + sid + '/makeup';
+  const read = async () => (await server.api.get(path)).body as ContextMakeup;
+  const about = { agent: 'claude', effort: 'high', device: { id: deviceId, name: expect.any(String) } };
+  expect(await read()).toMatchObject({ ...about, state: 'empty', usedTokens: null });
+
+  const say = (id: string, tokens: number, ...content: object[]) =>
+    dispatcher.emit('event.session.message.assistant', {
+      sessionId: sid,
+      payload: { message: { type: 'assistant', message: { id, model: 'claude-sonnet-5-5', usage: { input_tokens: tokens }, content } } },
+    } as never);
+  say('a', 1000, { type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'ls kb' } });
+  dispatcher.emit('event.session.message.assistant', {
+    sessionId: sid,
+    payload: {
+      message: {
+        type: 'user',
+        message: { content: [{ type: 'tool_result', tool_use_id: 't1', content: 'x'.repeat(2200) }] },
+      },
+    },
+  } as never);
+  const { seq } = say('b', 3000);
+  await dispatcher.waitForAck(sid, seq);
+  const marks = await server.api.get(root);
+  const answer = await read();
+  if (answer.state !== 'available') throw Error(answer.state);
+  expect(answer).toMatchObject({ ...about, usedTokens: 3000, tools: [{ name: 'Bash', calls: 1 }] });
+  expect(answer.tools[0]!.largest[0]!.text).toBe('ls kb');
+  const { start, input, output, summary, tools } = answer;
+  expect(start.tokens + input + output + summary + tools.reduce((n, t) => n + t.tokens, 0)).toBe(3000);
+
+  dispatcher.timeOut('sessions.context');
+  expect(await read()).toMatchObject({ ...about, state: 'timeout', usedTokens: null, windowTokens: null });
+  dispatcher.on('sessions.context', ({ name }) => ({
+    kind: 'result',
+    name,
+    ok: false,
+    error: { code: 'store_unavailable', message: 'cannot read events' },
+  }));
+  expect((await read()).state).toBe('failed');
+  const asked = dispatcher.commandsNamed('sessions.context').length;
+  expect(await server.api.get('/api/coordinators/' + other + '/context/sessions/' + sid + '/makeup')).toMatchObject({
+    status: 404,
+  });
+  expect(dispatcher.commandsNamed('sessions.context')).toHaveLength(asked);
+  const after = await server.api.get(root);
+  const readMark = (page: typeof marks) => (page.body as { readSeq: unknown }).readSeq;
+  expect(readMark(after)).toEqual(readMark(marks));
+  expect(dispatcher.commandsNamed('session.start')).toHaveLength(1);
+  expect(dispatcher.commandsNamed('session.send')).toHaveLength(1);
+  await dispatcher.close();
+  expect(await read()).toMatchObject({ ...about, state: 'offline', usedTokens: null });
 });

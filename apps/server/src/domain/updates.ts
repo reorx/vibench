@@ -98,8 +98,8 @@ const PUSH_MS = 1000;
 /** The updater puts away what is left after it has said how the update ended. */
 const LEAVING_MS = 5000;
 
-const RECOVER = 'vibench upgrade --recover';
-const UPGRADE = 'vibench upgrade';
+const RECOVER = '~/.vibench/bin/vibench upgrade --recover';
+const UPGRADE = '~/.vibench/bin/vibench upgrade';
 const OWN_BUILD = '这是自己编译的版本，不能从网页更新。';
 
 /** What `__update start` and `cancel` answer (apps/cli/src/admin/updater.ts). */

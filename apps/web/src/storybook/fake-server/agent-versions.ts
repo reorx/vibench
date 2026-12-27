@@ -45,7 +45,7 @@ export function agentVersionCalls(stage: Stage): Pick<ApiClient, 'listAgentVersi
     listAgentVersions: (deviceId) =>
       stage.answer('listAgentVersions', () => {
         stage.device(deviceId);
-        return (['claude', 'codex', 'agy'] as const).map((agent) => view(deviceId, agent));
+        return (['claude', 'codex', 'agy', 'pi'] as const).map((agent) => view(deviceId, agent));
       }),
     updateAgent: (deviceId, agent) =>
       stage.answer('updateAgent', () => {

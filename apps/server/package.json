@@ -33,6 +33,7 @@
     "@vibench/home": "workspace:*",
     "@vibench/http": "workspace:*",
     "@vibench/noise": "workspace:*",
+    "@vibench/perf": "workspace:*",
     "@vibench/prompts": "workspace:*",
     "@vibench/protocol": "workspace:*",
     "@vibench/sessions": "workspace:*",

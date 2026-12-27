@@ -72,6 +72,8 @@ export type PageSays =
   | { type: 'opened'; id: string; box: Box }
   /** Where the open place is now, null when it is not on the page, and the marks that are not. */
   | { type: 'moved'; box: Box | null; away: readonly string[] }
+  /** Two fingers went on where nothing of the page scrolls any further: by so much, for what the frame stands in. */
+  | { type: 'panned'; left: number; top: number }
   /** Escape was pressed in the page: while marking, or when the page had no use for it itself. */
   | { type: 'escaped' }
   /** png null: it could not be drawn. partial: a style or a picture of the page could not be read. */
@@ -173,8 +175,9 @@ export function readViewerSaid(data: unknown): ViewerSays | undefined {
 export function readPageSaid(data: unknown): PageSays | undefined {
   const said = isShape(data) ? data.vibenchMark : undefined;
   if (!isShape(said)) return undefined;
-  const { type, fresh, place, box, id, away, request, png, width, height, partial } = said;
+  const { type, fresh, place, box, id, away, left, top, request, png, width, height, partial } = said;
   if (type === 'ready' || type === 'escaped') return { type };
+  if (type === 'panned' && isNumber(left) && isNumber(top)) return { type, left, top };
   if (type === 'picked' && isFlag(fresh) && isPagePlace(place) && isBox(box))
     return { type, fresh, place: placeOf(place), box: boxOf(box) };
   if (type === 'opened' && isId(id) && isBox(box)) return { type, id, box: boxOf(box) };

@@ -6,6 +6,8 @@ import { afterAll, describe, expect, it } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import {
   appendFileSync,
+  constants,
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -197,6 +199,57 @@ describe('openDeviceStore', () => {
     expect(copy.query('SELECT id FROM as_sessions').all()).toEqual([{ id: 'as_1' }]);
     expect(names(copy, 'table')).not.toContain('as_extra');
     copy.close();
+  });
+
+  it.each([true, false])('migration keeps the last WAL write in a standalone backup (clone supported: %s)', (clone) => {
+    const path = place();
+    const previous = DEVICE_MIGRATIONS.slice(0, -1);
+    const first = ready(open(path, { migrations: previous }));
+    const reader = new Database(path, { readonly: true });
+    reader.query('SELECT id FROM as_sessions').all();
+    addSession(first.client, 'as_last');
+    first.close();
+    expect(statSync(`${path}-wal`).size).toBeGreaterThan(0);
+    const { out, log } = lines();
+    const attempts: number[] = [];
+    const store = ready(
+      openDeviceStore(path, {
+        log,
+        now: () => AT,
+        clone: (source, target, flags) => {
+          attempts.push(flags);
+          if (!clone) throw new Error('no file cloning');
+          copyFileSync(source, target);
+        },
+      }),
+    );
+    reader.close(true);
+    store.close();
+    expect(attempts).toEqual([constants.COPYFILE_FICLONE_FORCE | constants.COPYFILE_EXCL]);
+    expect(out.join(' ')).toMatch(/device store opened .*"readMs":\d+/);
+    const backup = `${path}.bak-${STAMP}-before-${DEVICE_MIGRATIONS.at(-1)!.name}`;
+    expect(mode(backup)).toBe(0o600);
+    expect(existsSync(`${backup}-wal`)).toBe(false);
+    expect(existsSync(`${backup}-shm`)).toBe(false);
+    const copy = new Database(backup, { readonly: true });
+    expect(copy.query('SELECT id FROM as_sessions').all()).toEqual([{ id: 'as_last' }]);
+    expect(copy.query('SELECT name FROM __device_migrations ORDER BY name').all()).toEqual(
+      previous.map(({ name }) => ({ name })),
+    );
+    copy.close(true);
+  });
+
+  it('a failed backup leaves the existing backup and the migration history alone', () => {
+    const path = place();
+    ready(open(path, { migrations: DEVICE_MIGRATIONS.slice(0, -1) })).close();
+    const backup = `${path}.bak-${STAMP}-before-${DEVICE_MIGRATIONS.at(-1)!.name}`;
+    writeFileSync(backup, 'keep');
+    const result = open(path);
+    expect(result.state === 'unavailable' && result.reason).toStartWith('backup_failed:');
+    expect(readFileSync(backup, 'utf8')).toBe('keep');
+    const client = new Database(path);
+    expect(client.query('SELECT name FROM __device_migrations').all()).toHaveLength(DEVICE_MIGRATIONS.length - 1);
+    client.close(true);
   });
 
   it('a store of the fifth period is backed up, then migrated with the real migrations: its rows keep, the new columns are defaults', () => {

@@ -62,6 +62,8 @@ import type {
   CoordinatorGuidelinesInput,
   CoordinatorRenameResponse,
   CoordinatorRetryResponse,
+  CoordinatorToolDecisionInput,
+  CoordinatorToolDecisionResponse,
   CoordinatorRouterModelInput,
   CoordinatorRouterInterruptInput,
   CoordinatorRouterThresholdInput,
@@ -326,6 +328,7 @@ function requestFailure(method: string, error: unknown): RequestFailure {
 }
 
 export interface ApiClientOptions {
+  measure?: (method: string, path: string, sendId?: string) => ((response?: Response) => void) | undefined;
   /** Capture the login generation before the request. Only classified failures leave the client. */
   observeFailure?: () => ((failure: RequestFailure) => void) | undefined;
   /** The version gate's fetch in the app: it adds the versions and checks every response before it comes back. */
@@ -341,7 +344,7 @@ export interface ItemsQuery {
   limit?: number;
 }
 
-import type { ContextDirectory, ContextPage, ContextRecord, ContextSearch, ContextRow } from '@vibench/http';
+import type { ContextDirectory, ContextMakeup, ContextPage, ContextRecord, ContextSearch, ContextRow } from '@vibench/http';
 export type ApiClient = ReturnType<typeof createApiClient>;
 
 /** The server's HTTP API, see kb/docs/server-api.md. */
@@ -399,6 +402,10 @@ export function createApiClient(options: ApiClientOptions = {}) {
       path.endsWith('/read') ||
       path.startsWith('/api/stream/');
     const observe = probe ? undefined : options.observeFailure?.();
+    const message = body as { sendId?: string; text?: string } | undefined;
+    const session = message?.text && /^\/api\/sessions\/([^/]+)\/(?:messages|resume)$/.exec(path);
+    const sendId = session ? session[1] : path.endsWith('/messages') ? message?.sendId : undefined;
+    const finish = options.measure?.(method, path, sendId);
     let response: Response | undefined;
     try {
       response = await send(method, path, body, undefined, signal, onSent);
@@ -409,16 +416,28 @@ export function createApiClient(options: ApiClientOptions = {}) {
       if (!signal?.aborted && !(failure instanceof DOMException && failure.name === 'AbortError'))
         observe?.(requestFailure(method, failure));
       throw failure;
+    } finally {
+      finish?.(response);
     }
   }
 
+  async function raw(method: 'GET' | 'HEAD', path: string, headers?: Record<string, string>) {
+    const finish = options.measure?.(method, path);
+    let response: Response | undefined;
+    try {
+      response = await send(method, path, undefined, headers);
+      return response;
+    } finally {
+      finish?.(response);
+    }
+  }
   const get = <T>(path: string, signal?: AbortSignal) => request<T>('GET', path, undefined, signal);
   /**
    * The text at `path` up to `limit` bytes, and whether more follows: asked for only that far and one
    * byte more (Range), and read no further whatever comes. An empty file has no range to give (416).
    */
   const readText = async (path: string, limit: number) => {
-    const response = await send('GET', path, undefined, { range: `bytes=0-${limit}` }).catch((error: unknown) => {
+    const response = await raw('GET', path, { range: `bytes=0-${limit}` }).catch((error: unknown) => {
       if (error instanceof ApiError && error.status === 416) return undefined;
       throw error;
     });
@@ -457,6 +476,16 @@ export function createApiClient(options: ApiClientOptions = {}) {
     login: async (username: string, password: string) =>
       (await post<{ user: User }>('/api/auth/login', { username, password })).user,
     reportPage: (body: import('@vibench/http').UsagePageRequest) => post<void>('/api/usage/pages', body),
+    // Through the version gate, without instrumenting this request or triggering login UI on failure.
+    reportPerformance: async (rows: import('@vibench/http').PagePerformance) => {
+      const response = await fetchImpl('/api/perf/page', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(rows),
+      });
+      if (!response.ok) await response.body?.cancel();
+    },
     logout: () => post<void>('/api/auth/logout'),
     getUpdate: () => get<UpdateStatus>('/api/update'),
     /** Asks the release list now, up to 15 seconds; that it could not be read is in the status. */
@@ -766,6 +795,7 @@ export function createApiClient(options: ApiClientOptions = {}) {
           get<ContextPage>(session(sid) + queryString(q), signal),
         record: (sid: string, key: string, cursor?: number) =>
           get<ContextRecord>(session(sid) + '/records/' + encodeURIComponent(key) + queryString({ cursor }), signal),
+        makeup: (sid: string) => get<ContextMakeup>(session(sid) + '/makeup', signal),
         call: (seq: number) => get<ContextRow>(base + '/calls/' + seq, signal),
         search: (input: ContextSearch) => request<ContextPage>('POST', base + '/search', input, signal),
       };
@@ -842,7 +872,7 @@ export function createApiClient(options: ApiClientOptions = {}) {
     // A Worker's input can outlive the Thread page with the upload. Read the snapshot's
     // own headers (http/file-headers.ts), never infer a preview type from a path in a message.
     coordinatorFileInfo: async (id: string, fileId: string) => {
-      const { headers } = await send('HEAD', `${coordinatorPath(id)}/files/${encodeURIComponent(fileId)}`);
+      const { headers } = await raw('HEAD', `${coordinatorPath(id)}/files/${encodeURIComponent(fileId)}`);
       const disposition = headers.get('content-disposition') ?? '';
       const encoded = /"; filename\*=UTF-8''(.+)$/.exec(disposition)?.[1];
       const name = encoded ? decodeURIComponent(encoded) : /; filename="([^"]+)"$/.exec(disposition)?.[1];
@@ -853,7 +883,7 @@ export function createApiClient(options: ApiClientOptions = {}) {
     },
     /** The bytes of one, whole. */
     readCoordinatorFile: async (id: string, fileId: string): Promise<Blob> => {
-      const response = await send('GET', `${coordinatorPath(id)}/files/${encodeURIComponent(fileId)}`);
+      const response = await raw('GET', `${coordinatorPath(id)}/files/${encodeURIComponent(fileId)}`);
       return response.blob().catch((error: unknown) => {
         throw bodyFailure(response, error);
       });
@@ -896,6 +926,11 @@ export function createApiClient(options: ApiClientOptions = {}) {
     /** Stops the block the Router is on; 409 coordinator_router_not_processing when it waits or has stopped. */
     interruptCoordinatorRouter: (id: string, input: CoordinatorRouterInterruptInput) =>
       post<CoordinatorRetryResponse>(`${coordinatorPath(id)}/router/interrupt`, input),
+    decideCoordinatorTool: (id: string, key: string, input: CoordinatorToolDecisionInput) =>
+      post<CoordinatorToolDecisionResponse>(
+        `${coordinatorPath(id)}/tool-confirmations/${encodeURIComponent(key)}`,
+        input,
+      ),
     retryCoordinatorRouter: (id: string) => post<CoordinatorRetryResponse>(`${coordinatorPath(id)}/router/retry`),
 
     // ---- issues ----
@@ -1112,7 +1147,7 @@ export function createApiClient(options: ApiClientOptions = {}) {
       ),
     /** Its file, whole: the same bytes always. */
     readNotificationSound: async (id: string): Promise<ArrayBuffer> => {
-      const response = await send('GET', notificationSoundPath(id));
+      const response = await raw('GET', notificationSoundPath(id));
       return response.arrayBuffer().catch((error: unknown) => {
         throw bodyFailure(response, error);
       });

@@ -19,7 +19,7 @@ function fixture(name: string): any {
 }
 
 describe('sessions.* commands', () => {
-  it('keeps the eleven stateful commands and one read with no replay key', () => {
+  it('keeps the eleven stateful commands and two reads with no replay key', () => {
     expect(COMMAND_NAMES.filter((name) => name.startsWith('sessions.'))).toEqual([
       'sessions.open',
       'sessions.send',
@@ -33,12 +33,49 @@ describe('sessions.* commands', () => {
       'sessions.add_request',
       'sessions.forget',
       'sessions.inspect',
+      'sessions.context',
     ]);
     expect(fixture('command.sessions.inspect').payload).not.toHaveProperty('commandId');
     expect(fixture('command.sessions.open').payload.sessionId).toEqual(expect.any(String));
     expect(fixture('command.sessions.send').payload.inputId).toEqual(expect.any(String));
     expect(fixture('command.sessions.interrupt').payload.commandId).toEqual(expect.any(String));
     expect(fixture('command.sessions.stop').payload.commandId).toEqual(expect.any(String));
+  });
+
+  it('reads only one session, without options or a replay key, and limits the previews', () => {
+    const read = fixture('command.sessions.context');
+    expect(commandSchema.parse(read).payload).toEqual({ sessionId: 'ses_test' });
+    read.payload.commandId = 'extra';
+    expect(commandSchema.safeParse(read).success).toBe(false);
+    const answer = fixture('result.sessions.context');
+    expect(dispatcherMessageSchema.parse(answer)).toEqual(answer);
+    answer.payload.tools[0].largest[0].text = 'x'.repeat(201);
+    expect(dispatcherMessageSchema.safeParse(answer).success).toBe(false);
+  });
+
+  it('preserves Claude tool selection only on full, non-plan Claude starts', () => {
+    const message = fixture('command.sessions.open.router');
+    const options = message.payload.options;
+    const tools = { search: true, without: Array(20).fill('Workflow') };
+    options.launch = { claudeTools: tools };
+    expect(commandSchema.parse(message)).toEqual(message);
+    for (const agent of ['codex', 'agy', 'pi']) {
+      options.agent = agent;
+      expect(commandSchema.safeParse(message).success).toBe(false);
+    }
+    options.agent = 'claude';
+    for (const extra of [{ planMode: true }, { permissions: 'read' }]) {
+      options.launch = { claudeTools: tools, ...extra };
+      expect(commandSchema.safeParse(message).success).toBe(false);
+    }
+  });
+
+  it('accepts only a bounded list of built-in tool names, never permission rules or MCP tools', () => {
+    const message = fixture('command.sessions.open.router');
+    for (const without of [['Bash(git *)'], ['mcp__x__Y'], [''], Array(21).fill('Read')]) {
+      message.payload.options.launch.claudeTools = { without };
+      expect(commandSchema.safeParse(message).success).toBe(false);
+    }
   });
 
   it('requires a native object or explicit null for cancellation', () => {

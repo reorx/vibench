@@ -1,5 +1,6 @@
 import { ATTACHMENTS_PER_ISSUE } from '@vibench/connection/attachments';
 import { UnconfirmedResponseError } from './api/client.ts';
+import { operations } from './page-operations.ts';
 import type { CoordinatorMessageInput, Item, UserMessageItem } from './api/types.ts';
 import { keptAttachments } from './attachments.ts';
 import { type DraftContent, fromKept, keptOf, release, workerDraftKey } from './coordinator-draft.ts';
@@ -269,6 +270,7 @@ export function createOutbox(options: OutboxOptions): Outbox {
     send: (id, { text, attachments, reply }, to) => {
       const key = to ? workerDraftKey(id, to.name) : id;
       const sendId = options.newId();
+      operations.begin('message', sendId);
       const row: Outgoing = {
         text,
         attachments,

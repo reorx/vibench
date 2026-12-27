@@ -11,12 +11,17 @@ survey = here.parent / 'survey'
 src = survey / 'src'
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(here.parent))
+from blog.build import published
 from docs.build import OUT, source_hash
 
 stamp = OUT / '.source-hash'
 docs = ['docs.css', 'docs.js', *(p.stem + '.html' for p in (OUT.parent / 'pages').glob('*.md'))]
 if not stamp.exists() or stamp.read_text().strip() != source_hash() or not all((OUT / name).is_file() for name in docs):
     sys.exit('文档缺失、过期或仍为 draft，请先运行 uv run landing-design/docs/build.py')
+
+blog = published()
+if blog is None:
+    sys.exit('博客还没有文章或已过期：先运行 uv run landing-design/blog/build.py。没有文章时不能拼站，首页和文档的「博客」会点开空页')
 
 sys.path.insert(0, str(site))
 from build import fonts_css, strip_css
@@ -39,6 +44,9 @@ dist.mkdir()
 (dist / 'docs').mkdir()
 for name in docs:
     shutil.copyfile(OUT / name, dist / 'docs' / name)
+for name, file in blog.items():
+    (dist / 'blog' / name).parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(file, dist / 'blog' / name)
 (dist / 'index.html').write_text(home)
 (dist / 'survey.html').write_text(html.replace('NOSCRIPT', form['copy']['noscript']['text']))
 (dist / 'survey.css').write_text(css)

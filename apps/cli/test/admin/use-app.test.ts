@@ -311,7 +311,7 @@ describe('CLI guards and argument parsing for service use-app', () => {
   test('help lists vibench service use-app [--undo]', async () => {
     const all = await run(['help', '--all'], {});
     expect(all.code).toBe(0);
-    expect(all.stdout).toContain('vibench service use-app [--undo]');
+    expect(all.stdout).toContain('~/.vibench/bin/vibench service use-app [--undo]');
   });
 });
 
@@ -1250,6 +1250,6 @@ describe('vibench service use-app --undo (switching back from Vibench.app to CLI
 test('a proxy alone is not a pairing and the existing file is not reported missing', async () => {
   const host = setupInstalled({ plistMode: 'cli' });
   writeFileSync(host.ctx.paths.dispatcherToml, 'claude_proxy = "none"');
-  await expect(useAppCommand(host.ctx)).rejects.toThrow('本机尚未配对 Dispatcher，请先运行 vibench setup。');
+  await expect(useAppCommand(host.ctx)).rejects.toThrow('本机尚未配对 Dispatcher，请先运行 ~/.vibench/bin/vibench setup。');
   expect(host.services.calls).toEqual([]);
 });

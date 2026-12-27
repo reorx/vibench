@@ -77,7 +77,7 @@ export function deriveView(event: SessionEvent, context: ViewContext): DerivedVi
       if (method === 'session/update' && isRecord(params.update)) updateView(view, params.update, context);
       if (method === 'vibench/turnStarted') turnStarted(view, params, context);
       if (method === 'vibench/turnEnded') turnEnded(view, params);
-      if (method === 'vibench/compacted') {
+      if (isCompaction(method)) {
         view.compaction = { state: 'done', key: String(params.turnId) };
         // The last number agy gave is the compaction's own call: what is left is known at the next one.
         view.contextUsage = { usedTokens: null };
@@ -168,7 +168,7 @@ function finishTool(view: DerivedView, update: Json, context: ViewContext): void
 }
 
 /** agy opens a session with 0 used, resumed ones too: that says nothing of what is in the context. */
-function contextUsage({ used, size }: Json): ContextUsagePatch | undefined {
+export function contextUsage({ used, size }: Json): ContextUsagePatch | undefined {
   return isPositive(used) && isPositive(size) ? { usedTokens: used, windowTokens: size } : undefined;
 }
 
@@ -217,7 +217,11 @@ function asMcpCall(update: Json, servers: ViewContext['mcpServers']): Json {
   };
 }
 
-function toolSummary(update: Json): string {
+export function isCompaction(method: unknown) {
+  return method === 'vibench/compacted';
+}
+
+export function toolSummary(update: Json): string {
   const { name, title } = update;
   const input = inputOf(update);
   const said = (typeof title === 'string' && oneLine(title)) || oneLine(String(name));

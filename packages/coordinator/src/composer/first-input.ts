@@ -8,6 +8,10 @@ import { assignedWorkerTasks } from '../components/tasks.ts';
 import { worktreesFor } from '../worktrees/device.ts';
 import { worktreeKey, worktreeRow } from '../worktrees/records.ts';
 import { ROUTER_MCP, withBackground, workerMcpPath } from './launch.ts';
+
+// These rarely used built-ins cost several thousand tokens in every full Worker (kb/docs/session-context).
+const UNUSED_CLAUDE_TOOLS = ['Workflow', 'ScheduleWakeup', 'ListAgents'];
+
 type WorkerFields = Pick<
   typeof crdWorkers.$inferSelect,
   'name' | 'role' | 'canWriteTasks' | 'readOnly' | 'independentCheck' | 'fullContext' | 'worktree'
@@ -82,6 +86,7 @@ export function workerComposer(tx: Tx, id: string, host: Pick<CoordinatorsHost, 
           loadSettings: true,
           interactive: false,
           ...(worker.agent === 'claude' ? { mcpStrict: restricted } : {}),
+          ...(worker.agent === 'claude' && !restricted ? { claudeTools: { without: [...UNUSED_CLAUDE_TOOLS] } } : {}),
           mcpServers: [{ name: ROUTER_MCP, path: workerMcpPath(id, worker), required: restricted }],
         },
       };

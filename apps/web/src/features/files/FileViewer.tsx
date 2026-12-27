@@ -66,6 +66,7 @@ import {
   PreviewThumb,
   usePreview,
 } from './hosted-files.tsx';
+import { DeskView } from './DeskView.tsx';
 import { fileShown, isMarkablePage, Markable, useMarksOver, usePageMarks } from './markable.ts';
 import { type FileSource, issueSource, type SourceBundle, type ViewedFile } from './source.ts';
 
@@ -446,7 +447,7 @@ function leftField(viewer: HTMLElement | null): boolean {
 /**
  * The viewer over files from anywhere (source.ts): an issue's (FileDialog) or a Coordinator's. Escape closes it, once
  * nothing in it is left that takes the key.
- * `head`, `bar`, `markdown`, `body`, `trail`, `frame`, `onEscape`: what a Coordinator's Artifact is reviewed with
+ * `head`, `bar`, `markdown`, `body`, `trail`, `frame`, `onEscape`, `bare`: what a Coordinator's Artifact is reviewed with
  * (features/coordinator/CoordinatorFileViewer.tsx). A file whose content was cleared says so, reads nothing and has no
  * buttons for what is gone.
  */
@@ -463,6 +464,7 @@ export function SourceDialog({
   trail: given,
   frame = (body) => body,
   onEscape,
+  bare = false,
 }: {
   sources: FileSource[];
   index: number;
@@ -490,6 +492,8 @@ export function SourceDialog({
   frame?: (body: ReactNode) => ReactNode;
   /** Asked before Esc closes the viewer: true when something open in it took the key. */
   onEscape?: () => boolean;
+  /** The file has the whole viewer: what is around it is out of sight, and there still. */
+  bare?: boolean;
 }) {
   const own = useState<Trail>({ index, paths: [] });
   const [trail, setTrail] = given ?? own;
@@ -561,7 +565,7 @@ export function SourceDialog({
           onEscapeKeyDown={(event) => {
             if (!drawerEscape(event) || onEscape?.() || leftField(panel.current)) event.preventDefault();
           }}
-          className={cn(VIEWER_FRAME, drawnHead && 'rv-viewer')}
+          className={cn(VIEWER_FRAME, drawnHead && 'rv-viewer', bare && 'rv-bare')}
         >
           {drawnHead ?? (
           <div
@@ -773,15 +777,17 @@ function PageFrame({ name, src, markSrc = src, ...data }: { name: string; src: s
   const marked = useContext(Markable) !== undefined;
   const shown = usePageMarks(frame);
   return (
-    <iframe
-      ref={frame}
-      title={`${name} 的页面`}
-      src={marked ? markSrc : src}
-      sandbox="allow-scripts"
-      onLoad={shown}
-      className="min-h-0 w-full flex-1 bg-white"
-      {...data}
-    />
+    <DeskView>
+      <iframe
+        ref={frame}
+        title={`${name} 的页面`}
+        src={marked ? markSrc : src}
+        sandbox="allow-scripts"
+        onLoad={shown}
+        className="min-h-0 w-full flex-1 bg-white"
+        {...data}
+      />
+    </DeskView>
   );
 }
 

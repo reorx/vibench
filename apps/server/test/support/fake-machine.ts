@@ -10,6 +10,7 @@ import {
 } from '@vibench/protocol';
 import {
   asOutbox,
+  contextMakeup,
   inspectEvents,
   asSessions,
   asSync,
@@ -134,6 +135,11 @@ export class FakeMachine {
     if (command.name === 'sessions.inspect')
       return { ok: true, value: inspectEvents(this.db, this.id, command.payload, Date.now()) };
     return this.device.command(command.name as DeviceCommandName, command.payload as CommandPayload<DeviceCommandName>);
+  }
+
+  /** sessions.context reads the store in steps, so it answers later than the others. */
+  context(sessionId: string) {
+    return contextMakeup(this.db, this.id, sessionId, this.now().getTime());
   }
 
   /** Whether the session runs here. */

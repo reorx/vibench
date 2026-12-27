@@ -54,10 +54,10 @@ export interface AdminContext {
   pollMs?: number;
   /**
    * Test-only: shorter ones than an update takes: before each new try of a download, for a stalled one, before the services
-   * stop. `stallBytes`: fewer in a second than this is standing still (curl goes by the last seconds' average, so with the
+   * stop, for reading a coordinator.yaml. `stallBytes`: fewer in a second than this is standing still (curl goes by the last seconds' average, so with the
    * one byte of an update it takes several seconds to see it).
    */
-  waits?: { retries?: number[]; stallSeconds?: number; stallBytes?: number; beforeStop?: number };
+  waits?: { retries?: number[]; stallSeconds?: number; stallBytes?: number; beforeStop?: number; readConfig?: number };
 }
 
 /** Before setup or upgrade changes or downloads anything. */

@@ -111,7 +111,9 @@ export function summaryView(record: DemoCoordinator, full = false): CoordinatorS
       ? [...(routerNeedsUser(work) ? [{ kind: 'router' as const, since: router.since }] : []), ...asked, ...flags]
       : [];
   const entries = sorted(record);
+  const pending = record.toolConfirmations?.filter((r) => r.phase === 'pending').length;
   return {
+    ...(pending ? { pendingToolConfirmations: pending } : {}),
     id: record.id,
     readSeq: record.readSeq ?? null,
     settledReply: record.settledReply ?? null,
@@ -148,6 +150,7 @@ export function metaView(record: DemoCoordinator): CoordinatorDetail['meta'] {
   return {
     projectId: record.projectId,
     deviceId: record.deviceId,
+    ...(record.toolConfirmations?.length ? { toolConfirmations: record.toolConfirmations } : {}),
     cwd: work.where.cwd,
     state: work.life.state,
     createdAt: record.createdAt,

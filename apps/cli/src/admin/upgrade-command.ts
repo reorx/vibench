@@ -1,6 +1,7 @@
 // `vibench upgrade` at a terminal (kb/plans/2026-12-23-in-app-update/updater.md P3): gets the new version and checks it
 // here, asks, then has the updater (updater.ts) restart into it, which goes on when the terminal is closed. In this
 // process, as before there was an updater, with VIBENCH_UPGRADE_FOREGROUND=1 or where launchd does not take the job.
+import { CLI } from '../display-command.ts';
 import { basename, resolve } from 'node:path';
 import { readFileSync } from 'node:fs';
 import { devicesNamed, programsFor, updatePaths } from '@vibench/home';
@@ -216,7 +217,7 @@ async function confirmed(ctx: AdminContext, staged: Staged, yes: boolean): Promi
     await confirmStop(io, `升级 ${from} → ${version}${detail}`, yes);
   } catch (error) {
     if (staged.root === updatePaths(paths.root).ready)
-      io.err('已下载好，之后在网页上点「重启更新」，或再运行 `vibench upgrade`\n');
+      io.err(`已下载好，之后在网页上点「重启更新」，或再运行 \`${CLI} upgrade\`\n`);
     else dropStaged(staged.root);
     throw error;
   }

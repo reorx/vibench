@@ -1,3 +1,4 @@
+import { kept } from '../kept.ts';
 import { and, eq, isNotNull, isNull } from 'drizzle-orm';
 import { crdAttachments, crdEntries, type WorkerSessionRow } from '../schema.ts';
 import { among, type BackgroundTaskDetail, type Blocked, type SessionState } from '@vibench/sessions';
@@ -232,7 +233,11 @@ export function hideWorkerText(tx: Tx, worker: WorkerRow): boolean {
 export function workersWithHiddenText(tx: Tx, id: string, workers: WorkerRow[]): Set<string> {
   const names = (rows: WorkerRow[]) => rows.map((row) => row.name);
   const others = names(workers.filter((worker) => !worker.takenOverAt));
-  const received = others.length ? receivedPrivateAttachment(tx, id, others) : new Set();
+  const received = others.length
+    ? kept(tx, id, 'hidden:' + others.join(), ['crdAttachments', 'e:user.message', 'e:input'], () =>
+        receivedPrivateAttachment(tx, id, others),
+      )
+    : new Set();
   return new Set(names(workers.filter((worker) => worker.takenOverAt || received.has(worker.name))));
 }
 

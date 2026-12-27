@@ -18,7 +18,7 @@ tags:
 
 | 子命令 | 做什么 |
 |---|---|
-| `up [--logs <目录>] [--user <名字>] [--model <模型>] [--codex] [--agy] [--hosted] [--herdr-session <名字>] [--linux <x64\|arm64>] [--intel-mac] [--background-timeout <分钟>] [--idle-timeout <分钟>] [--coordinator-limits <JSON>]` | 编译 Dispatcher 和命令行，起三个进程，前台运行，约 10 秒就绪后打印地址、用户名（默认 `e2e`）、密码。日志在 `<--logs 给的目录，默认 apps/e2e/tmp>/<时间>/`。`--model` 只是 Claude 进程的回退值，会话的模型以页面或 API 的选择为准。`--background-timeout` 是 Server 的 `VIBENCH_BACKGROUND_TIMEOUT_MINUTES`（主回合结束后等后台任务的时限，正整数，默认 20），走查超时用 `1`。`--idle-timeout` 是 `VIBENCH_IDLE_TIMEOUT_MINUTES`（会话等你多久后释放进程，非负整数，0 不释放，默认 60），走查空闲释放用 `1`。`--coordinator-limits` 覆盖本次 Server 的 Coordinator 阈值，见下文。`--linux` 见「接入一台 Linux 设备」，`--intel-mac` 见「接入一台 Intel Mac 设备」，两个可以一起用。 |
+| `up [--logs <目录>] [--user <名字>] [--model <模型>] [--codex] [--agy] [--pi] [--pi-agent-dir <目录>] [--hosted] [--herdr-session <名字>] [--linux <x64\|arm64>] [--intel-mac] [--background-timeout <分钟>] [--idle-timeout <分钟>] [--coordinator-limits <JSON>]` | 编译 Dispatcher 和命令行，起三个进程，前台运行，约 10 秒就绪后打印地址、用户名（默认 `e2e`）、密码。日志在 `<--logs 给的目录，默认 apps/e2e/tmp>/<时间>/`。`--model` 只是 Claude 进程的回退值，会话的模型以页面或 API 的选择为准。`--background-timeout` 是 Server 的 `VIBENCH_BACKGROUND_TIMEOUT_MINUTES`（主回合结束后等后台任务的时限，正整数，默认 20），走查超时用 `1`。`--idle-timeout` 是 `VIBENCH_IDLE_TIMEOUT_MINUTES`（会话等你多久后释放进程，非负整数，0 不释放，默认 60），走查空闲释放用 `1`。`--coordinator-limits` 覆盖本次 Server 的 Coordinator 阈值，见下文。`--linux` 见「接入一台 Linux 设备」，`--intel-mac` 见「接入一台 Intel Mac 设备」，两个可以一起用。 |
 | `status [--json]` | 地址、账号、claude 版本、命令行路径（`--json` 的 `cli`）、Vibench 根目录（`vibenchHome`）、各进程、日志和临时目录。还在启动时等到就绪；没有环境时退出码 1。 |
 | `down` | 停掉全部进程，归档日志、数据库和 Agent 的会话记录，检查没有残留进程，删掉临时目录（连同临时仓库）。 |
 | `new-repo <名字>` / `new-dir <名字>` | 在临时目录建一个 git 仓库（`main`，一个提交）/ 一个普通目录，打印路径。Agent 只在这样的目录里运行。仓库的 `.git/info/exclude` 忽略顶层的 `tmp/`（worktree 共用）：本机全局的忽略规则进不了 Dispatcher 的独立 HOME，Agent 放在 `tmp/` 的草稿文件会让合并一直不干净。 |
@@ -29,7 +29,7 @@ tags:
 | `dispatcher start` / `restart` `[--logged-out]` | 启动并等设备在线。`--logged-out` 让 claude 用空的配置目录，相当于没登录。 |
 | `tunnel pause [秒]` / `resume` | Web 到 Server 的中继不通但不断，模拟手机的连接悄悄掉线。Server 和 Dispatcher 照常。 |
 | `server pause [秒]` / `resume` | SIGSTOP / SIGCONT 整个 Server。Dispatcher 每 20 秒 ping、60 秒收不到数据就重连。 |
-| `server kill` / `start` | SIGKILL Server：Dispatcher 和 Agent 照常，原生事件留在 Dispatcher 的设备库，重连后补推副本和通知。`start` 用同一端口、数据库和账号再起，等 Dispatcher 重连（退避最长约 30 秒）；输出接着写 `server-2.log`。 |
+| `server kill` / `start` | SIGKILL Server：Dispatcher 和 Agent 照常，原生事件留在 Dispatcher 的设备库，重连后补推副本和通知。`start` 用同一端口、数据库和账号再起，等 Dispatcher 重连（退避最长约 30 秒）；输出接着写 `server-2.log`。 `start --installed <版本>` 当作装着这个版本的安装版启动（`VIBENCH_VERSION`），会做只有安装版做的事，例如把旧写法的 `coordinator.yaml` 换成冒号；先核对库里每台设备报的 HOME 都是这次运行的 `agent-home`，不是就拒绝。之后不带它再 `start`，又是平常的 Server。 |
 | `check-transcripts --agent <claude\|codex> [--issue <标题>] [--expect <文件>]` | 见「check-transcripts」。 |
 | `passkey-link`、`relay …` | 只在 `up --hosted` 下有，见「托管模式」。 |
 
@@ -108,8 +108,8 @@ stack 首次启动在隔离目录 `agent-home/.agents/coordinator.yaml` 写入�
 |---|---|
 | `project <目录>` | 登记 `pnpm stack new-repo` 打印的仓库路径，打印项目 ID。 |
 | `defaults` | 打印 stack 账号保存的默认配置。 |
-| `defaults [--execute <Agent>/<Model>[/<Effort>]] [--review <Agent>/<Model>[/<Effort>]] [--verification <Agent>/<Model>[/<Effort>]]` | 先检查全部选项的格式和长度，再通过 `PUT /api/follow-up-agent-settings` 逐项保存，打印更新后的账号配置。 |
-| `new <项目 ID> [--in-project] [--model <Agent>/<Model>[/<Effort>]]` | 新建 Coordinator，打印其 ID。默认设置是 `isolated`，加 `--in-project` 则第一条 Router 会话在项目目录运行。 | 例如 `--model codex/sol/medium`。
+| `defaults [--execute <Agent>/<Model>[:<Effort>]] [--review <Agent>/<Model>[:<Effort>]] [--verification <Agent>/<Model>[:<Effort>]]` | 先检查全部选项的格式和长度，再通过 `PUT /api/follow-up-agent-settings` 逐项保存，打印更新后的账号配置。 |
+| `new <项目 ID> [--in-project] [--model <Agent>/<Model>[:<Effort>]]` | 新建 Coordinator，打印其 ID。默认设置是 `isolated`，加 `--in-project` 则第一条 Router 会话在项目目录运行。 | 例如 `--model codex/sol/medium`。
 | `config <文件> [--project <目录>]` | 将文件复制到 stack 隔离的主目录或指定测试项目的 `.agents/coordinator.yaml`，覆盖已有内容。 |
 | `say <ID> ['<一句话>'] [--file <路径>]... [--to <名字>] [--in-session] [--reactivate]` | 原样发送并打印含 `seq`、`to` 的 Thread entry。每个 `--file` 上传一个文件，按选项顺序随话发送；只发附件时可省略文字。Server 解析开头的 `@名字`，显式给的 `--to` 优先。`--in-session` 在 Worker 会话里发话，`--reactivate` 允许重新启用归档的 Worker。两者均须给 `--to`。文字以连字符开头时，把选项放在 `--` 前、文字放在 `--` 后。 |
 | `interrupt <ID> <名字>` | 请求打断 Worker 当前的回合，打印 `interrupt_requested` entry。回合怎么结束用 `worker` 核对。 |
@@ -131,7 +131,7 @@ stack 首次启动在隔离目录 `agent-home/.agents/coordinator.yaml` 写入�
 
 用 `show` 核对 `meta.preference` 和实际模型。改文件后已有 Coordinator 要执行 `reload`，已经运行的会话保留原选择。
 
-用 `pnpm coordinator-bench say` 请 Router 开 Worker。`open_worker` 接受名字和一段话，需要工作边界时用 `new_task` 一并建 Task，或附上已有的。试验台的 `worker` 从 Coordinator 的 HTTP 响应读取登记与会话列表。
+用 `pnpm coordinator-bench say` 请 Router 开 Worker。`open_worker` 接受名字和一段话，需要工作边界时用 `new_task_title` 和 `new_task_content` 一并建 Task，或附上已有的。试验台的 `worker` 从 Coordinator 的 HTTP 响应读取登记与会话列表。
 
 `watch` 每秒取一次数据，可能错过很短的状态。要核对 batch 尝试的起止时间和结果，用 `show`。`watch` 的「待送」表示 entry 的 `expects` 有值。
 
@@ -141,9 +141,9 @@ stack 首次启动在隔离目录 `agent-home/.agents/coordinator.yaml` 写入�
 
 发布 Coordinator 改动前或升级 Claude Code、Agent SDK 后，在仓库根目录运行 `pnpm --filter @vibench/e2e coordinator-smoke`。默认使用 Claude Sonnet，需有已登录的 Claude Code 和 HTTP(S) 代理，并安装 Playwright 的 Chromium（`pnpm --filter @vibench/e2e exec playwright install chromium`）。代理沿用 stack 的配置来源。命令以独立状态文件起一套 stack，用同一个 isolated Coordinator 和 `notes` Worker 走完 [八步](verification-steps.md#coordinator-的真实-sonnet-冒烟检查)。其中提醒使用真实的三分钟，全程上限 30 分钟。
 
-`--agent claude|codex|agy` 选择主会话和 Worker。Codex 用 `gpt-6.2-sol/medium`，Antigravity 用 `gemini-4-neon/medium`，需要对应的 Agent 已安装、登录且已开放主会话。脚本只给本次隔离环境写入指定型号。
+`--agent claude|codex|agy|pi` 选择主会话和 Worker。Codex 用 `gpt-6.2-sol:medium`，Antigravity 用 `gemini-4-neon:medium`，Pi 用 `anthropic/claude-sonnet-5-6:medium`（按量付费），需要对应的 Agent 已安装、登录且已开放主会话。脚本只给本次隔离环境写入指定型号。
 
-验证 Antigravity 的 Hydrogen 时用 `coordinator-smoke --agent agy --model gemini-hydrogen/high`。主会话和 Worker 都固定到 `gemini-4-hydrogen` 的 high 档。省略 `--model` 仍用 Neon medium。
+验证 Antigravity 的 Hydrogen 时用 `coordinator-smoke --agent agy --model gemini-hydrogen:high`。主会话和 Worker 都固定到 `gemini-4-hydrogen` 的 high 档。省略 `--model` 仍用 Neon medium。Pi 换型号用 `--agent pi --model <提供方>/<型号>:<effort>`，例如 `openai-codex/gpt-6.2-sol:medium`，要写全。
 
 2026-12-11 首次通过时，从启动到清理用时 347.8 秒，其中提醒一步用时 188.7 秒。
 
@@ -208,6 +208,14 @@ stack 首次启动在隔离目录 `agent-home/.agents/coordinator.yaml` 写入�
 ## 双 Agent 选择与原生记录
 
 `pnpm stack up --agy` 用用户自己的登录，ACP 的 `--gemini-dir` 指向本次 stack 的临时目录。用 `pnpm stack start-agent <issue-id> agy gemini-4-neon low` 启动草稿。默认不启用 agy。`check-transcripts` 只支持 Claude 与 Codex。
+
+`pnpm stack up --pi` 用用户自己的 Pi：登录、设置、扩展和 skill 都是用户的，**按量付费**。默认不启用 Pi，页面上是「未安装」。
+
+- 会话记录写到这次运行的 `pi-sessions/`，不进用户的 Pi 历史，`down` 归档到日志目录。费用在记录里每条回复的 `usage.cost` 下。
+- 包装脚本拒绝 `pi update`，用户的 Pi 和它的模型目录不会被更新。
+- 换一份配置：`up --pi-agent-dir <目录>`，用户的配置和 HOME 都不用。目录里的 `models.json` 可以指向替身模型，空目录相当于装了没登录。
+- 看密钥不对时是什么样：把一个假的密钥写进 `<root>/pi-key`（`<root>` 见 `stack status`），之后启动的 Pi 进程用它代替登录，删掉文件就恢复。已经在运行的进程不受影响。
+- Issue 不能用 Pi，`start-agent` 不接受它。Coordinator 用 `coordinator-bench new <项目 ID> --model pi/<提供方>/<型号>[:<effort>]`。
 
 - `up --codex` 给 Codex 建隔离的 `CODEX_HOME`，认证用指向本机 `auth.json` 的符号链接，不复制凭据。`down` 只把 `sessions/` 归档到日志的 `codex-sessions/`。
 - 换一个 Codex（别的安装或故障注入的包装器）：在 `up` 那条命令前设 `VIBENCH_CODEX_PATH=<绝对路径>`。之后的 `dispatcher start`/`restart` 和 `agents` 预检都沿用；在别的终端给其他子命令设不起作用。

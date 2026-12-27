@@ -7,6 +7,8 @@ import { Outlet, ScrollRestoration, useMatch, useLocation } from 'react-router';
 import { agentCheckKey } from '@vibench/connection/usage';
 import { keepRingsInStep } from '@/lib/ring-pace.ts';
 import { pageReport } from '@/lib/usage.ts';
+import { operations } from '@/lib/page-operations.ts';
+import { firstPage } from './first-reads.ts';
 import { Interface } from './interface.ts';
 import { PageShell } from '@/features/cmd-bar/PageShell.tsx';
 import { CoordinatorFrame } from '@/features/coordinator/CoordinatorFrame.tsx';
@@ -86,6 +88,8 @@ function LoggedInPages({ me, loggedIn }: { me: ReturnType<typeof useMe>; loggedI
       return;
     }
     if (lastPage.current === pathname) return;
+    // Other signed-in routes have no dedicated content-ready signal.
+    if (!lastPage.current && firstPage(window.location, false).kind === 'other') operations.drawn('opening');
     lastPage.current = pathname;
     // Storage can be unavailable. Neither that nor a failed report should interrupt navigation.
     try {

@@ -44,6 +44,8 @@ import { createUnsavedEdits } from '@/lib/unsaved-edits.ts';
 import { createUpdateMarks } from '@/lib/update-marks.ts';
 import { UpdateWatch } from '@/lib/update-watch.ts';
 import { recordSwitch, TrafficRecorder } from '@/lib/traffic-recorder.ts';
+import { observeInteractions, operations } from '@/lib/page-operations.ts';
+import { browserSigns } from '@/lib/page-timing.ts';
 import type { ConnectionControl } from '@/lib/tunnel/connection.ts';
 import { type DownloadStarter, Downloads } from '@/lib/tunnel/download.ts';
 import { type PageSandbox, pageSandbox } from '@/lib/page-sandbox.ts';
@@ -134,7 +136,10 @@ export const recorder = new TrafficRecorder();
  * every request and the push channel go through it, and it asks the server once the page starts.
  * Wrapped around the transport, so the hosted page's tunnel is checked the same way.
  */
-export const version = new VersionGate({ fetch: (input, init) => recorder.fetch(transport.fetch, input, init) });
+export const version = new VersionGate({
+  fetch: (input, init) =>
+    input === '/api/perf/page' ? transport.fetch(input, init) : recorder.fetch(transport.fetch, input, init),
+});
 
 /** What the user wrote and has not sent, written down just before a reload the versions ask for. */
 export const drafts = createReloadDrafts(typeof window === 'undefined' ? undefined : tabStorage(), () =>
@@ -207,6 +212,7 @@ export const versionControl = new VersionControl(version, {
 });
 
 export const api = createApiClient({
+  measure: operations.request,
   fetch: version.fetch,
   observeFailure: incidents.observeFailure,
   onUnauthorized: () => loginAgain(),
@@ -263,12 +269,19 @@ export const stream = new PushStream({
   },
   gate: version,
   onEvent: (event) => (event.type === 'notice' ? tellPage(event) : sync.applyPush(event)),
-  onInterruption: () => incidents.push(false),
+  onInterruption: () => {
+    incidents.push(false);
+    operations.begin('reconnect');
+  },
   onMessage: (data) => recorder.message(data),
   changeSessions: (streamId, sessionIds) => api.changeStreamSessions(streamId, sessionIds),
   onReady: (sessionIds) => {
     incidents.push(true);
-    sync.afterReady(sessionIds).catch((error: unknown) => console.warn('could not catch up after reconnecting', error));
+    operations.connected();
+    sync.afterReady(sessionIds).then(
+      () => operations.drawn('reconnect'),
+      (error: unknown) => console.warn('could not catch up after reconnecting', error),
+    );
   },
   onSubscribed: (sessionIds) => {
     sync
@@ -398,6 +411,23 @@ export function startRuntime(mode: RuntimeMode = { kind: 'local' }): void {
   window.addEventListener('storage', updateMarks.follow);
   window.addEventListener('storage', alertPrefs.follow);
   const connection = mode.kind === 'hosted' ? mode.connection : undefined;
+  operations.start({
+    key: 'vibench.perf.v1.' + (mode.kind === 'hosted' ? mode.hostId : 'local'),
+    storage: localStorageOf(),
+    busy: () => uploads.busy || !!connection?.busy || version.state.status !== 'equal',
+    painted: browserSigns.painted,
+    excluded: () => window.location.pathname === LOGIN_PATH || connection?.state.status === 'unpaired',
+    send: api.reportPerformance,
+  });
+  incidents.onReset(() => operations.login(incidents.active));
+  operations.opening();
+  operations.visibility(browserSigns.hidden());
+  browserSigns.visibility(() => operations.visibility(browserSigns.hidden()));
+  window.addEventListener('pagehide', () => operations.visibility(true));
+  window.addEventListener('pageshow', () => operations.visibility(browserSigns.hidden()));
+  window.addEventListener('error', (event) => operations.error(event.error));
+  window.addEventListener('unhandledrejection', (event) => operations.error(event.reason));
+  observeInteractions(operations);
   if (mode.kind === 'hosted') {
     transport = mode.connection;
     // Its versions come with the tunnel, which every request waits for anyway.

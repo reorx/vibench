@@ -1,0 +1,226 @@
+{
+ "agent": "pi",
+ "source": "Pi 1.10.0, a stub model, apps/dispatcher/scripts/pi-surface.ts --record",
+ "note": "A turn, then one that takes a second input while its command runs.",
+ "steps": [
+  {
+   "event": {
+    "ts": "2026-12-25T10:00:00.000Z",
+    "name": "session.started",
+    "payload": {
+     "agentSessionId": "00000000-0000-4000-8000-00000000000a",
+     "cwd": "/tmp/vibench-fixture/repo",
+     "model": "stub/big/one:free",
+     "effort": "high",
+     "transcriptPath": "/tmp/vibench-fixture/agent/sessions/session.jsonl"
+    }
+   }
+  },
+  {
+   "send": "a",
+   "text": "Hello",
+   "inputId": "10000000-0000-4000-8000-000000000001"
+  },
+  {
+   "event": {
+    "ts": "2026-12-25T10:00:00.200Z",
+    "name": "session.message",
+    "payload": {
+     "message": {
+      "type": "vibench/turnStarted",
+      "turnId": "00000000-0000-4000-8000-000000000001"
+     }
+    }
+   }
+  },
+  {
+   "receipt": "a"
+  },
+  {
+   "event": {
+    "ts": "2026-12-25T10:00:00.400Z",
+    "name": "session.message",
+    "payload": {
+     "message": {
+      "type": "message_end",
+      "message": {
+       "role": "assistant",
+       "content": [
+        {
+         "type": "text",
+         "text": "You said: Hello"
+        }
+       ],
+       "provider": "stub",
+       "model": "big/one:free",
+       "stopReason": "stop",
+       "usage": {
+        "input": 1000,
+        "output": 20,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "reasoning": 0,
+        "totalTokens": 1020
+       }
+      },
+      "contextWindow": 200000
+     }
+    }
+   }
+  },
+  {
+   "event": {
+    "ts": "2026-12-25T10:00:00.500Z",
+    "name": "session.message",
+    "payload": {
+     "message": {
+      "type": "vibench/turnEnded",
+      "turnId": "00000000-0000-4000-8000-000000000001",
+      "inputIds": [
+       "10000000-0000-4000-8000-000000000001"
+      ],
+      "outcome": "completed"
+     }
+    }
+   }
+  },
+  {
+   "send": "b",
+   "text": "@call bash {\"command\":\"sleep 0.4; echo done\"} @then Both are answered",
+   "inputId": "10000000-0000-4000-8000-000000000002"
+  },
+  {
+   "event": {
+    "ts": "2026-12-25T10:00:00.700Z",
+    "name": "session.message",
+    "payload": {
+     "message": {
+      "type": "vibench/turnStarted",
+      "turnId": "00000000-0000-4000-8000-000000000002"
+     }
+    }
+   }
+  },
+  {
+   "receipt": "b"
+  },
+  {
+   "event": {
+    "ts": "2026-12-25T10:00:00.900Z",
+    "name": "session.message",
+    "payload": {
+     "message": {
+      "type": "message_end",
+      "message": {
+       "role": "assistant",
+       "content": [
+        {
+         "type": "text",
+         "text": "On it."
+        },
+        {
+         "type": "toolCall",
+         "id": "call_2_0",
+         "name": "bash",
+         "arguments": {
+          "command": "sleep 0.4; echo done"
+         }
+        }
+       ],
+       "provider": "stub",
+       "model": "big/one:free",
+       "stopReason": "toolUse",
+       "usage": {
+        "input": 1000,
+        "output": 20,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "reasoning": 0,
+        "totalTokens": 1020
+       }
+      },
+      "contextWindow": 200000
+     }
+    }
+   }
+  },
+  {
+   "send": "c",
+   "text": "And this one",
+   "inputId": "10000000-0000-4000-8000-000000000003"
+  },
+  {
+   "receipt": "c"
+  },
+  {
+   "event": {
+    "ts": "2026-12-25T10:00:01.200Z",
+    "name": "session.message",
+    "payload": {
+     "message": {
+      "type": "tool_execution_end",
+      "toolCallId": "call_2_0",
+      "toolName": "bash",
+      "isError": false,
+      "durationMs": 5,
+      "content": [
+       {
+        "type": "text",
+        "text": "done\n"
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "event": {
+    "ts": "2026-12-25T10:00:01.300Z",
+    "name": "session.message",
+    "payload": {
+     "message": {
+      "type": "message_end",
+      "message": {
+       "role": "assistant",
+       "content": [
+        {
+         "type": "text",
+         "text": "You said: And this one"
+        }
+       ],
+       "provider": "stub",
+       "model": "big/one:free",
+       "stopReason": "stop",
+       "usage": {
+        "input": 1000,
+        "output": 20,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "reasoning": 0,
+        "totalTokens": 1020
+       }
+      },
+      "contextWindow": 200000
+     }
+    }
+   }
+  },
+  {
+   "event": {
+    "ts": "2026-12-25T10:00:01.400Z",
+    "name": "session.message",
+    "payload": {
+     "message": {
+      "type": "vibench/turnEnded",
+      "turnId": "00000000-0000-4000-8000-000000000002",
+      "inputIds": [
+       "10000000-0000-4000-8000-000000000002",
+       "10000000-0000-4000-8000-000000000003"
+      ],
+      "outcome": "completed"
+     }
+    }
+   }
+  }
+ ]
+}

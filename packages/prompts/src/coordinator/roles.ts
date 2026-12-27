@@ -12,10 +12,10 @@ const roles = {
   design: { description: 'Deliver a design for the user to review, with any planning it requires.' },
   plan: {
     description:
-      'Investigate the assigned request or problem, then deliver the findings and a plan for the user to review, without implementing it.',
+      'Investigate the assigned request or problem, then deliver the findings and a plan page for the user to review, without implementing it.',
     canWriteTasks: true,
     instructions:
-      'Use a plan-writing skill if one is available. Otherwise keep the plan brief: the goal, decisions and open questions, the approach, the steps or Tasks and how to verify them.',
+      'Use a plan-writing skill if one is available. Otherwise cover these in the spec: the goal, decisions and open questions, the approach, the steps or Tasks and how to verify them.',
   },
   execute: { description: 'Implement the assigned code changes.' },
   review: { description: 'Review the changes for defects.', independentCheck: true },

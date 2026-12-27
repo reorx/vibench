@@ -93,7 +93,7 @@ export function accountText(account: DeviceAgent['account']): string {
   return account.plan ? `${account.label} · ${account.plan}` : account.label;
 }
 
-/** Agents with quota windows. */
+/** Agents with quota windows. Pi has none: its providers are paid for by their own keys and accounts. */
 export function reportsQuota(agent: string): boolean {
   return Object.hasOwn(FIXED_WINDOWS, agent);
 }
@@ -106,10 +106,15 @@ export function quotaAgents(device: Device, apiConfigured = false) {
   );
 }
 
-export const AGENT_NAMES: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity' };
+export const AGENT_NAMES: Record<string, string> = {
+  claude: 'Claude Code',
+  codex: 'Codex',
+  agy: 'Antigravity',
+  pi: 'Pi',
+};
 
 /** The agents' names where there is little room. */
-const SHORT_NAMES: Record<string, string> = { claude: 'Claude', codex: 'Codex', agy: 'Antigravity' };
+const SHORT_NAMES: Record<string, string> = { claude: 'Claude', codex: 'Codex', agy: 'Antigravity', pi: 'Pi' };
 
 export function agentShortName(agent: string): string {
   return SHORT_NAMES[agent] ?? agent;

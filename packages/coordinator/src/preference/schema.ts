@@ -3,7 +3,18 @@ import { workSpan } from '../clocks/work-hours.ts';
 import type { AgentChoice } from '../types.ts';
 
 export const MAX_BYTES = 64 * 1024;
-const models = z.array(z.string()).optional();
+const modelForm = '写成 型号:effort，例如 opus:high';
+/** `opus: high`, with a space, is a mapping of one key to YAML. In a list of models it can only mean opus:high. */
+const fileModel = z.unknown().transform((entry, context) => {
+  if (typeof entry === 'string') return entry;
+  const [pair, ...more] = entry && typeof entry === 'object' && !Array.isArray(entry) ? Object.entries(entry) : [];
+  if (pair && !more.length && typeof pair[1] === 'string') return pair.join(':');
+  const empty = pair && !more.length && pair[1] === null;
+  context.addIssue({ code: 'custom', message: empty ? '冒号后面没有写 effort' : modelForm });
+  return z.NEVER;
+});
+const models = z.array(fileModel).optional();
+const patchModels = z.array(z.string()).optional();
 const UNITS = { m: 60_000, h: 3_600_000, d: 86_400_000 };
 /** A span as the file has it, such as 20m, 3h or 7d, in ms; null: not one. */
 export function spanMs(text: string): number | null {
@@ -30,7 +41,10 @@ const checks = z.object({
 });
 const hoursForm = '写成时段的列表，例如 ["09:00-13:00", "15:00-23:00"]。跨午夜写 "22:00-02:00"，全天写 "00:00-24:00"';
 const workHours = z
-  .array(z.string({ error: hoursForm }).refine((text) => workSpan(text) !== null, hoursForm), { error: hoursForm })
+  .array(
+    z.string({ error: hoursForm }).refine((text) => workSpan(text) !== null, hoursForm),
+    { error: hoursForm },
+  )
   .max(24, '最多 24 段');
 const router = z.object({
   models,
@@ -43,7 +57,7 @@ const router = z.object({
 });
 const worker = z.object({ models });
 const limited = (max: number) => z.string().refine((s) => [...s].length <= max, '最多 ' + max + ' 字');
-const role = z.object({
+export const role = z.object({
   name: z
     .string()
     .regex(/^[a-z][a-z0-9-]{0,31}$/)
@@ -81,9 +95,14 @@ export const preferenceSchema = z.object({
 // when a worktree is recycled holds for every Coordinator of the project.
 // The file's guidelines change in the file: here the user has lines of their own (own-guidelines.ts).
 export const patchSchema = preferenceSchema.omit({ quota_alerts: true, guidelines: true, worktrees: true }).extend({
-  router: router.omit({ context_limit: true, work_hours: true, checks: true }).optional(),
+  router: router
+    .omit({ context_limit: true, work_hours: true, checks: true })
+    .extend({ models: patchModels })
+    .optional(),
+  worker: z.object({ models: patchModels }).optional(),
+  deputy: z.object({ models: patchModels }).optional(),
   roles: z
-    .array(role.partial({ description: true }))
+    .array(role.partial({ description: true }).extend({ models: patchModels }))
     .max(30)
     .optional(),
 });
@@ -105,9 +124,11 @@ export interface PreferredModel {
   problem:
     | 'unknown_model'
     | 'ambiguous_model'
+    | 'ambiguous_provider' // Pi: several have it, and their prices differ
     | 'unsupported_effort'
     | 'agent_unavailable'
     | 'catalog_unknown'
+    | 'slash_effort'
     | 'claude_only' // stored snapshots
     | 'router_unsupported'
     | null;
@@ -149,6 +170,7 @@ export const NO_CHECKS: CheckSettings = {
   muteFlagMaxMs: null,
 };
 export interface Preference {
+  broadcast?: { id: string; at: string; mode: 'temporary' | 'restore' };
   source: PreferenceFile['scope'] | 'builtin';
   files: PreferenceFile[];
   appliedAt: string;

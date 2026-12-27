@@ -401,8 +401,8 @@ function stripOf(phase: Phase, input: UpdateInput): StripView | undefined {
   }
 }
 
-const STATUS_COMMAND = 'vibench status';
-const UPGRADE_COMMAND = 'vibench upgrade';
+const STATUS_COMMAND = '~/.vibench/bin/vibench status';
+const UPGRADE_COMMAND = '~/.vibench/bin/vibench upgrade';
 
 const line = (tone: StripView['tone'], icon: UpdateIcon, title: string): StripView => ({
   tone,

@@ -41,7 +41,7 @@
 }
 /* Three columns need this much: 280 + 440 beside a middle that still holds its bar and input. A
    narrower desktop window scrolls sideways (CoordinatorFrame), the middle column in view first. */
-.crd:not(.home, .issue-dialog, .rc-pop, .tip, .qd, .sd) { min-width: 1024px; }
+.crd:not(.home, .issue-dialog, .rc-pop, .tip, .qd, .sd, .mu) { min-width: 1024px; }
 [data-theme='dark'] .crd {
   --shadow: 0 12px 32px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4);
   --bg: #1b1b1b;
@@ -603,6 +603,7 @@
 .crd .wk-card .wc-session { display: flex; align-items: center; gap: 3px 6px; flex-wrap: wrap; }
 .crd .wk-card .wc-session select { max-width: 100%; min-width: 0; width: auto; font: inherit; font-size: 12.5px; height: 25px; color: inherit; background: var(--fill); border: 0; border-radius: 5px; padding-inline: 4px; }
 .crd .wk-card .wc-switch { display: inline-flex; align-items: center; gap: 5px; height: 25px; margin-left: auto; margin-right: -5px; padding-inline: 5px; border-radius: 6px; color: var(--blue); font-size: 12.5px; }
+.crd .wk-card .wc-detail + .wc-switch { margin-left: 8px; }
 .crd .wk-card .wc-switch:enabled:hover { background: var(--blue-fill); }
 .crd .wk-card .wc-switch:disabled { color: var(--text-2); cursor: default; }
 .crd .wk-card .wc-request { flex-basis: 100%; text-align: right; color: var(--text-2); font-size: 12px; line-height: 18px; text-wrap: pretty; }
@@ -898,7 +899,7 @@
 .crd .qd-all:hover { background: var(--row-hover); }
 
 /* The size container is the whole work page so menus can still cover all columns. */
-.crd:not(.home, .issue-dialog, .rc-pop, .tip, .qd, .sd) { container-type: size; }
+.crd:not(.home, .issue-dialog, .rc-pop, .tip, .qd, .sd, .mu) { container-type: size; }
 .crd .col.right { position: relative; }
 .crd .apn-anchor { position: relative; height: 0; margin-bottom: -8px; z-index: 4; }
 .crd .apn-space { flex: none; height: var(--apn-h, 320px); margin-top: -44px; }

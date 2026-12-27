@@ -53,7 +53,11 @@ export function mentionCandidates(
 // buttons under the input on the desktop and the 「命令」 menu on the phone
 // (kb/plans/2026-12-17-overview-command/index.md「入口」): a command more is a row more here.
 
-export type CommandKey = 'recap' | 'overview';
+export type CommandKey = 'recap' | 'overview' | 'broadcast_model';
+
+export function emptyBroadcast(text: string) {
+  return /^\/broadcast_model\s*$/u.test(text);
+}
 
 export interface Command {
   key: CommandKey;
@@ -64,6 +68,7 @@ export interface Command {
   icon: string;
   /** The question it answers. */
   about: string;
+  menu?: string;
   /** What may follow it, said after `about` in the list of a `/`. */
   more: string;
 }
@@ -84,6 +89,15 @@ export const COMMANDS: readonly Command[] = [
     icon: 'overview',
     about: '看所有工作现在各到哪了、在等谁',
     more: '后面可以写侧重看什么',
+  },
+  {
+    key: 'broadcast_model',
+    command: '/broadcast_model',
+    label: '广播模型',
+    icon: 'broadcast',
+    about: '调整所有开着的 Coordinator 的模型',
+    menu: '调整所有开着的 Coordinator 的模型，确认后才广播',
+    more: '后面写改动要求，确认后才广播',
   },
 ];
 

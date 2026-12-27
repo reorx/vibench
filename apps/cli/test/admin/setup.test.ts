@@ -158,7 +158,7 @@ describe.concurrent('vibench setup', () => {
       const opened = host.system.ran.length;
       await setup(again.ctx, { yes: false });
       expect(again.io.asked).toEqual([]);
-      expect(again.io.stdout).toContain('这台 Mac 已经有账号，用户名：me。重设密码：vibench user me\n');
+      expect(again.io.stdout).toContain('这台 Mac 已经有账号，用户名：me。重设密码：~/.vibench/bin/vibench user me\n');
       expect(again.io.stdout).not.toContain('这组用户名和密码');
       expect(again.io.stdout).toContain('已经加入了');
       expect(again.io.stdout).toContain('已经配对过了');
@@ -181,7 +181,7 @@ describe.concurrent('vibench setup', () => {
       expect(host.io.asked.filter((question) => question.includes('用户名'))).toHaveLength(3);
       expect(host.io.stdout).toContain('没有账号就登不进网页');
       expect(accounts(host.home)).toMatchObject([{ args: ['me'] }]);
-      expect(host.io.stdout).toContain('跳过了。以后用 vibench relay join 加入');
+      expect(host.io.stdout).toContain('跳过了。以后用 ~/.vibench/bin/vibench relay join 加入');
       expect(host.io.stdout).toContain(`http://127.0.0.1:${host.ports[1]}/welcome`);
       expect(readDispatcherToml(host.ctx.paths.dispatcherToml)?.claude_proxy).toBe(claudeProxy);
       const again = testContext(host.home, {
@@ -240,7 +240,7 @@ describe.concurrent('vibench setup', () => {
       writeFileSync(join(host.home, 'run', 'fake-user'), 'bob');
       writeFileSync(join(host.home, 'run', 'setup.json'), JSON.stringify({ user: 'alice' }));
       await setup(host.ctx, { yes: false });
-      expect(host.io.stdout).toContain('这台 Mac 已经有账号，用户名：bob。重设密码：vibench user bob\n');
+      expect(host.io.stdout).toContain('这台 Mac 已经有账号，用户名：bob。重设密码：~/.vibench/bin/vibench user bob\n');
       expect(host.io.stdout).not.toContain('alice');
       expect(host.io.asked.filter((question) => /用户名|密码/.test(question))).toEqual([]);
       expect(accounts(host.home)).toEqual([]);
@@ -255,7 +255,7 @@ describe.concurrent('vibench setup', () => {
     try {
       await new Promise((resolve) => taken.once('listening', resolve));
       expect((await failureOf(setup(host.ctx, { yes: false }))).message).toContain(
-        `端口 ${host.ports[1]} 已经被占用：换一个（vibench config set server.web_port <端口>）`,
+        `端口 ${host.ports[1]} 已经被占用：换一个（~/.vibench/bin/vibench config set server.web_port <端口>）`,
       );
       expect(host.services.starts).toEqual({ server: 0, dispatcher: 0 });
     } finally {
@@ -376,7 +376,7 @@ describe('setup and Portless (P20)', () => {
 
     const blank = portlessHost(routes('https://vibench.localhost  ->  localhost:4621  (alias)'), ['']);
     expect((await portlessStep(blank.ctx, false, blank.config, blank.record)).values['portless.name']).toBeUndefined();
-    expect(blank.io.stdout).toContain('vibench config set portless.name <名字>');
+    expect(blank.io.stdout).toContain('~/.vibench/bin/vibench config set portless.name <名字>');
     expect(blank.record.portless).toBe('declined');
   });
 
@@ -385,7 +385,7 @@ describe('setup and Portless (P20)', () => {
     const config = await portlessStep(h.ctx, true, h.config, h.record);
     expect(h.io.asked).toEqual([]);
     expect(h.io.stdout).toContain('不覆盖它');
-    expect(h.io.stdout).toContain('以后可以 vibench config set portless.name <名字>');
+    expect(h.io.stdout).toContain('以后可以 ~/.vibench/bin/vibench config set portless.name <名字>');
     // Nothing in config.toml changes, server.secure_cookie included.
     expect(config).toBe(h.config);
     expect(h.record.portless).toBe('declined');

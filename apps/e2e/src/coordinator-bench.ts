@@ -22,14 +22,15 @@ import type {
   CreateCoordinatorInput,
 } from '../../../packages/http/src/coordinators.ts';
 import type { FollowUpAgentSettings, SaveFollowUpAgentSettingsInput } from '../../../packages/http/src/follow-ups.ts';
+import type { AgentSelection } from './types.ts';
 import { Api } from './api.ts';
 import { readOverview, fullEntry, readStackState, stackApi, threadPages } from './coordinator-stack.ts';
 
 const USAGE = `用法（在 apps/e2e 运行）
   pnpm coordinator-bench project <目录>
-  pnpm coordinator-bench defaults [--execute <Agent>/<Model>[/<Effort>]]
-    [--review <Agent>/<Model>[/<Effort>]] [--verification <Agent>/<Model>[/<Effort>]]
-  pnpm coordinator-bench new <项目 ID> [--in-project] [--model <Agent>/<Model>[/<Effort>]]
+  pnpm coordinator-bench defaults [--execute <Agent>/<Model>[:<Effort>]]
+    [--review <Agent>/<Model>[:<Effort>]] [--verification <Agent>/<Model>[:<Effort>]]
+  pnpm coordinator-bench new <项目 ID> [--in-project] [--model <Agent>/<Model>[:<Effort>]]
   pnpm coordinator-bench config <文件> [--project <目录>]
   pnpm coordinator-bench reload <ID>
   pnpm coordinator-bench answer <ID> --q <题号> [--option <选项名>] [--text <原文>] [--q <题号> ...]
@@ -206,7 +207,7 @@ export async function runBench(
     const [projectId] = positionals;
     if (!projectId || positionals.length !== 1) throw new Error(USAGE);
     const input: CreateCoordinatorInput = { projectId };
-    if (values.model !== undefined) input.routerModel = parseChoice('model', values.model);
+    if (values.model !== undefined) input.routerModel = parseRouterChoice(values.model);
     if (values['in-project']) input.routerMode = 'in-project';
     const view = await api.ok<CoordinatorDetailVNext>('POST', '/api/coordinators', input);
     print(view.summary.id);
@@ -310,10 +311,18 @@ async function accountDefaults(api: Api, args: string[], print: Print): Promise<
   print(json(result ?? (await api.ok('GET', path))));
 }
 
-function parseChoice(kind: string, value: string): NonNullable<CreateCoordinatorInput['routerModel']> {
-  const [agent, model, effort, ...extra] = value.split('/');
-  if ((agent !== 'claude' && agent !== 'codex' && agent !== 'agy') || !model?.trim() || effort === '' || extra.length)
-    throw new Error(`--${kind} 需要 <Agent>/<Model>[/<Effort>]，Agent 可用 claude、codex 或 agy`);
+/** Pi's models have slashes and colons of their own: what stands after the last colon is an effort only if Pi has it. */
+function parseRouterChoice(value: string): NonNullable<CreateCoordinatorInput['routerModel']> {
+  if (!value.startsWith('pi/')) return parseChoice('model', value);
+  const [, model, effort] = /^pi\/(.*?)(?::(off|minimal|low|medium|high|xhigh|max))?$/.exec(value) ?? [];
+  if (!model?.trim() || model.endsWith(':')) throw new Error('--model 需要 pi/<提供方>/<Model>[:<Effort>]');
+  return { agent: 'pi', model, effort: effort ?? null };
+}
+
+function parseChoice(kind: string, value: string): AgentSelection {
+  const [, agent, model, effort] = /^(claude|codex|agy)\/([^/]*?)(?::([^/:]*))?$/.exec(value) ?? [];
+  if ((agent !== 'claude' && agent !== 'codex' && agent !== 'agy') || !model?.trim() || effort === '')
+    throw new Error(`--${kind} 需要 <Agent>/<Model>[:<Effort>]，Agent 可用 claude、codex 或 agy`);
   // Match saveFollowUpAgentSettingsBody before sending any of the updates.
   if (model.length > 300) throw new Error(`--${kind} 的 Model 最多 300 个字符`);
   if (effort !== undefined && effort.length > 100) throw new Error(`--${kind} 的 Effort 最多 100 个字符`);

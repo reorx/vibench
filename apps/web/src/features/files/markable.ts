@@ -4,6 +4,7 @@ import { createContext, type ReactNode, type RefObject, useContext, useLayoutEff
 import { artifacts } from '@/app/runtime.ts';
 import type { MarkedOn } from '@/lib/coordinator-marks.ts';
 import { fileKind } from '@/lib/files.ts';
+import { hostedPlan } from '@/lib/tunnel/preview.ts';
 import type { SourceBundle, ViewedFile } from './source.ts';
 
 // Where the user can mark a place of a file shown (kb/docs/coordinator/ui/02-work.md「标注」): the viewer of a Coordinator
@@ -29,11 +30,16 @@ export const Markable = createContext<Markable | undefined>(undefined);
 /** Those the browser draws from an image of ours; an SVG is a drawing of its own (功能「不做的事」). */
 export const isPicture = (mime: string) => /^image\/(?!svg)/i.test(mime);
 
-/** A web page larger than this, or one whose scripts do not run, comes without the marking script. */
-export function isMarkablePage({ mime, size }: Pick<ViewedFile, 'mime' | 'size'>): boolean {
+/** A web page shown here with its scripts running: on the hosted page only within what is read there, on a sandbox site. */
+export function isRunPage(file: Pick<ViewedFile, 'mime' | 'size'>): boolean {
   const { access } = artifacts;
-  return fileKind(mime) === 'page' && size <= MARK_LIMIT && (access.kind !== 'tunnel' || access.sandbox !== undefined);
+  if (fileKind(file.mime) !== 'page') return false;
+  return access.kind !== 'tunnel' || (access.sandbox !== undefined && hostedPlan(file) === 'page');
 }
+
+/** One larger than this comes without the marking script. */
+export const isMarkablePage = (file: Pick<ViewedFile, 'mime' | 'size'>): boolean =>
+  isRunPage(file) && file.size <= MARK_LIMIT;
 
 /** The path of the file shown, as its marks name it; undefined: the main one. */
 export const fileShown = (bundle: SourceBundle | undefined): string | undefined =>

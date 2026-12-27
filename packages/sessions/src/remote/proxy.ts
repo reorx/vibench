@@ -1,4 +1,24 @@
-import { and, asc, count, desc, eq, gt, inArray, isNotNull, lt, lte, max, min, ne, not, notExists, notInArray, or, sql } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  gt,
+  inArray,
+  isNotNull,
+  lt,
+  lte,
+  max,
+  min,
+  ne,
+  not,
+  notExists,
+  notInArray,
+  or,
+  sql,
+} from 'drizzle-orm';
+import { type WriteWatch, freezeRead, rowRules } from '../writes.ts';
 import type {
   AgentId,
   CommandPayload,
@@ -117,6 +137,8 @@ export interface ProxyLink {
 }
 
 export interface SessionsProxyHost {
+  writes?: WriteWatch;
+  checkKept?: boolean;
   db: SessionsDb;
   now(): Date;
   newId(): string;
@@ -1414,11 +1436,38 @@ export function createSessionsProxy(host: SessionsProxyHost): SessionsProxy {
     );
   };
 
-  const statesOf = (tx: Tx, sessionIds: readonly string[]): Map<string, SessionState> => {
+  const facts = new Map<string, Fact>();
+  const used = new WeakMap<Fact, number>();
+  type Fact = {
+    row: SessionRow;
+    state: SessionState;
+    sync: ReplicaSyncRow | undefined;
+    stopping: boolean;
+    earliest: string | undefined;
+  };
+  const rules = [
+    ...rowRules('as_replica_sessions', 'id', 'asReplicaSessions'),
+    ...rowRules('as_replica_sync', 'session_id', 'asReplicaSync'),
+    ...rowRules('as_commands', 'session_id', 'asCommands'),
+    ...rowRules(
+      'as_replica_items',
+      'session_id',
+      'asReplicaItems',
+      (r) => `${r}.kind IN ('user_message','request') OR ${r}.input_uuid IS NOT NULL`,
+    ),
+  ];
+  host.writes?.watch(
+    rules,
+    (_, id) => facts.delete(id),
+    () => facts.clear(),
+  );
+
+  function readFacts(tx: Tx, sessionIds: readonly string[]) {
     const rows = readSessions(tx, R, sessionIds);
-    if (!rows.length) return new Map();
+    const result = new Map<string, Fact>();
+    if (!rows.length) return result;
     const ids = rows.map((row) => row.id);
-    const states = toStates(tx, R, rows, (row) => replaying(row.deviceId));
+    const states = toStates(tx, R, rows, () => false);
     const syncs = new Map(
       tx
         .select()
@@ -1430,11 +1479,54 @@ export function createSessionsProxy(host: SessionsProxyHost): SessionsProxy {
     const stops = stopping(tx, ids);
     const unshown = firstNotShown(tx, ids);
     for (const row of rows)
-      withCommands(states.get(row.id)!, row, {
+      result.set(row.id, {
+        row,
+        state: states.get(row.id)!,
         sync: syncs.get(row.id),
         stopping: stops.has(row.id),
         earliest: unshown.get(row.id),
       });
+    return result;
+  }
+
+  function currentFacts(tx: Tx, ids: readonly string[]) {
+    const { writes, checkKept } = host;
+    if (tx !== db || !writes?.settled()) return readFacts(tx, ids);
+    const missing = ids.filter((id) => !facts.has(id));
+    const fresh = checkKept
+      ? writes.check('states', ['asReplicaSessions', 'asReplicaSync', 'asCommands', 'asReplicaItems'], () =>
+          readFacts(tx, ids),
+        )
+      : missing.length
+        ? readFacts(tx, missing)
+        : undefined;
+    if (fresh)
+      for (const id of missing) {
+        const fact = fresh.get(id);
+        if (fact) facts.set(id, checkKept ? freezeRead(fact) : fact);
+      }
+    const found = new Map<string, Fact>();
+    const now = host.now().getTime();
+    for (const id of ids) {
+      const fact = facts.get(id);
+      if (checkKept && JSON.stringify(fact) !== JSON.stringify(fresh!.get(id))) throw new Error('stale session ' + id);
+      if (fact) {
+        used.set(fact, now);
+        found.set(id, fact);
+      }
+    }
+    // Bound retained launch data even if a long-lived server sees many unrelated sessions.
+    while (facts.size > 2048) facts.delete(facts.keys().next().value!);
+    return found;
+  }
+
+  const statesOf = (tx: Tx, sessionIds: readonly string[]): Map<string, SessionState> => {
+    const states = new Map<string, SessionState>();
+    for (const [id, fact] of currentFacts(tx, sessionIds)) {
+      const state = { ...fact.state, replaying: replaying(fact.row.deviceId) };
+      withCommands(state, fact.row, fact);
+      states.set(id, state);
+    }
     return states;
   };
 
@@ -1761,6 +1853,14 @@ export function createSessionsProxy(host: SessionsProxyHost): SessionsProxy {
 
     get: (sessionId, tx = db) => statesOf(tx, [sessionId]).get(sessionId),
     states: (sessionIds, tx = db) => statesOf(tx, sessionIds),
+    recheckStates(ids) {
+      const kept = ids.filter((id) => facts.has(id));
+      if (!kept.length || !host.writes?.settled()) return true;
+      const rows = readFacts(db, kept);
+      const valid = kept.every((id) => JSON.stringify(rows.get(id)) === JSON.stringify(facts.get(id)));
+      if (!valid) facts.clear();
+      return valid;
+    },
     currentTurn: (sessionId, tx = db) => currentTurn(tx, R, sessionId),
     input: (sessionId, inputId, tx = db) => inputOf(tx, sessionId, inputId),
     inputText: (sessionId, inputId, tx = db) => inputTextOf(tx, sessionId, inputId),
@@ -1818,6 +1918,7 @@ export function createSessionsProxy(host: SessionsProxyHost): SessionsProxy {
     tick(at) {
       if (closed) return;
       const now = at ?? host.now();
+      for (const [id, fact] of facts) if (now.getTime() - used.get(fact)! >= 3_600_000) facts.delete(id);
       for (const id of reportOffline(now)) notify(id);
       const waiting = db
         .selectDistinct({ sessionId: asCommands.sessionId })

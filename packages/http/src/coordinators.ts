@@ -596,7 +596,13 @@ type SystemEvent =
       settlingRefused?: string[];
     }
   /** The user asked for a new session of the Router (next, the first time): for the user only, expects null (API 113). */
-  | { event: 'switch_requested'; who: string; model?: CoordinatorModelChoice; followsFile?: true }
+  | {
+      event: 'switch_requested';
+      who: string;
+      model?: CoordinatorModelChoice;
+      followsFile?: true;
+      broadcast?: Omit<GlobalPreview['targets'][number], 'id' | 'title'> & { id: string; mode: GlobalPreview['mode'] };
+    }
   | ({ workerSession: string } & SettlingRefused &
       (
         | { event: 'start_failed'; error: SessionError; sessionUnusable: boolean }
@@ -795,6 +801,7 @@ export interface CoordinatorHandledFlag {
 
 interface EntryContent {
   'user.message': {
+    broadcastModel?: true;
     refs?: CoordinatorRef[];
     /** API 178. */
     review?: CoordinatorMessageReview[];
@@ -947,6 +954,8 @@ export interface CoordinatorNoticeMute {
 }
 
 export interface CoordinatorSummary {
+  /** API 218: pending user decisions only. Absent when zero or unavailable to this login. */
+  pendingToolConfirmations?: number;
   /** Shared stream events omit personal progress by sending null. */
   readSeq: number | null;
   settledReply: { seq: number; at: string; preview: string } | null;
@@ -1001,7 +1010,43 @@ export interface CreateCoordinatorInput {
   routerMode?: CoordinatorRouterMode;
 }
 
+export interface GlobalPreview {
+  mode: 'temporary' | 'restore';
+  summary: string[];
+  targets: {
+    id: string;
+    title: string;
+    switched: 'now' | 'next' | 'none';
+    added: string[];
+    removed: string[];
+    changed: string[];
+    settings: string[];
+    models: string[];
+  }[];
+}
+
+export interface CoordinatorToolConfirmation {
+  key: string;
+  tool: string;
+  instruction: string;
+  text: string;
+  phase: 'pending' | 'checking';
+  serverTime: string;
+  deadline: string;
+  preview: GlobalPreview;
+}
+
+export interface CoordinatorToolDecisionInput {
+  decision: 'approve' | 'reject';
+}
+
+/** Only the decision was received. See the original router.call for the result. */
+export interface CoordinatorToolDecisionResponse {
+  ok: true;
+}
+
 export interface CoordinatorMeta {
+  toolConfirmations?: CoordinatorToolConfirmation[];
   preference: CoordinatorPreference | null;
   /** API 201: the user's own guidelines for this Coordinator alone, before those of the file. [] without. */
   ownGuidelines: string[];
@@ -1629,7 +1674,11 @@ export interface CoordinatorPreferredModel {
   problem:
     | 'unknown_model'
     | 'ambiguous_model'
+    /** API 217: several of Pi's providers have it, and the entry does not say which: pi/opus. */
+    | 'ambiguous_provider'
     | 'unsupported_effort'
+    /** API 217: an effort after a slash, as it was written before the colon. */
+    | 'slash_effort'
     | 'agent_unavailable'
     | 'catalog_unknown'
     | 'claude_only'
@@ -1670,6 +1719,7 @@ export interface CoordinatorPreferenceFile {
   problems: string[];
 }
 export interface CoordinatorPreference {
+  broadcast?: { id: string; at: string; mode: GlobalPreview['mode'] };
   source: CoordinatorPreferenceFile['scope'] | 'builtin';
   files: CoordinatorPreferenceFile[];
   appliedAt: string;

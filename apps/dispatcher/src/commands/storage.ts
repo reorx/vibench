@@ -257,7 +257,7 @@ async function records(
 ) {
   if (agent === 'claude' && path && isAbsolute(path) && path.endsWith('.jsonl'))
     return [resolve(path), resolve(path.slice(0, -6))];
-  if (agent === 'codex' && path && isAbsolute(path)) return [resolve(path)];
+  if ((agent === 'codex' || agent === 'pi') && path && isAbsolute(path)) return [resolve(path)];
   if (!id || !/^[-\w]+$/.test(id)) return [];
   if (agent === 'codex') return (await lookup()).filter((name) => name.endsWith('-' + id + '.jsonl'));
   if (agent !== 'agy') return [];

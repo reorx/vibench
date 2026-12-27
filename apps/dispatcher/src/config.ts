@@ -37,6 +37,10 @@ export interface Config {
   agyPath?: string;
   /** An HTTP(S) proxy URL for agy processes. Unset (or `none` in the config): agy connects directly. */
   agyProxy?: string;
+  /** Explicit path of the pi executable. When unset, pi is looked up in PATH. */
+  piPath?: string;
+  /** An HTTP(S) proxy URL for Pi processes. Unset (or `none` in the config): Pi connects directly. */
+  piProxy?: string;
   worktreeRoot: string;
   /** Where copies of the server's files are delivered (protocol v12): <root>/<scope>/<itemId>/<name>. */
   attachmentRoot: string;
@@ -54,6 +58,8 @@ const KEYS = {
   codex_path: 'VIBENCH_CODEX_PATH',
   agy_path: 'VIBENCH_AGY_PATH',
   agy_proxy: 'VIBENCH_AGY_PROXY',
+  pi_path: 'VIBENCH_PI_PATH',
+  pi_proxy: 'VIBENCH_PI_PROXY',
   worktree_root: 'VIBENCH_WORKTREE_ROOT',
   attachment_root: 'VIBENCH_ATTACHMENT_ROOT',
   state_dir: 'VIBENCH_STATE_DIR',
@@ -89,8 +95,10 @@ export function loadConfig({ argv, env, home, vibenchHome }: ConfigSources): Con
   const claudePath = value('claude_path');
   const codexPath = value('codex_path');
   const agyPath = value('agy_path');
-  // Its own setting: neither claude_proxy nor the dispatcher's environment stands in for it (user decision Q71).
+  const piPath = value('pi_path');
+  // Settings of their own: neither claude_proxy nor the dispatcher's environment stands in for them (user decision Q71).
   const agyProxy = validateClaudeProxy(env.VIBENCH_AGY_PROXY ?? file.agy_proxy ?? 'none', 'agy_proxy');
+  const piProxy = validateClaudeProxy(env.VIBENCH_PI_PROXY ?? file.pi_proxy ?? 'none', 'pi_proxy');
   const herdrPath = value('herdr_path');
   const herdrSession = env.VIBENCH_HERDR_SESSION ?? file.herdr_session;
   if (herdrSession !== undefined && !/^[A-Za-z0-9_-]{1,64}$/.test(herdrSession)) throw new Error('invalid herdr_session');
@@ -114,6 +122,8 @@ export function loadConfig({ argv, env, home, vibenchHome }: ConfigSources): Con
     codexPath: codexPath ? expandHome(codexPath, home) : undefined,
     agyPath: agyPath ? expandHome(agyPath, home) : undefined,
     agyProxy: agyProxy === 'none' ? undefined : agyProxy,
+    piPath: piPath ? expandHome(piPath, home) : undefined,
+    piProxy: piProxy === 'none' ? undefined : piProxy,
     claudePath: claudePath ? expandHome(claudePath, home) : undefined,
     worktreeRoot: configuredPath(value('worktree_root'), home) ?? paths.worktrees,
     attachmentRoot: configuredPath(value('attachment_root'), home) ?? paths.attachments,

@@ -1,4 +1,4 @@
-import { modelLabel } from './agent-picker.ts';
+import { plainModel } from './agent-picker.ts';
 import type {
   AgentEntry,
   CoordinatorModelChoice,
@@ -6,7 +6,7 @@ import type {
   CoordinatorPreferenceFile,
   CoordinatorPreferredModel,
 } from './api/types.ts';
-import { PROBLEM_WORDS } from './coordinator-models.ts';
+import { problemWords } from './coordinator-models.ts';
 import type { StartDraft } from './deck-composer.ts';
 
 // How a Coordinator's settings read, on the start options (kb/plans/2026-12-16-start-options/index.md) and on
@@ -58,7 +58,7 @@ export interface SourceFault {
 }
 
 /** Where the settings come from. `running`: those of a Coordinator at work, read when it started or at the last reload. */
-export function startSource({ source, files }: CoordinatorPreference, running = false) {
+export function startSource({ source, files, broadcast }: CoordinatorPreference, running = false) {
   const project = files.find((file) => file.scope === 'project');
   const global = files.find((file) => file.scope === 'global');
   const used = source === 'builtin' ? undefined : source === 'project' ? project : global;
@@ -74,6 +74,15 @@ export function startSource({ source, files }: CoordinatorPreference, running = 
         path: homePath(file.path, files),
       });
     else if (file === used && why) faults.push({ broken: false, text: `文件里有不认识的内容，已忽略。${why}` });
+  }
+  if (broadcast) {
+    const line = broadcast.mode === 'temporary' ? '当前使用临时副本' : '当前使用日常全局配置';
+    return {
+      line: line + '。重新读取后，优先用项目配置',
+      path: used && homePath(used.path, files),
+      why: '广播只替换了当前配置，项目文件和全局文件都没有改。',
+      faults,
+    };
   }
   return {
     line: used
@@ -110,18 +119,18 @@ export function modelRow(models: readonly CoordinatorPreferredModel[]): ModelRow
   const first = models[0];
   if (!first) return { kind: 'none', text: '没有写模型' };
   if (first.choice) return { kind: 'unchecked', text: '默认模型' };
-  return { kind: 'none', text: first.problem ? `${first.text} · ${PROBLEM_WORDS[first.problem]}` : first.text };
+  return { kind: 'none', text: first.problem ? `${first.text} · ${problemWords(first.problem, first.text)}` : first.text };
 }
 
-/** A model and its effort in a sentence (Opus 5.5 high); with no effort the model's name alone. */
+/** A model and its effort in a sentence (Opus 5.5 high, Pi · Claude Opus 5.6 high); with no effort the model alone. */
 export const modelWords = (choice: CoordinatorModelChoice, entries: AgentEntry[] | undefined) =>
-  [modelLabel(choice, entries), choice.effort].filter(Boolean).join(' ');
+  [plainModel(choice, entries), choice.effort].filter(Boolean).join(' ');
 
 /** The rest of a list after the model that runs: 备选 …。跳过了 …, or nothing. */
 export function spareWords(row: ModelRow, entries: AgentEntry[] | undefined): string | undefined {
   if (row.kind !== 'runs') return undefined;
   const spares = row.spares.map((choice) => modelWords(choice, entries)).join('、');
-  const skipped = row.skipped.map(({ text, problem }) => `${text}，${PROBLEM_WORDS[problem!]}`).join('；');
+  const skipped = row.skipped.map(({ text, problem }) => `${text}，${problemWords(problem!, text)}`).join('；');
   return [spares && `备选 ${spares}`, skipped && `跳过了 ${skipped}`].filter(Boolean).join('。') || undefined;
 }
 

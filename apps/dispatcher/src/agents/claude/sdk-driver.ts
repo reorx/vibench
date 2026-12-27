@@ -12,6 +12,7 @@ import {
   type SDKUserMessage,
   type SpawnOptions,
 } from '@anthropic-ai/claude-agent-sdk';
+import { contextParts } from './context-parts.ts';
 import { ClaudeGuard } from './guard.ts';
 import { spawnClaude } from './process.ts';
 import type { RecordProcess } from '../../orphans.ts';
@@ -38,12 +39,12 @@ import type {
   ResumeHandle,
   SessionImage,
 } from '@vibench/protocol';
-import type { EventPayload } from '@vibench/sessions';
+import { claudeContextUsage, type EventPayload } from '@vibench/sessions';
 import { CommandError } from '../../errors.ts';
 import type { Logger } from '../../log.ts';
 import { transcriptPath } from './transcript.ts';
 import { appliedEffort } from './applied-effort.ts';
-import { realClock, settledMcpStatus, type McpStatusClock } from './mcp-status.ts';
+import { answerBy, realClock, settledMcpStatus, type McpStatusClock } from './mcp-status.ts';
 import {
   DriverStartError,
   type AgentDriver,
@@ -182,6 +183,7 @@ class SdkSession implements AgentSession {
   private readonly input: InputQueue;
   private readonly query!: Query;
   private readonly pending = new Map<string, (result: PermissionResult) => void>();
+  private askedContext = false;
   private started = false;
   private closed = false;
   private stopping?: Promise<void>;
@@ -543,7 +545,24 @@ class SdkSession implements AgentSession {
     this.followSessionId(message);
     // Several a second while it thinks. Nothing shows them, and each one passed on is written, synced and pushed.
     if (message.type === 'system' && message.subtype === 'thinking_tokens') return;
-    this.emit({ type: 'message', message: redactClaudeMessage(message, this.auth) });
+    const native = redactClaudeMessage(message, this.auth);
+    this.emit({ type: 'message', message: native });
+    if (!this.askedContext && claudeContextUsage(native)?.usedTokens) {
+      this.askedContext = true;
+      void this.reportContext();
+    }
+  }
+
+  private async reportContext() {
+    const deadline = this.mcpClock.now() + 5000;
+    const usage = await answerBy(
+      () => this.query.getContextUsage({ detail: 'summary' }),
+      deadline,
+      this.mcpClock,
+    ).catch(() => undefined);
+    if (!usage || this.closed || this.mcpClock.now() > deadline) return;
+    const parts = contextParts(usage, this.auth.redactText);
+    if (parts.length) this.emit({ type: 'context_start', parts });
   }
 
   // After /clear claude's messages carry a new session_id and it keeps a new record (M6 in
@@ -652,9 +671,16 @@ function startOptions(options: OpenOptions, runtimeDisallowed: string[]): Option
   if (options.builtinTools === 'none') result.tools = [];
   if (options.builtinTools === 'read_bash') result.tools = [...READ_ONLY_TOOLS, 'Bash'];
   if (options.builtinTools === 'read_bash_write') result.tools = [...READ_ONLY_TOOLS, 'Bash', 'Write'];
+  if (options.claudeTools?.search && Array.isArray(result.tools)) result.tools.push('ToolSearch');
   if (options.loadSettings === false) result.settingSources = [];
   if (options.systemPrompt !== undefined) result.systemPrompt = options.systemPrompt;
-  if (options.interactive === false) result.disallowedTools = [...runtimeDisallowed, ...INTERACTION_TOOLS];
+  const without = options.claudeTools?.without ?? [];
+  if (options.interactive === false || without.length)
+    result.disallowedTools = [
+      ...runtimeDisallowed,
+      ...(options.interactive === false ? INTERACTION_TOOLS : []),
+      ...without,
+    ];
   return result;
 }
 

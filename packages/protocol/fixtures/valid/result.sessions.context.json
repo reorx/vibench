@@ -1,0 +1,44 @@
+{
+  "kind": "result",
+  "ok": true,
+  "id": "cmd_context",
+  "name": "sessions.context",
+  "payload": {
+    "state": "available",
+    "usedTokens": 1000,
+    "windowTokens": 200000,
+    "start": {
+      "tokens": 500,
+      "parts": [
+        {
+          "kind": "system",
+          "name": "System",
+          "tokens": 500,
+          "loaded": true
+        },
+        {
+          "kind": "tools",
+          "name": "Search",
+          "tokens": 90,
+          "loaded": false
+        }
+      ]
+    },
+    "input": 100,
+    "output": 120,
+    "summary": 0,
+    "tools": [
+      {
+        "name": "Read",
+        "calls": 1,
+        "tokens": 280,
+        "largest": [
+          {
+            "text": "README.md",
+            "tokens": 280
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -142,7 +142,7 @@ describe('有新版', () => {
   });
 
   it.each([
-    ['needs_earlier_version', '1.4.0 不能从 1.1.0 直接更新，要先更新到 1.2.0。', 'vibench upgrade'],
+    ['needs_earlier_version', '1.4.0 不能从 1.1.0 直接更新，要先更新到 1.2.0。', '~/.vibench/bin/vibench upgrade'],
     ['macos_too_old', '1.4.0 需要 macOS 15。', null],
   ] as const)('不能从网页更新（%s）：写原因，没有「下载更新」', (code, message, command) => {
     const view = at(status({ latest: release, blocked: { code, message, command } }), { home: true });
@@ -150,7 +150,7 @@ describe('有新版', () => {
     expect(view.card && 'command' in view.card).toBe(command !== null);
     expect(labels(view.card!.buttons)).toEqual(['以后再说']);
     expect(view.panel!.buttons).toEqual([]);
-    expect(lines(view)!.includes(`$ vibench upgrade`)).toBe(command !== null);
+    expect(lines(view)!.includes(`$ ~/.vibench/bin/vibench upgrade`)).toBe(command !== null);
     expect(lines(view)).not.toContain('▸ 也可以在终端更新');
   });
 });
@@ -226,7 +226,7 @@ describe('有其他平台的设备，程序还没齐', () => {
       '▸ 不想等，可以在终端更新',
       '上次检查：刚刚。每小时自动查一次。',
     ]);
-    expect(folded(checked, '不想等，可以在终端更新')).toEqual(['$ vibench upgrade']);
+    expect(folded(checked, '不想等，可以在终端更新')).toEqual(['$ ~/.vibench/bin/vibench upgrade']);
     expect(labels(checked.panel!.buttons)).toEqual(['检查更新']);
   });
 
@@ -313,7 +313,7 @@ describe('下载和检查', () => {
   });
 
   it('终端开始的不能在这里取消', () => {
-    const busy = { code: 'busy', message: '正在更新到 1.4.0，等它结束再试。', command: 'vibench upgrade' } as const;
+    const busy = { code: 'busy', message: '正在更新到 1.4.0，等它结束再试。', command: '~/.vibench/bin/vibench upgrade' } as const;
     // The Server puts these before busy: they do not say that it can be cancelled.
     const own = { code: 'own_build', message: '这是自己编译的版本，不能从网页更新。', command: null } as const;
     for (const blocked of [busy, own]) {
@@ -496,13 +496,13 @@ describe('重启', () => {
     const lost = { ...restarting, is: 'lost', seconds: 170 } as const;
     expect(strip(during(lost))).toEqual([
       '更新后一直没有连上',
-      '请在这台 Mac 的终端运行 vibench status，看停在哪一步。连上后这里自动恢复。',
+      '请在这台 Mac 的终端运行 ~/.vibench/bin/vibench status，看停在哪一步。连上后这里自动恢复。',
       '要到 Mac 的终端看一下',
       '复制命令',
     ]);
     expect(lines(at(checks, { watch: lost, host: 'Atlas' }))).toEqual([
       '请在「Atlas」这台 Mac 的终端运行下面这条命令，看停在哪一步。数据和日志都留着。',
-      '$ vibench status',
+      '$ ~/.vibench/bin/vibench status',
       '连上后这里会自动恢复。',
     ]);
     expect(lines(during(lost))![0]).toContain('请在这台 Mac 的终端');
@@ -728,7 +728,7 @@ describe('结果', () => {
       '下载好的 1.4.0 已经删掉，再试要重新下载。',
     ]);
     expect(lines(at({ ...gone, run: failedRun({ code: 'download', outcome: 'unchanged' }, download) }))).toContain(
-      '$ vibench upgrade',
+      '$ ~/.vibench/bin/vibench upgrade',
     );
   });
 
@@ -817,7 +817,7 @@ describe('菜单里的一行和「检查更新」', () => {
     expect(lines(at(offline, { asked }))).toEqual([
       '没查到：连不上发布新版本的网站。检查这台 Mac 的网络，再试一次。',
       '如果这台 Mac 要用代理才能上网，可以在设好代理的终端里更新：',
-      '$ vibench upgrade',
+      '$ ~/.vibench/bin/vibench upgrade',
       '上次检查：今天 09:12。每天自动查一次。',
     ]);
     // On the hosted page, which Mac it is.

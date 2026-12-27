@@ -177,11 +177,26 @@ describe('Coordinator 试验台', () => {
 
   it('new accepts a model with an optional effort', async () => {
     const { api, calls, print } = fixture([['/api/coordinators', { summary: { id: 'crd_1' } }, 201]]);
-    await runBench(api, ['new', 'prj_1', '--model', 'codex/sol/medium'], print);
+    await runBench(api, ['new', 'prj_1', '--model', 'codex/sol:medium'], print);
     expect(calls[0]?.body).toEqual({
       projectId: 'prj_1',
       routerModel: { agent: 'codex', model: 'sol', effort: 'medium' },
     });
+  });
+  it.each([
+    ['pi/anthropic/claude-sonnet-5-6:high', 'anthropic/claude-sonnet-5-6', 'high'],
+    ['pi/anthropic/claude-sonnet-5-6:off', 'anthropic/claude-sonnet-5-6', 'off'],
+    ['pi/openrouter/qwen/qwen3:free', 'openrouter/qwen/qwen3:free', null],
+    ['pi/openrouter/qwen/qwen3:free:low', 'openrouter/qwen/qwen3:free', 'low'],
+  ])('new 认得 Pi 的 %s：型号里可以有斜线和冒号', async (text, model, effort) => {
+    const { api, calls, print } = fixture([['/api/coordinators', { summary: { id: 'crd_1' } }, 201]]);
+    await runBench(api, ['new', 'prj_1', '--model', text], print);
+    expect(calls[0]?.body).toEqual({ projectId: 'prj_1', routerModel: { agent: 'pi', model, effort } });
+  });
+  it.each(['pi/', 'pi/:high', 'pi/anthropic/claude-sonnet-5-6:'])('new 不接受 %s', async (text) => {
+    const { api, calls, print } = fixture([]);
+    await expect(runBench(api, ['new', 'prj_1', '--model', text], print)).rejects.toThrow('--model');
+    expect(calls).toEqual([]);
   });
   it('new --in-project 选在项目里运行，仍只打印 Coordinator ID', async () => {
     const { api, calls, lines, print } = fixture([['/api/coordinators', { summary: { id: 'crd_1' } }, 201]]);
@@ -436,11 +451,11 @@ describe('Coordinator 试验台', () => {
       [
         'defaults',
         '--execute',
-        'claude/claude-sonnet-5-5/high',
+        'claude/claude-sonnet-5-5:high',
         '--review',
         'claude/claude-sonnet-5-5',
         '--verification',
-        'codex/gpt-6.1-sol/high',
+        'codex/gpt-6.1-sol:high',
       ],
       print,
     );
@@ -455,8 +470,11 @@ describe('Coordinator 试验台', () => {
 
   it.each([
     ['格式错误', 'codex//high'],
-    ['Model 超长', `codex/${'m'.repeat(301)}/high`],
-    ['Effort 超长', `codex/sol/${'e'.repeat(101)}`],
+    ['是 Pi，Issue 还不能用', 'pi/anthropic/claude-sonnet-5-6:high'],
+    ['effort 写在斜线后面', 'codex/sol/high'],
+    ['冒号后面是空的', 'codex/sol:'],
+    ['Model 超长', `codex/${'m'.repeat(301)}:high`],
+    ['Effort 超长', `codex/sol:${'e'.repeat(101)}`],
   ])('defaults 遇到后续选项%s时，在写入前报告它', async (_problem, invalid) => {
     const { api, print } = fixture([]);
     const request = vi.spyOn(api, 'ok');

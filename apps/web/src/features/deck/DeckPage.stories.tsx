@@ -8,7 +8,7 @@ import { holdFile } from '@/storybook/fake-server/files.ts';
 import { guideOf } from '@/storybook/fake-server/setup-guide.ts';
 import { tellUpdate } from '@/storybook/fake-server/update.ts';
 import { atNoon, noonClock } from '@/storybook/clock.ts';
-import { agentDirectory, agentPresets, ago, issue, project, session, world } from '@/storybook/fixtures.ts';
+import { agentDirectory, agentPresets, ago, issue, piEntry, piPreset, project, session, world } from '@/storybook/fixtures.ts';
 import { storyRouter } from '@/storybook/route.ts';
 import { DECK_COORDINATORS_KEY } from '@/lib/deck-coordinators.ts';
 import { DECK_WAITS_KEY } from '@/lib/deck-waits.ts';
@@ -461,7 +461,7 @@ const sonnet = {
   problem: null,
 } as const;
 const opus = {
-  text: 'opus/high',
+  text: 'opus:high',
   choice: { agent: 'claude', model: 'claude-opus-5-5', effort: 'high' },
   problem: null,
 } as const;
@@ -486,9 +486,9 @@ const configured = {
         name: 'develop',
         description: '写代码，改完自己跑相关的测试',
         models: [
-          { text: 'neon/high', choice: null, problem: 'unknown_model' as const },
+          { text: 'neon:high', choice: null, problem: 'unknown_model' as const },
           {
-            text: 'sol/high',
+            text: 'sol:high',
             choice: { agent: 'codex' as const, model: 'gpt-6.1-sol', effort: 'high' },
             problem: null,
           },
@@ -519,7 +519,7 @@ export const Options: Story = {
     await userEvent.click(box.getByRole('button', { name: '配置文件的说明' }));
     await expect(box.getByText('这个项目没有自己的配置文件，所以用全局的。')).toBeVisible();
     await userEvent.click(box.getByRole('button', { name: '展开 3 个' }));
-    await expect(box.getByText(/备选 Opus 5.5 high。跳过了 neon\/high，这台设备上没有/)).toBeVisible();
+    await expect(box.getByText(/备选 Opus 5.5 high。跳过了 neon:high，这台设备上没有/)).toBeVisible();
 
     const read = within(box.getByRole('radiogroup', { name: '读项目' }));
     await expect(read.getByRole('radio', { name: '不读' })).toBeChecked();
@@ -594,6 +594,42 @@ export const OptionsModel: Story = {
   },
 };
 
+const withPi = {
+  ...configured,
+  agents: [...agentDirectory().filter(({ agent }) => agent !== 'pi'), piEntry()],
+  agentPresets: [...configured.agentPresets, piPreset()],
+};
+
+export const OptionsPi: Story = {
+  name: '开工选项：装了 Pi 的设备能选 Pi 的模型，「细选」里按供应商分组，和 Claude Code 的 Opus 分得清',
+  parameters: { url: paths.deck(selected), world: withPi },
+  play: async ({ canvasElement }) => {
+    const box = await openOptions(canvasElement);
+    await userEvent.click(await box.findByRole('button', { name: /^Coordinator 的模型： ?Sonnet 5.5/ }));
+    const body = within(document.body);
+    const popover = within(await body.findByRole('dialog', { name: '选 Coordinator 的模型' }));
+    await userEvent.click(await popover.findByRole('button', { name: /^全部/ }));
+    const group = within(popover.getByRole('group', { name: 'Pi' }));
+    // The popover fades in from nothing.
+    await waitFor(() => expect(group.getByText('anthropic/claude-opus-5-6')).toBeVisible());
+    await expect(group.getByRole('button', { name: '移除 preset Pi · Claude Opus 5.6 · high' })).toBeVisible();
+
+    await userEvent.click(popover.getAllByRole('button', { name: '细选' })[0]!);
+    const sheet = within(await body.findByRole('dialog', { name: '细选：Coordinator 的模型' }));
+    await userEvent.selectOptions(sheet.getByRole('combobox', { name: 'Agent' }), 'pi');
+    const models = sheet.getByRole('combobox', { name: 'Model' });
+    await expect(within(models).getAllByRole('group').map((each) => (each as HTMLOptGroupElement).label)).toEqual([
+      'anthropic',
+      'openai',
+    ]);
+    await userEvent.selectOptions(models, 'openai/gpt-6.1-sol');
+    await userEvent.selectOptions(sheet.getByRole('combobox', { name: 'Effort' }), 'high');
+    await userEvent.click(sheet.getByRole('button', { name: '只用于这一行' }));
+    const pick = await box.findByRole('button', { name: /^Coordinator 的模型： ?GPT-6.1 Sol ?high/ });
+    await expect(pick.querySelector('[data-provider-logo="pi"]')).toBeVisible();
+  },
+};
+
 export const OptionsBroken: Story = {
   name: '开工选项：项目的配置文件写错了，全局文件里的模型这台设备上没有',
   parameters: {
@@ -604,7 +640,7 @@ export const OptionsBroken: Story = {
       coordinatorFile: {
         ...configured.coordinatorFile,
         router: {
-          models: [{ text: 'opus-9/high', choice: null, problem: 'unknown_model' }],
+          models: [{ text: 'opus-9:high', choice: null, problem: 'unknown_model' }],
           readProject: true,
           notify: true,
           workerMessages: true,
@@ -618,7 +654,7 @@ export const OptionsBroken: Story = {
   play: async ({ canvasElement }) => {
     const box = await openOptions(canvasElement);
     await expect(await box.findByText(/^项目配置文件写错了，这次没有用它。第 2 行/)).toBeVisible();
-    await expect(box.getByRole('button', { name: /opus-9\/high · 这台设备上没有/ })).toBeVisible();
+    await expect(box.getByRole('button', { name: /opus-9:high · 这台设备上没有/ })).toBeVisible();
     await expect(box.getByText('选一个能用的才能开工')).toBeVisible();
     await expect(box.getByText('没有设分工')).toBeVisible();
   },

@@ -22,7 +22,7 @@ const PLACES: Record<string, string> = {
 const STATES: Record<string, string> = { 'waiting for permission': '在等授权', denied: '被拒绝' };
 const LINE = /^(.+?), (waiting for permission|denied): (.*)$/;
 const SETTINGS = '系统设置 → 隐私与安全性 → 文件与文件夹';
-const LOGS = 'vibench logs dispatcher';
+const LOGS = '如果出错的是主机，在主机终端运行 ~/.vibench/bin/vibench logs dispatcher。';
 
 const placeName = (label: string) => (Object.hasOwn(PLACES, label) ? PLACES[label]! : label);
 /** The device at the start of a sentence: its name and a space before the Chinese, or 设备. */
@@ -86,7 +86,7 @@ export function deviceErrorWords(
   error: ProtocolError,
   { device, retry, agent, agentsPage = 'Agents 页' }: { device?: string; retry: string; agent?: string; agentsPage?: string },
 ): DeviceErrorWords | undefined {
-  const again = `可以再${retry}；一直这样，就在${inner(device)}上用 ${LOGS} 看 Dispatcher 的日志。`;
+  const again = `可以再${retry}；一直这样，就查看${inner(device)}的 Dispatcher 日志。${LOGS}`;
   switch (error.code) {
     case 'claude_api_key_missing':
       return {
@@ -130,7 +130,7 @@ export function deviceErrorWords(
     case 'internal_error':
       return {
         title: `${lead(device)}上出了意外错误`,
-        hint: `详情在${inner(device)}的 Dispatcher 日志里（${LOGS}）。`,
+        hint: `详情在${inner(device)}的 Dispatcher 日志里。${LOGS}`,
       };
     default:
       return undefined;

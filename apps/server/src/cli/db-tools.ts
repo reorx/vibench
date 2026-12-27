@@ -3,11 +3,17 @@
 // One JSON line on standard output when it worked; exit code 1 and {"error","message"} as the last line of standard
 // error when not. Logs go to standard error.
 //
+//   storage <database>               read a storage scan from stdin and return the local breakdown
 //   snapshot <database> <dir>        VACUUM INTO <dir>/<file name> (0600), integrity_check before and after
 //   integrity <database>             PRAGMA integrity_check
 //   migrations <database>            how many migrations it has had
 //   device-migrations <store>        the same of a Dispatcher's device store (<state_dir>/sessions.sqlite), and when the
 //                                    last one ran; 0 when there is none
+//   end-device-sessions <store> <agent>
+//                                    end that Agent's sessions in a device store, for a version that does not know
+//                                    the Agent; only with the Dispatcher stopped
+//   project-paths <database> <device id>
+//                                    the folders of the device's Projects, the deleted ones too
 //   migrate-check <copy> [--migrations <dir>]
 //                                    migrate a throwaway copy the way the Server would; the folder defaults to
 //                                    $VIBENCH_RESOURCE_DIR/drizzle (this checkout's without it); usage when that
@@ -22,14 +28,18 @@ import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { parseArgs } from 'node:util';
-import { migrationsDir } from '../db/client.ts';
+import { json } from 'node:stream/consumers';
+import { migrationsDir, openDatabaseReadOnly } from '../db/client.ts';
+import type { Scan } from '../domain/storage.ts';
 import {
   ToolError,
   appliedMigrations,
   checkIntegrity,
   clearDeviceToken,
   deviceMigrations,
+  endDeviceSessions,
   migrateCheck,
+  projectPaths,
   snapshot,
 } from '../db/tools.ts';
 import type { Logger } from '../logger.ts';
@@ -45,10 +55,13 @@ const stderrLogger: Logger = {
 
 /** The error code each command fails with: what went wrong is in the message. */
 const FAILURES: Record<string, string> = {
+  storage: 'storage_failed',
   snapshot: 'snapshot_failed',
   integrity: 'integrity_failed',
   migrations: 'migrations_failed',
   'device-migrations': 'migrations_failed',
+  'end-device-sessions': 'end_sessions_failed',
+  'project-paths': 'project_paths_failed',
   'migrate-check': 'migrate_failed',
   'clear-device-token': 'clear_failed',
 };
@@ -65,30 +78,51 @@ function parse(args: string[]) {
   }
 }
 
+async function storage(path: string) {
+  const { storageResult } = await import('../domain/storage.ts');
+  const { config, id, report, at, previous } = (await json(process.stdin)) as Scan;
+  const client = openDatabaseReadOnly(path);
+  try {
+    client.exec('BEGIN');
+    return storageResult({ $client: client }, { ...config, dbPath: path }, id, true, report, at, previous);
+  } finally {
+    client.close();
+  }
+}
+
 function run(args: string[]): unknown {
   const { values, positionals } = parse(args);
   const [command, database, dir, ...rest] = positionals;
   const arity = {
+    storage: 1,
     snapshot: 2,
     integrity: 1,
     migrations: 1,
     'device-migrations': 1,
+    'end-device-sessions': 2,
+    'project-paths': 2,
     'migrate-check': 1,
     'clear-device-token': 2,
   }[command ?? ''];
   if (arity === undefined || [database, dir].filter(Boolean).length !== arity || rest.length > 0)
-    throw new UsageError('usage: db-tools snapshot <database> <dir> | integrity <database> | migrations <database> | device-migrations <store> | migrate-check <database> [--migrations <dir>] | clear-device-token <database> <device id> [--state-dir <dir>]');
-  if (values.migrations !== undefined && command !== 'migrate-check') throw new UsageError('--migrations is for migrate-check');
+    throw new UsageError(
+      'usage: db-tools snapshot <database> <dir> | integrity <database> | migrations <database> | device-migrations <store> | end-device-sessions <store> <agent> | project-paths <database> <device id> | migrate-check <database> [--migrations <dir>] | clear-device-token <database> <device id> [--state-dir <dir>]',
+    );
+  if (values.migrations !== undefined && command !== 'migrate-check')
+    throw new UsageError('--migrations is for migrate-check');
   if (values['state-dir'] !== undefined && command !== 'clear-device-token')
     throw new UsageError('--state-dir is for clear-device-token');
   if (command === 'clear-device-token')
     return withServerStopped(values['state-dir'] ?? join(dirname(dirname(resolve(database!))), 'relay'), () =>
       clearDeviceToken(database!, dir!),
     );
+  if (command === 'storage') return storage(database!);
   if (command === 'snapshot') return snapshot(database!, dir!);
   if (command === 'integrity') return checkIntegrity(database!);
   if (command === 'migrations') return { migrations: appliedMigrations(database!) };
   if (command === 'device-migrations') return deviceMigrations(database!);
+  if (command === 'end-device-sessions') return endDeviceSessions(database!, dir!);
+  if (command === 'project-paths') return projectPaths(database!, dir!);
   const folder = values.migrations ?? migrationsDir();
   // In bin/vibench the default is inside the binary, where there are none: the caller names the package's folder.
   if (values.migrations === undefined && !existsSync(folder))
@@ -122,7 +156,7 @@ function withServerStopped<T>(stateDir: string, change: () => T): T {
 
 const args = process.argv.slice(2).filter((arg) => arg !== '--');
 try {
-  console.log(JSON.stringify(run(args)));
+  console.log(JSON.stringify(await run(args)));
 } catch (error) {
   const code =
     error instanceof UsageError

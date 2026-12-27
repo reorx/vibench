@@ -5,6 +5,7 @@
 // their fixes.
 // `--json` is for scripts (deploy_all.sh reads the top-level `build`). Every part that cannot be read says
 // why instead of failing the whole command.
+import { CLI } from '../display-command.ts';
 import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { UpdateRun } from '@vibench/http';
@@ -226,7 +227,7 @@ const KINDS: Record<UpdateRun['kind'], string> = { download: '下载', upgrade: 
 /** What is under way, or how the last one ended and what waits for the restart. */
 export function updateLines({ run, ready }: HostStatus['update']): string[] {
   if (run?.state === 'running') return [`更新：${STEPS[run.step](run)}`];
-  const waiting = ready ? [`更新：${ready} 已下载，等重启（运行 vibench upgrade，或在网页上点「重启更新」）`] : [];
+  const waiting = ready ? [`更新：${ready} 已下载，等重启（运行 ${CLI} upgrade，或在网页上点「重启更新」）`] : [];
   // A download that went through is what waits; with nothing waiting it has been installed or dropped since.
   if (!run || (run.kind === 'download' && run.state === 'succeeded')) return waiting;
   const result = run.state === 'succeeded' ? '成功。' : run.state === 'cancelled' ? '已取消。' : `没有成功。${run.failure?.message ?? ''}`;
@@ -237,9 +238,9 @@ export function updateLines({ run, ready }: HostStatus['update']): string[] {
 const MB = (bytes: number) => `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 
 export function serviceLine(service: ServiceName, s: ServiceStatus): string {
-  if (s.paired === false) return 'dispatcher：没有运行，这台 Mac 还没有设置完。运行 vibench setup';
+  if (s.paired === false) return `dispatcher：没有运行，这台 Mac 还没有设置完。运行 ${CLI} setup`;
   if (s.failing)
-    return `${service}：反复退出，没有正常运行（已自动重启 ${s.autoRestarts} 次，最近 ${s.lastAutoRestart ?? '未知'}）。原因在 vibench logs ${service} 的最后几行`;
+    return `${service}：反复退出，没有正常运行（已自动重启 ${s.autoRestarts} 次，最近 ${s.lastAutoRestart ?? '未知'}）。原因在 ${CLI} logs ${service} 的最后几行`;
   if (s.foreign) return `${service}：没有运行。${foreignNotice(service, s.foreign)}`;
   const state = s.loaded ? `运行中${s.pid ? `（pid ${s.pid}）` : ''}` : '没有运行';
   const restarts = s.autoRestarts ? `，自动重启过 ${s.autoRestarts} 次（最近 ${s.lastAutoRestart ?? '未知'}）` : '';
@@ -249,9 +250,9 @@ export function serviceLine(service: ServiceName, s: ServiceStatus): string {
 function relayLine(relay: HostStatus['relay']): string {
   if ('error' in relay) return `中转：读不到（${relay.error}）`;
   if (relay.membership === 'joined')
-    return `中转：已加入 ${relay.relayUrl ?? ''}，${relay.enabled ? relay.connection : '已关闭（vibench relay on 打开）'}`;
+    return `中转：已加入 ${relay.relayUrl ?? ''}，${relay.enabled ? relay.connection : `已关闭（${CLI} relay on 打开）`}`;
   if (relay.membership === 'revoked') return `中转：${REVOKED}`;
-  return `中转：没有加入（vibench relay join，或在本机网页的「账号 → 连接新设备」继续）。${APPLY_CODE}`;
+  return `中转：没有加入（${CLI} relay join，或在本机网页的「账号 → 连接新设备」继续）。${APPLY_CODE}`;
 }
 
 function serverLines(server: HostStatus['server']): string[] {
@@ -265,13 +266,13 @@ function serverLines(server: HostStatus['server']): string[] {
   );
   const lan = server.listeners.lan;
   const lanLine = !lan
-    ? '局域网入口：没有开（vibench config set server.web_bind <IP>）'
+    ? `局域网入口：没有开（${CLI} config set server.web_bind <IP>）`
     : lan.listening
       ? `局域网入口：监听 http://${lan.host}:${lan.port}`
       : `局域网入口：没有监听上 ${lan.host}:${lan.port}（${lan.error ?? '原因未知'}）`;
   const entry = server.listeners.devices;
   const entryLine = !entry
-    ? '子设备入口：没有开（vibench config set devices.bind <IP>）'
+    ? `子设备入口：没有开（${CLI} config set devices.bind <IP>）`
     : entry.listening
       ? `子设备入口：监听 ${entry.host}:${entry.port}`
       : `子设备入口：没有监听上 ${entry.host}:${entry.port}（${entry.error ?? '原因未知'}）`;
@@ -287,7 +288,7 @@ export function renderStatus(s: HostStatus): string {
   const lines = [
     `Vibench ${s.version}（${s.channel ?? '未知'}通道，构建 ${s.build?.slice(0, 12) ?? '未知'}）`,
     `目录：${s.home}`,
-    s.previous ? `上一个版本：${s.previous}（vibench rollback 回到它）` : '上一个版本：没有',
+    s.previous ? `上一个版本：${s.previous}（${CLI} rollback 回到它）` : '上一个版本：没有',
   ];
   for (const line of s.interruption) lines.push(`！${line}`);
   if (s.undone && !s.interrupted) lines.push(`上次的${s.undone.change}中断了，已在 ${s.undone.at} 退回 ${s.undone.version}`);
@@ -298,7 +299,7 @@ export function renderStatus(s: HostStatus): string {
     const last =
       update.checkedAt === null ? '尚未成功检查' : '上次成功检查 ' + new Date(update.checkedAt).toISOString();
     const available = update.latest
-      ? '可以更新到 ' + update.latest.version + '，运行 vibench upgrade'
+      ? '可以更新到 ' + update.latest.version + `，运行 ${CLI} upgrade`
       : update.waiting
         ? `${update.waiting.version} 已发布，正在等 ${programsFor(update.waiting.platforms)}`
         : update.error

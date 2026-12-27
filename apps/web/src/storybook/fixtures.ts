@@ -653,8 +653,82 @@ export function agentPresets(): import('./fake-server/world.ts').StoredPreset[] 
   ];
 }
 
+/** The models of Pi with two providers logged in: its ID starts with the provider, and Opus is Claude Code's too. */
+const PI_MODELS = [
+  {
+    id: 'anthropic/claude-opus-5-6',
+    displayName: 'Claude Opus 5.6',
+    isDefault: true,
+    efforts: ['off', 'low', 'medium', 'high', 'xhigh', 'max'],
+    defaultEffort: 'medium',
+  },
+  {
+    id: 'anthropic/claude-haiku-4-5',
+    displayName: 'Claude Haiku 4.5',
+    isDefault: false,
+    efforts: ['off', 'minimal', 'low', 'medium', 'high'],
+    defaultEffort: 'medium',
+  },
+  {
+    id: 'openai/gpt-6.1-sol',
+    displayName: 'GPT-6.1 Sol',
+    isDefault: false,
+    efforts: ['off', 'low', 'medium', 'high', 'xhigh'],
+    defaultEffort: 'medium',
+  },
+  // One that does not reason has no efforts.
+  { id: 'openai/gpt-5-nano', displayName: 'GPT-5 nano', isDefault: false, efforts: [] },
+];
+
+/** Pi on a device, installed and with two providers logged in unless `inspection` has it otherwise. */
+export function piEntry(
+  inspection: Partial<NonNullable<import('@/lib/api/types.ts').AgentEntry['inspection']>> = {},
+): import('@/lib/api/types.ts').AgentEntry {
+  return {
+    agent: 'pi',
+    provider: null,
+    canRunCoordinator: true,
+    capabilities: { planMode: false, questions: false, side: false },
+    checkedAt: new Date().toISOString(),
+    stale: false,
+    inspection: {
+      agent: 'pi',
+      installed: true,
+      authenticated: true,
+      version: '0.80.10',
+      account: { label: 'anthropic, openai' },
+      models: PI_MODELS,
+      ...inspection,
+    },
+  };
+}
+
+/** Pi as the Server answers for a device without it. */
+export const piMissing = () =>
+  piEntry({
+    installed: false,
+    authenticated: false,
+    version: undefined,
+    account: null,
+    models: [],
+    error: { code: 'agent_not_found', message: '没有找到 pi' },
+  });
+
+/** A preset of Pi's, used after any of `agentPresets`. */
+export const piPreset = (): import('./fake-server/world.ts').StoredPreset => ({
+  id: 'pre_pi_opus',
+  agent: 'pi',
+  provider: null,
+  model: 'anthropic/claude-opus-5-6',
+  modelName: 'Claude Opus 5.6',
+  effort: 'high',
+  usedAt: ago(1),
+  deletedAt: null,
+});
+
+/** What a device has: the three agents, and no Pi. */
 export function agentDirectory(): import('@/lib/api/types.ts').AgentEntry[] {
-  return (['claude', 'codex', 'agy'] as const).map((agent) => ({
+  const three = (['claude', 'codex', 'agy'] as const).map((agent) => ({
     agent,
     provider: agent === 'claude' ? 'subscription' : null,
     canRunCoordinator: ROUTER_AGENTS.includes(agent),
@@ -706,4 +780,5 @@ export function agentDirectory(): import('@/lib/api/types.ts').AgentEntry[] {
               ],
     },
   }));
+  return [...three, piMissing()];
 }

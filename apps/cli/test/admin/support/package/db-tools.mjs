@@ -26,6 +26,10 @@ if (command === 'snapshot') {
 } else if (command === 'device-migrations') {
   if (!existsSync(args[0])) print({ migrations: 0, lastAppliedAt: null });
   else print({ migrations: read(args[0]).migrations, lastAppliedAt: statSync(args[0]).mtime.toISOString() });
+} else if (command === 'end-device-sessions') {
+  print({ ended: 0 });
+} else if (command === 'project-paths') {
+  print({ paths: read(args[0]).projects ?? [] });
 } else if (command === 'integrity') {
   print({ ok: true, result: ['ok'] });
 } else if (command === 'migrate-check') {

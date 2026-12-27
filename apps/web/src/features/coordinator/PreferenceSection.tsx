@@ -21,6 +21,7 @@ import {
   startSource,
   type TwoOptions,
 } from '@/lib/start-preference.ts';
+import { modelInWords } from '@/lib/labels.ts';
 import { type HoldsWords, OwnGuidelines } from './OwnGuidelines.tsx';
 import {
   ConfigNote,
@@ -82,6 +83,7 @@ export function PreferenceSection({
   );
   const [result, setResult] = useState<{ text: string; failed: boolean } | null>(null);
   const [pending, setPending] = useState(false);
+  const { router } = meta.defaults;
   const read = () => {
     setPending(true);
     setResult(null);
@@ -92,7 +94,7 @@ export function PreferenceSection({
             text:
               legacy && !dropped.length
                 ? '已改用配置文件'
-                : reloadedWords(dropped, overrides, meta.defaults.router.model ?? ''),
+                : reloadedWords(dropped, overrides, router.model ? modelInWords(router.agent, router.model) : ''),
             failed: false,
           }),
         (error: unknown) => setResult({ text: commandFailure('reload', error), failed: true }),

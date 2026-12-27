@@ -1,3 +1,4 @@
+import { watchWrites } from '@vibench/sessions';
 import { asc, eq } from 'drizzle-orm';
 import { onTestFinished } from '@vibench/test-kit';
 import type { ClaudeRuntime, JsonObject } from '@vibench/protocol';
@@ -88,6 +89,7 @@ function registeredTools(options: WorldOptions): HostTool[] | undefined {
 }
 
 export interface WorldOptions {
+  checkKept?: boolean;
   /** seam(): takes what checks and closes the world. Default: the end of the test that made it; tests that share one give another. */
   atEnd?: (run: () => void) => void;
   /** The host cannot give the Router's directory. */
@@ -405,7 +407,9 @@ export async function seam(options: WorldOptions = {}, router?: ScriptedRouter):
   });
   let host = makeHost();
   const openCoordinators = () => {
+    host.writes = watchWrites(testDb.client, options.checkKept ?? true);
     const made = createCoordinators(host, {
+      checkKept: options.checkKept ?? true,
       tools: registeredTools(options),
       router: router?.factory,
       deviceFiles: options.deviceFiles,
@@ -550,7 +554,9 @@ export async function scripted(options: WorldOptions = {}): Promise<Scripted> {
     log: logger(logs),
   };
   const open = () => {
+    host.writes = watchWrites(testDb.client, options.checkKept ?? true);
     const made = createCoordinators(host, {
+      checkKept: options.checkKept ?? true,
       router: router.factory,
       tools: registeredTools(options),
       clocks: options.clocks,

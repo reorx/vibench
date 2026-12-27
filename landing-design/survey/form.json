@@ -3,7 +3,7 @@
   "mail": {
     "version": 2,
     "subject": "你的 Vibench 中转准入码",
-    "text": "这是你的 Vibench 中转准入码，请复制下面一整行。\n\n{{code}}\n\n过期时间（UTC，协调世界时）\n{{expiresAt}}\n\n这枚码绑定到你的邮箱，仅限你本人为一台 Mac 使用，成功加入后即失效。请勿转发，别人拿到后可能先用掉。\n\n回到这台 Mac 的设置向导，粘贴准入码并点「加入中转」。如果跳过了设置，请打开「账号 → 连接新设备」。\n\n也可以在 Mac 终端运行以下命令，按提示粘贴准入码。\nvibench relay join\n\n如需换机、怀疑准入码泄露或遇到问题，请联系 vibench-support@intake.llc。请不要在邮件中附上准入码。\n\n如果你没有申请，请忽略这封邮件。"
+    "text": "这是你的 Vibench 中转准入码，请复制下面一整行。\n\n{{code}}\n\n过期时间（UTC，协调世界时）\n{{expiresAt}}\n\n这枚码绑定到你的邮箱，仅限你本人为一台 Mac 使用，成功加入后即失效。请勿转发，别人拿到后可能先用掉。\n\n回到这台 Mac 的设置向导，粘贴准入码并点「加入中转」。如果跳过了设置，请打开「账号 → 连接新设备」。\n\n也可以在 Mac 终端运行以下命令，按提示粘贴准入码。\n~/.vibench/bin/vibench relay join\n\n如需换机、怀疑准入码泄露或遇到问题，请联系 vibench-support@intake.llc。请不要在邮件中附上准入码。\n\n如果你没有申请，请忽略这封邮件。"
   },
   "counts": [
     "0",

@@ -37,7 +37,7 @@ describe('the record that the models changed', () => {
     choice: null,
     problem,
   });
-  const sonnetHigh = usable('sonnet/high', 'claude-sonnet-5-6', 'high');
+  const sonnetHigh = usable('sonnet:high', 'claude-sonnet-5-6', 'high');
   const changed = (
     parts: Partial<Pick<ModelsChanged, 'moved' | 'skipped'>>,
     lists: { router?: CoordinatorPreferredModel[]; worker?: CoordinatorPreferredModel[]; roles?: Record<string, CoordinatorPreferredModel[]> } = {},
@@ -79,9 +79,20 @@ describe('the record that the models changed', () => {
           roles: { reviewer: [out(text, problem), sonnetHigh], tester: [out(text, problem)] },
         },
       );
-    const next = '现在用下一项 **sonnet/high**（`claude-sonnet-5-6` · high）';
-    expect(modelsChangedLines(skip('unsupported_effort', 'opus/xhigh', 'claude-opus-5-6', ['router', 'reviewer']))).toEqual([
-      `Coordinator、reviewer 用的 **opus/xhigh** 用不了了：\`claude-opus-5-6\` 不支持 xhigh。${next}`,
+    const next = '现在用下一项 **sonnet:high**（`claude-sonnet-5-6` · high）';
+    expect(modelsChangedLines(skip('unsupported_effort', 'opus:xhigh', 'claude-opus-5-6', ['router', 'reviewer']))).toEqual([
+      `Coordinator、reviewer 用的 **opus:xhigh** 用不了了：\`claude-opus-5-6\` 不支持 xhigh。${next}`,
+    ]);
+    // The Thread keeps what was written before the colon.
+    expect(modelsChangedLines(skip('unsupported_effort', 'claude/opus/xhigh', 'claude-opus-5-6', ['router']))).toEqual([
+      `Coordinator 用的 **claude/opus/xhigh** 用不了了：\`claude-opus-5-6\` 不支持 xhigh。${next}`,
+    ]);
+    expect(modelsChangedLines(skip('slash_effort', 'opus/xhigh', null, ['router']))).toEqual([
+      `Coordinator 用的 **opus/xhigh** 用不了了：effort 要写在冒号后面，改成 opus:xhigh。${next}`,
+    ]);
+    // Another provider was signed in: the name says no longer whose it is.
+    expect(modelsChangedLines(skip('ambiguous_provider', 'pi/opus:high', 'anthropic/claude-opus-5-6', ['router']))).toEqual([
+      `Coordinator 用的 **pi/opus:high** 用不了了：Pi 里几家供应商都有，要写明哪一家，如 pi/anthropic/opus（原来是 \`anthropic/claude-opus-5-6\`）。${next}`,
     ]);
     // Not all of them have the same next entry.
     expect(modelsChangedLines(skip('unknown_model', 'opus', 'claude-opus-5-5', ['router', 'default', 'tester']))).toEqual([
@@ -90,8 +101,8 @@ describe('the record that the models changed', () => {
       'tester 用的 **opus** 用不了了：模型目录里没有 `claude-opus-5-5` 了。后面没有能用的模型了',
     ]);
     // gemini-pro-orchestrator-neon came: of another family, so neither is the newer one.
-    expect(modelsChangedLines(skip('ambiguous_model', 'neon/high', 'gemini-4-neon', ['reviewer']))).toEqual([
-      `reviewer 用的 **neon/high** 用不了了：这个名字现在对得上几个不同系列的模型，分不清指哪个（原来是 \`gemini-4-neon\`）。同一系列有新旧版本时不会这样，会用最新的。${next}`,
+    expect(modelsChangedLines(skip('ambiguous_model', 'neon:high', 'gemini-4-neon', ['reviewer']))).toEqual([
+      `reviewer 用的 **neon:high** 用不了了：这个名字现在对得上几个不同系列的模型，分不清指哪个（原来是 \`gemini-4-neon\`）。同一系列有新旧版本时不会这样，会用最新的。${next}`,
     ]);
     // A spare was not in use: nothing else is used now.
     expect(modelsChangedLines(skip('unknown_model', 'opus', 'claude-opus-5-5', []))).toEqual([

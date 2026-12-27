@@ -3,6 +3,7 @@ import fc from 'fast-check';
 import { describe, expect, it } from '@vibench/test-kit';
 import type { AgentId } from '@vibench/protocol';
 import { fileTraces as agyTraces } from '../src/adapters/agy/index.ts';
+import { fileTraces as piTraces } from '../src/adapters/pi/index.ts';
 import { fileTraces as claudeTraces } from '../src/adapters/claude/index.ts';
 import { fileTraces as codexTraces } from '../src/adapters/codex/index.ts';
 import { asReplicaItems, asReplicaSync } from '../src/remote/schema.ts';
@@ -34,6 +35,14 @@ const agyCall = (
     { sessionUpdate: 'tool_call', toolCallId, name, rawInput, status: 'in_progress' },
     { sessionUpdate: 'tool_call_update', toolCallId, name, rawInput, status: 'completed', rawOutput },
   ].map((update) => message({ method: 'session/update', params: { sessionId: 'thread', update } }));
+/** Pi's answers, as its driver passes them on: a picture is told by its type only. */
+const piCall = (id: string, name: string, args: Record<string, unknown>, ...content: unknown[]): NativeEvent[] => [
+  message({
+    type: 'message_end',
+    message: { role: 'assistant', content: [{ type: 'toolCall', id, name, arguments: args }], stopReason: 'toolUse' },
+  }),
+  message({ type: 'tool_execution_end', toolCallId: id, toolName: name, isError: false, content }),
+];
 const claudeCall = (id: string, name: string, input: Record<string, unknown>, result: string): NativeEvent[] => [
   claude.toolCall(id, name, input),
   claude.toolResult(id, result),
@@ -97,7 +106,9 @@ describe('fileTraces names the files a call opened', () => {
       opened: ['/w/desktop-1440.png'],
     });
     expect(agyTraces('write_file', { Path: '/a' }).opened).toEqual([]);
-    for (const traces of [claudeTraces, codexTraces, agyTraces]) expect(traces('Read', {}).opened).toEqual([]);
+    expect(piTraces('read', { path: 'shots/a.png' }).opened).toEqual(['shots/a.png']);
+    for (const traces of [claudeTraces, codexTraces, agyTraces, piTraces])
+      expect(traces('Read', {}).opened).toEqual([]);
   });
 });
 
@@ -314,6 +325,19 @@ describe('seen: the texts no tool put out', () => {
     ]);
   });
 
+  it('Pi: a picture it read, and a command’s output, not a file it wrote', async () => {
+    const r = await rig();
+    const text = (words: string) => ({ type: 'text', text: words });
+    const id = await session(r, 'pi', [
+      ...piCall('p1', 'read', { path: 'shots/a.png' }, text('Read image file [image/png]'), { type: 'image' }),
+      ...piCall('p2', 'read', { path: 'a.md' }, text('# Notes')),
+      ...piCall('p3', 'bash', { command: 'uname -s' }, text('Darwin\n')),
+      ...piCall('p4', 'write', { path: 'b.md', content: '自己写的一段话' }, text('自己写的一段话')),
+    ]);
+    expect(pictures(r, id)).toEqual([{ path: 'shots/a.png', at: now(r) }]);
+    expect(missing(r, [id], [['Darwin'], ['自己写的一段话']])).toEqual([1]);
+  });
+
   it('Antigravity: a command’s output, not a file it wrote', async () => {
     const r = await rig();
     const id = await session(r, 'agy', [
@@ -385,6 +409,7 @@ describe('seen: when it cannot tell', () => {
       ),
     ],
     ['agy', agyCall('call_1', 'invoke_subagent', { Prompt: 'p' }, 'done')],
+    ['pi', piCall('p1', 'Agent', { prompt: 'p' }, { type: 'text', text: 'done' })],
   ] as [AgentId, NativeEvent[]][])(
     'says nothing once other Agents did a part of the work (%s)',
     async (agent, events) => {

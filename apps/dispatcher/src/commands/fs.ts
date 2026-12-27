@@ -1,4 +1,19 @@
-import { closeSync, mkdirSync, openSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import {
+  accessSync,
+  closeSync,
+  constants,
+  fchmodSync,
+  fsyncSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname } from 'node:path';
 import { DEFAULT_FS_READ_MAX_BYTES, type CommandPayload, type ResultPayload } from '@vibench/protocol';
 import { CommandError } from '../errors.ts';
@@ -79,6 +94,40 @@ export function fsCreate({ path, content }: CommandPayload<'fs.create'>): Result
     if (!written) rmSync(path, { force: true });
   }
   return {};
+}
+
+/**
+ * Nothing waits between the look at the file and the rename, so two of these commands never both pass the check. The
+ * new file is complete before the old one goes: until then a failure leaves the old one as it was.
+ */
+export function fsReplace({ path, sha256, content }: CommandPayload<'fs.replace'>): ResultPayload<'fs.replace'> {
+  const { mode } = fileStat(path);
+  const file = realpathSync(path);
+  if (new Bun.CryptoHasher('sha256').update(readFileSync(file)).digest('hex') !== sha256)
+    throw new CommandError('file_changed', `file is not what it was: ${path}`);
+  // A rename needs the directory only: it would replace a file the user has made read-only.
+  accessSync(file, constants.W_OK);
+  const written = `${file}.${randomUUID()}`;
+  try {
+    writeWhole(written, content, mode & 0o7777);
+    renameSync(written, file);
+  } catch (error) {
+    rmSync(written, { force: true });
+    throw error;
+  }
+  return {};
+}
+
+/** On the disk, not only on its way there, before it returns. */
+function writeWhole(path: string, content: string, mode: number): void {
+  const file = openSync(path, 'wx', 0o600);
+  try {
+    writeFileSync(file, content);
+    fchmodSync(file, mode);
+    fsyncSync(file);
+  } finally {
+    closeSync(file);
+  }
 }
 
 /** Length of `bytes` without a multi-byte character cut off at the end. */

@@ -7,7 +7,7 @@
  *   pnpm perf:bench --make-copy <file>               only the copy, to measure the same data later with --copy <file>
  */
 import { execFile } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, loadavg, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { DatabaseSync, StatementSync } from 'node:sqlite';
@@ -15,8 +15,9 @@ import { setImmediate, setTimeout } from 'node:timers/promises';
 import { parseArgs, promisify } from 'node:util';
 import { API_VERSION, API_VERSION_HEADER, TUNNEL_VERSION, TUNNEL_VERSION_HEADER } from '@vibench/connection/version';
 import { resolveVibenchHome } from '@vibench/home';
+import { z } from 'zod';
 import { loadConfig } from '../config.ts';
-import { openDatabaseReadOnly } from '../db/client.ts';
+import { openDatabase, openDatabaseReadOnly } from '../db/client.ts';
 import {
   deckAttention,
   deckCoordinators,
@@ -28,7 +29,7 @@ import {
 import { listByProject } from '../domain/issue-views/issue.ts';
 import { listRefs } from '../domain/issue-views/refs.ts';
 import type { Logger } from '../logger.ts';
-import { usage } from '../rusage.ts';
+import { usage } from '@vibench/perf';
 import { type Runtime, createRuntime } from '../runtime.ts';
 import { cloneCopy, makeCopy, temporaryDirectory } from './perf-copy.ts';
 import { quantile, table } from './table.ts';
@@ -36,6 +37,7 @@ import { quantile, table } from './table.ts';
 /** Not measured: the first rounds compile the code and fill the page cache. */
 const WARM_UP = 2;
 const MINUTE_MS = 60_000;
+const CLOCKS = 'tick coordinators + clocks';
 
 // ---- what runs on the database ----
 
@@ -166,6 +168,59 @@ function chooseCoordinators(db: DatabaseSync): Report['coordinators'] {
   return chosen.flatMap(({ label, row }) => (row ? [{ label, ...row }] : []));
 }
 
+/** On a migrated disposable copy only. Each INSERT reads its original rows once, before adding the copies. */
+export function grow(db: DatabaseSync, id: string, factor: number) {
+  const max = (table: string, key = 'n') =>
+    Number(db.prepare(`SELECT max(${key}) AS n FROM ${table} WHERE coordinator_id=?`).get(id)!.n);
+  const seq = 'copy_no * ' + max('crd_entries', 'seq');
+  const task = 'copy_no * ' + max('crd_tasks');
+  const session = (field: string) => `'as_grow_' || copy_no || '_' || "${field}"`;
+  const clone = (table: string, replace: Record<string, string>, where = 'coordinator_id=?') => {
+    const fields = db
+      .prepare(`PRAGMA table_info(${table})`)
+      .all()
+      .map((row) => String(row.name));
+    const expressions = fields.map((key) => replace[key] ?? `"${key}"`);
+    db.prepare(`WITH RECURSIVE copies(copy_no) AS (SELECT 1 UNION ALL SELECT copy_no+1 FROM copies WHERE copy_no+1 < ?)
+      INSERT INTO ${table} SELECT ${expressions.join(',')} FROM ${table} CROSS JOIN copies WHERE ${where}`).run(
+      factor,
+      id,
+    );
+  };
+  db.exec('PRAGMA temp_store=MEMORY; BEGIN');
+  try {
+    const sessions =
+      '(SELECT session_id FROM crd_worker_sessions WHERE coordinator_id=?2 UNION SELECT session_id FROM crd_router_sessions WHERE coordinator_id=?2)';
+    clone('as_replica_sessions', { id: session('id') }, 'id IN ' + sessions);
+    clone('as_replica_sync', { session_id: session('session_id') }, 'session_id IN ' + sessions);
+    for (const table of ['crd_worker_sessions', 'crd_router_sessions'])
+      clone(table, { n: 'n + copy_no * ' + max(table), session_id: session('session_id') });
+    clone('crd_entries', {
+      seq: 'seq + ' + seq,
+      send_id: session('send_id'),
+      session_id: session('session_id'),
+      input_session: session('input_session'),
+    });
+    clone('crd_tasks', {
+      n: 'n + ' + task,
+      parent: 'parent + ' + task,
+      created_entry: 'created_entry + ' + seq,
+      approval_entry: 'approval_entry + ' + seq,
+      depends_on: `(SELECT json_group_array(value + ${task}) FROM json_each(depends_on))`,
+    });
+    clone('crd_task_notes', { task: 'task + ' + task });
+    clone('crd_assignments', { task: 'task + ' + task, entry: 'entry + ' + seq });
+    clone('crd_questions', {
+      n: 'n + copy_no * ' + max('crd_questions'),
+      asked_entry: 'asked_entry + ' + seq,
+      proposed_entry: 'proposed_entry + ' + seq,
+    });
+    db.exec('COMMIT');
+  } finally {
+    if (db.isTransaction) db.exec('ROLLBACK');
+  }
+}
+
 /** One read over HTTP, as the page makes it: the login, the routing and the JSON are in it, and this end's reading. */
 function httpRead(runtime: Runtime, port: number, user: string) {
   const headers = {
@@ -180,6 +235,34 @@ function httpRead(runtime: Runtime, port: number, user: string) {
   };
 }
 
+const AGAIN = '再刷新一次，没有新内容';
+const REPLY = '再刷新一次，刚有 Worker 交回';
+
+/** Prime only the application cache. Read identical rows from a second file so this clone stays cold. */
+export function primeRefresh(runtime: Runtime, base: string, read: () => unknown) {
+  const { db } = runtime;
+  const source = openDatabase(base, { backup: false });
+  const { select, selectDistinct } = db;
+  try {
+    db.select = source.select.bind(source);
+    db.selectDistinct = source.selectDistinct.bind(source);
+    read();
+  } finally {
+    db.select = select;
+    db.selectDistinct = selectDistinct;
+    source.$client.close();
+  }
+}
+
+/** Repeat the last Worker reply on the disposable copy. No device or Agent is involved. */
+function nextReply(client: DatabaseSync, id: string) {
+  const insert =
+    client.prepare(`INSERT INTO crd_entries(coordinator_id,seq,at,kind,"from",links,content,session_id,turn)
+    SELECT coordinator_id, (SELECT max(seq)+1 FROM crd_entries WHERE coordinator_id=?), at,kind,"from",links,content,session_id,turn+1
+    FROM crd_entries WHERE coordinator_id=? AND kind='worker.turn_end' ORDER BY seq DESC LIMIT 1`);
+  return () => insert.run(id, id);
+}
+
 function casesOf(
   runtime: Runtime,
   port: number,
@@ -192,7 +275,7 @@ function casesOf(
   const project = client.prepare('SELECT projectId AS id FROM issues GROUP BY 1 ORDER BY count(*) DESC LIMIT 1').get()
     ?.id as string | undefined;
   const [big] = coordinators;
-  const cases: [name: string, run: () => unknown][] = [];
+  const cases: [name: string, run: () => unknown, prepare?: () => void][] = [];
   if (user)
     for (const { id, label } of coordinators)
       cases.push([`GET /api/coordinators/:id (${label})`, () => coordinator.overview(id, user)]);
@@ -231,9 +314,17 @@ function casesOf(
     ['tick sessions', () => agentSessions.sessions.tick()],
     ['tick work report', () => reportRewriter.tick()],
     ['tick coordinators', () => coordinator.coordinators.tick()],
-    ['tick coordinators + clocks', () => coordinator.coordinators.tick(clock.advance(MINUTE_MS))],
+    [CLOCKS, () => coordinator.coordinators.tick(clock.advance(MINUTE_MS))],
     ['tick notices', () => coordinatorNotices.tick()],
   );
+  if (user && big) {
+    const refresh = () => coordinator.overview(big.id, user, {});
+    cases.push([AGAIN, refresh]);
+    if (
+      client.prepare("SELECT 1 FROM crd_entries WHERE coordinator_id=? AND kind='worker.turn_end' LIMIT 1").get(big.id)
+    )
+      cases.push([REPLY, refresh, nextReply(client, big.id)]);
+  }
   return cases;
 }
 
@@ -247,25 +338,39 @@ async function measure(
   name: string,
   run: () => unknown,
   rounds: number,
+  prepare?: () => void,
 ): Promise<Omit<Measured, 'firstReadMb'>> {
   let result: unknown;
   for (let i = 0; i < WARM_UP; i++) result = await run();
   // What the last case left is collected before this one is measured.
   (globalThis as { Bun?: { gc(sync: boolean): void } }).Bun?.gc(true);
   meter.take();
+  const samples: Statement[] = [];
   const times: number[] = [];
   const cpuTimes: number[] = [];
   for (let i = 0; i < rounds; i++) {
     // Lets Ctrl-C through.
     await setImmediate();
+    if (prepare) {
+      // The setup SQL must not be counted as part of the read.
+      prepare();
+      meter.take();
+    }
     const cpu = process.cpuUsage();
     const at = performance.now();
     result = await run();
     times.push(performance.now() - at);
+    if (prepare) samples.push(...meter.take());
     const { user, system } = process.cpuUsage(cpu);
     cpuTimes.push((user + system) / 1000);
   }
-  const statements = meter.take();
+  const totals = new Map<string, Statement>();
+  for (const s of [...samples, ...meter.take()]) {
+    const old = totals.get(s.sql);
+    if (!old) totals.set(s.sql, s);
+    else for (const key of ['runs', 'prepares', 'prepareMs', 'runMs', 'rows'] as const) old[key] += s[key];
+  }
+  const statements = [...totals.values()];
   const perRound = (of: (statement: Statement) => number) =>
     statements.reduce((sum, statement) => sum + of(statement), 0) / rounds;
   return {
@@ -304,7 +409,9 @@ async function firstRead(base: string, name: string, coordinators: Report['coord
     try {
       const port = name.startsWith('HTTP ') ? (await runtime.listen()).port : 0;
       const cases = casesOf(runtime, port, coordinators, { advance: (ms) => (time = new Date(time.getTime() + ms)) });
-      const [, run] = cases.find(([label]) => label === name)!;
+      const [, run, prepare] = cases.find(([label]) => label === name)!;
+      if (name === AGAIN || name === REPLY) primeRefresh(runtime, base, run);
+      prepare?.();
       const before = usage().diskBytes;
       await run();
       const after = usage().diskBytes;
@@ -318,7 +425,10 @@ async function firstRead(base: string, name: string, coordinators: Report['coord
 }
 
 /** Measures on `path` itself, which is migrated and written to: give it a copy. */
-export async function bench(path: string, { rounds, only }: { rounds: number; only?: string }): Promise<Report> {
+export async function bench(
+  path: string,
+  { rounds, only, cold = true }: { rounds: number; only?: string; cold?: boolean },
+): Promise<Report> {
   const start = timeOf(path);
   let time = start;
   const clock = { advance: (ms: number) => (time = new Date(time.getTime() + ms)) };
@@ -331,17 +441,115 @@ export async function bench(path: string, { rounds, only }: { rounds: number; on
     const measured: Measured[] = [];
     // Freeze the migrated database once, including its WAL. Cloning the original would repeat the
     // migrations for each read, warming precisely the data we want to measure.
-    const base = usage().diskBytes === null ? null : join(temporaryDirectory(), 'migrated.sqlite');
+    const base = !cold || usage().diskBytes === null ? null : join(temporaryDirectory(), 'migrated.sqlite');
     if (base) makeCopy(path, base);
-    for (const [name, run] of cases) {
+    for (const [name, run, prepare] of cases) {
       const firstReadMb = base ? await firstRead(base, name, coordinators, start) : null;
-      measured.push({ ...(await measure(meter, name, run, rounds)), firstReadMb });
+      measured.push({ ...(await measure(meter, name, run, rounds, prepare)), firstReadMb });
     }
     return { rounds, load: loadavg()[0]!, coordinators, cases: measured };
   } finally {
     meter.stop();
     await runtime.close();
   }
+}
+
+// Only fixed case labels and numbers leave the measurement. Never serialize Report or its SQL here.
+const saved = z.object({
+  coordinators: z.array(z.object({ label: z.string(), workers: z.number(), entries: z.number() })),
+  cases: z.array(
+    z.object({
+      name: z.string(),
+      queries: z.number(),
+      rows: z.number(),
+      firstReadMb: z.number().nullable(),
+      cpuMs: z.number(),
+    }),
+  ),
+});
+type Saved = z.infer<typeof saved>;
+
+export function savedReport(report: Report): Saved {
+  return saved.parse({
+    coordinators: report.coordinators,
+    cases: growthItems(report),
+  });
+}
+
+function change(a: number, b: number) {
+  const delta = a ? +(((b - a) * 100) / a).toFixed(2) : null;
+  return `${+a.toFixed(4)}→${+b.toFixed(4)}` + (delta === null ? '' : `（${delta > 0 ? '+' : ''}${delta}%）`);
+}
+
+export function compareSaved(before: Saved, after: Saved) {
+  const notes: string[] = [];
+  const reference: string[] = [];
+  const details: string[] = [];
+  const metrics = [
+    ['queries', '查询'],
+    ['rows', '行数'],
+    ['firstReadMb', '第一次读 MB'],
+    ['cpuMs', 'CPU ms'],
+  ] as const;
+  for (const item of after.cases) {
+    const old = before.cases.find((c) => c.name === item.name);
+    if (!old) continue;
+    const columns = [];
+    for (const [key, label] of metrics) {
+      const a = old[key],
+        b = item[key];
+      if (a === null || b === null) continue;
+      const text = label + ' ' + change(a, b);
+      columns.push(text);
+      // On the same code CPU rose 90% and the amount read with advancing clocks varied by 32%.
+      const noisy = key === 'cpuMs' || (key === 'firstReadMb' && item.name === CLOCKS);
+      if (b > a && b * 10 >= a * 13) {
+        const list = noisy ? reference : notes;
+        list.push(item.name + ' ' + text);
+      }
+    }
+    details.push(item.name + '  ' + columns.join('  '));
+  }
+  if (!notes.length) notes.push(details.length ? '可判断的指标没有一项增加 30% 或更多' : '没有共同项目');
+  else notes.unshift('增加 30% 或更多');
+  if (reference.length) notes.push('仅供参考：' + reference.join('，'));
+  for (const { name } of after.cases) if (!before.cases.some((c) => c.name === name)) notes.push('新增 ' + name);
+  for (const { name } of before.cases) if (!after.cases.some((c) => c.name === name)) notes.push('缺少 ' + name);
+  for (const c of after.coordinators) {
+    const old = before.coordinators.find((item) => item.label === c.label);
+    if (old) notes.push(`${c.label} 记录 ${change(old.entries, c.entries)}，Worker ${change(old.workers, c.workers)}`);
+  }
+  return { summary: notes.join('；'), details: details.join('\n') };
+}
+
+type GrowthItem = Pick<Measured, 'name' | 'queries' | 'p50Ms' | 'cpuMs'> & { rows: number };
+function growthItems(report: Report): GrowthItem[] {
+  return report.cases.map((c) => ({ ...c, rows: c.statements.reduce((sum, s) => sum + s.rows, 0) }));
+}
+
+export function growthReport(before: GrowthItem[], after: GrowthItem[], factor: number) {
+  const size = factor === 3 ? '三倍' : factor + ' 倍';
+  const lines = [['读取', '指标', '现在', size, '倍数']];
+  const alerts: string[] = [];
+  for (const item of after) {
+    const old = before.find((c) => c.name === item.name);
+    if (!old) continue;
+    for (const [key, label] of [
+      ['queries', '查询'],
+      ['rows', '行数'],
+      ['p50Ms', '用时 ms'],
+      ['cpuMs', 'CPU ms'],
+    ] as const) {
+      const a = old[key],
+        b = item[key];
+      const ratio = a ? (b / a).toFixed(2) : '—';
+      const flag = key !== 'cpuMs' && b > 0 && b >= 2 * a;
+      const show = (n: number) => String(+n.toFixed(3));
+      lines.push([item.name, label, show(a), show(b), ratio + (flag ? ' *' : '')]);
+      if (flag) alerts.push(`${item.name} ${label} ${show(a)}→${show(b)}` + (a ? `（${ratio} 倍）` : ''));
+    }
+  }
+  return { summary: size + '数据：' + (alerts.join('，') || '没有指标达到两倍'), details: table(lines) };
 }
 
 // ---- the command ----
@@ -486,10 +694,27 @@ async function compare(checkout: string, copy: string, options: string[]) {
   return { before, after };
 }
 
+async function measureGrowth(path: string, report: Report, factor: number, only?: string) {
+  const big = report.coordinators[0];
+  if (!big) return { summary: '跳过放大，没有打开的 Coordinator', details: '' };
+  const { $client } = openDatabase(path, { backup: false, logger: { info() {}, warn() {}, error() {} } });
+  try {
+    grow($client, big.id, factor);
+    $client.exec('PRAGMA journal_mode=DELETE');
+  } finally {
+    $client.close();
+  }
+  const larger = await bench(path, { rounds: report.rounds, only, cold: false });
+  return growthReport(growthItems(report), growthItems(larger), factor);
+}
+
 async function main(): Promise<void> {
   const { values } = parseArgs({
     options: {
       db: { type: 'string' },
+      save: { type: 'string' },
+      grow: { type: 'string' },
+      compare: { type: 'string' },
       copy: { type: 'string' },
       'make-copy': { type: 'string' },
       against: { type: 'string' },
@@ -502,7 +727,15 @@ async function main(): Promise<void> {
   // Against another checkout there are three runs of each.
   const rounds = Number(values.rounds ?? (values.against ? 5 : 10));
   if (!Number.isSafeInteger(rounds) || rounds < 1) throw new Error('--rounds 需要正整数');
+  const factor = Number(values.grow);
+  if (
+    values.grow !== undefined &&
+    (!Number.isSafeInteger(factor) || factor < 2 || values.against || values['make-copy'])
+  )
+    throw Error('--grow 需要至少为 2 的整数，不能和 --against、--make-copy 一起用');
   const source = values.db ?? join(resolveVibenchHome(process.env, homedir()), 'data', 'vibench.sqlite');
+  if ((values.save || values.compare) && (values.against || values['make-copy']))
+    throw Error('--save、--compare 不能和 --against、--make-copy 一起用');
   if (values['make-copy']) {
     makeCopy(source, resolve(values['make-copy']));
     console.log(`副本在 ${resolve(values['make-copy'])}。里面是真实数据，用完请删掉。`);
@@ -522,7 +755,29 @@ async function main(): Promise<void> {
     console.log(values.json ? JSON.stringify({ before, after }) : printComparison(before, after));
     return;
   }
-  const report = await bench(path, { rounds, only: values.only ?? values.sql });
+  const larger = join(directory, 'larger.sqlite');
+  if (factor) cloneCopy(path, larger);
+  const only = values.only ?? values.sql;
+  const report = await bench(path, { rounds, only });
+  if (factor || values.save || values.compare) {
+    const current = savedReport(report);
+    if (values.save) writeFileSync(values.save, JSON.stringify(current, null, 2) + '\n', { flag: 'wx' });
+    const comparison = values.compare
+      ? compareSaved(saved.parse(JSON.parse(readFileSync(values.compare, 'utf8'))), current)
+      : undefined;
+    if (factor) {
+      const result = await measureGrowth(larger, report, factor, only);
+      console.log(
+        values.json
+          ? JSON.stringify({ ...comparison, growth: result.summary, growthDetails: result.details })
+          : [comparison?.summary, comparison?.details, result.summary, result.details].filter(Boolean).join('\n'),
+      );
+      return;
+    }
+    if (comparison)
+      return console.log(values.json ? JSON.stringify(comparison) : comparison.summary + '\n' + comparison.details);
+    if (values.json) return console.log(JSON.stringify(current));
+  }
   console.log(values.json ? JSON.stringify(report) : printReport(report, values.sql));
 }
 

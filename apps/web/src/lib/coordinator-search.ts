@@ -12,6 +12,7 @@ import { answerRange } from './coordinator-question.ts';
 import { isCancelled, TAGGED_CALLS, type ThreadEntry, type ThreadItem } from './coordinator-thread.ts';
 import { firstMessage } from './deck-work.ts';
 import { isBlank } from './forms.ts';
+import { operations } from './page-operations.ts';
 
 // 「搜索消息」 (kb/docs/coordinator/ui/02-work.md「搜索消息」): how a result reads, where going to it lands, what of
 // an entry can be searched, and one search as the user types it. The Server finds (POST …/search): what it can
@@ -100,6 +101,7 @@ export function plainHit(text: string, hits: readonly [number, number][]): { tex
 // ---- what of an entry can be searched ----
 
 interface Call {
+  result?: string;
   args: Record<string, unknown>;
   overview?: CoordinatorOverviewCard;
 }
@@ -172,6 +174,7 @@ const CALL_WORDS: Record<'router' | 'worker', Record<string, Words>> = {
     create_issue: args('title', 'description'),
     write_recap: recapWords,
     write_overview: overviewWords,
+    broadcast_models: ({ result }) => [result],
   },
   worker: {
     propose_questions: askedWords,
@@ -246,6 +249,7 @@ const CALL_LINES: Record<string, (links: readonly string[]) => string> = {
   create_issue: (links) => `建了 Issue ${idRange(links, '#')}`,
   write_recap: () => '写了 Recap',
   write_overview: () => '写了 Overview',
+  broadcast_models: () => '广播模型',
   propose_questions: (links) => `提了问题 ${answerRange(links)}`,
   submit_artifact: (links) => `提交了 Artifact ${idRange(links, 'A')}`,
 };
@@ -333,7 +337,14 @@ export const manyPlaces = (hit: CoordinatorSearchHit) => (hit.hitCount > 1 ? `${
 // ---- where going to a result lands ----
 
 /** Calls the Thread draws as a card, or under the reply of their turn. */
-const DRAWN_CALLS = new Set(['ask_user', 'request_review', 'write_recap', 'write_overview', 'submit_artifact']);
+const DRAWN_CALLS = new Set([
+  'ask_user',
+  'request_review',
+  'write_recap',
+  'write_overview',
+  'broadcast_models',
+  'submit_artifact',
+]);
 
 /** The Thread shows its words where it lands; else one line of them, and the words are shown under it. */
 export function foundWhole(hit: CoordinatorSearchHit): boolean {
@@ -480,6 +491,7 @@ export class MessageSearch {
   private composing = false;
   private call = new AbortController();
   private typed: ReturnType<typeof setTimeout> | undefined;
+  private typedAt?: number;
   private slow: ReturnType<typeof setTimeout> | undefined;
 
   constructor(
@@ -514,6 +526,8 @@ export class MessageSearch {
 
   /** The list is gone. With no result gone to, the search is over. */
   close(): void {
+    operations.cancel('search');
+    this.typedAt = undefined;
     this.drop();
     this.composing = false;
     if (this.view.held) this.set({ waiting: false, slow: false, reading: false });
@@ -588,12 +602,15 @@ export class MessageSearch {
   }
 
   private soon(): void {
+    this.typedAt = performance.now();
     clearTimeout(this.typed);
     this.typed = setTimeout(() => void this.send(), this.delays.typed);
   }
 
   private async send(pages = 1): Promise<void> {
     this.drop();
+    operations.begin('search', '', this.typedAt);
+    this.typedAt = undefined;
     const call = (this.call = new AbortController());
     const { scope, text: query } = this.view;
     this.set({ waiting: true, slow: false, reading: false, failed: null, moreFailed: null });

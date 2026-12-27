@@ -8,6 +8,7 @@
     "./claude": "./src/adapters/claude/index.ts",
     "./codex": "./src/adapters/codex/index.ts",
     "./agy": "./src/adapters/agy/index.ts",
+    "./pi": "./src/adapters/pi/index.ts",
     "./testing": "./src/testing.ts",
     "./fixtures/*": "./fixtures/*"
   },

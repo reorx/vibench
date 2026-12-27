@@ -1,5 +1,5 @@
 import type { ClaudeProvider } from '@vibench/http';
-import type { AgentId, BuiltinTools, ClaudeRuntime, SessionImage } from '@vibench/protocol';
+import type { AgentId, BuiltinTools, ClaudeRuntime, ClaudeTools, SessionImage } from '@vibench/protocol';
 import type { RetryCause, TurnOutcome } from '@vibench/http';
 import type { BackgroundStop, SessionPolicy } from './schema.ts';
 
@@ -134,6 +134,7 @@ export interface LaunchOptions {
   interactive?: boolean;
   ensureCwd?: boolean;
   claudeRuntime?: ClaudeRuntime;
+  claudeTools?: ClaudeTools;
   /** Start in plan mode, and again on every resume (issue-on-sessions.md 问题 2「请求」). */
   planMode?: boolean;
   /**

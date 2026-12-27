@@ -106,6 +106,7 @@ export function routerTools(ctx: Ctx, worker = false, fullContext = false): Tool
     name: 'write_status',
     description: ROUTER_TOOL_TEXT.write_status.description,
     args: statusArgs,
+    scope: 'local',
     sideEffect: true,
     handler(tx, context, args) {
       const coordinator = coordinatorOf(tx, context.caller.coordinatorId);
@@ -133,6 +134,7 @@ export function routerTools(ctx: Ctx, worker = false, fullContext = false): Tool
     name: 'record_decision',
     description: ROUTER_TOOL_TEXT.record_decision.description,
     args: decisionArgs,
+    scope: 'local',
     sideEffect: true,
     handler(tx, context, args) {
       const coordinatorId = context.caller.coordinatorId;
@@ -158,6 +160,7 @@ export function routerTools(ctx: Ctx, worker = false, fullContext = false): Tool
     name: 'read_status',
     description: words.status,
     args: z.object({}),
+    scope: 'local',
     sideEffect: false,
     handler(tx, context) {
       // The entries before this call: the call being made is not one to read about.
@@ -193,6 +196,7 @@ export function routerTools(ctx: Ctx, worker = false, fullContext = false): Tool
     name: 'list',
     description: words.list,
     args: reader ? listArgs : boardArgs,
+    scope: 'local',
     sideEffect: false,
     handler(tx, context, args) {
       const coordinatorId = context.caller.coordinatorId;
@@ -218,6 +222,7 @@ export function routerTools(ctx: Ctx, worker = false, fullContext = false): Tool
     name: 'read',
     description: words.read,
     args: reader ? readArgs : recordArgs,
+    scope: 'local',
     sideEffect: false,
     handler(tx, context, args) {
       const place = placeOf(tx, context, reader ?? 'advisor', reader ? args.coordinator : undefined);
@@ -245,6 +250,7 @@ export function routerTools(ctx: Ctx, worker = false, fullContext = false): Tool
     name: 'set_reminder',
     description: ROUTER_TOOL_TEXT.set_reminder.description,
     args: setReminderArgs,
+    scope: 'local',
     sideEffect: true,
     handler(tx, { caller }, args) {
       const createdAt = ctx.now();
@@ -260,6 +266,7 @@ export function routerTools(ctx: Ctx, worker = false, fullContext = false): Tool
     name: 'cancel_reminder',
     description: ROUTER_TOOL_TEXT.cancel_reminder.description,
     args: cancelReminderArgs,
+    scope: 'local',
     sideEffect: true,
     handler(tx, { caller }, { id }) {
       const n = Number(id.slice(1));
@@ -286,6 +293,7 @@ export function routerTools(ctx: Ctx, worker = false, fullContext = false): Tool
     name: 'mute_check',
     description: ROUTER_TOOL_TEXT.mute_check.description,
     args: muteCheckArgs,
+    scope: 'local',
     sideEffect: true,
     handler(tx, { caller, coordinator }, { id, minutes, reason }) {
       const { coordinatorId } = caller;

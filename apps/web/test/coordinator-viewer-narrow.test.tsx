@@ -87,8 +87,8 @@ test('在一项上写到一半，拉窄再拉宽，来回两次：查看器一�
   }
 });
 
-test('在完整的方案的一段上写到一半，拉窄再拉宽：还是那个文件，写的字都在', async () => {
-  fireEvent.click(within(viewer()!).getByRole('button', { name: '打开完整的方案' }));
+test('在 spec 的一段上写到一半，拉窄再拉宽：还是那个文件，写的字都在', async () => {
+  fireEvent.click(within(viewer()!).getByRole('button', { name: '查看详细 spec' }));
   const heading = await body.findByRole('heading', { level: 2, name: '三个范围' }, LONG);
   fireEvent.pointerDown(heading, { button: 0 });
   document.getSelection()!.selectAllChildren(heading);
@@ -137,3 +137,28 @@ test('拉窄又拉宽后在桌面上关掉，再打开一次、再拉窄：点�
   close();
   await gone();
 });
+for (const [size, resize] of [
+  ['桌面', wide],
+  ['手机', narrow],
+] as const) {
+  test(`${size}看图、放大、打开 spec 后返回方案，保留展开的图和滚动位置`, async () => {
+    await resize();
+    await settled();
+    const item = () => within(viewer()!.querySelector<HTMLElement>('[data-item="C2"]')!);
+    fireEvent.click(item().getByRole('button', { name: /看图/ }));
+    fireEvent.click(await item().findByRole('button', { name: /^看大图/ }, LONG));
+    await waitFor(() => expect(document.querySelector('.ap-large-one:not([aria-hidden]) img')).toBeVisible(), LONG);
+    fireEvent.click(body.getByRole('button', { name: '关闭大图' }));
+    await waitFor(() => expect(document.querySelector('.ap-large')).toBeNull(), LONG);
+    const area = viewer()!.querySelector<HTMLElement>('.ap')!;
+    area.scrollTop = area.scrollHeight;
+    const left = area.scrollTop;
+    expect(left).toBeGreaterThan(0);
+    fireEvent.click(within(viewer()!).getByRole('button', { name: '查看详细 spec' }));
+    await body.findByRole('heading', { level: 2, name: '三个范围' }, LONG);
+    fireEvent.click(body.getByRole('button', { name: '返回方案' }));
+    await shown();
+    expect(item().getByRole('button', { name: /^看大图/ })).toBeVisible();
+    expect(area.scrollTop).toBe(left);
+  });
+}

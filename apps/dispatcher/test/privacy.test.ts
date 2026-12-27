@@ -211,6 +211,19 @@ describe('agentEntries', () => {
       '/Users/me/.agents/skills',
     ]);
   });
+
+  it('pi: its directory without the sign-in, wherever that is, and the shared skills', () => {
+    const inside = (dir: string) =>
+      ['settings.json', 'models.json', 'AGENTS.md', 'extensions', 'skills', 'prompts', 'themes', 'sessions'].map(
+        (name) => `${dir}/${name}`,
+      );
+    const shared = '/Users/me/.agents/skills';
+    expect(agentEntries('pi', { home: '/Users/me', env: {} })).toEqual([...inside('/Users/me/.pi/agent'), shared]);
+    expect(agentEntries('pi', { home: '/Users/me', env: { PI_CODING_AGENT_DIR: '/p' } })).toEqual([
+      ...inside('/p'),
+      shared,
+    ]);
+  });
 });
 
 describe('withDeadline', () => {

@@ -40,9 +40,11 @@
 .ap-item.at-missing { margin-top: 8px; }
 .ap-item:is(.at-unsure, .at-left) { margin-top: 10px; }
 .ap-item .head { display: flex; align-items: baseline; gap: 8px; width: 100%; text-align: left; }
-.ap-item .head .t { min-width: 0; }
-/* What the Coordinator and the messages call it by: found by, not read, so it is as light as a Task's own. */
-.ap-item .head .id { margin-right: 3px; font-weight: 400; color: var(--muted-foreground); font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* What the Coordinator and the messages call it by: found by, not read. A small mark of its own beside the title, and
+   a title that wraps stays clear of it. Its ground is see-through, for the blue of what waits. */
+.ap-item .head .t { display: flex; align-items: baseline; gap: 7px; min-width: 0; }
+.ap-item .head .id { flex: none; padding: 0 5px; border-radius: 4px; background: color-mix(in srgb, var(--foreground) 8%, transparent); font-size: 11px; font-weight: 500; line-height: 17px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ap-item .head .name { min-width: 0; }
 .ap-item.main > .head { font-weight: 600; }
 .ap-item button.head { cursor: pointer; }
 .ap-item .tick { flex: 0 0 16px; font-weight: 700; color: var(--ap-ok); }

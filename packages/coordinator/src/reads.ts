@@ -1,3 +1,6 @@
+import { kept, keeping, perEntry } from './kept.ts';
+import { questions as allQuestions } from './components/questions.ts';
+import { mutedNow } from './components/tasks.ts';
 import { artifactExists, type MessageRef } from './components/message-refs.ts';
 import { effectiveFeatures } from './features.ts';
 import { entryId, entrySeq } from './entry-id.ts';
@@ -350,6 +353,11 @@ export function readDecisions(db: Tx, coordinatorId: string): DecisionRow[] {
   return allDecisions(db, coordinatorId);
 }
 export function boardTasks(tx: Tx, id: string, task?: number) {
+  return task === undefined
+    ? kept(tx, id, 'board', ['crdTasks', 'crdAssignments', 'crdWorkers'], () => readBoard(tx, id))
+    : readBoard(tx, id, task);
+}
+function readBoard(tx: Tx, id: string, task?: number) {
   const rows = allTasks(tx, id);
   const ready = new Set(readyTasks(rows));
   const selected = task === undefined ? rows : rows.filter((row) => row.n === task);
@@ -365,6 +373,11 @@ export function readTasks(tx: Tx, id: string, now: string) {
   }));
 }
 function taskApprovals(db: Tx, id: string) {
+  return kept(db, id, 'approvals', ['crdTasks', 'crdAssignments', 'crdWorkers', 'e:worker.turn_end', 'e:held'], () =>
+    readApprovals(db, id),
+  );
+}
+function readApprovals(db: Tx, id: string) {
   // Use the assignment at approval, even if the Worker was later archived or reactivated.
   const rows = db
     .selectDistinct({
@@ -409,6 +422,30 @@ function taskApprovals(db: Tx, id: string) {
 }
 
 export function tasksWithNotes(db: Tx, id: string, now: string) {
+  if (!keeping(db)) return readTasksWithNotes(db, id, now);
+  const muted = allTasks(db, id)
+    .filter((t) => mutedNow(t, now))
+    .map((t) => t.n)
+    .join();
+  return kept(
+    db,
+    id,
+    'tasksWithNotes:' + muted,
+    [
+      'crdTasks',
+      'crdTaskNotes',
+      'crdAssignments',
+      'crdWorkers',
+      'crdArtifacts',
+      'e:worker.turn_end',
+      'e:user.message',
+      'e:held',
+      'e:input',
+    ],
+    () => readTasksWithNotes(db, id, now),
+  );
+}
+function readNotes(db: Tx, id: string) {
   const rows = db
     .select({ task: crdTaskNotes.task, by: crdTaskNotes.author, at: crdTaskNotes.at, text: crdTaskNotes.text })
     .from(crdTaskNotes)
@@ -421,6 +458,10 @@ export function tasksWithNotes(db: Tx, id: string, now: string) {
     if (history) history.push(note);
     else notes.set(task, [note]);
   }
+  return notes;
+}
+function readTasksWithNotes(db: Tx, id: string, now: string) {
+  const notes = kept(db, id, 'notes', ['crdTaskNotes'], () => readNotes(db, id));
   const approvals = taskApprovals(db, id);
   const evidence = taskEvidence(db, id);
   const pages = taskPages(db, id);
@@ -438,7 +479,12 @@ export function workerMessage(db: Tx, id: string, name: string) {
 }
 
 /** What the Router last told each Worker, by name (or one of them); absent: nothing, or a call without words. */
-function lastMessages(db: Tx, id: string, name?: string) {
+function lastMessages(db: Tx, id: string, name?: string): Map<string, { text: string; at: string; seq: number }> {
+  return name === undefined
+    ? kept(db, id, 'lastMessages', ['crdWorkerSessions', 'e:input'], () => readLastMessages(db, id))
+    : readLastMessages(db, id, name);
+}
+function readLastMessages(db: Tx, id: string, name?: string) {
   // The successful open/message call records the receiving session and item in the same transaction.
   const last = db
     .select({ name: crdWorkerSessions.name, seq: max(crdEntries.seq).as('last_seq') })
@@ -457,14 +503,41 @@ function lastMessages(db: Tx, id: string, name?: string) {
     )
     .groupBy(crdWorkerSessions.name)
     .as('last');
-  const rows = db
-    .select({ name: last.name, at: crdEntries.at, seq: crdEntries.seq, content: crdEntries.content })
-    .from(last)
-    .innerJoin(crdEntries, and(eq(crdEntries.coordinatorId, id), eq(crdEntries.seq, last.seq)))
-    .all();
+  if (!keeping(db)) {
+    const rows = db
+      .select({ name: last.name, at: crdEntries.at, seq: crdEntries.seq, content: crdEntries.content })
+      .from(last)
+      .innerJoin(crdEntries, and(eq(crdEntries.coordinatorId, id), eq(crdEntries.seq, last.seq)))
+      .all();
+    return new Map(
+      rows.flatMap(({ name, at, seq, content }) => {
+        const text = (content.args as { message?: unknown } | undefined)?.message;
+        return typeof text === 'string' ? [[name, { text, at, seq }] as const] : [];
+      }),
+    );
+  }
+  const heads = db.select({ name: last.name, seq: last.seq }).from(last).all() as { name: string; seq: number }[];
+  const said = perEntry(
+    db,
+    id,
+    'said',
+    heads.map((h) => h.seq),
+    (seqs) =>
+      new Map(
+        db
+          .select({ seq: crdEntries.seq, at: crdEntries.at, content: crdEntries.content })
+          .from(crdEntries)
+          .where(and(eq(crdEntries.coordinatorId, id), among(crdEntries.seq, seqs)))
+          .all()
+          .map(({ seq, at, content }) => [
+            seq,
+            { at, text: (content.args as { message?: unknown } | undefined)?.message },
+          ]),
+      ),
+  );
   return new Map(
-    rows.flatMap(({ name, at, seq, content }) => {
-      const text = (content.args as { message?: unknown } | undefined)?.message;
+    heads.flatMap(({ name, seq }) => {
+      const { at, text } = said.get(seq)!;
       return typeof text === 'string' ? [[name, { text, at, seq }] as const] : [];
     }),
   );
@@ -516,6 +589,9 @@ export function workerViews(ctx: ReadCtx & Pick<Ctx, 'now'>, tx: Tx, id: string)
 }
 
 function workerRows(tx: Tx, id: string, archived: boolean) {
+  return kept(tx, id, 'workers:' + archived, ['crdWorkers'], () => readWorkerRows(tx, id, archived));
+}
+function readWorkerRows(tx: Tx, id: string, archived: boolean) {
   return tx
     .select()
     .from(crdWorkers)
@@ -538,22 +614,29 @@ function readRows(ctx: ReadCtx, tx: Tx, id: string, rows: WorkerRow[], now = ctx
 
 /** What the reading of these Workers takes, each kind read once for all of them: the same statements for any number. */
 function workerSources({ host }: ReadCtx, tx: Tx, id: string, rows: WorkerRow[]) {
-  const registrations = Map.groupBy(
-    tx
-      .select()
-      .from(crdWorkerSessions)
-      .where(
-        and(
-          eq(crdWorkerSessions.coordinatorId, id),
-          among(
-            crdWorkerSessions.name,
-            rows.map((row) => row.name),
-          ),
-        ),
-      )
-      .orderBy(crdWorkerSessions.name, crdWorkerSessions.n)
-      .all(),
-    (session) => session.name,
+  const registrations = kept(
+    tx,
+    id,
+    'registrations:' + JSON.stringify(rows.map((row) => row.name)),
+    ['crdWorkerSessions', 'crdWorkers'],
+    () =>
+      Map.groupBy(
+        tx
+          .select()
+          .from(crdWorkerSessions)
+          .where(
+            and(
+              eq(crdWorkerSessions.coordinatorId, id),
+              among(
+                crdWorkerSessions.name,
+                rows.map((row) => row.name),
+              ),
+            ),
+          )
+          .orderBy(crdWorkerSessions.name, crdWorkerSessions.n)
+          .all(),
+        (session) => session.name,
+      ),
   );
   // The last session is shown, the current one is asked for its facts: the same one but for an archived Worker.
   const shown = [...registrations.values()].flatMap((history) =>
@@ -571,14 +654,21 @@ function workerSources({ host }: ReadCtx, tx: Tx, id: string, rows: WorkerRow[])
     registrations,
     states,
     speeches: lastPrivateSpeeches(tx, id, rows),
-    waiting: waitingSince(tx, id),
+    waiting: kept(tx, id, 'waitingSince', ['crdQuestions'], () => waitingSince(tx, id)),
     reviews: reviewsWaitingSince(tx, id),
     hidden: workersWithHiddenText(tx, id, withBackground),
     blocked: blockedReader(host),
-    worktrees: new Map(
-      rows.some((row) => row.worktree !== null)
-        ? projectWorktrees(tx, coordinatorRow(tx, id)!, true).map((row) => [row.name, row])
-        : [],
+    worktrees: kept(
+      tx,
+      id,
+      'worktrees:' + rows.some((row) => row.worktree !== null),
+      ['crdWorktrees', 'crdCoordinators'],
+      () =>
+        new Map(
+          rows.some((row) => row.worktree !== null)
+            ? projectWorktrees(tx, coordinatorRow(tx, id)!, true).map((row) => [row.name, row])
+            : [],
+        ),
     ),
   };
 }
@@ -749,6 +839,25 @@ export function readPage(db: Tx, id: string, key: string) {
 
 /** Every Artifact, oldest first, with the session's number and the seq of the turn's worker.turn_end (null: not ended). */
 export function readArtifacts(db: Tx, id: string) {
+  return kept(
+    db,
+    id,
+    'readArtifacts',
+    [
+      'crdArtifacts',
+      'crdArtifactFiles',
+      'crdWorkerSessions',
+      'crdTasks',
+      'crdAssignments',
+      'e:worker.turn_end',
+      'e:user.message',
+      'e:held',
+      'e:input',
+    ],
+    () => artifactsRead(db, id),
+  );
+}
+function artifactsRead(db: Tx, id: string) {
   const sessions = new Map(
     db
       .select({ sessionId: crdWorkerSessions.sessionId, n: crdWorkerSessions.n })
@@ -831,8 +940,17 @@ interface QuestionReferences {
 
 /** Read only the turns the questions can refer to, once per overview, even for six questions per group. */
 export function questionReferences(db: Tx, id: string) {
+  return kept(
+    db,
+    id,
+    'references',
+    ['crdQuestions', 'crdArtifacts', 'crdTasks', 'crdAssignments', 'e:batch', 'e:router.turn_end', 'e:worker.turn_end'],
+    () => readReferences(db, id),
+  );
+}
+function readReferences(db: Tx, id: string) {
   const references = new Map<number, QuestionReferences>();
-  const questions = db.select().from(crdQuestions).where(eq(crdQuestions.coordinatorId, id)).all();
+  const questions = allQuestions(db, id);
   if (!questions.length) return references;
 
   const here = eq(crdEntries.coordinatorId, id);
@@ -852,6 +970,7 @@ export function questionReferences(db: Tx, id: string) {
   const batchOf = new Map(asked.map(({ seq, batch }) => [seq, batch]));
   const batches = asked.flatMap(({ batch }) => (batch === null ? [] : [batch]));
   const linked = questions.flatMap((q) => q.links.flatMap((link) => entrySeq(link) ?? []));
+  const split = keeping(db);
   // Each lookup has its own index. OR plus ORDER BY seq would walk the entire Thread.
   const read = (
     column: typeof crdEntries.seq | typeof crdEntries.inBatch | typeof crdEntries.byBatch,
@@ -864,7 +983,7 @@ export function questionReferences(db: Tx, id: string) {
             seq: crdEntries.seq,
             kind: crdEntries.kind,
             from: crdEntries.from,
-            content: crdEntries.content,
+            ...(split ? {} : { content: crdEntries.content }),
             inBatch: crdEntries.inBatch,
             byBatch: crdEntries.byBatch,
           })
@@ -879,7 +998,45 @@ export function questionReferences(db: Tx, id: string) {
     ...read(crdEntries.inBatch, batches, 'worker.turn_end'),
     ...read(crdEntries.byBatch, batches, 'router.turn_end'),
   ];
-  const turns = [...new Map(found.map((turn) => [turn.seq, turn])).values()].sort((a, b) => a.seq - b.seq);
+  const details = ({ reply, artifacts }: Record<string, unknown>) => ({
+    hasText: typeof reply === 'string' && reply.trim() !== '',
+    artifacts,
+  });
+  const says =
+    split &&
+    perEntry(
+      db,
+      id,
+      'turns',
+      found.map((t) => t.seq),
+      (seqs) =>
+        new Map(
+          db
+            .select({
+              seq: crdEntries.seq,
+              reply: sql<string>`json_extract(${crdEntries.content}, '$.reply')`,
+              artifacts: sql<string | null>`${crdEntries.content} -> '$.artifacts'`,
+            })
+            .from(crdEntries)
+            .where(and(here, among(crdEntries.seq, seqs)))
+            .all()
+            .map((r) => [
+              r.seq,
+              details({
+                reply: r.reply,
+                artifacts: r.artifacts === null ? undefined : JSON.parse(r.artifacts),
+              }),
+            ]),
+        ),
+    );
+  const turns = [
+    ...new Map(
+      found.map((turn) => [
+        turn.seq,
+        { ...turn, content: says ? says.get(turn.seq)! : details(turn.content! as Record<string, unknown>) },
+      ]),
+    ).values(),
+  ].sort((a, b) => a.seq - b.seq);
 
   const materialsAt = questionMaterials(allArtifacts(db, id));
   const workers = new Map<number, typeof turns>();
@@ -900,9 +1057,7 @@ export function questionReferences(db: Tx, id: string) {
   /** Of the Coordinator's own: the one Worker whose reply it asked from. Several or none, nobody is guessed. */
   const answered = (batch: number | null | undefined) => {
     const names = new Set(
-      (batch == null ? [] : (workers.get(batch) ?? [])).flatMap(({ from, content: { reply } }) =>
-        typeof reply === 'string' && reply.trim() !== '' ? [from] : [],
-      ),
+      (batch == null ? [] : (workers.get(batch) ?? [])).flatMap(({ from, content }) => (content.hasText ? [from] : [])),
     );
     return names.size === 1 ? [...names][0]! : null;
   };
@@ -923,8 +1078,7 @@ export function questionReferences(db: Tx, id: string) {
     const materials = new Set<string>();
     for (const turn of [...replies, ...(batch == null ? [] : (routers.get(batch) ?? []))]) {
       if (!turn) continue;
-      const { reply, artifacts } = turn.content;
-      const hasText = typeof reply === 'string' && reply.trim() !== '';
+      const { hasText, artifacts } = turn.content;
       // Keep submissions on explicitly linked turns even when the reply itself was empty.
       if (!hasText && !linkedTurns.includes(turn.seq)) continue;
       if (Array.isArray(artifacts)) for (const artifact of artifacts) materials.add(displayArtifact(artifact.id));
@@ -973,6 +1127,15 @@ export function questionGroup(db: Tx, id: string, group: number) {
  * versions of its files they gave LGTM (approvedByUser).
  */
 export function taskEvidence(db: Tx, id: string): Map<number, string[]> {
+  return kept(
+    db,
+    id,
+    'evidence',
+    ['crdTasks', 'crdArtifacts', 'crdAssignments', 'e:user.message', 'e:held', 'e:input'],
+    () => readEvidence(db, id),
+  );
+}
+function readEvidence(db: Tx, id: string): Map<number, string[]> {
   const rows = db
     .select({
       n: crdTasks.n,

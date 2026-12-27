@@ -44,7 +44,7 @@ export function CliClientSection() {
       ) : clients.data.length === 0 ? (
         <p className="rounded-lg border border-dashed border-input p-3 text-sm leading-relaxed text-muted-foreground">
           还没有命令行客户端。在终端里运行{' '}
-          <code className="font-mono text-[0.8125rem]">vibench login --name &lt;名字&gt;</code>
+          <code className="font-mono text-[0.8125rem]">~/.vibench/bin/vibench login --name &lt;名字&gt;</code>
           ，打开它打印的链接批准，或者在下面输入验证码。
         </p>
       ) : (
@@ -196,7 +196,7 @@ function RevokeSheet({ client, onClose }: { client: CliClient; onClose: () => vo
         </SheetHeader>
         <div className="space-y-4 overflow-y-auto px-4 pb-4">
           <SheetDescription className="text-[0.8125rem] leading-relaxed text-muted-foreground">
-            撤销后，它的下一条命令会报未登录。要再用，在终端里重新运行 <code className="font-mono">vibench login</code>
+            撤销后，它的下一条命令会报未登录。要再用，在终端里重新运行 <code className="font-mono">~/.vibench/bin/vibench login</code>
             ，再批准一次。
           </SheetDescription>
           {revoke.error && <ApiFault error={revoke.error} title="没有撤销" />}

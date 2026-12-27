@@ -215,6 +215,28 @@ describe('the order at start', () => {
   });
 });
 
+it('reads the current window off the device without a command or a new process', async () => {
+  const dir = place();
+  const d = device(dir);
+  expect((await d.ds.context({ sessionId: SESSION })).state).toBe('missing');
+  await openSession(d, dir);
+  const agent = d.driver.sessions[0]!;
+  agent.emit({
+    type: 'message',
+    message: { type: 'assistant', message: { model: 'sonnet', usage: { input_tokens: 2300 }, content: [] } },
+  });
+  agent.emit({ type: 'context_start', parts: [{ name: 'system_prompt', kind: 'system', tokens: 2300, loaded: true }] });
+  const n = events(d.client).length;
+  expect(await d.ds.context({ sessionId: SESSION })).toMatchObject({
+    usedTokens: 2300,
+    start: { parts: [{ tokens: 2300 }] },
+  });
+  expect(events(d.client)).toHaveLength(n);
+  expect(d.driver.sessions).toHaveLength(1);
+  expect(JSON.stringify(d.frames)).not.toContain('system_prompt');
+  d.ds.close();
+});
+
 describe('the welcome', () => {
   it('keeps the words to decline a request with in as_meta: a restart has them before its first welcome', () => {
     const dir = place();

@@ -177,14 +177,22 @@ flow 里 `→B3` 是这条 entry 进了第 3 个 batch，`B3.1` 是 Router 在�
 
 ```bash
 pnpm perf:bench                                     # 全部
+pnpm perf:bench --only 再刷新                        # 最大的 Coordinator 没有新内容、刚有 Worker 交回
 pnpm perf:bench --only deck                         # 只量名字里带这段文字的
+pnpm perf:bench --grow 3                            # 同一份数据，原样和放大后各量一次
 pnpm perf:bench --sql 'coordinators/:id (big)'      # 再列出最贵的 15 条语句
 pnpm perf:bench --against /Users/me/Code/vibench    # 和另一个 checkout 比：同一份副本，交替各跑 3 次
 pnpm perf:bench --make-copy /tmp/base.sqlite        # 只做一份副本，之后用 --copy 反复量同一份数据
+pnpm perf:bench --save /tmp/before.json             # 新建读数文件，不覆盖已有文件
+pnpm perf:bench --compare /tmp/before.json --save /tmp/after.json  # 只想比较可以省去 --save 和它的路径
 ```
 
+`--save` 只存固定的项目标签、样本的 Worker 和记录数、每轮查询次数和行数（所有语句合计）、第一次读的 MB 和 CPU 毫秒中位数，不含 ID、SQL 或用户内容。`--compare` 按同名项目列前后值，另列新增和缺少的项目。增加至少 30% 的列在摘要里，CPU 和 `tick coordinators + clocks` 的首次读盘量波动大，只供参考。缺读数时不比较该指标。两项都能配合 `--only`、`--copy`，不能配合 `--against` 或 `--make-copy`。加 `--json` 时，比较输出 `summary` 和 `details`，仅保存则输出保存的内容。
+
+- **数据变多时**：`--grow 3` 在另一个临时副本里把 big 的条目、Task、会话和问题扩到三倍，Worker 数和其他 Coordinator 不变。复制会话记录，不复制会话里的消息，也不改写正文中提到的编号。原样和放大后各量一次，查询、行数和中位用时达到两倍就标 `*`，CPU 只列数。没有打开的 Coordinator 就跳过放大。可换成其他至少为 2 的整数，不能和 `--make-copy`、`--against` 同用。`--save`、`--compare` 仍只用原样读数，`--json` 另给出 `growth` 和 `growthDetails`。
 - **看哪个数**：先看「查询」（执行了几条语句）和「SQL 种数」，它们不受机器忙闲影响。次数远多于种数，就是在逐个读。毫秒数在忙的机器上能差一半，要下结论就用 `--against`，看「后/前」。
 - 「第一次读 MB」在单独的新克隆上只量一次，从磁盘实际读入的字节数除以一百万，不含启动和迁移。CPU 和耗时仍在热身后量。macOS 以外这列显示 `-`，`--against` 对比的两边都有读数才列出。
+- 「再刷新一次」两行的「第一次读 MB」指 Server 已记住上一次的结果、SQLite 和系统还没读过这个克隆时的读盘量。第一次刷新在另一份相同的副本上取数。第二行在每次计时前把最近一次 Worker 交回追加到临时副本，写入本身不计入查询数和耗时。没有交回记录时省略这行。
 - `big`、`mid`、`small` 是打开着的 Coordinator 里 Worker 最多的、第三多的和最少的。`tick coordinators + clocks` 每轮把时钟拨快一分钟，让每 5 秒一次的那组时钟也跑。
 - 没有设备连着，会话都算离线。多数项直接调服务层的函数，不含鉴权和网络；`HTTP` 开头的几项经真实的端口请求，两样都含，还含读响应的开销。
 - `--db` 换一个库，默认 live。`--rounds` 改轮数，`--json` 输出全部读数和语句。
@@ -192,6 +200,8 @@ pnpm perf:bench --make-copy /tmp/base.sqlite        # 只做一份副本，之�
 - 全机同一时间只跑一个，后来的排队等。`--against` 从头到尾占着，机器忙时先用 `--only` 和 `--rounds` 缩小范围。
 
 ## 看 Server 的日志
+
+先用安装版的 `vibench perf` 看哪些指标没达到目标，`vibench perf report` 生成离线网页。时段、慢操作分段和版本对比见[性能排查](performance.md)。
 
 `pnpm perf:log` 统计安装版 Server 的日志（`~/.vibench/logs/server.log*`，只读）：每个接口的次数、p50、p95、p99、最长和总耗时，以及主线程停顿的次数、长短和是谁造成的。发布前后各看一次，用 `--since` 分开。
 
@@ -203,9 +213,17 @@ pnpm perf:log --all --json                          # 全部接口；给脚本�
 
 日志每满 10 MB 换一个文件、留 4 个（含正在写的），更早的已经没有了。能回看多久看用量：2026-12-23 约 34 小时，写满一个要 6 到 15 小时。要和以后对比，就在那段时间结束后半天内量，或先把 `server.log*` 复制到别的目录，以后用 `--logs <目录>` 读。推送通道（`…/stream`）一开几小时，不算在内。
 
+### 本机性能记录
+
+安装版另写 `~/.vibench/logs/perf/`，随安装根目录移动。dev、测试和 `pnpm stack` 默认关闭，需要时给 Server 单独设置 `VIBENCH_PERF_DIR` 指向临时目录。文件按 UTC 日分开，保留 30 天，Server 和网页合计最多 150 MB。写失败只警告一次，停止写记录，请求照常处理。`perf:log` 仍只读原有日志。
+
+- `server-minutes-日期.jsonl` 记每分钟的次数、耗时、报错及同类操作总次数、内存和最费时的五种 SQL。查文件时返回「不存在」或「不是文件」只算一次查询。
+- `server-slow-日期.jsonl` 记 300 毫秒以上的操作、短操作每种每小时最慢的一次、中断和停顿。每天满 10 MB 后只保留至少一秒的明细。上传的 `receive` 从隧道第一块正文算起，`save` 是保存，`device` 是等设备，`gzip` 是压缩，`send` 是发送，其余时间归 `handle`。只相加最外层各段。`blocked` 表示同时发生的主线程占用，不重复相加。`cut` 表示中途断开。
+- 记录只留在本机。路由使用模板，SQL 不含绑定值。登录和配对的回答没有计时头。其他登录后的网页请求可以从 `Server-Timing` 读各段毫秒数，发出头之后的用时只能在本机记录里看到。
+
 ### 停顿的一行
 
-Server 只有一条主线程，读库是同步的，一件事没做完，其他请求、推送和工具调用都等着。定时器每 100 毫秒看一次自己有没有准时，晚了 250 毫秒以上就记一行（`src/stalls.ts`）：
+Server 只有一条主线程，读库是同步的，一件事没做完，其他请求、推送和工具调用都等着。定时器每 100 毫秒看一次自己有没有准时，晚了 250 毫秒以上就记一行（`packages/perf/src/stalls.ts`）。
 
 ```json
 {"message":"main thread stalled","ms":812,"cpuMs":790,"diskReadMb":8.2,"coreWaitMs":3,"pageReads":0,"load":4.2,"work":[{"name":"GET /api/coordinators/:id","ms":640,"count":2},{"name":"tick coordinators","ms":151,"count":1}],"unnamedMs":21,"open":["mcp submit_artifact"]}
@@ -218,7 +236,10 @@ Server 只有一条主线程，读库是同步的，一件事没做完，其他�
 - `unnamedMs` 是没有名字的时间，其中最多 100 毫秒是停顿之前的空闲。经常很大，就给缺的那件事加名字：同步的用 `stalls.run(名字, …)`，中间会等待的用 `stalls.begin(名字)`。
 - `open` 是开始了还没做完的事：多半在等设备，也可能就是它在中途占着主线程（这时 `unnamedMs` 也大）。
 
-`perf:log` 另有一段「从请求的时间推断」：0.7 秒以上没有任何日志、接着一批等过 0.4 秒以上的请求，算一次停顿。没有上面这种行的旧日志只能这样数，新旧版本对比也用它。它只看得出谁在等，看不出谁造成的。
+`perf:log` 给出两种主线程停顿统计。比较前后版本时，两边要用同一种算法。
+
+- **Server 直接记录的停顿**。`vibench perf` 和报告的目标表用这一项。把至少 400 毫秒的主线程停顿次数除以记录覆盖的小时数，即使没有请求在等待也算。核对旧日志时看 `perf:log` 的「Server 自己记的」。
+- **从请求的时间推断**。日志中断 0.7 至 40 秒后，检查紧接着 80 毫秒内的前 40 行。只要有请求耗时至少 400 毫秒，这段空白就算一次。它会漏掉没有请求等待的停顿，也无法确定是谁造成的。比较没有直接记录的旧版与新版时，两边都用这一项。两种算法的差值不能用来判断性能变化。
 
 ### 请求的一行
 
@@ -243,20 +264,21 @@ pnpm agent:latency --since 2026-12-22T14:00             # 只量这之后开始�
 pnpm agent:latency --since 2026-12-22 --json            # 全部读数，单位毫秒
 ```
 
-全程只读，Server 和 Dispatcher 开着也能跑。输出只有数字、Agent、工具名和 ID。时间不带时区就是本机时间。默认读 live，`--db`、`--device-db`、`--log`、`--transcripts` 分别换 Server 库、设备库、`dispatcher.log` 和 Claude 的会话记录目录（默认按设备库里记的路径）。只量得到这台机器上的会话。
+全程只读，Server 和 Dispatcher 开着也能跑。输出只有数字、Agent、工具名和 ID。时间不带时区就是本机时间。默认读 live，`--db`、`--device-db`、`--log`、`--transcripts` 分别换 Server 库、设备库、`dispatcher.log` 和 Claude、Pi 的会话记录目录（默认按设备库里记的路径）。只量得到这台机器上的会话。
 
 **从入队到第一段输出**，每一行是一种会话、一种 Agent、一种情况。「次数」是输入的条数，某一格的条数不同时写在格子里。
 
 | 列 | 从哪到哪 |
 |---|---|
 | 入队 → 就绪 | 设备收下输入，到把它交给 Agent 进程。新会话和恢复主要是启动进程，Dispatcher 正在重启时也算在里面 |
-| 就绪 → 发出请求 | 到会话记录里这条输入之后的第一行 `api-request`。Claude 等 MCP 服务的时间在这里 |
+| 就绪 → 发出请求 | Claude 取这条输入之后的第一行 `api-request`，包括等 MCP 服务的时间。Pi 只量新会话，从交给进程到 Pi 首次调用 `before_provider_request`，旧会话没有标记就留空 |
 | 请求 → 第一段输出 | 到这个请求的第一段回答写完，含思考。这是模型的时间 |
 | 入队 → 第一段输出 | 合计。Codex 和 agy 算到第一段文字或第一次工具调用，不含看不到的思考，所以不和 Claude 比 |
 
 - **四种情况**：「新会话」是会话的第一条输入，「恢复」是要重新启动进程的，「进行中」是进程还在。「空闲」是 Agent 在等输入，「正忙」是它还在做上一件事，那时的等待是在等手上这一步做完，不是 Vibench 慢。
 - **「没有数据」**：记录里没有这个时刻，不推算。Codex 和 agy 不记请求。Claude 的工具从 2.1.354 起才记开始时间（`call-started`），更早的只计次数。
-- **Router 派工**从一批建好算起。「新 Task 的第一个 Worker」只算同一批里建 Task 又为它开 Worker 的，一步开的（`new_task`）和分两步的都算，「建好 Task → 开 Worker」是分两步时多出来的那一趟。
+- **Router 派工**从一批建好算起。「新 Task 的第一个 Worker」只算同一批里建 Task 又为它开 Worker 的，一步开的（Thread 仍存 `new_task`）和分两步的都算，「建好 Task → 开 Worker」是分两步时多出来的那一趟。
+- 「写 open_worker 的参数」取上述每批第一个新 Task 的 Worker 在 Claude 记录中的 `toolInputStreamMs`。转义按整条回答估算，中文至少 200 字且占四成以上时，用输出 token 减思考 token，除以工具参数和文字的总字数，达到 1.6 算转义。分母只含能判定的回答。`--json` 的 `router.writeArgs` 是毫秒分布，`router.escapes` 是 `escaped` 和 `total`，没有数据时相应字段为 `null`。
 - **Dispatcher** 从日志的 `starting` 量到第一次 `connected`，含等 Server 起来的时间，断线重连不算。
 - **工具**从 `call-started` 量到结果写进会话记录，含钩子。
 - 偶尔有很长的读数，先看 p50、p90。次数少于 30 时 p95 就是最长的一两次，不要拿来下结论。

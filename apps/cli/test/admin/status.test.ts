@@ -51,8 +51,8 @@ test('unpaired, proxy-only and unreadable configurations', async () => {
     const status = await hostStatus(ctx);
     expect(status.services.dispatcher.paired).toBe(content === '[invalid');
     if (!status.services.dispatcher.paired) {
-      expect(renderStatus(status)).toContain('dispatcher：没有运行，这台 Mac 还没有设置完。运行 vibench setup');
-      expect(status.unattended.problems).toContain('这台 Mac 还没有设置完：运行 vibench setup');
+      expect(renderStatus(status)).toContain('dispatcher：没有运行，这台 Mac 还没有设置完。运行 ~/.vibench/bin/vibench setup');
+      expect(status.unattended.problems).toContain('这台 Mac 还没有设置完：运行 ~/.vibench/bin/vibench setup');
       expect(status.unattended.problems.join()).not.toContain('dispatcher');
     }
   }
@@ -66,7 +66,7 @@ test('both status commands notice removed local credentials', async () => {
     const status = await hostStatus(ctx);
     expect(status.services.dispatcher).toMatchObject({ paired: false, loaded: true });
     await serviceCommand(ctx, 'status', 'dispatcher', false);
-    expect(io.stdout).toContain('dispatcher：没有运行，这台 Mac 还没有设置完。运行 vibench setup');
+    expect(io.stdout).toContain('dispatcher：没有运行，这台 Mac 还没有设置完。运行 ~/.vibench/bin/vibench setup');
   } finally {
     await services.stopAll();
   }
@@ -94,7 +94,7 @@ test('loaded watchdog does not hide repeated exits', async () => {
     for (const name of ['server', 'dispatcher'] as const) {
       expect(status.services[name]).toMatchObject({ loaded: true, failing: true });
       expect(renderStatus(status)).toContain(name + '：反复退出，没有正常运行（已自动重启 6 次');
-      expect(status.unattended.problems.join()).toContain('vibench logs ' + name);
+      expect(status.unattended.problems.join()).toContain('~/.vibench/bin/vibench logs ' + name);
     }
   } finally {
     await services.stopAll();
@@ -133,7 +133,7 @@ test('one line says which version and step, then what waits for the restart or h
   expect(lines({ kind: 'download', step: 'downloading', download })).toEqual(['更新：正在下载 1.4.0（3.0 MB，共 100.0 MB）']);
   expect(lines({}, '1.4.0')).toEqual(['更新：正在重启到 1.4.0']);
   expect(lines({ step: 'reverting' })).toEqual(['更新：1.4.0 没有成功，正在换回 1.3.1']);
-  const waiting = '更新：1.4.0 已下载，等重启（运行 vibench upgrade，或在网页上点「重启更新」）';
+  const waiting = '更新：1.4.0 已下载，等重启（运行 ~/.vibench/bin/vibench upgrade，或在网页上点「重启更新」）';
   const done = { state: 'succeeded', finishedAt: 1000 } as const;
   expect(lines({ ...done, kind: 'download' }, '1.4.0')).toEqual([waiting]);
   expect(lines({ ...done, kind: 'download' })).toEqual([]);
@@ -201,7 +201,7 @@ describe.concurrent('vibench status', () => {
       expect(status.snapshot).toMatchObject({ at: '2026-11-13T12:00:00.000Z' });
       expect(status.storage.failed).toHaveLength(1);
       const problems = status.unattended.problems.join('\n');
-      expect(problems).toContain('dispatcher 的 plist 和这个版本写的不一样：运行 vibench service restart dispatcher');
+      expect(problems).toContain('dispatcher 的 plist 和这个版本写的不一样：运行 ~/.vibench/bin/vibench service restart dispatcher');
       expect(problems).toContain('dispatcher 被 launchctl disable 了');
       expect(problems).toContain('dispatcher 的 PATH 里没有 claude');
       expect(problems).not.toContain('server 的 PATH');
@@ -220,7 +220,7 @@ describe.concurrent('vibench status', () => {
 
       // A device that is not ready, with the reasons as the Server sends them (DeviceReadiness).
       if ('error' in status.server) throw new Error(status.server.error);
-      expect(text).toContain('局域网入口：没有开（vibench config set server.web_bind <IP>）');
+      expect(text).toContain('局域网入口：没有开（~/.vibench/bin/vibench config set server.web_bind <IP>）');
       const lan = { host: '10.0.0.3', port: 4638, listening: true, error: null };
       status.server.listeners.lan = lan;
       expect(renderStatus(status)).toContain('局域网入口：监听 http://10.0.0.3:4638');
@@ -256,7 +256,7 @@ describe.concurrent('vibench status', () => {
       };
       const report = renderStatus({ ...status, server: { ...status.server, update } });
       expect(report).toContain('1.1.0');
-      expect(report).toContain('vibench upgrade');
+      expect(report).toContain('~/.vibench/bin/vibench upgrade');
       expect(report).toContain('检查超时');
       expect(report).toContain('1970-01-01');
       const waiting = { version: '1.1.0', platforms: ['linux-x64'], devices: ['pi'] };
@@ -313,14 +313,14 @@ describe.concurrent('vibench status', () => {
     expect('error' in status.server).toBe(true);
     expect(status.unattended.laptop).toBe(true);
     const problems = status.unattended.problems.join('\n');
-    expect(problems).toContain('server 没有注册成后台服务：运行 vibench setup');
+    expect(problems).toContain('server 没有注册成后台服务：运行 ~/.vibench/bin/vibench setup');
     expect(problems).not.toContain('停电');
     expect(problems).not.toContain('睡眠');
     expect(problems).toContain('没有开自动登录');
     const text = renderStatus(status);
     const change = `升级（${host.a.version} → ${marker.to}）`;
     expect(text).toContain(`！上次的${change}在「switching」阶段中断了`);
-    expect(text).toContain('先运行 vibench upgrade --recover');
+    expect(text).toContain('先运行 ~/.vibench/bin/vibench upgrade --recover');
     expect(text).toContain('server：没有运行');
     expect(text).toContain('设备：读不到');
 

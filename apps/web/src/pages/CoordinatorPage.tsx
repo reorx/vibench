@@ -13,6 +13,7 @@ import { useIsMutating, useMutation, useMutationState } from '@tanstack/react-qu
 import { useLoaderData, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useCoordinator, useCoordinatorList, useWatchedSession } from '@/app/coordinator-queries.ts';
 import { useContentShown } from '@/app/content-shown.ts';
+import { operations } from '@/lib/page-operations.ts';
 import {
   type Arrival,
   headedElsewhere,
@@ -67,6 +68,7 @@ import type { NarrowList } from '@/features/deck/sections.ts';
 import { useNow } from '@/features/workbench/use-now.ts';
 import {
   cancelFailure,
+  answerLost,
   type CoordinatorCommand,
   commandFailure,
   errorWords,
@@ -87,6 +89,7 @@ import {
 } from '@/lib/coordinator-list.ts';
 import { coordinatorQuota } from '@/lib/coordinator-quota.ts';
 import { updateOffer } from '@/lib/coordinator-talk.ts';
+import { emptyBroadcast } from '@/lib/coordinator-mention.ts';
 import { workerDraftKey } from '@/lib/coordinator-draft.ts';
 import type { Outgoing } from '@/lib/coordinator-outbox.ts';
 import { changeable, groupWaits, questionGroups } from '@/lib/coordinator-question.ts';
@@ -447,6 +450,10 @@ const Opened = memo(function Opened({
     ? undefined
     : (pickedSession ?? opened?.currentSession ?? opened?.sessions.at(-1));
   const session = useWorkerSession(id, opened?.name, shownSession);
+  const visibleWorker = opened && (!shownSession || session?.items) ? opened.name : undefined;
+  useEffect(() => {
+    if (visibleWorker) operations.drawn('worker', visibleWorker);
+  }, [visibleWorker]);
 
   // Each input reads its own draft (useDraft): a key typed does not draw this page again.
   const drafts = coordinatorDrafts;
@@ -537,7 +544,7 @@ const Opened = memo(function Opened({
   }, [id, currentBlock, blockMissing]);
 
   const unread = detail.lastSeq !== null && cache.segments.length === 0 && entries.length === 0;
-  useContentShown(!unread);
+  useContentShown(!unread, id);
   const gaps = useMemo(() => cache.segments.slice(0, -1).map((segment) => segment.to), [cache.segments]);
   const first = cache.segments[0];
   const reading: ThreadReading = {
@@ -683,11 +690,12 @@ const Opened = memo(function Opened({
         // Not told, the line comes back with the next read: nothing the user has to act on.
         onSeen: (seq) => void sync.coordinators.markDeputySeen(id, seq).catch((error) => console.warn(error)),
       }}
-      onOpenWorker={
-        mobile
-          ? mobile.workerPanel
-          : (name, session) => replaceSearch({ worker: name, workerSession: name ? (session ?? null) : null })
-      }
+      onOpenWorker={(name, session) => {
+        if (mobile) return mobile.workerPanel(name, session);
+        if (name) operations.begin('worker', name);
+        else operations.cancel('worker');
+        replaceSearch({ worker: name, workerSession: name ? (session ?? null) : null });
+      }}
       onWorkerSession={(number) =>
         mobile ? mobile.workerPanel(openName, number, true) : replaceSearch({ workerSession: number })
       }
@@ -707,10 +715,14 @@ const Opened = memo(function Opened({
         url: (fileId) => api.coordinatorFileUrl(id, fileId),
         page: (fileId) => api.coordinatorPageUrl(id, fileId),
       }}
-      viewer={(view) => <CoordinatorFileViewer coordinatorId={id} ended={ended} {...view} />}
+      viewer={(view) => <CoordinatorFileViewer coordinator={detail} ended={ended} {...view} />}
       unsentAnnotations={unsentAnnotations}
       outbox={outbox}
       onSend={() => {
+        if (emptyBroadcast(drafts.get(id).text)) {
+          setCommandError('请在 /broadcast_model 后写明要怎么改，或写『恢复到现在的全局配置』。');
+          return;
+        }
         const content = drafts.take(id);
         if (!content) return;
         setCommandError(null);
@@ -729,7 +741,10 @@ const Opened = memo(function Opened({
               return sync.coordinators.send(id, text).then(
                 () => null,
                 (error: unknown) => {
-                  const words = commandFailure('send', error);
+                  const words =
+                    text.startsWith('/broadcast_model ') && answerLost(error)
+                      ? '还不确定是否已发送，请先查看对话'
+                      : commandFailure('send', error);
                   if (!open?.()) setCommandError(words);
                   return words;
                 },

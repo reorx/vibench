@@ -47,6 +47,15 @@ export function ingestEvent(ctx: Ctx, tx: Tx, deviceId: string, event: SessionEv
   // Acknowledged although not stored: otherwise the Dispatcher would keep and resend it forever.
   if (!row || row.deviceId !== deviceId) return out;
   if (event.seq <= row.lastSeq) return { ...out, ack: row.lastSeq };
+  // Local metadata advances the runner cursor only. It is neither output nor a turn transition.
+  if (event.name === 'session.context_start') {
+    tx.insert(asEvents)
+      .values({ sessionId: row.id, seq: event.seq, name: event.name, payload: event.payload, at: event.ts })
+      .run();
+    out.stored = true;
+    out.session = updateSession(tx, row.id, { lastSeq: event.seq }, now);
+    return out;
+  }
   const observations = ctx.views[row.agent].readQuota?.(event) ?? [];
   if (row.provider !== 'api' && observations.length) ctx.host.recordQuota(tx, deviceId, row.agent, { sessionId: event.sessionId, seq: event.seq, ts: event.ts }, observations);
   const turn = row.turnCount + 1;
@@ -235,15 +244,8 @@ export function ingestEvent(ctx: Ctx, tx: Tx, deviceId: string, event: SessionEv
     // Dispatcher that is leaving did not fail the start, which goes again once it is back, 决定 26(C)). An Issue's session
     // only (retryStart), and not a recovery's start, which would bring it back again and again (审阅组 7 B1). Any other
     // end of a start is its failure; the answer's error, when it fails after it, is added to it (lane.ts startResult).
-    // agy exits cleanly on warmup failure. Let lane.startResult deliver the actual error.
-    if (
-      current.status === 'starting' &&
-      current.agent === 'agy' &&
-      current.launch.systemPrompt !== undefined &&
-      !current.stopRequested &&
-      event.payload.reason === 'exited' &&
-      event.payload.exitCode === 0
-    ) {
+    // The end only follows from a failure the answer names: let lane.startResult deliver the actual error.
+    if (current.status === 'starting' && !current.stopRequested && closedAfterFailure(current, event.payload)) {
       out.gone = true;
       out.session = current;
       return out;
@@ -266,6 +268,18 @@ export function ingestEvent(ctx: Ctx, tx: Tx, deviceId: string, event: SessionEv
   refreshBusy(ctx, tx, row.id, now, cause);
   out.session = sessionRow(tx, row.id);
   return out;
+}
+
+/**
+ * agy exits cleanly on warmup failure. Pi's driver checks what it opened and closes it when anything is wrong, by
+ * signals if it must; when Pi goes by itself, the answer has its words.
+ */
+function closedAfterFailure(
+  { agent, launch }: SessionRow,
+  { reason, exitCode }: Extract<SessionEvent, { name: 'session.ended' }>['payload'],
+): boolean {
+  if (agent === 'pi') return reason === 'exited' || reason === 'failed';
+  return agent === 'agy' && launch.systemPrompt !== undefined && reason === 'exited' && exitCode === 0;
 }
 
 /** The items of an event, the results of earlier calls and what became of the requests, as the server's applyView. */

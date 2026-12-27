@@ -14,6 +14,7 @@
     <a class="wordmark" href="/">VIBENCH</a>
     <nav>
       <a href="/docs/">文档</a>
+      <a href="/blog/">博客</a>
       <a href="https://github.com/reorx/vibench">GitHub</a>
       <a class="kb go sm" href="/#install">安装</a>
     </nav>
@@ -59,7 +60,7 @@
 <p>准入码与你的邮箱绑定，<strong>首次使用须在 7 天内、仅限本人为一台 Mac（主机）使用</strong>。<strong>请保密、不要转发</strong>，别人拿到可能先用掉。这台 Mac 重装或退出中转后可用原码重新加入，即使过了 7 天、中转已满也不用排队。重新加入会取代旧登记，手机需要重新配对。</p>
 <h3 id="从终端加入">从终端加入</h3>
 <p>也可以在 Mac 上新开终端运行这条命令，等提示出现后再粘贴（输入时不显示，不要把码写进命令参数）：</p>
-<pre><code class="language-sh">vibench relay join
+<pre><code class="language-sh">~/.vibench/bin/vibench relay join
 </code></pre>
 <h3 id="没收到邮件或加入失败">没收到邮件或加入失败</h3>
 <ul>
@@ -71,11 +72,11 @@
 </ul>
 <h3 id="更换-mac">更换 Mac</h3>
 <p>原来那台 Mac 上的账号、项目记录和 Coordinator 不会跟到新 Mac，新 Mac 要重新安装、另设用户名和密码，见<a href="/docs/troubleshooting#换一台-mac">出问题怎么办 · 换一台 Mac</a>。官方中转的名额按下面处理。</p>
-<p>旧版用户请先升级并连上中转一次，让中转认出这台 Mac。若升级前已清除主机身份，或要更换 Mac，请用申请邮箱联系 <code>vibench-support@intake.llc</code>，由维护者撤销旧主机资格后再发新码。只在本机退出中转或卸载（包括 <code>vibench uninstall --full</code>）都不会释放原有中转名额，详见<a href="/docs/uninstall">卸载与数据位置</a>。</p>
+<p>旧版用户请先升级并连上中转一次，让中转认出这台 Mac。若升级前已清除主机身份，或要更换 Mac，请用申请邮箱联系 <code>vibench-support@intake.llc</code>，由维护者撤销旧主机资格后再发新码。只在本机退出中转或卸载（包括 <code>~/.vibench/bin/vibench uninstall --full</code>）都不会释放原有中转名额，详见<a href="/docs/uninstall">卸载与数据位置</a>。</p>
 <h2 id="配对">配对</h2>
 <p>按这几步把 iPhone 连上 Mac（顺序别颠倒）：</p>
 <ol>
-<li>在 Mac 上打开配对二维码。可以在设置向导第 4 步里直接看，也可以去「登录」页点「连接新设备」。在终端运行 <code>vibench pair-link</code> 或 <code>vibench relay pair-link</code> 也能打印链接和二维码。</li>
+<li>在 Mac 上打开配对二维码。可以在设置向导第 4 步里直接看，也可以去「登录」页点「连接新设备」。在终端运行 <code>~/.vibench/bin/vibench pair-link</code> 或 <code>~/.vibench/bin/vibench relay pair-link</code> 也能打印链接和二维码。</li>
 <li>用 iPhone 相机扫码，在 Safari 打开页面后，先点「拷贝配对链接」（此时链接还没有用掉）。</li>
 <li>点 Safari 的分享按钮，选「添加到主屏幕」。</li>
 <li>从主屏幕打开 Vibench，点「通过链接配对」，粘贴刚才拷贝的链接，按提示在手机上登记一把通行密钥——以后手机就用这把通行密钥登录。</li>
@@ -86,7 +87,7 @@
 <p>在主屏幕 App 里配对完成后，到「通知」页点「开启系统通知」；如果在走设置向导第 4 步，还可以收一条测试通知确认生效。想关掉某一类通知或换提示音，见<a href="/docs/notifications">通知和提示音</a>。</p>
 <h2 id="离开时让-mac-开着">离开时让 Mac 开着</h2>
 <p>一切都在你的 Mac 上跑，手机只是连回来看和说话。Mac 关机或睡眠，Coordinator 就停了，手机也连不上，所以离开前让 Mac 开着、不睡眠。</p>
-<p>想确认这台 Mac 还有哪些条件没满足，在终端运行 <code>vibench status</code>：有未满足的条件（比如自动登录、不睡眠）时，末尾会以「要处理：」列出具体项；都满足时会显示「无人值守的条件都满足。」</p>
+<p>想确认这台 Mac 还有哪些条件没满足，在终端运行 <code>~/.vibench/bin/vibench status</code>：有未满足的条件（比如自动登录、不睡眠）时，末尾会以「要处理：」列出具体项；都满足时会显示「无人值守的条件都满足。」</p>
 <h2 id="传的内容谁看得到">传的内容谁看得到</h2>
 <p>手机和 Mac 之间端到端加密，中转只原样转发密文，看不到里面的内容；手机会记住 Mac 的公钥，对不上就拒绝连接。推送通知的内容同样加密后再经 Apple 等推送服务送达。详见<a href="/docs/privacy#中转看得到什么">隐私与数据</a>。</p>
 <h2 id="mac-升级前后">Mac 升级前后</h2>

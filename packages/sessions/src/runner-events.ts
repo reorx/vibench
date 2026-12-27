@@ -130,6 +130,19 @@ export const eventSchema = z.discriminatedUnion('name', [
   event('session.started', sessionStartedPayload),
   event('session.agent_session_changed', sessionAgentSessionChangedPayload),
   event('session.message', sessionMessagePayload),
+  event(
+    'session.context_start',
+    z.object({
+      parts: z.array(
+        z.object({
+          kind: z.enum(['system', 'tools', 'instructions']),
+          name: z.string(),
+          tokens: z.int().nonnegative(),
+          loaded: z.boolean(),
+        }),
+      ),
+    }),
+  ),
   event('session.request', sessionRequestPayload),
   event('session.request_cancelled', sessionRequestCancelledPayload),
   event('session.ended', sessionEndedPayload),

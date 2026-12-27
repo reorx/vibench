@@ -24,7 +24,7 @@ test('the personal code is plain text, with expiry, both ways to join and a cont
     '先用',
     '设置向导',
     '加入中转',
-    'vibench relay join',
+    '~/.vibench/bin/vibench relay join',
     'UTC',
     form.copy.contact.text,
     '忽略',

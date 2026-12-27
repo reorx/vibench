@@ -1,3 +1,4 @@
+export type { GlobalPreview } from './host.ts';
 import { artifactByFile, artifactFileId } from './components/artifacts.ts';
 import { questionRow, questions } from './components/questions.ts';
 import { readReviews, reviewRequests } from './components/reviews.ts';
@@ -28,17 +29,21 @@ import {
 } from './reads.ts';
 import { mcp, toolInfo } from './tools/mcp.ts';
 import { resolveCaller, type CallerPath } from './tools/caller.ts';
+import { broadcastTool } from './tools/broadcast.ts';
 import { preferenceTools } from './tools/preference-tools.ts';
 import {
+  type CatalogSource,
   changePreference,
   followCatalog,
-  inspectPreference,
+  inspectAgain,
   previewPreference,
   startPreference,
   PreferenceError,
 } from './preference/runtime.ts';
 export { PreferenceError };
-export { previewModels } from './preference/runtime.ts';
+export { preferencePath, previewModels } from './preference/runtime.ts';
+export { parsePreference } from './preference/parse.ts';
+export { MAX_BYTES as PREFERENCE_MAX_BYTES } from './preference/schema.ts';
 export { ROUTER_AGENTS } from './preference/router-agents.ts';
 export { resolveModel } from './preference/resolve.ts';
 import { toolsFor } from './tools/table.ts';
@@ -104,6 +109,7 @@ import {
 import { nextInputSwitch, workerCounts } from './workers/sessions.ts';
 import { checksInForce, type Ctx, type DeviceFiles, makeCtx, routerContextLimit } from './context.ts';
 import { createReports, deviceConnected, pump } from './control/delivery.ts';
+import { remember } from './kept.ts';
 import { makeKick, tick } from './control/kick.ts';
 import { CLOCKS, type Clock } from './clocks/index.ts';
 import { createHarness, type Harness } from './control/router-harness.ts';
@@ -247,6 +253,7 @@ export type {
 export type * from './types.ts';
 
 export interface RouterToolInfo {
+  _meta?: { 'anthropic/alwaysLoad': false };
   name: string;
   description: string;
   inputSchema: Record<string, unknown>;
@@ -261,6 +268,7 @@ export interface HostTool {
 }
 
 export interface CoordinatorsOptions {
+  checkKept?: boolean;
   /** Another run of the Router than the harness on host.sessions (the scripted one of the tests). */
   router?: RouterFactory;
   /** Host tools may have separate definitions for the Router and Workers. */
@@ -280,10 +288,13 @@ export interface Coordinators {
     provider: Parameters<typeof startPreference>[2],
     start: Parameters<typeof startPreference>[3],
   ): ReturnType<typeof startPreference>;
-  /** What a start with no choices of its own would use, with the host's catalog. Stores nothing. */
+  /**
+   * What a start with no choices of its own would use. from: the models the host has at hand, or how it asks for them,
+   * which waits for Pi only when the files name it. Stores nothing.
+   */
   previewPreference(
     target: Parameters<typeof previewPreference>[1],
-    catalog: AgentCatalog,
+    from: CatalogSource,
   ): ReturnType<typeof previewPreference>;
   reloadPreference(id: string): Promise<string[]>;
   /**
@@ -446,7 +457,10 @@ export interface Coordinators {
    */
   switchRouterModel(id: string, input: RouterModelInput, by: string): Promise<{ switched: RouterSwitched }>;
   switchRouterSession(id: string, by: string): { switched: RouterSwitched };
-  routerContextLimit(row: Pick<CoordinatorRow, 'preference'>, overrideTokens: number | null): ReturnType<typeof routerContextLimit>;
+  routerContextLimit(
+    row: Pick<CoordinatorRow, 'preference'>,
+    overrideTokens: number | null,
+  ): ReturnType<typeof routerContextLimit>;
   /** The working hours and the spans its checks go by: its file's, else the defaults. */
   checksInForce(row: Pick<CoordinatorRow, 'preference'>): ReturnType<typeof checksInForce>;
   setRouterSwitchThreshold(id: string, input: RouterThresholdInput): void;
@@ -465,7 +479,13 @@ export interface Coordinators {
   ownersOfSessions(sids: readonly string[]): ReturnType<typeof ownersOfSessions>;
   toolsFor(caller: ToolCaller): RouterToolInfo[];
   resolveCaller(id: string, path: CallerPath, sessionId: string): ReturnType<typeof resolveCaller>;
-  mcp(id: string, path: CallerPath, sessionId: string, body: unknown): ReturnType<typeof mcp>;
+  mcp(
+    id: string,
+    path: CallerPath,
+    sessionId: string,
+    body: unknown,
+    request?: { started: number; signal: AbortSignal },
+  ): ReturnType<typeof mcp>;
   /**
    * The notices for the host to deliver (11b, kb/plans/coordinator/http-and-push.md「通知」): those not settled,
    * oldest first; whether one still holds at now; settling one (false when it was already); deleting those
@@ -486,6 +506,7 @@ export interface Coordinators {
   /** At start: a look at every open coordinator. */
   recover(): void;
   /** Every few seconds: looks again where something may have been missed. */
+  recheck(id: string): void;
   tick(now?: Date): void;
   /** No look and no event any more (a server stopping, a test's restart). */
   close(): void;
@@ -495,6 +516,7 @@ export function createCoordinators(host: CoordinatorsHost, options: Coordinators
   const ctx = makeCtx(host) as Ctx;
   const listeners = new Set<(coordinatorId: string) => void>();
   const changed = (coordinatorId: string) => {
+    for (const check of ctx.globalChecks) check(coordinatorId);
     for (const listener of listeners)
       try {
         listener(coordinatorId);
@@ -502,6 +524,7 @@ export function createCoordinators(host: CoordinatorsHost, options: Coordinators
         ctx.log.error('a change listener failed', { coordinatorId, error: String(error) });
       }
   };
+  const kept = remember(host, options.checkKept ?? false, changed, host.sessions?.recheckStates);
   ctx.clocks = options.clocks ?? CLOCKS;
   const kicks = makeKick(ctx, (coordinatorId) => pump(ctx, coordinatorId), changed);
   ctx.kick = (id) => ctx.afterCommit(() => kicks.kick(id));
@@ -536,6 +559,7 @@ export function createCoordinators(host: CoordinatorsHost, options: Coordinators
     createWorktreeTool(ctx, 'router'),
     removeWorktreeTool(ctx),
     ...preferenceTools(ctx),
+    broadcastTool(ctx),
   ])
     ctx.tools.set(tool.name, tool);
   for (const tool of [
@@ -555,6 +579,11 @@ export function createCoordinators(host: CoordinatorsHost, options: Coordinators
   for (const tool of [answerQuestionsTool(ctx), ...routerTools(ctx, true, true).filter((t) => !t.sideEffect)])
     ctx.deputyTools.set(tool.name, tool);
   for (const { tool, for: audience } of options.tools ?? []) {
+    if (
+      tool.scope === 'global' &&
+      (audience !== 'router' || !tool.sideEffect || !tool.preview || tool.describe || tool.prepare)
+    )
+      throw new Error('Invalid global tool');
     if (audience !== 'workers') ctx.tools.set(tool.name, tool);
     if (audience !== 'router') {
       ctx.workerTools.set(tool.name, tool);
@@ -566,12 +595,12 @@ export function createCoordinators(host: CoordinatorsHost, options: Coordinators
   const unsubscribe = sessions?.onEvent(OWNER, (event) => onSessionEvent(ctx, sessions, harness, event));
   return {
     preparePreference: (target, provider, start) => startPreference(ctx, target, provider, start),
-    previewPreference: (target, catalog) => previewPreference(ctx, target, catalog),
+    previewPreference: (target, from) => previewPreference(ctx, target, from),
     async reloadPreference(id) {
       const row = coordinatorRow(ctx.db, id);
       if (!row) throw new CoordinatorsError('not_found', 'Coordinator 不存在');
       if (row.status !== 'open') throw new PreferenceError('ended', '这个 Coordinator 已经结束');
-      const data = await inspectPreference(ctx, row, row.defaults.router.provider, 'live');
+      const data = await inspectAgain(ctx, row);
       return ctx.db.transaction((tx) => changePreference(ctx, tx, id, data).dropped);
     },
     followCatalog: (id, catalog) => ctx.db.transaction((tx) => followCatalog(ctx, tx, id, catalog)),
@@ -663,7 +692,7 @@ export function createCoordinators(host: CoordinatorsHost, options: Coordinators
       const row = coordinatorRow(ctx.db, id);
       if (!row) throw new CoordinatorsError('not_found', 'Coordinator 不存在');
       if (row.status !== 'open') throw new PreferenceError('ended', '这个 Coordinator 已经结束');
-      const inspection = await inspectPreference(ctx, row, row.defaults.router.provider, 'live');
+      const inspection = await inspectAgain(ctx, row, true);
       return switchRouterModel(ctx, id, input, by, inspection);
     },
     switchRouterSession: (id, by) => switchRouterSession(ctx, id, by),
@@ -688,7 +717,7 @@ export function createCoordinators(host: CoordinatorsHost, options: Coordinators
         : [];
     },
     resolveCaller: (id, path, sid) => resolveCaller(ctx, ctx.db, id, sid, path),
-    mcp: (id, path, sid, body) => mcp(ctx, id, path, sid, body),
+    mcp: (id, path, sid, body, request) => mcp(ctx, id, path, sid, body, request),
     notices: {
       open: () => openNotices(host.db),
       check: (coordinatorId, id, now) => checkNotice(host.db, coordinatorId, id, now, ctx.limits),
@@ -705,9 +734,14 @@ export function createCoordinators(host: CoordinatorsHost, options: Coordinators
       scheduleDeliveries(ctx);
       scheduleReplyFiles(ctx);
     },
-    tick: (now) => tick(ctx, now),
+    recheck: (id) => kept?.recheck(id),
+    tick: (now) => {
+      tick(ctx, now);
+      if (!ctx.closed) kept?.tick();
+    },
     close() {
       ctx.closed = true;
+      for (const check of ctx.globalChecks) check();
       listeners.clear();
       unsubscribe?.();
       harness?.close();

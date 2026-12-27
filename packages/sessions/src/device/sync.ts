@@ -1,6 +1,7 @@
 import { and, asc, eq, gt, inArray, isNotNull, lte, max, or, sql } from 'drizzle-orm';
 import { storedEvent } from '../stored-event.ts';
 import type {
+  AgentId,
   CommandPayload,
   DeclineWords,
   Hello,
@@ -153,7 +154,7 @@ function rewriteEventBatch(db: SessionsDb, log: SessionsLog): boolean {
   const cursor: RewriteCursor | undefined = saved ? JSON.parse(saved) : undefined;
   const before = cursor ? sql`(session_id, seq) < (${cursor.sessionId}, ${cursor.seq})` : sql`1`;
   // Bound both the row count and the payload read in a tick, allowing a single oversized event.
-  const rows = db.all<{ sessionId: string; seq: number; agent: 'claude' | 'codex' | 'agy'; payload: string }>(sql`
+  const rows = db.all<{ sessionId: string; seq: number; agent: AgentId; payload: string }>(sql`
     WITH batch AS (
       SELECT session_id, seq, octet_length(payload) AS bytes FROM as_events
       WHERE ${before} AND name = 'session.message' AND problem IS NULL
@@ -172,7 +173,8 @@ function rewriteEventBatch(db: SessionsDb, log: SessionsLog): boolean {
         sessionId = row.sessionId;
         turns.clear();
       }
-      if (row.agent === 'agy') continue;
+      // storedEvent changes nothing of the others.
+      if (row.agent !== 'claude' && row.agent !== 'codex') continue;
       const original = JSON.parse(row.payload);
       const { payload, turnId } = storedEvent(row.agent, original);
       const key = and(eq(asEvents.sessionId, row.sessionId), eq(asEvents.seq, row.seq));

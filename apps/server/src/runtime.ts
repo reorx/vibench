@@ -1,3 +1,4 @@
+import { watchWrites } from '@vibench/sessions';
 import { StorageDirectory } from './domain/storage.ts';
 import './domain/issue-subscriptions.ts';
 import { issueView } from './domain/issue-views/issue.ts';
@@ -33,6 +34,7 @@ import { AgentSessions } from './domain/agent-sessions.ts';
 import { agents, type AdapterRegistry } from './agents/registry.ts';
 import { declineWords } from './agents/decline-words.ts';
 import { AgentDirectory } from './domain/agent-directory.ts';
+import { ConfigNotation } from './domain/config-notation.ts';
 import { attachCoordinatorPush, type CoordinatorPushSchedule } from './domain/coordinator-push.ts';
 import { CoordinatorService } from './domain/coordinators.ts';
 import { purgeExpiredArtifacts } from './domain/coordinator-files.ts';
@@ -72,12 +74,15 @@ import { firstSeen, otherDevices } from './domain/update-waiting.ts';
 import { InstalledUpdates, noUpdates, type UpdateIO } from './domain/updates.ts';
 import { HeldDoors } from './held.ts';
 import { createHttpApp } from './http/app.ts';
-import { type Logger, consoleLogger } from './logger.ts';
-import { StallWatch } from './stalls.ts';
+import { type Logger, consoleLogger, recordErrors, serverRecorder } from './logger.ts';
+import { PerfFiles, Sampler, StallWatch, usage, type Metrics } from '@vibench/perf';
+import { PageRecords } from './http/perf.ts';
+import { stat } from 'node:fs/promises';
+import { recordQueries } from './db/statements.ts';
 import { HostRelay } from './relay/host.ts';
 import { DEFAULT_RELAY_URL } from './relay/state.ts';
 import { UNJOINED_HOST } from './auth/pairing.ts';
-import { runHostCommand, runServerCommand } from './auth/owner-commands.ts';
+import { devicePerformance, memoryObjects, runHostCommand, runServerCommand } from './auth/owner-commands.ts';
 import { serverVersions } from './http/version.ts';
 import { subjectActivityEvents } from './domain/issue-sessions/activities.ts';
 
@@ -88,6 +93,9 @@ import { IssueSessionEvents } from './domain/issue-sessions/events.ts';
 import { pushIssueSessions } from './domain/issue-sessions/push.ts';
 
 export interface RuntimeOptions {
+  checkKept?: boolean;
+  /** Query budgets also measure a full read. */
+  keepReads?: boolean;
   pushSender?: PushSender;
   anthropicFetch?: AnthropicFetch;
   agents?: AdapterRegistry;
@@ -125,6 +133,7 @@ export interface RuntimeOptions {
   logger?: Logger;
   /** Tests: one with a clock of its own. */
   stalls?: StallWatch;
+  perfNow?: () => number;
   /** Where the browser entrance writes its access lines. Default: the logger's info. */
   webLog?: (line: string) => void;
   /** Opens config.dbPath. Default: openDatabase. Tests give ':memory:' a copy of a database migrated once. */
@@ -132,6 +141,7 @@ export interface RuntimeOptions {
 }
 
 export interface Runtime {
+  perf?: ReturnType<typeof serverPerformance>;
   config: Config;
   db: Db;
   bus: WebEventBus;
@@ -202,11 +212,113 @@ function createDeviceListener(config: Config, handle: ReturnType<typeof createDe
   }
 }
 
+function serverPerformance(config: Config, dir: string, log: Logger, stalls: StallWatch, now?: () => number) {
+  const files = new PerfFiles({
+    dir,
+    owner: 'server',
+    maxBytes: 150_000_000,
+    now,
+    onError: (error) => log.warn('performance recording stopped', { error: String(error) }),
+  });
+  const recorder = serverRecorder(config.version ?? 'dev', stalls, files.write, now);
+  const page = new PageRecords(files.write, recorder.now, config.version ?? 'dev');
+  const sampler = config.perfSampler === false ? undefined : new Sampler({ continuous: true, now });
+  if (sampler) recorder.observe(sampler);
+  let saving = false;
+  const sixHours = 6 * 3600000;
+  let nextHeap = recorder.now() + sixHours;
+  let previous = usage();
+  let timer: ReturnType<typeof setInterval> | undefined;
+  const metrics = (): Metrics => {
+    const before = previous;
+    const sample = (previous = usage());
+    const cpuMs = sample.cpuMs - before.cpuMs;
+    const memory = process.memoryUsage();
+    const mb = (a?: number | null, b?: number | null) => (a == null || b == null ? null : (b - a) / 1e6);
+    return {
+      up: Math.floor(process.uptime()),
+      cpuMs,
+      waitMs:
+        before.runnableMs === null || sample.runnableMs === null
+          ? null
+          : Math.max(0, sample.runnableMs - before.runnableMs - cpuMs),
+      readMb: mb(before.diskBytes, sample.diskBytes),
+      wroteMb: mb(before.writtenBytes, sample.writtenBytes),
+      memMb: (sample.footprint ?? memory.rss) / 1e6,
+      heapMb: memory.heapUsed / 1e6,
+    };
+  };
+  function minute(size?: Metrics['size']) {
+    page.flush();
+    const values = metrics();
+    if (recorder.now() >= nextHeap && recorder.idle) {
+      nextHeap = recorder.now() + sixHours;
+      values.objects = memoryObjects();
+    }
+    return recorder.minute({ ...values, size });
+  }
+  let nextSize = 0;
+  async function tick(db: Db) {
+    let size: Metrics['size'];
+    if (config.dbPath !== ':memory:' && recorder.now() >= nextSize) {
+      nextSize = recorder.now() + 3600000;
+      const mb = (path: string) =>
+        stat(path).then(
+          (s) => s.size / 1e6,
+          () => 0,
+        );
+      const [dbMb, walMb] = await Promise.all([mb(config.dbPath), mb(config.dbPath + '-wal')]);
+      if (!timer) return;
+      // One seek per Thread in the primary key, no scan of the entries or their contents.
+      const row = db.$client
+        .prepare(
+          'SELECT max((SELECT max(seq) FROM crd_entries WHERE coordinator_id = c.id)) AS n FROM crd_coordinators c',
+        )
+        .get();
+      size = { dbMb, walMb, entries: Number(row?.n ?? 0) };
+    }
+    minute(size);
+  }
+  return {
+    recorder,
+    page,
+    minute,
+    async record(seconds: number) {
+      if (!sampler) throw Error('sampler_unavailable');
+      if (saving) throw Error('recording_busy');
+      saving = true;
+      try {
+        const { profile, stack, sql, operations } = await recorder.record(sampler, seconds);
+        return { file: await files.writeProfile(profile), stack, sql, operations };
+      } finally {
+        saving = false;
+      }
+    },
+    stopSampling: () => sampler?.close(),
+    writeMemory: (objects: Record<string, number>) => files.writeMemory(objects),
+    start(db: Db) {
+      void sampler?.start();
+      timer = setInterval(() => {
+        void tick(db).catch((error) => log.warn('performance sample failed', { error: String(error) }));
+      }, 60000).unref();
+    },
+    async close() {
+      clearInterval(timer);
+      timer = undefined;
+      await recorder.close(metrics());
+      page.flush(true);
+      return files.flush();
+    },
+  };
+}
+
 /** Wires the parts together. Nothing listens until listen() is called. */
 export function createRuntime(config: Config, options: RuntimeOptions = {}): Runtime {
   const now = options.now ?? (() => new Date());
-  const logger = options.logger ?? consoleLogger;
-  const stalls = options.stalls ?? new StallWatch(logger);
+  const log = options.logger ?? consoleLogger;
+  const stalls = options.stalls ?? new StallWatch(log, options.perfNow);
+  const perf = config.perfDir ? serverPerformance(config, config.perfDir, log, stalls, options.perfNow) : undefined;
+  const logger = perf ? recordErrors(log, perf.recorder) : log;
   const hostedOrigin = config.webOrigin ?? 'https://app.vibench.dev';
   const relay = config.relayStateDir
     ? new HostRelay(config.relayStateDir, serverVersions(config), { directPort: config.directPort, hostedOrigin })
@@ -218,11 +330,13 @@ export function createRuntime(config: Config, options: RuntimeOptions = {}): Run
   const db = (
     options.openDatabase ?? ((path) => openDatabase(path, { migrationsFolder, backup: config.migrationBackup, logger }))
   )(config.dbPath);
+  if (perf) recordQueries(db.$client, perf.recorder);
   const bus = new WebEventBus();
   // Hosted subscriptions hold only for the passkey scope of the moment (passkeys is created further down).
   const push = new PushService(db, config, now, logger, options.pushSender ?? webPushSender, () => passkeys.scope());
   push.attach(bus);
   const gateway = new DispatcherGateway({
+    perf: perf?.recorder,
     secret: config.dispatcherSecret,
     helloTimeoutMs: config.helloTimeoutMs,
     connectionTimeoutMs: config.connectionTimeoutMs,
@@ -271,6 +385,7 @@ export function createRuntime(config: Config, options: RuntimeOptions = {}): Run
         // The welcome is out: the proxy sends this device commands once it said sessions.synced.
         agentSessions.sessions.onReady(deviceId);
         storage.onReady(deviceId);
+        configNotation.onReady();
         if (devicePermissions.applies(deviceId))
           void devicePermissions
             .run(deviceId)
@@ -342,7 +457,10 @@ export function createRuntime(config: Config, options: RuntimeOptions = {}): Run
     agentVersions.remove(deviceId);
   };
   const random = options.usageLimit?.random ?? Math.random;
+  const writes = options.keepReads === false ? undefined : watchWrites(db.$client, options.checkKept);
   const agentSessions = new AgentSessions({
+    writes,
+    checkKept: options.checkKept,
     db,
     gateway,
     secret: config.agentKey,
@@ -397,7 +515,10 @@ export function createRuntime(config: Config, options: RuntimeOptions = {}): Run
     logger,
   });
   const followUpAgentSettings = new FollowUpAgentSettingsService(db);
+  const configNotation = new ConfigNotation({ db, gateway, version: config.version, logger });
   const coordinator = new CoordinatorService({
+    writes,
+    checkKept: options.checkKept,
     cli: agentAccess.cliPath,
     db,
     bus,
@@ -409,6 +530,7 @@ export function createRuntime(config: Config, options: RuntimeOptions = {}): Run
     logger,
     coordinatorLimits: config.coordinatorLimits,
     sessionProcess: (sessionId) => monitor.processOf(sessionId),
+    configReady: () => configNotation.ready(),
     isAdmitting: (tx, id) => issueSessions.isAdmitting(tx, id),
   });
   agentDirectory.onCatalogChange = (deviceId) => coordinator.followCatalog(deviceId);
@@ -600,6 +722,16 @@ export function createRuntime(config: Config, options: RuntimeOptions = {}): Run
   relay?.setHooks({
     ownerUpgrade: config.claudeApiLoopback ? dispatcherUpgrade('owner') : undefined,
     hostCommand: async (command) => {
+      if ((command.command === 'perf_memory' || command.command === 'perf_record') && command.device)
+        return devicePerformance(command, gateway);
+      if (command.command === 'perf_memory') {
+        const objects = memoryObjects();
+        return { objects, file: await perf?.writeMemory(objects) };
+      }
+      if (command.command === 'perf_record') {
+        if (!perf) throw Error('sampler_unavailable');
+        return perf.record(command.seconds);
+      }
       if (command.command === 'permission_check') {
         const local = devices.list().find((d) => d.online && gateway.isLoopback(d.id));
         if (!local) throw Error('dispatcher_offline');
@@ -636,6 +768,8 @@ export function createRuntime(config: Config, options: RuntimeOptions = {}): Run
     },
   });
   const app = createHttpApp({
+    perf: perf?.recorder,
+    pagePerf: perf?.page,
     held: () => doors.held,
     stalls,
     joinRelay: async (code) => {
@@ -769,6 +903,8 @@ export function createRuntime(config: Config, options: RuntimeOptions = {}): Run
   /** Everything listen() left out while the Server was held, in the order it has without. */
   const openDoors = async () => {
     logger.info('the new version is confirmed: opening', {});
+    // Requests are served from this moment: whoever starts a Coordinator waits for it (configReady).
+    configNotation.start();
     updates.start();
     await relay?.open();
     await lanEntry?.start();
@@ -778,6 +914,7 @@ export function createRuntime(config: Config, options: RuntimeOptions = {}): Run
 
   return {
     config,
+    perf,
     db,
     bus,
     gateway,
@@ -832,18 +969,24 @@ export function createRuntime(config: Config, options: RuntimeOptions = {}): Run
         server.once('error', reject);
         server.listen(config.port, config.host, () => {
           stalls.start();
+          perf?.start(db);
           if (doors.held) {
             logger.info('held: only this Mac’s Dispatcher gets in until the upgrade is confirmed', { by: config.heldBy });
             doors.watch(openDoors);
-          } else startWork();
+          } else {
+            configNotation.start();
+            startWork();
+          }
           resolve({ port: (server.address() as AddressInfo).port });
         });
       });
     },
     close: async (options = {}) => {
+      coordinator.confirmations.shutdown.abort();
       const opening = doors.close();
       if (opening) await opening;
       stalls.stop();
+      await perf?.stopSampling();
       clearInterval(artifactTicks);
       artifactTicks = undefined;
       clearInterval(agentTicks);
@@ -863,6 +1006,7 @@ export function createRuntime(config: Config, options: RuntimeOptions = {}): Run
       streams.close();
       herdrTerminals.close();
       storage.close();
+      configNotation.close();
       monitor.close();
       deviceFolders.close();
       deviceEntry?.close();
@@ -887,6 +1031,7 @@ export function createRuntime(config: Config, options: RuntimeOptions = {}): Run
       await Promise.all(closed);
       await anthropic.close();
       await push.close({ wait: !options.crash });
+      await perf?.close();
       db.$client.close();
     },
   };

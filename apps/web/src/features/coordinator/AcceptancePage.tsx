@@ -187,7 +187,7 @@ function Page({
       {page.plan ? (
         <p className="ap-foot">
           <button type="button" className="whole" onClick={() => openBrought(page.plan!)}>
-            打开完整的方案
+            查看详细 spec
           </button>
         </p>
       ) : null}
@@ -315,7 +315,7 @@ function Item({
     <>
       <Label result={result} />
       <span className="t">
-        <span className="id">{id}</span> {title}
+        <span className="id">{id}</span> <span className="name">{title}</span>
       </span>
     </>
   );

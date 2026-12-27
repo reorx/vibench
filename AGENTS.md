@@ -1,6 +1,6 @@
 # Vibench
 
-Vibench 按项目组织 Mac 上的 Claude Code、Codex 和 Antigravity。桌面用 Deck 记 Issue、启动 Coordinator、处理等待事项，手机也能查看进展、做决定和启动任务。见 `kb/plans/2026-12-09-deck/index.md`。全部用 TypeScript 编写。
+Vibench 按项目组织 Mac 上的 Claude Code、Codex、Antigravity 和 Pi。桌面用 Deck 记 Issue、启动 Coordinator、处理等待事项，手机也能查看进展、做决定和启动任务。见 `kb/plans/2026-12-09-deck/index.md`。全部用 TypeScript 编写。
 
 **往本文件加内容之前**：这里只放跨模块的硬约束。只管一个模块的规则进那个模块的 `AGENTS.md`；做某一类事才用的进 `kb/docs/`，这里留一句什么时候读；从 diff 看得出该不该查的进 `kb/docs/reliability-checklist.md`；脚本能当场打印的让脚本打印。超过约 17 KB 先精简再加。
 
@@ -20,6 +20,7 @@ Web ──HTTP / SSE──> Server <──WS（Dispatcher 主动外连）── 
 | `packages/noise` | Node / 浏览器 | **Noise**：隧道的加密层，托管 Web 与主机共用。 |
 | `packages/prompts` | Node / 浏览器 / Bun | **Prompts**：Server 发给 Agent 的全部文字和渲染规则，只有纯函数。 |
 | `packages/home` | Node / Bun | **Home**：Vibench 根目录（`VIBENCH_HOME`，默认 `~/.vibench`）的解析、布局和守卫，根目录下的路径都从这里拼。 |
+| `packages/perf` | Bun | **性能记录**：Server 和设备共用的停顿、操作计时与本机记录文件。 |
 | `packages/test-kit` | Node / Bun | **测试工具**：各包测试从它引入 `vi`、`expect` 等。只给测试用。 |
 | `packages/sessions` | Bun | **会话包**：一条 Agent 会话的全部逻辑（开、送输入、打断、停、恢复，原生消息读成 item、额度、context 占用）。 |
 | `packages/coordinator` | Bun | **Coordinator 包**：Thread、batch、Router 的运行、工具表、给 host 的读取。 |
@@ -114,12 +115,15 @@ Web ──HTTP / SSE──> Server <──WS（Dispatcher 主动外连）── 
 
 ## Documentation
 
+- `kb/docs/performance.md` — 查卡顿、启动慢、报错变多或生成性能报告前读。
+
 只列跨模块的，单个模块的文档列在它的 `AGENTS.md` 里。
 
 - `kb/docs/public-snapshot.md` — 新建顶层目录、根目录文件或 `scripts/` 下的文件，发公开快照，公开方案和笔记之前读。
 - `kb/docs/glossary.md` — 术语表。起名、写界面文字或文档之前读；改了枚举的取值、显示名或含义，同一个提交里改它。
 - `kb/docs/server-api.md` — 开发 Web、写 e2e 检查或调用 Server 接口之前读。
 - `kb/docs/agent-messages.md` — 改动 Server 发给 Agent 的任何文字之前读。
+- `kb/docs/session-context/index.md` — 给 Router 或 Worker 加减工具、改工具说明，决定做成常驻、按需还是命令行，或看会话的上下文花在哪之前读。
 - `kb/docs/dispatcher-protocol.md` — 开发 Dispatcher 网关、Dispatcher 或改 `packages/protocol` 之前读。
 - `kb/docs/claude-safety.md` — 修改 Claude 代理、halt 检查或暂停恢复行为之前读。
 - `kb/docs/claude-code-behavior.md` — 设计要依赖 claude 的某个行为之前，或 Claude Code、Agent SDK 升级之后读。

@@ -5,6 +5,7 @@
 // running `Vibench.app/Contents/MacOS/Vibench permission-probe` via stdin/stdout JSON.
 // Protected Claude/Codex config locations are discovered with the same symlink-boundary rules as
 // `apps/dispatcher/src/privacy.ts` and verified separately from system TCC permissions.
+import { CLI } from '../display-command.ts';
 import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
 import {
@@ -786,8 +787,8 @@ async function performSwitchWithRollback(
     }
     ctx.io.out(
       targetMode === 'app'
-        ? `已切换到 Vibench.app 身份（${verified.report.holder.name}，${verified.report.holder.path}）。旧版 CLI 授权已保留，如需撤回可运行 vibench service use-app --undo。\n`
-        : `已撤回并切回旧版 CLI 身份（${verified.report.holder.name}，${verified.report.holder.path}）。两边授权均已保留，如需再次切换可运行 vibench service use-app。\n`,
+        ? `已切换到 Vibench.app 身份（${verified.report.holder.name}，${verified.report.holder.path}）。旧版 CLI 授权已保留，如需撤回可运行 ${CLI} service use-app --undo。\n`
+        : `已撤回并切回旧版 CLI 身份（${verified.report.holder.name}，${verified.report.holder.path}）。两边授权均已保留，如需再次切换可运行 ${CLI} service use-app。\n`,
     );
     return;
   } catch (error) {
@@ -839,7 +840,7 @@ export async function useAppCommand(ctx: AdminContext, options: UseAppOptions = 
   const undo = options.undo === true;
   if (!(ctx.io.tty ?? ctx.io.interactive)) {
     throw new Error(
-      `vibench service use-app${undo ? ' --undo' : ''} 必须在交互终端中运行：需要在屏幕前确认授权和切换，不支持非交互运行。`,
+      `${CLI} service use-app${undo ? ' --undo' : ''} 必须在交互终端中运行：需要在屏幕前确认授权和切换，不支持非交互运行。`,
     );
   }
 
@@ -849,12 +850,12 @@ export async function useAppCommand(ctx: AdminContext, options: UseAppOptions = 
   const probeConfigAccess = options.deps?.probeConfigAccess ?? defaultProbeConfigAccess;
 
   if (!dispatcherConfigured(ctx)) {
-    throw new Error('本机尚未配对 Dispatcher，请先运行 vibench setup。');
+    throw new Error(`本机尚未配对 Dispatcher，请先运行 ${CLI} setup。`);
   }
   const dispatcherPlistFile = plistPath(ctx.osHome, LABELS.dispatcher);
   if (!existsSync(dispatcherPlistFile)) {
     throw new Error(
-      `dispatcher 没有注册成后台服务（找不到 ${dispatcherPlistFile}），请先运行 vibench setup 或 vibench service enable dispatcher。`,
+      `dispatcher 没有注册成后台服务（找不到 ${dispatcherPlistFile}），请先运行 ${CLI} setup 或 ${CLI} service enable dispatcher。`,
     );
   }
 
@@ -974,7 +975,7 @@ export async function useAppCommand(ctx: AdminContext, options: UseAppOptions = 
         .toLowerCase();
 
       if (!answer || answer === 'q' || answer === 'quit' || answer === 'cancel') {
-        throw new Error('已取消切换，原服务和 plist 保持不变。可以补齐授权后再运行 vibench service use-app。');
+        throw new Error(`已取消切换，原服务和 plist 保持不变。可以补齐授权后再运行 ${CLI} service use-app。`);
       }
       if (answer === 'r') continue;
       if (answer === 'c') {

@@ -86,16 +86,21 @@ export function cutNextSend(rig: CutRig, point: CutPoint): Cut {
 
 /**
  * How many inputs of a native record carry the token: claude's `user` records (a tool result is one too, but has
- * no text of the input), codex's user messages, agy's USER_INPUT steps. Each is one input the agent was given.
+ * no text of the input), codex's and pi's user messages, agy's USER_INPUT steps. Each is one input the agent was given.
  */
 export function inputsInRecord(agent: AgentId, record: string, token: string): number {
   let found = 0;
   for (const line of record.split('\n').filter(Boolean)) {
-    const entry = JSON.parse(line) as { type?: string; message?: unknown; payload?: { type?: string; role?: string } };
+    const entry = JSON.parse(line) as {
+      type?: string;
+      message?: { role?: string };
+      payload?: { type?: string; role?: string };
+    };
     const user = {
       claude: entry.type === 'user',
       codex: entry.type === 'response_item' && entry.payload?.type === 'message' && entry.payload.role === 'user',
       agy: entry.type === 'USER_INPUT',
+      pi: entry.type === 'message' && entry.message?.role === 'user',
     };
     if (user[agent] && JSON.stringify(entry).includes(token)) found++;
   }

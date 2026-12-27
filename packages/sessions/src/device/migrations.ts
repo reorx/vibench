@@ -72,5 +72,14 @@ export const DEVICE_MIGRATIONS: readonly DeviceMigration[] = [
     "statements": [
       "ALTER TABLE `as_sessions` ADD `retrying` text;"
     ]
+  },
+  {
+    "name": "20261226024301_reconnect",
+    "statements": [
+      "CREATE INDEX `as_items_kind` ON `as_items` (`session_id`,`kind`,`id`);",
+      "CREATE INDEX `as_items_delivery` ON `as_items` (`delivery`,`session_id`,`ord`) WHERE \"as_items\".\"delivery\" IS NOT NULL;",
+      "CREATE INDEX `as_items_running` ON `as_items` (`session_id`,`kind`,`id`) WHERE \"as_items\".\"kind\" = 'tool_call' AND json_extract(\"as_items\".\"data\", '$.state') = 'running';",
+      "CREATE INDEX `as_items_pending` ON `as_items` (`session_id`,`kind`,`id`) WHERE \"as_items\".\"kind\" = 'request' AND json_extract(\"as_items\".\"data\", '$.state') = 'pending';"
+    ]
   }
 ];

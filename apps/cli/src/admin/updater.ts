@@ -3,6 +3,7 @@
 // (run/update.json) and has launchd run `versions/<old>/bin/vibench __update run`, which does it and ends: downloading and
 // restarting are two runs, and nothing waits in between. Killed, launchd starts it again, and it puts things in order
 // instead of going on: the same cause would interrupt the sessions over and over (P4).
+import { CLI } from '../display-command.ts';
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { macosRefusal, UPDATER_GONE_MS, updatePaths } from '@vibench/home';
@@ -278,7 +279,7 @@ export async function follow(ctx: AdminContext, id: string): Promise<void> {
   const { paths, io } = ctx;
   const log = updateLog(paths, id);
   const leave = () => {
-    io.err('\n更新在后台继续，`vibench status` 看进度\n');
+    io.err(`\n更新在后台继续，\`${CLI} status\` 看进度\n`);
     process.exit(130);
   };
   process.on('SIGINT', leave);
@@ -293,7 +294,7 @@ export async function follow(ctx: AdminContext, id: string): Promise<void> {
       shown += lines.length;
       if (done) break;
       if (lockHeld(paths)) freeSince = Date.now();
-      if (Date.now() - freeSince > UPDATER_GONE_MS) throw new Error(`更新程序没有在运行，看 vibench status 和 ${log}`);
+      if (Date.now() - freeSince > UPDATER_GONE_MS) throw new Error(`更新程序没有在运行，看 ${CLI} status 和 ${log}`);
       await Bun.sleep(ctx.pollMs ?? 200);
     }
   } finally {

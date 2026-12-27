@@ -1,4 +1,5 @@
 // Private, manual copy only. Never interpolate a probe's error or any open string from a status response.
+import { CLI } from '../display-command.ts';
 import { existsSync, lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import type { UpdateFailure, UpdateRun } from '@vibench/http';
@@ -171,7 +172,8 @@ function serverLines(status: unknown): string[] {
 function summary(lines: string[], events: boolean): string {
   const tail = [
     '----- 诊断摘要结束 -----',
-    '请勿复制提示符、命令或原始日志。' + (events ? '' : '如需近期主机事件，另运行 vibench diagnostics --events。'),
+    `排查卡顿可运行 ${CLI} perf report 生成性能报告。`,
+    '请勿复制提示符、命令或原始日志。' + (events ? '' : `如需近期主机事件，另运行 ${CLI} diagnostics --events。`),
     '把摘要与网页信息放在同一封邮件里，另写发生时间和时区，发给 vibench-support@intake.llc。',
     '邮件不保证保密，发送前请核对收件人和内容。',
   ];

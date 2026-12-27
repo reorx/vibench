@@ -222,6 +222,7 @@ function start(ctx: Ctx, row: SessionRow): void {
     ...(launch.systemAppend !== undefined ? { systemAppend: launch.systemAppend } : {}),
     ...(launch.ensureCwd !== undefined ? { ensureCwd: launch.ensureCwd } : {}),
     ...(launch.claudeRuntime !== undefined ? { claudeRuntime: launch.claudeRuntime } : {}),
+    ...(launch.claudeTools !== undefined ? { claudeTools: launch.claudeTools } : {}),
   };
   answered(
     ctx,

@@ -252,6 +252,7 @@
 .crd.mobile .wk-card .wc-top .wc-icon { width: 36px; height: 36px; }
 .crd.mobile .wk-card .wc-info { width: 30px; height: 34px; margin-block: -5px; }
 .crd.mobile .wk-card .wc-session select { height: 32px; }
+.crd.mobile .wk-card .wc-detail + .wc-switch { margin-left: 4px; }
 .crd.mobile .wk-card .wc-switch, .crd.mobile .wc-pop .wc-close { min-height: 34px; }
 .crd.mobile .wd-state .wk-int { margin-left: auto; color: var(--red); min-height: 32px; }
 .crd.mobile .wd-state .wk-int:disabled { color: var(--text-3); }

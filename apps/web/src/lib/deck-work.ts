@@ -222,7 +222,9 @@ export function coordinatorLine(row: DeckCoordinatorRow, now: Date, justEnded = 
           : row.workingWorkerCount
             ? row.workingWorkerCount + ' 个在工作'
             : '没有在工作的',
-    ...(ended ? { icon: 'ended', wait: null } : homeIndicator(router, row.attentionCount, row.workingWorkerCount)),
+    ...(ended
+      ? { icon: 'ended', wait: null }
+      : homeIndicator(router, row.attentionCount, row.workingWorkerCount, row.pendingToolConfirmations)),
     marks: ended ? [] : autopilotMarks(row),
   };
 }

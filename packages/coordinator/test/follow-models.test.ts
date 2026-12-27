@@ -19,12 +19,12 @@ const after: AgentCatalog = {
   ...before,
   claude: { 'claude-opus-5-6': ['low', 'high'], 'claude-sonnet-5-6': all, ...claude },
 };
-const YAML = `router: {models: [sonnet/high]}
-worker: {models: [opus/high, sonnet]}
+const YAML = `router: {models: [sonnet:high]}
+worker: {models: [opus:high, sonnet]}
 roles:
-  - {name: design, description: Design, models: [opus/xhigh, sol/high]}
-  - {name: review, description: Review, models: [sol/high, opus/xhigh]}
-  - {name: pinned, description: Pinned, models: [claude/claude-opus-5-5/high]}`;
+  - {name: design, description: Design, models: [opus:xhigh, sol:high]}
+  - {name: review, description: Review, models: [sol:high, opus:xhigh]}
+  - {name: pinned, description: Pinned, models: [claude/claude-opus-5-5:high]}`;
 
 const preferenceOf = (yaml = YAML, catalog = before) =>
   effectivePreference([], { catalog, builtin: yaml, appliedAt: 'start' });
@@ -38,7 +38,7 @@ describe('the rule', () => {
     ]);
     // review has it only as a spare: not one of those who used it.
     expect(skipped).toEqual([
-      { text: 'opus/xhigh', problem: 'unsupported_effort', model: 'claude-opus-5-6', usedBy: ['design'] },
+      { text: 'opus:xhigh', problem: 'unsupported_effort', model: 'claude-opus-5-6', usedBy: ['design'] },
     ]);
     expect(applyPreference(preference, 'subscription').defaults).toMatchObject({
       router: { model: 'claude-sonnet-5-6', effort: 'high' },
@@ -68,6 +68,55 @@ describe('the rule', () => {
       start.router.models = [{ text: 'sol', choice: null, problem }, ...preferenceOf().router.models];
       expect(followPreference(start, after).preference.router.models.map((m) => m.problem)).toEqual([problem, null]);
     }
+  });
+});
+
+describe('a name of Pi’s', () => {
+  const anthropic = { 'anthropic/claude-opus-5-5': all, 'anthropic/claude-sonnet-5-5': all };
+  const start = preferenceOf('router: {models: [sonnet]}\nworker: {models: [pi/opus:high, sonnet]}', {
+    ...before,
+    pi: anthropic,
+  });
+  const follow = (pi: AgentCatalog['pi']) => {
+    const { preference, moved, skipped } = followPreference(start, { ...before, pi });
+    return { used: applyPreference(preference, 'subscription').defaults.default, moved, skipped };
+  };
+
+  it('moves to the version Pi has now', () => {
+    expect(follow({ ...anthropic, 'anthropic/claude-opus-5-6': all })).toEqual({
+      used: { agent: 'pi', model: 'anthropic/claude-opus-5-6', effort: 'high' },
+      moved: [{ alias: 'pi/opus', from: 'anthropic/claude-opus-5-5', to: 'anthropic/claude-opus-5-6' }],
+      skipped: [],
+    });
+  });
+
+  it('gives way when the new version has no such effort, and names that version', () => {
+    expect(follow({ ...anthropic, 'anthropic/claude-opus-5-6': ['low'] }).skipped).toEqual([
+      { text: 'pi/opus:high', problem: 'unsupported_effort', model: 'anthropic/claude-opus-5-6', usedBy: ['default'] },
+    ]);
+  });
+
+  it('gives way when another provider has it too: nobody but the user says which one pays', () => {
+    expect(follow({ ...anthropic, 'openrouter/anthropic/claude-opus-5.5': all })).toEqual({
+      used: { agent: 'claude', model: 'claude-sonnet-5-5', effort: null },
+      moved: [],
+      skipped: [
+        { text: 'pi/opus:high', problem: 'ambiguous_provider', model: 'anthropic/claude-opus-5-5', usedBy: ['default'] },
+      ],
+    });
+  });
+
+  it('gives way when its provider is logged out, and stays when Pi has none left or does not answer', () => {
+    expect(follow({ 'openai/gpt-6.2-sol': all }).skipped).toEqual([
+      { text: 'pi/opus:high', problem: 'unknown_model', model: 'anthropic/claude-opus-5-5', usedBy: ['default'] },
+    ]);
+    // As for the others: that an Agent cannot be asked says nothing against its models.
+    for (const pi of [false as const, undefined])
+      expect(follow(pi)).toEqual({
+        used: { agent: 'pi', model: 'anthropic/claude-opus-5-5', effort: 'high' },
+        moved: [],
+        skipped: [],
+      });
   });
 });
 
@@ -137,7 +186,7 @@ describe('followCatalog', () => {
   });
 
   it('changes nothing at all when the Router would have no model left', async () => {
-    const { w, id } = await setup('router: {models: [opus/xhigh]}\nworker: {models: [sonnet]}');
+    const { w, id } = await setup('router: {models: [opus:xhigh]}\nworker: {models: [sonnet]}');
     const row = w.coordinator(id);
     expect(w.coordinators.followCatalog(id, after)).toEqual({ moved: [], skipped: [] });
     expect(w.coordinator(id)).toEqual(row);
@@ -168,7 +217,7 @@ describe('followCatalog', () => {
     await said(w, id);
     const caller = { coordinatorId: id, sessionId: w.current(id) };
     const patch = {
-      roles: [{ name: 'design', models: ['sonnet/low'], instructions: 'Draw first.' }],
+      roles: [{ name: 'design', models: ['sonnet:low'], instructions: 'Draw first.' }],
       guideline: { text: 'Mine' },
     };
     expect(await w.coordinators.callToolAsync(caller, 'set_preference', patch)).toMatchObject({ ok: true });
@@ -213,11 +262,11 @@ describe('reopen', () => {
 it('tells the Router what the words name now, who uses another entry, and from when (snapshot)', async () => {
   const { w, id } = await setup(
     [
-      'router: {models: [sonnet/xhigh, sol/high]}',
-      'worker: {models: [opus/xhigh]}',
+      'router: {models: [sonnet:xhigh, sol:high]}',
+      'worker: {models: [opus:xhigh]}',
       'roles:',
-      '  - {name: design, description: Design, models: [opus/xhigh, sol/high]}',
-      '  - {name: review, description: Review, models: [sol/high, claude-opus-5-5]}',
+      '  - {name: design, description: Design, models: [opus:xhigh, sol:high]}',
+      '  - {name: review, description: Review, models: [sol:high, claude-opus-5-5]}',
       '  - {name: scout, description: Scout, models: [agy/neon]}',
     ].join('\n'),
   );

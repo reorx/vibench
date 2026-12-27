@@ -1,0 +1,1 @@
+{"source":"device","at":1798250400000,"v":"1.7.0","kind":"minute","req":{},"work":{"startup":[1,1260,1260]},"cmd":{"fs.stat":[20,558,40],"agent.inspect":[1,830,830]},"stall":[0,0,0],"sql":{},"err":[{"message":"command failed","name":"fs.stat","code":"timeout","count":1,"total":20}],"up":60,"cpuMs":210,"waitMs":4,"readMb":1,"wroteMb":0.2,"memMb":128,"heapMb":47}

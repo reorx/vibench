@@ -26,11 +26,13 @@ const FAULTS = [...FAULT_MODES, 'encrypted-version'].join('、');
 
 const HELP = `用法：pnpm stack <命令>（在 apps/e2e 里运行）
 
-  up [--logs <目录>] [--user <用户名>] [--model <模型>] [--codex] [--agy] [--hosted] [--herdr-session <名字>] [--linux <x64|arm64>] [--intel-mac] [--background-timeout <分钟>] [--idle-timeout <分钟>] [--coordinator-limits <JSON>] [--no-coordinator-config]
+  up [--logs <目录>] [--user <用户名>] [--model <模型>] [--codex] [--agy] [--pi] [--pi-agent-dir <目录>] [--hosted] [--herdr-session <名字>] [--linux <x64|arm64>] [--intel-mac] [--background-timeout <分钟>] [--idle-timeout <分钟>] [--coordinator-limits <JSON>] [--no-coordinator-config]
                           启动 Server、Dispatcher 二进制和 Web，就绪后打印地址、用户名、密码。
                           在前台运行，Ctrl-C 或 pnpm stack down 结束。
                           日志默认在 apps/e2e/tmp/<时间>/，--logs 指定别的目录时在 <目录>/<时间>/。
                           用户名默认 e2e；--model 仅设 Claude 进程的回退值，实际会话模型由页面/API 选择。
+                          --pi：Pi 用你自己的登录和设置，按量付费。会话记录写到本次目录，不进你的 Pi 历史。
+                          --pi-agent-dir：Pi 改用这个目录里的配置，不读你自己的，例如接替身模型，或给一个空目录当作没登录。
                           --hosted：再加隔离的中转（前面是故障代理）、加入它的主机和托管 Web（localhost）。
                           --herdr-session：只接指定命名 session，供隔离验证；默认不接 herdr。
                           --linux <x64|arm64>：再编译这种芯片的 Linux 程序给 Server 分发，供接入一台 Linux 设备。
@@ -58,7 +60,10 @@ const HELP = `用法：pnpm stack <命令>（在 apps/e2e 里运行）
   server resume           恢复 Server（SIGCONT）。
   server kill             强制结束 Server 进程（SIGKILL），像它崩溃了一样。Dispatcher 和 claude 照常运行，
                           Dispatcher 不断重试连接（间隔从 1 秒翻倍到 30 秒）。
-  server start            用同一个端口、数据库、密钥和用户再启动 Server，等 Dispatcher 重新在线。
+  server start [--installed <版本>]
+                          用同一个端口、数据库、密钥和用户再启动 Server，等 Dispatcher 重新在线。
+                          --installed：当作装着这个版本的安装版启动，会做只有安装版做的事，例如把旧写法的
+                          coordinator.yaml 换成冒号。先核对设备的 HOME 都在这次的运行目录里，不是就拒绝。
   passkey-link            （--hosted）生成托管 Web 的配对链接（<托管 Web>/#offer=…），15 分钟内有效、只能用一次。
   relay kill              （--hosted）强制结束中转进程。主机和设备都断开，本机入口照常。
   relay start             （--hosted）在同一个端口和数据库上再启动中转，等主机重新连上。
@@ -103,7 +108,7 @@ async function main(argv: string[]): Promise<number> {
       return pause(command, rest);
     case 'server':
       if (rest[0] === 'kill') return killServer();
-      if (rest[0] === 'start') return startServer();
+      if (rest[0] === 'start') return startServer(rest.slice(1));
       return pause(command, rest);
     case 'relay':
       return relay(rest);
@@ -140,6 +145,8 @@ async function up(args: string[]): Promise<number> {
       user: { type: 'string' },
       model: { type: 'string' },
       agy: { type: 'boolean' },
+      pi: { type: 'boolean' },
+      'pi-agent-dir': { type: 'string' },
       codex: { type: 'boolean' },
       hosted: { type: 'boolean' },
       'herdr-session': { type: 'string' },
@@ -164,6 +171,8 @@ async function up(args: string[]): Promise<number> {
     model: values.model,
     codex: values.codex,
     agy: values.agy,
+    pi: values.pi,
+    piAgentDir: values['pi-agent-dir'] === undefined ? undefined : resolve(callerDir(), values['pi-agent-dir']),
     hosted: values.hosted,
     herdrSession: values['herdr-session'],
     linux: values.linux,
@@ -328,8 +337,9 @@ async function killServer(): Promise<number> {
   return 0;
 }
 
-async function startServer(): Promise<number> {
-  const { started } = await control<{ started: ServerStartResult }>('/server/start');
+async function startServer(args: string[]): Promise<number> {
+  const { values } = parseArgs({ args, options: { installed: { type: 'string' } } });
+  const { started } = await control<{ started: ServerStartResult }>('/server/start', values);
   const device =
     started.deviceOnlineMs === undefined
       ? 'Dispatcher 没有在运行'

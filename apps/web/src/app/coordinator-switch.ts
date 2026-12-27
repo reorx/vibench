@@ -4,6 +4,7 @@ import { type LoaderFunctionArgs, matchPath, type ShouldRevalidateFunction, useN
 import type { DeckAttentionResponse, DeckCoordinatorsResponse } from '@/lib/api/types.ts';
 import { holdFor, sameCoordinator } from '@/lib/coordinator-switch.ts';
 import { queryKeys } from '@/lib/query-keys.ts';
+import { operations } from '@/lib/page-operations.ts';
 import { coordinatorRead } from './coordinator-prefetch.ts';
 import { coordinatorCode } from './first-reads.ts';
 import { queryClient, sync } from './runtime.ts';
@@ -59,6 +60,7 @@ const atOnce = (id: string) =>
 /** A read that fails is not told here: the page reads again by itself and says why. */
 async function arrive(id: string, signal: AbortSignal): Promise<Arrival> {
   const since = performance.now();
+  operations.begin('coordinator', id, since);
   if (atOnce(id)) return { waited: false, read: false, since };
   const release = sync.coordinators.watch(id);
   // staleTime: an overview alone, read for a list, is not all of it.

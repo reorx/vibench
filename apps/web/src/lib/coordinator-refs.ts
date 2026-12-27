@@ -1,5 +1,5 @@
 import type { CoordinatorRef } from './api/types.ts';
-import { excerpt, isCancelled, talkedInSession, type ThreadEntry } from './coordinator-thread.ts';
+import { excerpt, isCancelled, talkedInSession, type ThreadEntry, workerReplyLine } from './coordinator-thread.ts';
 
 // What the user's words point at (kb/plans/2026-12-21-worker-questions-and-artifact-loop/pointed-messages.md):
 // a message of the Thread they reply to, or passages of an Artifact's version. The words go as written, and
@@ -22,7 +22,7 @@ export function replyTarget(entry: ThreadEntry): ReplyTarget | null {
     case 'router.turn_end':
       return { seq: entry.seq, who: null, words: excerpt(entry.content.reply) };
     case 'worker.turn_end':
-      return { seq: entry.seq, who: entry.from, words: excerpt(entry.content.reply) };
+      return { seq: entry.seq, who: entry.from, words: workerReplyLine(entry.content) };
     case 'worker.message':
       return entry.to === null || entry.to === 'router'
         ? { seq: entry.seq, who: entry.from, words: excerpt(entry.content.text) }

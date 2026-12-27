@@ -1,0 +1,153 @@
+/* 「会话详情」 (SessionDetail.tsx): the dialog's size, and what is in it. The order of the colours was checked for
+   colour-blind readers on both grounds, with any of 压缩后的摘要 and 项目和你的说明 left out: a new colour or order
+   needs that again (kb/plans/2026-12-26-session-inspect/index.md「颜色」). */
+.mu-dialog > header h2 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mu-dialog .mu-which { flex: none; font-size: 13px; color: #595959; }
+[data-theme='dark'] .mu-dialog .mu-which { color: #aaaaaa; }
+/* The top stays: read, or with a row opened, it grows downwards only. */
+@media (min-width: 768px) {
+  .mu-dialog { top: 7dvh; bottom: auto; margin-block: 0; height: auto; max-height: 86dvh; width: min(800px, calc(100vw - 32px)); }
+  .mu-dialog > header { padding-left: 24px; }
+}
+@media (max-width: 767.98px) {
+  .mu-dialog { height: 92dvh; }
+  .mu-dialog.short { height: auto; }
+  .mu-dialog > header { padding: 6px 8px 6px 16px; }
+  .mu-dialog > header > button { width: 40px; height: 40px; }
+}
+
+.crd.mu {
+  --c-system: #008a17;
+  --c-tools: #6a4ce2;
+  --c-project: #f2a600;
+  --c-input: #00b894;
+  --c-own: #f47230;
+  --c-results: #257de0;
+  --c-summary: #ee7fac;
+  --c-start: #5c5c5c;
+  --free: #c6c6c6;
+  --far: #ececec;
+  --wait: #cfcfcf;
+  display: block;
+  flex: 0 1 auto;
+  height: auto;
+  min-height: 0;
+  padding: 18px 24px 22px;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  background: none;
+  line-height: 20px;
+}
+[data-theme='dark'] .crd.mu {
+  --c-system: #0aac23;
+  --c-tools: #9887ef;
+  --c-project: #d28e05;
+  --c-input: #00a888;
+  --c-own: #e76624;
+  --c-results: #338ced;
+  --c-summary: #e24d8b;
+  --c-start: #d4d4d4;
+  --free: #5c5c5c;
+  --far: #333333;
+  --wait: #5a5a5a;
+  --line: #3a3a3a;
+  --fill: #303030;
+  --row-hover: #2f2f2f;
+  --text-3: #949494;
+}
+.mu [data-kind='system'] { --c: var(--c-system); }
+.mu [data-kind='tools'] { --c: var(--c-tools); }
+.mu [data-kind='project'] { --c: var(--c-project); }
+.mu [data-kind='input'] { --c: var(--c-input); }
+.mu [data-kind='own'] { --c: var(--c-own); }
+.mu [data-kind='results'] { --c: var(--c-results); }
+.mu [data-kind='summary'] { --c: var(--c-summary); }
+.mu [data-kind='start'] { --c: var(--c-start); }
+
+.mu .mono { font-family: var(--mono); font-size: 13px; }
+.mu .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mu button:focus-visible { outline: 2px solid var(--text-2); outline-offset: 1px; }
+
+.mu-facts { --logo-lift: .1em; display: grid; grid-template-columns: 1fr 1.15fr .85fr 1.5fr; gap: 10px 20px; margin: 0; }
+.mu-facts dt { color: var(--text-3); font-size: 13px; }
+.mu-facts dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.mu-facts [data-effort-gauge] { margin-right: 6px; }
+
+.mu-makeup { display: grid; grid-template-columns: 317px minmax(0, 1fr); gap: 28px; align-items: start; margin-top: 18px; padding-top: 20px; border-top: 1px solid var(--line); }
+.mu-makeup.alone { grid-template-columns: minmax(0, 1fr); }
+.mu-map { position: sticky; top: 0; }
+.mu-grid { display: grid; grid-template-columns: repeat(20, minmax(0, 1fr)); gap: 3px; }
+.mu-grid i { aspect-ratio: 1; border-radius: 3px; background: var(--c); transition: opacity .12s, background-color .2s; }
+.mu :is(.mu-grid, .mu-key) .free { background: none; border: 1px solid var(--free); }
+.mu :is(.mu-grid, .mu-key) .far { background: var(--far); }
+.mu-grid .wait { background: var(--wait); }
+.mu-makeup[data-on] .mu-grid i:not(.on) { opacity: .22; }
+.mu-key { margin: 12px 0 0; padding: 0; list-style: none; color: var(--text-2); font-size: 12.5px; }
+.mu-key li { display: flex; align-items: baseline; gap: 7px; }
+.mu-key li i { flex: none; width: 11px; height: 11px; border-radius: 3px; transform: translateY(1px); }
+
+/* One row: the colour, the name, tokens, share, the arrow. The same columns everywhere, so the numbers line up. */
+.mu .mu-row { display: grid; align-items: center; column-gap: 8px; width: calc(100% + 16px); margin: 0 -8px; padding: 4px 8px; border-radius: 7px; text-align: left; }
+.mu-list .mu-row { grid-template-columns: 11px minmax(0, 1fr) 52px 38px 14px; }
+.mu-list h3.mu-row { grid-template-columns: minmax(0, 1fr) 52px 38px 14px; font-weight: 600; }
+.mu-list h3.mu-row.marked { grid-template-columns: 11px minmax(0, 1fr) 52px 38px 14px; }
+.mu-list h3.mu-row:not(:first-child) { margin-top: 12px; }
+.mu-row:not(h3):hover, .mu-row.on { background: var(--row-hover); }
+.mu-row b { width: 11px; height: 11px; border-radius: 3px; background: var(--c); }
+.mu-row em { margin-left: 7px; font-family: var(--font); font-style: normal; font-size: 12.5px; color: var(--text-2); }
+.mu-row:not(h3) .share { color: var(--text-2); }
+.mu-row .chev { color: var(--text-3); transition: transform .12s; }
+.mu-row[aria-expanded='true'] .chev { transform: rotate(90deg); }
+.mu-row b.wait { background: var(--wait); }
+.mu-row span.wait { height: 8px; border-radius: 4px; background: var(--far); }
+.mu-why { padding: 0 0 2px 19px; color: var(--text-2); font-size: 12.5px; line-height: 18px; text-wrap: pretty; }
+.mu .mu-note { margin-top: 12px; color: var(--text-2); font-size: 12.5px; line-height: 18px; text-wrap: pretty; }
+
+.mu-more { margin: 2px 0 8px; padding: 9px 12px; border-radius: 9px; background: var(--fill); font-size: 13px; }
+.mu-more h4 { display: flex; justify-content: space-between; gap: 12px; font-weight: 600; }
+.mu-more h4 .num { font-weight: 400; color: var(--text-2); }
+.mu-group + .mu-group { margin-top: 10px; }
+.mu-more ul { margin: 0; padding: 0; list-style: none; }
+.mu-more li { display: flex; align-items: baseline; gap: 12px; padding: 1px 0; color: var(--text-2); }
+.mu-more li > :first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.mu-more .mono { font-size: 12px; }
+.mu-more .wide { width: 44px; }
+.mu-more .later { padding-top: 10px; border-top: 1px solid var(--line); }
+.mu-more .later p { margin-bottom: 3px; color: var(--text-2); font-size: 12.5px; line-height: 18px; }
+.mu-more .rest { padding: 2px 0; color: var(--blue); }
+.mu-more .cmd { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+
+.mu-calls { margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--line); }
+.mu-calls > h3 { margin-bottom: 4px; font-weight: 600; }
+.mu-calls .mu-row { grid-template-columns: 190px 52px minmax(0, 1fr) 52px 38px 14px; }
+.mu-calls .mu-row > :first-child { min-width: 0; overflow-wrap: anywhere; line-height: 18px; }
+.mu-calls .times { color: var(--text-2); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mu-calls .bar i { display: block; height: 8px; min-width: 3px; border-radius: 0 4px 4px 0; background: var(--c-results); }
+
+.mu-none { padding: 3px 0; }
+.mu-none h3 { font-weight: 600; }
+.mu .mu-none p { margin-top: 3px; color: var(--text-2); text-wrap: pretty; }
+.mu .mu-none button { margin-top: 8px; color: var(--blue); }
+
+/* The phone: the same things in the same order, one under the other. */
+@media (max-width: 767.98px) {
+  .crd.mu { flex: 1; padding: 14px 16px 18px; }
+  .mu-facts { grid-template-columns: 1fr 1fr; }
+  .mu-makeup { grid-template-columns: minmax(0, 1fr); gap: 16px; margin-top: 14px; padding-top: 16px; }
+  .mu-map { position: static; }
+  .mu .mu-row { min-height: 40px; padding-block: 0; }
+  .mu-list h3.mu-row { min-height: 32px; }
+  .mu-list h3.mu-row:not(:first-child) { margin-top: 6px; }
+  .mu-list .mu-row em { display: block; margin-left: 0; line-height: 16px; }
+  .mu-list .mu-row:has(em) { padding-block: 4px; }
+  .mu-more .rest { padding: 9px 0; }
+  .mu .mu-none button { padding: 9px 0; }
+  .mu-calls { margin-top: 14px; padding-top: 14px; }
+  .mu-calls .mu-row { grid-template: 'name times tokens share chev' 'bar bar bar bar bar' / minmax(0, 1fr) 46px 52px 38px 14px; row-gap: 5px; min-height: 0; padding-block: 8px; }
+  .mu-calls .mu-row > :nth-child(1) { grid-area: name; }
+  .mu-calls .mu-row > .times { grid-area: times; text-align: right; }
+  .mu-calls .mu-row > .bar { grid-area: bar; }
+  .mu-calls .mu-row > .share { grid-area: share; }
+  .mu-calls .mu-row > .chev { grid-area: chev; }
+  .mu-calls .bar i { height: 6px; }
+}

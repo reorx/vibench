@@ -95,6 +95,7 @@ describe('the shortest loop', () => {
       interactive: false,
       mcpStrict: true,
       claudeRuntime: RUNTIME,
+      claudeTools: { search: true },
       mcpServers: [{ name: 'coordinator', required: true, url: `http://127.0.0.1:4620/mcp/${id}/router` }],
     });
     expect(payload.systemPrompt).toEqual(expect.any(String));

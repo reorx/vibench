@@ -181,8 +181,10 @@ function seedReviews(db: Db, id: string, workers: number, waiting: (n: number) =
   }
 }
 
-async function measuredServer(coordinatorLimits?: Config['coordinatorLimits']) {
-  const { db, coordinator, gateway, agentSessions } = (await startTestServer({ coordinatorLimits })).runtime;
+async function measuredServer(coordinatorLimits?: Config['coordinatorLimits'], keepReads = false) {
+  const { db, coordinator, gateway, agentSessions } = (
+    await startTestServer({ coordinatorLimits }, undefined, { keepReads, checkKept: false })
+  ).runtime;
   db.insert(devices).values({ id: 'mac', name: 'Mac', version: '1', os: 'macos', arch: 'arm64', createdAt: at }).run();
   db.insert(projects).values({ id: 'p', name: 'p', deviceId: 'mac', path: '/repo', createdAt: at }).run();
   const meter = startMeter();
@@ -198,6 +200,13 @@ async function measuredServer(coordinatorLimits?: Config['coordinatorLimits']) {
   };
   return { db, coordinator, queries, connect };
 }
+
+it('没有新内容时再刷新只用二十条以内的查询', async () => {
+  const { db, coordinator, queries } = await measuredServer(undefined, true);
+  seedWorkers(db, 'warm', { archived: 50, active: 6 });
+  coordinator.overview('warm', 'user');
+  expect(queries(() => coordinator.overview('warm', 'user'))).toBeLessThanOrEqual(20);
+});
 
 it('详情、列表、推送摘要和 Thread 一页的查询数，不随已归档的 Worker 增加', async () => {
   const { db, coordinator, queries } = await measuredServer();
@@ -240,7 +249,9 @@ it('文件等用户审阅、用户给过 LGTM 时，详情、列表和推送摘�
 
   const detail = coordinator.detail('many', 'user');
   expect(detail.reviews).toHaveLength(56);
-  const waitingFor = detail.workerStates.map(({ state }) => (state?.state === 'waiting_user' ? state.waitingFor : null));
+  const waitingFor = detail.workerStates.map(({ state }) =>
+    state?.state === 'waiting_user' ? state.waitingFor : null,
+  );
   expect(waitingFor).toContain('review');
   expect(detail.tasks.map((task) => task.evidence)).toContainEqual(['A55-1']);
   expect(many).toEqual(few);

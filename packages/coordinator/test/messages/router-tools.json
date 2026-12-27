@@ -292,6 +292,9 @@
         }
       },
       "additionalProperties": false
+    },
+    "_meta": {
+      "anthropic/alwaysLoad": false
     }
   },
   {
@@ -475,6 +478,9 @@
         "headline"
       ],
       "additionalProperties": false
+    },
+    "_meta": {
+      "anthropic/alwaysLoad": false
     }
   },
   {
@@ -483,6 +489,9 @@
     "inputSchema": {
       "type": "object",
       "properties": {}
+    },
+    "_meta": {
+      "anthropic/alwaysLoad": false
     }
   },
   {
@@ -507,6 +516,9 @@
       "required": [
         "lines"
       ]
+    },
+    "_meta": {
+      "anthropic/alwaysLoad": false
     }
   },
   {
@@ -653,11 +665,14 @@
         "artifacts",
         "reason"
       ]
+    },
+    "_meta": {
+      "anthropic/alwaysLoad": false
     }
   },
   {
     "name": "open_worker",
-    "description": "Open a Worker with a permanent name and initial message. For scoped work, create its Task in the same call with new_task, or assign an existing one with task. The call returns immediately.",
+    "description": "Open a Worker with a permanent name and initial message. For scoped work, create its Task in the same call with new_task_title and new_task_content, or assign an existing one with task. The call returns immediately.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -678,7 +693,7 @@
           }
         },
         "role": {
-          "description": "What the Worker is for. Each role is told:\nadvisor: Answer the Router’s questions about the project and advise it on difficulties. Leave project files unchanged.\ndesign: Deliver a design for the user to review, with any planning it requires.\nplan: Investigate the assigned request or problem, then deliver the findings and a plan for the user to review, without implementing it. When asked to create Tasks, give each project-grounded scope, boundaries and completion criteria. Identify shared paths and which Task owns each.\nexecute: Implement the assigned code changes.\nreview: Review the changes for defects.\nverify: Verify the result against its requirements.\nOmit it for a one-off request that fits none of these.",
+          "description": "What the Worker is for. Each role is told:\nadvisor: Answer the Router’s questions about the project and advise it on difficulties. Leave project files unchanged.\ndesign: Deliver a design for the user to review, with any planning it requires.\nplan: Investigate the assigned request or problem, then deliver the findings and a plan page for the user to review, without implementing it. When asked to create Tasks, give each project-grounded scope, boundaries and completion criteria. Identify shared paths and which Task owns each.\nexecute: Implement the assigned code changes.\nreview: Review the changes for defects.\nverify: Verify the result against its requirements.\nOmit it for a one-off request that fits none of these.",
           "type": "string"
         },
         "task": {
@@ -686,44 +701,34 @@
           "type": "string",
           "pattern": "^T[1-9]\\d*$"
         },
-        "new_task": {
-          "description": "New Task to create and assign to this Worker. Use task instead for an existing one.",
-          "type": "object",
-          "properties": {
-            "title": {
-              "type": "string",
-              "description": "Short title."
-            },
-            "content": {
-              "type": "string",
-              "description": "For settled work, detailed scope, boundaries and completion criteria. For unsettled work, pass on the user’s words with quote and add only facts with their sources and existing limits, with no steps, suspected causes, outline or extra requirements of your own. Fixed after creation."
-            },
-            "parent": {
-              "description": "Parent Task ID.",
-              "type": "string",
-              "pattern": "^T[1-9]\\d*$"
-            },
-            "depends_on": {
-              "description": "Prerequisite Task IDs.",
-              "type": "array",
-              "items": {
-                "type": "string",
-                "pattern": "^T[1-9]\\d*$"
-              }
-            },
-            "quote": {
-              "description": "Entries to pass on whole, by ID (e.g. E:12): the user's messages and answers, and Worker replies. The system adds each one unchanged after your text, which may then be empty.",
-              "type": "array",
-              "items": {
-                "type": "string",
-                "pattern": "^E:[1-9]\\d*$"
-              }
-            }
-          },
-          "required": [
-            "title",
-            "content"
-          ]
+        "new_task_title": {
+          "description": "Title of the new Task. Supply it together with new_task_content. Use task for an existing Task.",
+          "type": "string"
+        },
+        "new_task_content": {
+          "description": "For settled work, detailed scope, boundaries and completion criteria. For unsettled work, pass on the user’s words with quote and add only facts with their sources and existing limits, with no steps, suspected causes, outline or extra requirements of your own. Fixed after creation.",
+          "type": "string"
+        },
+        "new_task_parent": {
+          "description": "Parent Task ID.",
+          "type": "string",
+          "pattern": "^T[1-9]\\d*$"
+        },
+        "new_task_depends_on": {
+          "description": "Prerequisite Task IDs.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^T[1-9]\\d*$"
+          }
+        },
+        "new_task_quote": {
+          "description": "Entries to pass on whole, by ID (e.g. E:12): the user's messages and answers, and Worker replies. The system adds each one unchanged after your text, which may then be empty.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^E:[1-9]\\d*$"
+          }
         },
         "worktree": {
           "description": "Name of a worktree that is there, to open the session in it, such as the one of the Worker whose work this one checks or takes over. Give only one of worktree, new_worktree and cwd.",
@@ -770,7 +775,8 @@
       "required": [
         "name",
         "message"
-      ]
+      ],
+      "additionalProperties": false
     }
   },
   {
@@ -900,6 +906,9 @@
       "required": [
         "id"
       ]
+    },
+    "_meta": {
+      "anthropic/alwaysLoad": false
     }
   },
   {
@@ -1084,6 +1093,9 @@
       "type": "object",
       "properties": {},
       "additionalProperties": false
+    },
+    "_meta": {
+      "anthropic/alwaysLoad": false
     }
   },
   {
@@ -1207,6 +1219,80 @@
         }
       },
       "additionalProperties": false
+    },
+    "_meta": {
+      "anthropic/alwaysLoad": false
+    }
+  },
+  {
+    "name": "broadcast_models",
+    "description": "broadcast_models",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "instruction": {
+          "type": "string",
+          "pattern": "^E:[1-9]\\d*$"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "restore",
+            "temporary"
+          ]
+        },
+        "coordinator": {
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[^\\s]+$"
+          }
+        },
+        "worker": {
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[^\\s]+$"
+          }
+        },
+        "roles": {
+          "minItems": 1,
+          "maxItems": 30,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,31}$"
+              },
+              "models": {
+                "minItems": 1,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[^\\s]+$"
+                }
+              }
+            },
+            "required": [
+              "name",
+              "models"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "instruction",
+        "mode"
+      ],
+      "additionalProperties": false
+    },
+    "_meta": {
+      "anthropic/alwaysLoad": false
     }
   }
 ]

@@ -8,6 +8,7 @@ import { agyDecline } from './agy/decline.ts';
 import { claudeDecline } from './claude/decline.ts';
 import { codexDecline } from './codex/decline.ts';
 import type { DeclinedText } from './codex/requests.ts';
+import { piDecline } from './pi/decline.ts';
 
 /** The words of a Codex request Vibench cannot answer, from the table: the request's name goes into `{name}`. */
 export function codexDeclinedText(words: DeclineWords): DeclinedText {
@@ -26,6 +27,7 @@ export function declineResponse(words: DeclineWords, agent: AgentId, request: Re
   const unsupported = request.request.kind === 'other' ? request.request.unsupportedReason : undefined;
   if (agent === 'claude') return claudeDecline(unsupported ?? words.claude);
   if (agent === 'agy') return agyDecline();
+  if (agent === 'pi') return piDecline();
   const reason = unsupported ?? codexDeclinedText(words)({ kind: 'unsupported_request', name: request.toolName });
   return codexDecline(request, reason);
 }

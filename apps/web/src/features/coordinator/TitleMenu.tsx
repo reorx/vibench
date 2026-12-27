@@ -34,8 +34,10 @@ import type { HoldsWords } from './OwnGuidelines.tsx';
 import { useDebug } from './DebugCalls.tsx';
 import { HoverTip } from './HoverTip.tsx';
 import { useTitleMute } from './NoticeMute.tsx';
+import { SessionDetail, useSessionDetail } from './SessionDetail.tsx';
 import { SessionFacts, TimingNote } from './SessionFacts.tsx';
 import { SwitchThreshold } from './SwitchThreshold.tsx';
+import type { MobileWork } from './use-mobile-work.ts';
 import { Line, useNote } from './preference.tsx';
 import { PreferenceSection } from './PreferenceSection.tsx';
 import './title-menu.css';
@@ -57,6 +59,7 @@ interface Props
     | 'threshold'
   > {
   work: CoordinatorWork;
+  mobile?: MobileWork;
   /** The Router is on a turn or has words queued: End stops them too. */
   routerBusy: boolean;
   onFeedback: () => void;
@@ -117,6 +120,7 @@ function OpenWindow({ id }: { id: string }) {
 
 export function TitleMenu({
   work,
+  mobile,
   routerBusy,
   onFeedback,
   onClose,
@@ -262,6 +266,9 @@ export function TitleMenu({
               </p>
             )}
             <Session
+              coordinatorId={coordinatorId}
+              title={work.title}
+              mobile={mobile}
               router={router}
               endedAt={ended ? (life.endedAt ?? router.since) : null}
               api={meta?.defaults.router.provider === 'api'}
@@ -296,6 +303,9 @@ export function TitleMenu({
 
 /** The session the Coordinator is on as it is now, and 换一条会话: what the server did is written under it, no dialog. */
 function Session({
+  coordinatorId,
+  title,
+  mobile,
   router,
   endedAt,
   api,
@@ -307,6 +317,9 @@ function Session({
   onSwitch,
   threshold,
 }: {
+  coordinatorId: string | undefined;
+  title: string | null;
+  mobile?: MobileWork;
   threshold?: CoordinatorActions['threshold'];
   directory: ReturnType<typeof useDeviceDirectory>;
   meta: CoordinatorWork['meta'];
@@ -366,11 +379,18 @@ function Session({
   const failed = heldWords !== null || state.failed;
   const asked = switchRequested && heldWords === null;
   const ended = endedAt !== null;
+  const detail = useSessionDetail(mobile, 'menu');
+  const detailButton = useRef<HTMLButtonElement>(null);
   return (
     <section aria-label="当前会话">
       <Line
         acts={
           <>
+            {coordinatorId && session && (
+              <button ref={detailButton} type="button" className="pf-link" aria-haspopup="dialog" onClick={detail.show}>
+                会话详情
+              </button>
+            )}
             {onModel && (
               <CoordinatorModelPicker
                 switching
@@ -418,6 +438,21 @@ function Session({
         <p className={failed ? 'pf-say red' : 'pf-say'} role={failed ? 'alert' : 'status'}>
           {said}
         </p>
+      )}
+      {coordinatorId && session && detail.open && (
+        <SessionDetail
+          coordinatorId={coordinatorId}
+          sessionId={session.id}
+          role="router"
+          name={title ?? 'Coordinator'}
+          last={ended}
+          runs={{ ...session.choice, effort: sessionEffort(session) }}
+          entries={entries}
+          usage={session.contextUsage}
+          limit={ended ? null : session.contextSwitch.tokens}
+          close={detail.close}
+          opener={detailButton.current}
+        />
       )}
     </section>
   );

@@ -108,6 +108,7 @@ const TEXT = { length: 300, lead: 20 };
 
 /** The part of a call's content that is read here. */
 interface CallContent {
+  result?: string;
   args: Record<string, unknown>;
   overview?: OverviewCard;
 }
@@ -186,6 +187,7 @@ export const SEARCHED_CALLS: Record<'router' | 'worker', Record<string, Words>> 
     create_issue: args('title', 'description'),
     write_recap: recapWords,
     write_overview: overviewWords,
+    broadcast_models: ({ result }) => [result],
   },
   worker: {
     propose_questions: askedWords,

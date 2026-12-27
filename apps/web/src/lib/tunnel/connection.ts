@@ -101,6 +101,7 @@ export type LogoutResult =
 
 /** What the page's interface uses of the connection (the stories play it with a stand-in). */
 export interface ConnectionControl {
+  readonly busy?: boolean;
   readonly state: ConnectionState;
   /** The pairing's generation this tab works with; undefined when not paired. */
   readonly generation: number | undefined;
@@ -188,6 +189,7 @@ const NO_BODY = new Set([204, 205, 304]);
  * and asking again is safe), but they are not counted among the writes whose outcome is unknown.
  */
 const HARMLESS_POSTS = new Set([
+  '/api/perf/page',
   '/api/attachments', // An unbound upload expires. Only the later send/save is a user write.
   '/api/auth/passkey/login/options',
   '/api/auth/passkey/register/options',
@@ -248,6 +250,13 @@ export class TunnelConnection implements ConnectionControl {
   private readonly listeners = new Set<() => void>();
   private pairing: Pairing | undefined;
   private live: Live | undefined;
+  get busy() {
+    const live = this.live;
+    if (!live || this.state.status !== 'connected' || live.channel.buffered() > 0) return true;
+    // An open SSE subscription is idle. A cancelled one no longer occupies an HTTP slot.
+    const streams = [...live.streams].filter((stream) => !stream.signal.aborted);
+    return live.http.size > streams.length;
+  }
   private failures = 0;
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
   private stableTimer: ReturnType<typeof setTimeout> | undefined;

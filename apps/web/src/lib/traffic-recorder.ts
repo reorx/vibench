@@ -46,6 +46,7 @@ function attempt<T>(run: () => T): T | undefined {
  * reads less well (test/traffic-recorder.test.ts says which words are missing).
  */
 export const ROUTE_WORDS: ReadonlySet<string> = new Set([
+  'perf',
   'usage',
   'page',
   'pages',
@@ -55,6 +56,7 @@ export const ROUTE_WORDS: ReadonlySet<string> = new Set([
   'coordinator-preference',
   'guidelines',
   'deputy-seen',
+  'makeup',
   'opened',
   'cards',
   ...['alerts', 'claim', 'notifications', 'notification-settings', 'notification-sounds'],
@@ -121,6 +123,7 @@ export const ROUTE_WORDS: ReadonlySet<string> = new Set([
     'records',
     'search',
     'switch-threshold',
+    'tool-confirmations',
     'takeover',
     'take-over',
     'hand-back',

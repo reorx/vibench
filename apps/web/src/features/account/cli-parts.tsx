@@ -100,7 +100,7 @@ export function UserCodeForm({ autoFocus = false }: { autoFocus?: boolean }) {
       >
         {wrong
           ? '验证码是终端里显示的 8 位字母和数字，例如 ABCD-EFGH。'
-          : '终端里 vibench login 打印的 8 位验证码，大小写都行。'}
+          : '终端里 ~/.vibench/bin/vibench login 打印的 8 位验证码，大小写都行。'}
       </p>
     </form>
   );

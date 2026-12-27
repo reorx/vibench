@@ -4,6 +4,7 @@ import { agyCallReader } from './adapters/agy/calls.ts';
 import { claudeCallReader } from './adapters/claude/calls.ts';
 import { codexCallReader } from './adapters/codex/calls.ts';
 import type { CallReader } from './adapters/interface.ts';
+import { piCallReader } from './adapters/pi/calls.ts';
 import type { Tx } from './host.ts';
 import type { ReadTables } from './schema.ts';
 import { readSessions } from './reads.ts';
@@ -12,7 +13,12 @@ import { readSessions } from './reads.ts';
 // text. The answer goes to a user who acts on "it never saw this", so whatever is not sure is left out of it. Never
 // the whole session at once: the results are read from the newest back, a few at a time, until every text is found.
 
-const readers: Record<AgentId, CallReader> = { claude: claudeCallReader, codex: codexCallReader, agy: agyCallReader };
+const readers: Record<AgentId, CallReader> = {
+  claude: claudeCallReader,
+  codex: codexCallReader,
+  agy: agyCallReader,
+  pi: piCallReader,
+};
 
 /** What to look for. */
 export interface Look {

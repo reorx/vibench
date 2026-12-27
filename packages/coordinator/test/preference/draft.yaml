@@ -2,28 +2,28 @@ guidelines: only create verify worker when no evidence is provided by the develo
 roles:
   - name: plan
     description: discuss and write tech plan.
-    models: ["fable/high"]
+    models: ["fable:high"]
   - name: design
     description: make visual design, and write plan if needed. use this rather than "plan" when the work heavily involves UI and is not the hardest type
-    models: ["opus/xhigh"]
+    models: ["opus:xhigh"]
   - name: advisor
     description: help with router's problems about the project and help it make decisions when needed
-    models: ["fable/high"]
+    models: ["fable:high"]
   - name: develop
     description: general code writing worker.
-    models: ["astra/medium", "opus/high", "sonnet/high", "sol/high"]
+    models: ["astra:medium", "opus:high", "sonnet:high", "sol:high"]
   - name: ui-develop
     description: replace develop if the work is mostly about UI
-    models: ["opus/high"]
+    models: ["opus:high"]
   - name: core-develop
     description: 困难、核心、重构的工作
-    models: ["astra/high", "opus/xhigh"]
+    models: ["astra:high", "opus:xhigh"]
   - name: review
     description: review code if a worker's result is not very convincing. use different model from which the work is done by
-    models: ["neon/high", "astra/high", "opus/high"]
+    models: ["neon:high", "astra:high", "opus:high"]
   - name: verify
     description: verify the work after develop is completed
-    models: ["sonnet/high", "sol/high"]
+    models: ["sonnet:high", "sol:high"]
   - name: chore
     description: 杂活，如发布、清理磁盘
-    models: ["sonnet/high", "sol/high"]
+    models: ["sonnet:high", "sol:high"]

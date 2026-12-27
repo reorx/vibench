@@ -608,7 +608,7 @@ it('selects one project file, preserves explicit Router choices and reloads atom
     checks: { ...defaults, muteTaskMaxMs: 86_400_000, muteFlagMaxMs: 604_800_000, worktreeAfterMs: 604_800_000 },
   });
   write(
-    'router: {models: [opus/max], work_hours: ["22:00-02:00"], checks: {flag_every: 90m, file_every: 30m}}\nworktrees: {recycle_after: 12h}',
+    'router: {models: [opus:max], work_hours: ["22:00-02:00"], checks: {flag_every: 90m, file_every: 30m}}\nworktrees: {recycle_after: 12h}',
   );
   expect(await reload()).toMatchObject({
     status: 200,

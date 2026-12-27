@@ -1,5 +1,5 @@
-// Where the three installers read their newest version, asked the same way without installing anything (measured on
-// 2026-12-22, kb/docs/claude-code-behavior.md「命令行的版本与更新」). Not documented by any of the three: an answer that
+// Where the installers read their newest version, asked the same way without installing anything (measured on
+// 2026-12-22, kb/docs/claude-code-behavior.md「命令行的版本与更新」). Not documented by any of them: an answer that
 // changed its shape reads as no version, and the update can still be run.
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -27,6 +27,14 @@ export function codexReleases(base = 'https://releases.openai.com/codex'): Lates
   return {
     url: async () => `${base}/channels/latest`,
     read: (body) => versionIn(/"tag_name"\s*:\s*"([^"]*)"/.exec(body)?.[1] ?? ''),
+  };
+}
+
+/** Read by Pi itself as it starts: {"ok":true,"version":"1.11.0",…} (measured on 2026-12-25). */
+export function piReleases(base = 'https://pi.dev'): LatestSource {
+  return {
+    url: async () => `${base}/api/latest-version`,
+    read: (body) => versionIn(/"version"\s*:\s*"([^"]*)"/.exec(body)?.[1] ?? ''),
   };
 }
 

@@ -14,6 +14,7 @@
     <a class="wordmark" href="/">VIBENCH</a>
     <nav>
       <a href="/docs/">文档</a>
+      <a href="/blog/">博客</a>
       <a href="https://github.com/reorx/vibench">GitHub</a>
       <a class="kb go sm" href="/#install">安装</a>
     </nav>
@@ -49,7 +50,7 @@
 <ul>
 <li><strong>Apple Silicon 芯片的 Mac，macOS 15 或更新版本</strong>。Intel 芯片的 Mac（需 macOS 15 或更新）和 Linux 机器不能安装，只能作为设备接入这台 Mac（试用），见<a href="/docs/faq#我的电脑能用吗windowslinux-和-intel-芯片的-mac-呢">常见问题</a>。</li>
 <li><strong>至少一家 Agent 已用订阅登录</strong>：Claude Code、Codex、Antigravity 任意一个就够。如果你有 Claude 的订阅，Coordinator 优先用它，原因见<a href="/docs/how-it-works#为什么-coordinator-优先用-claude">为什么 Coordinator 优先用 Claude</a>。</li>
-<li><strong>只有 Claude API Key、没有订阅时</strong>：只能跑单独开的 Issue，不能运行 Coordinator。想用 Coordinator，需要登录 Claude Code、Codex 或 Antigravity 任意一家的订阅。</li>
+<li><strong>只有 Claude API Key、没有订阅时</strong>：Claude Code 只能跑单独开的 Issue，不能运行 Coordinator。想用 Coordinator，登录 Claude Code、Codex 或 Antigravity 任意一家的订阅，或者装 <a href="https://pi.dev">Pi</a> 并在 Pi 里登录 API Key。</li>
 </ul>
 <p>装之前还有两件事先知道：</p>
 <ul>
@@ -62,7 +63,7 @@
 </code></pre>
 <p>Vibench 会装在你自己的目录 <code>~/.vibench</code> 里，不用 <code>sudo</code>。下载时会显示版本和大小，安装前会核对包的完整性和签名者；对不上就立刻停下，已有的文件不会动。</p>
 <h2 id="终端里会问什么">终端里会问什么</h2>
-<p>装好后会自动进入 <code>vibench setup</code>，首次不需要另开终端。如果这台 Mac 上装了 Portless，开始前可能会先问是否登记本地 HTTPS 入口（例如 <code>https://vibench.localhost</code>），同意后后面的向导地址也会换成这个 HTTPS 地址。接下来按顺序过四步：</p>
+<p>装好后会自动进入 <code>~/.vibench/bin/vibench setup</code>，首次不需要另开终端。如果这台 Mac 上装了 Portless，开始前可能会先问是否登记本地 HTTPS 入口（例如 <code>https://vibench.localhost</code>），同意后后面的向导地址也会换成这个 HTTPS 地址。接下来按顺序过四步：</p>
 <ol>
 <li><strong>账号</strong>：设置登录网页用的用户名和密码（至少 8 个字符，输入时不显示，输两次），不能跳过。这组用户名和密码只保存在这台 Mac 上，不是云端账号，也只能登录这台 Mac 的网页。忘了可以<a href="/docs/troubleshooting#忘了用户名或密码">在终端里重设</a>。</li>
 <li><strong>中转</strong>：有三个选项。还没有准入码可以先选 <code>3</code> 跳过，之后在<a href="/docs/setup#第-4-步手机">第一次设置的第 4 步</a>里去调查页申请并加入；已有有效的准入码或旧邀请码，直接回车默认选 <code>1</code> 加入官方中转，等提示出现后粘贴（留空回车也会跳过）；自建中转选 <code>2</code>。</li>
@@ -71,7 +72,7 @@
 </ol>
 <p>启动后台服务前，终端会提示：「接下来这台 Mac 上可能会弹出几个授权框，先别急着点，网页上会逐项说明。」看到 macOS 弹框先别点，等浏览器打开再逐项决定。</p>
 <p>最后会自动打开浏览器进入<a href="/docs/setup">第一次设置</a>向导，用刚才设的账号登录。如果你是经 SSH 连着这台 Mac，终端只打印向导地址，你再在这台 Mac 的浏览器里打开。</p>
-<p>安装脚本只更新登录配置文件，不会改动当前已经开着的这个终端。如果中途断开了，要补跑 <code>vibench setup</code> 或运行其他 <code>vibench</code> 命令，先新开一个终端窗口，或者在当前终端里运行 <code>export PATH="$HOME/.vibench/bin:$PATH"</code> 再执行。重跑 <code>vibench setup</code> 时，已经做完的步骤会自动跳过，之前跳过的中转一步仍会再问。</p>
+<p>如果设置中途断开，在当前终端运行 <code>~/.vibench/bin/vibench setup</code> 就能继续。已经做完的步骤会自动跳过，之前跳过的中转一步仍会再问。如果你指定了其他安装目录，请把命令里的 <code>~/.vibench</code> 换成那个目录。</p>
 <h2 id="装了什么在哪">装了什么、在哪</h2>
 <ul>
 <li><strong><code>~/.vibench</code></strong>：程序、数据、日志和备份都在这里（可以通过 <code>VIBENCH_HOME</code> 改位置）。</li>
@@ -85,20 +86,20 @@
 <h2 id="已经装过">已经装过</h2>
 <ul>
 <li>重跑同一条安装命令安装相同版本时，不会碰你的数据和配置。</li>
-<li>如果这台 Mac 已经装了别的版本并且有数据，安装脚本不会替你换版本，会让你改用 <code>vibench upgrade</code>，见<a href="/docs/upgrade">升级</a>。</li>
+<li>如果这台 Mac 已经装了别的版本并且有数据，安装脚本不会替你换版本，会让你改用 <code>~/.vibench/bin/vibench upgrade</code>，见<a href="/docs/upgrade">升级</a>。</li>
 </ul>
 <h2 id="卸载">卸载</h2>
 <p>三种卸载方式是互斥选择——普通卸载会把 <code>vibench</code> 命令本身移除，打算彻底清理时请直接运行彻底卸载，不要先运行普通卸载。</p>
 <p><strong>以后还会重装（保留数据和主机身份）</strong>：</p>
-<pre><code class="language-sh">vibench uninstall
+<pre><code class="language-sh">~/.vibench/bin/vibench uninstall
 </code></pre>
-<p>它会请你确认，停掉后台服务并结束进行中的会话，移除程序、后台服务和 <code>config.toml</code>（<code>config.toml</code> 会先备份到 <code>backups/uninstall-&lt;时间&gt;/config.toml</code>，重装后放回原处再运行 <code>vibench setup</code>），保留 <code>dispatcher.toml</code>、数据库、日志、备份、worktree 和这台 Mac 的主机身份，重装后照常使用。</p>
-<p><strong>彻底卸载（Vibench 1.1.2 起）</strong>：先预览清单，再交互式确认并清理（1.1.1 或更早版本请先运行 <code>vibench uninstall --help</code> 核对，必要时先运行 <code>vibench upgrade</code> 升级）：</p>
-<pre><code class="language-sh">vibench uninstall --full --dry-run
-vibench uninstall --full
+<p>它会请你确认，停掉后台服务并结束进行中的会话，移除程序、后台服务和 <code>config.toml</code>（<code>config.toml</code> 会先备份到 <code>backups/uninstall-&lt;时间&gt;/config.toml</code>，重装后放回原处再运行 <code>~/.vibench/bin/vibench setup</code>），保留 <code>dispatcher.toml</code>、数据库、日志、备份、worktree 和这台 Mac 的主机身份，重装后照常使用。</p>
+<p><strong>彻底卸载（Vibench 1.1.2 起）</strong>：先预览清单，再交互式确认并清理（1.1.1 或更早版本请先运行 <code>~/.vibench/bin/vibench uninstall --help</code> 核对，必要时先运行 <code>~/.vibench/bin/vibench upgrade</code> 升级）：</p>
+<pre><code class="language-sh">~/.vibench/bin/vibench uninstall --full --dry-run
+~/.vibench/bin/vibench uninstall --full
 </code></pre>
 <p><code>--full --dry-run</code> 只读展示将删除项、可选项和外部余项，不停服务、不改文件。<code>--full</code> 会先逐项询问软链接终端配置、全局偏好、命令行凭据和系统授权（默认全部保留），最后在真实终端输入 <code>uninstall</code> 确认。</p>
-<p>沿用旧清数据脚本仍可运行 <code>vibench uninstall --purge-data --yes</code>，它按原范围删除服务与安装根目录，不会扩展到终端配置和系统授权。</p>
+<p>沿用旧清数据脚本仍可运行 <code>~/.vibench/bin/vibench uninstall --purge-data --yes</code>，它按原范围删除服务与安装根目录，不会扩展到终端配置和系统授权。</p>
 <p>删除本机主机身份后，手机和其他设备都要重新配对；<strong>本地卸载不会释放官方中转名额</strong>。这台 Mac 可用原准入码重新加入。换一台 Mac 或中转未认出原机时，请用申请邮箱联系 <code>vibench-support@intake.llc</code>（请勿附上准入码）。每类本地与外部存储位置、卸载后核对步骤和失败处理，详见<a href="/docs/uninstall">卸载与数据位置</a>。</p>
     </article>
     <footer><nav aria-label="翻页"><a rel="prev" href="/docs/"><small>上一篇</small>文档</a>

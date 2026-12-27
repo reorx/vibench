@@ -1,0 +1,20 @@
+{
+  "name": "@vibench/perf",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "mise exec -- node ../../scripts/test-lock.ts bun test --isolate --",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "license": "AGPL-3.0-only",
+  "devDependencies": {
+    "@types/node": "^26.6.3",
+    "@vibench/test-kit": "workspace:*",
+    "fast-check": "^4.10.2",
+    "typescript": "^7.0.2"
+  }
+}

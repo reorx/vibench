@@ -1,6 +1,6 @@
 ---
 created: 2026-09-28
-updated: 2026-12-25
+updated: 2026-12-26
 tags:
   - protocol
   - server
@@ -42,6 +42,59 @@ Dispatcher 主动连接 Server 的 WebSocket 地址 `/dispatcher/ws`。消息是
 
 线上没有 `session.*` 命令、`event` 和 `ack`：它们在 B10 删了（见「协议 v29」）。设备自己的 runner 调 Agent 驱动用的 `session.start` 一族和驱动产生的 `session.*` 事件还在，是设备内部的调用和事件，见「设备本地的调用和事件」。
 
+
+## 协议 v58：Pi，改已有的文件
+
+**`agent` 多一个取值 `pi`**（Pi，`pi --mode rpc`），能出现的地方和 `agy` 一样。它的 `agent.inspect` 里，模型的 `id` 是 `供应商/型号`（`anthropic/claude-opus-5-6`），不推理的模型 `efforts` 为空，`account.label` 是登录了的供应商。
+
+**`fs.replace`** 把一个已有文件的内容整个换掉。payload 是绝对路径 `path`、`sha256` 和 UTF-8 文本 `content`（最多 64 KiB，按字节算，和 `fs.create` 一样），成功时返回空对象。
+
+- **`sha256` 是改之前读到的那份内容的**，按文件的原始字节算。和现在的内容对不上就返回 `file_changed`（新错误码），什么也不写。用 `fs.readBytes` 读：`fs.read` 会去掉开头的 BOM，拿它的 `content` 算出来的对不上，写回去也会丢掉 BOM。
+- **不新建**：没有这个文件，或者是断掉的符号链接，是 `path_not_found`；不是普通文件是 `not_a_file`。
+- **要么全换掉，要么没动**：在旁边写好一份临时文件再改名过去。写到一半失败时原文件完好，临时文件删掉。
+- 路径是符号链接时换的是它最终指向的文件，链接还在。权限位不变，扩展属性和硬链接不保留。
+- 用户设成只读的文件不换，和目录写不进去一样是 `internal_error`，`message` 是系统的原话（`EACCES`）。
+- 落在受保护的位置时先看能不能打开，和 `fs.create` 一样是 `privacy_pending` 或 `privacy_denied`。
+- 等答复超时或断线时，文件可能已经换好。Server 重读一次再下结论。
+
+## 协议 v57：查询会话的 context 用量
+
+`sessions.context` 只收 `sessionId`。设备只读本地记录，按请求开始时的事件序号计算。和 `sessions.inspect` 一样走短命令，不启动或恢复会话，不存结果。发布时子设备一起升级。
+
+所有成功答复都有 `state`、`usedTokens`、`windowTokens`，没有读数的字段为 null。
+
+| state | 含义 |
+|---|---|
+| `available` | 有明细。总数等于 `start.tokens + input + output + summary` 加每种工具的 `tokens` |
+| `missing` | 这个设备上找不到这条会话 |
+| `expired` | 会话还在，结束至少七天，原始记录已清理 |
+| `empty` | 尚无用量读数，含清空后尚未再次请求 |
+| `compacted` | 刚压缩，尚无新的实测读数 |
+| `unsupported` | 设备不认识这个 Agent 的用量明细，保留已有总数 |
+
+只有 `available` 返回分类。`start.parts` 是开工前的估算，空数组表示只有合计。每项有 `kind`（`system`、`tools` 或 `instructions`）、`name`、`tokens` 和 `loaded`。按需加载的项为 false，不计入合计。`input`、`output`、`summary` 分别是收到的消息、模型自己写的和压缩留下的摘要。`tools` 按返回内容的 token 数降序，每种列出名字、次数和总数，`largest` 最多列出三次调用的摘要和用量。设备库不可用走命令错误 `store_unavailable`。
+
+## 协议 v56：设备用时和按需录制
+
+每条命令的成功和失败答复都能带 `tookMs`，表示设备执行用了多少毫秒，允许小数。Server 从请求到答复的总时间里分出这一段，剩下的往返和排队记在 `road`。两边各用自己的单调时钟，设备用时最多算到总时间。没带这个字段就整段记为等待设备。网页收到的 `Server-Timing` 里 `device` 仍是总时间。
+
+`~/.vibench/bin/vibench perf record --device` 和 `~/.vibench/bin/vibench perf memory --device` 经 owner socket 让 Server 转给本机 Dispatcher。`--device` 后可跟设备 ID，指定其他设备。其他设备的对象数量不与本机历史比较。两条命令都要求 v56，发布时子设备一起升级。
+
+| 命令 | 参数 | 成功答复 |
+|---|---|---|
+| `perf.record` | `seconds` 是 5 到 120 的整数，命令行默认 30 | `file` 和 `stack`，最多十条，依次是函数名、程序文件名、行号和百分比 |
+| `perf.memory` | 空对象 | 按对象类型汇总的 `objects` 数量，可带 `file` |
+
+`file` 只给设备 `logs/perf/` 里的文件名。录制内容留在设备上。断开或超时后 Server 不重发，晚到的答复不再交给调用方。
+
+## 协议 v55：按会话选择 Claude 内置工具
+
+`sessions.open` 的 `options.launch.claudeTools` 可选，只用于拥有全部权限且不在 plan mode 的 Claude 会话。设备保存这份启动选项，每次启动和恢复原样交给本地 `session.start`。旧会话没有这一项，启动方式不变。
+
+- `search?: boolean` 为真时，显式的内置工具名单加上 `ToolSearch`。`all` 已经包含它。
+- `without?: string[]` 追加到禁用名单，最多 20 个以大写字母开头的英文字母串，不接受权限规则或 MCP 工具名。
+
+旧 Dispatcher 会忽略这项选择，所以升到 v55，发布时子设备一起升级。哪些工具按需加载由 MCP 的 `tools/list` 决定，见[会话带着什么](session-context/index.md)。
 
 ## 协议 v54：进程组里最占 CPU 的命令
 
@@ -104,7 +157,7 @@ Dispatcher 主动连接 Server 的 WebSocket 地址 `/dispatcher/ws`。消息是
 
 ## 协议 v48：模型连不上时的重试
 
-`sessions.replica` 的会话行多一列 `retrying`：Agent 得不到模型的回应、自己在重试时，是 `{ cause, since }`，别的时候是 `null`。`cause` 是 `unreachable`（没连上）、`overloaded`（模型满载）或 `error`（模型那边返回了错误），`since` 是模型上一次有动静之后第一次报告重试的时间。现在只有 Codex 的会话会有值，怎么读见[实现说明](dispatcher-internals.md)「Codex」。没有新消息。Server 按列逐项核对推来的行，v47 设备的行缺这一列会被拒，所以按 D26 升版本。
+`sessions.replica` 的会话行多一列 `retrying`：Agent 得不到模型的回应、自己在重试时，是 `{ cause, since }`，别的时候是 `null`。`cause` 是 `unreachable`（没连上）、`overloaded`（模型满载）或 `error`（模型那边返回了错误），`since` 是模型上一次有动静之后第一次报告重试的时间。现在只有 Codex 和 Pi 的会话会有值，怎么读见[实现说明](dispatcher-internals.md)「Codex」「Pi」。没有新消息。Server 按列逐项核对推来的行，v47 设备的行缺这一列会被拒，所以按 D26 升版本。
 
 ## 协议 v47：Agent 的版本与更新
 
@@ -786,6 +839,7 @@ Codex 会话默认隐藏 `herdr` 和 `herdr-coordinator`，避免模型按全局
 | 命令 | 作用 | 成功时返回 |
 |---|---|---|
 | `repo.validate` | 检查路径是否为已有目录。 | 目录真实路径、所在仓库根目录和当前分支，后两者可空。 |
+| `sessions.context` | v57，只收 `sessionId`。 | 返回用量和分类或没有分类的原因，见「协议 v57」。 |
 | `sessions.inspect` | v45，只读指定设备会话已保留的事件。from/to 是含端点的序号范围，index 为块序号，offset 为 UTF-16 偏移，可按 toolId 限定或传 query 查字面位置。 | 最多 64 个事件、100 块的摘要或单块正文分段，含来源序号、缺失状态和续读位置。只走短命令，不进操作账本，不启动会话。 |
 | `storage.measure` | 只读统计设备存储（v37）。 | 目录、磁盘、设备库和会话占用。 |
 | `process.end` | 结束一个登记过、没人握着的 Agent 进程组（v18）。 | 无。 |
@@ -793,6 +847,7 @@ Codex 会话默认隐藏 `herdr` 和 `herdr-coordinator`，避免模型按全局
 | `sessions.answer`、`sessions.cancel_request`、`sessions.compact`、`sessions.release`、`sessions.configure`、`sessions.add_request`、`sessions.forget` | Issue 的会话要的七条（见「协议 v29」「协议 v30」）。 | 无。 |
 | `fs.read` | 读一个文本文件。 | 内容、大小、是否被截断、修改时间。 |
 | `fs.create` | 新建一个文本文件，已有的不动（v40）。 | 无。 |
+| `fs.replace` | 换掉一个已有文本文件的内容，在这之间被人改过就不换（v58）。 | 无。 |
 | `fs.stat` | 读取普通文件的元数据，可选算 SHA-256。 | 路径、大小、修改时间，可选哈希。 |
 | `fs.readBytes` | 从 offset 开始读最多 4 MiB 字节。 | 路径、offset、大小、修改时间、base64、eof。 |
 | `fs.places` | 选文件夹从哪开始（v53）。 | 家目录、桌面、文稿、下载、外接磁盘。 |

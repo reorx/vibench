@@ -93,7 +93,7 @@ jobs:
             minutes: 30
             browsers: true
             uv: true
-            packages: packages/home apps/e2e apps/cli apps/dispatcher
+            packages: packages/home packages/perf apps/e2e apps/cli apps/dispatcher
             run: pnpm --dir apps/web test:build && pnpm test:deploy
     env:
       VIBENCH_TEST_VERBOSE: '1'

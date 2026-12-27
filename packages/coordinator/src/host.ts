@@ -1,6 +1,6 @@
 import type { CoordinatorRow } from './schema.ts';
 import type { AgentId, ClaudeRuntime, CommandPayload, ProtocolError, ResultPayload } from '@vibench/protocol';
-import type { OpenOptions, SessionsApi } from '@vibench/sessions';
+import type { OpenOptions, SessionsApi, WriteWatch } from '@vibench/sessions';
 import type { SQLiteAsyncDatabase } from 'drizzle-orm/sqlite-core';
 
 /** A synchronous drizzle database or a transaction of one: the host's connection (node:sqlite in the server). */
@@ -69,15 +69,45 @@ export interface CoordinatorWorktrees {
   /** Only the tool stops waiting. The device command and its queue entry stay alive. */
   waitForRemoval<T>(pending: Promise<T>, ms: number): Promise<T | null>;
 }
+export interface GlobalPreview {
+  mode: 'temporary' | 'restore';
+  summary: string[];
+  targets: {
+    id: string;
+    title: string;
+    switched: 'now' | 'next' | 'none';
+    added: string[];
+    removed: string[];
+    changed: string[];
+    settings: string[];
+    models: string[];
+  }[];
+}
+
 export interface CoordinatorsHost {
+  writes?: WriteWatch;
+  monotonicNow?(): number;
+  checkBroadcast?(tx: Tx, row: CoordinatorRow, defaults: CoordinatorRow['defaults']): void;
+  confirmGlobal?(request: {
+    coordinatorId: string;
+    tool: string;
+    instruction: string;
+    text: string;
+    preview: GlobalPreview;
+    deadline: number;
+    signal: AbortSignal;
+  }): Promise<'approve' | 'reject'>;
   /** For a reader who looks into a Worker; null: no sample has the session. Only what is at hand: nothing is asked of the device. */
   sessionProcess?(sessionId: string): SessionProcess | null;
   /** Whether newly opened Worker sessions on this device can use the command line. */
   cliAvailable?(deviceId: string): boolean;
   localDeviceId?(): string | null;
+  /** Waited for before a coordinator.yaml is read: after an update the host writes them in the notation of this version. */
+  configReady?(): Promise<void>;
   /**
    * known: an Agent that the device has said can be used is taken at that, and asked again in the background, whose
    * other models come by followCatalog. live: every Agent is asked and waited for. only: these Agents alone.
+   * Without only, Pi is not waited for: its part is what it last said, and it is asked again in the background.
    */
   inspectCatalog?(
     deviceId: string,

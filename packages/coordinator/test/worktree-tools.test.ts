@@ -25,7 +25,7 @@ describe('create_worktree', () => {
 
   it('a Worker makes one, for the one Task it has not finished, and keeps its own directory', async () => {
     const { w, id, does, openWorker, row, uses, worker } = await worktreeWorld();
-    await openWorker('coder', { new_task: { title: 'Export', content: 'the page' } });
+    await openWorker('coder', { new_task_title: 'Export', new_task_content: 'the page' });
     const made = await does('create_worktree', { name: 'export-page' }, { as: 'coder' });
     expect(made).toContain('Work in it by its path');
     expect(row('export-page')).toMatchObject({ createdBy: 'coder', task: 1 });
@@ -99,7 +99,8 @@ describe('open_worker', () => {
       name: 'coder',
       message: 'go',
       new_worktree: 'export-page',
-      new_task: { title: 'Export', content: 'the page' },
+      new_task_title: 'Export',
+      new_task_content: 'the page',
     });
     expect(opened).toMatchObject(done('Accepted coder'));
     expect(opened).toMatchObject(done(`Made worktree export-page: ${AT}`));
@@ -160,7 +161,9 @@ describe('open_worker', () => {
       { name: 'other', message: ' ' },
       { name: 'other', role: 'nobody' },
       { name: 'other', task: 'T9' },
-      { name: 'other', new_task: { title: 'a', content: 'b', parent: 'T9' } },
+      { name: 'other', new_task_title: 'a', new_task_content: 'b', new_task_parent: 'T9' },
+      { name: 'other', new_task_title: 'a' },
+      { name: 'other', new_task: { title: 'a', content: 'b' } },
       { name: 'other', quote: ['E:999'] },
     ])
       expect((await call('open_worker', { message: 'go', new_worktree: 'export-page', ...wrong })).ok).toBe(false);
@@ -271,7 +274,7 @@ describe('what the lists and reads say', () => {
   it('list worktrees: those of the project, whoever made them, with who uses them and what git says', async () => {
     const { w, git, id, open, does, openWorker } = await worktreeWorld();
     expect(await does('list', { what: 'worktrees' })).toBe('No worktrees.');
-    await openWorker('coder', { new_worktree: 'export-page', new_task: { title: 'Export', content: 'the page' } });
+    await openWorker('coder', { new_worktree: 'export-page', new_task_title: 'Export', new_task_content: 'the page' });
     git.work('vibench/export-page', { ahead: 3, dirty: 2 });
     const second = await open('Second');
     await openWorker('checker', {}, second);
@@ -296,7 +299,7 @@ describe('what the lists and reads say', () => {
 
   it('read: a Task has those made for it, a Worker those it made, was opened in or uses', async () => {
     const { does, openWorker } = await worktreeWorld();
-    await openWorker('coder', { new_worktree: 'export-page', new_task: { title: 'Export', content: 'the page' } });
+    await openWorker('coder', { new_worktree: 'export-page', new_task_title: 'Export', new_task_content: 'the page' });
     await openWorker('checker', { task: 'T1' });
     await does('create_worktree', { name: 'other', task: 'T1' }, { as: 'checker' });
     await does('create_worktree', { name: 'free' });

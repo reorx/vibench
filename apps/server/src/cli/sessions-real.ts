@@ -1,5 +1,5 @@
 // The real check of @vibench/sessions (kb/plans/coordinator/sessions-package.md, criterion 13): a session
-// with an MCP server against a real claude, a real codex or a real agy, through this Server's runtime and a real
+// with an MCP server against a real claude, codex, agy or pi, through this Server's runtime and a real
 // Dispatcher. For each agent: send one input; send another, and while the MCP tool `sleep` holds that turn
 // open, a third (mid-turn); send a fourth that sleeps again, interrupt it and send a fifth at once; stop.
 // The events the package hands over and the session's items are checked and written out.
@@ -18,9 +18,10 @@
 // agent's own record once, have one item in the device's store (<state_dir>/sessions.sqlite, read only) and one in
 // the server's replica, and be delivered.
 //
-//   cd apps/server && mise exec -- bun src/cli/sessions-real.ts [claude] [codex] [agy] [options]
+//   cd apps/server && mise exec -- bun src/cli/sessions-real.ts [claude] [codex] [agy] [pi] [options]
 //
-//   Without an agent: claude and codex. agy only when named: every prompt is taken from the user's own quota.
+//   Without an agent: claude and codex. agy and pi only when named: every prompt is taken from the user's own quota,
+//   with pi it is paid for (under 0.2 US dollars for a run with the default model).
 //
 //   --scenarios <list>     which to run, comma separated: base, kill, restart, agent, resend, and the Issue's
 //                          ask, plan, compact, tasks, retry, forget, cli, image (default all; the last eight are
@@ -29,6 +30,9 @@
 //   --model <model>        claude's model (claude-sonnet-5)
 //   --codex-model <model>  codex's model (gpt-6.1-sol, effort low)
 //   --agy-model <model>    agy's model (gemini-4-neon, effort low)
+//   --pi-model <model>     pi's model (anthropic/claude-haiku-5-5)
+//   --pi-agent-dir <dir>   another configuration of pi than the user's, and a HOME without the user's files: one with
+//                          a stub as its only provider makes a run that costs nothing
 //   --keep                 keep the sandbox (temporary directory) after the run
 //
 // The Issue's scenarios (kb/plans/2026-12-07-runtime-layering/issue-on-sessions.md, step A7) each run a Claude session
@@ -44,7 +48,9 @@
 // ~/.vibench.dev/dispatcher.toml, read only; a run of codex alone needs none), behind a relay that records
 // only where each connection goes. Codex uses the existing login through
 // a symlink in a temporary CODEX_HOME. agy keeps its login in the user's keychain, found by the HOME its wrapper
-// puts back; its configuration and conversations are in the sandbox (--gemini-dir). No login is read. A run takes about 3 to 6 minutes per agent.
+// puts back; its configuration and conversations are in the sandbox (--gemini-dir). pi works with the user's own
+// configuration, extensions and login, which it only reads; its conversations are in the sandbox (--session-dir), and
+// its wrapper refuses `pi update`. No login is read here. A run takes about 3 to 6 minutes per agent.
 //
 // Everything runs in a sandbox: a temporary database, VIBENCH_HOME, HOME for the Dispatcher and a git repo per
 // agent; nothing of ~/.vibench or the dev environment is used. The MCP server answers on this Server's own
@@ -95,7 +101,7 @@ const MCP_PATH = '/mcp/real/worker';
 const STATUS_TEXT = 'coordinator status: all quiet';
 const MODEL_ENDPOINT = 'CONNECT api.anthropic.com:443';
 const TURN_MS = 240_000;
-const AGENTS = ['claude', 'codex', 'agy'] as const;
+const AGENTS: readonly AgentId[] = ['claude', 'codex', 'agy', 'pi'];
 const DEFAULT_AGENTS = ['claude', 'codex'] as const;
 const SCENARIOS = ['base', 'kill', 'restart', 'agent', 'resend', ...ISSUE_SCENARIOS] as const;
 type Scenario = (typeof SCENARIOS)[number];
@@ -106,6 +112,8 @@ const { values, positionals } = parseArgs({
     model: { type: 'string' },
     'codex-model': { type: 'string' },
     'agy-model': { type: 'string' },
+    'pi-model': { type: 'string' },
+    'pi-agent-dir': { type: 'string' },
     keep: { type: 'boolean' },
     scenarios: { type: 'string' },
   },
@@ -123,6 +131,7 @@ const models: Record<AgentId, { model: string; effort: string | null }> = {
   claude: { model: values.model ?? 'claude-sonnet-5', effort: null },
   codex: { model: values['codex-model'] ?? 'gpt-6.1-sol', effort: 'low' },
   agy: { model: values['agy-model'] ?? 'gemini-4-neon', effort: 'low' },
+  pi: { model: values['pi-model'] ?? 'anthropic/claude-haiku-5-5', effort: null },
 };
 
 // The Claude proxy, read before the variables are cleared below, so that one given to the script counts; only a
@@ -142,6 +151,7 @@ const vibenchHome = join(sandbox, 'vibench-home');
 const agentHome = join(sandbox, 'agent-home');
 const codexHome = join(sandbox, 'codex-home');
 const geminiDir = join(sandbox, 'gemini');
+const piSessions = join(sandbox, 'pi-sessions');
 for (const dir of [vibenchHome, agentHome, codexHome, join(sandbox, 'bin')]) mkdirSync(dir, { recursive: true });
 process.env.VIBENCH_HOME = vibenchHome;
 const secret = randomUUID();
@@ -369,8 +379,9 @@ const stateDir = join(vibenchHome, 'dispatcher', DEVICE);
 const dispatcherConfig = join(sandbox, 'empty.toml');
 const claudeWrapper = join(agentHome, 'claude');
 const agyWrapper = join(agentHome, 'agy');
+const piWrapper = join(agentHome, 'pi');
 
-/** What every run of the Dispatcher shares: its empty configuration, claude's and agy's wrappers, codex's login. */
+/** What every run of the Dispatcher shares: its empty configuration, the wrappers of claude, agy and pi, codex's login. */
 function prepareAgents(): void {
   writeFileSync(dispatcherConfig, '');
   // Keeps claude's own login and settings: only the Dispatcher's HOME is the sandbox's.
@@ -387,6 +398,14 @@ function prepareAgents(): void {
     `#!/bin/sh\nexport HOME=${quotedHome}\nif [ "$1" = acp ]; then shift; exec agy acp --gemini-dir '${geminiDir}' "$@"; fi\nexec agy "$@"\n`,
   );
   chmodSync(agyWrapper, 0o755);
+  // Asked about its models, the Dispatcher has pi fetch the list anew: the user's own stays as it is.
+  const agentDir = values['pi-agent-dir'];
+  const place = agentDir ? `PI_CODING_AGENT_DIR='${resolve(agentDir)}'` : `HOME=${quotedHome}`;
+  writeFileSync(
+    piWrapper,
+    `#!/bin/sh\nexport ${place}\nif [ "$1" = update ]; then exit 1; fi\nif [ "$1" = --mode ]; then exec pi --session-dir '${piSessions}' "$@"; fi\nexec pi "$@"\n`,
+  );
+  chmodSync(piWrapper, 0o755);
   symlinkSync(join(homedir(), '.codex', 'auth.json'), join(codexHome, 'auth.json'));
 }
 
@@ -407,6 +426,7 @@ function startDispatcher(binary: string): ChildProcess {
       VIBENCH_LOG_LEVEL: 'debug',
       VIBENCH_CLAUDE_PATH: claude,
       VIBENCH_AGY_PATH: agyWrapper,
+      VIBENCH_PI_PATH: piWrapper,
       HOME: agentHome,
       CLAUDE_CONFIG_DIR: claudeConfigDir ?? join(homedir(), '.claude'),
       CODEX_HOME: codexHome,
@@ -952,7 +972,7 @@ function checkItems(agent: AgentId, id: string, inputs: string[], turns: TurnEnd
     'items: the input ids are the items’',
     inputs.every((input) => messages.some((item) => item.id === sessions.input(id, input)?.item)),
   );
-  // claude names the MCP tool in name (mcp__coordinator__sleep), codex and agy in summary (name is mcpToolCall,
+  // claude and pi name the MCP tool in name (mcp__coordinator__sleep), codex and agy in summary (name is mcpToolCall,
   // call_mcp_tool). agy reads a tool's description from a file before its first call: a read_file of its own.
   const tools = items
     .filter((item) => item.kind === 'tool_call' && (agent !== 'agy' || item.name === 'call_mcp_tool'))
@@ -980,7 +1000,7 @@ function checkItems(agent: AgentId, id: string, inputs: string[], turns: TurnEnd
 }
 
 /**
- * claude's own record of the session goes from ~/.claude/projects into the output; codex's and agy's are in the sandbox.
+ * claude's own record of the session goes from ~/.claude/projects into the output; the others' are in the sandbox.
  * Returns what was written ('' when there was none).
  */
 function keepTranscript(
@@ -1010,7 +1030,8 @@ function keepTranscript(
     write(`${name}.transcript.jsonl`, text);
     return text;
   }
-  const found = spawnSync('find', [join(codexHome, 'sessions'), '-name', `*${agentSessionId}*.jsonl`], {
+  const records = agent === 'pi' ? piSessions : join(codexHome, 'sessions');
+  const found = spawnSync('find', [records, '-name', `*${agentSessionId}*.jsonl`], {
     encoding: 'utf8',
   })
     .stdout.trim()
@@ -1092,10 +1113,13 @@ try {
   }
 } finally {
   if (dispatcher) await stopDispatcher(dispatcher);
+  // By the sandbox's own directory in the command line: no other agent has it. Only looked for, never signalled.
+  for (const [agent, dir] of [['agy', geminiDir], ['pi', piSessions]] as const) {
+    if (!chosen.includes(agent)) continue;
+    const left = pidsOf(pgrep(dir));
+    check('run', `no ${agent} process is left`, left.length === 0, left);
+  }
   if (chosen.includes('agy')) {
-    // By the sandbox's own directory in the command line: no other agy has it. Only looked for, never signalled.
-    const left = pidsOf(pgrep(geminiDir));
-    check('run', 'no agy process is left', left.length === 0, left);
     console.log(`agy was given ${agyPrompts()} prompts`);
   }
   await runtime.close();

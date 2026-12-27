@@ -41,7 +41,7 @@ const text = fc
   .tuple(
     fc.constantFrom('', '', '', 'claude/', 'codex/'),
     fc.constantFrom(...NAMES),
-    fc.constantFrom('', '', '/high', '/xhigh'),
+    fc.constantFrom('', '', ':high', ':xhigh', '/high'),
   )
   .map((parts) => parts.join(''));
 const texts = fc.array(text, { maxLength: 4 });

@@ -1,5 +1,6 @@
 // `vibench open`: this Mac's web page by its port, in the default browser. The port rather than the Portless name on
 // purpose: it is the way in when the port is forgotten, or when the name does not answer.
+import { CLI } from '../display-command.ts';
 import { readConfig, settings } from './config.ts';
 import type { AdminContext } from './context.ts';
 import { serverHealthy } from './services.ts';
@@ -15,7 +16,7 @@ export async function openCommand(ctx: AdminContext): Promise<void> {
   const url = `http://127.0.0.1:${s.server.webPort}`;
   if (!(await serverHealthy(s)))
     throw new Error(
-      `Vibench 的网页没有响应（${url}），没有打开浏览器。运行 vibench status 看后台服务，运行 vibench logs server 看报错`,
+      `Vibench 的网页没有响应（${url}），没有打开浏览器。运行 ${CLI} status 看后台服务，运行 ${CLI} logs server 看报错`,
     );
   ctx.io.out(`${openInBrowser(ctx, url) ? '已经在浏览器里打开' : '在这台 Mac 的浏览器里打开'}：${url}\n`);
   // Safari keeps no Secure cookie from an http address.

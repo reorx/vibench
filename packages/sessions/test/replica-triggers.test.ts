@@ -29,6 +29,8 @@ const FIXTURES: FixtureName[] = [
   'codex-turns',
   'agy-tools',
   'agy-background',
+  'pi-tools',
+  'pi-compact',
   'codex-interrupt',
   'codex-no-phase',
 ];

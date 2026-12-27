@@ -24,13 +24,13 @@ it('selects every role for all seven login combinations and opens only with agen
   const previous = enabled.splice(0, enabled.length, ...agents);
   try {
     const c =
-      'sonnet sonnet fable/high opus/xhigh fable/high opus/high opus/high opus/xhigh opus/high sonnet/high sonnet/high';
+      'sonnet sonnet fable:high opus:xhigh fable:high opus:high opus:high opus:xhigh opus:high sonnet:high sonnet:high';
     const x =
-      'sol/medium sol/medium astra/high astra/high astra/high astra/medium astra/medium astra/high astra/high sol/high sol/high';
+      'sol:medium sol:medium astra:high astra:high astra:high astra:medium astra:medium astra:high astra:high sol:high sol:high';
     const both =
-      'sonnet sonnet fable/high opus/xhigh fable/high astra/medium opus/high astra/high opus/high sonnet/high sonnet/high';
+      'sonnet sonnet fable:high opus:xhigh fable:high astra:medium opus:high astra:high opus:high sonnet:high sonnet:high';
     const g =
-      'neon/medium neon/medium neon/high neon/high neon/high neon/medium neon/medium neon/high hydrogen/high hydrogen/high hydrogen/high';
+      'neon:medium neon:medium neon:high neon:high neon:high neon:medium neon:medium neon:high hydrogen:high hydrogen:high hydrogen:high';
     for (const [i, expected] of [c, x, both, g, c, x, both].entries()) {
       const p = preference(i + 1);
       const models = previewModels(p)!;
@@ -40,7 +40,7 @@ it('selects every role for all seven login combinations and opens only with agen
           .map((m) =>
             [m.model?.replace(/^claude-(\w+)-.*|^(?:gpt|gemini)-[.\d]+-(\w+)$/, '$1$2'), m.effort]
               .filter(Boolean)
-              .join('/'),
+              .join(':'),
           )
           .join(' '),
       ).toBe(expected);

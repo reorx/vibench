@@ -2,7 +2,7 @@
 // program. Everything it asks is answered by the stand-ins; the relay's package is compared for real.
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { existsSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, test } from 'node:test';
 import { HOSTED_ORIGIN, sandboxCsp } from '../../apps/web/build/web-build.ts';
@@ -78,10 +78,54 @@ function world(t: T) {
 }
 
 describe('pnpm release prepare', { concurrency: 4 }, () => {
+  test('没有 live 或量到一半失败也能准备发布，失败不留下基准', async (t) => {
+    const w = world(t);
+    const args = w.notes('- 新功能。');
+    const first = await w.run(args, { CI: '' });
+    assert.equal(first.status, 0, first.stderr);
+    assert.match(first.stdout, /性能对比：跳过，没有 live/);
+    write(w.cwd, '.vibench/data/vibench.sqlite', 'fixture');
+    w.commit('bench', {
+      'apps/server/src/cli/perf-bench.ts': `import { writeFileSync } from 'node:fs';
+      writeFileSync(process.argv[process.argv.indexOf('--save') + 1], 'partial');
+      process.exit(1);`,
+    });
+    const second = await w.run(args, { CI: '' });
+    assert.equal(second.status, 0, second.stderr + second.stdout);
+    assert.match(second.stdout, /性能对比：没有读到。量测失败/);
+    assert.deepEqual(
+      readdirSync(w.at('tmp/release/1.1.0')).filter((name) => name.startsWith('perf-')),
+      [],
+    );
+  });
+  test('只用正式公开的提交作基准，准备过的同号版本不算', async (t) => {
+    const w = world(t);
+    write(w.cwd, '.vibench/data/vibench.sqlite', 'fixture');
+    w.commit('bench', {
+      'apps/server/src/cli/perf-bench.ts': `import { writeFileSync, readFileSync } from 'node:fs';
+      const arg = key => process.argv[process.argv.indexOf(key) + 1];
+      if(arg('--grow') !== '3') process.exit(1);
+      writeFileSync(arg('--save'), 'current');
+      const summary = process.argv.includes('--compare') ? readFileSync(arg('--compare'), 'utf8') : '';
+      console.log(JSON.stringify({ summary, growth: '三倍数据：首页 查询 2→4' }));`,
+    });
+    const args = w.notes('- 新功能。');
+    const first = await w.run(args, { CI: '' });
+    assert.equal(first.status, 0, first.stderr);
+    assert.match(first.stdout, /性能对比：没有基准，只保存了 1.1.0 的结果/);
+    assert.match(first.stdout, /三倍数据：首页 查询 2→4/);
+    const source = w.git('rev-parse', 'HEAD');
+    assert.equal(readFileSync(w.at('tmp/release/1.1.0/perf-' + source + '.json'), 'utf8'), 'current');
+    write(w.cwd, 'tmp/release/1.0.0/perf-' + w.before + '.json', 'deck 查询 10→13');
+    const second = await w.run(args, { CI: '' });
+    assert.equal(second.status, 0, second.stderr);
+    assert.match(second.stdout, /性能对比：与 1.0.0 比，deck 查询 10→13/);
+  });
   test('the version commit, its tag and its snapshot; what is online is only read', async (t) => {
     const w = world(t);
     write(w.cwd, 'apps/server/src/main.ts', 'somebody is at work here\n');
-    const done = await w.run(w.notes('- 新功能。\n'));
+    write(w.cwd, '.vibench/data/vibench.sqlite', 'fixture');
+    const done = await w.run(w.notes('- 新功能。\n'), { CI: '' });
     assert.equal(done.status, 0, done.stderr + done.stdout);
     const source = w.git('rev-parse', 'HEAD');
     assert.equal(w.git('rev-parse', 'source/v1.1.0'), source);
@@ -95,6 +139,7 @@ describe('pnpm release prepare', { concurrency: 4 }, () => {
     for (const line of [
       '更新说明\n- 新功能。',
       '会被打断的会话：3 条',
+      '性能对比：跳过，工作区',
       '和 1.0.0 比：apiVersion 2 → 2',
       '退回 1.0.0 要恢复升级前的数据：主服务的数据库迁移 9 → 1，会话数据的迁移 4 → 1',
       '线上中转：不用发，它的包没有变化',
@@ -145,7 +190,7 @@ describe('pnpm release prepare', { concurrency: 4 }, () => {
     const w = world(t);
     assert.match((await w.run(w.notes('- 新功能。'))).stdout, /^Discord 公告：跳过，这里没有 scripts\/discord\/cli\.ts$/m);
     symlinkSync(discord, w.at('scripts/discord'));
-    const upgrade = '在网页首页点「下载更新」，或者在 Mac 上运行 `vibench upgrade`。';
+    const upgrade = '在网页首页点「下载更新」，或者在 Mac 上运行 `~/.vibench/bin/vibench upgrade`。';
     const shown = await w.run(w.notes(`- **新功能**：能用了。\n- ${upgrade}`));
     assert.equal(shown.status, 0, shown.stderr);
     const text = [
@@ -160,7 +205,7 @@ describe('pnpm release prepare', { concurrency: 4 }, () => {
     assert.match(shown.stdout, /把版本号、更新说明、Discord 公告和会打断几条会话告诉用户/);
 
     const before = w.state();
-    const alone = /^- Discord 公告：.*`vibench upgrade`.*单独写成一条.*开头不加粗/m;
+    const alone = /^- Discord 公告：.*`~\/\.vibench\/bin\/vibench upgrade`.*单独写成一条.*开头不加粗/m;
     for (const [notes, reason] of [
       ['- 新功能。', /^- Discord 公告：.*没写怎么升级/m],
       ['- 新功能，Router 更快。\n- ' + upgrade, /^- Discord 公告：.*Router/m],

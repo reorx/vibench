@@ -27,7 +27,7 @@ export interface CardsAccess {
   coordinatorId: string;
   now: Date;
   /** The block of the newest one written, as the page has it: another one, and the list is read again. */
-  newest: Record<CommandKey, number | null>;
+  newest: Record<'recap' | 'overview', number | null>;
   /** Takes the reader to the card of an entry; the window is closed. */
   onPick: (seq: number) => void;
 }
@@ -76,6 +76,15 @@ export function useCommandPanel(kind: CommandKey, place: PanelPlace, onClosed?: 
     if (mobile) mobile.closeToWork();
     else onOpened(false);
   };
+  const afterSend = () => close(mobile ? 'button' : 'input');
+  const sent = useRef(afterSend);
+  sent.current = afterSend;
+  useEffect(() => {
+    shown.current = open;
+    return () => {
+      shown.current = false;
+    };
+  }, [open]);
   return {
     command: NAMED[kind],
     place,
@@ -101,7 +110,7 @@ export function useCommandPanel(kind: CommandKey, place: PanelPlace, onClosed?: 
       pending.current = false;
       setSending(false);
       if (failed !== null && shown.current) setFailure(failed);
-      if (failed === null && shown.current) close(mobile ? 'button' : 'input');
+      if (failed === null && shown.current) sent.current();
       return failed === null;
     },
   };
@@ -208,9 +217,42 @@ function Levels({
   Title: typeof Dialog.Title | 'p';
   children: ReactNode;
 }) {
+  if (panel.command.key === 'broadcast_model')
+    return (
+      <>
+        <div className="bm-head">
+          <Title className="pop-h">{title}</Title>
+          <code>{panel.command.command}</code>
+          <button type="button" aria-label="关闭" onClick={() => panel.close()}>
+            ×
+          </button>
+        </div>
+        {children}
+      </>
+    );
+  return (
+    <CardLevels panel={panel} kind={panel.command.key} title={title} Title={Title}>
+      {children}
+    </CardLevels>
+  );
+}
+
+function CardLevels({
+  panel,
+  kind,
+  title,
+  Title,
+  children,
+}: {
+  panel: Panel;
+  kind: keyof CardsAccess['newest'];
+  title: string;
+  Title: typeof Dialog.Title | 'p';
+  children: ReactNode;
+}) {
   const { command, past, showPast, close, place } = panel;
   const { coordinatorId, now, newest, onPick } = place.cards;
-  const read = useCoordinatorCards(coordinatorId, command.key, newest[command.key]);
+  const read = useCoordinatorCards(coordinatorId, kind, newest[kind]);
   if (past)
     return (
       <CommandHistory
@@ -313,12 +355,12 @@ export function CommandMenu({
           onCloseAutoFocus={(event) => event.preventDefault()}
           onInteractOutside={opener.onInteractOutside}
         >
-          {items.map(({ key, icon, label, about }) => (
+          {items.map(({ key, icon, label, about, menu }) => (
             <button key={key} type="button" role="menuitem" className="cmd" onClick={() => onPick(key)}>
               <Ic name={icon} />
               <span>
                 <b>{label}</b>
-                <span className="about">{about}</span>
+                <span className="about">{menu ?? about}</span>
               </span>
             </button>
           ))}

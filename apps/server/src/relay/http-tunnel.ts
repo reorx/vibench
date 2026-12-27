@@ -117,6 +117,7 @@ export class HttpTunnel {
         throw Error('invalid_body');
       }
       flow.requestCredit -= frame.size;
+      if (!flow.received && flow.timing.route === 'POST /api/attachments') flow.timing.operation?.firstByte();
       flow.received += frame.size;
       flow.consumed += frame.size;
       if (flow.requestExpected !== undefined && flow.received > flow.requestExpected) throw Error('invalid_length');
@@ -419,6 +420,7 @@ export class HttpTunnel {
     if (this.flows.get(flow.request.id) !== flow) return;
     this.flows.delete(flow.request.id);
     this.bury(flow.request.id, abort);
+    flow.timing.operation?.finish(!flow.answered, flow.input ? flow.received : flow.sent);
     this.log(flow);
     this.budget.release(flow.inputBytes);
     flow.inputBytes = 0;

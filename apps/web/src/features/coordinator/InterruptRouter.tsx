@@ -50,7 +50,13 @@ export function RouterAtWork({ router }: { router: CoordinatorDetail['router'] }
         <i />
         <i />
       </span>
-      {stopping ? <span>正在停下</span> : router.retrying ? <RetryLine retry={router.retrying} /> : <span>处理中</span>}
+      {stopping ? (
+        <span>正在停下</span>
+      ) : router.retrying ? (
+        <RetryLine retry={router.retrying} agent={router.session?.choice.agent} />
+      ) : (
+        <span>处理中</span>
+      )}
       <InterruptButton />
     </div>
   );

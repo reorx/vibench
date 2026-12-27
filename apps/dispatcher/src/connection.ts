@@ -62,7 +62,8 @@ export interface ConnectionHandlers {
   hello(): Promise<Hello>;
   /** welcome arrived: commands and events may flow now. */
   ready(welcome: Welcome): void;
-  message(message: Command | SessionsDownMessage): void;
+  message(message: Command | SessionsDownMessage, received: number): void;
+  retrying?(): void;
   /** A JSON frame after welcome that breaks the protocol. `problem` names what is wrong. */
   invalid(frame: unknown, problem: string): void;
   /** A ready connection is gone. */
@@ -177,6 +178,7 @@ export class Connection {
   }
 
   private receive(frame: string) {
+    const received = performance.timeOrigin + performance.now();
     let data: unknown;
     try {
       data = JSON.parse(frame);
@@ -185,14 +187,14 @@ export class Connection {
       return;
     }
     try {
-      if (this.ready) this.onMessage(data);
+      if (this.ready) this.onMessage(data, received);
       else this.onHandshake(data);
     } catch {
       this.log.error('failed to handle a message', { length: frame.length });
     }
   }
 
-  private onMessage(data: unknown) {
+  private onMessage(data: unknown, received: number) {
     // Validate against the schema of the stated kind, so that the problem names the offending field.
     const kind = (data as { kind?: unknown } | null)?.kind;
     const schema = kind === 'command' ? commandSchema : serverMessageSchema;
@@ -204,7 +206,7 @@ export class Connection {
       return this.handlers.invalid(data, problem);
     }
     if (parsed.data.kind === 'welcome') return this.log.warn('ignored a second welcome');
-    this.handlers.message(parsed.data);
+    this.handlers.message(parsed.data, received);
   }
 
   private onHandshake(data: unknown) {
@@ -245,6 +247,7 @@ export class Connection {
     this.ready = false;
     if (wasReady) this.handlers.lost();
     if (this.closed) return;
+    this.handlers.retrying?.();
     if (ownerUnavailable) {
       this.log.warn('owner socket unavailable, using the configured Dispatcher address');
       this.connect(false);

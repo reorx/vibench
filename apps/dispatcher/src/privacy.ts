@@ -105,6 +105,12 @@ export function agentEntries(agent: AgentId, options: Pick<PrivacyOptions, 'home
     const names = ['config', 'GEMINI.md', join('antigravity-cli', 'settings.json')];
     return [...names.map((name) => join(dir, name)), join(options.home, '.agents', 'skills')];
   }
+  if (agent === 'pi') {
+    const dir = options.env.PI_CODING_AGENT_DIR ?? join(options.home, '.pi', 'agent');
+    // Not auth.json, which it reads as well: a look reads a byte of a file, and that one is not ours to open.
+    const names = ['settings.json', 'models.json', 'AGENTS.md', 'extensions', 'skills', 'prompts', 'themes', 'sessions'];
+    return [...names.map((name) => join(dir, name)), join(options.home, '.agents', 'skills')];
+  }
   const configured = options.env.CLAUDE_CONFIG_DIR;
   const dir = configured ?? join(options.home, '.claude');
   const names = ['settings.json', 'CLAUDE.md', 'agents', 'commands', 'hooks', 'skills', 'plugins', 'projects'];

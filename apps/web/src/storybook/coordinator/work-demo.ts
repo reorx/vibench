@@ -284,6 +284,7 @@ export function demoSend(
     : /^\/overview(?:\s|$)/.test(text)
       ? userOverview(seq, at, text)
       : userReviews(userPoints(userSays(seq, at, text), refs), review);
+  if (said.kind === 'user.message' && /^\/broadcast_model\s+\S/u.test(text)) said.content.broadcastModel = true;
   return {
     ...demo,
     fresh: [],

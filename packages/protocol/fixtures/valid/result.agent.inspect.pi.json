@@ -1,0 +1,37 @@
+{
+  "kind": "result",
+  "id": "cmd_inspect",
+  "name": "agent.inspect",
+  "ok": true,
+  "payload": {
+    "account": {
+      "label": "anthropic, openai"
+    },
+    "agent": "pi",
+    "installed": true,
+    "version": "1.10.0",
+    "authenticated": true,
+    "models": [
+      {
+        "id": "anthropic/claude-opus-5-6",
+        "displayName": "Claude Opus 5.6",
+        "isDefault": false,
+        "efforts": [
+          "off",
+          "minimal",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
+      },
+      {
+        "id": "openai/gpt-4.1",
+        "displayName": "GPT-4.1",
+        "isDefault": false,
+        "efforts": []
+      }
+    ]
+  }
+}

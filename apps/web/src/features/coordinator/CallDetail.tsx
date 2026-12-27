@@ -24,10 +24,10 @@ export function CallDetail({ call }: { call: ToolCallItem }) {
   if (item.data.detail?.cleared) return <p className="call-detail">{STEP_CLEARED}</p>;
   const { input, result } = item.data.detail ?? {};
   const command =
-    typeof input?.command === 'string' && (call.name === 'Bash' || call.name === 'commandExecution')
-      ? call.name === 'Bash'
-        ? input.command
-        : commandText(input.command)
+    typeof input?.command === 'string' && ['Bash', 'bash', 'commandExecution'].includes(call.name)
+      ? call.name === 'commandExecution'
+        ? commandText(input.command)
+        : input.command
       : null;
   const changes =
     call.name === 'fileChange' && Array.isArray(input?.changes)

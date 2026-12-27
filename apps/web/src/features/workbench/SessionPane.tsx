@@ -11,6 +11,7 @@ import { PendingInputEntry, WorkingContext } from '@/features/timeline/entries.t
 import { IssueContext, SessionReadOnly, Sheet } from '@/features/timeline/parts.tsx';
 import type { Issue, Item, Session } from '@/lib/api/types.ts';
 import { formatClock } from '@/lib/format.ts';
+import { operations } from '@/lib/page-operations.ts';
 import { queryKeys } from '@/lib/query-keys.ts';
 import { issueSessions, sessionActivity } from '@/lib/session-state.ts';
 import { findVersion } from '@/lib/plan-versions.ts';
@@ -182,6 +183,12 @@ function SessionLog({
   const { openTurns } = useWorkbenchFrame();
   const items = timeline.data?.items ?? [];
   const last = items.at(-1);
+  const previous = useRef(last?.id);
+  useLayoutEffect(() => {
+    if (last?.kind === 'user_message' && !last.origin && previous.current !== last.id)
+      operations.drawn('message', session.id);
+    previous.current = last?.id;
+  }, [last, session.id]);
   const loaded = timeline.data !== undefined;
   const follow = useFollowEnd(scroll, content, {
     loaded,

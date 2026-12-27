@@ -6,7 +6,7 @@ import { ApiError, VersionMismatchError } from '../api/client.ts';
 // Only fixed copy goes on screen. A missing or unfamiliar response can also mean the code was consumed.
 const messages: Record<RelayJoinErrorCode, string> = {
   relay_join_forbidden:
-    '请在这台 Mac 上打开安装时显示的地址，用密码登录后加入中转。也可以在终端运行 vibench relay join。',
+    '请在这台 Mac 上打开安装时显示的地址，用密码登录后加入中转。也可以在终端运行 ~/.vibench/bin/vibench relay join。',
   invite_invalid: '准入码无效。请从邮件中重新复制完整的一行。',
   invite_expired: '准入码已过期，请联系发给你准入码的人。',
   invite_expired_linked: '准入码已过期，不能再用。到调查页「查看申请」，用申请邮箱验证后可以换新码，不用重填调查。',

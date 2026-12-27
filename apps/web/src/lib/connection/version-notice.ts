@@ -17,7 +17,7 @@ export interface VersionNotice {
   action?: { kind: 'refresh' | 'force_refresh' | 'recheck'; label: string };
 }
 
-export const UPGRADE_COMMAND = 'vibench upgrade';
+export const UPGRADE_COMMAND = '~/.vibench/bin/vibench upgrade';
 
 /** The page that goes with the Mac is on its way: the same words on every page, the pairing's too. */
 export const CHANGING_PAGE = '正在换成和 Mac 配套的网页';
@@ -62,7 +62,7 @@ export function upgradeNotice(
   };
 }
 export const WEB_ADDRESS_GUIDE =
-  '请在运行 Vibench 的 Mac 上，用安装时显示的地址打开网页。也可以用 localhost 或 127.0.0.1 加上网页端口（默认 4638）。要从局域网里的其他设备访问，在这台 Mac 上运行 vibench config set server.web_bind <这台 Mac 的 IP>，说明见文档的『远程访问』。';
+  '请在运行 Vibench 的 Mac 上，用安装时显示的地址打开网页。也可以用 localhost 或 127.0.0.1 加上网页端口（默认 4638）。要从局域网里的其他设备访问，在这台 Mac 上运行 ~/.vibench/bin/vibench config set server.web_bind <这台 Mac 的 IP>，说明见文档的『远程访问』。';
 const REFRESH = { kind: 'refresh', label: '刷新' } as const;
 const FORCE_REFRESH = { kind: 'force_refresh', label: '仍然刷新' } as const;
 const RECHECK = { kind: 'recheck', label: '重新检查' } as const;

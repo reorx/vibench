@@ -1,7 +1,7 @@
 import type { AgentEntry, AgentSelection } from './api/types.ts';
 import { currentSelection, latestName, modelOf } from './agent-picker.ts';
 import { deviceErrorWords, inner, lead } from './device-error.ts';
-import { agentLabel } from './labels.ts';
+import { agentLabel, modelInWords } from './labels.ts';
 import { directoryEntry, providerOf } from './claude-provider.ts';
 
 // Why a choice of agent, model and effort cannot start on the device, checked against the device's
@@ -67,11 +67,16 @@ export function selectionIssue(
   if (entry.stale) return directory(`模型目录已过期，已保留选择，请${RECHECK}后再启动。`);
   const info = entry.inspection;
   if (!info) return directory(`暂时读不到${inner(device)}的模型目录，请${RECHECK}。`);
-  if (
-    entry.agent === 'agy' &&
+  const absent =
     (!info.installed || !info.authenticated) &&
-    (!info.error || ['agent_not_found', 'agent_not_authenticated'].includes(info.error.code))
-  )
+    (!info.error || ['agent_not_found', 'agent_not_authenticated'].includes(info.error.code));
+  if (entry.agent === 'pi' && absent)
+    return info.installed
+      ? directory('Pi 还没有登录任何供应商。', { hint: `在设备的终端运行 pi，输入 /login 登录，再${RECHECK}。` })
+      : directory('这台设备没有装 Pi。', {
+          hint: `装好以后在终端运行 pi，输入 /login 登录一家供应商，再${RECHECK}。`,
+        });
+  if (entry.agent === 'agy' && absent)
     return directory(info.installed ? 'Antigravity 未登录。' : '这台设备未安装 Antigravity。', {
       hint: (info.installed ? '' : '安装 Antigravity CLI 后，') + '在设备的终端运行 agy login，再' + RECHECK + '。',
     });
@@ -84,10 +89,11 @@ export function selectionIssue(
       : directory(`请先在${inner(device)}上登录 ${agent}，再${RECHECK}。`);
   if (planMode && !entry.capabilities.planMode) return choice('所选 Agent 不支持规划模式，请关闭该模式或更换 Agent。');
   const model = modelOf(entries, value);
-  if (!model)
-    return value.model
-      ? directory(`所选模型不可用：${latestName(value) ?? value.model}。请选择其他模型，或${RECHECK}。`)
-      : choice('请选择模型。');
+  if (!model) {
+    if (!value.model) return choice('请选择模型。');
+    const name = latestName(value) ?? modelInWords(value.agent, value.model);
+    return directory(`所选模型不可用：${name}。请选择其他模型，或${RECHECK}。`);
+  }
   const effort = currentSelection(entries, value).effort ?? model.defaultEffort;
   if (model.efforts.length && !effort && !effortOptional) return choice('无法确定默认 effort，请明确选择。');
   if (effort && !model.efforts.includes(effort)) return choice(`所选模型不支持 effort：${effort}。`);

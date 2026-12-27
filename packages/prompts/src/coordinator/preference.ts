@@ -1,8 +1,10 @@
 import { heading } from '../render.ts';
 import { ownGuidelinesSection } from './own-guidelines.ts';
+import { withColon, writtenProvider } from './model-text.ts';
 import { BUILTIN_PREFERENCE_YAML } from './builtin-preference.ts';
 
 interface Guidance {
+  broadcast?: { mode: string };
   source: string;
   files: { path: string; state: string; problems: string[] }[];
   roles: { name: string; fullContext: boolean; independentCheck: boolean }[];
@@ -13,6 +15,13 @@ export function preferenceGuidance(p: Guidance) {
   const errors = p.files.filter((f) => ['invalid', 'unreadable'].includes(f.state));
   return [
     'Read Preference in read_status. The project .agents/coordinator.yaml replaces the host ~/.agents/coordinator.yaml entirely. Use initial_instructions for paths, schema and models. For this Coordinator alone call set_preference. When the user states a rule for this Coordinator from now on, add it with set_preference guideline, in their own words and language. A wish for this once is not a rule. When they do not say whether a rule holds for this Coordinator alone or for all of them, ask before saving it. For a lasting change open a Worker to edit the file, then call set_preference with reload true. Start a new project file as a complete copy of the global file. Ask if the scope is unclear. Report whether the change was saved.',
+    ...(p.broadcast
+      ? [
+          'The active preference is a ' +
+            p.broadcast.mode +
+            ' global copy. Use its roles. Omit agent, provider, model, effort and can_write_tasks on open_worker. Existing Workers keep their original roles and models. A full reload returns to project-first selection.',
+        ]
+      : []),
     ...(errors.length
       ? [
           'Before opening any Worker tell the user which file failed and why. Offer to have a Worker repair it and reload. Using ' +
@@ -47,12 +56,20 @@ export const preferenceFields = {
 export const setDescription =
   "Pass reload:true alone to reread both files, discarding session changes and preserving start choices and the user's own guidelines. Otherwise patch settings for this Coordinator only. Roles merge by name. New roles need a description. guideline is one line of the user's own guidelines, which come before the guidelines of the file. To set aside a line of the file, add one that says so. quota_alerts and worktrees are set only in the file.";
 export function initialInstructions(p: Guidance, catalog: ModelCatalog, agents: readonly string[]) {
+  // Without Pi on the device not a word of it.
+  const pi = !!catalog.pi;
   return [
     p.files.map((f) => f.path + ' ' + f.state + ' ' + f.problems.join(', ')).join('\n'),
     'Selected on reload if valid: ' + p.source,
-    'All keys are optional. Model lists use [agent/]model[/effort] in priority order. Agents: claude, codex, agy (Antigravity). Coordinator agents: ' +
-      agents.join(', ') +
-      '. The coordinator key in the file corresponds to router in set_preference. read_project allows project inspection, notify lets Workers wake you mid-turn with notify_router, worker_messages lets Workers message each other. In the file only, context_limit sets the automatic Router session switch threshold in tokens (integer, 1000 to 10000000), work_hours lists the user’s working hours, the same every day by the clock of the Vibench host (default ["09:00-13:00", "15:00-23:00"], [] for none), and checks sets the checks of unfinished Tasks, open Flags and files for the user: task_after, how long a Task goes without anyone on it before you are told (default 20m), flag_every, how much working time passes between two looks at the Flags (default 3h, 1h to 24h), file_every, how much between two looks at the files the user has not opened (default 1h, 15m to 24h), mute_task_max and mute_flag_max, the longest mute_check may last (defaults 24h and 7d). Write the spans as a number and m, h or d. quota_alerts lists rules of agent (claude, codex or agy), below (a whole number, 1 to 99) and instructions (at most 2000 characters): when less than below percent of a 7-day quota of that agent is left, you are given the instructions, once until the quota resets. worktrees sets recycle_after, how long a git worktree nobody uses stays before the system recycles it, when it is merged and clean (default 7d, 1h to 90d). Change work_hours, checks, quota_alerts and worktrees only as the user asks. roles replaces all roles. Each needs a unique name and description. instructions go to the Worker. read_only limits editing (instructions only on Codex and Antigravity), can_write_tasks enables Task creation, independent_check excludes implementers, full_context includes Thread history. guidelines is free text for the Router.',
+    'All keys are optional. Model lists use [agent/]model[:effort] in priority order. Agents: claude, codex, agy (Antigravity)' +
+      (pi
+        ? ', pi. Pi’s models are written pi/[provider/]model[:effort], with the provider when several have the model. A name without pi/ never means Pi. Write it only when the user asks for Pi'
+        : '') +
+      '. Coordinator agents: ' +
+      agents.filter((agent) => pi || agent !== 'pi').join(', ') +
+      '. The coordinator key in the file corresponds to router in set_preference. read_project allows project inspection, notify lets Workers wake you mid-turn with notify_router, worker_messages lets Workers message each other. In the file only, context_limit sets the automatic Router session switch threshold in tokens (integer, 1000 to 10000000), work_hours lists the user’s working hours, the same every day by the clock of the Vibench host (default ["09:00-13:00", "15:00-23:00"], [] for none), and checks sets the checks of unfinished Tasks, open Flags and files for the user: task_after, how long a Task goes without anyone on it before you are told (default 20m), flag_every, how much working time passes between two looks at the Flags (default 3h, 1h to 24h), file_every, how much between two looks at the files the user has not opened (default 1h, 15m to 24h), mute_task_max and mute_flag_max, the longest mute_check may last (defaults 24h and 7d). Write the spans as a number and m, h or d. quota_alerts lists rules of agent (claude, codex or agy), below (a whole number, 1 to 99) and instructions (at most 2000 characters): when less than below percent of a 7-day quota of that agent is left, you are given the instructions, once until the quota resets. worktrees sets recycle_after, how long a git worktree nobody uses stays before the system recycles it, when it is merged and clean (default 7d, 1h to 90d). Change work_hours, checks, quota_alerts and worktrees only as the user asks. roles replaces all roles. Each needs a unique name and description. instructions go to the Worker. read_only limits editing (instructions only on ' +
+      (pi ? 'Codex, Antigravity and Pi' : 'Codex and Antigravity') +
+      '), can_write_tasks enables Task creation, independent_check excludes implementers, full_context includes Thread history. guidelines is free text for the Router.',
     'Example:\ncoordinator: {models: [sonnet], read_project: true, notify: false, worker_messages: true}\nworker: {models: [sonnet]}\nroles: [{name: scout, description: Inspect, read_only: true}]\nguidelines: Ask before deployment.',
     'Built-in coordinator.yaml (save verbatim):\n' + BUILTIN_PREFERENCE_YAML,
     'Available models:\n' + modelList(catalog),
@@ -60,7 +77,14 @@ export function initialInstructions(p: Guidance, catalog: ModelCatalog, agents: 
   ].join('\n\n');
 }
 
-export type ModelCatalog = Record<string, false | Readonly<Record<string, readonly string[]>> | undefined>;
+/** Pi can have hundreds of models: of each family the newest is told, and at most this many. */
+export const PI_MODELS_SHOWN = 40;
+
+type AgentModels = Readonly<Record<string, readonly string[]>>;
+/** pi: only when it can run. Those of its models that are told, and how many families are not. */
+export type ModelCatalog = Partial<Record<'claude' | 'codex' | 'agy', false | AgentModels>> & {
+  pi?: { models: AgentModels; more: number };
+};
 type Models = readonly { text: string; problem: string | null }[];
 
 export interface RoleLine {
@@ -87,7 +111,15 @@ export interface PreferenceView {
 }
 
 function choices(models: Models) {
-  return models.map((m) => m.text + (m.problem ? ' (' + m.problem + ')' : '')).join(', ');
+  return models.map((m) => m.text + (m.problem ? ' (' + problemWords(m.problem, m.text) + ')' : '')).join(', ');
+}
+
+/** The Agent sets it right by itself when it is told how. */
+function problemWords(problem: string, text: string) {
+  if (problem === 'slash_effort') return 'write it as ' + withColon(text);
+  if (problem === 'ambiguous_provider') return 'several providers in Pi have it, name one as in pi/anthropic/opus';
+  const provider = problem === 'unknown_model' ? writtenProvider(text) : undefined;
+  return provider ? `Pi is not logged in to ${provider}, or ${provider} has no such model` : problem;
 }
 
 export function roleList(roles: readonly RoleLine[], options: { models?: boolean } = {}) {
@@ -108,20 +140,22 @@ export function roleList(roles: readonly RoleLine[], options: { models?: boolean
 }
 
 export function modelList(catalog: ModelCatalog) {
-  return ['claude', 'codex', 'agy']
-    .map((agent) => {
-      const models = catalog[agent];
-      const list =
-        models === false
-          ? 'unavailable'
-          : !models
-            ? 'unknown'
-            : Object.entries(models)
-                .map(([model, efforts]) => model + (efforts.length ? ' (' + efforts.join(', ') + ')' : ''))
-                .join(', ') || 'none';
-      return '- ' + agent + ': ' + list;
-    })
-    .join('\n');
+  const names = (models: AgentModels) =>
+    Object.entries(models)
+      .map(([model, efforts]) => model + (efforts.length ? ' (' + efforts.join(', ') + ')' : ''))
+      .join(', ') || 'none';
+  const lines = (['claude', 'codex', 'agy'] as const).map((agent) => {
+    const models = catalog[agent];
+    return '- ' + agent + ': ' + (models === false ? 'unavailable' : !models ? 'unknown' : names(models));
+  });
+  const { pi } = catalog;
+  if (pi)
+    lines.push(
+      '- pi (only when the user or the configuration names it, as pi/…): ' +
+        names(pi.models) +
+        (pi.more ? `, and ${pi.more} more` : ''),
+    );
+  return lines.join('\n');
 }
 
 export function preferenceText(p: PreferenceView, options: { models?: boolean } = {}) {
@@ -170,16 +204,15 @@ export function guidelinesSections(guidelines: string, own: readonly string[], a
 }
 
 export function preferenceSections(p: PreferenceView, models: boolean, own: readonly string[] = []) {
-  return [
-    ...guidelinesSections(p.guidelines, own),
-    heading('Preference') + '\n' + preferenceText(p, { models }),
-  ];
+  return [...guidelinesSections(p.guidelines, own), heading('Preference') + '\n' + preferenceText(p, { models })];
 }
 
 export function preferenceChanged(p: PreferenceView, dropped: string[], brief = false) {
   if (brief) return 'Configuration reloaded.';
   return [
-    'Configuration reloaded. Dropped: ' + (dropped.join(', ') || 'none') + ". The user's own guidelines for this Coordinator, if any, stay.",
+    'Configuration reloaded. Dropped: ' +
+      (dropped.join(', ') || 'none') +
+      ". The user's own guidelines for this Coordinator, if any, stay.",
     ...preferenceSections(p, true),
   ].join('\n\n');
 }
@@ -214,7 +247,7 @@ export function modelsChanged({ moved, skipped, preference }: ModelsChanged, bri
   return [
     ...moved.map(({ alias, from, to }) => alias + ' now points to ' + to + ' (was ' + (from ?? 'not usable') + ').'),
     ...skipped.map(({ text, problem, model, usedBy }) => {
-      const reason = model && skipReasons[problem] ? model + ' ' + skipReasons[problem] : problem;
+      const reason = model && skipReasons[problem] ? model + ' ' + skipReasons[problem] : problemWords(problem, text);
       return text + ' is no longer usable: ' + reason + '.' + usedBy.map(now).join('');
     }),
     ...(brief ? [] : ['This applies to new Workers and your next session. Open sessions keep their models.']),

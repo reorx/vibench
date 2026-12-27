@@ -3,6 +3,7 @@ import { pageKind } from '@vibench/prompts';
 import type { ReportKind } from '../types.ts';
 import { refuse } from '../refusal.ts';
 import type { Tx } from '../host.ts';
+import { kept } from '../kept.ts';
 import { type ArtifactRow, crdArtifacts, crdArtifactFiles } from '../schema.ts';
 
 // Artifacts (kb/plans/coordinator/artifacts.md): what Workers submitted, never changed. Written by
@@ -71,6 +72,11 @@ const f = crdArtifactFiles;
 const a = crdArtifacts;
 
 export function artifactMembers(tx: Tx, id: string, version?: Pick<ArtifactRow, 'n' | 'version'>) {
+  return version
+    ? readMembers(tx, id, version)
+    : kept(tx, id, 'members', ['crdArtifactFiles'], () => readMembers(tx, id));
+}
+function readMembers(tx: Tx, id: string, version?: Pick<ArtifactRow, 'n' | 'version'>) {
   return tx
     .select({ n: f.n, version: f.version, path: f.relPath, fileId: f.fileId, name: f.name, mime: f.mime, size: f.size })
     .from(f)
@@ -147,7 +153,9 @@ export function displayArtifact(key: string) {
 }
 
 export function allArtifacts(tx: Tx, id: string): ArtifactRow[] {
-  return tx.select().from(crdArtifacts).where(eq(crdArtifacts.coordinatorId, id)).orderBy(crdArtifacts.entry).all();
+  return kept(tx, id, 'artifacts', ['crdArtifacts'], () =>
+    tx.select().from(crdArtifacts).where(eq(crdArtifacts.coordinatorId, id)).orderBy(crdArtifacts.entry).all(),
+  );
 }
 
 /** One row per path, ordered by its last submission, including legacy paths with multiple numbers. */

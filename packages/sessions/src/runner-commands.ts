@@ -4,6 +4,7 @@ import {
   builtinToolsSchema,
   claudeAuthSchema,
   claudeRuntimeSchema,
+  claudeToolsSchema,
   idSchema,
   jsonObjectSchema,
   mcpServerSchema,
@@ -27,6 +28,7 @@ const SESSION_START_OPTIONS = [
   'mcpServers',
   'mcpStrict',
   'builtinTools',
+  'claudeTools',
   'loadSettings',
   'interactive',
   'systemPrompt',
@@ -66,6 +68,7 @@ export const sessionStartPayload = z
     env: sessionEnvSchema.optional(),
     /** Claude sessions only. */
     claudeRuntime: claudeRuntimeSchema.optional(),
+    claudeTools: claudeToolsSchema.optional(),
     /**
      * Images to hand the Agent natively with prompt, in this order: delivered attachment copies. The driver
      * only translates them into the Agent's own input (a Claude image block, a Codex localImage).
@@ -138,6 +141,10 @@ export const sessionStartPayload = z
   .refine((payload) => !payload.claudeRuntime || payload.agent === 'claude', {
     message: 'claudeRuntime is for claude sessions only',
     path: ['claudeRuntime'],
+  })
+  .refine((payload) => !payload.claudeTools || payload.agent === 'claude', {
+    message: 'claudeTools is for claude sessions only',
+    path: ['claudeTools'],
   })
   .refine((payload) => !payload.images || payload.prompt !== undefined, {
     message: 'images go with a prompt',

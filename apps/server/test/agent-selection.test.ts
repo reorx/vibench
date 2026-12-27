@@ -322,6 +322,7 @@ it('the check ends in internal_error with a stack: neither the startError nor th
     { code: 'internal_error', message: 'Query closed before response received' },
     { code: 'internal_error', message: 'Query closed before response received' },
     { code: 'internal_error', message: 'Query closed before response received' },
+    { code: 'internal_error', message: 'Query closed before response received' },
   ]);
 });
 

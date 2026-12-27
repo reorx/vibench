@@ -324,11 +324,11 @@ function modelsChangedWorld() {
     choice: { agent: 'claude' as const, model, effort },
     problem: null,
   });
-  const gone = { text: 'opus/xhigh', choice: null, problem: 'unsupported_effort' as const };
+  const gone = { text: 'opus:xhigh', choice: null, problem: 'unsupported_effort' as const };
   const preference = {
     router: { models: [] },
     worker: { models: [usable('sonnet', 'claude-sonnet-5-6', null)] },
-    roles: [{ name: 'reviewer', models: [gone, usable('sonnet/high', 'claude-sonnet-5-6', 'high')] }],
+    roles: [{ name: 'reviewer', models: [gone, usable('sonnet:high', 'claude-sonnet-5-6', 'high')] }],
   } as unknown as CoordinatorPreference;
   const sonnet = { alias: 'sonnet', from: 'claude-sonnet-5-5', to: 'claude-sonnet-5-6' };
   const opus = { alias: 'opus', from: 'claude-opus-5-5', to: 'claude-opus-5-6' };
@@ -340,7 +340,7 @@ function modelsChangedWorld() {
       ...systemEvent(2, at, { event: 'models_changed', moved: [opus, sonnet], skipped, preference }, 1),
       expects: 'info',
     },
-    routerReply(3, at, 1, '收到。reviewer 之后改用 `sonnet/high`。'),
+    routerReply(3, at, 1, '收到。reviewer 之后改用 `sonnet:high`。'),
     { ...systemEvent(4, at, { event: 'models_changed', moved: [opus], skipped: [], preference }), expects: 'info' },
   ];
   return world;
@@ -359,7 +359,7 @@ export const ModelsChanged: Story = {
     await expect(lines).toHaveLength(2);
     await expect(lines[0]).toHaveTextContent('opus 的指向从 claude-opus-5-5 更新到了 claude-opus-5-6');
     await expect(lines[0]!.parentElement!.lastElementChild).toHaveTextContent(
-      'reviewer 用的 opus/xhigh 用不了了：claude-opus-5-6 不支持 xhigh。现在用下一项 sonnet/high（claude-sonnet-5-6 · high）',
+      'reviewer 用的 opus:xhigh 用不了了：claude-opus-5-6 不支持 xhigh。现在用下一项 sonnet:high（claude-sonnet-5-6 · high）',
     );
     for (const link of thread.getAllByRole('link', { name: '模型页面' })) {
       await expect(link).toHaveAttribute('href', paths.models());

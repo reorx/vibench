@@ -65,6 +65,9 @@ export function AgentList({ device, now }: { device: DeviceDetail; now: number }
           {agent.agent === 'agy' && agent.checkedAt && !agent.authenticated && (
             <p>{!agent.installed && '安装 Antigravity CLI 后，'}在设备的终端运行 agy login。</p>
           )}
+          {agent.agent === 'pi' && agent.installed && !agent.authenticated && (
+            <p>在设备的终端运行 pi，输入 /login 登录一家供应商。</p>
+          )}
           {agent.agent === 'claude' && <ClaudeApiStatus agent={agent} device={device} />}
         </li>
       ))}

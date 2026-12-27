@@ -48,3 +48,20 @@ describe('fs.create', () => {
     expect(create('说'.repeat(21_846))).toBe(false);
   });
 });
+
+describe('fs.replace', () => {
+  const sha256 = 'a'.repeat(64);
+  const replace = (payload: object) =>
+    commandSchema.safeParse(command('fs.replace', { path, sha256, content: '', ...payload })).success;
+
+  it('has the limit of fs.create, in UTF-8 bytes too', () => {
+    expect(replace({ content: '说'.repeat(21_845) })).toBe(true);
+    expect(replace({ content: '说'.repeat(21_846) })).toBe(false);
+  });
+
+  it('takes a whole sha256 in lower case and nothing else', () => {
+    expect(replace({})).toBe(true);
+    for (const wrong of ['A'.repeat(64), 'a'.repeat(63), 'a'.repeat(65), '', null])
+      expect(replace({ sha256: wrong }), String(wrong)).toBe(false);
+  });
+});

@@ -10,7 +10,13 @@ import {
 import { writeGuidelines } from './preference/own-guidelines.ts';
 import { alertsInForce } from './clocks/quota-alert.ts';
 import { effectiveFeatures, featureOn } from './features.ts';
-import { HANDLED_DEFAULT_NOTE, isBlank, QUESTIONS_CANCELLED_REASON, WORKER_HANDBACK } from '@vibench/prompts';
+import {
+  HANDLED_DEFAULT_NOTE,
+  isBlank,
+  modelText,
+  QUESTIONS_CANCELLED_REASON,
+  WORKER_HANDBACK,
+} from '@vibench/prompts';
 import { flagRow, forgetReport, reportFlag } from './components/flags.ts';
 import { isDeputy, startJudging, stopJudging } from './components/deputy.ts';
 import { cancelWorkerQuestions, openWorkerQuestionIds, saveGroupAnswer } from './components/questions.ts';
@@ -497,6 +503,12 @@ export function say(ctx: Ctx, coordinatorId: string, text: string, options: SayO
     requireState(tx, coordinatorId, 'open');
     const worker = addressee(tx, coordinatorId, text, options.to);
     if (worker) return sayToWorker(ctx, tx, coordinatorId, worker.name, text, options);
+    const broadcastModel = /^\/broadcast_model(?:\s|$)/.test(text);
+    if (broadcastModel && !/^\/broadcast_model\s+\S/.test(text))
+      throw new CoordinatorsError(
+        'invalid_message',
+        '请在 /broadcast_model 后写明要怎么改，或写「恢复到现在的全局配置」。',
+      );
     const links = messageLinks(tx, coordinatorId, refs, attachments);
     checkVerdicts(tx, coordinatorId, review);
     // Shelving with nothing said asks nothing of the Router: it reads it with what comes next.
@@ -516,6 +528,7 @@ export function say(ctx: Ctx, coordinatorId: string, text: string, options: SayO
       links: [...new Set([...links, ...review.map(({ artifact }) => artifact)])],
       content: {
         ...content,
+        ...(broadcastModel ? { broadcastModel: true } : {}),
         ...(/^\/overview(?:\s|$)/.test(text) ? { overview: true } : {}),
         ...(/^\/recap(?:\s|$)/.test(text) ? { recap: true } : {}),
         ...(attachments.length ? { attachments: attachments.map((a) => a.fileId) } : {}),
@@ -978,14 +991,7 @@ export function switchRouterModel(ctx: Ctx, id: string, input: RouterModelInput,
       const current = row.defaults.router;
       if (agent === current.agent && model === current.model && effort === current.effort)
         return { switched: (row.routerSwitch ? 'next' : 'none') as RouterSwitched };
-      changePreference(
-        ctx,
-        tx,
-        id,
-        undefined,
-        { router: { models: [[agent, model, effort].filter(Boolean).join('/')] } },
-        'user',
-      );
+      changePreference(ctx, tx, id, undefined, { router: { models: [modelText(input.model)] } }, 'user');
     } else {
       if (!inspection) throw new Error('missing file inspection');
       changePreference(ctx, tx, id, inspection, {}, 'user');
@@ -1040,7 +1046,13 @@ export function setRouterSwitchThreshold(ctx: Ctx, id: string, input: RouterThre
   });
 }
 
-function requestRouterSwitch(
+export function switchTiming(tx: Tx, id: string): RouterSwitched {
+  const coordinator = requireState(tx, id, 'open');
+  const retry =
+    coordinator.routerState === 'stopped' && coordinator.routerReason?.code !== 'end' && processingBatch(tx, id);
+  return retry ? 'now' : lastRouterSession(tx, id) ? 'next' : 'none';
+}
+export function requestRouterSwitch(
   ctx: Ctx,
   tx: Tx,
   id: string,
@@ -1048,9 +1060,8 @@ function requestRouterSwitch(
   record?: SwitchRequestedContent,
 ): { switched: RouterSwitched } {
   const coordinator = requireState(tx, id, 'open');
-  const retry =
-    coordinator.routerState === 'stopped' && coordinator.routerReason?.code !== 'end' && processingBatch(tx, id);
-  const switched = retry ? 'now' : lastRouterSession(tx, id) ? 'next' : 'none';
+  const switched = switchTiming(tx, id);
+  const retry = switched === 'now';
   const requested = switched === 'next' && !coordinator.routerSwitch;
   if (retry || requested) setRouterSwitch(tx, id, true);
   if (record || requested) {

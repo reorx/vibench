@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import type { AgentId } from '@vibench/protocol';
 import type { SessionEvent } from '../../src/runner.ts';
 
-// The native message sequences recorded against a real claude, codex and agy (test/fixtures/, README.md says
+// The native message sequences recorded against a real claude, codex, agy and pi (test/fixtures/, README.md says
 // how each was made). A step is the package's send
 // of an input, the send command's result, an interrupt and its result, or a protocol event.
 
@@ -52,6 +52,12 @@ export type FixtureName =
   | 'agy-compact'
   | 'agy-mcp'
   | 'agy-background'
+  | 'pi-tools'
+  | 'pi-mid-turn'
+  | 'pi-interrupt'
+  | 'pi-compact'
+  | 'pi-mcp'
+  | 'pi-retry'
   | 'claude-question'
   | 'claude-question-interrupt'
   | 'claude-question-stop'

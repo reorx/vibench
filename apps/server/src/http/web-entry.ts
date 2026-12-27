@@ -1,7 +1,98 @@
+import type { Operation } from '@vibench/perf';
 import { getRequestListener } from '@hono/node-server';
 import type { IncomingMessage, RequestListener, ServerResponse } from 'node:http';
 import { API_VERSION, API_VERSION_HEADER, TUNNEL_VERSION, TUNNEL_VERSION_HEADER } from '@vibench/connection/version';
 import sirv from 'sirv';
+
+/** One request from entry to the last byte or cancellation. The header stops before transmission. */
+export class RequestTiming {
+  readonly op: Operation;
+  private first?: number;
+  private awaitingBody?: number;
+  private firstTrip = 0;
+  private handled?: number;
+  private bytes?: number;
+
+  constructor(op: Operation) {
+    this.op = op;
+  }
+
+  waitForBody() {
+    this.awaitingBody = this.op.elapsed();
+  }
+
+  firstByte() {
+    this.first ??= this.op.elapsed();
+    if (this.awaitingBody !== undefined) this.firstTrip = this.first - this.awaitingBody;
+  }
+
+  received(bytes?: number) {
+    this.bytes = bytes;
+    if (this.first !== undefined) this.op.span('receive', this.first, this.op.elapsed() - this.first);
+    this.first = undefined;
+  }
+
+  save<T>(call: () => T): T {
+    const start = this.op.elapsed();
+    try {
+      return call();
+    } finally {
+      this.op.span('save', start, this.op.elapsed() - start);
+    }
+  }
+
+  /** Fill gaps with handler time. Parallel work is counted once on the time line, with the
+   * individual commands underneath it. Only durations of the outer spans go in the header. */
+  handledHeader(): string {
+    if (this.op.ended) return '';
+    // The handler may have rejected the upload before it consumed all the bytes.
+    if (this.first !== undefined) this.received();
+    const elapsed = (this.handled = this.op.elapsed());
+    const spans = this.op.spans;
+    spans.sort((a, b) => a[1] - b[1]);
+    const count = spans.length;
+    let cursor = 0;
+    for (let i = 0; i < count; ) {
+      const [name, start, ms] = spans[i]!;
+      if (cursor < start) this.op.span('handle', cursor, start - cursor);
+      cursor = start + ms;
+      let j = i + 1;
+      while (j < count && spans[j]![1] < cursor) {
+        const part = spans[j++]!;
+        cursor = Math.max(cursor, part[1] + part[2]);
+      }
+      if (j > i + 1) {
+        const parent = this.op.span(name, start, cursor - start);
+        for (let k = i; k < j; k++) spans[k]![3] = parent;
+      }
+      i = j;
+    }
+    if (!count || elapsed > cursor) this.op.span('handle', cursor, elapsed - cursor);
+    const totals = new Map<string, number>();
+    for (const [name, , ms, parent] of spans) {
+      // Server-Timing measures the whole wait for a device. The local trace also separates its round trip.
+      const outer = name === 'road' ? 'device' : name;
+      if (parent === -1) totals.set(outer, (totals.get(outer) ?? 0) + ms);
+    }
+    // The local trace includes the entire handler lifetime. On the page the credit round trip
+    // before the first upload chunk belongs to the network, just like sending the request headers.
+    if (this.firstTrip) totals.set('handle', Math.max(0, (totals.get('handle') ?? 0) - this.firstTrip));
+    return [...totals].map(([name, ms]) => name + ';dur=' + ms.toFixed(2)).join(', ');
+  }
+
+  gzip(ms: number) {
+    if (this.handled === undefined) return;
+    this.op.span('gzip', this.handled, ms);
+    this.handled += ms;
+  }
+
+  finish(cut: boolean, bytes?: number) {
+    if (this.op.ended) return;
+    if (this.handled === undefined) this.handledHeader();
+    else this.op.span('send', this.handled, Math.max(0, this.op.elapsed() - this.handled));
+    this.op.end({ cut, bytes: this.bytes ?? bytes });
+  }
+}
 
 const YEAR_SECONDS = 31_536_000;
 
@@ -72,7 +163,7 @@ function forbidden(res: ServerResponse, api: boolean, head: boolean, port: numbe
 <main style="max-width:36em;margin:12vh auto;padding:1rem;font:1rem/1.7 system-ui;overflow-wrap:anywhere">
 <h1 style="font-size:1.5rem">${message}</h1>
 <p>请在运行 Vibench 的 Mac 上打开 ${where}。如果安装时设置了 Portless，也可以使用安装时显示的地址。</p>
-<p>要从局域网里的其他设备访问，在这台 Mac 上运行 <code>vibench config set server.web_bind &lt;这台 Mac 的 IP&gt;</code>，说明见文档的『远程访问』。</p></main></html>`,
+<p>要从局域网里的其他设备访问，在这台 Mac 上运行 <code>~/.vibench/bin/vibench config set server.web_bind &lt;这台 Mac 的 IP&gt;</code>，说明见文档的『远程访问』。</p></main></html>`,
   );
 }
 

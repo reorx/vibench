@@ -3,6 +3,7 @@ import { Info } from 'lucide-react';
 import { type ReactNode, useId, useState } from 'react';
 import type { AgentEntry, CoordinatorPreference } from '@/lib/api/types.ts';
 import { quotaAlertRules } from '@/lib/coordinator-quota.ts';
+import { agentShortName } from '@/lib/devices.ts';
 import { type ModelRow, modelRow, type SourceFault, spareWords } from '@/lib/start-preference.ts';
 import { ModelFace } from './Models.tsx';
 import './preference.css';
@@ -308,8 +309,8 @@ function Role({
   const limited =
     row.kind === 'runs' &&
     [row.choice, ...row.spares]
-      .map(({ agent }) => (agent === 'agy' ? 'Antigravity' : agent === 'codex' ? 'Codex' : ''))
-      .filter(Boolean);
+      .filter(({ agent }) => agent !== 'claude')
+      .map(({ agent }) => agentShortName(agent));
   const more = words([
     mark,
     models.length ? spareWords(row, entries) : '没写模型，和上面的 Worker 一样',

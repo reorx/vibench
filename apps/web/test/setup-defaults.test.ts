@@ -111,8 +111,9 @@ describe('第 3 步的开场、文件和按钮', () => {
         read(off, 'ok', [
           { text: 'sonnet', problem: 'unknown_model' },
           { text: 'claude/opus', problem: 'agent_unavailable' },
-          { text: 'sol/medium', problem: 'router_unsupported' },
-          { text: 'sol/max', problem: 'unsupported_effort' },
+          { text: 'sol:medium', problem: 'router_unsupported' },
+          { text: 'sol:max', problem: 'unsupported_effort' },
+          { text: 'codex/sol/medium', problem: 'slash_effort' },
         ]),
       ),
     ).toEqual({
@@ -120,14 +121,32 @@ describe('第 3 步的开场、文件和按钮', () => {
       path: '~/.agents/coordinator.yaml',
       login: true,
       problems: [
-        '你的文件给 Coordinator 写了 4 个模型，现在都用不了。',
+        '你的文件给 Coordinator 写了 5 个模型，现在都用不了。',
         'sonnet：已登录的 Codex 里没有它。',
         'claude/opus：Claude Code 没登录。',
-        'sol/medium：还不能运行 Coordinator。',
-        'sol/max：不支持这个 effort。',
+        'sol:medium：还不能运行 Coordinator。',
+        'sol:max：不支持这个 effort。',
+        'codex/sol/medium：effort 要写在冒号后面，改成 codex/sol:medium。',
         'Claude Code 没登录，Antigravity 没装。',
       ],
     });
+  });
+
+  it('写了 Pi 的：说的是 Pi，不拿登录了的几家来说', () => {
+    const { file } = defaultsView(
+      read(['ready', 'unknown', 'not_installed'], 'ok', [
+        { text: 'pi/opsu', problem: 'unknown_model' },
+        { text: 'pi/anthropic/opus', problem: 'unknown_model' },
+        { text: 'pi/opus', problem: 'agent_unavailable' },
+        { text: 'pi/sol', problem: 'catalog_unknown' },
+      ]),
+    );
+    expect(file?.kind === 'no_model' && file.problems.slice(1, 5)).toEqual([
+      'pi/opsu：这台设备上没有。',
+      'pi/anthropic/opus：Pi 没有登录 anthropic，或者 anthropic 没有这个型号。',
+      'pi/opus：Agent 不可用。',
+      'pi/sol：没问到 Pi。',
+    ]);
   });
 
   it('没问到模型列表：说没问到谁，给重新检查，不叫人去登录；没有文件时说的是内置配置', () => {

@@ -106,7 +106,7 @@ tags:
 - 主机发的推送内容和它要打开的地址（`apps/web/test/fixtures/old-pushes.json`）。
 - 页面沙箱的消息（`lib/page-sandbox.ts`）：壳总是最新的，框它的网页可以是旧的。
 
-登录后，Deck 首页和手机列表读取主机的 `GET /api/update`。手机和电脑上都能下载、重启更新（接口见 [server-api](../server-api.md)「稳定版更新」，几处提示见 [home-and-projects.md](home-and-projects.md)「更新 Vibench 的几处提示」）。重启时由更新的那一条写「正在更新到 1.4.0，马上自动连上」，换网页照上面的流程，不另外刷新。终端命令 `vibench upgrade` 一直留在面板里。网页不直接请求发布清单。
+登录后，Deck 首页和手机列表读取主机的 `GET /api/update`。手机和电脑上都能下载、重启更新（接口见 [server-api](../server-api.md)「稳定版更新」，几处提示见 [home-and-projects.md](home-and-projects.md)「更新 Vibench 的几处提示」）。重启时由更新的那一条写「正在更新到 1.4.0，马上自动连上」，换网页照上面的流程，不另外刷新。终端命令 `~/.vibench/bin/vibench upgrade` 一直留在面板里。网页不直接请求发布清单。
 
 配对和已配对的提示共用 `upgradeNotice`。版本和构建号折叠在「详细信息」。版本不同时，已配对的前台页面每 30 秒重新核对一次，用户也可以手动检查。站上没有配套的网页时，配对页要在 Mac 更新后用新的链接。
 
@@ -165,7 +165,7 @@ tags:
 - **Chrome 的本地网络权限**：Chrome 对连私有地址的页面弹「访问本地网络」的权限框。页面启动时读一次这个权限（依次试 `local-network-access`、`local-network`，读不了是 `unknown`，Safari、iPhone 就是这样）并订阅它的变化（`app/direct-path.ts`），连接打开直连时同步读最近的值：是 `prompt` 时不计 5 秒的期限；用户点了之后，还没打开的直连 socket 从那时起计 5 秒（`TunnelChannel.openDeadline`）。
 - **设成直连后连不上**：不退回中转，状态是 `direct_unreachable`，按和中转一样的退避自动重试；打开页面时就连不上是整页，用着用着断了是浮层。只有一种说法，带「现在重试」和「改用中转」（`ConnectionNotice.relay`）：设备分不出是 Tailscale 没开、代理接管了 ts.net 的解析、Mac 睡眠、Mac 关了直连，还是 Chrome 拒绝过权限，都写在正文里。主机给不出能用的地址时也是这个状态，不开 socket。
 - **身份、版本、登录**：和中转相同，直连下对方完不成 NK 是 `identity_failed`，不自动重试。没登录的直连隧道（已就绪、没带过登录、没有在途请求）被关掉（主机满 60 秒关，或别的原因）时不算断开：状态不变、不重连，下一次请求再开，不看关闭码。
-- **页面上的切换**：只在连接页（`pages/ConnectionPage.tsx`），菜单和账号页里没有。「连接方式」是两段的「中转 | 直连」，亮的是现在用的方式（`state.path`），下面小字写中转和直连地址的主机名。连接的 `directUrl` 是空的（主机没给，或给的不合构建允许的形状）时「直连」灰着，下面写「这台 Mac 还没开启直连。在 Mac 上运行 `vibench direct on` 开启」；已经设成直连的不灰。每次打开连接页都调一次 `askHost()`，Mac 上刚开了直连不用刷新就能选。整页说明和浮层上的「改用中转」和连接页切到中转是同一件事（`usePath('relay')`）。浏览器测试 `apps/web/test/connection-page.test.tsx`。
+- **页面上的切换**：只在连接页（`pages/ConnectionPage.tsx`），菜单和账号页里没有。「连接方式」是两段的「中转 | 直连」，亮的是现在用的方式（`state.path`），下面小字写中转和直连地址的主机名。连接的 `directUrl` 是空的（主机没给，或给的不合构建允许的形状）时「直连」灰着，下面写「这台 Mac 还没开启直连。在 Mac 上运行 `~/.vibench/bin/vibench direct on` 开启」；已经设成直连的不灰。每次打开连接页都调一次 `askHost()`，Mac 上刚开了直连不用刷新就能选。整页说明和浮层上的「改用中转」和连接页切到中转是同一件事（`usePath('relay')`）。浏览器测试 `apps/web/test/connection-page.test.tsx`。
 - **切换**：`usePath(choice)` 记成用户选的（`user`，之后不再被自动改）、告诉别的标签页（信号 `path`，等 IndexedDB 的写入提交之后才发，否则别的标签页会读到改之前的记录；试探的结论也一样）、丢掉进行中的试探，按新的方式开隧道，退避清零；已经是这种方式就不动隧道。别的标签页收到信号后重读记录，和自己现在用的不同就换。已连接时新隧道在旁边握手，旧隧道照常接请求，状态、连接方式和延迟都还是旧的，新隧道就绪才换上；这期间 `state.switching` 是点中的方式，连接页亮的是点中的那段，下面写「正在切换到直连，连上后自动换过去」（`switchingLine`）。新的方式连不上就是那种方式的连不上（例如 `direct_unreachable`），不退回旧隧道。握手途中又切回原来的方式，原来那条照用；握手途中旧隧道断了，状态是正在重新连接，等新隧道。主机撤回或换了地址时，正在用或正在换过去的直连隧道也按记录重来（撤回就是 `direct_unreachable`）。
 - **换隧道不提示**：试探成功、切换、收到信号，只要原来是已连接，新隧道就绪后换上，状态一直是已连接、不经过「正在重新连接」、不计断开次数；连接随即调 `onTunnelReplaced`，运行时（`app/runtime.ts` 的 `tunnelReplaced`）马上 `stream.reconnect()`，推送通道在新隧道上重开，远在两秒的宽限之内。
 - **旧隧道怎么关**：换路径时，旧隧道上的事件流（`accept: text/event-stream` 的请求：推送通道、终端）由连接当场结束，它们的主人在新隧道上重开；调用方在隧道就绪之前取消的事件流不会发出。别的在途和排队的请求在旧隧道上做完，不限时、只发一次，做完才关。本页或别的页退出登录、登录失效换隧道仍是最多等 5 秒（`RETAIN_LOGIN_CHANNEL_MS`）。断开这台主机、换配对、`close()` 时，所有还在排空的旧隧道立即关掉，排着的请求一条也不再发出。

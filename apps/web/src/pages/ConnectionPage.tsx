@@ -119,7 +119,7 @@ function PathSwitch({
             <span className="block">
               这台 Mac 还没开启直连。
               <span className="block">
-                在 Mac 上运行 <code className="font-mono whitespace-nowrap">vibench direct on</code> 开启
+                在 Mac 上运行 <code className="font-mono [overflow-wrap:anywhere]">~/.vibench/bin/vibench direct on</code> 开启
               </span>
             </span>
           )

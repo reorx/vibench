@@ -311,7 +311,7 @@ const SYNTHETIC_MODEL = '<synthetic>';
  * or /clear, until the next call. compact_boundary's post_tokens leaves out the system prompt and
  * the tools, so it is not used.
  */
-function contextUsage(message: Json): ContextUsagePatch | undefined {
+export function contextUsage(message: Json): ContextUsagePatch | undefined {
   // A sub agent's calls are about its own context.
   if (typeof message.parent_tool_use_id === 'string') return undefined;
   if (message.type === 'assistant') return callUsage(message.message);

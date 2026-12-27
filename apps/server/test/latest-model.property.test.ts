@@ -43,6 +43,7 @@ describe('latestModel', () => {
   it('the numbers of a version are compared as numbers; an effort in the name is no name', () => {
     const models = ['claude-opus-5-9', 'claude-opus-5-10', 'claude-sonnet-6'].map((id) => ({ id, efforts: ['high'] }));
     expect(latestModel('claude', 'opus', models)?.id).toBe('claude-opus-5-10');
+    expect(latestModel('claude', 'opus:high', models)).toBeUndefined();
     expect(latestModel('claude', 'opus/high', models)).toBeUndefined();
     expect(latestModel('codex', 'opus', models)?.id).toBe('claude-opus-5-10');
   });

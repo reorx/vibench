@@ -209,7 +209,7 @@ describe.concurrent('outside a session', () => {
     for (const flags of [['--dry-run'], ['--full', '--yes'], ['--purge-data', '--full'], ['--full', '--full']]) {
       const r = await run(['uninstall', ...flags], env);
       expect(r.code).toBe(1);
-      expect(r.stderr).toContain('用法：vibench uninstall');
+      expect(r.stderr).toContain('用法：~/.vibench/bin/vibench uninstall');
     }
     const preview = await run(['uninstall', '--full', '--dry-run'], { ...env, VIBENCH_DEVICE_HOME: '' });
     expect(preview.stderr).toContain(SESSION_REFUSAL);

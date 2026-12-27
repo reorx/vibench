@@ -1,4 +1,4 @@
-import { MESSAGE_WORKER, NOTIFY, stepWords } from './worker-steps.ts';
+import { MESSAGE_WORKER, NOTIFY, shownTool, stepWords } from './worker-steps.ts';
 import type {
   AssistantTextItem,
   AuthMismatchItem,
@@ -12,10 +12,10 @@ import type {
   UserMessageItem,
 } from './api/types.ts';
 import { openQuestions } from './coordinator-question.ts';
-import { firstLine, stallLength, switchWords } from './coordinator-thread.ts';
+import { brokenTurnWords, firstLine, stallLength, switchWords } from './coordinator-thread.ts';
 import type { WorkerView } from './coordinator-view.ts';
 import { formatClock, formatSpan, formatWhen, tokenCount } from './format.ts';
-import { agentLabel, serverMessageLine } from './labels.ts';
+import { agentLabel, modelInWords, serverMessageLine } from './labels.ts';
 import { contextMeter, contextWords } from './session-facts.ts';
 import { retryWords } from './retrying.ts';
 import { shortModel } from './session-card.ts';
@@ -112,9 +112,19 @@ export function decisionMark(decision: { by: string }): 'agent' | null {
   return decision.by === 'user' ? null : 'agent';
 }
 
-/** The model a Worker was opened with, short, and its effort; the agent's name when no model is set. */
+/**
+ * The model a Worker was opened with, short, for a place that has its maker's mark; the agent's name when no model is
+ * set. Pi's without the provider (anthropic/claude-opus-5-6: opus-5-6): the Worker's card has the ID in full.
+ */
+export function workerModelName({ agent, model }: Pick<WorkerView, 'agent' | 'model'>): string {
+  if (!model) return agentLabel(agent);
+  return shortModel(agent === 'pi' ? model.slice(model.lastIndexOf('/') + 1) : model);
+}
+
+/** The same in words alone, Pi named before its model, and the effort. */
 export function workerModel(worker: Pick<WorkerView, 'agent' | 'model' | 'effort'>): { model: string; effort: string } {
-  return { model: worker.model ? shortModel(worker.model) : agentLabel(worker.agent), effort: worker.effort ?? '默认' };
+  const name = workerModelName(worker);
+  return { model: worker.model ? modelInWords(worker.agent, name) : name, effort: worker.effort ?? '默认' };
 }
 
 /** What a Worker's name says on hover: the same, and how full its context is; null when not known. */
@@ -143,7 +153,7 @@ export function workerStep(activity: { text: string; since: string }, now: Date)
     words.tool === NOTIFY ||
     words.tool === MESSAGE_WORKER;
   return {
-    tool: compact ? words.tool : tool,
+    tool: compact ? words.tool : shownTool(tool),
     detail: compact ? [words.object, ...(words.added ? [`+${words.added} −${words.removed}`] : [])].join(' ') : detail,
     span: formatSpan(now.getTime() - new Date(activity.since).getTime()),
   };
@@ -287,10 +297,10 @@ export function workerStalled(worker: Pick<WorkerView, 'stalled'> & Parameters<t
 }
 
 /** What a Worker's chip says on the phone, with no time: the list and the session have it. */
-export function chipWords(worker: Parameters<typeof workerStalled>[0] & Pick<WorkerView, 'retrying'>): string {
+export function chipWords(worker: Parameters<typeof workerStalled>[0] & Pick<WorkerView, 'retrying' | 'agent'>): string {
   if (waitsForBackground(worker)) return '等后台任务';
   const retrying = workerRetry(worker);
-  if (retrying) return retryWords(retrying).short;
+  if (retrying) return retryWords(retrying, worker.agent).short;
   return workerStalled(worker) ? '停滞' : stateWords(worker);
 }
 
@@ -561,8 +571,5 @@ function brokeWords(item: Item): string | null {
   if (item.kind === 'session_interrupted') return '进程中断了';
   if (item.kind !== 'turn_end') return null;
   const { outcome, errorText } = item as TurnEndItem;
-  if (outcome === 'interrupted') return '这一轮被打断了';
-  if (outcome === 'usage_limit') return '额度用完了';
-  if (outcome === 'error') return errorText ? `这一轮出错了：${errorText}` : '这一轮出错了';
-  return null;
+  return brokenTurnWords(outcome, errorText ?? null);
 }

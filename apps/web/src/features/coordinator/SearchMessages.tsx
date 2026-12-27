@@ -19,6 +19,7 @@ import {
 import { mac } from '../../app/shortcuts.tsx';
 import { useKeyboardInset } from '../../components/use-keyboard-inset.ts';
 import type { CoordinatorSearchHit, CoordinatorSearchScope } from '../../lib/api/types.ts';
+import { operations } from '../../lib/page-operations.ts';
 import {
   hitLine,
   hitNote,
@@ -75,6 +76,9 @@ const NEAR_END = 80;
 function SearchBody({ search, onPick, onMark, phone }: Searching & { phone: boolean }) {
   const view = useSearch(search);
   const { scope, text, shown, picked } = view;
+  useEffect(() => {
+    if (shown && shown.query === text && !view.waiting) operations.drawn('search');
+  }, [shown, text, view.waiting]);
   const listId = useId();
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);

@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>$head_title</title>
+<meta name="description" content="$summary">
+<meta property="og:title" content="$title">
+<meta property="og:description" content="$summary">
+<meta property="og:type" content="$og_type">
+<meta property="og:url" content="https://vibench.dev$path">
+<meta property="og:site_name" content="Vibench">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:image" content="https://vibench.dev$image">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://vibench.dev$path">
+<link rel="alternate" type="application/rss+xml" title="Vibench 博客" href="/blog/feed.xml">
+<link rel="icon" href="$icon">
+<link rel="stylesheet" href="/blog/blog.css">
+$extra<script defer src="/blog/blog.js"></script>
+</head>
+<body class="lp day $body_class">
+<header class="bar">
+  <div class="wrap">
+    <a class="wordmark" href="/">VIBENCH</a>
+    <nav>
+      <a href="/docs/">文档</a>
+      <a href="/blog/" aria-current="$current">博客</a>
+      <a class="gh" href="$repo">GitHub</a>
+      <a href="$discord">Discord</a>
+      <a class="kb go sm" href="/#install">安装</a>
+    </nav>
+  </div>
+</header>
+$main
+<footer class="foot">
+  <div class="wrap">
+    <span class="wordmark">VIBENCH</span>
+    <a href="/docs/">文档</a>
+    <a href="/blog/">博客</a>
+    <a href="$repo">GitHub</a>
+    <a href="$discord">Discord</a>
+    <a href="/blog/feed.xml">RSS</a>
+    <span>AGPL-3.0</span>
+  </div>
+</footer>
+</body>
+</html>

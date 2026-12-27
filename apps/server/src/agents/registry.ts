@@ -4,6 +4,7 @@ import { AppError } from '../errors.ts';
 import type { AgentAdapter } from './interface.ts';
 import { codexAdapter } from './codex/adapter.ts';
 import { claudeAdapter } from './claude/adapter.ts';
+import { piAdapter } from './pi/adapter.ts';
 
 export class AdapterRegistry {
   private readonly adapters: Map<AgentId, AgentAdapter>;
@@ -15,4 +16,4 @@ export class AdapterRegistry {
     return adapter;
   }
 }
-export const agents = new AdapterRegistry([claudeAdapter, codexAdapter, agyAdapter]);
+export const agents = new AdapterRegistry([claudeAdapter, codexAdapter, agyAdapter, piAdapter]);

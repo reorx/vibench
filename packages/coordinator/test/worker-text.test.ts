@@ -85,6 +85,7 @@ it('sends the name, role method, current workers, whole task and verbatim instru
     const start = w.runner.of('start', sessionId)[0]!.payload;
     expect(start).toMatchObject({
       builtinTools: advisor ? 'read_bash_write' : 'all',
+      ...(!advisor && { claudeTools: { without: ['Workflow', 'ScheduleWakeup', 'ListAgents'] } }),
       loadSettings: true,
       interactive: false,
       mcpStrict: advisor,

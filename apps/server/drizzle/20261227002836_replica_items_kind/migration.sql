@@ -1,0 +1,1 @@
+CREATE INDEX `as_replica_items_kind` ON `as_replica_items` (`session_id`,`id`,`kind`);

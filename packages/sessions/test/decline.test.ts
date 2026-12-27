@@ -105,3 +105,7 @@ describe('declining a request', () => {
 it('declines agy forms with a native cancellation', () => {
   expect(declineResponse(words, 'agy', data('elicitation/create', {}, read))).toEqual({ action: 'cancel' });
 });
+
+it('declines a dialog of Pi by cancelling it', () => {
+  expect(declineResponse(words, 'pi', data('select', {}, read))).toEqual({ cancelled: true });
+});

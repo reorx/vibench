@@ -136,6 +136,11 @@ describe('路由的样式：ID 换成占位', () => {
     ['GET', '/api/coordinators/crd_1/thread/42', 'GET /api/coordinators/:crd/thread/:n'],
     [
       'POST',
+      '/api/coordinators/crd_1/tool-confirmations/97ce54b3-e29b-4082-939e-c27bdb2edaf2',
+      'POST /api/coordinators/:crd/tool-confirmations/:uuid',
+    ],
+    [
+      'POST',
       '/api/coordinators/crd_1/workers/private-name/archive',
       'POST /api/coordinators/:crd/workers/:name/archive',
     ],
@@ -156,11 +161,11 @@ describe('路由的样式：ID 换成占位', () => {
       const other = routePattern('GET', `/api/coordinators/${prefix}_${b}/thread/${n + 1}?limit=${random.int(500)}`);
       expect(one).toBe(other);
       expect(one).not.toContain(a);
+
       expect(one).not.toContain(String(n));
     }
   });
 });
-
 
 describe('汇总', () => {
   it('按路由分开数次数、字节数、耗时；按次数从多到少排', () => {

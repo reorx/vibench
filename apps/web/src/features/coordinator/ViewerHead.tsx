@@ -10,10 +10,11 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover.tsx';
 import { useMediaQuery } from '@/components/use-media-query.ts';
 import type { HeadParts } from '@/features/files/FileViewer.tsx';
-import type { CoordinatorArtifact, CoordinatorReview } from '@/lib/api/types.ts';
+import type { CoordinatorArtifact, CoordinatorDetail, CoordinatorReview } from '@/lib/api/types.ts';
 import type { BundleFile } from '@/lib/artifact-bundle.ts';
 import { artifactId, newerThan } from '@/lib/coordinator-artifacts.ts';
 import { aboutWords, submittedAt, versionNote } from '@/lib/coordinator-reviews.ts';
+import { workerModel } from '@/lib/coordinator-work.ts';
 import { formatSize } from '@/lib/files.ts';
 import { HoverTip } from './HoverTip.tsx';
 import { PhoneSheet } from './PhoneSheet.tsx';
@@ -26,6 +27,7 @@ import './review.css';
 // what the desktop has beside it.
 
 export interface ViewerHeadProps {
+  coordinator: Pick<CoordinatorDetail, 'summary' | 'workers'>;
   shown: CoordinatorArtifact;
   parts: HeadParts;
   title: { task: string | null; text: string };
@@ -37,6 +39,8 @@ export interface ViewerHeadProps {
   address?: string;
   /** What a screen reader is told as the file changes. */
   said: string;
+  /** 「电脑宽度」, on a phone. */
+  desk?: ReactNode;
   /** Sending what was done, at the end on the desktop. */
   children?: ReactNode;
   /** Before it is shown in a window of its own: what is typed is kept. Whether it could be. */
@@ -51,7 +55,7 @@ export interface ViewerHeadProps {
 }
 
 export function ViewerHead(props: ViewerHeadProps) {
-  const { shown, parts, title, versions, wide, address, said, children, onWorker, onClose } = props;
+  const { shown, parts, title, versions, wide, address, said, desk, children, onWorker, onClose } = props;
   const id = artifactId(shown);
   const name = parts.member?.path ?? shown.title;
   const info = <FileInfo {...props} />;
@@ -75,10 +79,13 @@ export function ViewerHead(props: ViewerHeadProps) {
         </div>
         <div className="f2">
           {wide ? (
-            <button type="button" className="rv-q worker" onClick={() => onWorker(shown.worker)}>
-              <span>{shown.worker}</span>
-            </button>
+            <HoverTip tip={<Submitter coordinator={props.coordinator} shown={shown} />}>
+              <button type="button" className="rv-q worker" onClick={() => onWorker(shown.worker)}>
+                <span>{shown.worker}</span>
+              </button>
+            </HoverTip>
           ) : null}
+          {wide ? null : desk}
           {info}
           {wide ? parts.bundle : null}
           {wide && address ? <PopOut {...props} address={address} /> : null}
@@ -95,6 +102,23 @@ export function ViewerHead(props: ViewerHeadProps) {
         <X aria-hidden />
       </button>
     </header>
+  );
+}
+
+function Submitter({ coordinator, shown }: Pick<ViewerHeadProps, 'coordinator' | 'shown'>) {
+  const worker = coordinator.workers.find(({ name }) => name === shown.worker);
+  const setup = worker && workerModel(worker);
+  return (
+    <>
+      {setup && (
+        <span>
+          {setup.model} · {setup.effort}
+        </span>
+      )}
+      <span className="block">
+        <span className="c3">Coordinator:</span> {coordinator.summary.title}
+      </span>
+    </>
   );
 }
 

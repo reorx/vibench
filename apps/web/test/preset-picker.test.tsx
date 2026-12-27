@@ -3,6 +3,7 @@ import { expect, test } from 'vitest';
 import { page } from 'vitest/browser';
 import { userEvent, waitFor, within } from 'storybook/test';
 import meta, { Presets, PresetsLastFurtherDown } from '@/pages/IssueFormPage.stories.tsx';
+import { agentDirectory, agentPresets, piEntry, piPreset, world } from '@/storybook/fixtures.ts';
 import { server, sync } from '@/storybook/runtime.ts';
 
 // The model picker's 移除 and 撤销 on the new issue form (kb/docs/web/agent-config.md「一份配置从哪来」),
@@ -191,4 +192,21 @@ test('移除后按 Esc 收起清单：和点「收起」一样，撤销那一行
   await waitFor(() => expect(picker.queryByRole('region', { name: /^全部 preset/ })).toBeNull());
   expect(picker.queryByRole('button', { name: '撤销' })).toBeNull();
   expect(moreBar(picker)).toHaveFocus();
+});
+
+test('Issue 不能用 Pi 跑：装了 Pi、最近用的还是 Pi 的组合时，默认、卡片、清单和「细选」里都没有它', async () => {
+  await page.viewport(390, 844);
+  const agents = [...agentDirectory().filter(({ agent }) => agent !== 'pi'), piEntry()];
+  const withPi = { world: world({ agents, agentPresets: [...agentPresets(), piPreset()] }) };
+  // The story's own checks hold as they are: what it starts from, the row, ten presets in the list.
+  await composeStory({ ...Presets, parameters: withPi }, meta).run();
+  const row = await body().findByRole('radiogroup', { name: '模型配置' });
+  const picker = within(row.closest<HTMLElement>('[data-agent-picker]')!);
+  expect(cardNames(row)!.join()).not.toMatch(/Pi/);
+  await userEvent.click(moreBar(picker));
+  const list = await picker.findByRole('region', { name: '全部 preset 10' });
+  expect(within(list).queryByRole('group', { name: 'Pi' })).toBeNull();
+  await userEvent.click(within(list).getByRole('button', { name: '细选' }));
+  const agent = await body().findByRole('combobox', { name: 'Agent' });
+  expect([...agent.querySelectorAll('option')].map(({ value }) => value)).toEqual(['claude', 'codex', 'agy']);
 });

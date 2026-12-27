@@ -137,7 +137,7 @@
 .u-panel details > .in { margin-top: 6px; }
 .u-panel details > .in > * + * { margin-top: 12px; }
 .u .u-cmd { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; padding: 6px 6px 6px 12px; border-radius: 10px; background: var(--u-fill); }
-.u .u-cmd code { min-width: 0; background: none; padding: 0; overflow: hidden; text-overflow: ellipsis; }
+.u .u-cmd code { min-width: 0; background: none; padding: 0; white-space: normal; overflow-wrap: anywhere; }
 .u .u-cmd .u-b { height: 28px; padding: 0 10px; font-size: 13px; }
 .u-prog { display: flex; justify-content: space-between; margin-bottom: 7px; font-size: 13px; color: var(--u-ink2); font-variant-numeric: tabular-nums; }
 .u-panel > footer { display: flex; align-items: center; justify-content: flex-end; gap: 6px; padding: 14px 22px 18px; }

@@ -25,9 +25,11 @@ import type {
   ContextBrief,
   ContextDirectory,
   ContextSession,
+  ContextMakeup,
 } from '@vibench/http';
 import type { CommandPayload, ResultPayload } from '@vibench/protocol';
 import type { Db } from '../db/client.ts';
+import { devices } from '../db/schema.ts';
 import type { CommandOutcome, DispatcherGateway } from '../gateway/gateway.ts';
 import { invalidRequest, notFound } from '../errors.ts';
 
@@ -250,6 +252,28 @@ export function contextReader(
       cursor = { ...q, from: next.seq, index: next.index };
     }
     return { availability: 'unavailable', rows: [] };
+  }
+  /** Read on the device at each call and not kept. The effort is the card's: a Worker's only as its Agent said it. */
+  async function makeup(sid: string): Promise<ContextMakeup> {
+    const { s, r } = session(sid);
+    const row = db.select({ name: devices.name }).from(devices).where(eq(devices.id, device)).get();
+    const about = {
+      agent: s.agent,
+      model: s.model,
+      effort: s.observedEffort ?? (r ? s.effort : null),
+      device: { id: device, name: row?.name ?? device },
+    };
+    const without = (state: 'offline' | 'timeout' | 'failed') => ({
+      ...about,
+      state,
+      usedTokens: null,
+      windowTokens: null,
+    });
+    if (!gateway.isOnline(device)) return without('offline');
+    const answer = await gateway.sendCommand(device, 'sessions.context', { sessionId: sid }, 8000);
+    if (answer.ok) return { ...about, ...answer.payload };
+    const { code } = answer.error;
+    return without(code === 'command_timeout' ? 'timeout' : code === 'dispatcher_offline' ? 'offline' : 'failed');
   }
   function startup(s: typeof sessions.$inferSelect): ContextRow {
     const text = s.launch.systemPrompt ?? s.launch.systemAppend ?? '';
@@ -618,5 +642,5 @@ export function contextReader(
     const next = offset + text.length;
     return { row: { ...row, text }, next: next < row.length ? continuation(next, row.length) : undefined };
   }
-  return { directory, page, record, call: (seq: number) => summary(call(seq)) };
+  return { directory, page, record, makeup, call: (seq: number) => summary(call(seq)) };
 }

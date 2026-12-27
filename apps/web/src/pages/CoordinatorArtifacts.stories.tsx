@@ -595,9 +595,10 @@ export const Phone: Story = {
     await body.findByRole('button', { name: '关闭全局' }, LONG);
     await userEvent.click(document.querySelector<HTMLElement>('[data-artifact="A6"]')!);
     const dialog = await opened('A6-2');
-    // What is pressed at the top is only the version, 文件信息 and the way out.
+    // What is pressed at the top is only the version, 电脑宽度 of a web page, 文件信息 and the way out.
     await expect(within(head(dialog)).getAllByRole('button').map(({ textContent }) => textContent)).toEqual([
       'A6-2',
+      '电脑宽度',
       '文件信息',
       '',
     ]);

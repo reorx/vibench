@@ -1,8 +1,8 @@
 import { afterAll, expect, it } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { repoCommits } from '../src/commands/repo.ts';
+import { repoCommits, repoValidate } from '../src/commands/repo.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'commits-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -49,32 +49,50 @@ it('distinguishes a plain directory from a removed path', async () => {
   await expect(repoCommits({ ...args, path: join(root, 'gone') })).rejects.toMatchObject({ code: 'path_not_found' });
 });
 
-it('returns no commits for a plain directory under a Chinese locale', () => {
-  // Apple Git may lack translations. Simulate the localized diagnostic unless Git runs in C.
+/** What the command gives in the root directory, run by itself with a stand-in for git on its PATH. */
+function withGit(script: string, command: string, env: Record<string, string> = {}): unknown {
   const bin = join(root, 'bin');
-  mkdirSync(bin);
-  writeFileSync(
-    join(bin, 'git'),
-    `#!/bin/sh
-if [ "$LC_ALL" != C ]; then
-  echo '致命错误：不是 Git 仓库（或者任何父目录）：.git' >&2
-  exit 128
-fi
-exec "$REAL_GIT" "$@"
-`,
-    { mode: 0o755 },
-  );
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
   const result = Bun.spawnSync(
     [
       process.execPath,
       join(import.meta.dir, 'support/git-command.ts'),
-      'repoCommits',
+      command,
       JSON.stringify([{ ...args, path: root }]),
     ],
-    {
-      env: { ...process.env, LC_ALL: 'zh_CN.UTF-8', REAL_GIT: Bun.which('git')!, PATH: `${bin}:${process.env.PATH}` },
-    },
+    { env: { ...process.env, ...env, PATH: `${bin}:${process.env.PATH}` } },
   );
   expect(result.exitCode, result.stderr.toString()).toBe(0);
-  expect(JSON.parse(result.stdout.toString())).toEqual({ commits: [], more: 0 });
+  return JSON.parse(result.stdout.toString());
+}
+
+it('returns no commits for a plain directory under a Chinese locale', () => {
+  // Apple Git may lack translations. Simulate the localized diagnostic unless Git runs in C.
+  const script = `if [ "$LC_ALL" != C ]; then
+  echo '致命错误：不是 Git 仓库（或者任何父目录）：.git' >&2
+  exit 128
+fi
+exec "$REAL_GIT" "$@"`;
+  const env = { LC_ALL: 'zh_CN.UTF-8', REAL_GIT: Bun.which('git')! };
+  expect(withGit(script, 'repoCommits', env)).toEqual({ commits: [], more: 0 });
+});
+
+// What git 2.54 and 2.56.1 say, each run on 2026-12-25.
+it.each([
+  ['a plain directory', 'not a git repository (or any of the parent directories): .git'],
+  ['a worktree whose repository moved, git 2.54', 'not a git repository: (null)'],
+  ['a worktree whose repository moved, git 2.56.1', 'gitfile does not point to a valid repository: /w/.git'],
+])('is outside git: %s', (_where, words) => {
+  const script = `echo 'fatal: ${words}' >&2; exit 128`;
+  expect(withGit(script, 'repoCommits')).toEqual({ commits: [], more: 0 });
+  expect(withGit(script, 'repoValidate')).toEqual({ dir: realpathSync(root), gitRoot: null, currentBranch: null });
+});
+
+it('is outside git: a worktree whose repository moved, with the git of this machine', async () => {
+  const tree = join(root, 'tree');
+  git('worktree', 'add', '-q', '-b', 'tree', tree);
+  renameSync(path, join(root, 'moved'));
+  expect(await repoCommits({ ...args, path: tree })).toEqual({ commits: [], more: 0 });
+  expect(await repoValidate({ path: tree })).toMatchObject({ gitRoot: null });
 });

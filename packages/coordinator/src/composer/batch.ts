@@ -7,7 +7,7 @@ import { SESSION_IMAGES_MAX, type SessionImage } from '@vibench/protocol';
 import { isNativeImage } from '@vibench/sessions';
 import { visibleToRouter } from '../entries.ts';
 import { localTime, previousRecap } from '../components/recap.ts';
-import { overviewInstructions, recapInstructions } from '@vibench/prompts';
+import { broadcastInstructions, overviewInstructions, recapInstructions } from '@vibench/prompts';
 import { waitsForUser } from '../components/deputy.ts';
 import { questionRow, questions } from '../components/questions.ts';
 import { entryId, isEntryId } from '../entry-id.ts';
@@ -519,6 +519,7 @@ export function composeBatch(
     let text = user
       ? withTexts(tx, entry, user.text, entry.to === 'router' ? files : undefined)
       : entryBody(tx, entry, limit, names);
+    if (user && entry.content.broadcastModel) text += '\n\n' + broadcastInstructions(entry.seq);
     if (user && entry.content.overview) text += '\n\n' + overviewInstructions;
     if (user && entry.content.recap)
       text += '\n\n' + recapInstructions(localTime(entry.at), previousRecap(tx, entry.coordinatorId, entry.seq)?.seq);

@@ -176,9 +176,11 @@ export function chipDetails(entry: DockEntry, project: string, issue?: Issue): s
 const externallyChanged = (entry: DockEntry, issue?: Issue) =>
   Boolean(entry.view === 'form' && entry.form?.base && issue && issue.revision > entry.form.base);
 
+/** No Issue runs on Pi. */
+const issueAgent: z.ZodType<AgentSelection['agent']> = z.enum(['claude', 'codex', 'agy']);
 const provider = z.enum(['subscription', 'api']).nullable().optional().catch(undefined);
 const selection = z.object({
-  agent: z.enum(['claude', 'codex', 'agy']),
+  agent: issueAgent,
   model: z.string(),
   effort: z.string().nullable().optional(),
   provider: z.string().nullable().optional(),
@@ -194,7 +196,7 @@ const input = z.object({
   planMode: z.boolean().catch(false),
   designSkills: z.boolean().optional().catch(true),
   dependsOn: z.array(z.string()).catch([]),
-  agent: z.enum(['claude', 'codex', 'agy']).optional().catch(undefined),
+  agent: issueAgent.optional().catch(undefined),
   provider,
   model: z.string().optional().catch(undefined),
   effort: nullableText.optional().catch(undefined),
@@ -213,7 +215,7 @@ const followUpChoice = z.object({
   own: selection.nullable(),
   stored: z
     .object({
-      agent: z.enum(['claude', 'codex', 'agy']).nullable(),
+      agent: issueAgent.nullable(),
       model: nullableText,
       effort: nullableText,
       provider: nullableText,

@@ -22,8 +22,9 @@ SITE = HERE.parent / 'site'
 SRC = HERE / 'src'
 OUT = HERE / 'html'
 COMMANDS = HERE.parents[1] / 'apps/cli/src/admin/commands.ts'
-# Client commands the pages may mention, from CLIENT_USAGE in apps/cli/src/client-args.ts.
-CLIENT_COMMANDS = {'login'}
+# Client commands the pages may mention, from CLIENT_USAGE in apps/cli/src/client-args.ts, and `perf`
+# (apps/cli/src/perf, runs in and outside a session, so it is in neither list of commands.ts).
+CLIENT_COMMANDS = {'login', 'perf'}
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(SITE))
 from build import fonts_css, strip_css
@@ -184,6 +185,7 @@ def check(files, draft):
         {
             '/': References((SITE / 'index.html').read_text()).ids,
             '/survey': References((HERE.parent / 'survey/src/index.html').read_text()).ids,
+            '/blog/': set(),
             '/docs/docs.css': set(),
             '/docs/docs.js': set(),
         }

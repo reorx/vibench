@@ -11,7 +11,7 @@
 # 事实：命令和链接。不润色。不写当前版本号，版本列表看 GitHub Releases。
 [facts]
 install = "curl -fsSL https://vibench.dev/install.sh | sh"
-upgrade = "vibench upgrade"
+upgrade = "~/.vibench/bin/vibench upgrade"
 url = "https://vibench.dev/"
 docs = "/docs"
 repo = "https://github.com/reorx/vibench"
@@ -39,6 +39,10 @@ keep = "图上的标题照 hero.title 原样。分享图换了画面或标题，
 ["nav.docs"]
 text = "文档"
 intent = "去同站的文档（/docs）"
+
+["nav.blog"]
+text = "博客"
+intent = "去同站的博客（/blog），讲新做法和我们自己怎么用"
 
 ["nav.github"]
 text = "GitHub"
@@ -536,7 +540,7 @@ intent = "可以自己看、自己改"
 ["install.upgrade"]
 text = "以后有新版本，在网页上点一下就能更新，也可以运行 {command}。每一版的说明在 {releases}。"
 intent = "以后怎么升级"
-keep = "{releases} 链接到 GitHub Releases，{command} 是 vibench upgrade。不写当前版本号"
+keep = "{releases} 链接到 GitHub Releases，{command} 是 ~/.vibench/bin/vibench upgrade。不写当前版本号"
 
 ["copy.button"]
 text = "复制"

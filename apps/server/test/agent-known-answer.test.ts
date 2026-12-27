@@ -8,6 +8,7 @@ import {
   deviceId,
   hello,
   inspect,
+  pi,
   reportedHome,
   started,
 } from './support/coordinator.ts';
@@ -72,6 +73,7 @@ async function isWaiting(server: TestServer, request: Promise<unknown>): Promise
 /** A device that has answered twice: the first list of a claude login may be short (AgentDirectory.isWhole). */
 async function answered(server?: TestServer) {
   const w = await coordinatorProject(server);
+  inspect(w.dispatcher, {}, {}, pi);
   for (let i = 0; i < 2; i++) await agentsOf(w.server, '?refresh=1');
   return w;
 }
@@ -107,8 +109,8 @@ it('the check hangs on a device that has answered: a new Coordinator, initial_in
   for (const path of [`devices/${deviceId}/coordinator-preference`, `deck/preference?projectId=${w.project.id}`])
     expect((await server.api.get(`/api/${path}`)).body.preference.router.models[0]).toMatchObject({ problem: null });
   // One check of each agent, however many asked.
-  await waitFor(() => asked(dispatcher, before).length >= 3, 'the checks behind them');
-  expect(asked(dispatcher, before)).toEqual(['agy', 'claude', 'codex']);
+  await waitFor(() => asked(dispatcher, before).length >= 4, 'the checks behind them');
+  expect(asked(dispatcher, before)).toEqual(['agy', 'claude', 'codex', 'pi']);
 });
 
 it('the directory answers with what it knows, says how old that is, and has the new answer after the check', async () => {
@@ -122,12 +124,13 @@ it('the directory answers with what it knows, says how old that is, and has the 
     [true, undefined],
     [true, undefined],
     [true, undefined],
+    [true, undefined],
   ]);
   expect(known.map(({ checkedAt }) => checkedAt)).toEqual(first.map(({ checkedAt }) => checkedAt));
-  await waitFor(() => asked(dispatcher, before).length === 3, 'the checks');
+  await waitFor(() => asked(dispatcher, before).length === 4, 'the checks');
   release();
   await waitFor(async () => withoutKey(await agentsOf(server)).every(({ stale }) => !stale), 'the new answers');
-  expect(asked(dispatcher, before)).toHaveLength(3);
+  expect(asked(dispatcher, before)).toHaveLength(4);
 });
 
 it('many ask at the same moment: one check for each agent', async () => {
@@ -144,7 +147,7 @@ it('many ask at the same moment: one check for each agent', async () => {
   expect(await isWaiting(w.server, refreshed)).toBe(true);
   release();
   await refreshed;
-  expect(asked(w.dispatcher, before)).toEqual(['agy', 'claude', 'codex']);
+  expect(asked(w.dispatcher, before)).toEqual(['agy', 'claude', 'codex', 'pi']);
 });
 
 const no = (error: Partial<AgentInspection>) => (dispatcher: FakeDispatcher) =>
@@ -188,7 +191,7 @@ it.each([
     const before = w.dispatcher.commandsNamed('agent.inspect').length;
     const release = w.dispatcher.hold('agent.inspect');
     const request = ask(w);
-    await waitFor(() => asked(w.dispatcher, before).length === 3, 'the checks');
+    await waitFor(() => asked(w.dispatcher, before).length === 4, 'the checks');
     expect(await isWaiting(w.server, request)).toBe(true);
     inspect(w.dispatcher, { models: newer });
     release();
@@ -219,7 +222,7 @@ it('other models arrive while a new Coordinator still waits for another agent: i
     return undefined;
   });
   const creating = create(w);
-  await waitFor(() => held.size === 3, 'the checks');
+  await waitFor(() => held.size === 4, 'the checks');
   held.get('claude')!();
   await waitFor(async () => (await agentsOf(w.server, '?agent=claude'))[0]!.stale === false, "claude's answer");
   expect(await isWaiting(w.server, creating)).toBe(true);
@@ -293,7 +296,7 @@ it('the device connects again: known at once, asked again', async () => {
     },
   });
   expect((await create(w)).status).toBe(201);
-  await waitFor(() => asked(next).length === 3, 'the checks');
+  await waitFor(() => asked(next).length === 4, 'the checks');
 });
 
 it('a halted Claude is not started on what was known', async () => {

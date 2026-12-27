@@ -742,6 +742,7 @@ export function CoordinatorWorkPage({
                     <ChangeQuestion value={changeInWorker ?? null}>
                     <WorkersColumn
                       phone={!!mobile}
+                      mobile={mobile}
                       blocks={work.blocks}
                       onClose={mobile?.closeToWork}
                       workers={work.workers}

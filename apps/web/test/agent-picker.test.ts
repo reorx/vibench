@@ -33,7 +33,7 @@ import {
   stableOrder,
   textWidth,
 } from '../src/lib/agent-picker.ts';
-import { agentDirectory } from '../src/storybook/fixtures.ts';
+import { agentDirectory, piEntry } from '../src/storybook/fixtures.ts';
 
 // The shared agent picker (follow-up PRD「共用的 Agent 选择组件」): which preset a choice is, and how a
 // choice reads in its select. A choice with no effort runs with the model's default, so it is the
@@ -570,10 +570,11 @@ describe('等宽字体下一段字多宽 textWidth', () => {
 });
 
 describe('模型名前的 logo 多宽 markWidth', () => {
-  it('Anthropic 1em、OpenAI 0.8615em、Antigravity 0.8136em；不认识的 Agent 不画 logo，0', () => {
+  it('Anthropic 1em、OpenAI 0.8615em、Antigravity 0.8136em、Pi 0.7563em；不认识的 Agent 不画 logo，0', () => {
     expect(markWidth('claude')).toBe(1);
     expect(markWidth('codex')).toBe(0.8615);
     expect(markWidth('agy')).toBe(0.8136);
+    expect(markWidth('pi')).toBe(0.7563);
     expect(markWidth('gemini')).toBe(0);
   });
 });
@@ -1088,5 +1089,40 @@ describe('外层的卡片在选择组件出现时定下来 rowCards(…, pin)', 
     draw({ value: pick(six[2]!) });
     expect(drawn(draw(cols(3)))).toEqual(['p1', 'p2', 'p3*']);
     expect(drawn(draw(cols(2)))).toEqual(['p1', 'p3*']);
+  });
+});
+
+describe('Pi 的模型（kb/plans/2026-12-25-pi-support）', () => {
+  const pi = [...agentDirectory().filter(({ agent }) => agent !== 'pi'), piEntry()];
+  const piOpus = { agent: 'pi', model: 'anthropic/claude-opus-5-6', effort: 'high' } as const;
+  const piPreset: AgentPreset = {
+    ...piOpus,
+    id: 'pre_pi',
+    modelName: 'Claude Opus 5.6',
+    usedAt: '2026-12-25T10:00:00.000Z',
+  };
+
+  it('有标记的地方只写模型名，只有文字的地方前面写 Pi，和 Claude Code 的 Opus 分得开', () => {
+    expect(modelLabel(piOpus, pi)).toBe('Claude Opus 5.6');
+    expect(shortText(piOpus, pi)).toBe('Pi · Claude Opus 5.6 · high');
+    expect(shortText(piPreset, undefined, true)).toBe('Pi · Claude Opus 5.6 · high');
+    expect(currentText({ label: '跟随配置文件', current: piOpus }, pi, true)).toBe('当前：Pi · Claude Opus 5.6 · high');
+    expect(presetText(piPreset, true)).toBe('Pi · anthropic/claude-opus-5-6 · high');
+  });
+
+  it('新建 Issue 不默认用 Pi：最近用过的是 Pi 的组合时，用它之前用过的那个别家的', () => {
+    const used = (preset: AgentPreset, usedAt: string) => ({ ...preset, usedAt });
+    const opus = used(opusHigh, '2026-12-23T10:00:00.000Z');
+    const sol = used({ ...solXhigh, effort: 'high' }, '2026-12-24T10:00:00.000Z');
+    const chosen = { agent: 'codex', model: 'gpt-6.1-sol', effort: 'high' };
+    for (const presets of [
+      [piPreset, sol, opus, { ...opusHigh, id: 'pre_never', effort: 'low' }],
+      [opus, sol, piPreset],
+    ])
+      expect(defaultExecution({ presets, lastUsedId: piPreset.id }, pi)).toEqual(chosen);
+    expect(defaultExecution({ presets: [piPreset], lastUsedId: piPreset.id }, pi)).toEqual(BUILT_IN_EXECUTION);
+    expect(defaultExecution({ presets: [piPreset, opusHigh], lastUsedId: piPreset.id }, undefined)).toEqual(
+      BUILT_IN_EXECUTION,
+    );
   });
 });

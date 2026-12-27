@@ -24,7 +24,7 @@ const catalog = { claude, codex, agy: { 'gemini-4-neon': ['low', 'high'], 'gemin
 it('resolves Gemini with or without the agy prefix respecting Router availability', () => {
   const model = 'gemini-4-neon';
   expect(resolveModel(model, catalog).choice).toEqual({ agent: 'agy', model, effort: null });
-  expect(resolveModel('agy/gemini-4-neon/high', catalog).choice).toEqual({ agent: 'agy', model, effort: 'high' });
+  expect(resolveModel('agy/gemini-4-neon:high', catalog).choice).toEqual({ agent: 'agy', model, effort: 'high' });
   expect(resolveModel(model, catalog, true).problem).toBe(ROUTER_AGENTS.includes('agy') ? null : 'router_unsupported');
 });
 const paths = {
@@ -73,6 +73,36 @@ it('reports independent field errors, duplicates and unknown keys on their own l
   const warn = parsePreference('router:\n  typo: true\nguidelines: 2026-12-16');
   expect(warn.problems[0]?.line).toBe(2);
   expect(warn.data?.guidelines).toBe('2026-12-16');
+});
+it('reads an effort with a space before it, and says where a model is written wrong', () => {
+  const read = (models: string) => {
+    const { data, problems } = parsePreference('worker:\n  models:\n' + models);
+    return data ? data.worker?.models : problems;
+  };
+  expect(read('    - sonnet\n    - opus: high\n    - codex/sol: Medium')).toEqual([
+    'sonnet',
+    'opus:high',
+    'codex/sol:Medium',
+  ]);
+  expect(read('    - sonnet\n    - opus:')).toMatchObject([
+    { line: 4, message: expect.stringContaining('冒号后面没有写 effort') },
+  ]);
+  for (const wrong of ['1', '[opus, high]', '{opus: high, sol: high}', '{opus: 1}'])
+    expect(read('    - sonnet\n    - ' + wrong)).toMatchObject([
+      { line: 4, message: expect.stringContaining('写成 型号:effort，例如 opus:high') },
+    ]);
+  // Read, and passed over when the device is looked at.
+  expect(read('    - opus:high:low\n    - opus/high:low\n    - opus/high')).toEqual([
+    'opus:high:low',
+    'opus/high:low',
+    'opus/high',
+  ]);
+});
+it('passes over an entry with the effort after a slash, and goes on with the others', async () => {
+  const p = effectivePreference(await files('worker: {models: [opus/high, opus:high:low, opus/high:low, sonnet: high]}'), options);
+  expect(p.files[0]?.state).toBe('ok');
+  expect(p.worker.models.map(({ problem }) => problem)).toEqual(['slash_effort', 'unknown_model', 'unknown_model', null]);
+  expect(firstChoice(p.worker.models)).toMatchObject({ model: 'claude-sonnet-5-5', effort: 'high' });
 });
 it('rejects syntax, cycles, invalid names, types and all size violations', () => {
   for (const text of [
@@ -130,7 +160,7 @@ it('never fills project omissions from global', async () => {
   );
 });
 it('reads the models of the deputy; its name is no role of the user, and without the key nothing is set', async () => {
-  const base = effectivePreference(await files(undefined, 'deputy: {models: [fable, opus/high]}'), options, {});
+  const base = effectivePreference(await files(undefined, 'deputy: {models: [fable, opus:high]}'), options, {});
   expect(base.deputy?.models.map((m) => m.choice?.model)).toEqual(['claude-fable-5-2', 'claude-opus-5-5']);
   expect(effectivePreference(await files(undefined, 'worker: {models: [opus]}'), options, {}).deputy).toBeUndefined();
   expect(effectivePreference(await files(), options, {}).deputy).toBeUndefined();
@@ -142,8 +172,8 @@ it('reads the models of the deputy; its name is no role of the user, and without
   expect(unknown.data).toMatchObject({ deputy: { models: ['opus'] } });
   expect(unknown.problems).toMatchObject([{ line: 1 }]);
 
-  const next = patchPreference(base, { deputy: { models: ['opus/high'] } }, catalog);
-  expect(next.deputy?.models.map((m) => m.text)).toEqual(['opus/high']);
+  const next = patchPreference(base, { deputy: { models: ['opus:high'] } }, catalog);
+  expect(next.deputy?.models.map((m) => m.text)).toEqual(['opus:high']);
   expect(next.overrides).toEqual([{ path: 'deputy.models', by: 'session' }]);
   expect(patchPreference(next, { worker: { models: ['opus'] } }, catalog).deputy).toEqual(next.deputy);
 });
@@ -196,7 +226,7 @@ it('resolves the original nine-role draft, leaving unsupported Neon in place', a
     'verify',
     'chore',
   ]);
-  expect(p.roles[6]?.models[0]).toEqual({ text: 'neon/high', choice: null, problem: 'unknown_model' });
+  expect(p.roles[6]?.models[0]).toEqual({ text: 'neon:high', choice: null, problem: 'unknown_model' });
   expect(firstChoice(p.roles[6]!.models)?.model).toBe('gpt-6.3-astra');
   expect(p.roles[8]?.models[1]?.choice?.model).toBe('gpt-6.2-sol');
   expect(firstChoice(p.router.models)?.model).toBe('claude-sonnet-5-5');
@@ -218,7 +248,7 @@ it('matches whole segments, numeric versions, dates, variants and exact pins', (
   expect(resolveModel('ASTRA', { codex: newer }).choice?.model).toBe('gpt-6.10-astra');
   expect(resolveModel('gpt-6-astra', catalog).choice?.model).toBe('gpt-6-astra');
   expect(resolveModel('op', catalog).problem).toBe('unknown_model');
-  expect(resolveModel('opus-5/LOW', catalog).problem).toBe('unsupported_effort');
+  expect(resolveModel('opus-5:LOW', catalog).problem).toBe('unsupported_effort');
   const variants = { claude: { 'claude-opus-5-20260101': [], 'claude-opus-5-20260301': [], 'claude-opus-6[1m]': [] } };
   expect(resolveModel('opus', variants).choice?.model).toBe('claude-opus-5-20260301');
   expect(resolveModel('opus[1m]', variants).choice?.model).toBe('claude-opus-6[1m]');
@@ -226,7 +256,7 @@ it('matches whole segments, numeric versions, dates, variants and exact pins', (
 it('disambiguates agents and distinguishes absence, unknown catalogs and router restrictions', () => {
   const both = { claude: { 'claude-astra-7': [] }, codex };
   expect(resolveModel('astra', both).problem).toBe('ambiguous_model');
-  expect(resolveModel('codex/astra/HIGH', both).choice).toEqual({
+  expect(resolveModel('codex/astra:HIGH', both).choice).toEqual({
     agent: 'codex',
     model: 'gpt-6.3-astra',
     effort: 'high',
@@ -249,7 +279,7 @@ it('Router 只考虑支持的 Agent 的未知目录', () => {
 it('always picks the first available listed choice without affecting file validity', async () => {
   await fc.assert(
     fc.asyncProperty(
-      fc.array(fc.oneof(fc.string(), fc.constantFrom('opus', 'astra/high', 'gpt', 'sol'))),
+      fc.array(fc.oneof(fc.string(), fc.constantFrom('opus', 'astra:high', 'gpt', 'sol'))),
       async (models) => {
         const p = effectivePreference(await files(JSON.stringify({ worker: { models } })), options);
         expect(p.files[0]?.state).toBe('ok');

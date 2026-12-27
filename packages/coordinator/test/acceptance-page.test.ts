@@ -35,9 +35,7 @@ const onItem = (to: string, item: string, text: string) => ({ to, item, text });
 /** A second Worker on the Task whose check is independent. */
 async function checker(t: ReviewWorld, task = 'T1') {
   const { w, id } = t;
-  expect(
-    w.call(id, 'open_worker', { name: 'checker', role: 'verify', task, message: 'Check it.' }),
-  ).toMatchObject({
+  expect(w.call(id, 'open_worker', { name: 'checker', role: 'verify', task, message: 'Check it.' })).toMatchObject({
     ok: true,
   });
   const sessionId = w.coordinators.worker(id, 'checker')!.sessions[0]!.sessionId;
@@ -251,7 +249,18 @@ describe('the version after', () => {
         images: [],
         spot: null,
       },
-      { entry: seq, at, artifact: key, item: null, missing: false, quote: null, file: null, spot: null, text: '整体可以', images: [] },
+      {
+        entry: seq,
+        at,
+        artifact: key,
+        item: null,
+        missing: false,
+        quote: null,
+        file: null,
+        spot: null,
+        text: '整体可以',
+        images: [],
+      },
     ]);
   });
 
@@ -390,7 +399,7 @@ describe('whose page it is, and who checked it', () => {
     t.say({ refs: [onItem('A1-1', 'C2', '再短一点。')] });
     const shorter = { name: 'shorter', role: 'execute', message: 'See the comment.' };
     expect(
-      w.call(id, 'open_worker', { ...shorter, new_task: { title: 'Shorter', content: 'Make it shorter.' } }),
+      w.call(id, 'open_worker', { ...shorter, new_task_title: 'Shorter', new_task_content: 'Make it shorter.' }),
     ).toMatchObject({ ok: true });
     const sessionId = w.coordinators.worker(id, 'shorter')!.sessions[0]!.sessionId;
     await w.started(id, { sessionId });

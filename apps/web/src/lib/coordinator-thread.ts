@@ -1,3 +1,4 @@
+import { broadcastChanges } from './coordinator-broadcast.ts';
 import type { CoordinatorEntryVNext, CoordinatorRouterReason, CoordinatorSessionSwitchReason } from './api/types.ts';
 import { storedId } from './coordinator-artifacts.ts';
 import { mergeRestarts, restartWords, type ThreadRestart, workerOf } from './coordinator-restart.ts';
@@ -8,7 +9,7 @@ import type { WorkerView } from './coordinator-view.ts';
 import { decidedLine } from './coordinator-question.ts';
 import { quotaName } from './devices.ts';
 import { formatClock, formatSpan, formatWorkSpan } from './format.ts';
-import { startErrorReason } from './labels.ts';
+import { modelInWords, startErrorReason } from './labels.ts';
 import { guidelineChangesWords } from './own-guidelines.ts';
 import { overrideNames } from './running-preference.ts';
 import { shortPath } from './storage.ts';
@@ -62,6 +63,7 @@ export type ActionRow =
   | { kind: 'question'; entry: ThreadEntry }
   /** Where the Router asked the user to review files: the card that says how each stands. */
   | { kind: 'review'; entry: ThreadEntry }
+  | { kind: 'broadcast'; entry: ThreadEntry; result: string }
   /** A successful call on an Issue of the project: a card of its own (lib/coordinator-issue-card.ts). */
   | { kind: 'issue'; entry: ThreadEntry; call: IssueCall }
   /** The Router's other tool calls in a row, one line: the tool and the object it touched. */
@@ -756,6 +758,12 @@ function actionRows(calls: readonly ThreadEntry[]): ActionRow[] {
       rows.push({ kind: 'archive_worker', entry, name });
       continue;
     }
+    if (entry.content.tool === 'broadcast_models' && !entry.content.builtin) {
+      const call = entry.content;
+      const result = 'result' in call ? call.result : 'rejection' in call ? call.rejection : call.returned.join('，');
+      rows.push({ kind: 'broadcast', entry, result });
+      continue;
+    }
     if (asksQuestion(entry)) {
       rows.push({ kind: 'question', entry });
       continue;
@@ -1018,9 +1026,26 @@ export function systemWords(entry: ThreadEntry, retried = false, switchPending: 
   }
   if (content.event === 'switch_requested') {
     const { model, followsFile } = content;
+    const named = model && [modelInWords(model.agent, model.model), model.effort].filter(Boolean).join(' · ');
+    if (content.broadcast) {
+      const b = content.broadcast;
+      return [
+        b.mode === 'temporary' ? '广播模型 · 已套用全局配置的临时副本' : '广播模型 · 已恢复日常全局配置',
+        b.switched === 'now'
+          ? '已请求立即重试'
+          : b.switched === 'none'
+            ? '首次会话使用'
+            : switchPending
+              ? '下一批话生效'
+              : '',
+        ...broadcastChanges(b),
+      ]
+        .filter(Boolean)
+        .join(' · ');
+    }
     const change = followsFile ? '换回配置文件里的' : '换成';
-    const words = model
-      ? `你把 Coordinator 的模型${change} ${[model.model, model.effort].filter(Boolean).join(' · ')}`
+    const words = named
+      ? `你把 Coordinator 的模型${change} ${named}`
       : '你要求给 Coordinator 换一条会话';
     return words + (switchPending === 'first' ? ' · 第一句话开会话时用它' : switchPending ? ' · 下一批话生效' : '');
   }
@@ -1260,6 +1285,23 @@ export function excerpt(text: string): string {
   return firstLine(text)
     .replace(/`([^`\n]+)`/g, '$1')
     .replace(/\*\*([^*\n]+)\*\*/g, '$1');
+}
+
+/** What a turn that did not complete says of itself, null for one that did. */
+export function brokenTurnWords(outcome: string, error: string | null): string | null {
+  if (outcome === 'interrupted') return '这一轮被打断了';
+  if (outcome === 'usage_limit') return '额度用完了';
+  if (outcome === 'error') return error ? `这一轮出错了：${error}` : '这一轮出错了';
+  return null;
+}
+
+/** A Worker's reply in one line. A turn that broke before a word was said (Pi puts no error in the reply) says why. */
+export function workerReplyLine({
+  reply,
+  outcome,
+  error,
+}: Pick<(ThreadEntry & { kind: 'worker.turn_end' })['content'], 'reply' | 'outcome' | 'error'>): string {
+  return excerpt(reply) || excerpt(brokenTurnWords(outcome, error) ?? '');
 }
 
 /** The first line of a text, for a one-line excerpt. */

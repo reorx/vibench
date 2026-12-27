@@ -2,7 +2,16 @@
 // local runner) past their deadline, a session's working directory and a repository that do not open. "Protected" locations are
 // directories of the test; the probe is a fake that hangs or reports EPERM (privacy.test.ts has the module).
 import { afterAll, afterEach, expect, it } from 'bun:test';
-import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DISPATCHER_WS_PATH } from '@vibench/protocol';
@@ -220,4 +229,29 @@ it('fs.create where the directory links into a location that waits for the user:
   // Elsewhere it is written at once, and a second time refused.
   expect(await create(join(root, 'new', 'settings.yaml'))).toMatchObject({ ok: true, payload: {} });
   expect(await create(join(root, 'new', 'settings.yaml'))).toMatchObject({ ok: false, error: { code: 'file_exists' } });
+});
+
+it('fs.replace of a file that links into a location that waits for the user: privacy_pending, nothing written', async () => {
+  const { root, cloud, home } = protectedHome('replace-pending');
+  const { server } = await setup({
+    privacy: { home, env: {}, locations: [{ path: cloud, label: 'iCloud Drive' }], probeMs: 50, command: hang },
+  });
+  const replace = (path: string, content: string) =>
+    server.command('fs.replace', (c) => {
+      c.payload = { path, sha256: new Bun.CryptoHasher('sha256').update('{}').digest('hex'), content };
+    });
+  expect(await replace(join(home, '.claude', 'settings.json'), '[]')).toMatchObject({
+    ok: false,
+    error: { code: 'privacy_pending' },
+  });
+  expect(readFileSync(join(cloud, 'settings.json'), 'utf8')).toBe('{}');
+  expect(readdirSync(cloud)).toEqual(['settings.json']);
+  // Elsewhere: too long is refused before anything is touched, then written, and a second time it is another file.
+  const path = join(root, 'settings.json');
+  writeFileSync(path, '{}');
+  expect(await replace(path, 'a'.repeat(64 * 1024 + 1))).toMatchObject({ ok: false, error: { code: 'invalid_command' } });
+  expect(readFileSync(path, 'utf8')).toBe('{}');
+  expect(await replace(path, '[]')).toMatchObject({ ok: true, payload: {} });
+  expect(readFileSync(path, 'utf8')).toBe('[]');
+  expect(await replace(path, '[]')).toMatchObject({ ok: false, error: { code: 'file_changed' } });
 });

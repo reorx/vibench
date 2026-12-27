@@ -1,5 +1,6 @@
 import { runOf } from './runs.ts';
 import { agents, type AdapterRegistry } from '../../agents/registry.ts';
+import { issueAgent } from './agents.ts';
 import { namedBySession } from './reporter-summary.ts';
 import { posix } from 'node:path';
 import type { ClaudeRuntime } from '@vibench/protocol';
@@ -269,6 +270,7 @@ export class ReporterService implements Reporter {
             prompt,
             planMode: false,
             ...selected.selection,
+            agent: issueAgent(selected.selection.agent),
             claudeCredentialUserId: credentialUserId,
             claudeRuntime: REPORTER_RUNTIME,
             // Its facts are the replica's: the state columns stay at their defaults (launch.ts).

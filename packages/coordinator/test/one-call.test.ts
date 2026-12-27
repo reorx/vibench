@@ -3,6 +3,8 @@ import { crdAssignments } from '../src/schema.ts';
 import { searchThread } from '../src/search.ts';
 import { currentSession } from '../src/workers/sessions.ts';
 import { directWorld, NAME } from './support/direct.ts';
+import { deputyWorld } from './support/deputy.ts';
+import { fc, runs } from './support/property.ts';
 import { seam } from './support/world.ts';
 
 // One call to dispatch new work (kb/plans/2026-12-22-agent-speed.md「己」): open_worker creates the Task it assigns,
@@ -10,10 +12,10 @@ import { seam } from './support/world.ts';
 
 const ASK = '  登录页太慢了。\n\n先查原因，别急着改。 ';
 
-async function world() {
+async function world(words = ASK) {
   const w = await seam();
   const id = w.create();
-  const asked = w.say(id, ASK);
+  const asked = w.say(id, words);
   await w.settle();
   await w.started(id);
   const call = (tool: string, args: Record<string, unknown>) => w.call(id, tool, args);
@@ -28,7 +30,81 @@ async function world() {
   return { w, id, asked: `E:${asked}`, call, last, sent };
 }
 
+it('keeps free text at the top level across all four roles', async () => {
+  const { w, id, call } = await world();
+  const tools = w.coordinators.routerTools();
+  for (const role of ['plan', 'advisor']) {
+    expect(call('open_worker', { name: 'test-' + role, role, message: 'go' }).ok).toBe(true);
+    const { sessionId } = currentSession(w.db, id, 'test-' + role)!;
+    tools.push(...w.coordinators.toolsFor({ coordinatorId: id, sessionId }));
+  }
+  const t = await deputyWorld();
+  await t.ask(1);
+  tools.push(...t.w.coordinators.toolsFor({ coordinatorId: t.id, sessionId: t.session() }));
+  const nested = new Set<string>();
+  function scan(node: unknown, path: string, depth: number) {
+    if (!node || typeof node !== 'object') return;
+    const schema = node as Record<string, unknown>;
+    if (depth > 1 && schema.type === 'string' && !schema.pattern && !schema.enum && !schema.format) nested.add(path);
+    for (const [key, child] of Object.entries(schema)) {
+      if (key === 'properties') {
+        for (const [field, value] of Object.entries(child as object)) scan(value, path + '.' + field, depth + 1);
+      } else scan(child, path + (key === 'items' ? '[]' : ''), depth + Number(key === 'items'));
+    }
+  }
+  for (const tool of tools) scan(tool.inputSchema, tool.name, 0);
+  // #219: grouped questions and deputy answers. write_recap already constrains its strings by pattern.
+  for (const tool of ['ask_user', 'propose_questions'])
+    for (const field of ['impact', 'options[].description', 'options[].name', 'question', 'recommend'])
+      nested.delete(tool + '.questions[].' + field);
+  nested.delete('answer_questions.answers[].why');
+  // Existing short paths, branch names, IDs and model names.
+  for (const field of [
+    'create_worktree.existing.branch',
+    'create_worktree.existing.path',
+    'open_flag.links[]',
+    'set_preference.deputy.models[]',
+    'set_preference.router.models[]',
+    'set_preference.worker.models[]',
+    'set_preference.roles[].models[]',
+  ])
+    nested.delete(field);
+  // Existing preference documents mirror the user's structured configuration.
+  for (const field of ['guideline.text', 'roles[].description', 'roles[].instructions'])
+    nested.delete('set_preference.' + field);
+  expect(
+    [...nested].sort(),
+    'Claude may escape nested Chinese text and double writing time. Move free text to a top-level parameter.',
+  ).toEqual([]);
+});
+
 const TASK = { title: '登录慢', content: '只查原因。' };
+
+const flat = { new_task_title: TASK.title, new_task_content: TASK.content };
+
+it('stores the same words as create_task, including quoted entries', async () => {
+  await fc.assert(
+    fc.asyncProperty(fc.string(), fc.string(), fc.option(fc.string()), async (a, b, cite) => {
+      const { call, asked, last } = await world('原话' + (cite ?? ''));
+      const title = '题' + a;
+      const content = '文' + b;
+      const quote = cite !== null ? [asked] : undefined;
+      expect(call('create_task', { title, content, quote }).ok).toBe(true);
+      const stored = last().content.args;
+      expect(
+        call('open_worker', {
+          name: 'writer',
+          message: 'go',
+          new_task_title: title,
+          new_task_content: content,
+          new_task_quote: quote,
+        }).ok,
+      ).toBe(true);
+      expect(last().content.args).toEqual({ name: 'writer', message: 'go', task: 'T2', new_task: stored });
+    }),
+    { numRuns: runs(20) },
+  );
+});
 
 describe('open_worker with new_task', () => {
   it('creates the Task and gives it to the Worker, both named in the result and the links', async () => {
@@ -37,7 +113,9 @@ describe('open_worker with new_task', () => {
     const result = call('open_worker', {
       name: 'login-speed',
       message: '开始吧。',
-      new_task: { ...TASK, parent: 'T1', depends_on: ['T1'] },
+      ...flat,
+      new_task_parent: 'T1',
+      new_task_depends_on: ['T1'],
     });
     expect(result).toMatchObject({ ok: true, text: expect.stringMatching(/\bT2\b.*login-speed/) });
     expect(w.coordinators.tasks(id)[1]).toMatchObject({
@@ -73,15 +151,28 @@ describe('open_worker with new_task', () => {
   it.each([
     ['a name that is taken', { name: 'taken' }, /permanent/],
     ['a role there is not', { role: 'wizard' }, /unknown_role/],
-    ['a prerequisite there is not', { new_task: { ...TASK, depends_on: ['T9'] } }, /T9 is missing/],
-    ['an entry there is not', { new_task: { ...TASK, quote: ['E:99'] } }, /E:99/],
+    ['a prerequisite there is not', { new_task_depends_on: ['T9'] }, /T9 is missing/],
+    ['an entry there is not', { new_task_quote: ['E:99'] }, /E:99/],
+    ['only title', { new_task_content: undefined }, /new_task_content/],
+    ['only content', { new_task_title: undefined }, /new_task_title/],
+    [
+      'only parent',
+      { new_task_title: undefined, new_task_content: undefined, new_task_parent: 'T1' },
+      /new_task_title/,
+    ],
+    [
+      'old syntax',
+      { new_task: TASK, new_task_title: undefined, new_task_content: undefined },
+      /new_task_title.*new_task_content/,
+    ],
+    ['misspelled argument', { new_task_notes: 'forgotten' }, /new_task_notes/],
     ['no message', { message: ' \n' }, /non-blank/],
     ['an existing Task as well', { task: 'T1' }, /not both/],
   ])('leaves neither with %s', async (_, args, reason) => {
     const { w, id, call, last } = await world();
     expect(call('create_task', { title: '先做的', content: '。' }).ok).toBe(true);
     expect(call('open_worker', { name: 'taken', message: 'go' }).ok).toBe(true);
-    const given = { name: 'login-speed', message: '开始吧。', new_task: TASK, ...args };
+    const given = JSON.parse(JSON.stringify({ name: 'login-speed', message: '开始吧。', ...flat, ...args }));
     expect(call('open_worker', given)).toMatchObject({ ok: false, reason: expect.stringMatching(reason) });
     expect(w.coordinators.tasks(id).map((task) => [task.n, task.status])).toEqual([[1, 'todo']]);
     expect(w.coordinators.workers(id).map((worker) => worker.name)).toEqual(['taken']);
@@ -91,7 +182,7 @@ describe('open_worker with new_task', () => {
 
   it('is found by the words of its Task', async () => {
     const { w, id, call, last } = await world();
-    expect(call('open_worker', { name: 'login-speed', message: '开始吧。', new_task: TASK }).ok).toBe(true);
+    expect(call('open_worker', { name: 'login-speed', message: '开始吧。', ...flat }).ok).toBe(true);
     for (const query of ['登录慢', '只查原因']) {
       const { hits } = searchThread(w.db, { coordinatorId: id, input: { query, scope: 'all' }, viewer: 'user' });
       expect(hits.map((hit) => hit.entry.seq)).toEqual([last().seq]);
@@ -139,7 +230,8 @@ describe('quote', () => {
       name: 'login-speed',
       message: '',
       quote: [quote[0]],
-      new_task: { ...TASK, quote: [quote[1]] },
+      ...flat,
+      new_task_quote: [quote[1]],
     });
     expect(opened.ok).toBe(true);
     expect(t.thread().at(-1)!.content.args).toEqual({

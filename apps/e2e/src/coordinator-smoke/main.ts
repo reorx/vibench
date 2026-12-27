@@ -10,7 +10,7 @@ import { SmokeStory } from './story.ts';
 
 const root = fileURLToPath(new URL('../../../../', import.meta.url));
 const usage =
-  '用法：pnpm --filter @vibench/e2e coordinator-smoke [--agent claude|codex|agy] [--model gemini-hydrogen/high] [--output <证据父目录>]';
+  '用法：pnpm --filter @vibench/e2e coordinator-smoke [--agent claude|codex|agy|pi] [--model gemini-hydrogen:high|<提供方>/<型号>:<effort>] [--output <证据父目录>]';
 
 async function main(): Promise<number> {
   const { values } = parseArgs({

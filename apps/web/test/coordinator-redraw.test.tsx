@@ -21,7 +21,7 @@ import {
 } from '@/storybook/coordinator/build.ts';
 import { appStart } from '@/storybook/coordinator/home-demo.ts';
 import { demoStartFailed, routerAt } from '@/storybook/coordinator/work-demo.ts';
-import { playCoordinator } from '@/storybook/fake-server/coordinators.ts';
+import { coordinatorOf, playCoordinator } from '@/storybook/fake-server/coordinators.ts';
 import {
   answerDrafts,
   coordinatorDrafts,
@@ -282,17 +282,23 @@ test('来一条新记录只画它所在的块；状态、新开的 Worker、收�
   await waitFor(() => expect(long.getByRole('button', { name: '收起' })).toHaveAttribute('aria-expanded', 'true'));
 });
 
-test('Coordinator 的 Codex 连不上模型：只有正在处理的那一块换字，时间自己走，不重画任何一块；恢复后写回处理中', async () => {
+const CODEX = { agent: 'codex', model: 'gpt-6.1-sol', effort: null } as const;
+const PI = { agent: 'pi', model: 'openrouter/z-ai/glm-5', effort: null } as const;
+
+test('Coordinator 的 Codex 连不上模型：只有正在处理的那一块换字，时间自己走，不重画任何一块；Pi 的不提 ChatGPT；恢复后写回处理中', async () => {
   // The clock too: it moves only as told.
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
   await opened();
   // The words of the last line, without its button.
   const live = () => document.querySelector(`article[data-block="${LAST}"] .th-live > span:not(.dots)`)?.textContent;
-  const plays = (retrying: { cause: string; since: string } | null) =>
+  const plays = (retrying: { cause: string; since: string } | null, choice: typeof CODEX | typeof PI = CODEX) => {
+    const record = coordinatorOf(server, ID);
+    record.routerChoice = { sessionId: record.demo.work.router.session!.id, choice };
     playCoordinator(server, ID, (demo) => ({
       ...demo,
       work: { ...demo.work, router: { ...demo.work.router, retrying } },
     }));
+  };
   expect(live()).toBe('处理中');
 
   await startCounting();
@@ -307,6 +313,9 @@ test('Coordinator 的 Codex 连不上模型：只有正在处理的那一块换�
   await expect.poll(live, LONG).toBe('连不上 ChatGPT，正在重连 · 3 分钟');
   await settled();
   expect.soft(counts().ThreadPiece, '时钟').toEqual([]);
+
+  plays({ cause: 'unreachable', since: new Date(Date.now() - 65_000).toISOString() }, PI);
+  await expect.poll(live, LONG).toBe('连不上模型服务，正在重连 · 1 分钟');
 
   plays(null);
   await expect.poll(live, LONG).toBe('处理中');

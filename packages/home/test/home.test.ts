@@ -65,6 +65,7 @@ describe('vibenchPaths', () => {
       sshConfig: '/Users/me/.vibench/ssh/config',
       sshGate: '/Users/me/.vibench/ssh-gate',
       logs: '/Users/me/.vibench/logs',
+      perf: '/Users/me/.vibench/logs/perf',
       agy: '/Users/me/.vibench/agy',
       agyAgents: '/Users/me/.vibench/agy-agents',
       coordinators: '/Users/me/.vibench/coordinators',

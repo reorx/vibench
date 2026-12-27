@@ -102,8 +102,10 @@ const args = z.object({
 export function overviewTools(ctx: Ctx) {
   const get: ToolDef = {
     name: 'get_overview_materials',
+    onDemand: true,
     args: z.object({}),
     description: words.get,
+    scope: 'local',
     sideEffect: false,
     handler(tx, context) {
       requested(tx, context);
@@ -112,8 +114,10 @@ export function overviewTools(ctx: Ctx) {
   };
   const write: ToolDef<z.infer<typeof args>> = {
     name: 'write_overview',
+    onDemand: true,
     args,
     description: words.write,
+    scope: 'local',
     sideEffect: true,
     handler(tx, context, input) {
       return writeOverview(tx, context.coordinator.id, requested(tx, context), input);

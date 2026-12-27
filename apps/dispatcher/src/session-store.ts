@@ -13,17 +13,22 @@ import { Database, SQLiteError } from 'bun:sqlite';
 import {
   chmodSync,
   closeSync,
+  constants,
+  copyFileSync,
   existsSync,
   mkdirSync,
   openSync,
   readdirSync,
   readFileSync,
+  readSync,
+  rmSync,
   renameSync,
   statfsSync,
   statSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { totalmem } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { drizzle } from 'drizzle-orm/bun-sqlite';
 import {
@@ -34,6 +39,7 @@ import {
   type DeviceMigration,
   type SessionsDb,
 } from '@vibench/sessions';
+import type { Startup } from './performance.ts';
 import type { Logger } from './log.ts';
 
 /** The store's file name in state_dir. */
@@ -51,6 +57,7 @@ export type DeviceStore =
   | { state: 'unavailable'; reason: string };
 
 export interface DeviceStoreOptions {
+  startup?: Startup;
   log: Logger;
   now?: () => Date;
   /** Tests: other migrations, other triggers to check. */
@@ -58,6 +65,7 @@ export interface DeviceStoreOptions {
   triggers?: readonly string[];
   availableBytes?: (path: string) => number;
   unlink?: (path: string) => void;
+  clone?: (source: string, target: string, flags: number) => void;
 }
 
 // Closing is close(true) throughout: bun:sqlite's close() leaves the connection open (the WAL not checkpointed, the
@@ -117,18 +125,28 @@ function open(path: string, options: DeviceStoreOptions, now: () => Date): OpenS
     throw isCorrupt(error) ? new Corrupt(messageOf(error)) : error;
   }
   try {
+    let readMs: number | undefined;
+    const readOnce = () => {
+      if (readMs !== undefined) return;
+      options.startup?.step('read');
+      readMs = readThrough(path);
+      options.startup?.step('open', readMs);
+    };
     let checkMs: number | undefined;
     if (why) {
       options.log.info('checking the whole device store', { path, bytes: statSync(path).size, why });
+      readOnce();
+      options.startup?.step('check');
       const from = performance.now();
       check(client);
       checkMs = Math.round(performance.now() - from);
+      options.startup?.step('open', checkMs);
     }
     client.exec('PRAGMA journal_mode = WAL');
     client.exec('PRAGMA synchronous = FULL');
     client.exec('PRAGMA busy_timeout = 5000');
     for (const file of storeFiles(path)) if (existsSync(file)) chmodSync(file, 0o600);
-    migrate(client, path, options, now());
+    migrate(client, path, options, now(), readOnce);
     const missing = missingTriggers(client, options.triggers ?? DEVICE_TRIGGER_NAMES);
     if (missing.length) throw new Unavailable(`triggers_missing: ${missing.join(', ')}`);
     const db = drizzle({ client }) as unknown as SessionsDb;
@@ -138,6 +156,7 @@ function open(path: string, options: DeviceStoreOptions, now: () => Date): OpenS
       checked: why !== undefined,
       ...(checkMs !== undefined && { checkMs }),
       ms: Math.round(performance.now() - start),
+      readMs: readMs ?? 0,
     });
     return {
       db,
@@ -205,7 +224,25 @@ function check(client: Database): void {
   if (problems.length) throw new Corrupt(`quick_check: ${problems.join('; ').slice(0, 500)}`);
 }
 
-function migrate(client: Database, path: string, options: DeviceStoreOptions, at: Date): void {
+// Both quick_check and building indexes jump around the whole store. Let the OS cache its pages
+// in disk order first, but only if the file is small enough to stay in memory.
+function readThrough(path: string): number {
+  const bytes = statSync(path).size;
+  if (!bytes || bytes > totalmem() / 2) return 0;
+  const start = performance.now();
+  const fd = openSync(path, 'r');
+  try {
+    const chunk = Buffer.allocUnsafe(8 * 1024 * 1024);
+    while (readSync(fd, chunk, 0, chunk.length, null) > 0) {
+      // Reuse the same buffer throughout.
+    }
+  } finally {
+    closeSync(fd);
+  }
+  return Math.round(performance.now() - start);
+}
+
+function migrate(client: Database, path: string, options: DeviceStoreOptions, at: Date, readOnce: () => void): void {
   const known = options.migrations ?? DEVICE_MIGRATIONS;
   client.exec(`CREATE TABLE IF NOT EXISTS ${DEVICE_MIGRATIONS_TABLE} (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL)`);
   const applied = (client.query(`SELECT name FROM ${DEVICE_MIGRATIONS_TABLE}`).all() as { name: string }[]).map(
@@ -219,7 +256,13 @@ function migrate(client: Database, path: string, options: DeviceStoreOptions, at
   const pending = known.filter((migration) => !applied.includes(migration.name));
   const [first] = pending;
   if (!first) return;
-  if (applied.length) backUp(client, path, first.name, at, options.log);
+  if (applied.length) {
+    options.startup?.step('backup');
+    backUp(client, path, first.name, at, options);
+    options.startup?.step('open');
+    readOnce();
+  }
+  options.startup?.step('migrate');
   client.exec('BEGIN IMMEDIATE');
   try {
     for (const migration of pending) {
@@ -237,20 +280,45 @@ function migrate(client: Database, path: string, options: DeviceStoreOptions, at
       `migration_failed: ${pending.map((migration) => migration.name).join(', ')}: ${messageOf(error)}`,
     );
   }
+  options.startup?.step('open');
   options.log.info('device store migrated', { path, migrations: pending.map((migration) => migration.name) });
 }
 
 /** Keep the latest successful open's most recent migration backup. */
-function backUp(client: Database, path: string, migration: string, at: Date, log: Logger): void {
+function backUp(client: Database, path: string, migration: string, at: Date, options: DeviceStoreOptions): void {
   const backup = `${path}.bak-${compactTime(at)}-before-${migration}`;
+  let cloned = false;
   try {
-    client.query('VACUUM INTO ?').run(backup);
-    // VACUUM INTO makes the file by the umask.
+    if (storeFiles(backup).some(existsSync)) throw new Error('backup already exists');
+    // Only the Dispatcher writes this store. A reader may prevent the last WAL frames from
+    // reaching the main file, in which case SQLite must make the snapshot itself.
+    const checkpoint = client.query('PRAGMA wal_checkpoint(TRUNCATE)').get() as { busy: number };
+    if (checkpoint.busy === 0) {
+      try {
+        (options.clone ?? copyFileSync)(path, backup, constants.COPYFILE_FICLONE_FORCE | constants.COPYFILE_EXCL);
+        cloned = true;
+      } catch {
+        // Not every filesystem supports cloning. Fall back to the original backup below.
+      }
+    }
+    if (cloned) {
+      // The backup must open read-only without its own WAL or shared memory file.
+      const copy = new Database(backup, { readwrite: true, create: false });
+      try {
+        const mode = copy.query('PRAGMA journal_mode = DELETE').get() as { journal_mode: string };
+        if (mode.journal_mode !== 'delete') throw new Error('cannot make a standalone backup');
+      } finally {
+        copy.close(true);
+      }
+      rmSync(`${backup}-shm`, { force: true });
+    } else {
+      client.query('VACUUM INTO ?').run(backup);
+    }
     chmodSync(backup, 0o600);
   } catch (error) {
     throw new Unavailable(`backup_failed: ${backup}: ${messageOf(error)}`);
   }
-  log.info('device store backed up before migrating', { backup });
+  options.log.info('device store backed up before migrating', { backup, cloned });
 }
 
 function pruneBackups(path: string, options: DeviceStoreOptions): void {

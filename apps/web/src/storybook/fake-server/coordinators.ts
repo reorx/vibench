@@ -1,8 +1,15 @@
-import { BUILTIN_PREFERENCE_YAML, guidelineChanges, guidelinesProblem } from '@vibench/prompts';
+import {
+  broadcastResult,
+  globalErrors,
+  BUILTIN_PREFERENCE_YAML,
+  guidelineChanges,
+  guidelinesProblem,
+  modelText,
+} from '@vibench/prompts';
 import { effectivePreference } from '../../../../../packages/coordinator/src/preference/effective.ts';
 import { followPreference } from '../../../../../packages/coordinator/src/preference/follow.ts';
 import { ROUTER_AGENTS } from '../../../../../packages/coordinator/src/preference/router-agents.ts';
-import type { ContextRow, ContextPage } from '@vibench/http';
+import type { ContextMakeup, ContextRow, ContextPage } from '@vibench/http';
 import type { ApiClient } from '@/lib/api/client.ts';
 import type {
   DeckStartInput,
@@ -41,7 +48,7 @@ import type { HeldUpload } from './attachments.ts';
 import { markDocument } from '@vibench/connection/mark-document';
 import { pageBlob, SAMPLE_IMAGE } from './files.ts';
 import { record as activity } from './activities.ts';
-import { workerMessage, itemsOf, systemEvent, userMentions, userTalks } from '../coordinator/build.ts';
+import { routerCall, workerMessage, itemsOf, systemEvent, userMentions, userTalks } from '../coordinator/build.ts';
 import { lastSaid } from '../coordinator/acceptance-pages.ts';
 import { type DemoCoordinator, freshCoordinator } from '../coordinator/home-demo.ts';
 import {
@@ -133,6 +140,7 @@ type Calls = Pick<
   | 'reloadCoordinatorPreference'
   | 'endCoordinator'
   | 'reopenCoordinator'
+  | 'decideCoordinatorTool'
   | 'retryCoordinatorRouter'
   | 'interruptCoordinatorRouter'
 >;
@@ -218,6 +226,38 @@ function pushCoordinator(stage: Stage, id: string): void {
  * sessions got or changed, to those subscribed, and the summary to everyone. `quiet` loses them all,
  * as a dropped connection does.
  */
+/** Mirror coordinator-context.ts makeup: what the server knows of the session, and what its device counts. */
+function makeupOf(stage: Stage, record: DemoCoordinator, sid: string): ContextMakeup {
+  const { id, name, online } = stage.device(record.deviceId);
+  const { session } = routerView(record);
+  const worker = record.demo.work.workers.find(({ sessions }) => sessions.some((held) => held.id === sid));
+  if (sid !== session?.id && !worker) throw notFound();
+  const about = {
+    agent: worker?.agent ?? session!.choice.agent,
+    model: worker ? worker.model : session!.choice.model,
+    effort: worker ? worker.observedEffort : (session!.observedEffort ?? session!.choice.effort),
+    device: { id, name },
+  };
+  if (!online) return { ...about, state: 'offline', usedTokens: null, windowTokens: null };
+  const counted = stage.world.contexts?.[sid];
+  if (counted) return { ...about, ...structuredClone(counted) };
+  const { usedTokens = null, windowTokens = null } = (worker ?? session!).contextUsage ?? {};
+  if (usedTokens === null) return { ...about, state: 'empty', usedTokens, windowTokens };
+  const [start, input, output] = [0.2, 0.05, 0.25].map((share) => Math.round(usedTokens * share)) as [number, number, number];
+  const tokens = usedTokens - start - input - output;
+  return {
+    ...about,
+    state: 'available',
+    usedTokens,
+    windowTokens,
+    start: { tokens: start, parts: [] },
+    input,
+    output,
+    summary: 0,
+    tools: tokens > 0 ? [{ name: 'Bash', calls: 1, tokens, largest: [{ text: 'git status --short', tokens }] }] : [],
+  };
+}
+
 export function playCoordinator(
   stage: Stage,
   id: string,
@@ -549,8 +589,9 @@ function applyFile(
       message: '项目文件 ' + held.files[0]!.path + ' 格式错误（第 ' + line + ' 行）',
     });
   let { routerModel } = input;
-  if (routerModel && !ROUTER_AGENTS.includes(routerModel.agent)) throw invalid('该 Agent 还不能运行 Coordinator');
   const entries = directoryEntries(stage, record.deviceId);
+  const runs = (agent: AgentId) => entries.some((entry) => entry.agent === agent && entry.canRunCoordinator);
+  if (routerModel && !runs(routerModel.agent)) throw invalid('该 Agent 还不能运行 Coordinator');
   const available = (choice: CoordinatorModelChoice) => {
     const entry = entries.find(
       (e) => e.agent === choice.agent && (choice.agent !== 'claude' || e.provider === (provider ?? 'subscription')),
@@ -558,7 +599,7 @@ function applyFile(
     if (entry?.error && (entry.error.code === 'claude_halted' || (choice.agent === 'claude' && provider === 'api')))
       throw apiError({ ...entry.error, status: 409 });
     return (
-      ROUTER_AGENTS.includes(choice.agent) &&
+      runs(choice.agent) &&
       login(entry) === 'ready' &&
       entry?.inspection?.models.some(
         (m) => m.id === choice.model && (choice.effort === null || m.efforts.includes(choice.effort)),
@@ -587,11 +628,10 @@ function applyFile(
   if (features?.worker_messages !== undefined) overrides.push({ path: 'router.workerMessages', by: 'start' });
   if (features?.notify_router !== undefined) overrides.push({ path: 'router.notify', by: 'start' });
   if (routerMode) overrides.push({ path: 'router.readProject', by: 'start' });
-  const text = [choice.agent, choice.model, choice.effort].filter(Boolean).join('/');
   const preference: CoordinatorPreference = {
     ...held,
     router: {
-      models: routerModel ? [{ text, choice: routerModel, problem: null }] : held.router.models,
+      models: routerModel ? [{ text: modelText(choice), choice: routerModel, problem: null }] : held.router.models,
       notify,
       workerMessages,
       contextLimit: held.router.contextLimit,
@@ -916,6 +956,13 @@ export function coordinatorCalls(stage: Stage): Calls {
         }),
         page: async (s) => page(s),
         search: async (input) => page(input.sid, input.query),
+        makeup: (s) => {
+          stage.contextReads.push(s);
+          return stage.answer('inspectContext', () => {
+            signal.throwIfAborted();
+            return makeupOf(stage, coordinatorOf(stage, id), s);
+          });
+        },
         call: async (seq) => find('t' + seq),
         record: async (s, key, cursor = 0) => {
           check(s);
@@ -1447,6 +1494,41 @@ export function coordinatorCalls(stage: Stage): Calls {
         return stopping;
       });
     },
+    decideCoordinatorTool: (id, key, { decision }) =>
+      stage.answer('decideCoordinatorTool', () => {
+        const record = open(stage, id);
+        const request = record.toolConfirmations?.find((r) => r.key === key && r.phase === 'pending');
+        if (!request)
+          throw apiError({ status: 409, code: 'tool_confirmation_expired', message: '确认已失效，请查看最新结果' });
+        record.toolConfirmations = record.toolConfirmations?.filter((r) => r.key !== key);
+        act(id, (demo) => {
+          const { entries, blocks } = demo.work;
+          const args = { instruction: request.instruction, mode: request.preview.mode };
+          const { mode, targets, summary } = request.preview;
+          const call = routerCall(
+            nextSeq(demo),
+            demo.now.toISOString(),
+            blocks.at(-1)?.n ?? null,
+            request.tool,
+            args,
+            [],
+            {
+              result: broadcastResult(
+                mode,
+                targets.map((t) => t.switched),
+                summary,
+              ),
+            },
+          );
+          if (decision === 'reject' && call.kind === 'router.call') {
+            call.rejected = true;
+            call.content = { tool: request.tool, args, rejection: globalErrors.cancelled };
+          }
+          return { ...demo, work: { ...demo.work, entries: [...entries, call] } };
+        });
+        publishChange(stage, record);
+        return { ok: true };
+      }),
     retryCoordinatorRouter: (id) => {
       stage.coordinatorWrites.push({ call: 'retry', id });
       return stage.answer('retryCoordinatorRouter', () => {

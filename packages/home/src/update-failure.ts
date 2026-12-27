@@ -17,7 +17,7 @@ export function failureMessage(run: Pick<UpdateRun, 'kind' | 'from' | 'to'>, fai
   const { code, outcome } = failure;
   if (outcome === 'stuck') return `换回 ${from} 没有成功，现在先用 ${to} 运行。要留下它还是再换回，请在这台 Mac 的终端里选。`;
   if (outcome === 'down')
-    return `${to} 没能正常启动，换回的 ${from} 也没有起来。数据和日志都留着，请在这台 Mac 的终端运行 vibench status。`;
+    return `${to} 没能正常启动，换回的 ${from} 也没有起来。数据和日志都留着，请在这台 Mac 的终端运行 ~/.vibench/bin/vibench status。`;
   if (outcome === 'reverted') return `${to} 没能正常启动，已经自动换回。数据没有变化。`;
   const untouched = `什么都没动，还是 ${from}。`;
   switch (code) {

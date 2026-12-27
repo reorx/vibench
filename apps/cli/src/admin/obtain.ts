@@ -1,6 +1,7 @@
 // Getting a new version and checking it, with the services running (kb/plans/2026-12-23-in-app-update/updater.md P3): the
 // newest public one, which then waits in versions/.ready for the user to restart, or the package a person named. In the
 // updater's process or the terminal's, under the lock, with every step in run/update.json.
+import { CLI } from '../display-command.ts';
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { at, Interrupted, type AdminContext } from './context.ts';
@@ -77,6 +78,6 @@ async function download(ctx: AdminContext, progress: Progress, options: Obtainin
 export function earlierVersionFirst({ manifest }: PublicRelease, from: string): string | undefined {
   const { minUpgradeFrom } = manifest;
   return minUpgradeFrom && Bun.semver.order(from, minUpgradeFrom) < 0
-    ? `请先用 vibench upgrade --from <包> 升到 ${minUpgradeFrom}`
+    ? `请先用 ${CLI} upgrade --from <包> 升到 ${minUpgradeFrom}`
     : undefined;
 }

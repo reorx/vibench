@@ -3,7 +3,7 @@ import type { Item } from '@vibench/http';
 import type { SessionsApi } from '@vibench/sessions';
 import type { WebEvent, WebEventBus } from '../bus.ts';
 import type { Logger } from '../logger.ts';
-import type { StallWatch } from '../stalls.ts';
+import type { StallWatch } from '@vibench/perf';
 import type { CoordinatorService } from './coordinators.ts';
 
 export type CoordinatorPushSchedule = (flush: () => void) => () => void;

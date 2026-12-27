@@ -3,7 +3,7 @@
 # same interfaces the web uses. Only as `run.sh [--launchd] /bin/bash <this file> <scenario>`: host.sh and launchctl.py
 # refuse to work outside of the sandbox. Every scenario starts the host's two services and the package site, and stops
 # them again; the data stays for the next one. In this order, about a minute each:
-#   install   9.9.0, one session that was told a word
+#   install   9.9.0, or the version named; one session that was told a word
 #   web       check, 10 downloads at once, services untouched, nothing left running; both services stopped and started
 #             (what a login does): still ready. 10 restarts at once in the middle of a turn → 9.9.1, the session goes on
 #   bad       9.9.2, whose Dispatcher ends after it migrated the sessions: back to 9.9.1 by itself
@@ -11,6 +11,15 @@
 #   killrun   restart into 9.9.3, the updater killed while it starts: back to 9.9.1 by itself
 #   terminal  `vibench upgrade` at a terminal that is closed once the restart has begun → 9.9.3
 #   session   `vibench upgrade --from` by a session's agent, which the update ends → 9.9.4
+# From a version before the colon, in this order on a host of their own, after `install 9.8.0`:
+#   old       both coordinator.yaml written as that version has them, opus/high; a Coordinator `main` with a Worker
+#   oldbad    9.9.2: back to 9.8.0 by itself, nobody has written to the files
+#   colon     9.9.1: the files say opus:high, the same models come out of them, `main` goes on
+#   back      `vibench rollback`: 9.8.0, the files byte for byte as they were; then 9.9.1 again
+#   pi        the same rollback while a Worker of Pi is in the middle of a turn; then 9.9.1 again
+#   cut       the same rollback, killed once 9.8.0 is in place and starts: 9.9.1 again by itself, with the Worker of Pi
+#   pihung    as `pi`, but the Dispatcher does not stop and is killed: its sessions still say that they run
+#
 #   probe     the short one for --launchd: download, restart, killed while it starts, back; then through → next version
 #   open      after `install`, for a browser outside of the sandbox: the host stays up at http://127.0.0.1:51980 (probe,
 #             walk-password-1) until it is told to stop, a line at a time: echo 'offer 9.9.1' > /private/tmp/vb-w3/tell
@@ -106,6 +115,73 @@ download() { # version, how many times at once
   check '.ready is whole' ready_whole
 }
 
+config() { python3 "$S/config.py" "$@"; }
+begins_at() { # version: what follows makes no sense on another
+  is_current "$1" || { echo "  ✗ it does not run $1"; exit 1; }
+}
+in_store() { python3 "$S/dbs.py" sessions | grep -q "$1"; } # "pi running"
+# A Dispatcher older than its store says so in its log and opens no session at all.
+store_opens() { ! grep -q store_ahead "$H/logs/dispatcher.log"; }
+# What comes out of the configuration, whichever way it is written, and of what `main` keeps; Pi's entries apart, which
+# a version before Pi passes over.
+models() { walk models main | grep -v ' # pi/' | sed 's/ # .*//'; }
+same_models() { models > "$R/$SCENARIO-models.txt"; cmp "$R/models.txt" "$R/$SCENARIO-models.txt"; }
+ASKED=0
+goes_on() { # After a rollback the device sends again what was said since the update: an answer is told by its mark.
+  ASKED=$((ASKED + 1))
+  must walk coordinator tell main "还记得吗 $SCENARIO-$ASKED"
+  must walk until "$SCENARIO-${ASKED}：.*记得：蓝鲸" 30
+}
+opens() { # name: a new Coordinator, by the project's own configuration
+  must walk coordinator open "$1" project-own '记住 白鲸' > "$R/opened.txt"
+  cat "$R/opened.txt"
+  check 'a new Coordinator runs on the first model of its project' grep -q 'runs on claude claude-opus-5-6 max' "$R/opened.txt"
+}
+worker() { # Coordinator, name, its model as open_worker takes it, what it is told
+  must walk coordinator tell "$1" "工具 open_worker {\"name\":\"$2\",$3,\"message\":\"$4\"}"
+  must walk until '工具说：Accepted' 15
+  must walk coordinator worker "$1" "$2"
+}
+to_colon() { # from 9.8.0
+  download 9.9.1 1
+  must walk update restart 9.9.1
+  settled 9.9.1 'current 9.9.1 .*succeeded' 60
+}
+pi_knows() { # Coordinator: its Worker of Pi was told a word, and waits
+  walk models | grep ' # pi/'
+  check 'pi/opus:high is Opus 5.6 of Pi' eval "walk models | grep -qx 'project-own worker: pi anthropic/claude-opus-5-6 high # pi/opus:high'"
+  opens "$1"
+  worker "$1" seal '"model":"pi/opus:high"' '记住 海豹'
+  must walk until '记住了 海豹' 15
+}
+pi_works() { # Coordinator: its Worker of Pi is in the middle of a turn that outlasts the rollback
+  pi_knows "$1"
+  must walk coordinator tell "$1" '工具 message_worker {"name":"seal","message":"慢 200"}'
+  must walk until '工具说' 15
+  must walk coordinator worker "$1" seal
+  must walk until 'sleep 200' 15
+  check "the device's store says that Pi runs" in_store 'pi running'
+}
+roll_back() {
+  host vibench rollback --yes > "$R/$SCENARIO-rollback.txt" 2>&1 || { echo '  ✗ vibench rollback failed'; FAILED=1; }
+  cat "$R/$SCENARIO-rollback.txt"
+  settled 9.8.0 'current 9.8.0 ' 20
+  for file in home/.agents project-own/.agents; do
+    check "it says that it wrote to $file/coordinator.yaml" grep -q "$R/$file/coordinator.yaml（" "$R/$SCENARIO-rollback.txt"
+  done
+  check 'both files are as they were, byte for byte' config is slash
+  check 'the same models come out' same_models
+  check 'its Dispatcher can open the store' store_opens
+  goes_on
+}
+killed() { grep -c SIGKILL "$H/logs/dispatcher.log"; }
+no_pi() { # The Worker went with the database; its process must have gone too, and what Pi keeps of it is Pi's.
+  walk coordinator list
+  check 'no session of Pi runs' eval '! in_store "pi running"'
+  check 'no process of Pi is left' until_true 10 eval '! /bin/ps -axo command= | grep -F "$R/bin/pi " | grep -qvF "grep -F"'
+  check "Pi's own file of the session is still there" grep -rq '海豹' "$R/home/.pi/agent/sessions"
+}
+
 SCENARIO=${1:-}
 TOLD=''
 # PIPE: with `| tee`, Ctrl-C ends the one that reads this too, and the first line said would end this shell.
@@ -114,20 +190,24 @@ trap interrupted INT TERM HUP
 case $SCENARIO in
   install)
     [ -e "$H" ] && { echo "$R is not empty"; exit 1; }
-    mkdir -p "$R/bin" "$R/project" "$R/tmp" "$H/run" "$PLISTS"
+    mkdir -p "$R/bin" "$R/project" "$R/project-own" "$R/tmp" "$H/run" "$PLISTS"
     # Neither the node of this Mac nor the account's folder is the same everywhere.
-    { echo "#!$(command -v node)"; tail -n +2 "$S/fake-claude.mjs"; } > "$R/bin/claude"; chmod +x "$R/bin/claude"
+    for name in claude pi; do
+      { echo "#!$(command -v node)"; tail -n +2 "$S/fake-$name.mjs"; } > "$R/bin/$name"; chmod +x "$R/bin/$name"
+    done
     ACCOUNT=$(/usr/bin/id -P | cut -d: -f9)
     [ -x "$ACCOUNT/.local/bin/uv" ] && ln -sf "$ACCOUNT/.local/bin/uv" "$R/bin/uv"
     host claude --version
-    host sh "$S/../../../deploy/release/install.sh" --package "$(package 9.9.0)" --no-setup 2>&1 | tail -4
+    host sh "$S/../../../deploy/release/install.sh" --package "$(package "${2:-9.9.0}")" --no-setup 2>&1 | tail -4
     printf 'version = 1\n[server]\nport = 51979\nweb_port = 51980\n[update]\nmanifest_url = "http://127.0.0.1:51981/release.json"\n' > "$H/config.toml"
     chmod 600 "$H/config.toml"
     echo '{"portless":"declined"}' > "$H/run/setup.json"
     serve none
     printf 'probe\nwalk-password-1\nwalk-password-1\n3\n' | host vibench setup --claude-proxy none 2>&1 | tail -30
     host git config --global user.name probe; host git config --global user.email probe@example.invalid
-    (cd "$R/project" && host git init -q -b main . && echo '# probe' > README.md && host git add README.md && host git commit -qm init)
+    for folder in project project-own; do
+      (cd "$R/$folder" && host git init -q -b main . && echo '# probe' > README.md && host git add README.md && host git commit -qm init)
+    done
     until_true 40 answers
     must walk start '记住 蓝鲸'
     walk update
@@ -214,6 +294,107 @@ case $SCENARIO in
     [ $FAILED = 0 ] && must walk until '记得：蓝鲸' 30
     tail -5 "$(ls -t "$H"/logs/upgrade-*.log | head -1)"
     ;;
+  old)
+    begins_at 9.8.0
+    serve none; start
+    config write
+    must walk coordinator open main project '记住 蓝鲸'
+    # As both versions take a model: before the colon it had to be written out.
+    worker main helper '"agent":"claude","model":"claude-sonnet-5","effort":"high"' '记住 海豚'
+    must walk until '记住了 海豚' 15
+    opens before
+    walk models main
+    models > "$R/models.txt"
+    check 'every entry is read' eval "[ \$(grep -c claude '$R/models.txt') = 16 ]"
+    ;;
+  oldbad)
+    begins_at 9.8.0
+    serve 9.9.2; start
+    download 9.9.2 1
+    must walk update restart 9.9.2
+    settled 9.8.0 'current 9.8.0 .*failed.*start_dispatcher reverted' 150
+    check 'nobody has written to the files' config is untouched
+    check 'they are as they were' config is slash
+    check 'the same models come out' same_models
+    goes_on
+    ;;
+  colon)
+    begins_at 9.8.0
+    serve 9.9.1; start
+    to_colon
+    # At once: it waits until both files are done.
+    opens colon
+    check 'both files have the colon, and nothing else is changed' config is colon
+    walk models main
+    check 'the same models come out' same_models
+    goes_on
+    must walk coordinator worker main helper
+    ;;
+  back)
+    begins_at 9.9.1
+    serve 9.9.1; start
+    roll_back
+    opens back
+    echo '--- once more to the colon'
+    to_colon
+    check 'both files have the colon' until_true 10 config is colon
+    check 'the same models come out' same_models
+    goes_on
+    ;;
+  pi)
+    begins_at 9.9.1
+    serve 9.9.1; start
+    config add-pi
+    pi_works pod
+    roll_back
+    no_pi
+    walk models | grep ' # pi/'
+    opens passed
+    echo '--- once more to the colon'
+    to_colon
+    check 'both files have the colon' until_true 10 config is colon
+    check 'the same models come out' same_models
+    goes_on
+    ;;
+  cut) # after `pi`, which leaves the entry in the file
+    begins_at 9.9.1
+    serve 9.9.1; start
+    pi_knows pod1
+    # Not through host(): this is then the process of vibench itself.
+    "$S/host.sh" vibench rollback --yes > "$R/cut-rollback.txt" 2>&1 & ROLLBACK=$!
+    until_true 5 eval '/bin/ps -o command= -p "$ROLLBACK" | grep -q "vibench rollback"' ||
+      { echo "  ✗ $ROLLBACK is not the rollback"; stop; exit 1; }
+    must until_true 40 in_phase starting
+    # Once the Server's job is there, somebody sees that it was cut short. It is done a second or two after that.
+    must until_true 10 eval '[ -n "$(pid_of server)" ]'
+    check 'runs 9.8.0 for now' is_current 9.8.0
+    kill -KILL "$ROLLBACK"; wait "$ROLLBACK" 2> /dev/null
+    cat "$R/cut-rollback.txt"
+    settled 9.9.1 'current 9.9.1 .*rollback .*failed.*crashed reverted' 90
+    check 'both files still have the colon' config is colon
+    check 'the same models come out' same_models
+    check 'its Dispatcher can open the store' store_opens
+    check 'the sessions of Pi are in the store again' in_store '^pi '
+    walk coordinator list
+    must walk coordinator tell pod1 '工具 message_worker {"name":"seal","message":"还记得吗"}'
+    must walk until '工具说' 15
+    must walk coordinator worker pod1 seal
+    must walk until '第 [0-9]+ 句。记得：海豹' 30
+    goes_on
+    ;;
+  pihung) # after `pi`, which leaves the entry in the file
+    begins_at 9.9.1
+    serve 9.9.1; start
+    pi_works pod2
+    HUNG=$(sed -n 's/.*"pid": *\([0-9]*\).*/\1/p' "$H/run/boot/dispatcher.json")
+    /bin/ps -o command= -p "$HUNG" | grep -F "$H/" | grep dispatcher || { echo "  ✗ $HUNG is not its Dispatcher"; stop; exit 1; }
+    KILLED=$(killed)
+    kill -STOP "$HUNG"
+    roll_back
+    check 'it had to be killed' [ "$(killed)" -gt "$KILLED" ]
+    no_pi
+    opens passed2
+    ;;
   probe) # current version, the next one
     serve "$3"; start
     is_current "$2" || { echo "it does not run $2"; FAILED=1; }
@@ -253,7 +434,7 @@ case $SCENARIO in
     exec 8>&-
     FAILED=0 # What was tried is for the one at the browser to judge; here only whether all of it ends.
     ;;
-  *) echo 'walk.sh install|web|bad|killdl|killrun|terminal|session|probe <current> <next>|open [version]' >&2; exit 64 ;;
+  *) echo 'walk.sh install [version]|web|bad|killdl|killrun|terminal|session|old|oldbad|colon|back|pi|cut|pihung|probe <current> <next>|open [version]' >&2; exit 64 ;;
 esac
 python3 "$S/dbs.py"
 stop

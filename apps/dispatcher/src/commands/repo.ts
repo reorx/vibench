@@ -1,7 +1,7 @@
 import { realpathSync, statSync } from 'node:fs';
 import type { CommandPayload, ResultPayload } from '@vibench/protocol';
 import { CommandError } from '../errors.ts';
-import { gitQuery, statusEntries } from '../git.ts';
+import { gitQuery, outsideRepository, statusEntries } from '../git.ts';
 
 export async function repoValidate({ path }: CommandPayload<'repo.validate'>): Promise<ResultPayload<'repo.validate'>> {
   if (!statSync(path, { throwIfNoEntry: false })?.isDirectory()) {
@@ -10,7 +10,7 @@ export async function repoValidate({ path }: CommandPayload<'repo.validate'>): P
   const dir = realpathSync(path);
   const toplevel = await gitQuery(path, ['rev-parse', '--show-toplevel']);
   if (toplevel.exitCode !== 0) {
-    if (toplevel.stderr.includes('not a git repository')) return { dir, gitRoot: null, currentBranch: null };
+    if (outsideRepository(toplevel)) return { dir, gitRoot: null, currentBranch: null };
     throw new CommandError('git_failed', 'cannot locate repository', toplevel.stderr);
   }
 
@@ -98,7 +98,7 @@ export async function repoCommits({
     throw new CommandError('path_not_found', 'directory does not exist');
   const probe = await gitQuery(path, ['rev-parse', '--git-dir']);
   if (probe.exitCode) {
-    if (probe.stderr.includes('not a git repository')) return { commits: [], more: 0 };
+    if (outsideRepository(probe)) return { commits: [], more: 0 };
     throw new CommandError('git_failed', 'cannot inspect repository', probe.stderr);
   }
   const identity = await gitQuery(path, ['config', '--get', 'user.email']);

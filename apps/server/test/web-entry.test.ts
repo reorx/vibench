@@ -73,7 +73,7 @@ it('安装版 Web 在页面和 API 分流之前拒绝不支持的 Host', async (
       if (method === 'HEAD') expect(body).toBe('');
       else if (api) expect(JSON.parse(body).error.code).toBe('web_host_forbidden');
       else {
-        expect(body).toContain('vibench config set server.web_bind');
+        expect(body).toContain('~/.vibench/bin/vibench config set server.web_bind');
         for (const name of ['localhost', '127.0.0.1']) expect(body).toContain(`http://${name}:${webPort}`);
       }
     }

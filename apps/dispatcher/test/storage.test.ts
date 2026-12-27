@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { StorageMeter } from '../src/commands/storage.ts';
 
-test('physical blocks, external roots, hard links, per-session payloads and only the three known records', async () => {
+test('physical blocks, external roots, hard links, per-session payloads and only the known records', async () => {
   const home = mkdtempSync(join(tmpdir(), 'storage-'));
   const root = join(home, 'root');
   const stateDir = join(root, 'dispatcher/a');
@@ -30,7 +30,7 @@ test('physical blocks, external roots, hard links, per-session payloads and only
     db.exec(`create table as_sessions(id,agent,agent_session_id,transcript_path);
       create table as_events(session_id,payload);
       create table as_items(session_id,data,detail);
-      insert into as_sessions values('a','agy','abc',null),('b','codex','def',null),('c','claude','ghi','${home}/ghi.jsonl'),('d','agy','../other',null);
+      insert into as_sessions values('a','agy','abc',null),('b','codex','def',null),('c','claude','ghi','${home}/ghi.jsonl'),('d','agy','../other',null),('e','pi','jkl','${home}/.pi/agent/sessions/x/1_jkl.jsonl'),('f','pi','mno','sessions/mno.jsonl');
       insert into as_events values('a','你'),('a','1');
       insert into as_items values('a','hello','!');`);
     db.close();
@@ -45,6 +45,7 @@ test('physical blocks, external roots, hard links, per-session payloads and only
     ])
       file(join(agy, path));
     file(join(home, '.codex/sessions/2026/01/01/rollout-2026-def.jsonl'));
+    file(join(home, '.pi/agent/sessions/x/1_jkl.jsonl'));
     file(join(home, 'ghi.jsonl'));
     file(join(home, 'ghi/a'));
     const meter = new StorageMeter(
@@ -67,7 +68,7 @@ test('physical blocks, external roots, hard links, per-session payloads and only
     expect(entries.find((x) => x.path.endsWith('/current'))?.bytes).toBe(0);
     expect(store?.bytes).toBe(lstatSync(join(stateDir, 'sessions.sqlite')).size);
     expect(store?.sessions[0]).toMatchObject({ id: 'a', eventBytes: 4, itemBytes: 6 });
-    expect(store?.sessions.map((s) => s.agentBytes)).toEqual([size * 4, size, size * 2, null]);
+    expect(store?.sessions.map((s) => s.agentBytes)).toEqual([size * 4, size, size * 2, null, size, null]);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

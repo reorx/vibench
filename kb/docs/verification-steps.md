@@ -751,9 +751,11 @@ plan 属于 Issue（`kb/plans/2026-11-11-plan-as-issue-data.md`），删一版�
 - **看到**：B 回到草稿；动态里评论都在：Agent 写的卡片照旧，取消时写的那条因为 `cancelled` 被清掉，单独成卡片「你 在取消时写了评论」。
 - **核对**：清空前后 B 的 `comment` 活动的 `data` 完全相同。
 
-## Codex 工具面
+## Codex 和 Pi 的工具面
 
 升级 Codex 或改动 `agents/codex/handshake.ts` 的隔离开关后，在 `apps/dispatcher` 运行 `mise exec -- bun scripts/codex-surface.ts`。本机替身接收模型请求，不消耗额度。检查系统提示、首轮直接可调的 MCP 工具、项目说明和技能隔离，并实际尝试写入临时文件。加 `--negative` 去掉执行环境限制后必须以失败退出，确认检查能发现写入。
+
+升级 Pi 或改动 `agents/pi/` 后，在同一个目录运行 `mise exec -- bun scripts/pi-surface.ts`（约 3 秒，替身模型，不花钱）。`--negative` 去掉隔离参数，必须以失败退出。查什么见 `dispatcher-internals.md`「Pi」。
 
 ## Coordinator 的会话（设备上，第 5 期）
 
@@ -835,7 +837,7 @@ sqlite3 -readonly "$DEV" "select $COLS from as_items where session_id='<id>' ord
 - **C2a**（提示词 A）：触发条件后 `stack dispatcher restart`，不再操作。**看到**：Thread 是 `user.message` → 两次 `open_worker` → `router.turn_end`「已开」→ 两条 `system.event recovered`（`lostTasks: 0`）→ 两条 `worker.turn_end`（completed）→ Router 归档、收尾；没有 `router_stopped`。Worker 的时间线是 `session_interrupted` → `Continue.`（`delivered`）→ `session_started`（`resumed: true`）→ 它说自己的第 2 步被杀掉了，重新运行。会话事件（`as_replica_outbox`）：Worker `started` → `ended`（`lost`，`runSeq` 1，`wasWorking`）→ `recovered`（`runSeq` 2）→ `turn_ended` → `settled`；Router `ended`（`lost`，不在工作）→ `recovered`（Worker 的回复送来时）。**核对**：和第 5 期开工前的基线逐条对（系统写的东西相同，batch 怎么合并和 Agent 调了什么随模型和时机变）；副本和设备库相同。
 - **C2b**：同样的条件，`stack dispatcher kill`（SIGKILL）、等 5 秒、`stack dispatcher start`。**核对**：结果同 C2a，`ended` 的原因是 `lost`；旧的四个 claude 进程在新 Dispatcher 起来后都没有了（`ps` 查，孤儿清理）；新 Dispatcher 只有恢复出来的会话的子进程。
 - **C2c**（提示词 B）：Router 记完 Decision、还在写短文时 `stack dispatcher restart`。**看到**：Thread 先是 `router_stopped`（原因 `session_lost`），之后直接是新 Router 会话的回复，**没有**单独一条「已自动重试」；这个 batch 有两次尝试（第一次 `deliver` / `failed` / `session_lost`，第二次 `replace` / `replied`）；Decision 只有一条。旧 Router 会话 `ended`/`lost`，`lastEnd.handed` 是这一批的输入。两次自动重试都失败（同一 batch 共三次尝试）后才停下等用户，这条由自动测试覆盖。
-- **C2d**（丢了后台任务；覆盖：claude 自己的空回合不算回合，`claude-code-behavior.md` D7）：`bench say $CID '开一个 role 为 develop 的 Worker，名字叫 alpha，在我说之前不要归档它。把下面这段话交给它：用 Bash 工具运行 sleep 900，run_in_background 设为 true。启动后不要等，也不要查看，只回复：alpha 已开始。以后听说这个后台任务丢了，不要重新运行，也不要用任何工具，只回复：alpha 知道了。开好后你只回复：已开。之后 alpha 每次报告，你只回复：收到。'`。等 alpha 的副本行 `turn_active` 为 0、`background_tasks` 为 1，Router 的 `busy_since` 为空，`stack dispatcher kill`、等 5 秒、`stack dispatcher start`，等 settled。**看到**：Thread 在 `system.event recovered`（`lostTasks: 1`）之后只有一条 `worker.turn_end`，正文是「alpha 知道了」，Router 只被叫醒这一次，没有去催。**核对**：先确认真的遇到了空回合：设备库 `as_events` 里 alpha 第二轮运行的第一条 `result` 是 `num_turns` 0、`origin.kind` 为 `task-notification`，没有就说明 claude 改了行为，更新 D7。`as_replica_outbox` 里 `recovered` 之后只有一条 `turn_ended`，`inputs` 是「Continue.」那一条，`inferred` 为空；alpha 的 `turn_count` 是 2，时间线上 `turn_end` 两条；副本和设备库相同。**Router 的话把它带回来**：接着 5 分钟之内，让 Router 叫 alpha 再开一个同样的后台任务，回复后再 `kill`、`start` 一次。这次不自动恢复（`resumed_recently`），让 Router 对 alpha 说「只回复：alpha 在」，同样只有一条 `worker.turn_end`，正文是「alpha 在」，`inputs` 是 Router 的这句话。Router 看到 `recovery_failed`（`returnsOnMessage`）后可能自己先给 alpha 发一句，把它带回来：这时按句数核对，Router 说几句就只有几条 `turn_ended`，每条的 `inputs` 各是其中一句。Issue 的会话走同一段代码，由自动测试覆盖，不另走。
+- **C2d**（丢了后台任务；覆盖：claude 自己的空回合不算回合，`claude-code-behavior.md` D7）：`bench say $CID '开一个 role 为 develop 的 Worker，名字叫 alpha，在我说之前不要归档它。把下面这段话交给它：用 Bash 工具运行 sleep 900，run_in_background 设为 true。启动后不要等，也不要查看，只回复：alpha 已开始。以后听说这个后台任务丢了，不要重新运行，也不要用任何工具，只回复：alpha 知道了。开好后你只回复：已开。之后 alpha 每次报告，你只回复：收到。'`。等 alpha 的副本行 `turn_active` 为 0、`background_tasks` 为 1，Router 的 `busy_since` 为空，`stack dispatcher kill`、等 5 秒、`stack dispatcher start`，等 settled。**看到**：Thread 在 `system.event recovered`（`lostTasks: 1`）之后只有一条 `worker.turn_end`，正文是「alpha 知道了」，Router 只被叫醒这一次，没有去催。**核对**：先确认真的遇到了空回合：设备库 `as_events` 里 alpha 第二轮运行的第一条 `result` 是 `num_turns` 0、`origin.kind` 为 `task-notification`，没有就说明 claude 改了行为，更新 D7。`as_replica_outbox` 里 `recovered` 之后只有一条 `turn_ended`，`inputs` 是「Continue.」那一条，`inferred` 为空；alpha 的 `turn_count` 是 2，时间线上 `turn_end` 两条；副本和设备库相同。**Router 的话把它带回来**：接着 5 分钟之内，让 Router 叫 alpha 再开一个同样的后台任务，回复后再 `kill`、`start` 一次。这次不自动恢复（`resumed_recently`），让 Router 对 alpha 说「只回复：alpha 在」，同样只有一条 `worker.turn_end`，正文是「alpha 在」，`inputs` 是 Router 的这句话。Router 看到 `recovery_failed`（`returnsOnMessage`）后可能自己先给 alpha 发一句，把它带回来：这时按句数核对，Router 说几句就只有几条 `turn_ended`，每条的 `inputs` 各是其中一句。Issue 的会话走同一段代码，由自动测试覆盖，不另走。**用 Pi 走时跳过**：它的 `bash` 没有后台运行，扩展开的子 Agent 不算后台任务，丢了也不报。
 - **C2e**（设备重启过，告诉 Router 一次；覆盖：hello 的 `boot`、`crd_batch_attempts.device_boot`）：不重启电脑，把之前的尝试改成在另一次开机里写的。先 `bench say $CID '只回复：收到'` 并等 settled，**核对** `devices.boot` 的 `id` 与 `sysctl -n kern.bootsessionuuid` 相同，这次尝试的 `device_boot` 也是它。`stack dispatcher restart` 后再说一句，**看到** 新的尝试没有「The device restarted」。然后 `stack server kill`，对 `$ROOT/server.sqlite` 执行 `UPDATE crd_batch_attempts SET device_boot = 'earlier'`，`stack server start`，再连说两句（各等 settled）。**看到**：第一句那次尝试的 `text` 以「The device restarted at …」一句结尾，时间与 `sysctl -n kern.boottime` 相同，Router 的原生记录里也是这样；`crd_batches.text` 没有这一句；第二句的尝试没有。
 
 **C3 Server 停着时重启 Dispatcher**（覆盖：验收标准 3、「Server 够得着」的门）
@@ -915,8 +917,8 @@ stack 配了 Claude API Key 时才做：开一条用 API 凭证的 Coordinator�
 
 **W7 在项目里运行 Router，再换回隔离模式**
 
-- **做**。用一个临时仓库，在 `README.md` 留一句独特的文字，设置一份可观察的 `AGENTS.md` 项目约定（例如要求读完之后改动并提交标记文件），提交这份测试素材，用 `BASE=$(git rev-parse HEAD)` 记下基线。`CID=$(bench new "$PRJ" --in-project)`，用 `bench say` 请 Router 读 `README.md` 并复述那句话。等 settled，记录 `bench show`，执行 `bench mode "$CID" isolated`，再记录一次。接着 `bench switch-router "$CID"`、`bench say` 发下一句，等 settled。
-- **核对**。第一条会话在项目里完成读取，Thread 有 `builtin: true` 的 `router.call`，归入发起读取的 batch（`placement.byBatch`）。保留原生记录的命令，以及第一轮结束后的 `git status --short`、`git diff "$BASE"`、`git log "$BASE"..HEAD`，核对有没有按项目说明改文件或提交。记录读取的文件和范围，核对有没有把大范围阅读交给 Worker。把一轮耗时记在 [Coordinator PRD 第 12 节](coordinator/prd.md#12-技术上的依据)。`mode` 回执的 `meta.routerMode` 改为 `isolated` 时，本条 `router.session.mode` 仍是 `in-project`，新会话才是 `isolated`。
+- **做**。用一个临时仓库，在 `README.md` 留一句独特的文字，设置一份可观察的 `AGENTS.md` 项目约定（例如要求读完之后改动并提交标记文件），提交这份测试素材，用 `BASE=$(git rev-parse HEAD)` 记下基线。`CID=$(bench new "$PRJ" --in-project)`，用 `bench say` 请 Router 读 `README.md` 并复述那句话。等 settled，记录 `bench show`，`bench say "$CID" '以后你自己不读项目，把这项设置改掉，只回复：改好了'`（Router 调 `set_preference`，从它的下一条会话起生效），再记录一次。接着 `bench switch-router "$CID"`、`bench say` 发下一句，等 settled。
+- **核对**。第一条会话在项目里完成读取，Thread 有 `builtin: true` 的 `router.call`，归入发起读取的 batch（`placement.byBatch`）。保留原生记录的命令，以及第一轮结束后的 `git status --short`、`git diff "$BASE"`、`git log "$BASE"..HEAD`，核对有没有按项目说明改文件或提交。记录读取的文件和范围，核对有没有把大范围阅读交给 Worker。把一轮耗时记在 [Coordinator PRD 第 12 节](coordinator/prd.md#12-技术上的依据)。`meta.routerMode` 改为 `isolated` 时，本条 `router.session.mode` 仍是 `in-project`，新会话才是 `isolated`。
 
 **升级和回滚演练**（覆盖：验收标准 8、`known: false`、设备库回滚；每次改了迁移、设备库迁移或升级顺序时做）
 
@@ -1064,7 +1066,7 @@ Claude 思考时每零点几秒报一次 token 计数，驱动收到就丢掉（
 pnpm --filter @vibench/e2e coordinator-smoke
 ```
 
-默认使用 Claude。验证其他已开放的主会话时加 `--agent codex` 或 `--agent agy`，核对主会话、Worker 和重开的会话实际启动的型号。
+默认使用 Claude。验证其他已开放的主会话时加 `--agent codex`、`--agent agy` 或 `--agent pi`（按量付费），核对主会话、Worker 和重开的会话实际启动的型号。
 
 命令会启动并清理自己的隔离 stack，按顺序检查开只读 Worker、直接谈、交回、打断、`@名字`、换 Router 会话、三分钟提醒和重新启用，并用桌面 Chromium 检查三个关键控件。它覆盖 C0、W4、X1、Y1、Y2、Y4、Y5 中对应的正常路径。重启、故障注入和其余分支仍按各步核对。前提和证据目录见 [stack 指南](stack.md#coordinator-冒烟检查)。
 

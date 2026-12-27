@@ -1,0 +1,10 @@
+{
+  "kind": "command",
+  "id": "cmd_fs",
+  "name": "fs.replace",
+  "payload": {
+    "path": "demo/settings.yaml",
+    "sha256": "b16d92ba8b4da10dd310f0864d2bb5086c6b9b7836eecbcccb82e4fe27f086ca",
+    "content": "# 说明\nroles: { writer: {} }\n"
+  }
+}

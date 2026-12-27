@@ -194,6 +194,13 @@ describe('the environment, rebuilt from a whitelist', () => {
     expect(childEnv('server', plist, {})).not.toHaveProperty('VIBENCH_PROCESS_TYPE');
   });
 
+  test('only the Server receives the explicit sampler kill switch', () => {
+    const off = { VIBENCH_PERF_SAMPLER: 'off' };
+    expect(childEnv('server', off, {})).toEqual(off);
+    expect(childEnv('server', { VIBENCH_PERF_SAMPLER: 'typo' }, {})).toEqual({});
+    expect(childEnv('dispatcher', off, {})).toEqual({});
+  });
+
   test('the Dispatcher: also SHELL and SSH_AUTH_SOCK, agent_env, and VIBENCH_HOME only for a non-default home', () => {
     const agentEnv = { HTTPS_PROXY: 'http://127.0.0.1:7897', CODEX_HOME: '/c' };
     const expected = {
@@ -245,6 +252,7 @@ describe('the environment, rebuilt from a whitelist', () => {
         'VIBENCH_CLAUDE_API_LOOPBACK',
         'VIBENCH_COOKIE_SECURE',
         'VIBENCH_DB_PATH',
+        'VIBENCH_PERF_DIR',
         'VIBENCH_DEVICE_BINARIES_DIR',
         'VIBENCH_DIRECT_PORT',
         'VIBENCH_HOST',
@@ -465,7 +473,7 @@ describe('waiting for what a service needs', () => {
     expect(await run(home, 'server', listed)).toBe(0);
     expect(listed.calls).toEqual(['portless list NO_COLOR=1 in-time']);
     expect(log(home)).toContain(
-      'vibench: portless: vibench-test.localhost 已经指向 localhost:4621，没有覆盖；换名字用 vibench config set portless.name <名字>',
+      'vibench: portless: vibench-test.localhost 已经指向 localhost:4621，没有覆盖；换名字用 ~/.vibench/bin/vibench config set portless.name <名字>',
     );
 
     // Already ours: nothing to do.

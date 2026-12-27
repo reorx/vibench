@@ -14,6 +14,7 @@
     <a class="wordmark" href="/">VIBENCH</a>
     <nav>
       <a href="/docs/">文档</a>
+      <a href="/blog/">博客</a>
       <a href="https://github.com/reorx/vibench">GitHub</a>
       <a class="kb go sm" href="/#install">安装</a>
     </nav>
@@ -44,13 +45,13 @@
   <main>
     <article>
       <h1>升级</h1>
-      <p>有新版时，在网页上点一下就能更新，电脑和手机都行。1.3.1 和更早的版本还没有这个按钮，先在 Mac 的终端运行一次 <code>vibench upgrade</code>。这页讲怎么知道有新版、更新时会发生什么，以及更新坏了怎么退回。</p>
+      <p>有新版时，在网页上点一下就能更新，电脑和手机都行。1.3.1 和更早的版本还没有这个按钮，先在 Mac 的终端运行一次 <code>~/.vibench/bin/vibench upgrade</code>。这页讲怎么知道有新版、更新时会发生什么，以及更新坏了怎么退回。</p>
 <h2 id="怎么知道有新版">怎么知道有新版</h2>
-<p>Mac 每天会查一次稳定版（启动 60 秒后第一次，之后每 24 小时一次；要关掉，运行 <code>vibench config set update.check false</code> 后再运行 <code>vibench service restart server</code> 重启主服务）。有新版时会在下面几处提醒，但不发推送通知，也不会自动下载或更新：</p>
+<p>Mac 每天会查一次稳定版（启动 60 秒后第一次，之后每 24 小时一次；要关掉，运行 <code>~/.vibench/bin/vibench config set update.check false</code> 后再运行 <code>~/.vibench/bin/vibench service restart server</code> 重启主服务）。有新版时会在下面几处提醒，但不发推送通知，也不会自动下载或更新：</p>
 <ul>
 <li><strong>首页卡片</strong>：出现「Vibench …… 可以更新」和更新说明的前几条，点「看全部说明」看完整的。点「以后再说」收起，同一个版本不再出现。</li>
 <li><strong>右上角菜单</strong>：不在首页时，菜单按钮上会有一个蓝色小点；菜单里一直留着「可以更新到 ……」。没有新版时，这一行写着现在的版本，点开可以「检查更新」。</li>
-<li><strong>终端</strong>：运行 <code>vibench status</code>，在「稳定版」一行会写明可更新的版本和命令。</li>
+<li><strong>终端</strong>：运行 <code>~/.vibench/bin/vibench status</code>，在「稳定版」一行会写明可更新的版本和命令。</li>
 </ul>
 <p>如果你接入了 Linux 机器或 Intel 芯片的 Mac 当设备，会等它们的程序也准备好再提示，最多等一天。</p>
 <h2 id="在网页上更新">在网页上更新</h2>
@@ -62,23 +63,23 @@
 <p>改到一半、还没保存的提示词，刷新后不会留下，重启前网页会提醒你先保存。</p>
 <p>隔了几版才更新，会一次更新到最新的一版，中间每一版的说明都能看到。</p>
 <h2 id="在终端更新">在终端更新</h2>
-<pre><code class="language-sh">vibench upgrade
+<pre><code class="language-sh">~/.vibench/bin/vibench upgrade
 </code></pre>
-<p>只想看有没有新版、不下载，可以运行 <code>vibench upgrade --check</code>。</p>
-<p>运行 <code>vibench upgrade</code> 后，程序会依次下载、校验，并在数据库的一份副本上试跑新版的数据迁移。这几步如果失败，还没切换，原版本不会动，直接报原错误。确认前还会列出本机有几条会话在工作、几条在等你（取不到时照常请求确认，不显示数字）。你确认后，程序会先停掉后台服务，给数据拍快照，再切换版本、启动服务并检查健康状态。从 1.4.0 及之后的版本更新时，确认后关掉终端也会继续做完，用 <code>vibench status</code> 看结果；从更早的版本更新，做完之前别关终端。更新完成后，上一个版本会留在机器上，随时可以用 <code>vibench rollback</code> 退回去。</p>
+<p>只想看有没有新版、不下载，可以运行 <code>~/.vibench/bin/vibench upgrade --check</code>。</p>
+<p>运行 <code>~/.vibench/bin/vibench upgrade</code> 后，程序会依次下载、校验，并在数据库的一份副本上试跑新版的数据迁移。这几步如果失败，还没切换，原版本不会动，直接报原错误。确认前还会列出本机有几条会话在工作、几条在等你（取不到时照常请求确认，不显示数字）。你确认后，程序会先停掉后台服务，给数据拍快照，再切换版本、启动服务并检查健康状态。从 1.4.0 及之后的版本更新时，确认后关掉终端也会继续做完，用 <code>~/.vibench/bin/vibench status</code> 看结果；从更早的版本更新，做完之前别关终端。更新完成后，上一个版本会留在机器上，随时可以用 <code>~/.vibench/bin/vibench rollback</code> 退回去。</p>
 <p>如果你的 Mac 要靠代理上网，检查和下载时会自动尝试你给 Vibench 设过的代理和系统设置里的 HTTPS 代理。还是下载不了，就在终端里设置 <code>HTTPS_PROXY</code> 环境变量，再运行上面的命令。</p>
-<p>如果你在 macOS 27 上从 1.0.0 升级，之前即使已经给 Vibench 打开完全磁盘访问，网页和 <code>vibench status</code> 也可能仍提示你去打开。1.1.0 已修复这个问题；升级后从首页右上角菜单进「设备」，点这台 Mac，在「系统授权」里点「重新检查」即可刷新状态。</p>
+<p>如果你在 macOS 27 上从 1.0.0 升级，之前即使已经给 Vibench 打开完全磁盘访问，网页和 <code>~/.vibench/bin/vibench status</code> 也可能仍提示你去打开。1.1.0 已修复这个问题；升级后从首页右上角菜单进「设备」，点这台 Mac，在「系统授权」里点「重新检查」即可刷新状态。</p>
 <h2 id="正在做的事会怎样">正在做的事会怎样</h2>
 <p>更新要停掉后台服务，所有正在进行的会话都会结束，服务起来后自动恢复：正在工作的会话会被打断，服务回来后自动接着做；在等你的会话上下文不会丢，你回复时照常接着做。会话留在后台运行的命令（例如开发服务器）会停掉。建议挑手头没在赶工的时候重启。</p>
 <h2 id="出了问题">出了问题</h2>
 <ul>
 <li><strong>还没重启就失败</strong>（下载、校验或试跑迁移）：原版本不会动，网页或终端会写明原因，可以再试一次。</li>
 <li><strong>新版本起不来</strong>：程序会自动换回原来的版本，数据和重启前一样，网页上写着「没有更新成功，现在仍是 ……」和原因。</li>
-<li><strong>中途断电或 Mac 重启了</strong>：从 1.4.0 及之后的版本更新时，重新登录后会自动换回原来的版本；从更早的版本更新，或者等不及，就在终端运行 <code>vibench upgrade --recover</code>。</li>
-<li><strong>换不回去</strong>：网页上写着「更新没有正常结束」，照它给的命令在 Mac 的终端里处理。网页打不开时，运行 <code>vibench status</code> 看停在哪一步。</li>
+<li><strong>中途断电或 Mac 重启了</strong>：从 1.4.0 及之后的版本更新时，重新登录后会自动换回原来的版本；从更早的版本更新，或者等不及，就在终端运行 <code>~/.vibench/bin/vibench upgrade --recover</code>。</li>
+<li><strong>换不回去</strong>：网页上写着「更新没有正常结束」，照它给的命令在 Mac 的终端里处理。网页打不开时，运行 <code>~/.vibench/bin/vibench status</code> 看停在哪一步。</li>
 </ul>
-<p>装好后觉得不对，运行 <code>vibench rollback</code> 回到上一个版本（如果还没升级过，会提示没有上一个版本可以回去）：</p>
-<pre><code class="language-sh">vibench rollback
+<p>装好后觉得不对，运行 <code>~/.vibench/bin/vibench rollback</code> 回到上一个版本（如果还没升级过，会提示没有上一个版本可以回去）：</p>
+<pre><code class="language-sh">~/.vibench/bin/vibench rollback
 </code></pre>
 <p>注意两件事：</p>
 <ul>

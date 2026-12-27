@@ -33,6 +33,7 @@ export interface CoordinatorRow {
   attention: HomeAttention[];
   /** How many wait in all: `attention` holds at most the first 20. */
   attentionCount: number;
+  pendingToolConfirmations?: number;
   autopilot: boolean;
   noticeMute: CoordinatorSummary['noticeMute'];
   /** What the deputy took that the user has not looked at; null: not known. */
@@ -101,8 +102,17 @@ export function homeRow(row: CoordinatorRow, now: Date): HomeRowLook {
   const router = routerWait(row);
   // Groups of open Questions, of files to review and blocking Flags, those past the 20 listed too.
   const asks = row.attention.length === 0 ? 0 : row.attentionCount - (router ? 1 : 0);
-  const line = !row.started ? `${row.project} · 还没开始` : row.working > 0 ? `${row.project} · ${row.working} 个在工作` : row.project;
-  return { ...base, line, ...homeIndicator(router, asks, row.working), marks: autopilotMarks(row) };
+  const line = !row.started
+    ? `${row.project} · 还没开始`
+    : row.working > 0
+      ? `${row.project} · ${row.working} 个在工作`
+      : row.project;
+  return {
+    ...base,
+    line,
+    ...homeIndicator(router, asks, row.working, row.pendingToolConfirmations),
+    marks: autopilotMarks(row),
+  };
 }
 
 /** What a list says of a Coordinator's autopilot: what the deputy took that the user has not looked at, and that it is on. */
@@ -115,7 +125,9 @@ export function homeIndicator(
   router: string | null,
   asks: number,
   working: number,
+  pendingToolConfirmations = 0,
 ): Pick<HomeRowLook, 'icon' | 'wait'> {
+  if (pendingToolConfirmations > 0) return { icon: 'waiting_user', wait: { text: '广播模型待确认', tone: 'amber' } };
   const icon: HomeIcon = router ? 'error' : asks > 0 ? 'waiting_user' : working > 0 ? 'working' : 'idle';
   const wait = router
     ? { text: router, tone: 'red' as const }

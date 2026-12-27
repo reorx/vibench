@@ -63,7 +63,7 @@ const tab = async (id: string) => {
   fireEvent.click(within(tabs).getByRole('button', { name: new RegExp(id) }));
 };
 
-test('按带文件的地址打开：直接是完整的方案，地址不变；返回方案后地址里没有它，不多一条历史', async () => {
+test('按带文件的地址打开：直接是 spec，地址不变；返回方案后地址里没有它，不多一条历史', async () => {
   const { at, router } = await open(REVISED, SILENT);
   await whole(SILENT_HEADING);
   expect(at()).toEqual({ artifact: REVISED, file: SILENT });
@@ -72,7 +72,7 @@ test('按带文件的地址打开：直接是完整的方案，地址不变；�
   await waitFor(() => expect(at()).toEqual({ artifact: REVISED }), LONG);
   expect(router.state.historyAction).toBe('REPLACE');
   // Opened again, it is in the address again.
-  fireEvent.click(body.getByRole('button', { name: '打开完整的方案' }));
+  fireEvent.click(body.getByRole('button', { name: '查看详细 spec' }));
   await whole(SILENT_HEADING);
   await waitFor(() => expect(at()).toEqual({ artifact: REVISED, file: SILENT }), LONG);
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { backgroundStopNotice, backgroundStoppedLine, issueStatusDescription, issueStatusLabel, pausedLine, pendingInputLabel, serverMessageLine, startErrorReason, verdictLabel } from '../src/lib/labels.ts';
+import { agentLabel, backgroundStopNotice, modelInWords, backgroundStoppedLine, issueStatusDescription, issueStatusLabel, pausedLine, pendingInputLabel, serverMessageLine, startErrorReason, verdictLabel } from '../src/lib/labels.ts';
 
 // Why a start did not happen, for the start errors that leave the issue as it was (PRD「启动时创建
 // worktree」: 原因说明). The raw text from the server is shown as well; a code with no words of its
@@ -146,5 +146,18 @@ describe('还没上时间线的输入（Session.pendingInputs）', () => {
       who: '后台任务超时被停止，没能让 Agent 收尾',
       state: '未送达',
     });
+  });
+});
+
+describe('Agent 和模型在只有文字的地方怎么写', () => {
+  it('四种 Agent 各有名字，不认识的照原样', () => {
+    const names = [undefined, 'claude', 'codex', 'agy', 'pi', 'future'].map(agentLabel);
+    expect(names).toEqual(['Claude Code', 'Claude Code', 'Codex', 'Antigravity', 'Pi', 'future']);
+  });
+
+  it('只有 Pi 的模型前面写 Agent：它跑的是别家的模型，名字和别家的一样', () => {
+    expect(modelInWords('pi', 'Claude Opus 5.6')).toBe('Pi · Claude Opus 5.6');
+    expect(modelInWords('claude', 'Opus 5.6')).toBe('Opus 5.6');
+    expect(modelInWords('codex', 'gpt-6.1-sol')).toBe('gpt-6.1-sol');
   });
 });

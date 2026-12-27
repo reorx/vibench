@@ -22,6 +22,7 @@ import type {
 import {
   attachLocal,
   inspectEvents,
+  contextMakeup,
   createDeviceSync,
   createSessions,
   type DeviceCommandName,
@@ -30,6 +31,7 @@ import {
 } from '@vibench/sessions';
 import { CommandError } from './errors.ts';
 import { LocalRunner, type LocalRunnerOptions } from './local-runner.ts';
+import type { DevicePerformance } from './performance.ts';
 import type { Logger } from './log.ts';
 import type { DeviceStore, OpenStore } from './session-store.ts';
 
@@ -39,6 +41,7 @@ const TICK_MS = 1000;
 const SETTLED_POLL_MS = 20;
 
 export interface DeviceSessionsOptions {
+  perf?: DevicePerformance;
   store: DeviceStore;
   deviceId: string;
   /** Writes a frame on the connection; false (dropped) when there is none. */
@@ -95,6 +98,10 @@ export class DeviceSessions {
     if (tickMs !== null) this.timer = setInterval(() => this.tick(), tickMs);
   }
 
+  get available() {
+    return Boolean(this.running);
+  }
+
   /** The two parts of the hello about these sessions. */
   hello(): Pick<Hello, 'sessionsStore' | 'sync'> {
     const running = this.running;
@@ -113,6 +120,18 @@ export class DeviceSessions {
   receive(message: SessionsDownMessage): void {
     const running = this.running;
     if (running) this.guard(() => running.sync.receive(message));
+  }
+
+  async context({ sessionId }: CommandPayload<'sessions.context'>) {
+    const { store, deviceId, now } = this.options;
+    if (!this.running || store.state === 'unavailable')
+      throw new CommandError('store_unavailable', 'store unavailable');
+    try {
+      return await contextMakeup(store.db, deviceId, sessionId, now?.().getTime() ?? Date.now());
+    } catch {
+      this.storeFailed = true;
+      throw new CommandError('store_unavailable', 'cannot read events');
+    }
   }
 
   inspect(payload: CommandPayload<'sessions.inspect'>) {
@@ -161,6 +180,8 @@ export class DeviceSessions {
       running.sync.tick(at);
       running.sessions.tick(at);
     });
+    const { store, perf } = this.options;
+    if (this.running && store.state === 'ready') perf?.checkBacklog(store.client);
   }
 
   runningProcesses(): Map<number, string> {

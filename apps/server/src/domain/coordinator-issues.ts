@@ -189,7 +189,12 @@ interface PreparedFiles {
 
 function writeTools(db: Db, sessions: SessionsApi, bus: WebEventBus, now: () => Date, isAdmitting: AdmissionCheck): HostTool[] {
   const setState: ToolDef<z.infer<typeof stateArgs>> = {
-    name: 'set_issue_state', description: words.setState, args: stateArgs, sideEffect: true,
+    scope: 'local',
+    name: 'set_issue_state',
+    description: words.setState,
+    args: stateArgs,
+    sideEffect: true,
+    onDemand: true,
     handler(transaction, context, { issue, state }) {
       try {
         const { events, changed } = setCoordinatorIssueState(
@@ -204,7 +209,11 @@ function writeTools(db: Db, sessions: SessionsApi, bus: WebEventBus, now: () => 
   };
 
   const comment: ToolDef<z.infer<typeof commentArgs>> = {
-    name: 'comment_issue', description: words.comment, args: commentArgs, sideEffect: true,
+    scope: 'local',
+    name: 'comment_issue',
+    description: words.comment,
+    args: commentArgs,
+    sideEffect: true,
     handler(transaction, context, { issue, text }) {
       const tx = transaction as Tx;
       try {
@@ -223,7 +232,11 @@ function writeTools(db: Db, sessions: SessionsApi, bus: WebEventBus, now: () => 
   };
 
   const create: ToolDef<z.infer<typeof createArgs>> = {
-    name: 'create_issue', description: words.create, args: createArgs, sideEffect: true,
+    scope: 'local',
+    name: 'create_issue',
+    description: words.create,
+    args: createArgs,
+    sideEffect: true,
     handler(transaction, context, { title, description }, prepared) {
       if (isBlank(title) || isBlank(description)) throw new ToolRejection(words.blank);
       const tx = transaction as Tx;
@@ -254,7 +267,9 @@ function writeTools(db: Db, sessions: SessionsApi, bus: WebEventBus, now: () => 
     },
   };
   const workerCreate: ToolDef<z.infer<typeof workerArgs>> = {
-    ...create, args: workerArgs,
+    ...create,
+    args: workerArgs,
+    onDemand: true,
     async prepare({ coordinator, worker }, { title, description, attachments = [] }): Promise<Prepared<PreparedFiles>> {
       if (isBlank(title) || isBlank(description)) return { ok: false, reason: words.blank };
       // The MCP relay waits 60 s. Leave time to bind the files, commit and send the answer.
@@ -290,6 +305,7 @@ export function coordinatorIssueTools(
   isAdmitting: AdmissionCheck,
 ): HostTool[] {
   const list: ToolDef<z.infer<typeof listArgs>> = {
+    scope: 'local',
     name: 'list_issues',
     description: words.list,
     args: listArgs,
@@ -333,6 +349,7 @@ export function coordinatorIssueTools(
     return { text, links: ['#' + issue] };
   };
   const read: ToolDef<z.infer<typeof readArgs>> = {
+    scope: 'local',
     name: 'read_issue',
     description: words.read,
     args: readArgs,
@@ -341,7 +358,9 @@ export function coordinatorIssueTools(
     handler: finishRead,
   };
   const file: ToolDef<z.infer<typeof fileArgs>> = {
+    scope: 'local',
     name: 'read_issue_file',
+    onDemand: true,
     description: words.file,
     args: fileArgs,
     sideEffect: false,

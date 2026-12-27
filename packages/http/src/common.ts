@@ -10,7 +10,7 @@ import type { DevicePermissionReport } from './permissions.ts';
  */
 export type Open<Known extends string> = Known | (string & {});
 
-export type AgentId = 'claude' | 'codex' | 'agy';
+export type AgentId = 'claude' | 'codex' | 'agy' | 'pi';
 
 /**
  * An error with a machine-readable code, e.g. the `startError` of a start, as the dispatcher or the

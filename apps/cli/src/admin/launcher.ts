@@ -3,6 +3,7 @@
 // what the service needs (the Server's health, the Claude proxy), start the child with an environment
 // built from a whitelist, write its output with timestamps into a rotated log, and pass stop signals to
 // the child alone (process-compose's parent_only, KI-33). It stays the parent so the log keeps rotating.
+import { CLI } from '../display-command.ts';
 import { randomBytes } from 'node:crypto';
 import {
   chmodSync,
@@ -281,7 +282,7 @@ async function registerPortless(step: Step, name: string, port: number): Promise
   if ('problem' in listed) return `查不了已有的路由（${listed.problem}），没有登记；Server 照常启动`;
   const state = nameState(listed.routes, name, port);
   if (state.kind === 'taken')
-    return `${name}.localhost 已经指向 localhost:${state.port}，没有覆盖；换名字用 vibench config set portless.name <名字>`;
+    return `${name}.localhost 已经指向 localhost:${state.port}，没有覆盖；换名字用 ${CLI} config set portless.name <名字>`;
   if (state.kind === 'ours') return `${name}.localhost 已经指向 localhost:${port}`;
   const alias = await run(['alias', name, String(port)]);
   if (!alias) return 'not installed';
@@ -408,7 +409,10 @@ export function childEnv(
   const env: Record<string, string> = {};
   for (const [name, value] of Object.entries(host))
     if (value !== undefined && (allowed.includes(name) || name.startsWith('LC_'))) env[name] = value;
-  if (service === 'server') return { ...env, ...extra.server };
+  if (service === 'server') {
+    if (host.VIBENCH_PERF_SAMPLER === 'off') env.VIBENCH_PERF_SAMPLER = 'off';
+    return { ...env, ...extra.server };
+  }
   Object.assign(env, extra.agentEnv);
   if (extra.home && extra.osHome && extra.home !== join(extra.osHome, '.vibench')) env.VIBENCH_HOME = extra.home;
   return env;

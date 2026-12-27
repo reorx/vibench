@@ -286,6 +286,13 @@ describe('Agent 自己的会话记录和占用最多的', () => {
       { name: 'Codex', detail: '81 个会话，其中 5 个找不到记录，没有算进来 · ~/.codex', bytes: 198915203 },
       { name: 'Antigravity', detail: '2 个会话 · ~/.gemini/antigravity-cli', bytes: 8749056 },
     ]);
+    const result = atlas(now).result!;
+    const pi = { ...result.agents[0]!, agent: 'pi' as const, count: 3, missing: 0, bytes: 5 };
+    expect(agentRows({ ...result, agents: [pi, ...result.agents] }).at(-1)).toEqual({
+      name: 'Pi',
+      detail: '3 个会话 · ~/.pi/agent',
+      bytes: 5,
+    });
   });
 
   it('写会话和文件各多少、哪个 Project、是否已经结束', () => {

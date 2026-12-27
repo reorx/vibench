@@ -8,11 +8,11 @@ import { retryWords } from '@/lib/retrying.ts';
  * time: a `now` handed down would draw the Thread's block anew every 30 seconds (apps/web/AGENTS.md). Where the
  * line stands in a status that is read aloud, the minutes going by are not.
  */
-export function RetryLine({ retry }: { retry: SessionRetry }) {
+export function RetryLine({ retry, agent }: { retry: SessionRetry; agent: string | undefined }) {
   const now = useNow();
   return (
     <span>
-      <span className="amber">{retryWords(retry).long}</span>
+      <span className="amber">{retryWords(retry, agent).long}</span>
       <span aria-live="off"> · {formatSpan(now - Date.parse(retry.since))}</span>
     </span>
   );

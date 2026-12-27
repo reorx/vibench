@@ -78,12 +78,17 @@ export async function confirmDefaults({ preview, create }: Ports): Promise<Devic
   throw unreadable(`${path} 已经存在，但读不到内容。它可能是一个链接，指向的文件不在了`);
 }
 
+type IssueChoice = Choice & { agent: Exclude<AgentId, 'pi'> };
+const runsIssues = (choice: Choice | undefined): choice is IssueChoice => !!choice && choice.agent !== 'pi';
+
 /**
  * The agent of an Issue started on its own, where Claude is known not to be logged in: the built-in default is
- * Claude. null: leave it. A Claude that only did not answer is not replaced.
+ * Claude. An Issue does not run on Pi, so a choice of Pi is passed over. null: leave it. A Claude that only did not
+ * answer is not replaced.
  */
-export function issueDefault({ agents, models }: Pick<DevicePreview, 'agents' | 'models'>): Choice | null {
+export function issueDefault({ agents, models }: Pick<DevicePreview, 'agents' | 'models'>): IssueChoice | null {
   const claude = agents.find(({ agent }) => agent === 'claude')?.login;
   if (!models || (claude !== 'not_installed' && claude !== 'not_logged_in')) return null;
-  return models.roles.find(({ name }) => name === 'develop')?.choice ?? models.worker;
+  const develop = models.roles.find(({ name }) => name === 'develop')?.choice;
+  return [develop, models.worker].find(runsIssues) ?? null;
 }

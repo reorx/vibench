@@ -14,6 +14,7 @@
     <a class="wordmark" href="/">VIBENCH</a>
     <nav>
       <a href="/docs/">文档</a>
+      <a href="/blog/">博客</a>
       <a href="https://github.com/reorx/vibench">GitHub</a>
       <a class="kb go sm" href="/#install">安装</a>
     </nav>
@@ -110,6 +111,9 @@
 <li>
 <p>打开方案或结果，顶上先写是哪一种、到哪一步了，例如「还没开始做，等你批准」「已经做完，等你看」；手机上写在标题下面单独一条里。结果是照哪份方案做的，会写「照你批准的方案 A4-3 做的」，你没批准过方案时也会写明；方案做完了，会写「做完的结果 A5-1」。点编号就打开那一份。</p>
 </li>
+<li>
+<p>手机上看网页类文件时，标题旁有「电脑宽度」：按电脑的宽度排版。进去先看到整个画面（「缩放」），点一处放大；切到「原始」可以拖动着看，网页里的东西照常能点。点「返回」回到原来的样子。</p>
+</li>
 </ul>
 <h3 id="decisions决定">Decisions（决定）</h3>
 <p>这里记着已经定下来、之后要照着做的决定（编号 <code>D1</code>、<code>D2</code>……），位于左栏最下方：第一行是敲定的选择，第二行是原因；由 Agent 而非你拍板的会在原因前标 <code>agent</code>。鼠标悬停可以看到完整记录时间。点开详情窗口可以查看来源（「你决定的」「Coordinator 决定的」等）、完整「原因」、关联问题和关联记录。</p>
@@ -133,7 +137,7 @@
 <p>点开<strong>标题菜单</strong>，里面分四块：</p>
 <ol>
 <li><strong>基本操作与位置</strong>：显示所属项目、设备、目录路径和「复制 ID」按钮，并提供「在新窗口打开」、「工作报告」、「改名」、「<a href="/docs/notifications#让一个-coordinator-先别打扰你">静音通知</a>」、「关闭额度提醒」和「End」。点「在新窗口打开」会在新窗口打开这个 Coordinator，当前窗口回到首页；如果弹窗被浏览器拦截，允许弹出窗口后重试。「改名」后你起的名字优先，Coordinator 不会再改它。「关闭额度提醒」只在配置文件里写了额度提醒时出现，关闭后会换成「打开额度提醒」。点「End」后会确认「End 这个 Coordinator？」，结束后只能看不能说话，这里会换成「Reopen」。在左栏「界面设置」开启「Debug 模式」后，这里还会显示「Inspect context ↗」，并在它与「改名」或「Reopen」之间出现「反馈问题」文字按钮。只有从这个入口进入「邮件私下排查」并主动勾选「这个 Coordinator 的工作状态」，摘要才会附带运行状态、Worker 状态计数和 Agent 种类，不含对话原文或工具参数；切换 Coordinator 或关闭 Debug 时预览立即清除。常规反馈直接从右上角菜单或「连接」页进入，不用开启 Debug。</li>
-<li><strong>当前会话</strong>：显示现在这条会话用的模型、Context 用量与刻度条、总时长（<code>Total</code>）和最近一次收发消息至今（<code>Last</code>）。实测上下文用量超过自动换会话阈值（默认 150K token；估算用量不触发切换）时，Coordinator 空闲时收到下一批消息会自动换会话。你可以拖动刻度条上的滑块或点阈值数字精确调整<strong>本条会话</strong>的阈值（调完后也可点「恢复默认」，下一条会话自动恢复默认）。顶部还提供「换个模型」（选新模型后下一批话带着简报送进新会话，重新读取配置文件不会改回去）和「换一条会话」（开始忘事或答非所问时先登记，下一批消息进来时带着简报开新会话；当前正好停下且有待重试消息时立即用新会话重试）。</li>
+<li><strong>当前会话</strong>：显示现在这条会话用的模型、Context 用量与刻度条、总时长（<code>Total</code>）和最近一次收发消息至今（<code>Last</code>）。点「<a href="#会话详情">会话详情</a>」看这些 Context 花在哪。实测上下文用量超过自动换会话阈值（默认 150K token；估算用量不触发切换）时，Coordinator 空闲时收到下一批消息会自动换会话。你可以拖动刻度条上的滑块或点阈值数字精确调整<strong>本条会话</strong>的阈值（调完后也可点「恢复默认」，下一条会话自动恢复默认）。顶部还提供「换个模型」（选新模型后下一批话带着简报送进新会话，重新读取配置文件不会改回去）和「换一条会话」（开始忘事或答非所问时先登记，下一批消息进来时带着简报开新会话；当前正好停下且有待重试消息时立即用新会话重试）。</li>
 <li>
 <p><strong>只在这个 Coordinator 的 Guidelines</strong>：你给这一个 Coordinator 定的规矩，一条一行。点「加一条」写新的，点某一条的文字修改，点「去掉」删掉它。也可以直接跟 Coordinator 说，比如「以后这个 Coordinator 里，界面改动先给我看截图」「去掉第 2 条」；没说清只管这一个还是所有 Coordinator，它会先问你。</p>
 <p>这几条不写进配置文件，也不影响别的 Coordinator。和配置文件里的 Guidelines 冲突时，以这里为准。点「重新读取」、换会话、End 后再 Reopen，它们都还在。每次改动都会在时间线上留一行，去掉的那一条也能在那里找到原文。</p>
@@ -200,7 +204,12 @@
 </li>
 <li>在 <code>app.vibench.dev</code> 上传大照片，会先缩小再传，这样快得多；缩小的那份细节少一些，也不带拍摄时间和地点。要原图，传完点「改传原图」。截图和 GIF 不缩。</li>
 <li>在消息开头输入 <code>@</code> 会弹出活跃 Worker 列表，选中后把 <code>@名字</code> 补入输入框，发送后直达那个 Worker。</li>
-<li>在消息开头输入 <code>/</code> 会弹出可用命令（如 <code>/recap</code>、<code>/overview</code>）。</li>
+<li>
+<p>在消息开头输入 <code>/</code> 会弹出可用命令（如 <code>/recap</code>、<code>/overview</code>）。</p>
+</li>
+<li>
+<p><code>/broadcast_model</code> 一次调整所有开着的 Coordinator 用的模型：写下想怎么调（例如「Coordinator、plan 临时都用 astra:high」），先看具体影响，你确认后才生效。生效时这些 Coordinator 都会换会话，整份全局配置的副本替换各处的设置、角色和权限；已有的 Worker 不变，配置文件不改。要改回来，写「恢复到现在的全局配置」。</p>
+</li>
 <li>
 <p>桌面端输入框下方一排提供 <code>Recap</code>、<code>Overview</code>（窄宽度下两者收进「命令」菜单）、「搜索消息」和附件按钮。</p>
 <ul>
@@ -223,19 +232,28 @@
 <li><strong>会话头部</strong>：显示当前状态和持续时长（等后台任务或停滞时会标出时长，例如「等后台任务 · 12 分钟」「停滞 · 15 分钟没有输出」），右侧显示模型、effort 和上下文用量（已登记换会话时会附「将换新会话」），点这一条同样会打开信息卡；下方列出它手上还没结束的 Task 芯片——点一下 Task 芯片，左栏会自动滚到并高亮对应的 Task。如果一个 Worker 连续失败多次，程序会停止自动拉起并在顶部给出红字说明，你可以让 Coordinator 另开 Worker 接手，或在底部直接对它说话重新开始。</li>
 <li><strong>信息卡（归档、改色、置顶、切会话与配置）</strong>：点面包屑里的 Worker 名字或会话头部的模型与上下文条即可打开。在卡片里可以：<ul>
 <li>在顶部查看名字和角色，并按需点右侧三个图标：<strong>归档 Worker</strong>（Coordinator 未 <code>End</code> 且 Worker 活跃时可用，确认后会停止当前会话、取消未送达消息、保留记录之后可重新启用，并立即通知 Coordinator 处理）、<strong>调色盘</strong>（在「名字的颜色」里选默认、蓝、青、绿、紫、品红，同步用在 Workers、时间线和 Artifacts 中）、<strong>图钉</strong>（「置顶」放到列表最上方的「置顶」组，再点「取消置顶」；已归档的 Worker 显示「已归档」）。</li>
-<li>在「当前会话」区查看模型、effort、上下文刻度条和时长，点信息图标可看换会话规则（启用自动换会话的 Worker 超过用量阈值且空闲时，Coordinator 下次派活或你用 <code>@名字</code> 发话会换会话，直聊继续用原会话；缓存过期且超过缓存阈值时下一条消息也会进新会话）；支持换会话的活跃 Worker 可点「换一条会话」登记。</li>
+<li>在「当前会话」区查看模型、effort、上下文刻度条和时长，点信息图标可看换会话规则（启用自动换会话的 Worker 超过用量阈值且空闲时，Coordinator 下次派活或你用 <code>@名字</code> 发话会换会话，直聊继续用原会话；缓存过期且超过缓存阈值时下一条消息也会进新会话）；支持换会话的活跃 Worker 可点「换一条会话」登记。点「<a href="#会话详情">会话详情</a>」看这条会话的 Context 花在哪。</li>
 <li>在「Worker 配置」区查看「查看会话」、「Agent」和「目录」（在 worktree 里时会标 <code>worktree</code>，Coordinator 建的还会写明分支和有没有合入）。如果这个 Worker 换过会话，「查看会话」会出现「Worker 会话」下拉框，可以切回去看较早的会话（较早的会话为只读，Coordinator 未 <code>End</code> 时底部提供「去当前会话」按钮）。</li>
 </ul>
 </li>
 <li>
 <p><strong>对话与步骤</strong>：中间按回合展示任务输入、折叠的步骤和回复，往上滚或点「更早的」可以加载更早的回合。你通过 <code>@名字</code> 或直接在这里发的话，气泡下方会标「你直接说的」；发送时的提示、「重试」和「放回输入框」与<a href="#时间线内容">时间线</a>里一样，还没交给它的消息也能「取消发送」。</p>
-<p>会话停下 7 天后，每一步只留一行摘要，展开会看到「这一步的输入和输出过了保留期限，已自动清理。」清掉的内容找不回来，但对话、决定、Artifact 和提交代码的命令照旧保留。想多留几天，在 Mac 上运行 <code>vibench config set server.step_detail_retention_days 30</code>，再运行 <code>vibench service restart server</code>；设为 0 就一直留着。</p>
+<p>会话停下 7 天后，每一步只留一行摘要，展开会看到「这一步的输入和输出过了保留期限，已自动清理。」清掉的内容找不回来，但对话、决定、Artifact 和提交代码的命令照旧保留。想多留几天，在 Mac 上运行 <code>~/.vibench/bin/vibench config set server.step_detail_retention_days 30</code>，再运行 <code>~/.vibench/bin/vibench service restart server</code>；设为 0 就一直留着。</p>
 </li>
 <li>
 <p><strong>接管与交回</strong>（Coordinator 未 <code>End</code>、Worker 处于活跃状态且在看当前会话时显示；已归档的 Worker 不显示）：点「接管」后，页面提示「你已接管，Coordinator 看不到这段对话」，这期间 Coordinator 不会给它发话或打断它。聊完点「交回」；需要选择同步方式时，可以选「写总结再交回」（让它给 Coordinator 写一段总结）或「直接交回」。如果系统提示建议接管，也可以点「不用接管」。</p>
 </li>
 <li><strong>直接发消息与打断</strong>：在底部输入框可以直接给这个 Worker 发消息或附件。未接管时发出的话 Coordinator 依然看得到（在中间栏 <code>@名字</code> 同样如此）；只有在接管期间在 Worker 会话里说的话才对 Coordinator 隐藏，且接管中给它发消息还会取消 Coordinator 代它问的未答问题。对已归档的 Worker 发消息时，会先弹出「重新启用它并发送」确认条。当它正在工作且可打断时，桌面端输入框右下角（手机端在顶部状态栏）会出现「打断」按钮，可以随时让当前回合停下。</li>
 </ul>
+<h3 id="会话详情">会话详情</h3>
+<p>「会话详情」告诉你一条会话的 Context 花在哪。Coordinator 的会话从标题菜单的「当前会话」点开，Worker 的会话从它信息卡的「当前会话」点开，电脑和手机都有。还没开过会话时没有这个按钮。点开只是去设备上读记录，不会唤醒会话，也不花 token。</p>
+<p>弹窗里分两组：</p>
+<ul>
+<li><strong>开工前就占着的</strong>：系统说明、工具说明、项目和你的说明（AGENTS.md、记忆、技能）。工具说明里「用到才加载的」现在不占，第一次用到时才占。</li>
+<li><strong>干活时积累的</strong>：收到的消息、它自己写的（回复、思考、调用工具）、工具返回的内容。压缩过的会话另有「压缩后的摘要」。</li>
+</ul>
+<p>下面的「哪些工具返回得多」按占用从大到小排，点开看最大的几次。总数是准的，各类是估算，大的几类一般差 5% 左右，会话越小差得越多。</p>
+<p>有时只有合计：Pi 的会话一直只有合计，Antigravity 开工前那部分没有明细，Claude Code 和 Codex 偶尔也会这样。写着「明细没有读出来」时，多半是那台设备还没更新到这一版。</p>
 <h2 id="在手机上的排布">在手机上的排布</h2>
 <p>手机屏幕默认直接显示中间的<strong>时间线</strong>，把左右两栏收成随时呼出的面板：</p>
 <ul>
@@ -270,6 +288,7 @@
 <a href="#workers-列表" class="sub">Workers 列表</a>
 <a href="#coordinator-建的-worktree" class="sub">Coordinator 建的 worktree</a>
 <a href="#单个-worker-的会话" class="sub">单个 Worker 的会话</a>
+<a href="#会话详情" class="sub">会话详情</a>
 <a href="#在手机上的排布">在手机上的排布</a>
   </nav>
 </aside>

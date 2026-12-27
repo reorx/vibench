@@ -63,6 +63,9 @@ function startNext() {
 }
 
 export const uploads = {
+  get busy() {
+    return jobs.size > 0;
+  },
   connect(source: OutboxOptions['connection']) {
     connection = source;
   },

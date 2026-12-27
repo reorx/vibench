@@ -23,10 +23,10 @@ group: 上手
 如果页面上方出现红条，提示这台 Mac 上的 Vibench 后台没在运行，在终端里运行下面这条命令，页面会自己恢复：
 
 ```sh
-vibench service start dispatcher
+~/.vibench/bin/vibench service start dispatcher
 ```
 
-如果红条写的是「这台 Mac 还没有设置完」，运行 `vibench setup`，按提示做完。见[出问题怎么办](troubleshooting.md#页面上说这台-mac-还没有设置完)。
+如果红条写的是「这台 Mac 还没有设置完」，运行 `~/.vibench/bin/vibench setup`，按提示做完。见[出问题怎么办](troubleshooting.md#页面上说这台-mac-还没有设置完)。
 
 ## 第 1 步：系统授权
 
@@ -93,7 +93,7 @@ Agent 能读哪些文件、能不能截屏，取决于你给 Vibench（`~/.viben
 <!-- 事实：apps/web/src/features/models（右上角菜单「模型」，/models）：各设备上三家 Agent 的版本、登录和模型目录，可以更新命令行；应用自带的不能在这里更新（apps/web/src/lib/agent-versions.ts） -->
 以后想看各家装的是哪一版、有哪些模型，或者更新它们，从右上角的菜单进「模型」。别的应用自带的（例如 ChatGPT 应用里的 Codex），要更新那个应用。
 
-如果你只有 Claude 的 API Key 而没有订阅登录，单独开的 Issue 能用它跑，Coordinator 还不行——需要在终端里登录 Claude 订阅，或者登录 Codex、Antigravity 任意一家。
+如果你只有 Claude 的 API Key 而没有订阅登录，单独开的 Issue 能用它跑，Coordinator 还不行——需要在终端里登录 Claude 订阅，或者登录 Codex、Antigravity 任意一家。向导里还没有 Pi；想用 [Pi](https://pi.dev) 运行 Coordinator，见[常见问题](faq.md#三家-agent-都要订阅吗只有-api-key-能用吗)。
 
 三家都能运行 Coordinator，但有两点差别值得先知道：
 
@@ -142,10 +142,10 @@ Agent 能读哪些文件、能不能截屏，取决于你给 Vibench（`~/.viben
 收到邮件后（或已有有效的准入码、旧邀请码时），在「粘贴准入码」框里粘贴完整的一行，点「加入中转」。准入码与你的邮箱绑定、仅限本人为一台 Mac 使用，未使用的码请保密、不要转发，用过一次就会失效。也可以在这台 Mac 上新开终端运行以下命令：
 
 ```sh
-vibench relay join
+~/.vibench/bin/vibench relay join
 ```
 
-按提示粘贴，输入时不显示，不要把码写进命令参数。如果提示「加入结果未确认」，先点页面上的「检查本机状态」（或在终端运行 `vibench relay status`）确认本机状态；仍不确定就联系 `vibench-support@intake.llc`，不要重试，也不要附上准入码。
+按提示粘贴，输入时不显示，不要把码写进命令参数。如果提示「加入结果未确认」，先点页面上的「检查本机状态」（或在终端运行 `~/.vibench/bin/vibench relay status`）确认本机状态；仍不确定就联系 `vibench-support@intake.llc`，不要重试，也不要附上准入码。
 
 加入后，向导这一页会自动变成二维码；已经离开向导的话，去「登录」页点「连接新设备」。配对和开通知是分开的两步，可以先配对，以后再开通知。要收通知，在手机的「通知」页点「开启系统通知」，iPhone 需要在主屏幕 App 里打开。开启后，Coordinator 有事问你时手机才会收到通知，点开就能回答。具体做法见[在手机上用](phone.md)。
 

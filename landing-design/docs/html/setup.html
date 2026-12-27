@@ -14,6 +14,7 @@
     <a class="wordmark" href="/">VIBENCH</a>
     <nav>
       <a href="/docs/">文档</a>
+      <a href="/blog/">博客</a>
       <a href="https://github.com/reorx/vibench">GitHub</a>
       <a class="kb go sm" href="/#install">安装</a>
     </nav>
@@ -49,9 +50,9 @@
 <p>七步依次是：系统授权、Agent、默认配置、手机、第一个 Project、跑第一个 Coordinator、安装 App。「系统授权」「手机」「安装 App」三步可以跳过，其余几步不做完，向导不会算完成。</p>
 <p>每一步都可以点回去修改，随时也能点「以后再说」离开。没做完时，首页会留着一张「设置还差 N 步」的卡片（点「接着设置」继续），菜单里也会有「设置向导」并标注还差几步，全部完成后会自动消失。已经在用 Vibench、从旧版本升级上来的，不会弹向导。</p>
 <p>如果页面上方出现红条，提示这台 Mac 上的 Vibench 后台没在运行，在终端里运行下面这条命令，页面会自己恢复：</p>
-<pre><code class="language-sh">vibench service start dispatcher
+<pre><code class="language-sh">~/.vibench/bin/vibench service start dispatcher
 </code></pre>
-<p>如果红条写的是「这台 Mac 还没有设置完」，运行 <code>vibench setup</code>，按提示做完。见<a href="/docs/troubleshooting#页面上说这台-mac-还没有设置完">出问题怎么办</a>。</p>
+<p>如果红条写的是「这台 Mac 还没有设置完」，运行 <code>~/.vibench/bin/vibench setup</code>，按提示做完。见<a href="/docs/troubleshooting#页面上说这台-mac-还没有设置完">出问题怎么办</a>。</p>
 <h2 id="第-1-步系统授权">第 1 步：系统授权</h2>
 <p>Agent 能读哪些文件、能不能截屏，取决于你给 Vibench（<code>~/.vibench/Vibench.app</code>）的系统权限，和你平时给终端的一样。不同的是，Vibench 里的 Agent 不会每一步停下来问你，和你在终端里放手让它做一样。</p>
 <p>这些开关只能由你打开，也随时能在 macOS 的「系统设置」里关掉，授权记在「Vibench」名下。在页面上点「去打开」或「去点一下」后，Mac 上会弹出系统授权框或打开「系统设置」对应的一页；你打开开关后，那一项几秒内会变成「已允许」。macOS 不让查「开发者工具」开没开，在有些 Mac 上也查不到「本地网络」，这时页面会显示「系统不让查开没开」，点过以后会告诉你接着在 Mac 上看哪里。</p>
@@ -79,7 +80,7 @@
 <p>至少登录一家 Agent 才能继续，一个就够。如果你同时登录了多家，Coordinator 会按活儿从里面挑合适的模型。</p>
 <p>还没装或没登录的，页面会给出安装指引和登录命令（已经有一家可用时，没装的另两家会先折叠，点「怎么装」展开；Antigravity 展开后给出「安装说明」链接和登录命令 <code>agy login</code>）。在 Mac 的终端里办完，回来点「重新检查」。</p>
 <p>以后想看各家装的是哪一版、有哪些模型，或者更新它们，从右上角的菜单进「模型」。别的应用自带的（例如 ChatGPT 应用里的 Codex），要更新那个应用。</p>
-<p>如果你只有 Claude 的 API Key 而没有订阅登录，单独开的 Issue 能用它跑，Coordinator 还不行——需要在终端里登录 Claude 订阅，或者登录 Codex、Antigravity 任意一家。</p>
+<p>如果你只有 Claude 的 API Key 而没有订阅登录，单独开的 Issue 能用它跑，Coordinator 还不行——需要在终端里登录 Claude 订阅，或者登录 Codex、Antigravity 任意一家。向导里还没有 Pi；想用 <a href="https://pi.dev">Pi</a> 运行 Coordinator，见<a href="/docs/faq#三家-agent-都要订阅吗只有-api-key-能用吗">常见问题</a>。</p>
 <p>三家都能运行 Coordinator，但有两点差别值得先知道：</p>
 <ul>
 <li><strong>Codex</strong>：用它运行 Coordinator 时，你写在 <code>~/.codex/AGENTS.md</code> 里的个人说明也会被读到。</li>
@@ -148,9 +149,9 @@
 <p>安装时已经加入中转的，直接扫码配对。暂时不想连手机可以先点「先跳过」，以后随时在 Mac 本机网页的「登录 → 连接新设备」里继续。</p>
 <p><strong>官方中转已开放申请。</strong> 在这一步或「登录 → 连接新设备」点「没有准入码？填写调查获取」，在<a href="/survey">调查页</a>填写调查、勾选同意说明并留下邮箱，系统会安排向你的邮箱发送一次性准入码。准入码 7 天内有效，不保证一定送达，也请留意垃圾邮件。官方中转最多容纳 300 台 Mac，满了会自动排队，在调查页「查看申请」里验证邮箱就能看名次，详见<a href="/docs/phone">在手机上用</a>。此前提交的旧申请仍由维护者人工核对，不会自动补发。</p>
 <p>收到邮件后（或已有有效的准入码、旧邀请码时），在「粘贴准入码」框里粘贴完整的一行，点「加入中转」。准入码与你的邮箱绑定、仅限本人为一台 Mac 使用，未使用的码请保密、不要转发，用过一次就会失效。也可以在这台 Mac 上新开终端运行以下命令：</p>
-<pre><code class="language-sh">vibench relay join
+<pre><code class="language-sh">~/.vibench/bin/vibench relay join
 </code></pre>
-<p>按提示粘贴，输入时不显示，不要把码写进命令参数。如果提示「加入结果未确认」，先点页面上的「检查本机状态」（或在终端运行 <code>vibench relay status</code>）确认本机状态；仍不确定就联系 <code>vibench-support@intake.llc</code>，不要重试，也不要附上准入码。</p>
+<p>按提示粘贴，输入时不显示，不要把码写进命令参数。如果提示「加入结果未确认」，先点页面上的「检查本机状态」（或在终端运行 <code>~/.vibench/bin/vibench relay status</code>）确认本机状态；仍不确定就联系 <code>vibench-support@intake.llc</code>，不要重试，也不要附上准入码。</p>
 <p>加入后，向导这一页会自动变成二维码；已经离开向导的话，去「登录」页点「连接新设备」。配对和开通知是分开的两步，可以先配对，以后再开通知。要收通知，在手机的「通知」页点「开启系统通知」，iPhone 需要在主屏幕 App 里打开。开启后，Coordinator 有事问你时手机才会收到通知，点开就能回答。具体做法见<a href="/docs/phone">在手机上用</a>。</p>
 <h2 id="第-5-步第一个-project">第 5 步：第一个 Project</h2>
 <p>Project 就是这台 Mac 上的一个文件夹，代码仓库、放文档的普通文件夹都行。下一步 Coordinator 会派 Worker 去读它，建议选一个你熟悉的文件夹。</p>

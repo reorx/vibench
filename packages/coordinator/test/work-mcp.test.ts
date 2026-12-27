@@ -37,6 +37,7 @@ it.each(['claude', 'codex'])('replays all recorded POST bodies from %s including
       name,
       args: z.object({ seconds: z.number().optional() }),
       description: name,
+      scope: 'local' as const,
       sideEffect: true,
       handler: () => ({ text: 'recorded' }),
     })),
@@ -146,6 +147,7 @@ it('host tools split by audience and still check permissions and audit Worker wr
     name,
     description: name,
     args: z.object({}),
+    scope: 'local' as const,
     sideEffect: false,
     handler: () => ({ text }),
   });

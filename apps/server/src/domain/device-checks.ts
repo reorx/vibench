@@ -50,6 +50,10 @@ const noAccess: Record<string, { detail: string; fix: string }> = {
   },
 };
 
+/** A device is ready with one of these. Pi is an extra: without it nothing is wrong, and nothing waits for it. */
+const READY_WITH = ['claude', 'codex', 'agy'] as const satisfies AgentId[];
+const counts = ({ agent }: { agent: AgentId }) => (READY_WITH as readonly AgentId[]).includes(agent);
+
 export class DeviceChecks {
   accessDetail?: (id: string) => DeviceDetail['access'];
   permissionsDetail?: (id: string) => DeviceDetail['permissions'];
@@ -88,7 +92,8 @@ export class DeviceChecks {
           .where(eq(devices.id, deviceId))
           .run();
         this.devices.publish(deviceId);
-        await this.directory.list(deviceId, 'live');
+        this.directory.askAside(deviceId, 'pi', 'live');
+        await this.directory.list(deviceId, 'live', undefined, READY_WITH);
       })
       .finally(() => {
         if (this.pending.get(deviceId) === task) this.pending.delete(deviceId);
@@ -179,7 +184,7 @@ export class DeviceChecks {
         status: 'na',
         detail: '仅在本机是主设备且存在其他设备时需要',
       });
-    for (const agent of this.devices.agents(deviceId)) {
+    for (const agent of this.devices.agents(deviceId).filter(counts)) {
       items.push(
         item(
           { id: `${agent.agent}_installed`, status: agent.installed ? 'pass' : 'missing' },
@@ -235,10 +240,11 @@ export class DeviceChecks {
     const add = (id: string, message: string) => reasons.push({ id, message });
     if (!this.gateway.isOnline(deviceId)) add('offline', '设备离线');
     const items = new Map((row.checkReport?.items ?? []).map((i) => [i.id, i.status]));
-    const agents = this.devices.agents(deviceId);
+    const all = this.devices.agents(deviceId);
+    const agents = all.filter(counts);
     const agentReasons = (id: AgentId) => {
       const name = id === 'agy' ? 'Antigravity' : id;
-      const found = agents.find((a) => a.agent === id)!;
+      const found = all.find((a) => a.agent === id)!;
       const problems: DeviceReadiness['reasons'] = [];
       if (!found.checkedAt) problems.push({ id: `${id}_unknown`, message: `${name} 尚未检查` });
       else if (found.checkedAt && !found.installed) problems.push({ id: `${id}_installed`, message: `${name} 未安装` });

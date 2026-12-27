@@ -225,11 +225,11 @@ describe('从网页更新：看到的', () => {
   const cases: [string, FixtureOptions, (f: ReturnType<typeof fixture>) => void, string | null, string | null][] = [
     ['网页自己在下载，能取消', {}, (f) => (f.run(), f.lock(true)), null, null],
     ['网页自己在重启前检查，能取消', {}, (f) => (f.run({ kind: 'upgrade', step: 'checking' }), f.lock(true)), null, null],
-    ['已经开始重启', {}, (f) => (f.run({ kind: 'upgrade', step: 'restarting' }), f.lock(true)), 'busy', 'vibench upgrade'],
-    ['终端在更新', {}, (f) => (f.run({ by: 'terminal' }), f.lock(true)), 'busy', 'vibench upgrade'],
-    ['另一个管理命令', {}, (f) => f.lock(true), 'busy', 'vibench upgrade'],
+    ['已经开始重启', {}, (f) => (f.run({ kind: 'upgrade', step: 'restarting' }), f.lock(true)), 'busy', '~/.vibench/bin/vibench upgrade'],
+    ['终端在更新', {}, (f) => (f.run({ by: 'terminal' }), f.lock(true)), 'busy', '~/.vibench/bin/vibench upgrade'],
+    ['另一个管理命令', {}, (f) => f.lock(true), 'busy', '~/.vibench/bin/vibench upgrade'],
     ['更新刚结束，还在收尾', {}, (f) => (f.run({ state: 'succeeded', finishedAt: f.now() - 1000 }), f.lock(true)), null, null],
-    ['中断了没人收拾', {}, (f) => writeFileSync(f.file('run/upgrade.json'), '{}'), 'unfinished', 'vibench upgrade --recover'],
+    ['中断了没人收拾', {}, (f) => writeFileSync(f.file('run/upgrade.json'), '{}'), 'unfinished', '~/.vibench/bin/vibench upgrade --recover'],
     [
       '恢复自己失败，更新程序还没退出',
       {},
@@ -239,10 +239,10 @@ describe('从网页更新：看到的', () => {
         f.lock(true);
       },
       'unfinished',
-      'vibench upgrade --recover',
+      '~/.vibench/bin/vibench upgrade --recover',
     ],
     ['自己编译的', { channel: 'local' }, () => {}, 'own_build', null],
-    ['自己编译的也要先收拾', { channel: 'local' }, (f) => writeFileSync(f.file('run/upgrade.json'), '{}'), 'unfinished', 'vibench upgrade --recover'],
+    ['自己编译的也要先收拾', { channel: 'local' }, (f) => writeFileSync(f.file('run/upgrade.json'), '{}'), 'unfinished', '~/.vibench/bin/vibench upgrade --recover'],
     ['macOS 太旧', { macos: '14.7' }, () => {}, 'macos_too_old', null],
   ];
   it.each(cases)('不能从网页开始的原因：%s', async (_name, options, prepare, code, command) => {
@@ -266,7 +266,7 @@ describe('从网页更新：看到的', () => {
     expect(f.updates.view().blocked).toEqual({
       code: 'needs_earlier_version',
       message: '1.6.0 不能从 1.3.1 直接更新，要先更新到 1.5.0。',
-      command: 'vibench upgrade',
+      command: '~/.vibench/bin/vibench upgrade',
     });
     expect(await codeOf(f.updates.download('1.6.0'))).toBe('409 update_blocked');
     f.ready('1.5.0');
@@ -391,7 +391,7 @@ describe('从网页更新：做的', () => {
       f.answerWith(broken);
       const error = await f.updates.download('1.4.0').catch((error: unknown) => error);
       expect(error).toMatchObject({ status: 502, code: 'update_start_failed' });
-      expect((error as Error).message).toBe('后台更新程序没有启动。什么都没改，可以在这台 Mac 的终端运行 vibench upgrade。');
+      expect((error as Error).message).toBe('后台更新程序没有启动。什么都没改，可以在这台 Mac 的终端运行 ~/.vibench/bin/vibench upgrade。');
     }
     f.answerWith(undefined);
     expect(await codeOf(f.updates.download('1.4.0'))).toBe('ok');

@@ -1,4 +1,5 @@
 import { NONE, heading } from '../render.ts';
+import { modelText } from './model-text.ts';
 import { WORKER_ROLES } from './roles.ts';
 import { type RouterDecisionLine, routerDecisionLine } from './tools.ts';
 
@@ -40,9 +41,7 @@ export function deviceSections(defaults: Record<string, Choice>, catalog: ModelC
     const effective = { ...defaults };
     for (const role of WORKER_ROLES) effective[role] = defaults[role] ?? defaults.default!;
     const text = Object.entries(effective)
-      .map(
-        ([role, choice]) => '- ' + role + ': ' + [choice.agent, choice.model, choice.effort].filter(Boolean).join('/'),
-      )
+      .map(([role, choice]) => '- ' + role + ': ' + modelText(choice))
       .join('\n');
     sections.push({ name: 'Role defaults', text });
   }

@@ -82,7 +82,9 @@ function choose(rows: EntryRow[], request: EntryRow, args: z.infer<typeof start>
 }
 const get: ToolDef<z.infer<typeof start>> = {
   name: 'get_recap_materials',
+  onDemand: true,
   description: words.get,
+  scope: 'local',
   sideEffect: false,
   args: start,
   handler(tx, ctx, args) {
@@ -128,7 +130,9 @@ const get: ToolDef<z.infer<typeof start>> = {
 };
 const write: ToolDef<z.infer<typeof card>> = {
   name: 'write_recap',
+  onDemand: true,
   description: words.write,
+  scope: 'local',
   sideEffect: true,
   args: card,
   handler(tx, ctx, args) {

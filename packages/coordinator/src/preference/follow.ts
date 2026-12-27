@@ -1,8 +1,8 @@
 import type { AgentCatalog } from '../host.ts';
-import { agents, resolveModel, splitModel } from './resolve.ts';
+import { agents, modelName, resolveModel, splitAgent } from './resolve.ts';
 import type { Preference, PreferredModel } from './schema.ts';
 
-/** The words now name another model. alias: without the Agent and the effort. from: null, not usable before. */
+/** The words now name another model. alias: as modelName has them. from: null, not usable before. */
 export interface ModelMove {
   alias: string;
   from: string | null;
@@ -25,7 +25,7 @@ function followModel(old: PreferredModel, catalog: AgentCatalog, router: boolean
   // Its Agent was not asked, is not logged in or cannot run: nothing is known against it.
   if (old.choice && !catalog[old.choice.agent]) return old;
   // Stays ambiguous until every Agent answered: after a restart the first answer alone would look unique.
-  if (old.problem === 'ambiguous_model' && !splitModel(old.text).agent && agents.some((a) => catalog[a] === undefined))
+  if (old.problem === 'ambiguous_model' && !splitAgent(old.text).agent && agents.some((a) => catalog[a] === undefined))
     return old;
   const next = resolveModel(old.text, catalog, router);
   return next.problem === 'catalog_unknown' || next.problem === 'agent_unavailable' ? old : next;
@@ -37,9 +37,10 @@ function skipOf(
   catalog: AgentCatalog,
   router: boolean,
 ): ModelSkip {
-  const { agent, name } = splitModel(text);
-  const now =
-    problem === 'unsupported_effort' ? resolveModel(agent ? agent + '/' + name : name, catalog, router).choice : choice;
+  const { agent } = splitAgent(text);
+  const name = modelName(text, catalog);
+  const whole = agent && agent !== 'pi' ? agent + '/' + name : name;
+  const now = problem === 'unsupported_effort' ? resolveModel(whole, catalog, router).choice : choice;
   return { text, problem, model: now?.model ?? null, usedBy: [] };
 }
 
@@ -55,7 +56,7 @@ export function followPreference(current: Preference, catalog: AgentCatalog) {
       const from = old.choice?.model ?? null;
       const to = next.choice?.model;
       if (to && to !== from) {
-        const alias = splitModel(old.text).name;
+        const alias = modelName(old.text, catalog);
         moved.set(JSON.stringify([alias, from, to]), { alias, from, to });
       } else if (old.choice && next.problem) {
         const key = JSON.stringify([old.text, next.problem]);

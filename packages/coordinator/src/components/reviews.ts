@@ -1,10 +1,11 @@
-import { and, asc, desc, eq, inArray, isNotNull, max, ne, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNotNull, max, ne, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/sqlite-core';
 import { among } from '@vibench/sessions';
 import { isBlank, type ReviewReminderReason } from '@vibench/prompts';
 import { entryId } from '../entry-id.ts';
 import { CoordinatorsError, type Tx } from '../host.ts';
 import { refuse } from '../refusal.ts';
+import { kept, since } from '../kept.ts';
 import {
   type ArtifactRow,
   crdArtifacts,
@@ -269,6 +270,9 @@ const noteOf = (content: EntryRow['content']) => {
 
 /** Every file asked for or written on: where it stands, by which request and which words. */
 export function readReviews(tx: Tx, id: string) {
+  return kept(tx, id, 'reviews', ['e:content', 'crdReviews'], () => reviewsRead(tx, id));
+}
+function reviewsRead(tx: Tx, id: string) {
   const rows = reviewRows(tx, id);
   if (!rows.length) return [];
   const seqs = rows.flatMap((row) => [row.stateEntry, ...(row.requestEntry === null ? [] : [row.requestEntry])]);
@@ -454,6 +458,15 @@ export function approvedByUser(
 
 /** The call that made each Task done; the first, as the Router may repeat it. */
 export function doneCalls(tx: Tx, id: string): Map<number, number> {
+  return since(
+    tx,
+    id,
+    'done',
+    new Map<number, number>(),
+    (had, after) => new Map([...readDone(tx, id, after), ...had]),
+  );
+}
+function readDone(tx: Tx, id: string, after: number): Map<number, number> {
   const e = crdEntries;
   const task = sql<string>`json_extract(${e.content}, '$.args.id')`;
   const calls = tx
@@ -466,6 +479,7 @@ export function doneCalls(tx: Tx, id: string): Map<number, number> {
         eq(e.rejected, false),
         sql`json_extract(${e.content}, '$.tool') = 'set_task_status'`,
         sql`json_extract(${e.content}, '$.args.status') = 'done'`,
+        after ? gt(e.seq, after) : undefined,
       ),
     )
     .orderBy(desc(e.seq))
@@ -475,6 +489,9 @@ export function doneCalls(tx: Tx, id: string): Map<number, number> {
 
 /** Since when each Worker waits for the user to review a file whose latest version it submitted, by name; none: absent. */
 export function reviewsWaitingSince(tx: Tx, id: string): Map<string, string> {
+  return kept(tx, id, 'reviewsWaiting', ['e:content', 'crdReviews', 'crdArtifacts'], () => readWaitingSince(tx, id));
+}
+function readWaitingSince(tx: Tx, id: string): Map<string, string> {
   const since = new Map<string, string>();
   for (const { at, artifacts } of reviewRequests(tx, id))
     for (const { worker } of artifacts) if (!since.has(worker)) since.set(worker, at);

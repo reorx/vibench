@@ -138,10 +138,10 @@ export function StepPage({
                   ? `「${device.name}」上的 Vibench 后台没在运行，现在查不了也改不了。在终端里运行下面这条，这一页会自己恢复。`
                   : '这台 Mac 还没有设置完，Vibench 的后台还不能运行。在这台 Mac 的终端里运行下面这条，按提示做完，这一页会自己恢复。做过的步骤会自动跳过。'}
               </Note>
-              <Cmd text={device ? 'vibench service start dispatcher' : 'vibench setup'} />
+              <Cmd text={device ? '~/.vibench/bin/vibench service start dispatcher' : '~/.vibench/bin/vibench setup'} />
               {device && (
                 <p>
-                  没有恢复的话，运行 <code>vibench status</code> 看原因。
+                  没有恢复的话，运行 <code>~/.vibench/bin/vibench status</code> 看原因。
                 </p>
               )}
             </div>

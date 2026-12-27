@@ -295,7 +295,7 @@ test('换不回去、新版本照常开着：从头到尾没有写过「已更�
   const blocked = {
     code: 'unfinished',
     message: '上次的更新没有正常结束，要先处理它。',
-    command: 'vibench upgrade --recover',
+    command: '~/.vibench/bin/vibench upgrade --recover',
   };
   startServer(server, { current: '1.4.0', ready: null, latest: null, run: stuck, blocked } as Partial<UpdateStatus>);
   await updateClock.pass(4);

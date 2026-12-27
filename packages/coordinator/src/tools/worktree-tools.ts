@@ -60,6 +60,7 @@ export function createWorktreeTool(ctx: Ctx, caller: 'router' | 'worker') {
     name: 'create_worktree',
     description: worktreeToolText.create(caller),
     args,
+    scope: 'local',
     sideEffect: true,
     for: forGit(ctx),
     // It is recorded as soon as the device has made it (worktrees/device.ts): the call only says what came of it.
@@ -83,6 +84,7 @@ export function useWorktreeTool(ctx: Ctx) {
     name: 'use_worktree',
     description: worktreeToolText.use,
     args,
+    scope: 'local',
     sideEffect: true,
     for: forGit(ctx),
     handler(tx, { coordinator, worker }, { name }) {
@@ -107,6 +109,7 @@ export function removeWorktreeTool(ctx: Ctx) {
     name: 'remove_worktree',
     description: worktreeToolText.remove,
     args,
+    scope: 'local',
     sideEffect: true,
     for: forGit(ctx),
     // As create_worktree, it is recorded as soon as the device has done it.

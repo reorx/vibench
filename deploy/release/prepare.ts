@@ -17,6 +17,7 @@ import { checkIdentity, compatibilityAt } from './hotfix.ts';
 import { liveCli, liveStatus } from './live.ts';
 import { releaseLock } from './lock.ts';
 import { archiveName, compareSemver } from './manifest.ts';
+import { measureReads } from './measure-reads.ts';
 import { order, snapshotDir, titles, type State } from './public.ts';
 import {
   current,
@@ -133,10 +134,10 @@ function announcement(version: string, changelog: string): string {
   if (!existsSync(DISCORD)) return `跳过，这里没有 ${DISCORD}`;
   const upgrade = notesFor(changelog, version)
     .split('\n')
-    .filter((line) => line.includes('`vibench upgrade`'));
+    .filter((line) => /`(?:~\/\.vibench\/bin\/)?vibench upgrade`/.test(line));
   if (upgrade.length > 1 || upgrade[0]?.startsWith('- **'))
     throw Error(
-      '写着 `vibench upgrade` 的那条会整条挪到公告最后，前面加上「升级：」。把怎么升级单独写成一条，只写一条，开头不加粗',
+      '写着 `~/.vibench/bin/vibench upgrade` 的那条会整条挪到公告最后，前面加上「升级：」。把怎么升级单独写成一条，只写一条，开头不加粗',
     );
   const dir = mkdtempSync(join(tmpdir(), 'vibench-announcement-'));
   try {
@@ -494,6 +495,7 @@ async function prepareRelease(base: string, options: PrepareOptions): Promise<vo
         problems.map((problem) => '- ' + problem).join('\n'),
     );
   const where = adopt(commit, base, version);
+  tell('性能对比', () => measureReads(commit, version, stableVersions(published)[0]));
   log(`版本提交 ${commit}，在 ${where} 上，标签 ${sourceTag(version)}`);
   if (where.startsWith('release/')) log(`发布以后合回：git merge ${where}`);
   const tree = confirmation(snapshot!.tree);

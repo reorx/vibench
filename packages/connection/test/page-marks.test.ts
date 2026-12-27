@@ -40,6 +40,7 @@ const FROM_PAGE: PageSays[] = [
   { type: 'opened', id: 'm1', box: { x: 0, y: -4, w: 20, h: 10 } },
   { type: 'moved', box: null, away: ['m1'] },
   { type: 'moved', box: { x: 1, y: -2, w: 3, h: 4 }, away: [] },
+  { type: 'panned', left: 12.5, top: -3 },
   { type: 'escaped' },
   { type: 'shot', request: 'r1', png: new ArrayBuffer(3), width: 10, height: 20, partial: true },
   { type: 'shot', request: 'r1', png: null, width: 0, height: 0, partial: false },

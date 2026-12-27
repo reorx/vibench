@@ -58,8 +58,10 @@ export function quotaAlertOf(
 ) {
   const at = Date.parse(now);
   const looked = quotas.flatMap((quota) => {
-    const left = sevenDay(quota.agent, quota.window) ? quotaLeft(quota, at) : null;
-    return left === null ? [] : [{ agent: quota.agent, window: quota.window, resetsAt: quota.resetsAt, left }];
+    const { agent, window, resetsAt } = quota;
+    // Pi has no quota: it is paid by API key.
+    const left = agent !== 'pi' && sevenDay(agent, window) ? quotaLeft(quota, at) : null;
+    return left === null ? [] : [{ agent, window, resetsAt, left }];
   });
   const raise = rules.flatMap(({ agent, below, instructions }) =>
     looked

@@ -25,7 +25,7 @@ async function setup(server?: TestServer, choices?: Parameters<CoordinatorServic
   if (choices)
     dispatcher.files.set(project.path + '/.agents/coordinator.yaml', {
       modifiedAt: new Date().toISOString(),
-      bytes: new TextEncoder().encode('worker: {models: [sonnet/high]}'),
+      bytes: new TextEncoder().encode('worker: {models: [sonnet:high]}'),
     });
   const id = await host.create(project.id, user, 'subscription', choices);
   coordinators.say(id, 'open the Router');
@@ -151,6 +151,25 @@ it('answers initialize, ping, list and call, and logs tools/list for the registe
   expect(listed.status).toBe(200);
   const workerTools = coordinators.toolsFor({ coordinatorId: id, sessionId: worker });
   expect(workerTools).not.toHaveLength(tools.length);
+  const deferred = (list: typeof tools) =>
+    list
+      .filter((tool) => tool._meta?.['anthropic/alwaysLoad'] === false)
+      .map((tool) => tool.name)
+      .sort();
+  expect(deferred(tools)).toEqual([
+    'broadcast_models',
+    'drop_task',
+    'get_overview_materials',
+    'get_recap_materials',
+    'initial_instructions',
+    'read_issue_file',
+    'set_issue_state',
+    'set_preference',
+    'withdraw_review',
+    'write_overview',
+    'write_recap',
+  ]);
+  expect(deferred(workerTools)).toEqual(['create_issue', 'read_issue_file', 'set_issue_state']);
   expect(await listed.json()).toEqual({ id: 3, jsonrpc: '2.0', result: { tools: workerTools } });
   expect(info).toHaveBeenCalledWith('Coordinator MCP tools/list', {
     coordinatorId: id,

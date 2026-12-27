@@ -24,7 +24,7 @@ const device = (minutes: number, message = 'disconnected') =>
 test('outside sessions only, strict usage, no installation or argument details on stderr', async () => {
   const env = { HOME: work.path, VIBENCH_HOME: join(root(), secret), VIBENCH_LAUNCHCTL: '/usr/bin/false' };
   const help = await run(['diagnostics', '--help'], env);
-  expect(help.stdout).toContain('vibench diagnostics [--events]');
+  expect(help.stdout).toContain('~/.vibench/bin/vibench diagnostics [--events]');
   for (const args of [[], ['--events']]) {
     expect(await run(['diagnostics', ...args], { ...env, VIBENCH_DEVICE_HOME: '' })).toEqual({
       code: 1,
@@ -36,7 +36,7 @@ test('outside sessions only, strict usage, no installation or argument details o
     expect(await run(['diagnostics', ...args], env)).toEqual({
       code: 1,
       stdout: '',
-      stderr: '用法：vibench diagnostics [--events]\n',
+      stderr: '用法：~/.vibench/bin/vibench diagnostics [--events]\n',
     });
   }
   const result = await run(['diagnostics'], env);

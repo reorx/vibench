@@ -2,14 +2,21 @@ import type { Coordinators } from '@vibench/coordinator';
 import type { SessionsApi } from '@vibench/sessions';
 import { AppError } from '../errors.ts';
 import type { Logger } from '../logger.ts';
-import type { StallWatch } from '../stalls.ts';
+import type { StallWatch } from '@vibench/perf';
 import { readBodyText } from './body.ts';
 
 const LIMIT = 1024 * 1024;
 type CallerPath = Parameters<Coordinators['mcp']>[1];
 
-export function coordinatorMcp(coordinators: Coordinators, sessions: SessionsApi, logger: Logger, stalls: StallWatch) {
+export function coordinatorMcp(
+  coordinators: Coordinators,
+  sessions: SessionsApi,
+  logger: Logger,
+  stalls: StallWatch,
+  shutdown: AbortSignal,
+) {
   return async (request: Request, id: string, path: CallerPath): Promise<Response> => {
+    const started = performance.now();
     if (request.method !== 'POST') return new Response(null, { status: 405, headers: { Allow: 'POST' } });
 
     const token = /^Bearer ([^\s]+)$/i.exec(request.headers.get('authorization') ?? '')?.[1];
@@ -28,7 +35,8 @@ export function coordinatorMcp(coordinators: Coordinators, sessions: SessionsApi
     // The package resolves identity for every JSON-RPC call before dispatching it.
     // A call may wait for the device (submit_artifact reads a file, at most 30 s): mcp() is async.
     const done = stalls.begin(() => `mcp ${toolOf(body)}`);
-    const response = await coordinators.mcp(id, path, sessionId, body).finally(done);
+    const signal = AbortSignal.any([request.signal, shutdown]);
+    const response = await coordinators.mcp(id, path, sessionId, body, { started, signal }).finally(done);
     if (response === null) return new Response(null, { status: 202 });
     for (const reply of Array.isArray(response) ? response : [response]) {
       if (!('result' in reply) || !reply.result || typeof reply.result !== 'object') continue;

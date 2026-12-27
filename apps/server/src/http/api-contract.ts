@@ -1,3 +1,12 @@
+/** API 218. The decision wakes a single pending MCP request. */
+export const API_TOOL_CONFIRMATIONS = {
+  post: 'POST /api/coordinators/:id/tool-confirmations/:key {decision: approve|reject} returns {ok:true}; 403 tool_confirmation_forbidden; 409 tool_confirmation_expired',
+  visibility:
+    'Only human Web logins: meta.toolConfirmations on overview, pendingToolConfirmations on summaries, coordinator.updated and Deck rows. No key on push.',
+  broadcast:
+    'user.message broadcastModel; preference.broadcast; switch_requested.broadcast; broadcast_models router.call carries the outcome',
+} as const;
+
 /**
  * API 185 (kb/plans/2026-12-22-instant-send/index.md). The one write a client sends again by itself: a message to a
  * Coordinator or one of its Workers, told apart by the name the sender gave it.
@@ -283,6 +292,8 @@ export const API_CONTEXT = {
   search: 'ContextSearch → ContextPage',
   record: 'ContextRecord',
   call: 'ContextRow',
+  makeup:
+    'API 216: ContextMakeup, one sessions.context to the device per request, nothing kept. offline, timeout and failed are states of a 200',
 } as const;
 
 /** API 160. One attempt via the installed browser listener and the official relay. */
@@ -1355,7 +1366,14 @@ export const API_COORDINATOR_FILES = {
   },
 } as const;
 
+export const API_PAGE_PERF = {
+  request:
+    'POST /api/perf/page PagePerformance, signed in, 16 KiB max, 413 above it, drop unknown operations and routes',
+  response: '204',
+} as const;
+
 export const API_ROUTES = [
+  { method: 'POST', path: '/api/perf/page', requests: [], statuses: [] },
   { method: 'POST', path: '/api/usage/pages', requests: ['readBody(c, usagePageBody)'], statuses: ['204'] },
   {
     method: 'GET',
@@ -1442,6 +1460,12 @@ export const API_ROUTES = [
     method: 'GET',
     path: '/api/coordinators/:id',
     requests: ['parse(coordinatorOverviewQuery, c.req.query())', 'c.req.query()', "c.req.param('id')"],
+    statuses: ['200'],
+  },
+  {
+    method: 'POST',
+    path: '/api/coordinators/:id/tool-confirmations/:key',
+    requests: ['readBody(c, coordinatorToolDecisionBody)', "c.req.param('id')", "c.req.param('key')"],
     statuses: ['200'],
   },
   {
@@ -1590,6 +1614,12 @@ export const API_ROUTES = [
     method: 'GET',
     path: '/api/coordinators/:id/context/sessions/:sid',
     requests: ['parse(contextQuery, c.req.query())', 'c.req.query()', "c.req.param('id')", "c.req.param('sid')"],
+    statuses: ['200'],
+  },
+  {
+    method: 'GET',
+    path: '/api/coordinators/:id/context/sessions/:sid/makeup',
+    requests: ["c.req.param('id')", "c.req.param('sid')"],
     statuses: ['200'],
   },
   {
@@ -3176,6 +3206,47 @@ export const API_COORDINATOR_REPORTS = {
   unopened: 'includes plans and results even without forUser',
   attention: 'artifacts[].kind',
   push: 'review.kind and question.filesKind are the common report kind, null if mixed, absent or unknown',
+} as const;
+
+/**
+ * API 217 (kb/plans/2026-12-25-pi-support/index.md): Pi is a value of AgentId. In this version no response has it yet
+ * and no request takes it: 400 as before.
+ */
+export const API_PI_VALUE = {
+  type: "AgentId: 'claude' | 'codex' | 'agy' | 'pi'",
+  requests: 'agent fields refuse pi: 400 invalid_request',
+} as const;
+
+/**
+ * API 217 (kb/plans/2026-12-25-pi-support/notation.md): a model of coordinator.yaml is [agent/]model[:effort]. Read
+ * again, every text a response gives names the same choice.
+ */
+export const API_MODEL_TEXT = {
+  text: 'CoordinatorPreferredModel.text: [agent/]model[:effort], sonnet:high or codex/sol:medium; entries of the Thread from before keep sonnet/high',
+  problem: { slash_effort: 'the effort stands after a slash, sonnet/high: passed over, choice null' },
+} as const;
+
+/**
+ * API 217 (kb/plans/2026-12-25-pi-support/coordinator.md): Pi can be asked for its models and chosen for a
+ * Coordinator and its Workers, as pi/[provider/]model[:effort]. An Issue cannot run on it: those requests are 400 as
+ * before. Whether a device is ready does not depend on it.
+ */
+export const API_PI_AGENT = {
+  carries: [
+    'GET /api/devices, /api/devices/:id and device events: agents has pi, not installed until the device has answered',
+    'GET /api/devices/:id/agents: an entry of pi; planMode, questions and side of its capabilities are false',
+    'GET /api/devices/:id/agents/versions: a version of pi',
+  ],
+  takes: [
+    'GET /api/devices/:id/agents?agent=pi',
+    'POST /api/devices/:id/agents/pi/update',
+    'POST /api/coordinators, /api/deck/start: routerModel.agent',
+    'POST /api/coordinators/:id/router/switch-model: model.agent',
+    'POST /api/agent-presets: agent',
+  ],
+  refuses: 'every request of an Issue, the follow-up settings and the prompts page: 400 invalid_request',
+  without: 'GET …/coordinator-preference: agents has the three; Pi is waited for only where the files name it, catalog_unknown when it does not answer',
+  problem: { ambiguous_provider: 'several providers of Pi have the model and the entry names none: passed over, choice null' },
 } as const;
 
 /**

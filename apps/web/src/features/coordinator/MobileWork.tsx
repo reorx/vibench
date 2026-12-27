@@ -493,9 +493,11 @@ export function MobileSurfaces({
       layer === 'record' ||
       layer === 'recap' ||
       layer === 'overview' ||
+      layer === 'broadcast_model' ||
       layer === 'history' ||
       layer === 'commands' ||
       layer === 'decided' ||
+      layer === 'makeup' ||
       layer === 'issue'
     )
       return;

@@ -1,5 +1,14 @@
 # 更新记录
 
+## 1.7.1
+
+- **能用 Pi 了**：装好 Pi 并在里面登录，Coordinator 和 Worker 就能用它的模型，按各家 API Key 计费。
+- **一次换好模型，看得到 Context 花在哪**：在 Coordinator 里发 `/broadcast_model`，改所有开着的 Coordinator；点标题或 Worker 卡片选「会话详情」。
+- **手机上看得清电脑画面**：打开网页类文件（比如界面稿）点「电脑宽度」，按电脑排版拖着看。
+- **更快更省，卡了能查原因**：重启后几秒内就连上，派新活、打开长会话更快；Claude 开工带的说明少一到两成；运行 `~/.vibench/bin/vibench perf report --open` 看记录，只存在你的 Mac 上。
+- **升级要知道**：effort 改用冒号写（`opus:high`），自动换好，提交进项目的那份记得提交；Worker 里不再有 Claude Code 的 Workflow，不写间隔的 `/loop` 也用不了。退回 1.6.1 会回到升级前的数据。
+- 在网页首页点「下载更新」，或者在 Mac 上运行 `~/.vibench/bin/vibench upgrade`。
+
 ## 1.6.1
 
 - **手机传照片和截图快多了**：经 app.vibench.dev 传大照片会先缩小，看得到进度，断线自动重传。

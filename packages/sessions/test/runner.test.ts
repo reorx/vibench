@@ -133,7 +133,7 @@ describe('session.start env', () => {
     expect(envOf(fixture('command.session.start.env'))).toEqual({
       VIBENCH_URL: 'http://127.0.0.1:4620',
       VIBENCH_SESSION: 'ses_01K6A8Q2ZB7M3X9T4V5W6Y7Z8A',
-      VIBENCH_SESSION_AUTH: 'q3Zr0xQm8yJb2nVfL5tKc9WsHd1pGe7aUo4iRz6XlEw',
+      VIBENCH_SESSION_AUTH: 'test-session-auth',
     });
   });
 
@@ -270,6 +270,7 @@ describe('session.start options', () => {
   }
 
   const OPTIONS = {
+    claudeTools: { search: true, without: ['Workflow'] },
     mcpServers: [{ name: 'coordinator', url: 'http://127.0.0.1:4620/mcp/x' }],
     mcpStrict: true,
     builtinTools: 'none',
@@ -298,10 +299,16 @@ describe('session.start options', () => {
     });
   });
 
+  it.each(['codex', 'agy', 'pi'])('rejects Claude tool selection on %s', (agent) => {
+    const message = fixture('command.session.start');
+    Object.assign(message.payload, { agent, claudeTools: OPTIONS.claudeTools });
+    expect(issuePaths(message)).toContainEqual(['payload', 'claudeTools']);
+  });
+
   it('names the credential by its variable in env; the value is only there', () => {
     const payload = payloadOf(fixture('command.session.start.mcp'));
     expect(payload.mcpServers).toEqual([
-      expect.objectContaining({ bearerTokenEnv: 'VIBENCH_MCP_TOKEN', url: expect.not.stringContaining('q3Zr0x') }),
+      expect.objectContaining({ bearerTokenEnv: 'VIBENCH_MCP_TOKEN', url: expect.not.stringContaining('test-session-auth') }),
     ]);
     expect(payload.env?.VIBENCH_MCP_TOKEN).toMatch(/^as_.+\..+$/);
   });
@@ -411,6 +418,7 @@ describe('session.start options', () => {
   it('carries the same options when a session is resumed', () => {
     const message = fixture('command.session.start.resume');
     const isolated = fixture('command.session.start.isolated').payload;
+    isolated.claudeTools = { search: true };
     for (const name of [...Object.keys(OPTIONS), 'env']) message.payload[name] = isolated[name];
     const payload = payloadOf(message);
     expect(payload.resume).toBeDefined();

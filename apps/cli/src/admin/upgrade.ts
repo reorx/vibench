@@ -8,6 +8,7 @@
 // again, `upgrade --recover` (which service-run starts by itself, recovery.ts) or `rollback` does that same revert.
 // The device store of this Mac's Dispatcher goes along (device-store.ts): copied with the snapshot, put back first.
 // Every step and what came of it goes to run/update.json (progress.ts), for the web.
+import { CLI } from '../display-command.ts';
 import {
   copyFileSync,
   existsSync,
@@ -27,6 +28,7 @@ import { updatePaths } from '@vibench/home';
 import type { UpdateFailure } from '@vibench/http';
 import { isVersion } from '../version.ts';
 import { installApp } from './app.ts';
+import { filesToTurn, readsColon, turnBack } from './config-notation.ts';
 import { readConfig, settings } from './config.ts';
 import { at, Interrupted, type AdminContext } from './context.ts';
 import {
@@ -159,10 +161,10 @@ export async function commit(ctx: AdminContext, staged: Staged, progress: Progre
     if (error instanceof Interrupted) throw error;
     return failed(ctx, marker, error, '升级', progress, staged.root);
   }
-  const history = finish(ctx, marker, state, progress);
+  const history = await finish(ctx, marker, state, progress);
   dropStaged(staged.root);
   const pruned = prune(ctx, { current: to, previous: from, history });
-  io.out(`已升级到 ${to}（构建 ${build.build.slice(0, 12)}）。上一个版本 ${from} 留着，vibench rollback 可以回去。\n`);
+  io.out(`已升级到 ${to}（构建 ${build.build.slice(0, 12)}）。上一个版本 ${from} 留着，${CLI} rollback 可以回去。\n`);
   if (devices.length) io.out(`设备程序：${devices.join('、')}，放在 ${join(paths.deviceBinaries, to)}\n`);
   if (marker.snapshot) io.out(`升级前的快照：${join(ctx.home, marker.snapshot)}\n`);
   if (pruned.length) io.out(`清理了：${pruned.join('、')}\n`);
@@ -285,6 +287,11 @@ export async function rollback(ctx: AdminContext, options: { yes: boolean }): Pr
       at(ctx, 'store-replaced');
       if (restore) putDatabase(ctx, join(restore.dir, 'vibench.sqlite'));
       at(ctx, 'database-replaced');
+      if (endPiSessions(ctx, from, to)) {
+        // Cut short or failed after this, `from` gets the store back with them as they were.
+        marker.replaced.stores = true;
+        writeMarker(ctx.paths, marker);
+      }
       switchTo(ctx, to, from);
       enter(ctx, marker, 'starting');
       progress.step('confirming');
@@ -293,10 +300,10 @@ export async function rollback(ctx: AdminContext, options: { yes: boolean }): Pr
       if (error instanceof Interrupted) throw error;
       return failed(ctx, marker, error, '回滚', progress);
     }
-    finish(ctx, marker, state, progress, { restored: restore ? relative(ctx.home, restore.dir) : null });
+    await finish(ctx, marker, state, progress, { restored: restore ? relative(ctx.home, restore.dir) : null });
     // Only for going back from this: what was replaced lies beside the store.
     dropStoreCopies(ctx, marker);
-    io.out(`已回到 ${to}。${from} 留着，可以 vibench upgrade --from <包> 再升上去。\n`);
+    io.out(`已回到 ${to}。${from} 留着，可以 ${CLI} upgrade --from <包> 再升上去。\n`);
     if (affectsPhone(fromBuild, toBuild)) io.out('手机要等 Mac 再升级后才能用，Mac 上的浏览器不受影响。\n');
     if (restore) io.out(`库已恢复成 ${restore.at} 的快照；回滚前的库留在 ${before}\n`);
     else io.out('表结构没变，库没有动。\n');
@@ -305,16 +312,16 @@ export async function rollback(ctx: AdminContext, options: { yes: boolean }): Pr
 }
 
 /**
- * The change went through: into the history, then for the web to read, and only then the marker goes, which opens the
- * Server's doors (T5, updater.md P6a).
+ * The change went through: into the history, then for the web to read, then the files of a version gone back to, and only
+ * then the marker goes, which opens the Server's doors (T5, updater.md P6a).
  */
-function finish(
+async function finish(
   ctx: AdminContext,
   marker: Marker,
   state: HostState,
   progress: Progress,
   about: Pick<HistoryEntry, 'restored'> = {},
-): HistoryEntry[] {
+): Promise<HistoryEntry[]> {
   const { kind, from, to, snapshot, deviceStores } = marker;
   const stores = kind === 'upgrade' && deviceStores ? { deviceStores } : {};
   const entry: HistoryEntry = { kind, from, to, snapshot, ...about, ...stores, at: now() };
@@ -323,9 +330,19 @@ function finish(
   at(ctx, 'recorded');
   progress.succeeded();
   at(ctx, 'told');
+  await turnFilesBack(ctx, marker);
   clearMarker(ctx.paths);
   dropStaleReady(ctx.paths, to);
   return history;
+}
+
+/** While there is a marker: cut short here, the next recovery comes to finished() and does it again. */
+async function turnFilesBack(ctx: AdminContext, { kind, from, to, snapshot }: Marker): Promise<void> {
+  if (kind !== 'rollback') return;
+  // What it goes back from had the Projects; the database in place may be the one from before the update.
+  const database = snapshot ? join(ctx.home, snapshot, 'vibench.sqlite') : ctx.paths.database;
+  await turnBack(ctx, filesToTurn(ctx, { from, to, database }));
+  at(ctx, 'files-turned');
 }
 
 const now = () => new Date().toISOString();
@@ -347,6 +364,7 @@ export async function recoverLocked(ctx: AdminContext, marker: Marker): Promise<
   const progress = progressOf(ctx, marker);
   if (finished(readState(ctx.paths), marker)) {
     progress.succeeded();
+    await turnFilesBack(ctx, marker);
     clearMarker(ctx.paths);
     dropStaleReady(ctx.paths, marker.to);
     return void ctx.io.out(`上次的${changeOf(marker)}已经完成，只差清掉标记；现在是 ${marker.to}。\n`);
@@ -354,8 +372,8 @@ export async function recoverLocked(ctx: AdminContext, marker: Marker): Promise<
   requireOwnJobs(ctx);
   const failedBefore = marker.recovery?.failedAt !== undefined;
   if (failedBefore && (await chooseVersion(ctx, marker)) === 'stay') {
-    finish(ctx, marker, readState(ctx.paths), progress);
-    return void ctx.io.out(`留在 ${marker.to}，数据没有动。vibench rollback 可以回到 ${marker.from}。\n`);
+    await finish(ctx, marker, readState(ctx.paths), progress);
+    return void ctx.io.out(`留在 ${marker.to}，数据没有动。${CLI} rollback 可以回到 ${marker.from}。\n`);
   }
   if (!failedBefore) ctx.io.err(`${cutShort(marker)}；现在回到 ${marker.from}。\n`);
   marker.recovery = { attempts: failedBefore ? 1 : (marker.recovery?.attempts ?? 0) + 1 };
@@ -372,7 +390,7 @@ export async function recoverLocked(ctx: AdminContext, marker: Marker): Promise<
     if (error instanceof Interrupted) throw error;
     const left = await leaveRunning(ctx, marker, error, () => progress.failed({ code, outcome: 'stuck' }));
     throw new Error(
-      `退回 ${marker.from} 没有成功：${(error as Error).message}。${left}。修好后运行 vibench upgrade --recover`,
+      `退回 ${marker.from} 没有成功：${(error as Error).message}。${left}。修好后运行 ${CLI} upgrade --recover`,
     );
   }
   dropStaleReady(ctx.paths, marker.from, marker.to);
@@ -380,7 +398,7 @@ export async function recoverLocked(ctx: AdminContext, marker: Marker): Promise<
   report(ctx, marker, outcome);
   if (!outcome.healthy)
     throw new Error(
-      `已回到 ${marker.from} 的文件，但它没有起来：${outcome.problem}。看 vibench status 和 ${logOf(ctx, 'server')}`,
+      `已回到 ${marker.from} 的文件，但它没有起来：${outcome.problem}。看 ${CLI} status 和 ${logOf(ctx, 'server')}`,
     );
 }
 
@@ -449,7 +467,7 @@ async function chooseVersion(ctx: AdminContext, marker: Marker): Promise<'back' 
     `上次的${changeOf(marker)}中断后没能退回 ${from}（${recovery!.failedAt}：${recovery!.reason}）。之后 Vibench 可能照常用过。\n` +
       (canStay ? `  1) ${back}\n  2) 留在 ${to}：它现在运行正常，数据都不动\n` : `${back}\n`),
   );
-  if (!io.interactive) throw new Error('退回还是留下要在终端里选，什么都没有改。请在终端里运行 vibench upgrade --recover');
+  if (!io.interactive) throw new Error(`退回还是留下要在终端里选，什么都没有改。请在终端里运行 ${CLI} upgrade --recover`);
   if (!canStay) {
     if (await confirm(io, '继续吗？')) return 'back';
   } else {
@@ -594,6 +612,24 @@ function storeState(ctx: AdminContext, version: string, path: string) {
   }
 }
 
+/**
+ * The device store stays when both versions have its migrations, with the sessions of Pi in it. A version from before Pi,
+ * which came together with the colon, cannot open any session when one of those is down as running: after a crash of
+ * `from` it is. What the store is like does not keep a version from being changed. True: there were some.
+ */
+function endPiSessions(ctx: AdminContext, from: string, to: string): boolean {
+  const store = deviceStorePath(ctx);
+  const program = versionDir(ctx.paths, from);
+  // Gone: this has been done before the folder was removed.
+  if (!store || readsColon(ctx, to) || !existsSync(program)) return false;
+  try {
+    return dbTools(ctx, program).endDeviceSessions(store, 'pi').ended > 0;
+  } catch (error) {
+    ctx.io.err(`没能把 Pi 的会话标成已结束（${(error as Error).message}）。${to} 启动后如果会话打不开，见 ${logOf(ctx, 'dispatcher')}\n`);
+    return false;
+  }
+}
+
 function storeMigrations(ctx: AdminContext, version: string, path: string): number | undefined {
   return storeState(ctx, version, path)?.migrations;
 }
@@ -634,7 +670,7 @@ export function waitSeconds(healthSeconds: number, bytes: number, migrates: bool
  * Without config.toml (setup has not run) nothing is started.
  */
 export async function startAndCheck(ctx: AdminContext, check: StartCheck): Promise<void> {
-  if (!existsSync(ctx.paths.config)) return void ctx.io.err('还没运行过 vibench setup：只换了版本，没有启动服务。\n');
+  if (!existsSync(ctx.paths.config)) return void ctx.io.err(`还没运行过 ${CLI} setup：只换了版本，没有启动服务。\n`);
   const s = settings(readConfig(ctx.paths.config).config);
   const seconds = waitSeconds(s.service.healthSeconds, databaseBytes(ctx), check.serverMigrates);
   await ctx.services.start('server');
@@ -682,12 +718,22 @@ async function revert(ctx: AdminContext, marker: Marker): Promise<RevertOutcome>
   await stopAll(ctx.services);
   const failedStores = restoreStoresIfChanged(ctx, marker);
   at(ctx, 'stores-restored');
+  // After a recovery that failed the new version was in use (T9) and may have turned the files. Whether one failed the
+  // marker does not say any more when this is cut short and begun again, so any recovery looks.
+  const files = marker.recovery
+    ? filesToTurn(ctx, { from: marker.to, to: marker.from, database: paths.database })
+    : undefined;
   const failedDatabase = restoreIfChanged(ctx, marker);
   at(ctx, 'database-restored');
   if (marker.snapshot && marker.snapshotMigrations === null)
     rmSync(join(ctx.home, marker.snapshot), { recursive: true, force: true });
+  // As with the files: only after a recovery that failed was the new version in use.
+  if (marker.recovery) endPiSessions(ctx, marker.to, marker.from);
   switchTo(ctx, marker.from, marker.previous);
   at(ctx, 'switched-back');
+  // Not before: until then the new version may have to go on, and it has them down as turned. Nor after its folder is
+  // gone: begun again, this asks its db-tools for the Projects.
+  await turnBack(ctx, files);
   if (marker.createdVersion && marker.to !== marker.from)
     for (const dir of [versionDir(paths, marker.to), join(paths.deviceBinaries, marker.to)])
       rmSync(dir, { recursive: true, force: true });
@@ -798,7 +844,7 @@ async function failed(
     if (revertError instanceof Interrupted) throw revertError;
     const left = await leaveRunning(ctx, marker, revertError, () => progress.failed({ code, outcome: 'stuck' }));
     throw new Error(
-      `${what}失败，退回 ${marker.from} 时也出错：${(revertError as Error).message}。${left}。修好后运行 vibench upgrade --recover`,
+      `${what}失败，退回 ${marker.from} 时也出错：${(revertError as Error).message}。${left}。修好后运行 ${CLI} upgrade --recover`,
     );
   }
   if (staged) dropStaged(staged);
@@ -808,7 +854,7 @@ async function failed(
   throw new Error(
     outcome.healthy
       ? `${what}没有成功（${reason}），已退回 ${marker.from}`
-      : `${what}没有成功（${reason}）；已换回 ${marker.from} 的文件，但它也没有起来（${outcome.problem}），停在这里。看 vibench status 和 ${logOf(ctx, 'server')}`,
+      : `${what}没有成功（${reason}）；已换回 ${marker.from} 的文件，但它也没有起来（${outcome.problem}），停在这里。看 ${CLI} status 和 ${logOf(ctx, 'server')}`,
   );
 }
 

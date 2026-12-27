@@ -14,6 +14,7 @@
     <a class="wordmark" href="/">VIBENCH</a>
     <nav>
       <a href="/docs/">文档</a>
+      <a href="/blog/">博客</a>
       <a href="https://github.com/reorx/vibench">GitHub</a>
       <a class="kb go sm" href="/#install">安装</a>
     </nav>
@@ -47,13 +48,13 @@
       <p>界面上的词在这里查，按你上手时碰到的先后排。</p>
 <h2 id="和你对话替你干活的">和你对话、替你干活的</h2>
 <h3 id="coordinator">Coordinator</h3>
-<p>你只跟它对话。它负责把一件事拆成 Task、派给 Worker、盯住进度，要你拿主意时来问你；一个 Coordinator 跟着一个目标走，可以跨几天，做完了结束它。它本身是一条你订阅的 Claude Code、Codex 或 Antigravity 会话，详见<a href="/docs/how-it-works">它是怎么运转的</a>。</p>
+<p>你只跟它对话。它负责把一件事拆成 Task、派给 Worker、盯住进度，要你拿主意时来问你；一个 Coordinator 跟着一个目标走，可以跨几天，做完了结束它。它本身是一条 Claude Code、Codex、Antigravity 或 Pi 的会话，详见<a href="/docs/how-it-works">它是怎么运转的</a>。</p>
 <h3 id="worker">Worker</h3>
 <p>Coordinator 为一块具体活开的一个 Agent，有自己的名字说明它在做什么，列在工作页右栏的 <code>Workers</code> 里。怎么查看它的会话、接管和打断，见<a href="/docs/coordinator-ui#右侧栏workers-列表与会话">Coordinator 界面 · 右侧栏</a>。</p>
 <h3 id="角色">角色</h3>
 <p>指 Worker 干哪类活，比如规划（<code>plan</code>）、设计（<code>design</code>）、写代码（<code>develop</code>）、写界面（<code>ui-develop</code>）、验证（<code>verify</code>）、杂活（<code>chore</code>）等，完整列表见<a href="/docs/setup#第-3-步默认配置">第一次设置第 3 步</a>。每个角色可以用不同的模型，写在下面说的「配置文件」里。</p>
 <h3 id="harness">harness</h3>
-<p>Claude Code、Codex、Antigravity 这类 Agent 的命令行程序。Vibench 里每个 Coordinator 和 Worker 都是一条 harness 会话，用你自己的订阅额度。</p>
+<p>Claude Code、Codex、Antigravity、Pi 这类 Agent 的命令行程序。Vibench 里每个 Coordinator 和 Worker 都是一条 harness 会话，用你自己的订阅额度或 API Key。</p>
 <h2 id="一件活里的东西">一件活里的东西</h2>
 <h3 id="task">Task</h3>
 <p>能交给 Worker 的一件具体工作，编号 <code>T1</code>、<code>T2</code>……，建好以后内容不改，要改就另建一个。列表、五种状态和详情页说明见<a href="/docs/coordinator-ui#tasks任务清单">Coordinator 界面 · Tasks</a>。</p>
@@ -96,7 +97,7 @@
 <h3 id="中转">中转</h3>
 <p><code>relay.vibench.dev</code>，手机连回 Mac 时经过的服务器。它只原样转发端到端加密后的数据，看不到内容，详见<a href="/docs/privacy#中转看得到什么">隐私与数据</a>。</p>
 <h3 id="准入码">准入码</h3>
-<p>让 Mac 加入官方中转的凭证，首次使用须在 7 天内。在<a href="/survey">调查页</a>填写调查、勾选同意说明并留下邮箱后，系统会安排把与邮箱绑定的准入码发到这个邮箱，也请留意垃圾邮件。拿到后在 Mac 设置向导第 4 步或「登录 → 连接新设备」里粘贴加入，也可以在终端运行 <code>vibench relay join</code>。一个邮箱限一台 Mac，仅限本人使用；请保密、不要转发。同一台 Mac 可用原码重新加入，取代旧登记，不另占名额。已加入的 Mac 重连时无需填码，换机需联系维护者撤旧再发，手机另行扫码配对。详见<a href="/docs/phone">在手机上用</a>。</p>
+<p>让 Mac 加入官方中转的凭证，首次使用须在 7 天内。在<a href="/survey">调查页</a>填写调查、勾选同意说明并留下邮箱后，系统会安排把与邮箱绑定的准入码发到这个邮箱，也请留意垃圾邮件。拿到后在 Mac 设置向导第 4 步或「登录 → 连接新设备」里粘贴加入，也可以在终端运行 <code>~/.vibench/bin/vibench relay join</code>。一个邮箱限一台 Mac，仅限本人使用；请保密、不要转发。同一台 Mac 可用原码重新加入，取代旧登记，不另占名额。已加入的 Mac 重连时无需填码，换机需联系维护者撤旧再发，手机另行扫码配对。详见<a href="/docs/phone">在手机上用</a>。</p>
 <h3 id="排队">排队</h3>
 <p>官方中转满额时，调查页收到的申请和遇满的有效准入码会进入同一条队列。前 300 位申请者在第一枚准入码的 7 天内优先递补，之后按先后。轮到时发邮件，名额为你保留 48 小时。在调查页「查看申请」里验证邮箱可以看到名次。详见<a href="/docs/phone">在手机上用</a>。</p>
 <h3 id="邀请码">邀请码</h3>
@@ -104,16 +105,16 @@
 <h3 id="通行密钥">通行密钥</h3>
 <p>手机登录 Vibench 的方式，扫码配对时在手机上登记；Mac 上的浏览器用你在终端里设的用户名和密码登录。</p>
 <h3 id="命令行客户端">命令行客户端</h3>
-<p>在终端里让 Agent 或脚本读写 Vibench 的 <code>vibench</code> 命令行，比如看项目和 Issue、新建 Issue。运行 <code>vibench login</code> 会打印验证码和链接，在 Vibench 网页上批准后才能用；已批准的列在「登录」页，可以改权限或撤销。它不是用来登录网页的，也不问用户名和密码；只用网页和手机时不需要它。</p>
+<p>在终端里让 Agent 或脚本读写 Vibench 的 <code>vibench</code> 命令行，比如看项目和 Issue、新建 Issue。运行 <code>~/.vibench/bin/vibench login</code> 会打印验证码和链接，在 Vibench 网页上批准后才能用；已批准的列在「登录」页，可以改权限或撤销。它不是用来登录网页的，也不问用户名和密码；只用网页和手机时不需要它。</p>
 <h2 id="设置和运行">设置和运行</h2>
 <h3 id="设置向导">设置向导</h3>
-<p>装完 Vibench 后在浏览器里走的七步（系统授权、Agent、默认配置、手机、第一个 Project、跑第一个 Coordinator、安装 App），和终端里的 <code>vibench setup</code> 不是一回事。没走完时，首页有「设置还差 N 步」的卡片，菜单里有「设置向导」。</p>
+<p>装完 Vibench 后在浏览器里走的七步（系统授权、Agent、默认配置、手机、第一个 Project、跑第一个 Coordinator、安装 App），和终端里的 <code>~/.vibench/bin/vibench setup</code> 不是一回事。没走完时，首页有「设置还差 N 步」的卡片，菜单里有「设置向导」。</p>
 <h3 id="系统授权">系统授权</h3>
 <p>macOS「隐私与安全性」里给 Vibench（<code>Vibench.app</code>）的权限，包括完全磁盘访问、辅助功能、屏幕录制、控制其他 App、本地网络和开发者工具，详见<a href="/docs/setup#第-1-步系统授权">第一次设置第 1 步</a>。</p>
 <h3 id="配置文件">配置文件</h3>
 <p><code>~/.agents/coordinator.yaml</code>，写着 Coordinator 和各角色用什么模型；项目里的 <code>.agents/coordinator.yaml</code> 会整份替换它。都没有就用内置配置，删掉也会回到内置配置；平时想改，直接跟 Coordinator 说就行。只给一个 Coordinator 定的规矩不写在这里，在它的<a href="/docs/coordinator-ui#顶栏与标题菜单">标题菜单</a>里加。</p>
 <h3 id="额度">额度</h3>
-<p>你那家 Agent 订阅的用量限制，页面上会显示剩余。用完时 Claude Code 和 Codex 会等恢复后自动接着做；Antigravity 自动重试两次后停下来，等你回来点「重试」或「换一条会话再试」（手机端在可以换会话时只保留「换一条会话再试」）。</p>
+<p>你那家 Agent 订阅的用量限制，页面上会显示剩余（Pi 没有）。用完时 Claude Code 和 Codex 会等恢复后自动接着做；Antigravity 自动重试两次后停下来，等你回来点「重试」或「换一条会话再试」（手机端在可以换会话时只保留「换一条会话再试」）。</p>
 <h3 id="会话自己停了">会话自己停了</h3>
 <p>任何一条会话（Coordinator 或 Worker）安静超过 60 分钟（时限可改、可关），Vibench 会先停掉它的进程省资源；正在跑后台任务或在等额度的不会停。新版界面上没有专门字样提示，这不是故障——你再发消息时它会自动恢复并接着原来的上下文，第一句回复可能慢几秒，详见<a href="/docs/troubleshooting#回复以后很久才有动静">出问题怎么办</a>。</p>
 <h3 id="稳定版">稳定版</h3>

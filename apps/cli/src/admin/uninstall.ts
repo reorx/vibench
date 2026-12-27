@@ -1,3 +1,4 @@
+import { CLI } from '../display-command.ts';
 import { readdirSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import { join } from 'node:path';
@@ -20,8 +21,8 @@ export { printable } from './uninstall-shared.ts';
 
 const DOC = 'https://vibench.dev/docs/uninstall';
 const DIRECT =
-  '发现直连记录。先用 vibench direct status 和 tailscale serve status 对照转发目标，仅在目标仍属于本安装时运行 vibench direct off，再复查。目标变化请手动核对，勿关闭其他服务。';
-const INTERRUPTED = '检测到升级或回滚中断，先运行 vibench upgrade --recover 或 vibench rollback';
+  `发现直连记录。先用 ${CLI} direct status 和 tailscale serve status 对照转发目标，仅在目标仍属于本安装时运行 ${CLI} direct off，再复查。目标变化请手动核对，勿关闭其他服务。`;
+const INTERRUPTED = `检测到升级或回滚中断，先运行 ${CLI} upgrade --recover 或 ${CLI} rollback`;
 const CANCEL = '没有确认，什么都没有改';
 const IDENTITY =
   '主机身份也没了，手机和子设备需要重新配对。官方中转名额不会释放。这台 Mac 可以用原准入码重新加入，换一台 Mac 请联系维护者。';
@@ -37,7 +38,7 @@ export function uninstallOptions(args: string[]): Options {
     (full && (yes || purgeData)) ||
     (!full && dryRun)
   )
-    throw new Error('用法：vibench uninstall [--yes] 或 uninstall --purge-data --yes 或 uninstall --full [--dry-run]');
+    throw new Error(`用法：${CLI} uninstall [--yes] 或 uninstall --purge-data --yes 或 uninstall --full [--dry-run]`);
   if (purgeData && !yes) throw new Error('--purge-data 会删掉整个目录（库、主机身份、worktree），要同时加 --yes');
   return { yes, full, purgeData, dryRun };
 }
@@ -82,7 +83,7 @@ async function choose(ctx: AdminContext, plan: Plan, opts: Options) {
   const { io } = ctx;
   const selected = new Set<string>();
   if (opts.full) {
-    if (!io.tty) throw new Error('彻底卸载必须在交互终端确认。仅查看请运行 vibench uninstall --full --dry-run');
+    if (!io.tty) throw new Error(`彻底卸载必须在交互终端确认。仅查看请运行 ${CLI} uninstall --full --dry-run`);
     for (const item of plan.shared.items) {
       if (!item.optional || (await confirm(io, printable(item.description) + '？'))) selected.add(item.path);
     }

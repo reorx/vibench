@@ -182,13 +182,13 @@ export class AuthService {
   }
 
   /** Whether the login still exists and has not expired; no writes. */
-  isActive(loginHash: string): boolean {
+  isActive(loginHash: string, options?: { humanOnly: boolean }): boolean {
     const row = this.db
-      .select({ expiresAt: logins.expiresAt })
+      .select({ expiresAt: logins.expiresAt, agentCheck: logins.agentCheck })
       .from(logins)
       .where(eq(logins.tokenHash, loginHash))
       .get();
-    return Boolean(row && Date.parse(row.expiresAt) > this.now().getTime());
+    return Boolean(row && !(options?.humanOnly && row.agentCheck) && Date.parse(row.expiresAt) > this.now().getTime());
   }
 
   /** Ends this one login everywhere; others, the pairing and push subscriptions stay. */

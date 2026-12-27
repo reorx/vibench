@@ -215,8 +215,8 @@ export const Unpaired: Story = {
   name: '还没设置完',
   parameters: at('permissions', { devices: [], guide: { device: null } }),
   play: async () => {
-    await body().findByText('vibench setup');
-    expect(body().queryByText('vibench service start dispatcher')).toBeNull();
+    await body().findByText('~/.vibench/bin/vibench setup');
+    expect(body().queryByText('~/.vibench/bin/vibench service start dispatcher')).toBeNull();
     expect(body().getByText('等这台 Mac 设置完，才能继续。')).toBeVisible();
     expect(await next('继续')).toBeDisabled();
   },
@@ -226,8 +226,8 @@ export const Offline: Story = {
   name: '后台没在运行',
   parameters: at('permissions', { online: false }),
   play: async () => {
-    await body().findByText('vibench service start dispatcher');
-    expect(body().getByText('vibench status')).toBeVisible();
+    await body().findByText('~/.vibench/bin/vibench service start dispatcher');
+    expect(body().getByText('~/.vibench/bin/vibench status')).toBeVisible();
     expect(await next('继续')).toBeDisabled();
   },
 };

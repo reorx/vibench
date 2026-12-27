@@ -100,7 +100,7 @@ function Shown({
   }, [title]);
   return (
     <CoordinatorFileViewer
-      coordinatorId={id}
+      coordinator={detail}
       files={files}
       list={artifacts}
       ended={ended}

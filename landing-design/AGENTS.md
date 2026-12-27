@@ -1,6 +1,6 @@
 # Landing page 设计
 
-这个目录放 `vibench.dev` 的网页：landing page 和它的设计过程，以及同站的调查页 `/survey`。方向已定，完整页面在 `site/`，2026-12-17 起已在 `https://vibench.dev/` 公开，发过哪几版见下面「发布记录」。落地页的方案见 `kb/plans/2026-12-17-landing-page.md`，调查页和整站发布见 `kb/plans/2026-12-17-survey-page.md`。落地页只讲 Coordinator（含 Deck 和手机端），不提 Signal Box 和 Workbench。
+这个目录放 `vibench.dev` 的网页：landing page 和它的设计过程，以及同站的文档、博客 `/blog` 和调查页 `/survey`。方向已定，完整页面在 `site/`，2026-12-17 起已在 `https://vibench.dev/` 公开，发过哪几版见下面「发布记录」。落地页的方案见 `kb/plans/2026-12-17-landing-page.md`，调查页和整站发布见 `kb/plans/2026-12-17-survey-page.md`。落地页只讲 Coordinator（含 Deck 和手机端），不提 Signal Box 和 Workbench。
 
 ## 要求
 
@@ -26,7 +26,7 @@
 
 - 方向是「一天一条线」。外壳用信号楼配色，里面的产品演示用产品现在的黑白灰。首屏标题 56 px、段落标题 34 px。
 - 放在 `vibench.dev` 根域名，文档站同站（`/docs`），源码在 GitHub。
-- 安装命令 `curl -fsSL https://vibench.dev/install.sh | sh`，升级用 `vibench upgrade`，稳定版放 GitHub Releases，从 1.0.0 开始（`kb/plans/2026-12-17-distribution/index.md`）。
+- 安装命令 `curl -fsSL https://vibench.dev/install.sh | sh`，升级用 `~/.vibench/bin/vibench upgrade`，稳定版放 GitHub Releases，从 1.0.0 开始（`kb/plans/2026-12-17-distribution/index.md`）。
 - 首页链接到 `/survey`，不收邮箱。1.1.1 已开放官方中转准入码申请。只有符合条件的新版申请可以自动发码，旧申请保留人工核对。线上状态以发布记录为准。
 
 ### 还没定的事
@@ -38,11 +38,18 @@
 
 源文件在 `docs/`，运行 `uv run landing-design/docs/build.py` 生成并提交 `docs/html/`。文案交 neon 定稿。下一版预备稿必须标明版本差异，发布前按 [docs/README.md](docs/README.md) 核对启用条件并更新版本和时态。
 
+## 博客
+
+`vibench.dev/blog`，源文件在 `blog/`。写文章、预览草稿和生成页面见 [blog/README.md](blog/README.md)，方案见 `kb/plans/2026-12-22-blog-section.md`。2026-12-26 上线，经过见 `kb/plans/2026-12-24-blog-launch.md`。
+
+- **没批准公开的文章不进 `blog/posts/`**：这个目录会随公开快照发到 GitHub。草稿放在 `tmp/`，用 `--post` 预览。
+- **发官网的提交要含博客上线的那个提交** `40a439fa7`：不含的（比如从 1.6.1 或更早分出来的急修分支）发出去，博客会从官网消失，改过 Worker 代码或问卷的还会被拒绝。
+
 ## 调查页和发布
 
 - **调查页**（`vibench.dev/survey`）单独放在 `survey/`。新版表单、同意说明与邮件模板以 `survey/form.json` 为准。
 - **准入码排队**（迁移 0006，调查页「查看申请」，中转 300 台上限）在调查站的 D1 里维护一条队列，说明见 [发布说明](publish/README.md)「中转队列」。排队说明、手机、设置、隐私和术语页只随它们一起发布。
-- **整个 `vibench.dev` 由一个 Cloudflare Worker 发布**。首页、文档和调查页一起拼站，提交、重发和投递等服务见 [发布说明](publish/README.md)。
+- **整个 `vibench.dev` 由一个 Cloudflare Worker 发布**。首页、文档、博客和调查页一起拼站，提交、重发和投递等服务见 [发布说明](publish/README.md)。
 - **只公开 `site/index.html`**，`review.html` 和 `copy.md` 是内部用的，不发布。
 - 调查页会用到落地页的几样东西，改之前先看它会不会坏：`site/src/kit.css` 的外壳样式、`site/build.py` 的 `fonts_css()` 和 `strip_css()`、安装一段的锚点 `/#install`。
 

@@ -28,7 +28,7 @@ it('a new directory reads persisted offline accounts without inventing model cap
     if (event.type === 'device.updated') pushes++;
   });
   await server.api.get(`/api/devices/${id}/agents?refresh=1`);
-  expect(pushes).toBe(3);
+  expect(pushes).toBe(4);
   label = 'second@example.test';
   await server.api.get(`/api/devices/${id}/agents?refresh=1`);
   expect(

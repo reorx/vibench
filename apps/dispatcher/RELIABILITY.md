@@ -20,7 +20,7 @@
 
 - **打不开**（权限、路径、`store_ahead`、`migration_failed`、`triggers_missing`）：`openDeviceStore` 不抛错，返回 `unavailable` 和原因。hello 的 `sessionsStore` 报 `unavailable`，`sessions.*` 命令回 `store_unavailable`，Server 不再往这台设备发。
 - **损坏**：上次没有正常关库（没有对得上的 `sessions.sqlite.clean`）时，开库先跑 `quick_check`。`quick_check` 不过或 `SQLITE_NOTADB`、`SQLITE_CORRUPT*`，把库、`-wal`、`-shm` 三个文件各自改名成 `.corrupt-<UTC>`（0600，不删、不用通配符），再新建一个空库。里面的会话从 Server 的副本看是「设备上的记录丢了」。
-- **有待跑的迁移**：库里已有迁移时，先 `VACUUM INTO` 一份 `<库>.bak-<UTC>-before-<迁移名>`，迁移在一个事务里，失败回滚。开库、迁移和触发器检查都成功且写好启动标记后，按文件名里的 UTC 时间只留最近一份自动迁移备份。删不掉会记日志，不影响启动。
+- **有待跑的迁移**：库里已有迁移时，先并回 WAL 再克隆一份 `<库>.bak-<UTC>-before-<迁移名>`，并回遇忙或不能克隆时用 `VACUUM INTO`。备份失败不迁移。迁移在一个事务里，失败回滚。开库、迁移和触发器检查都成功且写好启动标记后，按文件名里的 UTC 时间只留最近一份自动迁移备份。删不掉会记日志，不影响启动。
 - **启动时整理**：恢复会话之前，空闲页超过四分之一且磁盘可用空间至少为库大小的两倍才执行 `VACUUM`。空间不足或整理失败只记日志。
 - **运行中写失败**：会话包或设备侧同步抛错，或本地 runner 读写库失败，`DeviceSessions` 把这一半停下：runner 不再交事件、不再接启动，进程在下一个 microtask 结束，`sessions.*` 回 `store_unavailable`，连接断开重连，下一个 hello 报 `write_failed: <SQLite 的原话>`（不带 drizzle 的 SQL 和参数）。库保持原样，`as_runs` 还记着那些进程，下次启动补成 `lost`（正因 Claude 暂停被结束的补 `halted`）。不会改用内存继续，也不会写出假成功的结束事件。
 - 失败调用可能已经写入部分或全部内容；提交了的事务不会半个出现。

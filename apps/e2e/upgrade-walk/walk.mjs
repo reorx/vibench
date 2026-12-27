@@ -4,6 +4,13 @@
 //   node walk.mjs show                  the session as the page reads it
 //   node walk.mjs post "<message>"      a message to that session, without waiting for anything
 //   node walk.mjs until "<regex>" [s]   until an item after the last start, send or post matches; prints what came after it
+//   node walk.mjs coordinator open <name> <folder> "<message>"    a new Coordinator, called <name> here alone, in the
+//                                       project of that folder of the host; waits for its answer
+//   node walk.mjs coordinator tell <name> "<message>"    without waiting: `until` looks at the session of its Router
+//   node walk.mjs coordinator worker <name> <worker>     waits for that Worker, whose session `until` looks at from then on
+//   node walk.mjs coordinator list      the ones the Server has, each with its Workers
+//   node walk.mjs models [<name>…]      the model of each entry in the projects' configuration, and in what is kept of
+//                                       those Coordinators; what was written stands after a #
 //   node walk.mjs raw <METHOD> <path>   one request with the login
 //   node walk.mjs update                what GET /api/update says, in one line
 //   node walk.mjs update check          asks for the newest version
@@ -19,21 +26,27 @@ const STATE = `${R}/walk.json`;
 const saved = existsSync(STATE) ? JSON.parse(readFileSync(STATE, 'utf8')) : {};
 const keep = (more) => writeFileSync(STATE, JSON.stringify(Object.assign(saved, more), null, 2));
 
-// While versions change there is nobody to ask: the versions of the walkthrough speak the same API.
+// While versions change there is nobody to ask; the one that has come names its own when it refuses that of before.
 const updating = process.argv[2] === 'update' && saved.cookie;
-const version = updating ? saved.version : await (await fetch(`${BASE}/api/version`)).json();
+let version = updating ? saved.version : await (await fetch(`${BASE}/api/version`)).json();
 if (!updating) keep({ version });
-const headers = {
+const headers = () => ({
   'content-type': 'application/json',
   'x-vibench-api-version': String(version.apiVersion),
   'x-vibench-tunnel-version': String(version.tunnelVersion),
-};
+});
 async function call(method, path, body) {
   const answer = await fetch(`${BASE}${path}`, {
-    method, headers: { ...headers, cookie: saved.cookie ?? '' }, body: body === undefined ? undefined : JSON.stringify(body),
+    method, headers: { ...headers(), cookie: saved.cookie ?? '' }, body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await answer.text();
-  return { status: answer.status, body: text ? JSON.parse(text) : null };
+  const said = text ? JSON.parse(text) : null;
+  if (said?.error?.code === 'version_mismatch' && said.versions.apiVersion !== version.apiVersion) {
+    version = said.versions;
+    keep({ version });
+    return call(method, path, body);
+  }
+  return { status: answer.status, body: said };
 }
 async function ok(method, path, body) {
   const answer = await call(method, path, body);
@@ -43,7 +56,7 @@ async function ok(method, path, body) {
 async function login() {
   if (saved.cookie && (await call('GET', '/api/auth/me')).status === 200) return;
   const answer = await fetch(`${BASE}/api/auth/login`, {
-    method: 'POST', headers, body: JSON.stringify({ username: 'probe', password: 'walk-password-1' }),
+    method: 'POST', headers: headers(), body: JSON.stringify({ username: 'probe', password: 'walk-password-1' }),
   });
   if (!answer.ok) throw new Error(`login ${answer.status} ${await answer.text()}`);
   keep({ cookie: answer.headers.getSetCookie()[0].split(';')[0] });
@@ -90,6 +103,65 @@ function native(id) {
   return row?.id;
 }
 
+async function projectOf(folder) {
+  const projects = saved.projects ?? {};
+  if (!projects[folder]) keep({ projects: { ...projects, [folder]: (await ok('POST', '/api/projects', { path: `${R}/${folder}` })).project.id } });
+  return saved.projects[folder];
+}
+const overview = async (id) => (await ok('GET', `/api/coordinators/${id}`)).parts;
+/** What find gives, once it does. */
+async function awaited(what, seconds, find) {
+  const until = Date.now() + seconds * 1000;
+  for (;;) {
+    const found = await find();
+    if (found) return found;
+    if (Date.now() > until) throw new Error(`${what}: not after ${seconds} s`);
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+}
+/** `until` looks at the session from now on, or from its beginning. */
+const lookAt = async (sessionId, now) => keep({ sessionId, mark: now ? ((await items(sessionId)).at(-1)?.id ?? 0) : 0 });
+const COORDINATOR = {
+  async open(name, folder, text) {
+    const { id } = (await ok('POST', '/api/coordinators', { projectId: await projectOf(folder) })).summary;
+    keep({ coordinators: { ...saved.coordinators, [name]: id } });
+    await ok('POST', `/api/coordinators/${id}/messages`, { text });
+    const session = await awaited('a session of its Router', 15, async () => (await overview(id)).router.session);
+    await lookAt(session.id);
+    const { all, ms } = await turnEnd(session.id, 0);
+    const { agent, model, effort } = session.choice;
+    console.log(`API ${version.apiVersion} ${name} runs on ${agent} ${model} ${effort}; turn ended after ${ms} ms\n${all.map(line).join('\n')}`);
+  },
+  async tell(name, text) {
+    const id = saved.coordinators[name];
+    const { session } = (await overview(id)).router;
+    if (session) await lookAt(session.id, true);
+    await ok('POST', `/api/coordinators/${id}/messages`, { text });
+    if (!session) await lookAt((await awaited('a session of its Router', 15, async () => (await overview(id)).router.session)).id);
+    console.log(`told ${name}`);
+  },
+  async worker(name, worker) {
+    const id = saved.coordinators[name];
+    const { sessions, agent, model, effort } = await awaited(`${worker} of ${name}`, 15, async () =>
+      (await overview(id)).workers.find((each) => each.name === worker && each.sessions.length));
+    await lookAt(sessions.at(-1).id);
+    console.log(`${worker} runs on ${agent} ${model} ${effort}`);
+  },
+  async list() {
+    for (const { id } of (await ok('GET', '/api/coordinators')).coordinators) {
+      const name = Object.keys(saved.coordinators).find((each) => saved.coordinators[each] === id) ?? id;
+      const workers = (await overview(id)).workers.map((each) => `${each.name} ${each.agent} ${each.status}`);
+      console.log(`${name}: ${workers.join(', ') || 'no Workers'}`);
+    }
+  },
+};
+function choices(what, { router, worker, roles }) {
+  const lists = { coordinator: router.models, worker: worker.models, ...Object.fromEntries(roles.map((role) => [role.name, role.models])) };
+  for (const [list, models] of Object.entries(lists))
+    for (const { text, choice, problem } of models)
+      console.log(`${what} ${list}: ${choice ? `${choice.agent} ${choice.model} ${choice.effort}` : problem} # ${text}`);
+}
+
 /** What the page would show, in one line; the Server may be away. */
 function updateLine({ current, latest, ready, run, blocked, impact }) {
   const of = run && `${run.kind} ${run.from}→${run.to} ${run.state}/${run.step}${run.download ? ` ${run.download.received}/${run.download.size}` : ''}`;
@@ -111,9 +183,9 @@ async function updateNow() {
 const [command, ...rest] = process.argv.slice(2);
 if (!updating) await login();
 if (command === 'start') {
-  if (!saved.projectId) keep({ projectId: (await ok('POST', '/api/projects', { path: `${R}/project` })).project.id });
+  const projectId = await projectOf('project');
   const agent = { agent: 'claude', model: 'claude-sonnet-5', effort: 'low' };
-  const made = await ok('POST', `/api/projects/${saved.projectId}/issues`, {
+  const made = await ok('POST', `/api/projects/${projectId}/issues`, {
     title: '升级走查', description: rest[0], initialKind: 'default', planMode: false, workspace: rest[1] ?? 'main', ...agent,
     executeAgent: 'claude', executeModel: 'claude-sonnet-5', executeEffort: 'low',
     autoReview: false, verificationMode: 'off', start: true,
@@ -197,6 +269,12 @@ if (command === 'start') {
       process.exit(1);
     }
   }
+} else if (command === 'coordinator') {
+  await COORDINATOR[rest[0]](...rest.slice(1));
+} else if (command === 'models') {
+  for (const [folder, projectId] of Object.entries(saved.projects))
+    choices(folder, (await ok('GET', `/api/deck/preference?projectId=${projectId}`)).preference);
+  for (const name of rest) choices(`kept by ${name}`, (await overview(saved.coordinators[name])).meta.preference);
 } else if (command === 'raw') {
   console.log(JSON.stringify(await call(rest[0], rest[1], rest[2] && JSON.parse(rest[2])), null, 1).slice(0, 4000));
 }

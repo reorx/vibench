@@ -24,11 +24,11 @@ group: 查阅
 在 Mac 的终端运行以下命令查看连接状态。
 
 ```sh
-vibench relay status
+~/.vibench/bin/vibench relay status
 ```
 
 <!-- 事实：apps/server/src/cli/relay.ts 的 confirmation_required、apps/cli/src/admin/ops.ts 的 relayCommand。 -->
-想暂停中转，运行 `vibench relay off`，设置会保留。恢复时运行 `vibench relay on`。如果退出中转后再加入，所有设备都要重新配对。
+想暂停中转，运行 `~/.vibench/bin/vibench relay off`，设置会保留。恢复时运行 `~/.vibench/bin/vibench relay on`。如果退出中转后再加入，所有设备都要重新配对。
 
 ## 用 Tailscale 直连
 
@@ -40,7 +40,7 @@ vibench relay status
 确认 Mac 上的 Vibench 正在运行，Mac 和要用的设备都装了 Tailscale，登录了同一个网络（tailnet）。在 Tailscale 管理后台的 DNS 页打开「HTTPS Certificates」，然后在 Mac 的终端运行：
 
 ```sh
-vibench direct on
+~/.vibench/bin/vibench direct on
 ```
 
 第一次可能要等证书签发，命令最多等约 60 秒。如果提示证书还没签下来，稍后再运行一次。成功后会打印直连地址，网页会自己获取，不用手动填。
@@ -66,21 +66,21 @@ vibench direct on
 在 Mac 的终端查看直连地址、监听端口、直连设备数和 Tailscale 转发状态：
 
 ```sh
-vibench direct status
+~/.vibench/bin/vibench direct status
 ```
 
 如果默认端口 4632 被占用，选一个空闲端口替换下面的 4633，再依次运行：
 
 ```sh
-vibench config set server.direct_port 4633
-vibench service restart server
-vibench direct on
+~/.vibench/bin/vibench config set server.direct_port 4633
+~/.vibench/bin/vibench service restart server
+~/.vibench/bin/vibench direct on
 ```
 
 暂停中转后，已经用直连的设备还能用。还没选过连接方式的设备要等中转恢复，才能拿到地址试直连。要关闭直连并撤掉 Tailscale 转发，在 Mac 上运行：
 
 ```sh
-vibench direct off
+~/.vibench/bin/vibench direct off
 ```
 
 ## 在 Mac 本机打开
@@ -111,9 +111,9 @@ vibench direct off
 只在你信任的网络里开启。先在 Mac 的「系统设置 → 网络」里选正在用的 Wi-Fi 或以太网，点「详细信息…」查看 IP 地址。把下面的 `192.168.1.20` 换成这个地址，在终端依次运行：
 
 ```sh
-vibench config set server.web_bind 192.168.1.20
-vibench service restart server
-vibench status
+~/.vibench/bin/vibench config set server.web_bind 192.168.1.20
+~/.vibench/bin/vibench service restart server
+~/.vibench/bin/vibench status
 ```
 
 第一条命令会提醒明文 HTTP 的风险，输入 `y` 确认。等状态里的「局域网入口」显示监听的地址，就可以在同一网络的其他设备上打开它，例如 `http://192.168.1.20:4638`，用 Vibench 的用户名和密码登录。如果打不开，macOS 防火墙可能拦住了传入连接。
@@ -135,8 +135,8 @@ Mac 换了网络，或路由器给它分配了新的 IP，原来的地址就打�
 在 Mac 的终端依次运行：
 
 ```sh
-vibench config unset server.web_bind
-vibench service restart server
+~/.vibench/bin/vibench config unset server.web_bind
+~/.vibench/bin/vibench service restart server
 ```
 
 如果怀疑密码已经泄露，关闭后再[重设密码](troubleshooting.md#忘了用户名或密码)，已有的登录会全部退出。

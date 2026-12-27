@@ -4,7 +4,7 @@ import { paths } from '@/app/paths.ts';
 import { atNoon, noonClock } from '@/storybook/clock.ts';
 import { endHeldUpdates } from '@/storybook/fake-server/agent-versions.ts';
 import { server } from '@/storybook/runtime.ts';
-import { modelsWorld, troubledModelsWorld } from '@/storybook/scenes/models.ts';
+import { modelsWorld, piModelsWorld, troubledModelsWorld } from '@/storybook/scenes/models.ts';
 import { ModelsPage } from './ModelsPage.tsx';
 
 const meta = {
@@ -96,6 +96,43 @@ export const Update: Story = {
     await again.findByText('刚刚更新到 2.1.354，并刷新了模型目录 · 模型目录有变化', undefined, { timeout: 10_000 });
     await expect(again.getByText('· 已是最新')).toBeVisible();
     await expect(again.getAllByText('这次新增')).toHaveLength(2);
+  },
+};
+
+export const Pi: Story = {
+  name: 'Pi：两家供应商各一段，可以收起；没装的设备和没登录的设备各说怎么办',
+  parameters: { url: paths.models(), world: atNoon(piModelsWorld()) },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const pi = await agent(canvas, 'Pi');
+    await expect(await pi.findByText('· 有新版本 0.81.0')).toBeVisible();
+    await expect(pi.getByText('anthropic, openai')).toBeVisible();
+    const openai = within(pi.getByRole('region', { name: 'openai' }));
+    await expect(within(pi.getByRole('region', { name: 'anthropic' })).getByText('anthropic/claude-opus-5-6')).toBeVisible();
+    await expect(openai.getByText('openai/gpt-6.1-sol')).toBeVisible();
+    await userEvent.click(openai.getByRole('button', { name: '收起' }));
+    await expect(openai.queryByText('openai/gpt-6.1-sol')).toBeNull();
+    await expect(openai.getByRole('button', { name: '展开' })).toHaveAttribute('aria-expanded', 'false');
+    await expect(pi.getByText('anthropic/claude-opus-5-6')).toBeVisible();
+
+    await userEvent.click(canvas.getByRole('button', { name: /^Orbit/ }));
+    const none = await agent(canvas, 'Pi');
+    await none.findByText('没安装');
+    await expect(canvasElement).toHaveTextContent(
+      '这台设备没有装 Pi。装好以后在终端运行 pi，输入 /login 登录一家供应商，再点刷新。',
+    );
+
+    await userEvent.click(canvas.getByRole('button', { name: /^Devbox/ }));
+    const out = await agent(canvas, 'Pi');
+    await out.findByText('没登录');
+    await expect(canvasElement).toHaveTextContent(
+      'Pi 还没有登录任何供应商。在设备的终端运行 pi，输入 /login 登录，再点刷新。',
+    );
+    await userEvent.click(out.getByRole('button', { name: '刷新 Pi 的模型目录' }));
+    await out.findByText('刚刚刷新 · 读到了模型目录');
+    // One provider needs no folding.
+    const only = within(out.getByRole('region', { name: 'anthropic' }));
+    await expect(only.queryByRole('button', { name: '收起' })).toBeNull();
   },
 };
 

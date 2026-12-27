@@ -1,6 +1,6 @@
 // Acceptance pages (kb/plans/2026-12-21-worker-questions-and-artifact-loop/verification-evidence.md): what the user
 // opens to judge finished work, one file named *.acceptance.json. Plan pages (kb/plans/2026-12-22-plan-page/index.md):
-// the same page of what is not made yet, *.plan.json, which takes the plan along; where the two differ is in
+// the same page of what is not made yet, *.plan.json, which takes the spec along; where the two differ is in
 // PAGE_KINDS. How to write one, for the Workers that may; its format, in submit_artifact's description; what is wrong
 // with one refused; what the Router reads of one, as it cannot open files. The checks are the Coordinator package's
 // (files/acceptance-page.ts) and read the limits here.
@@ -80,7 +80,7 @@ export const PAGE_KINDS: Record<PageKind, PageRules> = {
   },
 };
 
-/** Only a plan page names a plan. */
+/** Only a plan page names a spec. */
 export const pageKind = (page: { plan?: unknown }): PageKind => (page.plan === undefined ? 'acceptance' : 'plan');
 
 /** What an item shows as new, whichever kind of page it is on. */
@@ -98,25 +98,25 @@ export const pageFormatText = `A file named *.acceptance.json is an acceptance p
 If this work implements a plan page, add its versioned ID at the top level as "follows": "A5-1".
 result is done, not_done, not_checked or needs_user. note, before and now are optional, but a needs_user item needs a note, and the first item needs a now and is done or needs_user. before and now are each one picture (png, jpg, webp or gif, shown once) or one text. Limits, a Latin letter counting as half a character: title ${L.title}, summary ${L.summary}, item title ${L.itemTitle}, note ${L.note}, a text ${L.textLines} lines and ${L.textCharacters} characters; ${most('acceptance', 'done')} done, ${most('acceptance', 'needs_user')} needs_user and ${L.items} items in all. Leave for_user out: the needs_user items say it. To revise a page, edit the file and submit the same path. It stays the page of the whole result, not of this change: keep its items and their ids, and keep a needs_user item until the user has judged it.
 
-A file named *.plan.json is a plan page, which the user reads to approve a plan. The plan, a Markdown file wherever it is, goes along with the page, and so do the local files it references:
+A *.plan.json file is the review page (“方案”). Its plan field names the detailed Markdown spec, bundled with the local files it references:
 {"format": 1, "plan": "/path/to/the/plan.md", "summary": "What is wrong today, and what will be different.", "items": [
   {"id": "C1", "title": "The main result", "result": "planned", "before": {"image": "before.png"}, "after": {"image": "after.png"}},
   {"id": "C2", "title": "What you decided for them", "result": "needs_user", "note": "Why, and what the other way would give or cost them."},
   {"id": "C3", "title": "Something nobody has checked", "result": "unsure", "note": "What happens if it turns out otherwise."},
   {"id": "C4", "title": "Something they may expect and will not get", "result": "left_out"}]}
+Save the diagram beside the page and use "after": {"image": "flow.png"}.
 The rules of an acceptance page hold, but for these: result is planned, needs_user, unsure or left_out. before is how it is today, and after, in place of now, how it will be. An unsure item needs a note too. The first item is planned or needs_user. At most ${most('plan', 'planned')} planned and ${most('plan', 'needs_user')} of each other result.`;
 
 /** What holds for both kinds of page; a Worker told of both reads it with the first. */
-const READER = 'has not followed the work and will look nothing up.';
 const PICTURES =
-  '- Crop pictures until the change is the first thing they see, or say in the title where to look. Show realistic content and the last screen of the operation. Open every picture before you submit.';
+  '- Crop screenshots to the change or point to it in the title. Show realistic content and the final screen. Open every image before submitting.';
 
 const PAGE_GUIDE = [
-  `When the user can see what a Task changed, submit an acceptance page (see submit_artifact) with your last reply. It shows the result, not the checking, in their language, to someone who gives it thirty seconds, ${READER}`,
+  `When the user can see what a Task changed, submit an acceptance page (see submit_artifact) with your last reply. It shows the result, not the checking, in their language, to someone who gives it thirty seconds, has not followed the work and will look nothing up.`,
   '- The title says what is different for them, without Task numbers. The summary adds what the title leaves out, in a sentence or two, and says whether they have it yet: not until it is released, even when it is merged.',
   '- The first item is what the title says, with something to look at: a picture, a before and now, or the exact text the product shows, copied from a run. After it, at most four more results they would accept or reject. Fewer is better.',
   '- Mark as needs_user only what you would otherwise have to ask: looks, wording or a choice that they left open, even when the Task leaves it to you or a plan has settled it since, unless they said in their own words that you decide, anything that differs from what they approved, or what the Task says they want to see. One matter per item, showing the very thing. The title is what you chose (“The hint reads …”, not “Hint wording”), as the page lists these titles at the top, and the note says why. Most pages have none.',
-  '- List everything promised but not done and everything you could not check, such as new text you could not copy from a run. The page labels these and puts them first, so the title names the thing itself, in full. If the user approved a plan page for this work, everything its planned and needs_user items say is promised: account for each of them and name the plan page in follows. Where the plan contradicts that page, stop and ask.',
+  '- List everything promised but not done and everything you could not check, such as new text you could not copy from a run. The page labels these and puts them first, so the title names the thing itself, in full. If the user approved a plan page for this work, everything its planned and needs_user items say is promised: account for each of them and name the plan page in follows. Where the spec contradicts that page, stop and ask.',
   '- Leave tests, commands, paths, commits and how you checked for your reply.',
   PICTURES,
   '- Before you change something the user already sees, keep how it was: a picture of the same place in the same state, its text, or the screenshot they sent. If you did not, take it from the commit before your change. An earlier step of the new flow is not a before.',
@@ -128,25 +128,24 @@ const PAGE_CHECK =
   'If the implementer submitted an acceptance page, check the work against the Task first, then the page against the product. If the page holds, say so in your reply. If only the page is wrong, correct its file and submit it again. If the work is wrong, report that and leave the page. If there is no page and the result is visible to the user, write it.';
 
 const PLAN_ITEMS = [
-  '- The title says what they will have. The summary says what is wrong today, in the words they used when they asked, and what will be different. If they did not ask for it, say first what it is about and whether that works as a whole.',
-  '- The first item is the main result, before and after: a picture of the screen, the words they will read, or one real case told as a short timeline, with their own settings, not the defaults. When the plan is several small changes, it is all of them, as a short numbered list. After it, at most four more things they will have. Fewer is better.',
-  '- Mark as needs_user what you decided for them and they may want otherwise, above all what goes back on an earlier decision, cannot be undone, costs money, interrupts running work or changes something they use. Leave out what they have already decided. One matter per item: the title is what you chose, and the note says why and what the other way would give or cost them, so that they can judge it from the page alone. Three is the limit, not the aim.',
-  '- unsure is what the plan relies on and nobody has checked: say how much is at stake, and what happens if it turns out otherwise. When another item will not always hold, its note says so in plain words, such as “now and then”.',
-  '- left_out is what they asked for or would take for granted, and will not get. Most of what a plan rules out is neither. When it will be released goes in your reply.',
-  '- Leave files, functions, tables, steps, tests and how you investigated to the plan, and any number that would not change their answer. Use no word that only the plan uses.',
-  '- Check it both ways. Everything they asked for is an item or left_out: when room runs out, merge items before you drop one. Everything in the plan that they may want to change is on the page: leave one off only when others that matter more fill the limit, and name it in your reply.',
-  '- If you can start a subagent, give it only the page’s JSON and pictures, not the plan. Ask what the page is about, how well the thing works today, what they have to decide and what it had to read twice. Rewrite what it got wrong.',
+  '- Title the page with the outcome. Summarize today’s problem in their words and what changes. For unsolicited work, explain purpose and how well it works first.',
+  '- Start with the main result before and after using screens, exact text or a real timeline with their settings. Group small changes in one numbered list. Add planned items sparingly.',
+  '- Draw one PNG for a core workflow, branch or architecture (flowchart, sequence, state or class diagram). Trace a real input through the key decision to its visible result, or show component ownership and interaction. Skip pure copy or styling edits. Highlight and explain key function, parameter, field or class names. Verify existing names in code, label proposed ones, describe unnamed roles. Never invent names.',
+  '- Use after.image on the relevant needs_user item unless it needs another image. Otherwise use the first available extra planned item. Explain the mechanism in its title and note. Simplify until legible at phone width. Keep file lists, steps, tests, investigation and nonessential numbers in the spec.',
+  '- Reserve needs_user for choices the user might change, especially reversals, irreversible actions, costs, interruptions or changes to usage. Skip settled choices. One choice per item, never just a diagram. Title your choice and explain why and what alternatives offer or cost.',
+  '- For unsure, give unchecked assumptions, stakes and fallback. Note occasional exceptions on affected items. Limit left_out to requested or expected omissions. Report release timing in your reply.',
+  '- Cross-check every revision against the spec. Verify diagrams. Cover every request or mark it left_out, merging related items to fit. List choices by importance. Mention overflow in your reply. If permitted, ask a subagent given only page JSON and images to explain the problem, result, mechanism, choices and anything read twice. Fix misreads.',
 ];
 
 const PLAN_WHEN =
-  'Submit one page for one approval, however many documents the plan has. If they cannot judge it without seeing how it will look and nobody has drawn it, submit no page yet and say in your reply that a design comes first. If something has no good default, ask it with propose_questions before you write the page. While such a Question is open, show what you recommend as a planned item whose note says that they choose in the Question. If the user was asked to look at an earlier version, the note of an item that changed says what is different from that one. Once a version is approved, submit another only when the plan changes in something they may want otherwise, whether or not the page mentioned it.';
+  'If judgment requires a missing design, say so and wait. Without a good default, use propose_questions first. While open, mark your recommendation planned and direct readers to the Question. Preserve IDs and unresolved needs_user items. Note changes since the last requested review on affected items. After approval, resubmit only for changes users may want otherwise, even if previously omitted.';
 
 const planGuide = (afterPageGuide: boolean) =>
   [
-    'Whenever you would submit a plan, even a draft, submit a plan page instead (see submit_artifact). The plan stays as detailed as those who implement it need and goes along with the page, so do not submit it as well. The page also takes the place of a list that a skill for writing plans has the user confirm first. ' +
+    'Submit specs (even drafts) only through submit_artifact as one plan page per approval, replacing preliminary confirmation lists. Call the page “方案” in Chinese and the attached Markdown “spec”. ' +
       (afterPageGuide
-        ? 'Write it like an acceptance page, for the same reader, but of what will be:'
-        : `Write it in the user’s language, without Task numbers, for someone who gives it a minute, ${READER}`),
+        ? 'For the plan page, assume a technical reader with one minute.'
+        : 'Write in the user’s language without Task numbers. Assume one minute, technical readers, no prior context or lookups.'),
     ...PLAN_ITEMS,
     ...(afterPageGuide ? [] : [PICTURES]),
     PLAN_WHEN,
@@ -171,7 +170,7 @@ export const PAGE_REPORT =
 
 /** For the Router, after PAGE_REPORT. */
 export const PLAN_REPORT =
-  'A plan page is how a Worker submits its plan. Read it the same way before you mention it. Request a review of every plan page that needs the user’s approval, also when it has nothing for them to judge. Give each Worker who implements an approved one its ID and the path of the complete plan, both in the Worker’s record: they work from the plan and account for every item of the page.';
+  'A plan page (“方案”) summarizes its attached spec. Allow explained technical names. For diagrams, check that titles and notes alone explain the mechanism. Request one revision if unclear. Call request_review for every plan page needing approval, even with nothing to judge. Give implementers the approved version ID and spec path from the record. They follow the spec and cover every promise.';
 
 /** Where something is wrong: an item by its id, or by its position while it has none; a field of it or of the page. */
 export interface PagePlace {
@@ -218,7 +217,7 @@ const pictureReasons: Record<PagePictureReason, string> = {
 const planReasons: Record<PagePictureReason | 'home_unknown', string> = {
   ...pictureReasons,
   path_not_found: 'is not there. Give its absolute path, or one relative to your working directory',
-  too_large: 'does not fit: the page, its pictures and the plan are over the size limit together. Make them smaller',
+  too_large: 'does not fit: the page, its pictures and the spec are over the size limit together. Make them smaller',
   home_unknown: 'cannot be found from ~/. Give its absolute path',
 };
 
@@ -397,7 +396,7 @@ export function pageSubmitted(
 /** A page as a Worker's turn records it: what it shows only as a picture or a text. */
 export interface PageRecord {
   follows?: { artifact: string; approved: boolean };
-  /** Only of a plan page: where the complete plan is on the device. */
+  /** Only of a plan page: where the spec is on the device. */
   plan?: string;
   summary: string;
   items: {
@@ -442,7 +441,7 @@ export function pageLines(page: PageRecord, marks: readonly PageMark[] = []): st
       const shown = kind && (before ? `${kindOf[before]} before, ${kindOf[kind]} ${shows}` : kindOf[kind]);
       return `- ${id} ${words[result]}${shown ? ` (${shown})` : ''}: ${line(title)}${note ? ` · ${line(note)}` : ''}`;
     }),
-    ...(plan === undefined ? [] : [`The complete plan: ${plan}`]),
+    ...(plan === undefined ? [] : [`The spec: ${plan}`]),
     ...pageMarked(items, marks),
   ];
 }

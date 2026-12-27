@@ -40,6 +40,7 @@ export function answerQuestionsTool(ctx: Ctx): ToolDef<z.infer<typeof args>> {
     name: 'answer_questions',
     description: words.description,
     args,
+    scope: 'local',
     sideEffect: true,
     // question_decided is its record.
     silentWorkerWrite: true,

@@ -53,6 +53,7 @@ import { type Ctx, coordinatorRow } from './context.ts';
 import { worktreeLines } from './worktrees/lines.ts';
 import { projectWorktrees, worktreesOfWorker } from './worktrees/records.ts';
 import { unusedWorktrees } from './worktrees/recycle.ts';
+import { shownModels } from './preference/pi-names.ts';
 import type { Tx } from './host.ts';
 import type { WorkerState } from './workers/state.ts';
 import type { CoordinatorRow } from './schema.ts';
@@ -260,7 +261,7 @@ export function boardStatus(
         text: composeBoardList({ kind: 'worktrees', rows: worktreeLines(tx, c.id, unused) }).text,
       });
     const catalog = options.entries === false ? null : (ctx.host.agentCatalog?.(c.deviceId) ?? {});
-    sections.push(...deviceSections(c.defaults, catalog, !!c.preference));
+    sections.push(...deviceSections(c.defaults, catalog && shownModels(catalog), !!c.preference));
   }
   const status = composeStatus(
     tx,

@@ -349,7 +349,11 @@ function deputyView(deputy: QuestionDeputy): NonNullable<CoordinatorQuestion['de
 
 /** Every Artifact of a Coordinator, oldest first. */
 export function artifactViews(api: Coordinators, id: string): CoordinatorArtifact[] {
-  return api.artifacts(id).map((a) => ({
+  return mapArtifacts(api.artifacts(id));
+}
+
+function mapArtifacts(artifacts: ReturnType<Coordinators['artifacts']>): CoordinatorArtifact[] {
+  return artifacts.map((a) => ({
     n: a.n,
     version: a.version,
     clearedAt: a.clearedAt,
@@ -385,6 +389,22 @@ function excerpt(text: string) {
   return Array.from(text.slice(0, 400)).slice(0, 200).join('');
 }
 
+const views = new WeakMap<object, object>();
+const digestsByView = new WeakMap<object, string>();
+function digestOf(part: object) {
+  return createHash('sha256').update(JSON.stringify(part)).digest('hex').slice(0, 32);
+}
+
+function derived<T extends object>(source: object, make: () => T): T {
+  const saved = views.get(source);
+  if (saved) return saved as T;
+  const view = make();
+  views.set(source, view);
+  // Only these views have immutable source data. Callers may mutate other parts in place.
+  digestsByView.set(view, digestOf(view));
+  return view;
+}
+
 export function overviewRead(
   { rev, lastSeq, stableSeq, readSeq, workerStates, status, recap, overviewCard, ...rest }: CoordinatorDetailVNext,
   have: Record<string, string> = {},
@@ -399,7 +419,8 @@ export function overviewRead(
   const digests = {} as CoordinatorOverviewRead['digests'];
   const changed: Partial<CoordinatorParts> = {};
   for (const key of Object.keys(parts) as CoordinatorPart[]) {
-    const digest = createHash('sha256').update(JSON.stringify(parts[key])).digest('hex').slice(0, 32);
+    const part = parts[key] as object;
+    const digest = digestsByView.get(part) ?? digestOf(part);
     digests[key] = digest;
     if (digest !== have[key]) Object.assign(changed, { [key]: parts[key] });
   }
@@ -424,6 +445,11 @@ export function coordinatorDetail(
   );
   const [summary] = coordinatorSummaries(db, api, [row], reader, counts);
   const references = api.questionReferences(id);
+  const tasks = api.tasksWithNotes(id),
+    decisions = api.decisions(id),
+    questions = api.questions(id),
+    artifacts = api.artifacts(id),
+    reviews = api.reviews(id);
   return {
     rev,
     overviewCard: api.overviewCard(id),
@@ -431,19 +457,21 @@ export function coordinatorDetail(
     summary: summary!,
     meta: coordinatorMeta(api, row),
     status: { goal, summary: row.summary, next, updatedAt },
-    tasks: api.tasksWithNotes(id).map(({ coordinatorId: _id, content, notes, ...task }) => ({
-      ...task,
-      summary: excerpt(content),
-      latestNote: notes.at(-1) ?? null,
-    })),
-    decisions: api.decisions(id).map(({ coordinatorId: _id, ...decision }) => decision),
+    tasks: derived(tasks, () =>
+      tasks.map(({ coordinatorId: _id, content, notes, ...task }) => ({
+        ...task,
+        summary: excerpt(content),
+        latestNote: notes.at(-1) ?? null,
+      })),
+    ),
+    decisions: derived(decisions, () => decisions.map(({ coordinatorId: _id, ...decision }) => decision)),
     flags,
     workers: workers.map(({ worker }) => workerView(worker)),
     workerStates: workers.map(workerObservation),
     router: coordinatorRouter(db, api, sessions, row, pendingCount),
-    questions: api.questions(id).map((question) => questionView(question, references)),
-    artifacts: artifactViews(api, id),
-    reviews: api.reviews(id).map((review) => ({ ...review, due: null, started: null })),
+    questions: derived(references, () => questions.map((question) => questionView(question, references))),
+    artifacts: derived(artifacts, () => mapArtifacts(artifacts)),
+    reviews: derived(reviews, () => reviews.map((review) => ({ ...review, due: null, started: null }))),
     reminders: api.reminders(id),
     lastSeq,
     stableSeq,

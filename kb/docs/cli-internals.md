@@ -199,6 +199,7 @@ tags:
 - **进度的写入顺序**：`run/state.json` → 进度写 `succeeded` → 清标记。标记一清 Server 就开门，网页连上时要已经读得到结果。换回时等旧版本确认正常才写 `failed`；换不回去时先写好 `stuck` 再启动服务。
 - **给用户看的失败原因只有一份**（`packages/home` 的 `failureMessage`），和 `pages.md`「没成功」那张表逐条对照，`test/admin/updater.test.ts` 守着。
 - **`revert` 最后才换程序**：设备库 → Server 库 → 程序。中途停下时留着的是新程序，两个库它都认识。升级和回滚都先写标记再动文件，任何一步被杀，从头再做一遍结果相同。
+- **退回不认冒号的旧版时换回配置文件的写法**（`config-notation.ts`）：旧版认不认，看它的 `server/drizzle/` 里有没有 `coordinator_config_colon` 这条迁移。两处都在标记还在、旧版还没开门的时候做，被杀了下一次恢复会接着做：回滚在 `finish` 里、记进历史之后，`recoverLocked` 里「已经做完」的那一支也做；恢复在 `revert` 里、换回程序之后、删新版目录之前。不能早于换程序：中途失败会接着用新版，它记着文件已经换完，不会再换。项目的名单在换回库之前用新版的 db-tools 读。读文件另起 `/bin/cat`，5 秒没读到就不等了，系统的授权弹窗没人点时不会卡住。换不了只列出来，不影响结果。
 - **碰库的事交给版本自己的程序**（T4、T5，不在管理命令的进程里开库）：快照、迁移条数、迁移演练经 `dbTools(ctx, <版本目录>)`，当前版本和新包各跑各的。版本目录没有 `node/`（0.33.0 起的包，[Server 迁到 Bun](../plans/2026-12-07-runtime-layering/server-on-bun.md)）就跑它的 `bin/vibench __db-tools <子命令和参数>`；有就用它的 Node 跑 `server/cli/db-tools.mjs`，两者参数、输出和退出码相同，环境都只有 `HOME PATH TMPDIR`。`user`、`relay`、运维命令是当前版本的 `bin/vibench __server-cli <脚本>`（`node-admin.ts` 的 `runServerScript`；带 `node/` 的版本仍是它的 `server/cli/*.mjs`），环境和 `service-run` 给 Server 的相同。带 Node 的两条分支留到可回滚的版本里不再有带 `node/` 的。
 - **新包里不能有任何 `node/` 条目**：旧版本的 `vibench` 见到 `<版本目录>/node` 就用它跑 db-tools（0.32.3 过渡版的分流规则）。
 - **测试用的坏包**：`build.json` 带 `testOnly` 的包只在 `VIBENCH_ALLOW_TEST_PACKAGE=1` 时接受，并打印醒目的警告。
@@ -278,7 +279,7 @@ tags:
 - 写入先检查再原子替换，0600。
 - `list` 遮住 `secrets.*`、名字含 KEY/TOKEN/SECRET/PASSWORD/AUTH/CREDENTIAL 的 `agent_env`、URL 里的密码。
 - Server 自己有默认值的键（`login_*`、`command_timeout_ms`、`auto_resume`、`idle_timeout_minutes`、`host.name`）不写进文件，只在设了时传。
-- `dispatcher.claude_proxy` 是 `config` 命令里的伪键，读写 `dispatcher.toml`：不能 unset（要直连就设 `none`，写明是有意不用代理），没设时 `list` 显示「（没有设置，不走代理）」。同样的伪键还有 `dispatcher.agy_proxy`、`dispatcher.codex_path`、`dispatcher.agy_path`（`config-command.ts` 的 `dispatcherKeys`），这三个可以 unset。两个路径只检查写法（绝对路径或以 `~/` 开头），不检查文件；没设时 `list` 写自动查找的顺序（`pathFallbacks`）。
+- `dispatcher.claude_proxy` 是 `config` 命令里的伪键，读写 `dispatcher.toml`：不能 unset（要直连就设 `none`，写明是有意不用代理），没设时 `list` 显示「（没有设置，不走代理）」。同样的伪键还有 `dispatcher.agy_proxy`、`dispatcher.pi_proxy`、`dispatcher.codex_path`、`dispatcher.agy_path`、`dispatcher.pi_path`（`config-command.ts` 的 `dispatcherKeys`），这几个可以 unset。三个路径只检查写法（绝对路径或以 `~/` 开头），不检查文件；没设时 `list` 写自动查找的顺序（`pathFallbacks`）。
 
 ### `service-run` 与 LaunchAgent
 

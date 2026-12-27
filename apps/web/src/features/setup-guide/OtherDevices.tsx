@@ -59,7 +59,7 @@ export function OtherDevices({ device, join }: { device: string; join: ReactNode
             </h4>
             <p>
               两边要在同一个 Tailscale 网络里。{joined ? '配对以后' : '同样先加入中转、配对一次'}，再在「{device}」上运行{' '}
-              <code>vibench direct on</code>。
+              <code>~/.vibench/bin/vibench direct on</code>。
             </p>
           </div>
         </div>

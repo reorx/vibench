@@ -1,4 +1,5 @@
 import { visibleToRouter } from '../entries.ts';
+import { kept } from '../kept.ts';
 import { entryId } from '../entry-id.ts';
 import { and, desc, eq, inArray, isNotNull, max, min, notInArray } from 'drizzle-orm';
 import { among } from '@vibench/sessions';
@@ -29,7 +30,9 @@ export function sendersOf(tx: Tx, id: string, seqs: readonly number[]): Map<numb
 }
 
 export function questions(tx: Tx, id: string) {
-  return tx.select().from(crdQuestions).where(eq(crdQuestions.coordinatorId, id)).orderBy(crdQuestions.n).all();
+  return kept(tx, id, 'questions', ['crdQuestions'], () =>
+    tx.select().from(crdQuestions).where(eq(crdQuestions.coordinatorId, id)).orderBy(crdQuestions.n).all(),
+  );
 }
 export function openWorkerQuestionIds(tx: Tx, id: string, name: string) {
   return questions(tx, id)

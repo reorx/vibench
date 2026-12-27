@@ -5,7 +5,7 @@ import { replyAdvance } from '@/storybook/coordinator/work-demo.ts';
 import { playCoordinator } from '@/storybook/fake-server/coordinators.ts';
 import { storyRouter } from '@/storybook/route.ts';
 import { server } from '@/storybook/runtime.ts';
-import { OVERVIEW_ID, overviewWorld } from '@/storybook/scenes/coordinator-overview.ts';
+import { broadcastWorld, OVERVIEW_ID, overviewWorld } from '@/storybook/scenes/coordinator-overview.ts';
 import { CoordinatorsPage } from './CoordinatorsPage.tsx';
 
 // Overview（kb/plans/2026-12-17-overview-command/index.md「界面」）：三个入口（`/` 提示、输入框下的按钮打开的面板、最新一张的
@@ -44,6 +44,95 @@ const BUSY = '已经要了一张，写好了会出现在消息里';
 const grey = (card: HTMLElement) => [...card.querySelectorAll('.stale')].map((each) => each.textContent);
 
 export const Work: Story = { tags: ['!test'], name: '自己走一遍 · 点 Overview，或在输入框打 /' };
+
+export const Broadcast: Story = {
+  name: '广播模型 · 独立填写要求，保留主草稿',
+  play: async () => {
+    const field = await input();
+    await userEvent.type(field, '上次的方案');
+    await click('广播模型');
+    const ask = await body().findByRole('textbox', { name: '想怎么调整模型？' });
+    expect(await button('发送要求')).toBeDisabled();
+    await userEvent.type(ask, 'plan 临时用 astra:high{Enter}保留备选');
+    expect(sends()).toEqual([]);
+    await click('发送要求');
+    await waitFor(() => expect(sends()).toEqual([sent('/broadcast_model plan 临时用 astra:high\n保留备选')]));
+    expect(field).toHaveValue('上次的方案');
+  },
+};
+
+export const BroadcastSlash: Story = {
+  name: '补全广播命令，要求空白时保留原文',
+  play: async () => {
+    const field = await input();
+    await userEvent.type(field, '/bro{Enter}');
+    expect(field).toHaveValue('/broadcast_model ');
+    await userEvent.keyboard('{Enter}');
+    await body().findByText(/请在 \/broadcast_model 后写明/);
+    expect(field).toHaveValue('/broadcast_model ');
+    expect(sends()).toEqual([]);
+    await userEvent.keyboard('恢复到现在的全局配置{Enter}');
+    await waitFor(() =>
+      expect(sends()).toEqual([expect.objectContaining(sent('/broadcast_model 恢复到现在的全局配置'))]),
+    );
+  },
+};
+
+export const BroadcastPhoneStart: Story = {
+  name: '手机 · 返回不发，重新打开还在',
+  globals: phone(),
+  play: async () => {
+    const open = async () => {
+      await click('命令');
+      await userEvent.click(within(await menu()).getByRole('menuitem', { name: /广播模型/ }));
+      return body().findByRole('textbox', { name: '想怎么调整模型？' });
+    };
+    const field = await open();
+    expect(field).not.toHaveFocus();
+    await userEvent.type(field, 'plan 临时用 astra:high');
+    await storyRouter.current!.navigate(-1);
+    await waitFor(() => expect(body().queryByRole('dialog')).toBeNull());
+    expect(sends()).toEqual([]);
+    expect(await open()).toHaveValue('plan 临时用 astra:high');
+  },
+};
+
+export const BroadcastConfirm: Story = {
+  name: '广播模型 · 核对差异后确认',
+  parameters: { world: broadcastWorld() },
+  play: async () => {
+    await userEvent.click(await body().findByText('查看 3 处差异'));
+    await body().findByText('1.0.0 发布（发起处）');
+    await click('确认广播');
+    await body().findByText(/3 处已套用临时配置/);
+  },
+};
+
+export const BroadcastPhone: Story = {
+  name: '手机 · 取消恢复日常全局配置',
+  globals: phone(),
+  parameters: { world: broadcastWorld(true) },
+  play: async () => {
+    await button('确认恢复');
+    await click('取消');
+    await body().findByText(/已取消，本次未广播/);
+  },
+};
+
+export const BroadcastChecking: Story = {
+  name: '广播模型 · 另一端已确认',
+  parameters: { world: broadcastWorld(false, true) },
+  play: async () => {
+    await body().findByText('正在核对…');
+    expect(body().queryByRole('button', { name: '确认广播' })).toBeNull();
+  },
+};
+
+export const BroadcastPreview: Story = {
+  tags: ['!test'],
+  name: '广播模型 · 查看影响',
+  parameters: { world: broadcastWorld() },
+};
 
 export const Ask: Story = {
   name: '点按钮：先打开面板，回车就开始；输入框里写了一半的话不动；写好之前不能再要，写好后卡片出现',
@@ -92,7 +181,7 @@ export const Unsent: Story = {
 };
 
 export const Slash: Story = {
-  name: '在最开头打 /：两个命令都列出来，和按钮是同一份',
+  name: '在最开头打 /：三个命令都列出来，和按钮是同一份',
   play: async () => {
     const field = await input();
     await userEvent.type(field, '/');
@@ -100,6 +189,7 @@ export const Slash: Story = {
     expect(options.map((option) => option.textContent)).toEqual([
       '/recap总结你上次发消息之后的事。后面可以写从什么时候开始',
       '/overview看所有工作现在各到哪了、在等谁。后面可以写侧重看什么',
+      '/broadcast_model调整所有开着的 Coordinator 的模型。后面写改动要求，确认后才广播',
     ]);
     await userEvent.type(field, 'ov{Enter}');
     expect(field).toHaveValue('/overview ');
@@ -259,7 +349,7 @@ export const Narrow: Story = {
     fits();
     await click('命令');
     const items = within(await menu()).getAllByRole('menuitem');
-    expect(items.map((item) => item.querySelector('b')!.textContent)).toEqual(['Recap', 'Overview']);
+    expect(items.map((item) => item.querySelector('b')!.textContent)).toEqual(['Recap', 'Overview', '广播模型']);
     await userEvent.click(items[1]!);
     await asking();
     expect(body().queryByRole('menu')).toBeNull();
@@ -285,6 +375,7 @@ export const Phone: Story = {
     expect(items.map((item) => item.textContent)).toEqual([
       'Recap总结你上次发消息之后的事',
       'Overview看所有工作现在各到哪了、在等谁',
+      '广播模型调整所有开着的 Coordinator 的模型，确认后才广播',
     ]);
     await storyRouter.current!.navigate(-1);
     await waitFor(() => expect(body().queryByRole('menu')).toBeNull());

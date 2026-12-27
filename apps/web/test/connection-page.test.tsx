@@ -235,7 +235,7 @@ test('主机没开直连：直连灰着，旁边写怎么在 Mac 上开启', asy
   expect(way('直连')).toBeDisabled();
   expect(way('中转').getAttribute('aria-checked')).toBe('true');
   const facts = body().getByRole('main');
-  expect(facts.textContent).toContain('这台 Mac 还没开启直连。在 Mac 上运行 vibench direct on 开启');
+  expect(facts.textContent).toContain('这台 Mac 还没开启直连。在 Mac 上运行 ~/.vibench/bin/vibench direct on 开启');
   expect(facts.textContent).not.toContain('ts.net');
   await frames();
   await shot('unavailable-390');

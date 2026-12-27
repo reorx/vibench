@@ -97,6 +97,52 @@ export function deviceMigrations(store: string): DeviceMigrations {
   }
 }
 
+/**
+ * Ends the sessions of an Agent in a Dispatcher's device store, for a version that does not know the Agent: its
+ * Dispatcher takes up what the store has as running when it starts, and fails there with every other session as well.
+ * After an orderly stop there are none, and then the file stays as it is (see deviceMigrations). Only with the
+ * Dispatcher stopped.
+ */
+export function endDeviceSessions(store: string, agent: string): { ended: number } {
+  if (!existsSync(store) || !hasRunningSessions(store, agent)) return { ended: 0 };
+  const client = new DatabaseSync(store);
+  try {
+    client.exec('BEGIN IMMEDIATE');
+    client.prepare('DELETE FROM as_runs WHERE session_id IN (SELECT id FROM as_sessions WHERE agent = ?)').run(agent);
+    const { changes } = client
+      .prepare(
+        "UPDATE as_sessions SET status = 'ended', end_reason = 'lost', ended_at = ?, turn_active = 0 WHERE agent = ? AND status <> 'ended'",
+      )
+      .run(new Date().toISOString(), agent);
+    client.exec('COMMIT');
+    return { ended: Number(changes) };
+  } finally {
+    client.close();
+  }
+}
+
+function hasRunningSessions(store: string, agent: string): boolean {
+  const client = openDatabaseReadOnly(store);
+  try {
+    if (!hasTable(client, 'as_sessions')) return false;
+    return !!client.prepare("SELECT 1 FROM as_sessions WHERE agent = ? AND status <> 'ended'").get(agent);
+  } finally {
+    client.close();
+  }
+}
+
+/** The folders of a device's Projects, also of those deleted, for `vibench rollback` (apps/cli admin/config-notation.ts). */
+export function projectPaths(database: string, deviceId: string): { paths: string[] } {
+  requireFile(database);
+  const client = openDatabaseReadOnly(database);
+  try {
+    const rows = client.prepare('SELECT path FROM projects WHERE deviceId = ? ORDER BY path').all(deviceId);
+    return { paths: rows.map((row) => String(row.path)) };
+  } finally {
+    client.close();
+  }
+}
+
 export interface MigrateCheck {
   /** The migrations that ran, by name; empty when the folder has nothing new. */
   applied: string[];

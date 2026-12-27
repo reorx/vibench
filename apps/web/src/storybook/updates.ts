@@ -40,7 +40,7 @@ export const afterEight = {
 export const forLinux = { version: '1.4.0', platforms: ['linux-arm64'], devices: ['树莓派'] };
 
 export const LOG = '/Users/kim/.vibench/logs/upgrade-7f3a.log';
-export const RECOVER = 'vibench upgrade --recover';
+export const RECOVER = '~/.vibench/bin/vibench upgrade --recover';
 
 const MB = 1_000_000;
 export const got = (mb: number) => ({ received: mb * MB, size: 62 * MB });

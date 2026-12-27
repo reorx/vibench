@@ -26,6 +26,7 @@ import {
   reviewRequested,
   reviewWithdrawn,
   workToolsText,
+  unknownOpenWorkerArgs,
   workParam,
   taskNoteRecorded,
   workerOpened,
@@ -72,31 +73,29 @@ const describedArgs = <S extends z.ZodRawShape>(shape: S, words: Partial<Record<
       (value as z.ZodType).describe(workParam[words[key as keyof S] ?? key]!),
     ]),
   ) as unknown as S;
+function openWorkerSchema<S extends z.ZodRawShape>(shape: S) {
+  return z.strictObject(shape, {
+    error: (issue) => (issue.code === 'unrecognized_keys' ? unknownOpenWorkerArgs(issue.keys) : undefined),
+  });
+}
+
 function tool<S extends z.ZodRawShape>(
   name: keyof typeof workToolsText,
   shape: S,
   handler: ToolDef<z.infer<z.ZodObject<S>>>['handler'],
   words?: Partial<Record<keyof S, string>>,
-  more?: Pick<ToolDef<z.infer<z.ZodObject<S>>>, 'waits' | 'prepare'>,
+  more?: Pick<ToolDef<z.infer<z.ZodObject<S>>>, 'waits' | 'prepare' | 'onDemand'>,
 ): ToolDef {
   const described = describedArgs(shape, words);
-  const def = {
+  return {
     name,
     description: workToolsText[name],
-    args: z.object(described),
+    args: name === 'open_worker' ? openWorkerSchema(described) : z.object(described),
+    scope: 'local',
     sideEffect: true,
     handler,
     ...more,
   } as ToolDef;
-  if (name === 'open_worker')
-    def.describe = ({ preference }) =>
-      preference
-        ? {
-            ...def,
-            args: z.object({ ...described, role: z.string().optional().describe(openRoleHelp(preference.roles)) }),
-          }
-        : def;
-  return def;
 }
 export function workerMessageTool(ctx: Ctx): ToolDef<{ name: string; message: string }> {
   return {
@@ -109,6 +108,7 @@ export function workerMessageTool(ctx: Ctx): ToolDef<{ name: string; message: st
         .refine((text) => !isBlank(text), notifyRouterText.blank)
         .describe(peerText.message),
     }),
+    scope: 'local',
     sideEffect: true,
     silentWorkerWrite: true,
     for: (_, coordinator) => featureOn(coordinator, 'worker_messages'),
@@ -162,6 +162,7 @@ export function notifyRouterTool(ctx: Ctx): ToolDef<{ message: string }> {
         .refine((text) => !isBlank(text), notifyRouterText.blank)
         .describe(notifyRouterText.message),
     }),
+    scope: 'local',
     sideEffect: true,
     silentWorkerWrite: true,
     for: (_, coordinator) => featureOn(coordinator, 'notify_router'),
@@ -297,16 +298,22 @@ function createTaskTool(ctx: Ctx, quotes: boolean): ToolDef {
 
 const dropTaskTool = (ctx: Ctx) =>
   taskWrite(
-    tool('drop_task', { id: task, reason: z.string().optional() }, (tx, { caller }, a) => {
-      const dropped = dropTask(tx, caller.coordinatorId, num(a.id), a.reason ?? null, ctx.now());
-      return {
-        text: workResult(
-          'dropped',
-          dropped.map((t) => [taskId(t.n), ...t.workers].join(' ')),
-        ),
-        links: dropped.map((t) => taskId(t.n)),
-      };
-    }),
+    tool(
+      'drop_task',
+      { id: task, reason: z.string().optional() },
+      (tx, { caller }, a) => {
+        const dropped = dropTask(tx, caller.coordinatorId, num(a.id), a.reason ?? null, ctx.now());
+        return {
+          text: workResult(
+            'dropped',
+            dropped.map((t) => [taskId(t.n), ...t.workers].join(' ')),
+          ),
+          links: dropped.map((t) => taskId(t.n)),
+        };
+      },
+      undefined,
+      { onDemand: true },
+    ),
   );
 
 /** The Task writes a Worker may be given. */
@@ -318,20 +325,53 @@ const newWorker = {
   quote,
   role: z.string().optional(),
   task: task.optional(),
-  new_task: z.object(describedArgs(quotingTask, QUOTING_WORDS)).optional(),
+  new_task_title: newTask.title.optional(),
+  new_task_content: newTask.content.optional(),
+  new_task_parent: newTask.parent,
+  new_task_depends_on: newTask.depends_on,
+  new_task_quote: quote,
   worktree: opt,
   new_worktree: opt,
   cwd: opt,
-  agent: z.enum(['claude', 'codex', 'agy']).optional(),
+  agent: z.enum(['claude', 'codex', 'agy', 'pi']).optional(),
   provider: z.enum(['subscription', 'api']).optional(),
   model: opt,
   effort: opt,
   can_write_tasks: z.boolean().optional(),
 };
 type NewWorkerArgs = z.infer<z.ZodObject<typeof newWorker>>;
+const NEW_WORKER_WORDS = {
+  new_task_content: 'quotedContent',
+  new_task_parent: 'parent',
+  new_task_depends_on: 'depends_on',
+  new_task_quote: 'quote',
+};
+
+/** Pi is spoken of where it can run. A call that names it elsewhere is told by the handler that it cannot. */
+const shownNewWorker = (pi: boolean, preference: CoordinatorRow['preference'] = null) =>
+  openWorkerSchema({
+    ...(pi
+      ? describedArgs(newWorker, { ...NEW_WORKER_WORDS, agent: 'agentOrPi', model: 'modelOrPi' })
+      : describedArgs({ ...newWorker, agent: newWorker.agent.unwrap().exclude(['pi']).optional() }, NEW_WORKER_WORDS)),
+    ...(preference && { role: z.string().optional().describe(openRoleHelp(preference.roles)) }),
+  });
 
 /** What a call opens: the quotes written out, its Task created. */
-function workerInput(ctx: Ctx, tx: Tx, id: string, { quote, new_task, ...a }: NewWorkerArgs, entry: number) {
+function workerInput(ctx: Ctx, tx: Tx, id: string, given: NewWorkerArgs, entry: number) {
+  const {
+    quote,
+    new_task_title: title,
+    new_task_content: content,
+    new_task_parent: parent,
+    new_task_depends_on: depends_on,
+    new_task_quote: taskQuote,
+    ...a
+  } = given;
+  let new_task: NewTask | undefined;
+  if ([title, content, parent, depends_on, taskQuote].some((value) => value !== undefined)) {
+    if (title === undefined || content === undefined) refuse({ kind: 'incomplete_task' });
+    new_task = { title, content, parent, depends_on, quote: taskQuote };
+  }
   if (a.task && new_task) refuse({ kind: 'two_tasks' });
   const message = quoted(tx, id, a.message, quote);
   const created = new_task && addTask(ctx, tx, id, new_task, { entry, by: 'router' });
@@ -381,7 +421,20 @@ function recordTask(tx: Tx, worktree: WorktreeRow, task: number | undefined): vo
   if (task !== undefined) patchWorktree(tx, worktree, { task });
 }
 
-const openWorkerTool = (ctx: Ctx) =>
+function openWorkerTool(ctx: Ctx): ToolDef {
+  const def = openWorkerCall(ctx);
+  if (def.scope !== 'local') throw new Error('open_worker must be local');
+  return {
+    ...def,
+    shown: shownNewWorker(false),
+    describe: ({ deviceId, preference }) => ({
+      ...def,
+      shown: shownNewWorker(!!ctx.host.agentCatalog?.(deviceId).pi, preference),
+    }),
+  };
+}
+
+const openWorkerCall = (ctx: Ctx) =>
   tool(
     'open_worker',
     newWorker,
@@ -399,7 +452,7 @@ const openWorkerTool = (ctx: Ctx) =>
         ...(a.quote || created ? { args } : {}),
       };
     },
-    undefined,
+    NEW_WORKER_WORDS,
     {
       waits: (a) => a.new_worktree !== undefined,
       // What can be told before is told before: a worktree made for a Worker that is not opened stays.
@@ -475,6 +528,7 @@ export function workTools(ctx: Ctx): ToolDef[] {
         return { text: reviewWithdrawn(a.artifacts), links: a.artifacts };
       },
       { artifacts: 'withdrawnArtifacts' },
+      { onDemand: true },
     ),
     openWorkerTool(ctx),
     tool(

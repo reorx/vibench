@@ -1,0 +1,13 @@
+{
+  "kind": "result",
+  "id": "cmd_perf",
+  "name": "perf.memory",
+  "payload": {
+    "file": "device-memory-1798217335174.json",
+    "objects": {
+      "Array": 21
+    }
+  },
+  "ok": true,
+  "tookMs": 30.2
+}

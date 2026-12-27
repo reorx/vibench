@@ -276,3 +276,78 @@ it('compares catalogs whatever their order, down to the default', () => {
   expect(sameModels([opus], [{ ...opus, isDefault: false }])).toBe(false);
   expect(sameModels([opus], [{ ...opus, defaultEffort: 'low' }])).toBe(false);
 });
+
+describe('the card of Pi', () => {
+  const claudeOpus = model('anthropic/claude-opus-5-6', 'Claude Opus 5.6', { isDefault: true });
+  const routed = model('openrouter/anthropic/claude-opus-5.6', 'Anthropic: Claude Opus 5.6');
+  const mini = model('openai/gpt-6-mini', 'GPT-6 mini', { efforts: [], defaultEffort: undefined });
+  const pi = (change: Partial<NonNullable<AgentEntry['inspection']>> = {}) =>
+    entry(
+      { version: '0.80.10', account: { label: 'anthropic, openai' }, models: [claudeOpus, mini], ...change },
+      { agent: 'pi' },
+    );
+
+  it('has a catalog for each provider, which can be folded once there is more than one', () => {
+    const view = card([pi({ models: [mini, claudeOpus, routed, model('openai/gpt-6.1-sol', 'GPT-6.1 Sol')] })]);
+    expect(view).toMatchObject({ name: 'Pi', chip: { words: '已登录' }, empty: null });
+    expect(view.facts[0]).toEqual({ label: '账号', value: 'anthropic, openai' });
+    expect(view.catalogs.map(({ key, title, about, foldable }) => [key, title, about, foldable])).toEqual([
+      ['main/openai', 'openai', '2 个模型', true],
+      ['main/anthropic', 'anthropic', '1 个模型', true],
+      ['main/openrouter', 'openrouter', '1 个模型', true],
+    ]);
+    expect(view.catalogs[1]!.rows).toMatchObject([
+      { key: 'main/anthropic/claude-opus-5-6', name: 'Claude Opus 5.6', id: 'anthropic/claude-opus-5-6' },
+    ]);
+    const one = card([pi({ models: [claudeOpus] })]).catalogs;
+    expect(one.map(({ title, foldable }) => [title, foldable])).toEqual([['anthropic', false]]);
+  });
+
+  it('says what to do without Pi, and without a provider logged in', () => {
+    const none = { authenticated: false, account: null, models: [] };
+    expect(
+      card([pi({ ...none, installed: false, error: { code: 'agent_not_found', message: 'pi not found' } })]),
+    ).toMatchObject({
+      chip: { words: '没安装' },
+      notice: null,
+      empty: '这台设备没有装 Pi。装好以后在终端运行 `pi`，输入 `/login` 登录一家供应商，再点刷新。',
+      catalogs: [],
+    });
+    expect(
+      card([pi({ ...none, error: { code: 'agent_not_authenticated', message: 'no provider' } })]),
+    ).toMatchObject({
+      chip: { words: '没登录' },
+      notice: null,
+      empty: 'Pi 还没有登录任何供应商。在设备的终端运行 `pi`，输入 `/login` 登录，再点刷新。',
+      catalogs: [],
+    });
+  });
+
+  const outcome = (before: AgentModel[], after: AgentModel[]) =>
+    refreshOutcome({
+      agent: 'pi',
+      before: [pi({ models: before })],
+      after: [pi({ models: after })],
+      device: 'Devbox',
+      keyPreview: null,
+    });
+
+  it('names what a refresh found by its ID, since two providers have models of one name', () => {
+    expect(outcome([claudeOpus, mini], [claudeOpus, routed])).toMatchObject({
+      text: '新增 openrouter/anthropic/claude-opus-5.6。之后按别名开的会话会用新模型。不在目录里了：openai/gpt-6-mini。',
+      added: ['main/openrouter/anthropic/claude-opus-5.6'],
+    });
+  });
+
+  it('names eight of many and counts them all, as a provider brings hundreds', () => {
+    const many = Array.from({ length: 300 }, (_, index) => model(`openrouter/m-${index}`, `M ${index}`));
+    const found = outcome([claudeOpus], [claudeOpus, ...many]) as { text: string; added: string[] };
+    expect(found.text).toBe(
+      `新增 ${many
+        .slice(0, 8)
+        .map(({ id }) => id)
+        .join('、')} 等 300 个。之后按别名开的会话会用新模型。`,
+    );
+    expect(found.added).toHaveLength(300);
+  });
+});

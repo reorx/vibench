@@ -175,6 +175,10 @@ export interface DbTools {
   migrations(database: string): number;
   /** The same of a Dispatcher's device store, and when the last one ran; 0 without a store. */
   deviceMigrations(store: string): { migrations: number; lastAppliedAt: string | null };
+  /** Ends an Agent's sessions in a device store nobody has open. */
+  endDeviceSessions(store: string, agent: string): { ended: number };
+  /** The folders of a device's Projects, the deleted ones too: a database from before may have them still. */
+  projectPaths(database: string, deviceId: string): { paths: string[] };
   /** Migrates the copy at `copy` with the migrations in `migrations` (a package's server/drizzle). */
   migrateCheck(copy: string, migrations: string): { applied: string[]; migrations: number; migrationsDir: string };
 }
@@ -186,6 +190,8 @@ export function dbTools(ctx: Host, versionDir: string): DbTools {
     snapshot: (database, dir) => run(['snapshot', database, dir], '给库做快照'),
     migrations: (database) => run<{ migrations: number }>(['migrations', database], '读库的迁移条数').migrations,
     deviceMigrations: (store) => run(['device-migrations', store], '读会话数据的迁移条数'),
+    endDeviceSessions: (store, agent) => run(['end-device-sessions', store, agent], '结束会话'),
+    projectPaths: (database, deviceId) => run(['project-paths', database, deviceId], '读项目的目录'),
     migrateCheck: (copy, migrations) =>
       run(['migrate-check', copy, '--migrations', migrations], '在库的拷贝上演练新版本的迁移'),
   };

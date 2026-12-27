@@ -1,6 +1,7 @@
 import { entryId, entrySeq } from '../entry-id.ts';
 import { and, asc, desc, eq, inArray, max, or, sql } from 'drizzle-orm';
 import type { Tx } from '../host.ts';
+import { kept } from '../kept.ts';
 import { crdDecisions, crdEntries, type DecisionRow } from '../schema.ts';
 import { questionRow } from './questions.ts';
 import { resolveArtifact } from './artifacts.ts';
@@ -44,6 +45,9 @@ export function recordDecision(tx: Tx, coordinatorId: string, decision: NewDecis
 
 /** All of them, oldest first. */
 export function allDecisions(tx: Tx, coordinatorId: string): DecisionRow[] {
+  return kept(tx, coordinatorId, 'decisions', ['crdDecisions'], () => readDecisions(tx, coordinatorId));
+}
+function readDecisions(tx: Tx, coordinatorId: string): DecisionRow[] {
   return tx
     .select()
     .from(crdDecisions)

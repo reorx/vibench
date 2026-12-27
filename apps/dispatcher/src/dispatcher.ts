@@ -1,3 +1,4 @@
+import type { DevicePerformance } from './performance.ts';
 import { Probes } from './permissions/children.ts';
 import { StorageMeter } from './commands/storage.ts';
 import { authorizeAccess, configureAccess, revokeAccess, syncAccess } from './commands/access.ts';
@@ -36,7 +37,7 @@ import { DriverRegistry } from './agents/registry.ts';
 import { VERSION } from './version.ts';
 import type { AgentDriver } from './agents/interface.ts';
 import { attachmentStat, attachmentWrite } from './commands/attachments.ts';
-import { fsCreate, fsRead, fsReadBytes, fsStat } from './commands/fs.ts';
+import { fsCreate, fsRead, fsReadBytes, fsReplace, fsStat } from './commands/fs.ts';
 import { FolderDialog, type FolderDialogOptions } from './commands/dialog.ts';
 import { Folders } from './commands/folders.ts';
 import { repoValidate, repoChanges, repoCommits, repoStatus } from './commands/repo.ts';
@@ -76,6 +77,7 @@ export { FatalError, type Timing } from './connection.ts';
 export { VERSION };
 
 export interface DispatcherDeps {
+  perf?: DevicePerformance;
   driver: AgentDriver;
   guard?: ClaudeGuard;
   herdr?: HerdrBridge;
@@ -111,6 +113,7 @@ export class Dispatcher {
   private readonly mcpRelay: McpRelay;
   private readonly connection: Connection;
   private readonly log: Logger;
+  private readonly perf?: DevicePerformance;
   private readonly timing: Timing;
   private stopping = false;
   private sshPublicKey?: string;
@@ -138,6 +141,7 @@ export class Dispatcher {
     deps: DispatcherDeps,
   ) {
     this.log = deps.log;
+    this.perf = deps.perf;
     // A state_dir that cannot be used is a failed start (决定 31), as the event store's load made it before B10: the
     // device store, the process records and the auth files all live there.
     usableStateDir(config.stateDir);
@@ -195,15 +199,21 @@ export class Dispatcher {
               this.log.info('self-update', { outcome });
             }
           : undefined,
-        hello: () => this.hello(),
+        retrying: () => this.perf?.startup.step('connect'),
+        hello: () => {
+          this.perf?.startup.step('handshake');
+          return this.hello();
+        },
         ready: (welcome) => {
+          this.perf?.startup.step('align');
           this.connection.send({ kind: 'claude.guard', guard: this.guard.snapshot });
           if (this.herdr) this.connection.send(this.herdr.latest);
           const sample = this.monitor.latest;
           if (sample) this.connection.send(sample);
           this.device?.welcome(welcome);
+          if (!this.device?.available) this.perf?.startup.finish();
         },
-        message: (message) => this.onMessage(message),
+        message: (message, received) => this.onMessage(message, received),
         invalid: (frame, problem) => this.onInvalid(frame, problem),
         lost: () => {
           void this.herdr
@@ -246,6 +256,7 @@ export class Dispatcher {
     // Every sample goes out, also when nothing changed: the server draws its charts from them.
     this.monitor.onChange = (state) => this.connection.send(state);
     try {
+      this.perf?.startup.step('processes');
       await reapHerdrOrphans(this.config.stateDir, this.log, this.timing.orphanGraceMs);
       await reapOrphans(this.config.stateDir, this.log, this.timing.orphanGraceMs);
       void cleanRemovals(this.config.worktreeRoot);
@@ -262,6 +273,7 @@ export class Dispatcher {
       this.device = this.startDeviceSessions();
       this.herdr?.start();
       this.monitor.start();
+      this.perf?.startup.step('connect');
       await this.connection.run();
     } finally {
       this.guard.close();
@@ -274,6 +286,7 @@ export class Dispatcher {
       this.device?.close();
       // Also when run ends with a fatal error, which does not go through shutdown: no port left listening.
       await this.mcpRelay.stop();
+      await this.perf?.close();
     }
   }
 
@@ -331,11 +344,19 @@ export class Dispatcher {
    */
   private startDeviceSessions(): DeviceSessions {
     const { config, log } = this;
-    const store = openDeviceStore(join(config.stateDir, DEVICE_STORE_FILE), { log });
+    const startup = this.perf?.startup;
+    startup?.step('open');
+    const store = openDeviceStore(join(config.stateDir, DEVICE_STORE_FILE), { log, startup });
+    startup?.step('sessions');
     return new DeviceSessions({
       store,
       deviceId: config.dispatcherId,
-      send: (frame) => this.connection.send(frame),
+      perf: this.perf,
+      send: (frame) => {
+        const sent = this.connection.send(frame);
+        if (sent && frame.kind === 'sessions.synced') startup?.finish();
+        return sent;
+      },
       log,
       runner: {
         drivers: this.drivers,
@@ -403,15 +424,18 @@ export class Dispatcher {
     };
   }
 
-  private onMessage(message: Command | SessionsDownMessage) {
-    if (message.kind === 'command') return void this.answer(message);
-    this.device?.receive(message);
+  private onMessage(message: Command | SessionsDownMessage, received: number) {
+    if (message.kind === 'command') return void this.answer(message, received);
+    if (this.perf) this.perf.sessions(() => this.device?.receive(message));
+    else this.device?.receive(message);
   }
 
-  private async answer(command: Command) {
+  private async answer(command: Command, received: number) {
     const auth = command.name === 'agent.inspect' ? command.payload.claudeAuth : undefined;
     const redact = credentialsRedactor(command.payload);
     this.log.debug('command', { id: redact(command.id), name: command.name, ...(auth && { authMode: auth.mode }) });
+    const finish = this.perf?.begin(command, received);
+    const start = performance.now();
     const result: Result = await this.execute(command).then(
       (payload) => ({ kind: 'result', id: command.id, name: command.name, ok: true, payload }) as Result,
       (error: unknown) => {
@@ -430,8 +454,18 @@ export class Dispatcher {
         });
       },
     );
-    if (!result.ok)
-      this.log.warn('command failed', { id: redact(command.id), name: command.name, error: result.error });
+    result.tookMs = performance.now() - start;
+    finish?.(result, result.tookMs);
+    if (!result.ok) {
+      // A file lookup can legitimately answer that there is no such file.
+      const miss =
+        command.name === 'fs.stat' && (result.error.code === 'path_not_found' || result.error.code === 'not_a_file');
+      this.log[miss ? 'debug' : 'warn']('command failed', {
+        id: redact(command.id),
+        name: command.name,
+        error: result.error,
+      });
+    }
     if (!this.connection.send(result))
       this.log.warn('result dropped, the connection is gone', { id: redact(command.id) });
   }
@@ -455,6 +489,11 @@ export class Dispatcher {
     const touched = touchedPaths(command);
     if (touched.length) await assertReachable(touched, this.privacy, (target) => this.folders.probe.ask(target));
     switch (command.name) {
+      case 'perf.memory':
+      case 'perf.record':
+        if (this.stopping) throw new CommandError('shutting_down', 'dispatcher is shutting down');
+        if (!this.perf) throw new CommandError('capability_unavailable', 'recording unavailable');
+        return command.name === 'perf.memory' ? this.perf.memory() : this.perf.record(command.payload.seconds);
       case 'herdr.terminal.open':
         await this.herdr!.open(command.payload);
         return {};
@@ -505,6 +544,8 @@ export class Dispatcher {
         return fsRead(command.payload);
       case 'fs.create':
         return fsCreate(command.payload);
+      case 'fs.replace':
+        return fsReplace(command.payload);
       case 'fs.stat':
         return fsStat(command.payload);
       case 'fs.readBytes':
@@ -549,6 +590,9 @@ export class Dispatcher {
       case 'sessions.forget':
         if (!this.device) throw new CommandError('store_unavailable', 'the sessions of this device have not started');
         return this.device.execute(command.name, command.payload as never);
+      case 'sessions.context':
+        if (!this.device) throw new CommandError('store_unavailable', 'device unavailable');
+        return this.device.context(command.payload);
       case 'sessions.inspect':
         if (!this.device) throw new CommandError('store_unavailable', 'device unavailable');
         return this.device.inspect(command.payload);
@@ -692,7 +736,7 @@ type AgentCommand = Extract<Command, { name: 'agent.inspect' | 'agent.version' |
 const isAgentCommand = (command: Command): command is AgentCommand =>
   ['agent.inspect', 'agent.version', 'agent.update'].includes(command.name);
 
-/** The repositories and worktrees a command runs git in, the directory it makes a file in. */
+/** The repositories and worktrees a command runs git in, the directory it makes a file in, the file it replaces. */
 function touchedPaths(command: Command): string[] {
   switch (command.name) {
     case 'repo.validate':
@@ -702,6 +746,8 @@ function touchedPaths(command: Command): string[] {
       return [command.payload.path];
     case 'fs.create':
       return [dirname(command.payload.path)];
+    case 'fs.replace':
+      return [command.payload.path];
     case 'fs.createFolder':
       return [command.payload.parent];
     case 'worktree.repair':

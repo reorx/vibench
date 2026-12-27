@@ -1,0 +1,344 @@
+{
+ "agent": "pi",
+ "source": "Pi 1.10.0, a stub model, apps/dispatcher/scripts/pi-surface.ts --record",
+ "note": "One turn: a file read, edited and written, a command that exits 3, then the reply.",
+ "steps": [
+  {
+   "event": {
+    "ts": "2026-12-25T10:00:00.000Z",
+    "name": "session.started",
+    "payload": {
+     "agentSessionId": "00000000-0000-4000-8000-00000000000a",
+     "cwd": "/tmp/vibench-fixture/repo",
+     "model": "stub/big/one:free",
+     "effort": "high",
+     "transcriptPath": "/tmp/vibench-fixture/agent/sessions/session.jsonl"
+    }
+   }
+  },
+  {
+   "send": "a",
+   "text": "@call read {\"path\":\"a.txt\"} @then @call edit {\"path\":\"a.txt\",\"edits\":[{\"oldText\":\"two\",\"newText\":\"TWO\\nand a half\"}]} @then @call write {\"path\":\"b.txt\",\"content\":\"hello\\n\"} @then @call bash {\"command\":\"cat b.txt; exit 3\"}",
+   "inputId": "10000000-0000-4000-8000-000000000001"
+  },
+  {
+   "event": {
+    "ts": "2026-12-25T10:00:00.200Z",
+    "name": "session.message",
+    "payload": {
+     "message": {
+      "type": "vibench/turnStarted",
+      "turnId": "00000000-0000-4000-8000-000000000001"
+     }
+    }
+   }
+  },
+  {
+   "receipt": "a"
+  },
+  {
+   "event": {
+    "ts": "2026-12-25T10:00:00.400Z",
+    "name": "session.message",
+    "payload": {
+     "message": {
+      "type": "message_end",
+      "message": {
+       "role": "assistant",
+       "content": [
+        {
+         "type": "text",
+         "text": "On it."
+        },
+        {
+         "type": "toolCall",
+         "id": "call_1_0",
+         "name": "read",
+         "arguments": {
+          "path": "a.txt"
+         }
+        }
+       ],
+       "provider": "stub",
+       "model": "big/one:free",
+       "stopReason": "toolUse",
+       "usage": {
+        "input": 1000,
+        "output": 20,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "reasoning": 0,
+        "totalTokens": 1020
+       }
+      },
+      "contextWindow": 200000
+     }
+    }
+   }
+  },
+  {
+   "event": {
+    "ts": "2026-12-25T10:00:00.500Z",
+    "name": "session.message",
+    "payload": {
+     "message": {
+      "type": "tool_execution_end",
+      "toolCallId": "call_1_0",
+      "toolName": "read",
+      "isError": false,
+      "durationMs": 5,
+      "content": [
+       {
+        "type": "text",
+        "text": "one\ntwo\nthree\n"
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "event": {
+    "ts": "2026-12-25T10:00:00.600Z",
+    "name": "session.message",
+    "payload": {
+     "message": {
+      "type": "message_end",
+      "message": {
+       "role": "assistant",
+       "content": [
+        {
+         "type": "text",
+         "text": "On it."
+        },
+        {
+         "type": "toolCall",
+         "id": "call_2_0",
+         "name": "edit",
+         "arguments": {
+          "path": "a.txt",
+          "edits": [
+           {
+            "oldText": "two",
+            "newText": "TWO\nand a half"
+           }
+          ]
+         }
+        }
+       ],
+       "provider": "stub",
+       "model": "big/one:free",
+       "stopReason": "toolUse",
+       "usage": {
+        "input": 1000,
+        "output": 20,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "reasoning": 0,
+        "totalTokens": 1020
+       }
+      },
+      "contextWindow": 200000
+     }
+    }
+   }
+  },
+  {
+   "event": {
+    "ts": "2026-12-25T10:00:00.700Z",
+    "name": "session.message",
+    "payload": {
+     "message": {
+      "type": "tool_execution_end",
+      "toolCallId": "call_2_0",
+      "toolName": "edit",
+      "isError": false,
+      "durationMs": 5,
+      "content": [
+       {
+        "type": "text",
+        "text": "Successfully replaced 1 block(s) in a.txt."
+       }
+      ],
+      "changed": {
+       "path": "a.txt",
+       "added": 2,
+       "removed": 1
+      }
+     }
+    }
+   }
+  },
+  {
+   "event": {
+    "ts": "2026-12-25T10:00:00.800Z",
+    "name": "session.message",
+    "payload": {
+     "message": {
+      "type": "message_end",
+      "message": {
+       "role": "assistant",
+       "content": [
+        {
+         "type": "text",
+         "text": "On it."
+        },
+        {
+         "type": "toolCall",
+         "id": "call_3_0",
+         "name": "write",
+         "arguments": {
+          "path": "b.txt",
+          "content": "hello\n"
+         }
+        }
+       ],
+       "provider": "stub",
+       "model": "big/one:free",
+       "stopReason": "toolUse",
+       "usage": {
+        "input": 1000,
+        "output": 20,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "reasoning": 0,
+        "totalTokens": 1020
+       }
+      },
+      "contextWindow": 200000
+     }
+    }
+   }
+  },
+  {
+   "event": {
+    "ts": "2026-12-25T10:00:00.900Z",
+    "name": "session.message",
+    "payload": {
+     "message": {
+      "type": "tool_execution_end",
+      "toolCallId": "call_3_0",
+      "toolName": "write",
+      "isError": false,
+      "durationMs": 5,
+      "content": [
+       {
+        "type": "text",
+        "text": "Successfully wrote to b.txt"
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "event": {
+    "ts": "2026-12-25T10:00:01.000Z",
+    "name": "session.message",
+    "payload": {
+     "message": {
+      "type": "message_end",
+      "message": {
+       "role": "assistant",
+       "content": [
+        {
+         "type": "text",
+         "text": "On it."
+        },
+        {
+         "type": "toolCall",
+         "id": "call_4_0",
+         "name": "bash",
+         "arguments": {
+          "command": "cat b.txt; exit 3"
+         }
+        }
+       ],
+       "provider": "stub",
+       "model": "big/one:free",
+       "stopReason": "toolUse",
+       "usage": {
+        "input": 1000,
+        "output": 20,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "reasoning": 0,
+        "totalTokens": 1020
+       }
+      },
+      "contextWindow": 200000
+     }
+    }
+   }
+  },
+  {
+   "event": {
+    "ts": "2026-12-25T10:00:01.100Z",
+    "name": "session.message",
+    "payload": {
+     "message": {
+      "type": "tool_execution_end",
+      "toolCallId": "call_4_0",
+      "toolName": "bash",
+      "isError": true,
+      "durationMs": 5,
+      "content": [
+       {
+        "type": "text",
+        "text": "hello\n\n\nCommand exited with code 3"
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "event": {
+    "ts": "2026-12-25T10:00:01.200Z",
+    "name": "session.message",
+    "payload": {
+     "message": {
+      "type": "message_end",
+      "message": {
+       "role": "assistant",
+       "content": [
+        {
+         "type": "text",
+         "text": "The tool said: hello\n\n\nCommand exited with code 3"
+        }
+       ],
+       "provider": "stub",
+       "model": "big/one:free",
+       "stopReason": "stop",
+       "usage": {
+        "input": 1000,
+        "output": 20,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "reasoning": 0,
+        "totalTokens": 1020
+       }
+      },
+      "contextWindow": 200000
+     }
+    }
+   }
+  },
+  {
+   "event": {
+    "ts": "2026-12-25T10:00:01.300Z",
+    "name": "session.message",
+    "payload": {
+     "message": {
+      "type": "vibench/turnEnded",
+      "turnId": "00000000-0000-4000-8000-000000000001",
+      "inputIds": [
+       "10000000-0000-4000-8000-000000000001"
+      ],
+      "outcome": "completed"
+     }
+    }
+   }
+  }
+ ]
+}

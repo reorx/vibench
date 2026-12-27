@@ -55,6 +55,7 @@ export function DetailDialog({
   back,
   issue,
   wide,
+  className,
   still,
   restoreFocus,
   onEscape,
@@ -70,6 +71,8 @@ export function DetailDialog({
   issue?: boolean;
   /** Several things in one detail: a little more room. */
   wide?: boolean;
+  /** Its own size, in place of the one the details share. */
+  className?: string;
   /** It takes the place of another detail: on the phone it does not come up from the bottom again. */
   still?: boolean;
   restoreFocus?: () => void;
@@ -98,7 +101,7 @@ export function DetailDialog({
             else onEscape?.(event);
           }}
           style={issue || foot ? ({ '--keyboard': inset + 'px' } as React.CSSProperties) : undefined}
-          className={`fixed inset-x-0 bottom-0 z-50 mx-auto flex w-full flex-col overflow-hidden rounded-t-2xl bg-white pb-[env(safe-area-inset-bottom)] text-neutral-900 shadow-xl outline-none md:inset-y-0 md:my-auto md:rounded-2xl md:pb-0 dark:bg-neutral-800 dark:text-neutral-100 ${still ? '' : 'max-md:motion-safe:animate-in max-md:motion-safe:slide-in-from-bottom'} ${issue ? 'crd issue-dialog' : `max-h-[88dvh] md:h-fit ${wide ? 'max-w-[600px]' : 'max-w-[540px]'} ${foot ? 'max-md:bottom-(--keyboard) max-md:max-h-[min(88dvh,calc(100dvh-var(--keyboard)-2rem))]' : ''}`}`}
+          className={`fixed inset-x-0 bottom-0 z-50 mx-auto flex w-full flex-col overflow-hidden rounded-t-2xl bg-white pb-[env(safe-area-inset-bottom)] text-neutral-900 shadow-xl outline-none md:inset-y-0 md:my-auto md:rounded-2xl md:pb-0 dark:bg-neutral-800 dark:text-neutral-100 ${still ? '' : 'max-md:motion-safe:animate-in max-md:motion-safe:slide-in-from-bottom'} ${issue ? 'crd issue-dialog' : className ? className : `max-h-[88dvh] md:h-fit ${wide ? 'max-w-[600px]' : 'max-w-[540px]'} ${foot ? 'max-md:bottom-(--keyboard) max-md:max-h-[min(88dvh,calc(100dvh-var(--keyboard)-2rem))]' : ''}`}`}
         >
           <header className="flex shrink-0 items-center gap-3 border-b border-neutral-200 py-2 pr-3 pl-5 dark:border-neutral-700">
             {back}

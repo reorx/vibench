@@ -384,10 +384,26 @@ it('gives every Worker the file rule and its screenshot instructions by behavior
     const finishes = !readOnly && !worker.canWriteTasks;
     const plans = !readOnly && !independentCheck;
     expect(system.includes('submit an acceptance page')).toBe(finishes);
-    expect(system.includes('submit a plan page instead')).toBe(plans);
+    expect(system.includes('one plan page per approval')).toBe(plans);
     expect(system.includes('Submit every plan or design you write')).toBe(!plans);
+    expect(system.includes('every spec as its plan page')).toBe(plans);
+    expect(system.includes('thirty seconds')).toBe(finishes);
+    expect(system.includes('one minute')).toBe(plans);
+    expect(system.includes('technical reader')).toBe(plans);
+    expect(system.includes('spec contradicts')).toBe(finishes);
+    expect(system.includes('Draw one PNG')).toBe(plans);
+    if (plans) {
+      expect(system).toMatch(/方案.*spec/);
+      expect(system).toMatch(/Skip pure copy.*Verify existing names.*label proposed ones.*unnamed roles/);
+      expect(system).toMatch(/after\.image.*needs_user.*extra planned.*phone width/);
+      expect(system).toContain('Preserve IDs and unresolved needs_user');
+    }
     // What holds for both kinds of page is said once.
-    for (const shared of ['will look nothing up', 'Open every picture before you submit', 'without Task numbers'])
+    for (const shared of [
+      /will look nothing up|no prior context or lookups/,
+      /Open every image before submitting/,
+      /without Task numbers/,
+    ])
       expect(system.split(shared)).toHaveLength(finishes || plans ? 2 : 1);
     expect(system.includes('If the implementer submitted an acceptance page')).toBe(independentCheck && !readOnly);
     expect(system.includes(own)).toBe('roleInstructions' in worker);
@@ -452,8 +468,9 @@ describe('routerSystemPrompt', () => {
       const section = routerSystemPrompt(mode)
         .split('\n\n')
         .find((s) => s.includes('plan page'));
-      expect(section).toMatch(/review of every plan page.*approval.*nothing for them to judge/);
-      expect(section).toMatch(/implements.*ID.*path of the complete plan/);
+      expect(section).toMatch(/explained technical names.*titles and notes alone.*one revision/);
+      expect(section).toMatch(/request_review for every plan page.*approval.*nothing to judge/);
+      expect(section).toMatch(/implementers.*version ID and spec path.*cover every promise/);
     }
   });
 

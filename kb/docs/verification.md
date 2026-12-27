@@ -61,13 +61,14 @@ plan 要求时才做。各步的操作见 `kb/docs/verification-steps.md`，其�
 
 **先问用户两件事**：用证书签名打包，和走查本身（上面「只在用户在场时跑」对它也有效）。自检、不签名的编译不用问。
 
-- **主机**：根目录在 `/private/tmp/vb-w3`，有自己的 `HOME`，端口 51979–51981。装的是编译、签名过的包，数据和会话都是真的，Agent 是 `fake-claude.mjs`（记得住说过的话，不花额度）。`walk.mjs` 用网页的接口登录、发消息、下载、重启更新，`site.mjs` 充当下载站，能限速、断网。
+- **主机**：根目录在 `/private/tmp/vb-w3`，有自己的 `HOME`，端口 51979–51981。装的是编译、签名过的包，数据和会话都是真的，Agent 是 `fake-claude.mjs` 和 `fake-pi.mjs`（记得住说过的话，不花额度）。`walk.mjs` 用网页的接口登录、发消息、下载、重启更新，`site.mjs` 充当下载站，能限速、断网。
 - **隔离**：每个场景都经 `run.sh` 在 macOS 沙箱里跑：里面运行不了真实的 `launchctl`，写不了 `~/.vibench`，连不上本机以外的地址和已经有人监听的端口。它在前后各记一次 live 两个服务的进程号，**变了就以 90 退出：停下来，马上告诉用户**。
+- **Vibench 建的 worktree 在 `~/.vibench` 下面，沙箱不许读那里**，在那种 worktree 里只能编译和打包，走查报 `Operation not permitted`：复制到测试机上跑，或者换一个别处的 checkout。
 - **步骤**（在要验的 checkout 里，先提交，没提交的改动编不进去）：
   1. `apps/e2e/upgrade-walk/self-check.sh`，约一分钟，要 `0 wrong`。
-  2. `build.sh compile [提交]`，约一分钟：这个提交编一份，`broken-version.py` 改出来的「起不来的版本」编一份。
-  3. `build.sh pack`：签名，打成 9.9.0–9.9.4，其中 9.9.2 起不来。要写成稳定版并用 Developer ID 签名，否则网页的更新按「自己构建的」拒绝。
-  4. 跑下面的 A、B，或者开着给浏览器用。
+  2. `build.sh compile [提交 [旧版]]`，每份约一分钟，机器忙时要两分钟：这个提交编一份，`broken-version.py` 改出来的「起不来的版本」编一份；写了旧版（例如 `HEAD source/v1.6.1`）再编一份，给下面的 C 用。
+  3. `build.sh pack`：签名，打成 9.9.0–9.9.4，其中 9.9.2 起不来。要写成稳定版并用 Developer ID 签名，否则网页的更新按「自己构建的」拒绝。只走 C 时用 `build.sh pack 9.8.0 9.9.1 9.9.2`，9.8.0 是那份旧版。
+  4. 跑下面的 A、B、C，或者开着给浏览器用。
   5. `build.sh clean`，再删掉 `/private/tmp/vb-w3`。**这些包带着我们的签名，写着是稳定版，走查完就删，不放到别处。**
 - **A，替身 `launchctl`**：`walk-all.sh` 从空主机连走七个场景，约 3 分半，每个打印一行：装 9.9.0；同时发 10 个下载，停、启两个服务（等于注销再登录），在回合中间同时发 10 个重启；起不来的包；下载时杀更新程序，再断网 20 秒；换版本时杀更新程序；确认后关掉终端；会话里的 Agent 发起升级。
 - **B，真实的 `launchd`**：只在测试机上跑，约 20 秒。`broker.py` 认测试机的标志（`scripts/remote-test-host.sh` 建的 `~/vibench-remote/repo.git`），别处直接拒绝，没有开关。只有它能在沙箱外调 `launchctl`，标签写死为 `dev.vibench.p3a-probe.{server,dispatcher,updater}`，任务本身也在沙箱里，结束或被杀都会全部 `bootout` 并删掉 plist。远程测试也在那台上跑，不动它们的东西。在 checkout 的根目录：
@@ -81,6 +82,12 @@ plan 要求时才做。各步的操作见 `kb/docs/verification-steps.md`，其�
   # 跑完，不管成没成：
   ssh "$H" 'find ~/vb-upgrade-walk /private/tmp/vb-w3 -delete
     for n in updater dispatcher server; do launchctl print gui/$(id -u)/dev.vibench.p3a-probe.$n > /dev/null 2>&1 && echo "还在：$n"; done'
+  ```
+- **C，从已发布的旧版更新，再退回**：`walk-all.sh colon`，替身 `launchctl`，从空主机连走八个场景：装旧版；写两份斜线写法的 `coordinator.yaml`，开 Coordinator 和 Worker；更新失败自动退回，文件没人动过；更新成功，文件换成冒号，选出来的模型不变；`vibench rollback`，文件和原来一字不差，再更新一次；Pi 的 Worker 在回合中间时退回；退回到一半被杀，自动恢复成新版，Pi 的 Worker 接着聊；Pi 的 Worker 在回合中间，设备端停不下来、被强制结束。**旧版要比验的提交早**：旧版的数据库迁移验的提交都得有，所以先合入 master，再拿 live 正在用的那一版当旧版。在测试机上走，照 B 建目录、复制和收尾，`rsync` 的包换成 `vibench-9.8.0-*`、`vibench-9.9.[12]-*`，中间跑：
+
+  ```bash
+  ssh "$H" 'cd ~/vb-upgrade-walk/apps/e2e/upgrade-walk && ./self-check.sh && ./walk-all.sh colon'
+  rsync -a "$H:vb-upgrade-walk/tmp/upgrade-walk/walk-*.txt" tmp/upgrade-walk/ # 收尾之前拿回来
   ```
 - **开着给浏览器用**：`run.sh /bin/bash $PWD/walk.sh install`，再 `run.sh /bin/bash $PWD/walk.sh open 9.9.1`（在 `apps/e2e/upgrade-walk/` 里，后一条放后台，一直开到叫它停）。浏览器打开 `http://127.0.0.1:51980`，账号 `probe`，密码 `walk-password-1`。出各种情况靠往 `/private/tmp/vb-w3/tell` 写一行，例如 `echo 'rate 2000000' > /private/tmp/vb-w3/tell`：
 
@@ -96,7 +103,7 @@ plan 要求时才做。各步的操作见 `kb/docs/verification-steps.md`，其�
 
   起不来的版本用 `offer 9.9.2`。下载的包坏了，在 `offer` 之后改 `tmp/upgrade-walk/packages/` 里那个文件；准备好的那份坏了，改 `/private/tmp/vb-w3/home/.vibench/versions/.ready/package/` 里的文件。**磁盘满、新版本读不了现在的数据、新旧两个版本都起不来，它出不来**，用替身数据看界面。
 - **改了 `run.sh`、`vibench.sb` 或 `broker.py`**：跑 `self-check.sh`，再请另一个 Agent 核对。它跑三份：`check.sh` 从里面试每一条出去的路，`probe-check.py` 用假的 `launchctl` 试 `broker.py`，`run-check.py` 试各种中断之后有没有留下东西。
-- **容易看错的**：走查的几个包出自同一个提交，构建号相同，所以更新完网页不会自己刷新，要看刷新就从两个提交各打一个包；五分钟内自动恢复过的会话不会再自动恢复，所以要看「接着做」的场景都用新会话；同一项目的第二个 Issue 要排队等主目录，新会话开在 worktree 里；界面上「几条会话在工作」来自 30 秒一次的采样，刚开始的回合数不到。`run.sh --launchd` 退出 92 是 `broker.py` 没有好好结束，原因在它上面那一行。
+- **容易看错的**：走查的几个包出自同一个提交，构建号相同，所以更新完网页不会自己刷新，要看刷新就从两个提交各打一个包；五分钟内自动恢复过的会话不会再自动恢复，所以要看「接着做」的场景都用新会话；同一项目的第二个 Issue 要排队等主目录，新会话开在 worktree 里；界面上「几条会话在工作」来自 30 秒一次的采样，刚开始的回合数不到；两版的设备库迁移一样时，退回以后设备会把更新期间说过的话补推上来，看「能不能接着聊」要认带记号的那一句（`walk.sh` 的 `goes_on`）。`run.sh --launchd` 退出 92 是 `broker.py` 没有好好结束，原因在它上面那一行。
 
 ## 报告
 

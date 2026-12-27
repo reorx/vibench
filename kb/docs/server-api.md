@@ -1,6 +1,6 @@
 ---
 created: 2026-10-03
-updated: 2026-12-25
+updated: 2026-12-26
 tags:
   - server
   - web
@@ -29,6 +29,12 @@ API 87 接入 Claude Provider 的选择和运行。API 88 将 Coordinator 创建
 - **请求正文有上限**（API 5，安全审阅第 3 条）：没登录的请求（登录方式之外只有密码登录、五个通行密钥接口和 `/dispatcher/pair` 读正文）最多 64 KiB，已登录的最多 16 MiB（一条 Dispatcher 帧：写给 Agent 的文字更大也送不到它）。两个入口相同，按块读，声明的 `Content-Length` 超过上限、或读到超过上限的那个字节时就返回 413 `request_too_large`，余下的不再读；整个正文从不先读进内存再判断。实现在 `apps/server/src/http/body.ts`，设备通道另有授信封顶，见「设备隧道」的「资源」。
 - **用户写给 claude 的文字不要做任何处理**：description、额外验收要求、消息、回答提问时自己输入的答案和整体想法，都不要裁剪首尾空白。Server 原样保存、原样发送。
 - **只有空白的内容被拒绝**：标题、description、额外验收要求、消息、项目名称、回答提问时自己输入的答案和整体想法里一个非空白字符都没有时（空字符串，或者只有空格、换行、制表符、全角空格这类字符），返回 400 `invalid_request`，`message` 写明是哪个字段，例如 `✖ 标题不能为空或只有空白\n  → at title`。零宽字符不算空白。这只是判断，通过的内容照样原样保存、原样发送。可以不填的字段（额外验收要求、项目名称、恢复时的消息）不填就是没有，填了就要有内容；额外验收要求用 `null` 表示没有，空字符串不会被当成 `null`。草稿的 description 也可以先不填（空字符串），填了同样要有内容；启动时必须有，见下面 Issue 一节。预览接口不做这个检查。
+
+### 网页操作耗时（API 215）
+
+登录后 `POST /api/perf/page`，正文为 `PagePerformance` 数组，成功 204。上限 16 KiB，超出 413 `request_too_large`。只认契约里列出的操作、数字和 Server 登记的路由模板，其他行丢弃。地址去掉查询和动态值。错误只计类型和函数名的数字摘要。不开性能记录时也检查登录和大小。
+
+操作行依次是操作名、送出时距开始的毫秒数、总毫秒数、路上、页面、接收、处理、保存、等设备和压缩的毫秒数。Server 用收到时的时间倒推起点。普通已登录请求的 `Server-Timing` 头给出各段时长，如 `handle;dur=1.25, gzip;dur=0.50`，隧道保留它。上传时从开始读正文到收到隧道第一块的等待计入路上，头里的 `handle` 已扣除这段。登录、配对和上报本身没有这个头。网页只向当前主机送，每分钟至多一次、每次至多 5000 字节。见[页面测速](ui-bench.md)。
 
 ### 安装版浏览器入口（API 168）
 
@@ -1577,7 +1583,7 @@ Server 原样保存正文，写入一条 `comment` 活动，作者是 `{ type: '
 
 Coordinator 的 `preference.overrides[].by` 记录每项设置最后一次修改的来源。重新读取时保留开工选择（`start`）和用户中途选择的模型（`user`），模型不可用时取消覆盖，回到文件并列入 `dropped`。Coordinator 通过工具修改的项（`session`）全部取消。菜单与 `set_preference reload:true` 使用同一规则。这个 Coordinator 自己的 guidelines（`meta.ownGuidelines`）不是覆盖项，重新读取不动它。
 
-Issue、会话、preset 与 Worker 可以选 Antigravity（`agy`）。设备只列 Gemini 模型，模型与 effort 分开，例如 `gemini-4-neon` 和 `low`。Preference 可写 `agy/gemini-4-neon/high`。Provider 省略或为 null，支持规划审阅和提问卡片，暂不支持 Side Agent。规划回合成功结束后取最后一份要求反馈的计划，批注在原会话里发回，执行另开会话。提问按属性名回答，单选传选项值，多选传数组，自填另传到对应的 `_other` 属性。取消时回 `action: cancel`。设备只显示 Gemini 的 5 小时和 7 天已用比例及重置时间，查询失败保留上次观测。上下文占用按已用 token 除以窗口大小计算。Router 仍只用 Claude。
+Issue、会话、preset 与 Worker 可以选 Antigravity（`agy`）。设备只列 Gemini 模型，模型与 effort 分开，例如 `gemini-4-neon` 和 `low`。Preference 可写 `agy/gemini-4-neon:high`。Provider 省略或为 null，支持规划审阅和提问卡片，暂不支持 Side Agent。规划回合成功结束后取最后一份要求反馈的计划，批注在原会话里发回，执行另开会话。提问按属性名回答，单选传选项值，多选传数组，自填另传到对应的 `_other` 属性。取消时回 `action: cancel`。设备只显示 Gemini 的 5 小时和 7 天已用比例及重置时间，查询失败保留上次观测。上下文占用按已用 token 除以窗口大小计算。Router 仍只用 Claude。
 
 **不带版本号的模型名跟随最新版本**（API 191）：`opus`、`sonnet` 这样的名字（可带 `[1m]` 这类后缀）指设备目录里同名模型版本最高的那个，规则和 Coordinator 配置里的别名相同（`latestModel` 用 `@vibench/coordinator` 的 `resolveModel`）。名字原样存、原样返回，Issue 的 `run.model`、`GET /api/issue-choices` 的 `choices.model`、`GET /api/side-agent-settings` 的 `model`、合并和 rebase 预览与会话模板的 `selection` 都可能是它。只在开会话的检查（`resolveSelection`）里换成具体模型，会话快照存具体的 id，所以重试和恢复不会换版本。目录更新后再开的会话就用新的，不用等 Vibench 发版。写了版本的名字（`claude-opus-5`）不换，设备上没有就报 `model_unavailable`。后续会话开工前的检查被拒时，按这台设备最后一次的目录换；从没有过目录才把名字原样交给 claude，它自己认得（[Claude 行为](claude-code-behavior.md) M4）。设备目录的 `latest` 说明这些名字现在各是哪个模型，Web 只按它显示，不另算。
 
@@ -1587,7 +1593,13 @@ Issue、会话、preset 与 Worker 可以选 Antigravity（`agy`）。设备只�
 
 Coordinator 的 `meta.preference` 保存来源、两份文件的绝对路径和诊断、应用时间、启动与会话覆盖、Router、Worker、role 和 guidelines。项目 `.agents/coordinator.yaml` 整份替换主机 `~/.agents/coordinator.yaml`，未写字段取内置值。启动时跳过出错文件，两份都没有或不可用就用内置值。每个列表按设备目录选第一个可用模型，`meta.defaults` 保存实际选择。角色没有可用候选时依次采用 Worker 默认、Coordinator 选中的模型。设备的模型目录变化后，开着的 Coordinator 用存下的原文重新解析，`preference` 与 `defaults` 一起更新，不重读文件，见下文 `models_changed`。旧行 `preference` 为 null，保留六个旧 role 和原快照，重读后切换。
 
-配置文件用 `coordinator:`，继续读取 `router:`。两者并存时采用 `coordinator:`，提示忽略旧键。内部快照和 `set_preference` 仍用 `router`。完整型号优先，其次匹配连续的型号段，最后尝试去掉版本数字段，如 `gemini-neon` 匹配 `gemini-4-neon`。主会话只接受 `ROUTER_AGENTS` 中的 Agent，其他候选标记 `router_unsupported`，历史 `claude_only` 仍可读。
+配置文件用 `coordinator:`，继续读取 `router:`。两者并存时采用 `coordinator:`，提示忽略旧键。内部快照和 `set_preference` 仍用 `router`。模型写成 `[agent/]model[:effort]`，例如 `sonnet:high`、`codex/sol:medium`：斜线只说是谁的模型，effort 在冒号后面。1.6.1 及更早 effort 也写在斜线后面，这种写法不再认（API 217）：那一项跳过，`problem` 是 `slash_effort`，页面和说明都写出该改成什么。更新时自动换好已有的文件和库里存的设置，见 [Server 内部](server-internals.md)「启动与安装版」；Thread 里以前的记录不改，还是斜线。完整型号优先，其次匹配连续的型号段，最后尝试去掉版本数字段，如 `gemini-neon` 匹配 `gemini-4-neon`。Pi 的型号一定带 `pi/`，见下面。主会话只接受 `ROUTER_AGENTS` 中的 Agent，其他候选标记 `router_unsupported`，历史 `claude_only` 仍可读。
+
+**Pi 的型号**（API 217）写成 `pi/[供应商/]型号[:effort]`，例如 `pi/opus:high`、`pi/anthropic/claude-opus-5-6`，effort 多一个 `off`。不带 `pi/` 的名字永远不指 Pi。`pi/` 后面有斜线时，第一段就是供应商，只在这一家里找，没登录这一家也是 `unknown_model`，不换成别家的。不写供应商时每一家各自对，对上的不止一家是 `ambiguous_provider`，不替用户挑，因为各家花的是各自的钱。在一家里面，写出的整段和型号完全相同的优先，没有后缀的本名优先于变体，再取同一系列最新的。规则和理由见 `kb/plans/2026-12-25-pi-support/coordinator.md`「Pi 的名字」。
+
+**谁能用 Pi**：Coordinator 和它的 Worker。接受 `pi` 的请求只有设备的 Agent 查询和更新、新建 Coordinator 和 Deck 开工的 `routerModel`、`router/switch-model`、常用组合（`/api/agent-presets`）。Issue 的草稿、执行、审阅、验证、合并、跟进设置和提示词预览仍然是 400。Pi 能不能跑 Coordinator 由 `ROUTER_AGENTS` 决定，不在里面时 `routerModel` 和 `switch-model` 是 400「该 Agent 还不能运行 Coordinator」，配置里给 Coordinator 写的 `pi/…` 标 `router_unsupported`，做 Worker 不受影响。
+
+**没写 `pi/…` 就不等 Pi**：开 Coordinator、重新读取配置、两个预览、`initial_instructions` 和设备检查都会顺带问一次 Pi，但不等它，用它上次的回答。用得上的列表里写了 `pi/…` 时才等，和另外三家一样。所以 Pi 没装、没登录、很慢或者出错，都影响不到没写它的人。`GET /api/devices/:id/agents` 不带 `agent` 时四家都等。
 
 新建会话接口要求明确传 Agent 和模型：空白、返工、自建模板的表单默认取执行配置；规划、设计模板预填初始配置，用户仍可修改。API 不按会话 name 猜模型或用途。
 
@@ -1869,7 +1881,7 @@ interface Session {
   verification: { number: number; verdict: 'pass' | 'fail' | 'needs_user'; submittedAt: string } | null; // 这条会话最近一次没作废的验证：结论和第几次，见"Issue 的 item"里的"提交"；没交过为 null
   review: { number: number; submittedAt: string } | null; // Code Review 会话最近一次交的 Code Review 是第几次，见"Issue 的 item"里的"提交"；别的会话为 null
   busy: boolean;                 // claude 正在工作：回合进行中，或有后台任务在跑（不算监视器这类不代表工作的任务）
-  retrying: { cause: 'unreachable' | 'overloaded' | 'error'; since: string } | null; // API 176：Agent 在回合里得不到模型的回应，正自己重试；since 是第一次报告重试的时间，原因中途变了不重新计时。模型一有回应、回合结束或进程没了就是 null。现在只有 Codex 会报，只读的会话总是 null
+  retrying: { cause: 'unreachable' | 'overloaded' | 'error'; since: string } | null; // API 176：Agent 在回合里得不到模型的回应，正自己重试；since 是第一次报告重试的时间，原因中途变了不重新计时。模型一有回应、回合结束或进程没了就是 null。现在只有 Codex 和 Pi 会报，只读的会话总是 null
   backgroundStop: { at: string; minutes: number | null; tasks: { taskId: string; description: string }[] } | null; // Server 在回合结束后等满 minutes 分钟停掉了这条会话的后台任务（2026-11-19 之前的记录没有分钟数，为 null），用户还没对它有新的输入；没有为 null（API 66）。见"回合结束后的后台任务"
   waitingForUser: 'question' | 'plan' | 'other' | null; // 有效的待用户处理请求，优先 question > plan > other
   waitingRequestId: string | null; // 等待中的最新阻塞提问的 requestId，可跨时间线分页定位。其余情况为 null
@@ -3027,6 +3039,14 @@ Server 在打开会话时按设备能否使用命令行决定 `launch.cliEnv`。
 
 ## Coordinator 的 HTTP 接口（API 133）
 
+**全局工具确认（API 218）**
+
+在发给 Router 的消息开头写 `/broadcast_model` 并附要求，原文保留，Thread 的 `user.message` 带 `broadcastModel: true`。工具 `broadcast_models` 只在当前批次接受这条指令。每次从主机当前全局文件生成副本，临时调整只替换点名的模型列表，恢复则原样使用。确认后一起替换所有开着的 Coordinator 的配置并预约换会话。旧 Worker、项目和全局文件不改。
+
+- 只有已登录的真人网页能读取和决定。命令行、会话凭据、标记为 `agentCheck` 的登录无权操作。发起处的概况 `meta.toolConfirmations` 按截止时间排列，含一次性 key、工具、指令编号和原文、服务端时间和截止时间（ISO）、阶段（`pending` 等确认，`checking` 核对中）和预览。预览包括模式、汇总和逐处差异。没有请求时省略。Coordinator 列表、Deck 的 Coordinator 列表、概况和 `coordinator.updated` 的 `pendingToolConfirmations` 只计待确认，零时省略。变化时同时推送 `deck.changed`，推送不带 key 或预览，不计入普通未读或代答。
+- `POST /api/coordinators/:id/tool-confirmations/:key` 只收 `{"decision":"approve"}` 或 `{"decision":"reject"}`，同源网页请求。200 `{"ok":true}` 只表示收到决定。格式错 400，网页登录或来源不符 403 `tool_confirmation_forbidden`，过期、已处理或与来源不符 409 `tool_confirmation_expired`，重读概况。预检和决定共用工具调用前 45 秒，复核至第 55 秒。等待只在内存中，刷新不续期，打断、断开请求或重启不补做。
+- 原调用在核对全局文件、目标和影响后提交，结果见来源的 `router.call`。成功后配置带 `broadcast: {id, at, mode}`，模式为 `temporary` 或 `restore`。各处的 `switch_requested.broadcast` 只含本处的模型、角色与设置差异及换会话时机（`now` 请求立即重试，`next` 下批切换，`none` 首次使用），真正换过看 `session_switched`。主动整份重读后回到项目优先。
+
 API 201：一个 Coordinator 有自己的几条 guidelines，一条一条加减（[规划](../plans/2026-12-24-autopilot/guidelines.md)）。
 
 - **`meta.ownGuidelines`** 是字符串数组，没有就是 `[]`。它不在 `meta.preference` 里，也不来自文件：重新读取、换会话、重启、End 再 Reopen 都不动它，别的 Coordinator 看不到。和文件的 guidelines 冲突时以它为准。
@@ -3295,7 +3315,7 @@ Worker 登记的 `switchRequested` 表示正在等待换会话。`sessions[].end
 
 API 151 起，Worker 登记含 `pinnedAt`（ISO 时间或空）、`color`（蓝 blue、青 teal、绿 green、紫 violet、品红 magenta，空为默认）和 `contextSwitch`。只有 `fullContext` 的 Worker 返回 `{ tokens, cacheTokens }`，分别取实际用量线和缓存过期后的用量线，其他 Worker 为 null。归档会清除置顶时间，保留颜色。
 
-API 165 起，Thread 的 `system.event` 增加 `models_changed`：设备的模型目录和上一次不同时，这台设备上每个开着的 Coordinator 重新解析配置里的别名，有变化的各写一条，没有变化的不写。`moved` 是 `{ alias, from, to }[]`，`alias` 不含 Agent 和 effort，`from` 为 null 表示原来不能用。`skipped` 是 `{ text, problem, model, usedBy }[]`，列出原来能用、现在不能用的项：`problem` 取值同 `preference` 里的，`model` 在 `unsupported_effort` 时是别名现在指向的型号，其余是原来的型号，`usedBy` 是原来正用着它、现在改用别项的 `router`、`default` 或 role 名，备用项为空数组。`preference` 是更新后的完整配置。`expects` 为 `info`，不唤醒 Router，随下一批送达。之后新开的 Worker 和 Router 会话用新型号，开着的会话不变。已结束的不跟随，Reopen 时补一次。Router 会没有可用模型时整次不生效。Agent 没登录、没安装或没答上来时，它的项保留原来的型号。
+API 165 起，Thread 的 `system.event` 增加 `models_changed`：设备的模型目录和上一次不同时，这台设备上每个开着的 Coordinator 重新解析配置里的别名，有变化的各写一条，没有变化的不写。`moved` 是 `{ alias, from, to }[]`，`alias` 不含 Agent 和 effort（Pi 的带着前缀，如 `pi/opus`），`from` 为 null 表示原来不能用。`skipped` 是 `{ text, problem, model, usedBy }[]`，列出原来能用、现在不能用的项：`problem` 取值同 `preference` 里的，`model` 在 `unsupported_effort` 时是别名现在指向的型号，其余是原来的型号，`usedBy` 是原来正用着它、现在改用别项的 `router`、`default` 或 role 名，备用项为空数组。`preference` 是更新后的完整配置。`expects` 为 `info`，不唤醒 Router，随下一批送达。之后新开的 Worker 和 Router 会话用新型号，开着的会话不变。已结束的不跟随，Reopen 时补一次。Router 会没有可用模型时整次不生效。Agent 没登录、没安装或没答上来时，它的项保留原来的型号。
 
 API 163 起，Worker 登记含 `archivedAt`：最近一次归档的时间（ISO），活跃的 Worker 为 null，重新启用时清空。Web 的「已归档」组按它由近到远排列。
 
@@ -3420,8 +3440,14 @@ Server 启动时和此后每 24 小时检查一次。Coordinator 结束满 `VIBE
 | GET 根路径 | 会话目录，按 Router 和 Worker 列出历史登记、归档和模型快照。 |
 | GET `/sessions/:sid` | 末页摘要，页内正序。`before`、`after`、`around` 互斥，前两项用响应里的游标，后一项传记录 key。`limit` 默认 80，上限 100。另给首条输入定位、简报范围和原生事件的可用状态。 |
 | GET `/sessions/:sid/records/:key` | 取正文。按 `next` 传 `cursor` 续读，位置、长度、简报结束点和命中均按 UTF-16 码元计。`omitted` 表示源记录或可显示字段有限，与续读无关。 |
+| GET `/sessions/:sid/makeup` | API 216。这条会话的 context 花在哪，「会话详情」用（[方案](../plans/2026-12-26-session-inspect/index.md)）。见下。 |
 | GET `/calls/:seq` | Thread 调用定位。只按内置条目 ID 或同会话、已知回合、服务和完整参数唯一匹配。歧义返回候选，引用不解成资源现值。 |
 | POST `/search` | 正文传 `{sid, query, before?, briefOnly?}`。字面查找每条最多返回前 4096 处。按会话逐页扫描，方向、回合和工具等由页面筛选。 |
+
+`makeup`（类型 `ContextMakeup`）每次请求都经协议 v57 的 `sessions.context` 让设备现算，Server 不缓存、不存结果，也不唤醒会话。Server 加上 `agent`、`model`、`effort`、`device`（`id`、`name`），其余照设备的回答转出。`effort` 是 Agent 回报的那一档，Coordinator 自己的会话没有回报时用会话创建时存的，都没有是 `null`。
+
+- `state: "available"`：`usedTokens`、`windowTokens`（可为 `null`）、`start`（开工前占的，`tokens` 是合计，`parts` 为空表示只有合计；`loaded: false` 的现在不占、不计入）、`input`、`output`、`summary`、`tools`（按返回量从多到少，每个工具最多三次最大的调用）。`start.tokens`、`input`、`output`、`summary` 和各工具的 `tokens` 相加等于 `usedTokens`。
+- 没有明细时也是 200，只有 `state` 和总数。设备答的：`missing`（设备上没有这条会话）、`expired`（记录已清理）、`empty`（还没有读数）、`compacted`（刚压缩完）、`unsupported`。Server 加的：`offline`（不发命令）、`timeout`（8 秒没答）、`failed`（设备报错，包括设备版本太旧），这三种的 `usedTokens`、`windowTokens` 都是 `null`。
 
 设备通过协议 v45 的 `sessions.inspect` 读取保留事件。只展示可读字段，禁止把原始启动选项和私有事件载荷交给浏览器。设备不可用时仍能查副本，已丢失的字段无法补回。打开检查页不会重新执行工具。
 
@@ -3437,7 +3463,7 @@ Router 和 Worker 从本机主端口发 `POST /mcp/:coordinatorId/router` 和 `P
 
 请求体最多 1 MiB，超出返回 413。其余响应使用 JSON-RPC，支持批量请求和 `initialize`、`ping`、`tools/list`、`tools/call`。JSON 解析和请求格式错误分别是 `-32700` 和 `-32600`。会话身份来自凭据，Coordinator、Router 和 Worker 的归属由 Coordinator 包校验。有效凭据对应的会话如果不再有权限，`tools/call` 在 HTTP 200 的工具结果里给出原因，其他带请求 ID 的方法返回 JSON-RPC 错误。没有响应内容的通知返回 202。Server 记下每个成功的 `tools/list` 的会话、调用者和工具数量。`tools/call` 可能要等设备：`submit_artifact` 读文件最多 30 秒（claude 的默认时限是 60 秒，见 `claude-code-behavior.md` N12），一批 JSON-RPC 按先后一条一条执行；`notifications/cancelled` 不处理，打断之后照常提交。
 
-`open_worker` 需要永久名字和非空白的第一段话（引用了条目时可以留空），可带已有的 Task，或用 `new_task` 一并新建。Thread 里存的参数中，`quote` 已展开进 `message`，`new_task` 建出的编号写在 `task`。归档会使 `doing` 或 `submitted` 的 Task 失去最后一位 active 实施者时，`archive_worker` 返回工具级拒绝。实施者按 role 计算，排除 `verify` 和 `review`。
+`open_worker` 需要永久名字和非空白的第一段话（引用了条目时可以留空），可带已有的 Task，或用 `new_task_title` 和 `new_task_content` 一并新建，可附 `new_task_parent`、`new_task_depends_on`、`new_task_quote`。拒绝未知参数（包括旧的 `new_task` 对象），标题和正文必须成对给出。Thread 里存的参数中，`quote` 已展开进 `message`，`new_task` 建出的编号写在 `task`。归档会使 `doing` 或 `submitted` 的 Task 失去最后一位 active 实施者时，`archive_worker` 返回工具级拒绝。实施者按 role 计算，排除 `verify` 和 `review`。
 
 Router 和所有 Worker（含 advisor）都能读取本项目的 Issue、写评论、主动创建 Issue 和修改状态。Server 以 Coordinator 的项目 ID 和序号定位，其他项目独有的序号和不存在的序号同样回答本项目没有该 Issue，均不向设备发命令。Router 成功读取时只记录调用参数和返回的编号（`links` 和 `returned` 中的 `#N`），列出 Issue 时两处均为空数组。Worker 读取不记 Thread。
 
@@ -3536,9 +3562,9 @@ Deck 同时订阅 `deck.changed`、`issue.updated`、`issue.activity.updated` �
 
 ## Agent 能力目录与 Codex 会话
 
-`GET /api/devices/:id/coordinator-preference` 无需项目，只读取全局文件，缺省用内置配置。返回 `preference`（含文件诊断，不含原文）、按 `claude`、`codex`、`agy` 排列的 `agents` 和 `models`。每家返回 `agent`、`canRunCoordinator` 和 `login`。支持主会话与登录独立。候选与登录使用同一次检查，已登录为 `ready`，未安装为 `not_installed`，未登录或只有 Claude API Key 为 `not_logged_in`，无答复或超时为 `unknown`，超过 60 秒的好答案仍算 `ready`。`models` 含 `coordinator`、`worker` 和按角色顺序补全退路的 `roles`（每项 `name`、`choice`）。选不出主会话时仍返回 200，`models` 为 null，原因见 `preference.router.models[].problem` 和登录状态。
+`GET /api/devices/:id/coordinator-preference` 无需项目，只读取全局文件，缺省用内置配置。返回 `preference`（含文件诊断，不含原文）、按 `claude`、`codex`、`agy` 排列的 `agents` 和 `models`。Pi 不在这个名单里（设置向导不提它），配置里写了 `pi/…` 的结果看 `preference`。每家返回 `agent`、`canRunCoordinator` 和 `login`。支持主会话与登录独立。候选与登录使用同一次检查，已登录为 `ready`，未安装为 `not_installed`，未登录或只有 Claude API Key 为 `not_logged_in`，无答复或超时为 `unknown`，超过 60 秒的好答案仍算 `ready`。`models` 含 `coordinator`、`worker` 和按角色顺序补全退路的 `roles`（每项 `name`、`choice`）。选不出主会话时仍返回 200，`models` 为 null，原因见 `preference.router.models[].problem` 和登录状态。
 
-`GET /api/devices/:id/agents`（需登录）返回 `{ agents: [...] }`。每项包含 `agent`、`canRunCoordinator`、静态 `capabilities {planMode, questions, side}`、Claude 的 `latest`（API 191，`{ opus: 'claude-opus-5-6', sonnet: 'claude-sonnet-5-6' }`：不带版本号的名字现在各是哪个模型，按这一项自己的模型列表算，订阅和 API Key 各算各的，没有对应模型的名字不列，一个都没有就没有这个字段）、`inspection`（未取得时 null）、`checkedAt`、`stale`，刷新失败时另有 `error`。inspection 字段定义见协议的 agent.inspect。目录按设备 + Agent 缓存 60 秒，并发请求共享探测。超过 60 秒的，有好答案就立即返回它（`stale` 为 true，没有 `error`，`checkedAt` 是那次的时间），同时在后台探测，60 秒内探测过的（包括失败的）不再探测；没有好答案就等探测回来。**好答案**是这次 Server 启动以来这个 Agent 最后一次完整的回答，并且已安装、已登录、没有错误，跨 hello 保留。订阅和每个账号的 API Key 各记各的，换 Key 就作废。之后的回答说不能用，或者探测以错误结束（没有答复的 `command_timeout`、`agent_timeout`、`internal_error` 和连接断开除外），它就不再算。设备离线、Claude 保护暂停时不按它放行。**claude 的列表可能偏短**：它还没下载过模型目录时只报内置的几个，下次检查才是全的（[Claude 行为](claude-code-behavior.md) A19）。所以同一版本、同一登录的回答，比 Server 记得的上一次少了模型，就当场再问一次，以第二次为准（Dispatcher 也这样比，但它重启后没有上一次可比）；换了登录或版本后的第一份没有上一次可比，不算好答案，60 秒内照用，但离上次探测超过 5 秒就在后台再问。Server 重启后和 `device_agents` 里存的版本、账号比，一样就算有过上一次。后台探测失败只记日志，成功时照常写入、推送 `device.updated`。启动、新建 Coordinator、`initial_instructions`、两个 Coordinator 配置预览和不带 `refresh` 的这个接口都这样取。`refresh=1`、`preference/reload`、`set_preference` 的 `reload:true`、Router 改回跟随文件、设备的「重新检查」和 Agent 更新之后，总是等现场结果；任何一次探测得到的可用模型或 effort 与上一次不同，开着的 Coordinator 就立即跟随（`models_changed`），Server 不为此另发探测；设备每次 hello（包括重连）使该设备的 60 秒缓存和在途探测失效，下次来问时重新探测。每个 Agent 最后一次完整的回答不管好坏另外留在内存里，不随 hello 作废，供启动在检查没答上来时使用（见「Agent、Model 与 Effort」）。Claude 保护状态出现新快照（`state`、`reason`、`changedAt` 任一不同）时只作废 Claude 的目录和在途探测；Dispatcher 每次 ready 后重发的与上一份相同的快照不算变化，不会打断 hello 时已开始的自动恢复预检。检查失败时 `error` 是 Dispatcher 的原错误（例如 `agent_timeout`、`privacy_pending`），Server 日志记一条 `agent check failed`；设备离线时每项都标 stale，`error` 是 `dispatcher_offline`（API 45；之前没有 `error`）。旧连接探测晚到时不写回缓存、不让等待它的启动按旧结果放行；`?refresh=1` 强制刷新，成功探测将安装状态、版本、登录状态、账号及时间写入 device_agents。离线保留最近结果但标 stale；Server 重启后也能读取账号快照，但模型目录只在内存中保留，不从历史账号信息推造模型能力。可带 `agent=claude|codex|agy`，只检查这一家，不等别家（API 136），不认识的返回 400。可带 `projectId`：主设备或持有该主设备 authorized 授权的子设备可以读取；无授权或 revoking 返回 400，项目找不到返回 404。项目路径不改变目录。
+`GET /api/devices/:id/agents`（需登录）返回 `{ agents: [...] }`，API 217 起有 `pi` 一项。每项包含 `agent`、`canRunCoordinator`、静态 `capabilities {planMode, questions, side}`（Pi 三个都是 false）、Claude 的 `latest`（API 191，`{ opus: 'claude-opus-5-6', sonnet: 'claude-sonnet-5-6' }`：不带版本号的名字现在各是哪个模型，按这一项自己的模型列表算，订阅和 API Key 各算各的，没有对应模型的名字不列，一个都没有就没有这个字段）、`inspection`（未取得时 null）、`checkedAt`、`stale`，刷新失败时另有 `error`。inspection 字段定义见协议的 agent.inspect。目录按设备 + Agent 缓存 60 秒，并发请求共享探测。超过 60 秒的，有好答案就立即返回它（`stale` 为 true，没有 `error`，`checkedAt` 是那次的时间），同时在后台探测，60 秒内探测过的（包括失败的）不再探测；没有好答案就等探测回来。**好答案**是这次 Server 启动以来这个 Agent 最后一次完整的回答，并且已安装、已登录、没有错误，跨 hello 保留。订阅和每个账号的 API Key 各记各的，换 Key 就作废。之后的回答说不能用，或者探测以错误结束（没有答复的 `command_timeout`、`agent_timeout`、`internal_error` 和连接断开除外），它就不再算。设备离线、Claude 保护暂停时不按它放行。**claude 的列表可能偏短**：它还没下载过模型目录时只报内置的几个，下次检查才是全的（[Claude 行为](claude-code-behavior.md) A19）。所以同一版本、同一登录的回答，比 Server 记得的上一次少了模型，就当场再问一次，以第二次为准（Dispatcher 也这样比，但它重启后没有上一次可比）；换了登录或版本后的第一份没有上一次可比，不算好答案，60 秒内照用，但离上次探测超过 5 秒就在后台再问。Server 重启后和 `device_agents` 里存的版本、账号比，一样就算有过上一次。后台探测失败只记日志，成功时照常写入、推送 `device.updated`。启动、新建 Coordinator、`initial_instructions`、两个 Coordinator 配置预览和不带 `refresh` 的这个接口都这样取。`refresh=1`、`preference/reload`、`set_preference` 的 `reload:true`、Router 改回跟随文件、设备的「重新检查」和 Agent 更新之后，总是等现场结果；任何一次探测得到的可用模型或 effort 与上一次不同，开着的 Coordinator 就立即跟随（`models_changed`），Server 不为此另发探测；设备每次 hello（包括重连）使该设备的 60 秒缓存和在途探测失效，下次来问时重新探测。每个 Agent 最后一次完整的回答不管好坏另外留在内存里，不随 hello 作废，供启动在检查没答上来时使用（见「Agent、Model 与 Effort」）。Claude 保护状态出现新快照（`state`、`reason`、`changedAt` 任一不同）时只作废 Claude 的目录和在途探测；Dispatcher 每次 ready 后重发的与上一份相同的快照不算变化，不会打断 hello 时已开始的自动恢复预检。检查失败时 `error` 是 Dispatcher 的原错误（例如 `agent_timeout`、`privacy_pending`），Server 日志记一条 `agent check failed`；设备离线时每项都标 stale，`error` 是 `dispatcher_offline`（API 45；之前没有 `error`）。旧连接探测晚到时不写回缓存、不让等待它的启动按旧结果放行；`?refresh=1` 强制刷新，成功探测将安装状态、版本、登录状态、账号及时间写入 device_agents。离线保留最近结果但标 stale；Server 重启后也能读取账号快照，但模型目录只在内存中保留，不从历史账号信息推造模型能力。可带 `agent=claude|codex|agy`，只检查这一家，不等别家（API 136），不认识的返回 400。可带 `projectId`：主设备或持有该主设备 authorized 授权的子设备可以读取；无授权或 revoking 返回 400，项目找不到返回 404。项目路径不改变目录。
 
 Issue 表单和执行 Plan 弹层用设备目录来选择 Agent / Model / Effort（Web 怎么选、怎么显示，见 `kb/docs/web/agent-config.md`）。Codex 支持 plan mode 和其中的结构化提问，不支持 side；questions=true 表示已验证原生提问的处理能力，不承诺 default mode 一定提供这个工具。
 
@@ -3587,14 +3613,14 @@ Server 已知设备正在停止或已暂停时，启动、恢复、发消息、�
 ## 设备详情与检查清单
 
 - `GET /api/devices/:id` 返回 `{ device: DeviceDetail }`，读取持久化快照，不触发探测；需登录，已移除或不存在为 404。
-- `POST /api/devices/:id/check` 重新检查工具及三个 Agent，返回相同结构；离线返回 503 dispatcher_offline。并发检查共用一次执行。Claude 被保护暂停时不探测 Claude，保留旧账号并标 stale。
+- `POST /api/devices/:id/check` 重新检查工具及 Claude Code、Codex、Antigravity，返回相同结构，同时问一次 Pi，不等它；离线返回 503 dispatcher_offline。并发检查共用一次执行。Claude 被保护暂停时不探测 Claude，保留旧账号并标 stale。
 - 设备每次上线自动检查，welcome 不等检查完成。检查结果及 Agent 快照写入后发送 `device.updated`，其 device 是列表结构（带着 `agents`，没有 checks 和 access）；要详情就重新读 `GET /api/devices/:id`。
 
-Device 增加 `readiness: {state: 'pending'|'ready'|'blocked', reasons: [{id,message}]}`。reasons.length 是阻塞数。没有检查和 Agent 快照为 pending。列表是设备级摘要：已有本机项目按主设备规则，无本机项目按子设备工具规则；摘要不保证能访问某个具体项目。
+Device 增加 `readiness: {state: 'pending'|'ready'|'blocked', reasons: [{id,message}]}`。reasons.length 是阻塞数。没有检查和 Agent 快照为 pending。Pi 不算在内：只有 Pi 能用的设备仍是「没有可用的 Agent」，因为 Issue 不能用它。列表是设备级摘要：已有本机项目按主设备规则，无本机项目按子设备工具规则；摘要不保证能访问某个具体项目。
 
-agents（详情和列表里的 Device 都有）为三项 `{agent, installed, version, authenticated, account, checkedAt, stale, quota}`。version、account、checkedAt 可以为 null；account 为 `{label, plan?}`，未知账号不表示未登录。离线或尚未得到本次连接的结果时标 stale。checks 为 `{id,title,status,detail?,fix?,checkedAt,stale}[]`，失败项的 fix 可复制或作为处理说明；时间为 Server 收到检查结果的时间。Claude 保护项的 checkedAt 同样使用最近检查报告的时间（无报告时 null），GET 不刷新时间；状态变化时间保留在 detail 的「状态变化于 …」中，原始快照仍在 claudeGuard.changedAt。离线、没有报告或报告早于本次连接时标 stale。工具安装后需重启 Dispatcher 以更新后台进程 PATH，再重新检查。
+agents（详情和列表里的 Device 都有）为四项（API 217 起有 `pi`，没装的也列）`{agent, installed, version, authenticated, account, checkedAt, stale, quota}`。version、account、checkedAt 可以为 null；account 为 `{label, plan?}`，未知账号不表示未登录。离线或尚未得到本次连接的结果时标 stale。checks 为 `{id,title,status,detail?,fix?,checkedAt,stale}[]`，失败项的 fix 可复制或作为处理说明；时间为 Server 收到检查结果的时间。Claude 保护项的 checkedAt 同样使用最近检查报告的时间（无报告时 null），GET 不刷新时间；状态变化时间保留在 detail 的「状态变化于 …」中，原始快照仍在 claudeGuard.changedAt。离线、没有报告或报告早于本次连接时标 stale。工具安装后需重启 Dispatcher 以更新后台进程 PATH，再重新检查。
 
-清单合并工具结果、三个 Agent 的安装与登录、Claude 保护状态；remote_login 仅在设备是某项目主设备且存在另一未移除设备时适用。远程登录是端口探测，不代表已授权。
+清单合并工具结果、Claude Code、Codex、Antigravity 的安装与登录（没有 Pi 的项，没装它不算问题）、Claude 保护状态；remote_login 仅在设备是某项目主设备且存在另一未移除设备时适用。远程登录是端口探测，不代表已授权。
 
 设备就绪摘要检查在线状态和 Agent 可用性。没有登记项目的设备另查 Git、Git 身份、rsync 和 mise 或 uv。授权后的 SSH 和仓库检查结果在设备详情中单列。
 

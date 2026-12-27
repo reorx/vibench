@@ -14,6 +14,7 @@
     <a class="wordmark" href="/">VIBENCH</a>
     <nav>
       <a href="/docs/">文档</a>
+      <a href="/blog/">博客</a>
       <a href="https://github.com/reorx/vibench">GitHub</a>
       <a class="kb go sm" href="/#install">安装</a>
     </nav>
@@ -50,7 +51,7 @@
 <p>Vibench 本身不收费，也不卖额度。</p>
 <ul>
 <li><strong>软件免费</strong>：Vibench 是开源软件，采用 AGPL-3.0 许可，个人使用和公司内部使用都不用付费，源码在 <a href="https://github.com/reorx/vibench">GitHub</a>。</li>
-<li><strong>额度用你自己的</strong>：Vibench 不替你调用模型。Agent 用的是你已有的 Claude Code、Codex 或 Antigravity 订阅，用掉多少都算在对应订阅上，我们不经手，也不加价。</li>
+<li><strong>额度用你自己的</strong>：Vibench 不替你调用模型。Agent 用的是你已有的 Claude Code、Codex 或 Antigravity 订阅，用掉多少都算在对应订阅上；用 Pi 时算在你在 Pi 里登录的账号上。我们不经手，也不加价。</li>
 <li><strong>要留意消耗速度</strong>：几个 Agent 同时干活，额度会比你一个人用的时候掉得快。</li>
 </ul>
 <p>Agent 产出的代码和文档归你，不受 AGPL 约束。如果你打算修改 Vibench 后对外分发或作为服务提供，又不愿按 AGPL 公开修改，或者公司政策不允许使用 AGPL 软件，需要另谈商业授权，见仓库里的 <code>COMMERCIAL.md</code>。</p>
@@ -104,7 +105,7 @@
 </ul>
 <p>接入前要准备什么、具体怎么做，见<a href="https://github.com/reorx/vibench/blob/master/kb/docs/multi-device.md">把另一台设备接入 Vibench</a>。</p>
 <p>不确定是哪种芯片的话，点屏幕左上角苹果菜单里的「关于本机」：显示「芯片」且为 Apple M 系列（如 M1、M2、M3、M4）的就是 Apple Silicon；显示「处理器」且写着 Intel 的，不能安装 Vibench，系统是 macOS 15 或更新时可以作为设备接入（试用）。</p>
-<p>另外，还需要至少用订阅登录一家 Agent：Claude Code、Codex 或 Antigravity 任意一家都行。</p>
+<p>另外，还需要至少登录一家 Agent：用订阅登录 Claude Code、Codex 或 Antigravity 任意一家，或者装好 Pi 并在 Pi 里登录。</p>
 <p>安装命令会先检查芯片和系统版本，不符合就直接提示并停下，不会装到一半。至于手机，它只是通过网页连回你的 Mac，见<a href="/docs/phone">在手机上用</a>。</p>
 <p>准备好了就看<a href="/docs/install">安装</a>。</p>
 <h3 id="三家-agent-都要订阅吗只有-api-key-能用吗">三家 Agent 都要订阅吗？只有 API Key 能用吗？</h3>
@@ -113,13 +114,13 @@
 <li><strong>只有一家</strong>：照常使用，登录了哪家就用哪家的模型。</li>
 <li><strong>有两家或三家</strong>：可以按角色各选各的模型，比如规划用一家、写代码用另一家，混着派。</li>
 <li><strong>有 Claude 的订阅</strong>：Coordinator 默认优先用 Claude，原因见<a href="/docs/how-it-works#为什么-coordinator-优先用-claude">为什么 Coordinator 优先用 Claude</a>。没有也照样能用。</li>
-<li><strong>只有 API Key、没有订阅</strong>：暂时还不能运行 Coordinator。我们会尽快支持只用 API Key 运行 Coordinator。下一步计划接入 Pi，它是一个通用的 Agent Harness，能接入各家的 API Key。</li>
+<li><strong>只有 API Key、没有订阅</strong>：装 <a href="https://pi.dev">Pi</a>（一个通用的 Agent Harness，能接各家的 API Key）并在 Pi 里登录，就能用它运行 Coordinator 和 Worker，按量计费。首次设置向导还不认 Pi：到登录 Agent 那一步点「以后再说」，之后在模型里选 Pi 的。</li>
 </ul>
 <h3 id="我的代码和对话会经过你们的服务器吗">我的代码和对话会经过你们的服务器吗？</h3>
 <p>不会。Vibench 运行在你自己的 Mac 上：</p>
 <ul>
 <li><strong>代码和记录存在本机</strong>：Agent 直接读写你本地的项目，对话、进展和 Agent 交上来的文件都存在这台 Mac 上。</li>
-<li><strong>对话只在你和模型服务商之间</strong>：Claude Code、Codex、Antigravity 照常连各自的模型服务商，和你平时在终端里用它们一样，不经过我们的服务器。</li>
+<li><strong>对话只在你和模型服务商之间</strong>：Claude Code、Codex、Antigravity、Pi 照常连各自的模型服务商，和你平时在终端里用它们一样，不经过我们的服务器。</li>
 <li><strong>没有用量统计，也没有错误上报</strong>。</li>
 </ul>
 <p>会向我们的服务发起请求的只有下面几处，都不带你的代码和对话：</p>
@@ -131,7 +132,7 @@
 </ul>
 <p>每一项去哪、带什么、能不能关，逐条列在<a href="/docs/privacy">隐私与数据</a>里。</p>
 <h3 id="装了-vibench会对电脑和现有的-agent-配置有什么影响">装了 Vibench，会对电脑和现有的 Agent 配置有什么影响？</h3>
-<p>不会改动你现有的 Agent 配置。Vibench 不安装 hooks，也不碰 Claude Code、Codex、Antigravity 各自的配置文件。它的运行方式和你平时在终端里启动 Agent 差不多：直接调用你电脑上装好的程序，只在 Vibench 启动的会话里附带一些选项（比如用哪个模型、怎样接入 Coordinator）。这些选项只对 Vibench 启动的会话生效，你在终端里平时开的会话不受影响。</p>
+<p>不会改动你现有的 Agent 配置。Vibench 不安装 hooks，也不碰 Claude Code、Codex、Antigravity、Pi 各自的配置文件。它的运行方式和你平时在终端里启动 Agent 差不多：直接调用你电脑上装好的程序，只在 Vibench 启动的会话里附带一些选项（比如用哪个模型、怎样接入 Coordinator）。这些选项只对 Vibench 启动的会话生效，你在终端里平时开的会话不受影响。</p>
 <p>不过，有四件事会和平时不一样：</p>
 <ul>
 <li><strong>额度是共用的</strong>：Vibench 里的 Agent 用的就是你现有的订阅，它们消耗得多，你自己可用的额度就少。</li>
@@ -164,7 +165,7 @@
 <h3 id="人不在的时候mac-要一直开着吗">人不在的时候，Mac 要一直开着吗？</h3>
 <p>要开着，而且不能睡眠。Coordinator 和 Worker 都运行在你的 Mac 上，手机只是连回来查看和回话。Mac 一旦关机或睡眠，工作就停了，手机也连不上。</p>
 <p>离开前可以在终端运行：</p>
-<pre><code class="language-sh">vibench status
+<pre><code class="language-sh">~/.vibench/bin/vibench status
 </code></pre>
 <p>还有没满足的条件时，末尾会在「要处理：」下面逐条列出，并写明怎么改；都满足时显示「无人值守的条件都满足。」其中和离开电脑最相关的是两件事：</p>
 <ul>
@@ -187,7 +188,7 @@
 <p>查得到，而且有两处可看：</p>
 <ul>
 <li><strong>Vibench 页面里</strong>：点开任意 Worker，就能看到它的会话和正在做什么。</li>
-<li><strong>各家 Agent 自己的目录里</strong>：Vibench 启动的是原生的 Agent，会话记录照常由它们自己保存，例如 Claude Code 存在 <code>~/.claude/projects/</code>，Codex 存在 <code>~/.codex/</code>，Antigravity 存在 <code>~/.gemini/antigravity-cli/</code>。</li>
+<li><strong>各家 Agent 自己的目录里</strong>：Vibench 启动的是原生的 Agent，会话记录照常由它们自己保存，例如 Claude Code 存在 <code>~/.claude/projects/</code>，Codex 存在 <code>~/.codex/</code>，Antigravity 存在 <code>~/.gemini/antigravity-cli/</code>，Pi 存在 <code>~/.pi/agent/sessions/</code>。</li>
 </ul>
 <p>记录按会话运行时的工作目录归档：Worker 在你的项目里干活，记录就落在项目名下；Coordinator 默认在 Vibench 的目录里运行，记录不在你的项目名下。</p>
 <p>卸载 Vibench 不会删掉这些原生记录。</p>

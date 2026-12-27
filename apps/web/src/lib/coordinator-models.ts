@@ -1,3 +1,4 @@
+import { withColon, writtenProvider } from '@vibench/prompts';
 import type {
   AgentEntry,
   CoordinatorEntryVNext,
@@ -7,16 +8,25 @@ import type {
 
 export const MISSING_WORDS = '这台设备上没有';
 
-/** Why a model written in a config file is passed over. */
-export const PROBLEM_WORDS: Record<NonNullable<CoordinatorPreferredModel['problem']>, string> = {
+type Problem = NonNullable<CoordinatorPreferredModel['problem']>;
+
+const PROBLEM_WORDS: Record<Exclude<Problem, 'slash_effort'>, string> = {
   unknown_model: MISSING_WORDS,
   ambiguous_model: '名称对得上几个不同系列的模型',
+  ambiguous_provider: 'Pi 里几家供应商都有，要写明哪一家，如 pi/anthropic/opus',
   unsupported_effort: '不支持这个 effort',
   agent_unavailable: 'Agent 不可用',
   catalog_unknown: '未取得模型列表',
   claude_only: '只能用 Claude',
   router_unsupported: '还不能运行 Coordinator',
 };
+
+/** Why a model written in a config file is passed over, by what is written there. */
+export function problemWords(problem: Problem, text: string): string {
+  if (problem === 'slash_effort') return `effort 要写在冒号后面，改成 ${withColon(text)}`;
+  const provider = problem === 'unknown_model' && writtenProvider(text);
+  return provider ? `Pi 没有登录 ${provider}，或者 ${provider} 没有这个型号` : PROBLEM_WORDS[problem];
+}
 
 /** The device is known not to have the choice. An Agent not read, not answered or not logged in is unknown. */
 export function missing(choice: CoordinatorModelChoice, directory: AgentEntry[] | undefined): boolean {
@@ -66,15 +76,18 @@ function skipReason({ problem, model, text }: ModelSkip): string {
   const was = model ? `（原来是 \`${model}\`）` : '';
   switch (problem) {
     case 'unsupported_effort':
-      return model ? `\`${model}\` 不支持 ${text.split('/').at(-1)}` : PROBLEM_WORDS[problem];
+      // A slash in what the Thread has from before the colon.
+      return model ? `\`${model}\` 不支持 ${text.split(/[/:]/).at(-1)}` : problemWords(problem, text);
     case 'unknown_model':
       return `模型目录里没有${model ? ` \`${model}\` ` : '它'}了`;
     case 'ambiguous_model':
       return `这个名字现在对得上几个不同系列的模型，分不清指哪个${was}。同一系列有新旧版本时不会这样，会用最新的`;
+    case 'ambiguous_provider':
+      return `${problemWords(problem, text)}${was}`;
     case 'router_unsupported':
       return `现在对得上的模型不能运行 Coordinator${was}`;
     default:
-      return PROBLEM_WORDS[problem] ?? problem;
+      return problemWords(problem, text) ?? problem;
   }
 }
 

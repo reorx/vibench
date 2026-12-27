@@ -116,7 +116,7 @@ export type ReportEvent =
 
 export type Model = ReturnType<typeof buildModel>;
 
-const AGENT: Record<string, string> = { claude: 'Claude', codex: 'Codex', agy: 'Antigravity' };
+const AGENT: Record<string, string> = { claude: 'Claude', codex: 'Codex', agy: 'Antigravity', pi: 'Pi' };
 
 /** The offset of the time zone at a moment, in ms: the clock is the UTC clock of `at + offset`. */
 function offsetAt(at: number, timeZone: string) {

@@ -127,7 +127,7 @@ export class FakeServer extends Stage {
     ...agentVersionCalls(this),
     ...deckCalls(this),
     ...deviceCalls(this),
-    ...usageCalls,
+    ...usageCalls(this),
     ...storageCalls(this),
     ...workReportCalls(this),
     ...herdrCalls(this),

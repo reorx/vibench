@@ -88,7 +88,7 @@ const reading = (heading: string) =>
 const INDEX_HEADING = '消息搜索：「我的消息」改成搜整个历史的入口';
 const THREAD_HEADING = '一期：在 Thread 里搜';
 const wholePlan = async () => {
-  await userEvent.click(within(dialog()).getByRole('button', { name: '打开完整的方案' }));
+  await userEvent.click(within(dialog()).getByRole('button', { name: '查看详细 spec' }));
   await reading(INDEX_HEADING);
 };
 const back = (to: string) => userEvent.click(within(dialog()).getByRole('button', { name: to === '方案' ? '返回方案' : `返回 ${to}` }));
@@ -174,7 +174,7 @@ export const Examples: Story = {
 };
 
 export const Revised: Story = {
-  name: '改过的一版：你提过意见的项在最前，写着「你上次说」，对完整的方案说的写明是哪一段；清理过的只剩文字，完整的方案也说已清理',
+  name: '改过的一版：你提过意见的项在最前，写着「你上次说」，对 spec 说的写明是哪一段；清理过的只剩文字，spec 也说已清理',
   play: async () => {
     let page = await open(REVISED);
     expect(told(page)).toEqual([
@@ -190,7 +190,7 @@ export const Revised: Story = {
     const quotes = [...page.querySelectorAll('.ap-main > .ap-quote')].map(({ textContent }) => textContent);
     expect(quotes).toEqual([
       '你上次说：只要手机上有通知，网页上先不弹。',
-      '你上次说：跑测试的时候单独算。说的是完整的方案里这一段：10 分钟没有新的输出，就算没动静',
+      '你上次说：跑测试的时候单独算。说的是 spec 里的这一段：10 分钟没有新的输出，就算没动静',
       '你上次说：这个不要。说的是 C3「网页开着时再弹一个提示」。这一版没有写到它。',
     ]);
     // The version before keeps its words, on the colour of an older one.
@@ -210,7 +210,7 @@ export const Revised: Story = {
     expect(strip(page)).toHaveTextContent('要你看 1 项');
     expect(strip(page)).toHaveTextContent(`做完的结果 ${MADE}`);
     expect(strip(page)).not.toHaveClass('on');
-    await userEvent.click(within(page).getByRole('button', { name: '打开完整的方案' }));
+    await userEvent.click(within(page).getByRole('button', { name: '查看详细 spec' }));
     await waitFor(() => expect(within(page).getByText(/^内容已在.*清理$/)).toBeVisible(), LONG);
     expect(page).not.toHaveTextContent('原文件在');
     await back('方案');
@@ -225,7 +225,7 @@ export const Revised: Story = {
 };
 
 export const WholePlan: Story = {
-  name: '打开完整的方案：图在，链接打开同目录的文档，一层层返回，那一页还是离开时的样子；「在新窗口打开」开的是正在看的那个文件',
+  name: '查看详细 spec：图在，链接打开同目录的文档，一层层返回，那一页还是离开时的样子；「在新窗口打开」开的是正在看的那个文件',
   parameters: { world: plansWorld('one') },
   play: async () => {
     const page = await open(SEARCH);
@@ -327,7 +327,7 @@ export const Together: Story = {
   play: async () => {
     const page = await open(CHECK);
     await say(page, 'C1', '改成 30 分钟');
-    await userEvent.click(within(page).getByRole('button', { name: '打开完整的方案' }));
+    await userEvent.click(within(page).getByRole('button', { name: '查看详细 spec' }));
     await reading('没人管的 Task 和 Flag，到点提醒 Coordinator');
     await annotate('在等用户回答', '等多久都算？');
     await annotate('每个 Task 单独计时', '换了 Worker 要不要重新计时？');
@@ -376,7 +376,7 @@ export const Bundle: Story = {
 };
 
 export const Phone: Story = {
-  name: '手机：整页不用左右滑；打开完整的方案、选中一段写批注、从意见里回到那一处，和对页的一起发',
+  name: '手机：整页不用左右滑；查看详细 spec、选中一段写批注、从意见里回到那一处，和对页的一起发',
   globals: phone,
   parameters: { url: paths.coordinatorArtifact(PLANS_ID, SEARCH), world: plansWorld('one') },
   play: async () => {

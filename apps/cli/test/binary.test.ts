@@ -83,8 +83,11 @@ const BUILD_OPTIONS = ((words: string[]) => words.slice(words.indexOf('build') +
 function build(out: string, version?: string): string {
   let entry = join(PACKAGE, 'src/main.ts');
   if (version) {
-    const copy = join(work.path, `source-${version}`);
+    // As deep as apps/cli is in the repository: src imports some of packages/ by relative path.
+    const root = join(work.path, `source-${version}`);
+    const copy = join(root, 'apps/cli');
     cpSync(join(PACKAGE, 'src'), join(copy, 'src'), { recursive: true });
+    symlinkSync(join(PACKAGE, '../../packages'), join(root, 'packages'));
     teachNext(copy);
     writeFileSync(join(copy, 'package.json'), JSON.stringify({ ...pkg, version }));
     // Its dependencies (@vibench/prompts) are the package's own.
@@ -534,6 +537,15 @@ describe('arguments only a newer version knows', () => {
     }
   }, 30_000);
 
+  test('outside a session, the default installation gives commands independent of PATH', async () => {
+    const binary = installedOld('default/.vibench');
+    const HOME = realpathSync(join(work.path, 'default'));
+    const help = await run(['help', '--all'], { HOME }, binary);
+    expect(help.stdout).toContain('~/.vibench/bin/vibench setup');
+    expect(help.stdout).toContain('~/.vibench/bin/vibench upgrade --recover');
+    expect(help.stdout).toContain('~/.vibench/bin/vibench login');
+  });
+
   test('no version to be had (outside a session, server down, no answer in time): the usage error as before, soon', async () => {
     const hanging = fakeServer({
       cliVersion: newer,
@@ -544,7 +556,8 @@ describe('arguments only a newer version knows', () => {
     try {
       for (const env of [{}, inSession('http://127.0.0.1:1', binary), inSession(hanging.url, binary)]) {
         const started = Date.now();
-        expect(await run(['no-such-command'], env, binary)).toEqual({ code: 2, stdout: '', stderr: unknownCommand });
+        const stderr = 'VIBENCH_SESSION' in env ? unknownCommand : unknownCommand.replace('vibench --help', `'${realpathSync(binary)}' --help`);
+        expect(await run(['no-such-command'], env, binary)).toEqual({ code: 2, stdout: '', stderr });
         expect(Date.now() - started).toBeLessThan(VERSION_CHECK_TIMEOUT_MS + 2_000);
       }
       expect(asked(hanging)).toEqual(['GET /agent/v1/issues']);

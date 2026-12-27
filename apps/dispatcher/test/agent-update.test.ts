@@ -1,5 +1,5 @@
-// agent.version and agent.update (v47): what the three drivers run, with which environment, and how each end is
-// reported. Stand-in command lines (support/agent-cli.ts), no network, never a real claude, codex or agy.
+// agent.version and agent.update (v47): what the drivers run, with which environment, and how each end is
+// reported. Stand-in command lines (support/agent-cli.ts), no network, never a real claude, codex, agy or pi.
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect } from 'bun:test';
 import {
   copyFileSync,
@@ -22,6 +22,7 @@ import { SdkDriver } from '../src/agents/claude/sdk-driver.ts';
 import { CodexDriver } from '../src/agents/codex/driver.ts';
 import type { AgentDriver } from '../src/agents/interface.ts';
 import { appWith } from '../src/agents/maintenance.ts';
+import { PiDriver } from '../src/agents/pi/driver.ts';
 import { OUTPUT_TAIL_BYTES, outputTail } from '../src/agents/run-command.ts';
 import { CommandError } from '../src/errors.ts';
 import { createLogger } from '../src/log.ts';
@@ -49,6 +50,12 @@ const AGENTS: { agent: AgentId; version: (v: string) => string; published: (v: s
     version: (v) => `${v}\n`,
     published: (v) => JSON.stringify({ version: v, url: 'https://releases.test/9.9.9/agy' }),
     asked: `/manifests/darwin_${process.arch === 'arm64' ? 'arm64' : 'amd64'}.json`,
+  },
+  {
+    agent: 'pi',
+    version: (v) => `${v}\n`,
+    published: (v) => JSON.stringify({ ok: true, version: v }),
+    asked: '/api/latest-version',
   },
 ];
 
@@ -96,6 +103,7 @@ function setup(agent: AgentId, { body, status, path, update }: Setup = {}) {
       new SdkDriver(at, log, 'test', undefined, guard, published.url, record, undefined, dir, 'http://releases.test'),
     codex: () => new CodexDriver(at, undefined, record, published.url),
     agy: () => new AgyDriver(at, log, { home: join(dir, 'agy-home'), record, releases: published.url }),
+    pi: () => new PiDriver(at, log, { stateDir: join(dir, 'state'), record, releases: published.url }),
   };
   return { driver: drivers[agent](), cli, published, recorded, guard, proxy: published.url };
 }

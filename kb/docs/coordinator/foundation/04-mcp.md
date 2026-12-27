@@ -1,6 +1,6 @@
 ---
 created: 2026-11-26
-updated: 2026-12-16
+updated: 2026-12-26
 tags:
   - coordinator
   - foundation
@@ -29,11 +29,11 @@ Agent 找 Coordinator 的唯一入口。一个 MCP 服务，管所有的 Coordin
 
 ## 工具列表
 
-服务按凭据对应的 session 的登记返回工具清单。启动 session 时只传 MCP 的地址和凭据。下面是 Coordinator 包的工具，另有 [host 提供的 Issue 工具](#host-提供的-issue-工具)。
+服务按凭据对应的 session 的登记返回工具清单。启动 session 时只传 MCP 的地址和凭据。下面是 Coordinator 包的工具，另有 [host 提供的 Issue 工具](#host-提供的-issue-工具)。每个工具占多少 token、常驻还是按需，见 [会话带着什么](../../session-context/index.md)。
 
 | 给谁 | 工具 |
 |---|---|
-| Router | 开 Worker、给 Worker 发话、打断、归档；`ask_user`（一次放行或新写 1 到 6 题，成一组，D301）和按题取消；`request_review`（请用户审阅 1 到 10 个文件）和 `withdraw_review`；写 Status、Decisions、Flags；建 Task、标 `dropped`、改 Task 的 `status`、加 note；留提醒（`set_reminder`、`cancel_reminder`，D295）；静音一个 Task 或 Flag 的检查（`mute_check`）；建和删 worktree（`create_worktree`、`remove_worktree`，`open_worker` 的 `new_worktree`、`worktree`，见 `06-workspace.md`「worktree」）；看和改这次的配置（`initial_instructions`、`set_preference`）；读各个 component、Worker 和更早的 entry；按字找 entry（`search`） |
+| Router | 开 Worker、给 Worker 发话、打断、归档；`ask_user`（一次放行或新写 1 到 6 题，成一组，D301）和按题取消；`request_review`（请用户审阅 1 到 10 个文件）和 `withdraw_review`；写 Status、Decisions、Flags；建 Task、标 `dropped`、改 Task 的 `status`、加 note；留提醒（`set_reminder`、`cancel_reminder`，D295）；静音一个 Task 或 Flag 的检查（`mute_check`）；建和删 worktree（`create_worktree`、`remove_worktree`，`open_worker` 的 `new_worktree`、`worktree`，见 `06-workspace.md`「worktree」）；看和改这次的配置（`initial_instructions`、`set_preference`），确认后广播全局副本（`broadcast_models`）；读各个 component、Worker 和更早的 entry；按字找 entry（`search`） |
 | 每个 Worker | 读 Status、Tasks、Decisions、Flags、Questions、Artifacts；`propose_questions`（一次 1 到 6 题，接管中拒绝）；`submit_artifact`（`for_user` 写要用户看什么，可省）；`add_task_note`（只能加在交给过它、还没结束的 Task 上，调用时程序检查，D293）；`create_worktree`、`use_worktree`（没有删除的，删是 Router 的事） |
 | 开了 Task 开关的 Worker | 另加：建 Task、标 `dropped`。默认看 role 的 `can_write_tasks`，内置配置里只有 `plan` 开，Router 创建 Worker 时可以覆写 |
 | `full_context` 为真的 Worker | 另加读 entry：`search`、`list` 的 `entries`、读一条的全文。提醒是 Router 自己的，它读不到。内置配置里只有 `advisor` 开 |
@@ -47,6 +47,7 @@ Agent 找 Coordinator 的唯一入口。一个 MCP 服务，管所有的 Coordin
 - **三个读取能读同项目的另一个 Coordinator**，包括已经 End 的（Q33）：`search`、`list` 的 `entries`、`read` 带 `coordinator`。`search` 的 `project` 先看哪几个里有。只能读，隐藏规则和读自己的一样；别的项目的和不存在的答得一样。调用记在自己的 Thread 上，`links` 不放别人的编号。
 - **worktree 的几个工具只在项目目录是 git 仓库时出现。** `list` 的 `worktrees` 列这台设备这个仓库目录下的全部，别的 Coordinator 建的写明它的标题。`read` 一个 Task 或 Worker 时带上相关的。Router 的 `read_status` 只列没人用、等它处理的。
 - **工具列表在 session 启动时取。** `open_worker` 接受字符串 role，按最新配置拒绝 `unknown_role`。角色没有可用候选时，按 Worker 默认和 Coordinator 的顺序选择模型。关闭 `notify_router` 后老会话仍看得到工具，调用会被拒绝。
+- 全局工具只接受独立的、有返回编号的 Router 调用。预检和本人在网页上的确认共用 45 秒，复核最迟到第 55 秒。原请求中断、拒绝、超时、范围或配置变化均不执行。成功的同一指令重放只读回执。模型广播仅对本批有效的 `/broadcast_model` 指令开放，整次在同一事务写入各处配置与会话切换请求。
 - 只有 Router 能调 `initial_instructions` 查看路径、诊断、示例、内置 YAML 和设备模型。`set_preference` 接受单独的 `reload: true` 或配置补丁。补丁按名字更新 role，新名字要写 description。整次校验通过才提交。两者都不写文件。
 
 ## host 提供的 Issue 工具

@@ -142,7 +142,7 @@ export function pageSections(
 export function passageWords({ quote, file }: Said, plan: string | undefined): string | null {
   if (quote === null) return null;
   if (file === null) return '说的是这一段：';
-  return file === plan ? '说的是完整的方案里这一段：' : `说的是 ${file} 里这一段：`;
+  return file === plan ? '说的是 spec 里的这一段：' : `说的是 ${file} 里这一段：`;
 }
 
 export type Side = CoordinatorPageMark['side'];

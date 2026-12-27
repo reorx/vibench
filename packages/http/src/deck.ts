@@ -200,6 +200,7 @@ export interface DeckCoordinatorRow
   issues: DeckIssueRef[];
   /** API 189: whether its quota alerts are turned on; null: its preference has no rule for them. */
   quotaAlerts: 'on' | 'off' | null;
+  pendingToolConfirmations?: number;
 }
 
 export interface DeckCoordinatorsResponse extends DeckList<DeckCoordinatorRow> {

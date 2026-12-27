@@ -70,6 +70,11 @@ export function CoordinatorModelPicker({
       value,
       entries?.filter((entry) => providerOf(entry) !== 'api'),
     );
+  // Pi is offered where it is installed, and while it is what runs, so that the full choice says so.
+  const offered = (entries ?? []).filter(
+    ({ agent, canRunCoordinator, inspection }) =>
+      canRunCoordinator && (agent !== 'pi' || inspection?.installed || shown?.agent === 'pi'),
+  );
   const words = !file ? '按配置文件' : file.kind === 'runs' ? '' : file.text;
   return (
     <Popover open={open && !disabled} onOpenChange={setOpen}>
@@ -108,7 +113,7 @@ export function CoordinatorModelPicker({
         <AgentPicker
           label="Coordinator 的模型"
           directory={directory}
-          agents={entries?.filter((e) => e.canRunCoordinator && providerOf(e) !== 'api').map((e) => e.agent) ?? []}
+          agents={offered.filter((entry) => providerOf(entry) !== 'api').map(({ agent }) => agent)}
           effortOptional
           providerLocked
           value={value ? { ...value, provider: providerOf(value) } : null}

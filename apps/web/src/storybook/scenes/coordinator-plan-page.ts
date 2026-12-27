@@ -411,7 +411,7 @@ const FILES: Record<string, Record<string, { text: string } | { url: string }>> 
 
 跳过去时，只显示一行的条目下面浮出原文，搜的字标黄。
 
-回到[总的 plan](index.md)。
+回到[主 spec](index.md)。
 `,
     },
     'plan/router-search-tool.md': {
@@ -530,7 +530,7 @@ function plansCoordinator(scene: PlanScene) {
     replies(39, '两份方案请你看：没人管的 Task 怎么提醒（A7-1），自带 SQLite（A9-1）。');
   }
 
-  submits(20, '方案写好了，完整的方案附在里面。', [
+  submits(20, '方案写好了，附有详细 spec。', [
     submission(4, 1, 'T4', 'message-search', '在整个历史里搜消息，点一条就跳过去', SEARCH_PAGE),
   ]);
   asks(19, [SEARCH]);

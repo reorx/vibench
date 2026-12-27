@@ -2,6 +2,7 @@
 // (the installed versions and the upgrade history rollback reads), run/upgrade.json (an upgrade or rollback
 // in progress, with its phase, so that the next command can recover), run/vibench.lock (one management
 // command at a time), and `current`/`previous` (relative links to versions/<version>, switched atomically).
+import { CLI } from '../display-command.ts';
 import { randomBytes } from 'node:crypto';
 import {
   closeSync,
@@ -147,12 +148,12 @@ export function clearMarker(paths: AdminPaths): void {
 export function interruptedNotice(marker: Marker, held: boolean): string {
   const what = changeOf(marker);
   if (marker.recovery?.failedAt)
-    return `上次的${what}中断后没能退回 ${marker.from}（${marker.recovery.reason ?? '原因未知'}）。先运行 vibench upgrade --recover，选回到 ${marker.from} 还是留在现在的版本`;
+    return `上次的${what}中断后没能退回 ${marker.from}（${marker.recovery.reason ?? '原因未知'}）。先运行 ${CLI} upgrade --recover，选回到 ${marker.from} 还是留在现在的版本`;
   if (held)
     return marker.recovery || marker.phase === 'reverting'
       ? `上次的${what}没有成功，正在退回 ${marker.from}。等它结束再试`
       : `${what}正在进行（开始于 ${marker.startedAt}）。等它结束再试`;
-  return `${cutShort(marker)}。先运行 vibench upgrade --recover（或 vibench rollback）回到 ${marker.from}；重新登录这台 Mac 时也会自动退回`;
+  return `${cutShort(marker)}。先运行 ${CLI} upgrade --recover（或 ${CLI} rollback）回到 ${marker.from}；重新登录这台 Mac 时也会自动退回`;
 }
 
 export function cutShort(marker: Marker): string {

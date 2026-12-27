@@ -1,13 +1,22 @@
-import { BUILTIN_DEPUTY_MODELS, BUILTIN_PREFERENCE_YAML, WORKER_ROLES, workerRoleDefinition } from '@vibench/prompts';
+import {
+  BUILTIN_DEPUTY_MODELS,
+  BUILTIN_PREFERENCE_YAML,
+  modelText,
+  withColon,
+  WORKER_ROLES,
+  workerRoleDefinition,
+} from '@vibench/prompts';
+import type { AgentId } from '@vibench/protocol';
 import { coordinatorRow, type Ctx } from '../context.ts';
-import type { AgentCatalog, Tx } from '../host.ts';
+import type { AgentCatalog, CatalogInspection, Tx } from '../host.ts';
 import type { CoordinatorRow } from '../schema.ts';
 import type { AgentChoice, RoleDefaults, RouterMode } from '../types.ts';
 import { appendEntry } from '../control/thread.ts';
 import { updateCoordinator } from '../store.ts';
 import { loadPreferences } from './load.ts';
-import { effectivePreference, patchPreference } from './effective.ts';
+import { effectivePreference, namesPi, patchPreference } from './effective.ts';
 import { followPreference, type ModelMove, type ModelSkip } from './follow.ts';
+import { shownModels } from './pi-names.ts';
 import { firstChoice, resolveModel } from './resolve.ts';
 import { ROUTER_AGENTS } from './router-agents.ts';
 import { NO_CHECKS, type Patch, type Preference } from './schema.ts';
@@ -22,35 +31,54 @@ export class PreferenceError extends Error {
   }
   readonly code: 'missing' | 'invalid' | 'unavailable' | 'ended' | 'offline';
 }
+/** Where the file of a home, or of a project, is. */
+export const preferencePath = (base: string) => base.replace(/\/$/, '') + '/.agents/coordinator.yaml';
+
+type Asking = (only?: readonly AgentId[]) => Promise<CatalogInspection>;
+/** The models at hand, how the host is asked for them, or what to ask in its place. */
+export type CatalogSource = AgentCatalog | 'known' | 'live' | Asking;
+
+/** Pi is waited for only where it is named: a slow one, or one that fails, is of no concern to the others. */
+export async function readModels(ask: Asking, pi: boolean): Promise<CatalogInspection> {
+  const [{ catalog, unasked }, own] = await Promise.all([ask(), pi ? ask(['pi']) : undefined]);
+  const { pi: last, ...others } = catalog;
+  return {
+    catalog: own ? { ...others, pi: own.catalog.pi } : catalog,
+    unasked: [...unasked.filter((agent) => agent !== 'pi'), ...(own?.unasked ?? [])],
+  };
+}
+
 /**
  * A host that already holds the catalog passes it. Otherwise the host is asked for it (inspectCatalog in host.ts says
- * what known and live wait for), and a failed check throws.
+ * what known and live wait for), and a failed check throws. router: a list that takes the place of the files'.
  */
 export async function inspectPreference(
   ctx: Ctx,
   target: Target,
   provider: AgentChoice['provider'],
-  from: AgentCatalog | 'known' | 'live',
+  from: CatalogSource,
+  router?: readonly string[],
 ) {
   const { deviceId, cwd, createdBy } = target;
   const local = ctx.host.localDeviceId?.() ?? deviceId;
   const home = ctx.host.deviceHome?.(local);
-  const path = (base: string) => base.replace(/\/$/, '') + '/.agents/coordinator.yaml';
+  await ctx.host.configReady?.();
   const files = await loadPreferences(
     {
-      ...(cwd === undefined ? {} : { project: { deviceId, path: path(cwd) } }),
-      global: { deviceId: local, path: home ? path(home) : '~/.agents/coordinator.yaml' },
+      ...(cwd === undefined ? {} : { project: { deviceId, path: preferencePath(cwd) } }),
+      global: { deviceId: local, path: home ? preferencePath(home) : '~/.agents/coordinator.yaml' },
     },
     (device, file, options) => ctx.files.readFile(device, file, options),
     10000,
   );
+  const ask: Asking = async (only) => {
+    if (typeof from === 'function') return from(only);
+    const asked =
+      typeof from === 'string' && (await ctx.host.inspectCatalog?.(deviceId, createdBy, provider, from, only));
+    return asked || { catalog: ctx.host.agentCatalog?.(deviceId, createdBy, provider) ?? {}, unasked: [] };
+  };
   const { catalog, unasked } =
-    typeof from === 'object'
-      ? { catalog: from, unasked: [] }
-      : ((await ctx.host.inspectCatalog?.(deviceId, createdBy, provider, from)) ?? {
-          catalog: ctx.host.agentCatalog?.(deviceId, createdBy, provider) ?? {},
-          unasked: [],
-        });
+    typeof from === 'object' ? { catalog: from, unasked: [] } : await readModels(ask, namesPi(files, router));
   return { files, catalog, unasked, builtin: BUILTIN_PREFERENCE_YAML, appliedAt: ctx.now() };
 }
 export type Inspection = Awaited<ReturnType<typeof inspectPreference>>;
@@ -60,9 +88,11 @@ export function applyPreference(preference: Preference, provider: AgentChoice['p
     const refused = (who: string) =>
       sourceLabel(preference) +
       ` 的 ${who} 模型不可用：` +
-      preference.router.models.map((m) => m.text + ' (' + m.problem + ')').join('、') +
+      preference.router.models
+        .map((m) => m.text + ' (' + (m.problem === 'slash_effort' ? '改成 ' + withColon(m.text) : m.problem) + ')')
+        .join('、') +
       '。设备模型：' +
-      JSON.stringify(catalog);
+      JSON.stringify(shownModels(catalog));
     // The Agent reads the first, the user the second: 「Router」 is not a word of the page.
     throw new PreferenceError('unavailable', refused('Router'), refused('Coordinator'));
   }
@@ -130,7 +160,7 @@ export async function startPreference(
   provider: AgentChoice['provider'],
   start: Patch['router'],
 ) {
-  const known = await inspectPreference(ctx, target, provider, 'known');
+  const known = await inspectPreference(ctx, target, provider, 'known', start?.models);
   const preference = effectivePreference(known.files, known, start);
   const unasked = known.unasked.filter((agent) => ROUTER_AGENTS.includes(agent));
   if (firstChoice(preference.router.models) || !unasked.length)
@@ -141,14 +171,24 @@ export async function startPreference(
   return applyPreference(effectivePreference(known.files, { ...known, catalog }, start), provider, catalog);
 }
 /** The files as a start would read them. Unlike a start, it keeps going when no Router model can run. */
-export async function previewPreference(ctx: Ctx, target: Target, catalog: AgentCatalog) {
-  const inspection = await inspectPreference(ctx, target, 'subscription', catalog);
+export async function previewPreference(ctx: Ctx, target: Target, from: CatalogSource) {
+  const inspection = await inspectPreference(ctx, target, 'subscription', from);
   return effectivePreference(inspection.files, inspection);
 }
-function legacy(row: CoordinatorRow, at: string): Preference {
-  const model = (choice: AgentChoice) => [
-    { text: [choice.agent, choice.model, choice.effort].filter(Boolean).join('/'), choice, problem: null },
-  ];
+/** The files of an open Coordinator read again, and the models with them. */
+export async function inspectAgain(ctx: Ctx, row: CoordinatorRow, follow = false) {
+  const { overrides = [], router } = row.preference ?? {};
+  // What a start or the user chose stays (reload).
+  const kept = overrides.some(({ path, by }) => path === 'router.models' && by !== 'session');
+  const models = kept ? router?.models.map(({ text }) => text) : undefined;
+  const target = follow && row.preference?.broadcast ? { deviceId: row.deviceId, createdBy: row.createdBy } : row;
+  const inspection = await inspectPreference(ctx, target, row.defaults.router.provider, 'live', models);
+  if (coordinatorRow(ctx.db, row.id)?.preference?.broadcast?.id !== row.preference?.broadcast?.id)
+    throw new PreferenceError('invalid', '配置已更新，请重新读取');
+  return inspection;
+}
+export function legacy(row: CoordinatorRow, at: string): Preference {
+  const model = (choice: AgentChoice) => [{ text: modelText(choice), choice, problem: null }];
   return {
     source: 'builtin',
     files: [],

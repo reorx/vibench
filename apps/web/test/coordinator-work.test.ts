@@ -13,6 +13,7 @@ import {
   workerLine,
   workerFacts,
   workerModel,
+  workerModelName,
   workerTasks,
   type SessionTurn,
   canSwitchWorker,
@@ -171,6 +172,21 @@ describe('workerModel：名字后面的模型和 effort', () => {
       model: 'Claude Code',
       effort: '默认',
     });
+  });
+
+  it('Pi 的模型不写供应商，只有文字时前面写 Pi，旁边有标记时不写', () => {
+    const pi = (model: string | null) => worker('p', null, { agent: 'pi', model, effort: 'high' });
+    expect(workerModel(pi('anthropic/claude-opus-5-6'))).toEqual({ model: 'Pi · opus-5-6', effort: 'high' });
+    expect(workerModelName(pi('anthropic/claude-opus-5-6'))).toBe('opus-5-6');
+    expect(workerModelName(pi('openrouter/meta/llama-5:free'))).toBe('llama-5:free');
+    expect(workerModel(pi(null)).model).toBe('Pi');
+    expect(workerFacts(pi('openai/gpt-6.1-sol')).setup).toBe('Pi · gpt-6.1-sol · high');
+    expect(workerInfoLine(pi('openai/gpt-6.1-sol'))).toMatchObject({
+      model: 'Pi · gpt-6.1-sol',
+      label: '查看 Worker 信息，Pi · gpt-6.1-sol，Effort 未知',
+    });
+    // Another agent's ID with a slash stays whole.
+    expect(workerModelName(worker('c', null, { agent: 'codex', model: 'team/gpt-6' }))).toBe('team/gpt-6');
   });
 });
 

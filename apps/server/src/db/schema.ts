@@ -1074,7 +1074,7 @@ export const agentPresets = sqliteTable('agent_presets', {
     .$type<
       Array<{
         id: string;
-        agent: 'claude' | 'codex' | 'agy';
+        agent: 'claude' | 'codex' | 'agy' | 'pi';
         model: string;
         modelName: string;
         provider?: ClaudeProvider | null;
@@ -1357,7 +1357,7 @@ export const deviceAgents = sqliteTable(
     deviceId: text()
       .notNull()
       .references(() => devices.id),
-    agent: text({ enum: ['claude', 'codex', 'agy'] }).notNull(),
+    agent: text({ enum: ['claude', 'codex', 'agy', 'pi'] }).notNull(),
     installed: integer({ mode: 'boolean' }).notNull(),
     version: text(),
     authenticated: integer({ mode: 'boolean' }).notNull(),
@@ -1677,6 +1677,16 @@ export const storageSamples = sqliteTable(
   (t) => [primaryKey({ columns: [t.deviceId, t.date] })],
 );
 
+/**
+ * Turning the efforts in the coordinator.yaml files of this Mac from a slash into a colon, once, after an update
+ * (domain/config-notation.ts). One row, made by the migration.
+ */
+export const coordinatorConfigRewrite = sqliteTable('coordinator_config_rewrite', {
+  id: integer().primaryKey(),
+  /** null: not done yet. Otherwise what could not be written, to be tried again at the next start; []: all is done. */
+  remaining: text({ mode: 'json' }).$type<{ path: string; error: string }[]>(),
+});
+
 /** Keep one full breakdown even if this device is offline longer than the chart retention. */
 export const storageLatest = sqliteTable('storage_latest', {
   deviceId: text()
@@ -1704,7 +1714,7 @@ const storageTables = {
     crd_questions claude_api_credentials crd_artifacts crd_artifact_files crd_attachments crd_reply_files removed_plan_requests
     crd_reminders crd_read_marks crd_reviews issue_revisions issue_runs kanban_placements issues issue_attention_spans
     issue_run_activities issue_timeline_counter issue_activities coordinator_issues coordinator_notice_deliveries
-    coordinator_report_labels coordinator_report_rewrites crd_worktrees crd_worktree_uses`,
+    coordinator_report_labels coordinator_report_rewrites crd_worktrees crd_worktree_uses coordinator_config_rewrite`,
 } as const;
 export const storageTableKinds = new Map(
   Object.entries(storageTables).flatMap(([kind, names]) =>

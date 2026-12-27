@@ -136,7 +136,19 @@ function programs(command: string): string[] {
   return [...new Set(names.filter((name): name is string => name !== null))];
 }
 
-const READS = new Set(['Read', 'Grep', 'Glob', 'LS', 'read_file', 'imageView']);
+/** Pi's own tools, by the names the same tools of the other agents have. */
+const PI_TOOLS: Record<string, string> = {
+  read: 'Read',
+  grep: 'Grep',
+  find: 'Find',
+  ls: 'LS',
+  edit: 'Edit',
+  write: 'Write',
+  bash: 'Bash',
+};
+export const shownTool = (name: string) => (Object.hasOwn(PI_TOOLS, name) ? PI_TOOLS[name]! : name);
+
+const READS = new Set(['Read', 'Grep', 'Glob', 'LS', 'Find', 'read_file', 'imageView']);
 const WRITES = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'apply_patch']);
 const RUNS = new Set(['Bash', 'exec_command', 'shell', 'commandExecution']);
 
@@ -146,25 +158,34 @@ export const NOTIFY = '通知 Coordinator';
 const toolName = (name: string) =>
   name === 'notify_router' ? NOTIFY : name === 'message_worker' ? MESSAGE_WORKER : name;
 
-export function stepWords({ name, summary }: Pick<ToolCallItem, 'name' | 'summary'>): Words {
+/** What an edit is of, and the lines it added and removed when its summary ends with them. */
+function editTotals(summary: string) {
+  const totals = / \+(\d+) −(\d+)$/.exec(summary);
+  return {
+    files: totals ? summary.slice(0, totals.index) : summary,
+    added: totals?.[1],
+    removed: totals?.[2],
+  };
+}
+
+export function stepWords(call: Pick<ToolCallItem, 'name' | 'summary'>): Words {
+  const { summary } = call;
+  const name = shownTool(call.name);
   if (RUNS.has(name)) {
     const object = name === 'commandExecution' ? commandText(summary) : summary;
     return { kind: 'run', tool: 'Bash', object: commandLine(object) };
   }
   if (name === 'fileChange') {
-    const totals = / \+(\d+) −(\d+)$/.exec(summary);
-    const files = totals ? summary.slice(0, totals.index) : summary;
-    return {
-      kind: 'edit',
-      tool: 'Edit',
-      object: files && files !== name ? files : '文件名未记录',
-      added: totals?.[1],
-      removed: totals?.[2],
-    };
+    const { files, ...lines } = editTotals(summary);
+    return { kind: 'edit', tool: 'Edit', object: files && files !== name ? files : '文件名未记录', ...lines };
   }
   if (name === 'mcpToolCall') return { kind: 'tool', tool: toolName(summary || name), object: '' };
   if (name === 'imageView' && (!summary || summary === name)) {
     return { kind: 'read', tool: 'Image', object: '文件名未记录' };
+  }
+  if (call.name === 'edit') {
+    const { files, ...lines } = editTotals(summary);
+    return { kind: 'edit', tool: name, object: base(files), ...lines };
   }
   const tool = name === 'imageView' ? 'Image' : toolName(name.replace(/^mcp__.+?__/, ''));
   const kind = READS.has(name) ? 'read' : WRITES.has(name) ? 'edit' : 'tool';

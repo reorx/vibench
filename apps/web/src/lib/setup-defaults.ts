@@ -1,5 +1,5 @@
 import type { AgentId, CoordinatorModelChoice, DeviceCoordinatorPreferenceResponse } from './api/types.ts';
-import { PROBLEM_WORDS } from './coordinator-models.ts';
+import { problemWords } from './coordinator-models.ts';
 import { AGENT_NAMES } from './devices.ts';
 import { homePath } from './start-preference.ts';
 
@@ -157,14 +157,16 @@ function candidateWords({ preference, agents }: DeviceCoordinatorPreferenceRespo
   const silent = agents.filter(({ login }) => login === 'unknown').map(({ agent }) => agent);
   const loginOf = (agent: string) => agents.find((held) => held.agent === agent)?.login;
   const why = (problem: (typeof models)[number]['problem'], text: string) => {
+    // Pi is in no list here: nothing of the setup asks for it.
+    if (/^pi\//i.test(text)) return problem === 'catalog_unknown' ? '没问到 Pi' : problemWords(problem!, text);
     if (problem === 'unknown_model') return ready.length ? `已登录的 ${named(ready)} 里没有它` : '没有一家登录了，用不了它';
-    if (problem === 'catalog_unknown') return silent.length ? `没问到 ${named(silent)}` : PROBLEM_WORDS[problem];
+    if (problem === 'catalog_unknown') return silent.length ? `没问到 ${named(silent)}` : problemWords(problem, text);
     if (problem === 'agent_unavailable') {
       const agent = text.split('/')[0]!;
       const login = loginOf(agent);
-      return login && login !== 'ready' ? `${AGENT_NAMES[agent] ?? agent} ${LOGIN_WORDS[login]}` : PROBLEM_WORDS[problem];
+      return login && login !== 'ready' ? `${AGENT_NAMES[agent] ?? agent} ${LOGIN_WORDS[login]}` : problemWords(problem, text);
     }
-    return (problem && PROBLEM_WORDS[problem]) || '现在用不了';
+    return (problem && problemWords(problem, text)) || '现在用不了';
   };
   const lines = models.map(({ text, problem }) => `${text}：${why(problem, text)}。`);
   const away = agents.filter(({ login }) => login !== 'ready');

@@ -26,6 +26,8 @@ import {
 } from './cli-access.ts';
 import type {
   AgentUpdateResponse,
+  CoordinatorToolDecisionInput,
+  CoordinatorToolDecisionResponse,
   AuthMethods,
   CliClient,
   CliClientsResponse,
@@ -92,7 +94,8 @@ import {
 } from './schemas.ts';
 import { getConnInfo } from '@hono/node-server/conninfo';
 import type { IncomingMessage } from 'node:http';
-import { isLanWebAddress } from './web-entry.ts';
+import { isLanWebAddress, RequestTiming, webRequestOrigin } from './web-entry.ts';
+import { pagePerformance, type PageRecords } from './perf.ts';
 import { isLocalRequest } from './loopback.ts';
 import type { PairingService } from '../domain/pairing.ts';
 import {
@@ -146,7 +149,8 @@ import { confirmLabels, revokeLabels } from '../domain/work-report/labels.ts';
 import type { ReportRewriter } from '../domain/work-report/rewrite.ts';
 import type { SessionsApi } from '@vibench/sessions';
 import { routePath } from 'hono/route';
-import type { StallWatch } from '../stalls.ts';
+import type { StallWatch, Recorder } from '@vibench/perf';
+import type { HttpBindings } from '@hono/node-server';
 import { coordinatorMcp } from './mcp.ts';
 import { issuesOwner } from '../domain/issue-sessions/events.ts';
 import { createEventStream, StreamRegistry } from '../relay/streams.ts';
@@ -194,6 +198,7 @@ import {
   saveAgentPresetBody,
   coordinatorLifecycleBody,
   coordinatorMessageBody,
+  coordinatorToolDecisionBody,
   coordinatorHandBackBody,
   coordinatorWorkerDisplayBody,
   coordinatorCardsQuery,
@@ -236,6 +241,8 @@ export interface HttpDeps {
   /** Whether the Server still keeps its doors shut (held.ts). */
   held: () => boolean;
   stalls: StallWatch;
+  perf?: Recorder;
+  pagePerf?: PageRecords;
   updates: Updates;
   streams?: StreamRegistry;
   /** What the host has stored about its relay membership and identity, for pairing. */
@@ -295,6 +302,8 @@ type Env = {
   Variables: {
     user: UserView;
     authenticated: Authenticated;
+    timing?: RequestTiming;
+    errorCode?: string;
     reportCoordinator?: string;
     client?: CliClient;
     session?: { projectId: string; author: Extract<IssueCreator, { type: 'agent' }> };
@@ -303,6 +312,13 @@ type Env = {
 type Ctx = Context<Env>;
 
 const COOKIE_NAME = 'vibench_session';
+// The hold and version gates and Hono's notFound produce responses without throwing AppError.
+const directErrors: Record<number, string> = {
+  400: 'invalid_version',
+  404: 'not_found',
+  428: 'version_required',
+  503: 'updating',
+};
 const LOGIN_PATH = '/api/auth/login';
 const ANONYMOUS_PATHS = new Set([
   LOGIN_PATH,
@@ -344,20 +360,61 @@ export function createHttpApp(deps: HttpDeps): Hono<Env> {
   // Every request's route, without its IDs: for the line of a stall, and of a request through the tunnel.
   app.use('*', async (c, next) => {
     const route = `${c.req.method} ${routePath(c, -1)}`;
-    const timing = tunnelContextOf(c.req.raw)?.timing;
+    const tunnel = tunnelContextOf(c.req.raw);
+    const timing = tunnel?.timing;
     if (timing) timing.route = route;
-    const done = deps.stalls.begin(route);
+    const handle = async () => {
+      const done = deps.stalls.begin(route, true);
+      try {
+        await next();
+      } finally {
+        done();
+      }
+    };
+    const perf = deps.perf;
+    if (!perf || route === 'POST /api/perf/page') return handle();
+    const request = new RequestTiming(perf.begin('request', route, tunnel ? 't' : 'w'));
+    c.set('timing', request);
+    const stream = route === 'GET /api/stream' || route === 'GET /api/herdr/terminal/stream';
+    const outgoing = (c.env as HttpBindings | undefined)?.outgoing;
+    if (timing && !stream) timing.operation = request;
+    if (outgoing && !stream) outgoing.once('close', () => request.finish(!outgoing.writableFinished));
     try {
-      await next();
+      await request.op.run(handle);
+      const status = c.res.status;
+      if (status >= 400 && status !== 409) {
+        perf.error('HTTP error', {
+          operation: route,
+          code: c.get('errorCode') ?? directErrors[status],
+        });
+      }
+      const header = request.handledHeader();
+      if (
+        header &&
+        c.get('authenticated') &&
+        c.req.path.startsWith('/api/') &&
+        !/^\/api\/(?:auth\/passkey|passkey-links|devices\/pairings|relay\/join|cli\/authorizations)(?:\/|$)/.test(
+          c.req.path,
+        )
+      ) {
+        c.header('Server-Timing', header);
+      }
     } finally {
-      done();
+      if (stream || (!timing && !outgoing)) request.finish(c.req.raw.signal.aborted);
     }
   });
 
   // Before every route: those of the Dispatcher, the sessions and the downloads come before the /api/* checks below.
   app.use('*', heldGate(deps.held));
 
-  const mcp = coordinatorMcp(deps.coordinator.coordinators, deps.agentSessions, deps.logger, deps.stalls);
+  const { confirmations } = deps.coordinator;
+  const mcp = coordinatorMcp(
+    deps.coordinator.coordinators,
+    deps.agentSessions,
+    deps.logger,
+    deps.stalls,
+    confirmations.shutdown.signal,
+  );
   // The package's own session (a Coordinator's) by the owner the proxy has of it; any other (an Issue's on either
   // engine, a Reporter's) is the Issues' (issuesOwner).
   const coordinatorSession = (sessionId: string) => {
@@ -459,6 +516,12 @@ export function createHttpApp(deps: HttpDeps): Hono<Env> {
     return next();
   });
 
+  const humanWeb = (c: Ctx, login = c.get('authenticated')) =>
+    !!login &&
+    !login.agentCheck &&
+    !c.req.raw.headers.has('authorization') &&
+    !c.req.raw.headers.has('x-vibench-session');
+
   const usageSource = (c: Ctx) => {
     if (c.get('session') || c.get('reportCoordinator')) return 'session';
     if (c.get('client')) return 'client';
@@ -473,6 +536,7 @@ export function createHttpApp(deps: HttpDeps): Hono<Env> {
       // Never fail a completed request or log its details for usage statistics.
     }
   });
+  app.post('/api/perf/page', (c) => pagePerformance(c.req.raw, deps.pagePerf, tunnelContextOf(c.req.raw) ? 't' : 'w'));
   app.post('/api/usage/pages', async (c) => {
     const { page, agentCheck } = await readBody(c, usagePageBody);
     try {
@@ -882,7 +946,9 @@ export function createHttpApp(deps: HttpDeps): Hono<Env> {
   app.get('/api/deck/project-list', (c) => c.json(deps.projectManagement.list()));
   app.get('/api/deck/coordinators', (c) => {
     const query = parse(deckScopeQuery, c.req.query());
-    return c.json(deckCoordinators(deps.db, query, deps.now(), failureCap, c.get('user').id));
+    const deck = deckCoordinators(deps.db, query, deps.now(), failureCap, c.get('user').id);
+    if (humanWeb(c)) deck.rows = deck.rows.map((row) => confirmations.withCount(row));
+    return c.json(deck);
   });
   app.get('/api/deck/attention', (c) =>
     c.json(deckAttention(deps.db, parse(deckScopeQuery, c.req.query()), deps.now())),
@@ -929,7 +995,11 @@ export function createHttpApp(deps: HttpDeps): Hono<Env> {
     return c.json(await deps.coordinator.startDeck(input, c.get('user').id), 201);
   });
 
-  app.get('/api/coordinators', (c) => c.json(deps.coordinator.list(c.get('user').id)));
+  app.get('/api/coordinators', (c) => {
+    const list = deps.coordinator.list(c.get('user').id);
+    if (humanWeb(c)) list.coordinators = list.coordinators.map((row) => confirmations.withCount(row));
+    return c.json(list);
+  });
   app.post('/api/coordinators', async (c) => {
     const { projectId, provider, ...options } = await readBody(c, createCoordinatorBody);
     const id = await deps.coordinator.create(projectId, c.get('user').id, provider ?? undefined, options);
@@ -937,7 +1007,22 @@ export function createHttpApp(deps: HttpDeps): Hono<Env> {
   });
   app.get('/api/coordinators/:id', (c) => {
     const { have } = parse(coordinatorOverviewQuery, c.req.query());
-    return c.json(deps.coordinator.overview(c.req.param('id'), c.get('user').id, have));
+    c.header('Cache-Control', 'no-store');
+    return c.json(deps.coordinator.overview(c.req.param('id'), c.get('user').id, have, humanWeb(c)));
+  });
+  app.post('/api/coordinators/:id/tool-confirmations/:key', async (c) => {
+    const forbidden = new AppError(403, 'tool_confirmation_forbidden', '请在已登录的网页上亲自确认');
+    const origin = c.req.header('origin');
+    const site = c.req.header('sec-fetch-site');
+    const expected = tunnelContextOf(c.req.raw)
+      ? deps.config.webOrigin
+      : (webRequestOrigin(c.req.raw) ?? (isHttps(c) ? 'https://' : 'http://') + c.req.header('host'));
+    if (!humanWeb(c) || !origin || origin !== expected || (site && site !== 'same-origin')) throw forbidden;
+    const { decision }: CoordinatorToolDecisionInput = await readBody(c, coordinatorToolDecisionBody);
+    if (!humanWeb(c, authenticateWeb(c))) throw forbidden;
+    if (!confirmations.decide(c.req.param('id'), c.req.param('key'), decision))
+      throw new AppError(409, 'tool_confirmation_expired', '确认已失效，请查看最新结果');
+    return c.json({ ok: true } satisfies CoordinatorToolDecisionResponse);
   });
   app.get('/api/coordinators/:id/work-report', (c) =>
     c.json(readWorkReport(deps.db, deps.coordinator.coordinators, c.req.param('id'))),
@@ -1070,6 +1155,9 @@ export function createHttpApp(deps: HttpDeps): Hono<Env> {
     const q = parse(contextQuery, c.req.query());
     return c.json(await deps.coordinator.context(c.req.param('id')).page(c.req.param('sid'), q));
   });
+  app.get('/api/coordinators/:id/context/sessions/:sid/makeup', async (c) =>
+    c.json(await deps.coordinator.context(c.req.param('id')).makeup(c.req.param('sid'))),
+  );
   app.get('/api/coordinators/:id/context/sessions/:sid/records/:key', async (c) => {
     const q = parse(recordQuery, c.req.query());
     return c.json(
@@ -1265,12 +1353,18 @@ export function createHttpApp(deps: HttpDeps): Hono<Env> {
   // An attachment's bytes as the body, its name and an image's size in the query: a multipart boundary
   // would not survive the device tunnel, which passes only a few headers on.
   app.post('/api/attachments', async (c) => {
+    const timing = c.get('timing');
+    if (tunnelContextOf(c.req.raw)?.timing) timing?.waitForBody();
+    else timing?.firstByte();
     const bytes = await readBodyBytes(c.req.raw, BODY_LIMITS.authenticated);
-    const upload = issues.uploadAttachment({
-      ownerId: c.get('client')?.id ?? c.get('session')?.author.sessionId ?? c.get('user').id,
-      ...uploadQuery(c.req.query('name'), c.req.query('width'), c.req.query('height')),
-      bytes,
-    });
+    timing?.received(bytes.length);
+    const save = () =>
+      issues.uploadAttachment({
+        ownerId: c.get('client')?.id ?? c.get('session')?.author.sessionId ?? c.get('user').id,
+        ...uploadQuery(c.req.query('name'), c.req.query('width'), c.req.query('height')),
+        bytes,
+      });
+    const upload = timing ? timing.save(save) : save();
     return c.json({ upload }, 201);
   });
 
@@ -1674,7 +1768,17 @@ export function createHttpApp(deps: HttpDeps): Hono<Env> {
       identity: c.get('authenticated'),
       subscribe: (send) => {
         const unsubscribe = deps.bus.subscribe((event) => {
-          if (wanted(event)) send(event);
+          if (!wanted(event)) return;
+          if (event.type === 'coordinator.updated' && humanWeb(c)) {
+            const summary = confirmations.withCount(event.summary);
+            // The first page report may mark an existing login as an agent check after the stream opened.
+            if (
+              summary.pendingToolConfirmations &&
+              auth.isActive(c.get('authenticated').loginHash, { humanOnly: true })
+            )
+              return send({ ...event, summary });
+          }
+          send(event);
         }, c.get('user').id);
         return () => {
           unsubscribe();
@@ -1711,6 +1815,14 @@ export function createHttpApp(deps: HttpDeps): Hono<Env> {
     return c.json({ show: deps.coordinatorNotices.claim(streamId, key) } satisfies StreamAlertClaim);
   });
 
+  if (deps.perf) {
+    for (const { method, path } of app.routes) {
+      deps.pagePerf?.register(method, path);
+      if (method === 'GET') deps.perf.register('HEAD ' + path);
+      if (method !== 'ALL') deps.perf.register(method + ' ' + path);
+      else if (path.startsWith('/mcp/')) deps.perf.register('POST ' + path);
+    }
+  }
   return app;
 }
 
@@ -1847,8 +1959,9 @@ function isHttps(c: Ctx): boolean {
 /** The one place where errors of a request are turned into a response. */
 function errorResponse(c: Ctx, error: unknown, logger: Logger): Response {
   const known = toAppError(error);
+  c.set('errorCode', known?.code ?? 'internal_error');
   if (!known) {
-    logger.error('request failed', { method: c.req.method, path: c.req.path, error: String(error) });
+    logger.error('request failed', { method: c.req.method, path: routePath(c, -1), error: String(error) });
     return c.json({ error: { code: 'internal_error', message: 'Server 内部错误' } }, 500);
   }
   const { code, message, detail, fields } = known;

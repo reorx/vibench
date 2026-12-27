@@ -279,7 +279,11 @@ export async function submitComposer(
 }
 
 // Version handover contains no File, blob URL or live operation. A missing file still blocks both actions.
-const model = z.object({ agent: z.enum(['claude', 'codex', 'agy']), model: z.string(), effort: z.string().nullable() });
+const model = z.object({
+  agent: z.enum(['claude', 'codex', 'agy', 'pi']),
+  model: z.string(),
+  effort: z.string().nullable(),
+});
 const kept = z.object({
   projectId: z.string().nullable(),
   text: z.string(),

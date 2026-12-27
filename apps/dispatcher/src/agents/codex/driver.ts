@@ -32,6 +32,7 @@ import {
   type NativeQuestion,
 } from './contracts.ts';
 import { asked, checkOpenedThread, commandPath, initialize, openThread, rpcFailure } from './handshake.ts';
+import { readCodexStart } from './context-start.ts';
 import { CodexInspector } from './inspect.ts';
 
 export class CodexDriver implements AgentDriver {
@@ -176,6 +177,7 @@ class CodexSession implements AgentSession {
   private buffered: NativeMessage[] = [];
   private readonly pending = new Map<string, PendingRequest>();
   private closed = false;
+  private headerPath?: string;
   private started = false;
   private stopping?: Promise<void>;
   /** The end of the input queue. */
@@ -223,6 +225,7 @@ class CodexSession implements AgentSession {
     if (this.closed) throw new CommandError('agent_disconnected', 'Codex exited while opening');
     checkOpenedThread(opened, this.options, resumeId);
     this.threadId = opened.thread.id;
+    this.headerPath = opened.thread.path ?? undefined;
     this.model = opened.model;
     this.effort = opened.reasoningEffort;
     this.started = true;
@@ -440,6 +443,20 @@ class CodexSession implements AgentSession {
         break;
     }
     this.listener({ type: 'message', message });
+    if (
+      this.headerPath &&
+      message.method === 'thread/tokenUsage/updated' &&
+      message.params?.threadId === this.threadId
+    ) {
+      const path = this.headerPath;
+      this.headerPath = undefined;
+      void readCodexStart(path).then(
+        (parts) => {
+          if (parts?.length && !this.closed) this.listener({ type: 'context_start', parts });
+        },
+        () => undefined,
+      );
+    }
   }
 
   /**

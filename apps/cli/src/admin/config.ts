@@ -2,6 +2,7 @@
 // key by key, written in a fixed order, atomically, 0600. The Server never reads it: serverEnv() turns
 // it into the environment variables the Server already understands. Also `config import-live-env`,
 // which moves live.env's allowed keys here and into dispatcher.toml.
+import { CLI } from '../display-command.ts';
 import { randomBytes } from 'node:crypto';
 import {
   chmodSync,
@@ -323,7 +324,7 @@ export function parseConfig(text: string, source = 'config.toml'): { config: Hos
 
 /** Reads config.toml. Warns when others can read it (it holds the agent key). */
 export function readConfig(path: string): { config: HostConfig; warnings: string[] } {
-  if (!existsSync(path)) throw new Error(`没有 ${path}：先运行 vibench setup`);
+  if (!existsSync(path)) throw new Error(`没有 ${path}：先运行 ${CLI} setup`);
   const result = parseConfig(readFileSync(path, 'utf8'), path);
   const mode = statSync(path).mode & 0o777;
   if (mode & 0o077)
@@ -498,7 +499,7 @@ export function serverEnv(
   home: string,
 ): Record<string, string> {
   const s = settings(config);
-  if (!s.secrets.agentKey) throw new Error('config.toml 没有 secrets.agent_key：先运行 vibench setup');
+  if (!s.secrets.agentKey) throw new Error(`config.toml 没有 secrets.agent_key：先运行 ${CLI} setup`);
   const env: Record<string, string> = {
     VIBENCH_HOST: '127.0.0.1',
     VIBENCH_PORT: String(s.server.port),
@@ -506,6 +507,7 @@ export function serverEnv(
     VIBENCH_DIRECT_PORT: String(s.server.directPort),
     VIBENCH_WEB_DIST: join(home, 'current', 'web'),
     VIBENCH_DB_PATH: join(home, 'data', 'vibench.sqlite'),
+    VIBENCH_PERF_DIR: vibenchPaths(home).perf,
     VIBENCH_RELAY_STATE_DIR: join(home, 'relay'),
     VIBENCH_RESOURCE_DIR: join(home, 'current', 'server'),
     // By the version, not through `current`: only some versions have the programs of other platforms here.
@@ -644,7 +646,7 @@ export function importLiveEnv(text: string, config: HostConfig): LiveImport {
 
 export function dispatcherProblem(key: string, value: string): string | undefined {
   if (key === 'herdr') return ['1', '0', 'true', 'false'].includes(value) ? undefined : '必须是 1、0、true 或 false';
-  if (key === 'claude_proxy' || key === 'agy_proxy')
+  if (['claude_proxy', 'agy_proxy', 'pi_proxy'].includes(key))
     return value === 'none' ? undefined : httpUrl(value, 'none 或 HTTP(S) 代理地址（不支持 SOCKS）');
   return value.startsWith('/') || value.startsWith('~/') ? undefined : '必须是绝对路径或以 ~/ 开头';
 }

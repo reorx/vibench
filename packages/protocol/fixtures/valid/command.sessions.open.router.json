@@ -10,7 +10,7 @@
       "cwd": "/Users/me/.vibench/coordinators/crd_01K9C0K8M9N0P1Q2R3S4T5V6W7/router",
       "agent": "claude",
       "provider": "api",
-      "claudeCredentialUserId": "usr_01K6A8Q2ZB7M3X9T4V5W6Y7Z8A",
+      "claudeCredentialUserId": "usr_00000000000000000000000000",
       "model": "claude-sonnet-5",
       "effort": "high",
       "launch": {
@@ -24,6 +24,7 @@
         ],
         "mcpStrict": true,
         "builtinTools": "none",
+        "claudeTools": { "search": true },
         "loadSettings": false,
         "interactive": false,
         "ensureCwd": true,
@@ -48,6 +49,6 @@
         }
       }
     },
-    "credential": "as_01K9C0N2P3Q4R5S6T7V8W9X0Y1.Lw2kE5r9TqZ1xVb7nM3cH8sJ0dF4gA6pY2uRtK9oW1i"
+    "credential": "as_01K9C0N2P3Q4R5S6T7V8W9X0Y1.test-credential"
   }
 }

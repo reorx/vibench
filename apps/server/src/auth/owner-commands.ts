@@ -5,9 +5,18 @@ import type { Db } from '../db/client.ts';
 import type { DeviceService } from '../domain/devices.ts';
 import { otherDevices, type OtherDevice } from '../domain/update-waiting.ts';
 import type { LocalPairingCode, PairingService } from '../domain/pairing.ts';
+import type { DispatcherGateway } from '../gateway/gateway.ts';
 import type { HostCommand } from '../relay/rpc.ts';
 import type { PasskeyService } from './passkeys.ts';
 import type { AuthService } from './service.ts';
+
+/** Only type counts leave the process. A heap snapshot would also contain user data. */
+export function memoryObjects(): Record<string, number> {
+  const counts: Record<string, number> = require('bun:jsc').heapStats().objectTypeCounts;
+  return Object.fromEntries(
+    Object.entries(counts).filter(([name, count]) => /^[\w.$<> ]+$/.test(name) && Number.isSafeInteger(count)),
+  );
+}
 
 /**
  * The owner-socket commands that belong to the Server's data: a pairing link, the user's name and a new password.
@@ -20,6 +29,8 @@ export function runHostCommand(command: HostCommand, passkeys: PasskeyService, a
     command.command === 'stop_session' ||
     command.command === 'pair_code' ||
     command.command === 'permission_check' ||
+    command.command === 'perf_record' ||
+    command.command === 'perf_memory' ||
     command.command === 'server_status'
   )
     throw new Error('management_unavailable');
@@ -31,6 +42,26 @@ export function runHostCommand(command: HostCommand, passkeys: PasskeyService, a
     if (error instanceof Error && error.message.startsWith('there is already a user')) throw new Error('user_exists');
     throw error;
   }
+}
+
+/** A bare --device selects the local dispatcher. Never fall back if the requested device is offline. */
+export async function devicePerformance(
+  command: Extract<HostCommand, { command: 'perf_record' | 'perf_memory' }>,
+  gateway: DispatcherGateway,
+) {
+  const id = typeof command.device === 'string' ? command.device : gateway.localDeviceId();
+  if (!id) throw Error('dispatcher_offline');
+  const result =
+    command.command === 'perf_record'
+      ? await gateway.sendCommand(id, 'perf.record', { seconds: command.seconds }, (command.seconds + 10) * 1000)
+      : await gateway.sendCommand(id, 'perf.memory', {}, 8000);
+  if (result.ok) return result.payload;
+  const { code, message } = result.error;
+  if (code === 'shutting_down') throw Error('closing');
+  if (code === 'capability_unavailable') throw Error('sampler_unavailable');
+  if (['recording_busy', 'sampler_unavailable', 'capacity', 'closing', 'record_write_failed'].includes(message))
+    throw Error(message);
+  throw Error(code);
 }
 
 /** What `vibench status` and `vibench setup` learn about the running Server (owner socket server_status). */

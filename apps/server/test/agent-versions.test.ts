@@ -11,7 +11,7 @@ import { waitFor } from './support/wait.ts';
 // device runs for them is in apps/dispatcher/test/agent-update.test.ts.
 
 const MINUTE = 60_000;
-const INSTALLED: Record<AgentId, string> = { claude: '2.1.347', codex: '0.179.0', agy: '1.6.1' };
+const INSTALLED: Record<AgentId, string> = { claude: '2.1.347', codex: '0.179.0', agy: '1.6.1', pi: '1.10.0' };
 const LATEST: Record<AgentId, string> = { ...INSTALLED, claude: '2.1.354' };
 
 /** Answers agent.version from now on; an Agent left out answers as INSTALLED and LATEST. */
@@ -57,7 +57,7 @@ it('asks the device once for each Agent and keeps the answer for ten minutes', a
   const path = `/api/devices/${deviceId}/agents/versions`;
   const [first, beside] = await Promise.all([server.api.get(path), server.api.get(path)]);
   expect(first.body.versions).toEqual(
-    (['claude', 'codex', 'agy'] as const).map((agent) => ({
+    (['claude', 'codex', 'agy', 'pi'] as const).map((agent) => ({
       agent,
       current: INSTALLED[agent],
       latest: LATEST[agent],
@@ -69,11 +69,11 @@ it('asks the device once for each Agent and keeps the answer for ten minutes', a
   expect(beside.body).toEqual(first.body);
   await pass(server, dispatcher, 10 * MINUTE);
   expect((await server.api.get(path)).body).toEqual(first.body);
-  expect(dispatcher.commandsNamed('agent.version')).toHaveLength(3);
+  expect(dispatcher.commandsNamed('agent.version')).toHaveLength(4);
   await pass(server, dispatcher, 1);
   versions(dispatcher, { claude: { latest: '2.1.355' } });
   expect(await read(server)).toMatchObject({ latest: '2.1.355' });
-  expect(dispatcher.commandsNamed('agent.version')).toHaveLength(6);
+  expect(dispatcher.commandsNamed('agent.version')).toHaveLength(8);
   expect((await server.anonymous().get(path)).status).toBe(401);
   expect((await server.api.get('/api/devices/missing/agents/versions')).status).toBe(404);
 });

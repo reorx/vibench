@@ -5,6 +5,7 @@
 // First, before anything else is evaluated: the Server's passkeys (@simplewebauthn/server → @peculiar/x509 → tsyringe)
 // need the Reflect polyfill, and in one bundle with the command line it would otherwise come too late
 // (kb/plans/2026-12-07-runtime-layering/server-on-bun.md M12).
+import { CLI } from './display-command.ts';
 import 'reflect-metadata';
 import type {
   AgentSubmission,
@@ -302,15 +303,15 @@ async function readArguments(argv: string[]): Promise<Command> {
  * for it would slow every read command down.
  */
 const HOST_USAGE = `管理这台 Mac 上的 Vibench：
-  vibench setup             第一次设置，或补完没做完的步骤（账号、中转、后台服务）
-  vibench status            版本、后台服务和设备是否正常
-  vibench open              在浏览器里打开这台 Mac 的网页，并显示地址（忘了端口时用）
-  vibench user [<用户名>]   查看登录网页用的用户名；带上用户名可重设密码或改名
-  升级、回滚、卸载、日志、配置等全部命令：vibench help --all
+  ${CLI} setup             第一次设置，或补完没做完的步骤（账号、中转、后台服务）
+  ${CLI} status            版本、后台服务和设备是否正常
+  ${CLI} open              在浏览器里打开这台 Mac 的网页，并显示地址（忘了端口时用）
+  ${CLI} user [<用户名>]   查看登录网页用的用户名；带上用户名可重设密码或改名
+  升级、回滚、卸载、日志、配置等全部命令：${CLI} help --all
 `;
 
 const LICENSES_USAGE = `
-vibench licenses    Show licenses and corresponding source.
+${CLI} licenses    Show licenses and corresponding source.
 `;
 
 /**
@@ -394,6 +395,10 @@ async function main(argv: string[]): Promise<void> {
   const refused = hostRefusal(argv[0]);
   if (refused) throw new CliError(refused);
   if (isHiddenEntry(argv[0])) return entry(argv);
+  if (argv[0] === 'perf') {
+    const { perf } = await import('./perf/index.ts');
+    return perf(argv.slice(1));
+  }
   if (isAdminCommand(argv[0])) return admin(argv);
   if (argv[0] === 'work-report') {
     const { workReport, REPORT_USAGE } = await import('./work-report.ts');
@@ -446,10 +451,10 @@ async function runClient(options: ClientArgs, argv: string[]): Promise<void> {
     // agents whose environment was filtered, alongside the explicit client invocation.
     if (!entry || !('token' in entry))
       throw new CliError(
-        '未登录，请运行 vibench login，再用 vibench issue N。省略序号时，这个命令只能在 Vibench 启动的会话里使用。' +
+        `未登录，请运行 ${CLI} login，再用 ${CLI} issue N。省略序号时，这个命令只能在 Vibench 启动的会话里使用。` +
           SESSION_ENV_HINT,
       );
-    throw new CliError('请用 vibench issue N 指定 Issue 序号。\n' + SESSION_ENV_HINT, 2);
+    throw new CliError(`请用 ${CLI} issue N 指定 Issue 序号。\n` + SESSION_ENV_HINT, 2);
   }
   if ('issue' in command && command.issue === null)
     throw new CliError('客户端读命令需要 --issue N 指定 Issue 序号。\n' + SESSION_ENV_HINT, 2);

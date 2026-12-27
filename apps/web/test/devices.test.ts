@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { DeviceAgentQuota, DeviceCheck, PairingStatus, QuotaWindow } from '../src/lib/api/types.ts';
 import {
+  AGENT_NAMES,
   UPGRADE_DEADLINE_MS,
   accountText,
+  agentShortName,
   checkStatusText,
   checksTime,
   ownCheckTime,
@@ -20,6 +22,7 @@ import {
   quotaView,
   readinessText,
   removalBlock,
+  reportsQuota,
   shortDeviceId,
   sshTargetProblem,
   sshTargetPrefill,
@@ -471,4 +474,10 @@ describe('设备列表上的进程（进程监控二期）', () => {
     expect(unattributedLine(device({ processes: { count: 1, rssBytes: GB, unattributed: 0 } }))).toBeNull();
     expect(unattributedLine(device({ processes: null }))).toBeNull();
   });
+});
+
+it('Pi 有名字，没有额度：用的是各家供应商的帐号', () => {
+  expect(AGENT_NAMES.pi).toBe('Pi');
+  expect(agentShortName('pi')).toBe('Pi');
+  expect(reportsQuota('pi')).toBe(false);
 });

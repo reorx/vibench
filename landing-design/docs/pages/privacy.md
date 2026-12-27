@@ -17,6 +17,7 @@ Vibench 在你的 Mac 上运行，这页逐条列出数据存在哪、什么会�
 <!-- 事实：Agent 直接改你本地的仓库；各家 Agent 自己的会话记录留在它们自己的目录（facts: P1c；README「在你的 Mac 上跑」） -->
 - **`~/.vibench`**（可用 `VIBENCH_HOME` 改位置，目录权限仅自己可读）：数据库、日志、Agent 交上来的文件、worktree、备份、程序和配置都在这里。
 - **`~/.agents/coordinator.yaml`**：Coordinator 和各角色的模型配置（如果项目里有 `.agents/coordinator.yaml`，会整份替换它）。
+- **性能记录**（`~/.vibench/logs/perf`）：每次操作花了多久、哪里停顿过、报错的种类和内存用量，手机网页上的用时也传回这台 Mac 记下。里面没有对话内容、标题、名字和完整路径，不上传，最多留 30 天，见[Vibench 很卡、很慢](troubleshooting.md#vibench-很卡很慢)。
 - **你的本地项目和各家 Agent 目录**：Agent 直接读写你添加的本地仓库或项目文件夹；各家 Agent 自己的会话记录留在它们各自的目录里。
 
 包括后台服务、终端配置、命令行凭据、可选外部路径和浏览器站点数据在内的完整清单，见[卸载与数据位置](uninstall.md#vibench-在你的-mac-上存了哪些数据)。
@@ -35,10 +36,10 @@ Vibench 在你的 Mac 上运行，这页逐条列出数据存在哪、什么会�
 <!-- 事实：没有用量统计，没有错误上报（facts: P2b，全仓库搜索） -->
 <!-- 事实：apps/dispatcher/src/agents/releases.ts 三家的地址，maintenance.ts 用 curl 读；只有打开「模型」页面才查（apps/web/src/features/models/use-agent-versions.ts）；Homebrew、npm 和应用自带的不查 -->
 <!-- 事实：Tailscale 直连用同一条 Noise 隧道（remote-access.md「用 Tailscale 直连」）；局域网入口是明文 HTTP（remote-access.md「为什么不推荐用局域网 IP」；apps/cli/src/admin/web-bind.ts） -->
-- **Agent 与自己的模型服务商通信**：Claude Code、Codex、Antigravity 照常连各自的模型服务商，和你平时在终端里用它们一样。Vibench 不转发你和 Agent 的对话。
-- **每天查一次新版**：向 `https://app.vibench.dev/release.json` 发一个普通请求，不带版本、设备编号和账号（对方能看到 IP）。可以在终端运行 `vibench config set update.check false`，再运行 `vibench service restart server` 重启主服务后生效。
+- **Agent 与自己的模型服务商通信**：Claude Code、Codex、Antigravity、Pi 照常连各自的模型服务商，和你平时在终端里用它们一样。Vibench 不转发你和 Agent 的对话。
+- **每天查一次新版**：向 `https://app.vibench.dev/release.json` 发一个普通请求，不带版本、设备编号和账号（对方能看到 IP）。可以在终端运行 `~/.vibench/bin/vibench config set update.check false`，再运行 `~/.vibench/bin/vibench service restart server` 重启主服务后生效。
 - **升级下载**：你点「下载更新」或运行升级命令时，从 GitHub Releases 下载安装包。Linux 机器和 Intel 芯片的 Mac 作为设备接入时，也从那里下载自己要用的程序，之后自动升级时也从那里下载；接入了这些设备的 Mac 会向 GitHub 查它们的程序好了没有。检查和下载更新时直连不通，会改用你给 Vibench 设过的代理或系统设置里的代理。
-- **查 Agent 的新版本**：你打开「模型」页面时，会向各家 Agent 自己的发布地址查一次最新版本号：Claude Code 是 `downloads.claude.ai`，Codex 是 `releases.openai.com`，Antigravity 是它的自动更新服务。对方能看到 IP。用 Homebrew、npm 装的或应用自带的不查；不打开这个页面就不会查。
+- **查 Agent 的新版本**：你打开「模型」页面时，会向各家 Agent 自己的发布地址查一次最新版本号：Claude Code 是 `downloads.claude.ai`，Codex 是 `releases.openai.com`，Antigravity 是它的自动更新服务，Pi 是 `pi.dev`。装了 Pi 时，读它的模型列表前还会运行一次 `pi update --models`，由 Pi 自己联网刷新型号。对方能看到 IP。用 Homebrew、npm 装的或应用自带的不查；不打开这个页面就不会查。
 - **手机中转**：你主动加入中转后，Mac 会连上 `relay.vibench.dev`，手机经它连回来；内容端到端加密。
 - **Tailscale 直连**（默认关闭）：你开启后，设备经 Tailscale 直接连到 Mac，内容同样端到端加密，见[远程访问](remote-access.md#用-tailscale-直连)。
 - **局域网入口**（默认关闭）：你开启后，同一网络里的设备可以直接打开 Mac 上的网页，但内容不加密，能监听这段网络的人看得到密码和页面内容，见[为什么不推荐用局域网 IP](remote-access.md#为什么不推荐用局域网-ip)。
@@ -87,7 +88,7 @@ Vibench 在你的 Mac 上运行，这页逐条列出数据存在哪、什么会�
 <!-- 事实：vibench user 查用户名，vibench user <用户名> 重设密码，改完原来的登录都会退出（apps/cli/src/admin/ops.ts 的 userCommand） -->
 - **Mac 上的浏览器**：用你在终端里设的用户名和密码登录，一台 Mac 一个账号。
 - **手机**：用通行密钥登录，敏感操作要求 5 分钟内再验一次；删掉一把通行密钥，用它的设备会立刻失去访问。
-- **查用户名、改密码**：在 Mac 的终端运行 `vibench user` 查用户名，运行 `vibench user <用户名>` 重设密码，改完后原来的登录都会退出。
+- **查用户名、改密码**：在 Mac 的终端运行 `~/.vibench/bin/vibench user` 查用户名，运行 `~/.vibench/bin/vibench user <用户名>` 重设密码，改完后原来的登录都会退出。
 
 ## 反馈与诊断摘要
 
@@ -101,7 +102,7 @@ Vibench 在你的 Mac 上运行，这页逐条列出数据存在哪、什么会�
   - 退出登录、登录失效、切换账号、断开或忘掉主机，或同源其他标签页发生登录变更时，立即清空记录、关闭已打开的反馈预览，并丢弃上一代请求迟到的失败回调（重新确认登录前不再记录）。
   - 打开的反馈预览在关闭弹窗时立即丢弃；从 Coordinator 标题菜单打开的专属预览，在切换 Coordinator 或关闭 Debug 模式时也会立即清除。
   - **已复制到系统剪贴板的内容、你自行提交到 GitHub 或发往邮箱的内容，无法由 Vibench 自动清除或撤回。**
-- **终端诊断的读取与复制范围**：`vibench diagnostics` 仅在 Agent 会话外的本机只读运行，默认**不读取日志**，只汇总安装版本、升级中断阶段、服务运行状态与重启次数、本机监听、设备在线和就绪状态，以及缺失的建议系统授权类别。只有你显式运行 `vibench diagnostics --events` 时，才限量只读当前主服务和设备服务两份日志的末尾（每份最多 256 KiB，拒绝符号链接、不追轮转文件），且只统计最近 10 分钟内已知的 5 类主机故障计数，不输出日志原文、路径、账号、设备名、配置或中转身份。复制时请只复制两条标记之间的内容，详见[出问题怎么办 · 还是不行](troubleshooting.md#还是不行)。
+- **终端诊断的读取与复制范围**：`~/.vibench/bin/vibench diagnostics` 仅在 Agent 会话外的本机只读运行，默认**不读取日志**，只汇总安装版本、升级中断阶段、服务运行状态与重启次数、本机监听、设备在线和就绪状态，以及缺失的建议系统授权类别。只有你显式运行 `~/.vibench/bin/vibench diagnostics --events` 时，才限量只读当前主服务和设备服务两份日志的末尾（每份最多 256 KiB，拒绝符号链接、不追轮转文件），且只统计最近 10 分钟内已知的 5 类主机故障计数，不输出日志原文、路径、账号、设备名、配置或中转身份。复制时请只复制两条标记之间的内容，详见[出问题怎么办 · 还是不行](troubleshooting.md#还是不行)。
 
 ## 我们收到的
 
@@ -133,7 +134,7 @@ Vibench 在你的 Mac 上运行，这页逐条列出数据存在哪、什么会�
 <!-- 事实：维护者按 publish/README.md「核对和删除」和 publish/sheets/README.md「处理删除请求」清理，含换表和永久删除旧表（Q208、Q240、Q245） -->
 维护者会把它们从上面几项服务里一并删除。
 
-- **只移除程序、保留数据**：运行 `vibench uninstall`，会保留本地数据库、日志、备份、worktree 和这台 Mac 的主机身份（配置先备份），方便重装。
-- **彻底卸载（Vibench 1.1.2 起）**：先运行 `vibench uninstall --full --dry-run` 只读预览全部将删项、可选项与外部残留，再在真实终端运行 `vibench uninstall --full` 逐项选择终端软链接配置、全局偏好、命令行凭据和系统授权（默认全部保留），输入 `uninstall` 确认。旧脚本仍可沿用 `vibench uninstall --purge-data --yes`（仅删服务与安装根目录）。
+- **只移除程序、保留数据**：运行 `~/.vibench/bin/vibench uninstall`，会保留本地数据库、日志、备份、worktree 和这台 Mac 的主机身份（配置先备份），方便重装。
+- **彻底卸载（Vibench 1.1.2 起）**：先运行 `~/.vibench/bin/vibench uninstall --full --dry-run` 只读预览全部将删项、可选项与外部残留，再在真实终端运行 `~/.vibench/bin/vibench uninstall --full` 逐项选择终端软链接配置、全局偏好、命令行凭据和系统授权（默认全部保留），输入 `uninstall` 确认。旧脚本仍可沿用 `~/.vibench/bin/vibench uninstall --purge-data --yes`（仅删服务与安装根目录）。
 
 删除本地主机身份后，手机和其他设备都要重新配对；**本地清理不会释放官方中转名额**。这台 Mac 可以用原准入码重新加入，换机请联系维护者。浏览器和手机端站点数据、通行密钥及各家 Agent 自己的目录不会自动清除。完整数据位置清单、核对步骤与注意事项见[卸载与数据位置](uninstall.md)。

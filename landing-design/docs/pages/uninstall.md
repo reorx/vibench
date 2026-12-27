@@ -10,14 +10,16 @@ group: 查阅
 
 这页公开 Vibench 在你的 Mac 上产生数据的全部位置，并说明如何保留数据卸载、彻底卸载，以及卸载后怎么核对残留。
 
+下文命令按默认安装目录 `~/.vibench` 写。装在其他目录时，请先把命令中的 `~/.vibench` 换成要卸载的安装目录，确认无误后再运行。
+
 ## 动手前先看三件事
 
 <!-- 意图：警告顺序放在所有命令之前，防止旧版误跑参数、先跑普通卸载导致无法彻底清理，或未保存工作直接删库。 -->
 <!-- 事实：--full 与 --full --dry-run 自 1.1.2 稳定版提供；旧版无 --full（A56-1 PRD「在终端里怎么用」）。 -->
 <!-- 事实：普通卸载会删掉 bin/vibench 本身，三种卸载互斥（A56-1 PRD）。 -->
 <!-- 事实：删除主机身份不会释放官方中转名额，同机可用原准入码重入；联系支持邮箱 vibench-support@intake.llc（D33、A56-1 PRD）。 -->
-1. **旧版先查帮助或先升级**：彻底卸载（`vibench uninstall --full`）和只读预览（`vibench uninstall --full --dry-run`）从 Vibench 1.1.2 开始提供。如果你现在装的是 1.1.1 或更早版本，先在终端运行 `vibench uninstall --help` 核对是否支持 `--full`；不支持时先运行 `{upgrade}` 升级，再执行彻底卸载。
-2. **三种卸载方式是互斥选择**：普通卸载（`vibench uninstall`）会移除 `vibench` 命令本身。打算彻底清理时，请直接运行彻底卸载，不要先运行普通卸载再试彻底卸载。
+1. **旧版先查帮助或先升级**：彻底卸载（`~/.vibench/bin/vibench uninstall --full`）和只读预览（`~/.vibench/bin/vibench uninstall --full --dry-run`）从 Vibench 1.1.2 开始提供。如果你现在装的是 1.1.1 或更早版本，先在终端运行 `~/.vibench/bin/vibench uninstall --help` 核对是否支持 `--full`；不支持时先运行 `{upgrade}` 升级，再执行彻底卸载。
+2. **三种卸载方式是互斥选择**：普通卸载（`~/.vibench/bin/vibench uninstall`）会移除 `vibench` 命令本身。打算彻底清理时，请直接运行彻底卸载，不要先运行普通卸载再试彻底卸载。
 3. **先保存工作，再处理外部连接**：彻底卸载会删除本机数据库、本地备份、主机身份和安装目录里的工作副本（包括未提交的 worktree 改动），确认后不可撤销。动手前请先提交或移出你想保留的文件；如果配对过手机、接入过其他设备、开启过 Tailscale 直连或登录过命令行客户端，建议先解除配对、撤销跨设备授权、退出客户端登录，并按需关闭直连。
 
 **关于官方中转名额与多设备**：
@@ -30,10 +32,10 @@ group: 查阅
 <!-- 事实：apps/cli/src/admin/cli.ts ADMIN_USAGE；A56-1 PRD 表格 -->
 | 目的 | 命令 | 结果 |
 |---|---|---|
-| 以后还会重装 | `vibench uninstall` | 移除程序、后台服务和运行状态；`config.toml` 先备份，数据库、`dispatcher.toml`、主机身份、日志、备份和 worktree 保留（旧的 `--yes` 仍可用） |
-| 先看清单不动手 | `vibench uninstall --full --dry-run` | 只读展示本次识别到的安装、将删除项、可选项、需自行处理项和无法确认项；不停服务、不写入 |
-| 彻底卸载 | `vibench uninstall --full` | 先预览清单，再逐项选择共享设置，最后在终端输入 `uninstall` 确认；完成后逐项报告结果与剩余位置 |
-| 沿用原来的清数据脚本 | `vibench uninstall --purge-data --yes` | 按原有范围移除后台服务并删除安装根目录；不会扩展到终端配置和系统授权 |
+| 以后还会重装 | `~/.vibench/bin/vibench uninstall` | 移除程序、后台服务和运行状态；`config.toml` 先备份，数据库、`dispatcher.toml`、主机身份、日志、备份和 worktree 保留（旧的 `--yes` 仍可用） |
+| 先看清单不动手 | `~/.vibench/bin/vibench uninstall --full --dry-run` | 只读展示本次识别到的安装、将删除项、可选项、需自行处理项和无法确认项；不停服务、不写入 |
+| 彻底卸载 | `~/.vibench/bin/vibench uninstall --full` | 先预览清单，再逐项选择共享设置，最后在终端输入 `uninstall` 确认；完成后逐项报告结果与剩余位置 |
+| 沿用原来的清数据脚本 | `~/.vibench/bin/vibench uninstall --purge-data --yes` | 按原有范围移除后台服务并删除安装根目录；不会扩展到终端配置和系统授权 |
 
 ### 三种模式的逐类差别
 
@@ -56,7 +58,7 @@ group: 查阅
 ### 第 1 步：只读预览
 
 ```sh
-vibench uninstall --full --dry-run
+~/.vibench/bin/vibench uninstall --full --dry-run
 ```
 
 预览只做无副作用的只读检查：不会停掉后台服务、不会写入锁文件、也不会改动任何文件（即使在非交互终端里也可以运行）。它会按类别列出本次安装的实际目录、身份（主机或独立子设备），并用**将删除**、**将执行**、**可选，默认保留**、**不存在**、**请核对**、**需手动核对**逐项标明处理方式，以及本操作无法自动清理的外部项目。
@@ -66,8 +68,8 @@ vibench uninstall --full --dry-run
 核对预览结果、保存好需要保留的文件后，在真实终端运行：
 
 ```sh
-vibench uninstall --full
-```
+~/.vibench/bin/vibench uninstall --full
+如果设置中途断开，在当前终端运行 `~/.vibench/bin/vibench setup` 就能继续。已经做完的步骤会自动跳过，之前跳过的中转一步仍会再问。如果你指定了其他安装目录，请把命令里的 `~/.vibench` 换成那个目录。
 
 命令会在第一次改动系统之前把所有问题问完：
 
@@ -84,17 +86,17 @@ vibench uninstall --full
 如果你只是暂时停用、打算以后重装，运行普通卸载：
 
 ```sh
-vibench uninstall
+~/.vibench/bin/vibench uninstall
 ```
 
-它会请你确认，然后停掉后台服务、结束进行中的会话，移除程序、后台服务、运行状态和 `config.toml`。原有 `config.toml`（含密钥）会先备份到 `backups/uninstall-<时间>/config.toml`——重装后先把它放回 `<安装目录>/config.toml`，再运行 `vibench setup`。`dispatcher.toml`、数据库、日志、备份、worktree 和这台 Mac 的主机身份都会保留，并按实际残留列出。终端 `PATH` 和系统授权不会被改动。
+它会请你确认，然后停掉后台服务、结束进行中的会话，移除程序、后台服务、运行状态和 `config.toml`。原有 `config.toml`（含密钥）会先备份到 `backups/uninstall-<时间>/config.toml`——重装后先把它放回 `<安装目录>/config.toml`，再运行 `~/.vibench/bin/vibench setup`。`dispatcher.toml`、数据库、日志、备份、worktree 和这台 Mac 的主机身份都会保留，并按实际残留列出。终端 `PATH` 和系统授权不会被改动。
 
-如果你已有自动化脚本依赖旧的清数据方式，`vibench uninstall --purge-data --yes` 会继续按原范围移除服务和安装根目录，不会擅自扩展到终端配置和系统授权；为防止误删无关文件，遇到安装根目录内未知顶层条目时会先拒绝并提示移出。
+如果你已有自动化脚本依赖旧的清数据方式，`~/.vibench/bin/vibench uninstall --purge-data --yes` 会继续按原范围移除服务和安装根目录，不会擅自扩展到终端配置和系统授权；为防止误删无关文件，遇到安装根目录内未知顶层条目时会先拒绝并提示移出。
 
 ## Vibench 在你的 Mac 上存了哪些数据
 
 <!-- 事实：默认安装目录 ~/.vibench，可由 VIBENCH_HOME 指定；编译安装版按二进制所在位置判断（packages/home/src/index.ts；apps/cli/src/admin/home.ts；A56-1）。 -->
-Vibench 的绝大多数文件集中在安装根目录内——默认是 `~/.vibench`（可通过 `VIBENCH_HOME` 指定其他路径）。在终端运行 `vibench dir` 可以查看实际位置；已编译的安装版依据当前二进制所在目录确定目标，不会因为临时改环境变量而切换目标。
+Vibench 的绝大多数文件集中在安装根目录内——默认是 `~/.vibench`（可通过 `VIBENCH_HOME` 指定其他路径）。在终端运行 `~/.vibench/bin/vibench dir` 可以查看实际位置；已编译的安装版依据当前二进制所在目录确定目标，不会因为临时改环境变量而切换目标。
 
 下面用 `<安装目录>` 指代这个目录，按**默认安装目录内**、**系统服务与终端授权**、**可选功能与历史版本**、**外部与各设备存储**四部分公开全部位置。
 
@@ -109,7 +111,7 @@ Vibench 的绝大多数文件集中在安装根目录内——默认是 `~/.vibe
 | `dispatcher/<设备>@<地址>/` 下的 `shells/`、`guards/` | 会话用的小脚本。`shells/` 在用 Claude Code 运行会话时生成，让会话里的命令以较低的优先级运行，不拖慢你自己的操作；`guards/` 会在会话里的 `pkill`、`killall` 匹配到非本会话启动的进程时拦下命令，避免误停其他程序和会话 | 删除 |
 | `relay/`、`backups/` | 中转注册信息、主机密钥、直连记录、控制 socket，以及升级快照、身份或配置备份 | 全部删除；外接盘、离机备份和中转侧记录保留 |
 | `worktrees/`、`issues/`、`coordinators/`、`attachments/` | 项目工作副本、下载的 plan、隔离工作目录和投递的文件 | 确认后删除；原项目、分支、目录外 worktree 和仓库中的登记保留，建议事前在项目里核对处理，不自动全仓库 prune |
-| `ssh/`、`ssh-gate/`、`agy/`、`agy-agents/` | 多设备专用 SSH 密钥、连接配置、授权策略与钩子，以及 Antigravity 附加配置和会话目录 | 删除目录内文件；不动外部 Agent 自己的配置 |
+| `ssh/`、`ssh-gate/`、`agy/`、`agy-agents/`、`dispatcher/<设备>@<地址>/pi/` | 多设备专用 SSH 密钥、连接配置、授权策略与钩子，Antigravity 附加配置和会话目录，以及 Vibench 给 Pi 带的扩展 | 删除目录内文件；不动外部 Agent 自己的配置 |
 
 目录内如果有 Vibench 不认识的顶层文件或目录，彻底卸载不会删掉它们，而是在结果中单列并保留；也不会沿着目录里的外部软链接递归删到目录外。
 
@@ -131,7 +133,7 @@ Vibench 的绝大多数文件集中在安装根目录内——默认是 `~/.vibe
 | `~/.config/vibench/credentials.json` 与相邻 `.lock`（可由 `VIBENCH_CONFIG_DIR` 改位置） | 命令行客户端登录产生的多主机令牌、待批准申请和互斥锁 | 单独选择清理（默认保留）。清理会删掉该文件内**所有主机**的本地登录，且不等于远端撤销；需要保留其他主机登录时，先逐台运行客户端退出命令（`logout`）。不删该目录下其他文件 |
 | `~/.config/vibench/dispatcher.toml` | 旧版独立设备可能留存的旧位置配置 | 不自动删除，单列提醒自行核对 |
 | `~/.ssh/authorized_keys` | 向其他设备授权访问项目时写入的带受限命令公钥行 | 优先在卸载前双方在线时撤销；彻底卸载只清理精确指向本安装目录的完整受限行，旧格式或有歧义的行单列手动核对；其他设备上的授权需在对应设备上撤销 |
-| Portless 别名（`~/.portless`）与 Tailscale Serve 转发 | 可选的本地 HTTPS 入口与直连；转发残留可能让之后复用同一端口的服务对外可达 | 预览先提醒核对；直连已开启时先核对转发目标再运行 `vibench direct off`；Portless 用 `portless list` 对照名称与目标后手动移除专用别名。不停共享代理、不重置整套转发 |
+| Portless 别名（`~/.portless`）与 Tailscale Serve 转发 | 可选的本地 HTTPS 入口与直连；转发残留可能让之后复用同一端口的服务对外可达 | 预览先提醒核对；直连已开启时先核对转发目标再运行 `~/.vibench/bin/vibench direct off`；Portless 用 `portless list` 对照名称与目标后手动移除专用别名。不停共享代理、不重置整套转发 |
 | 外置 `state_dir`、`worktree_root`、`attachment_root`，以及项目、导出目录与手工下载包 | 可选自定义配置把目录放到 `<安装目录>` 之外，可能包含敏感数据或工作成果 | 从可用配置列出路径与核对办法，无法判定时明确提示；**绝不跟随配置递归删除安装目录之外的目录** |
 
 ### 外部与各设备上的存储（不会自动清理）
@@ -167,8 +169,8 @@ launchctl print gui/$(id -u)/com.vibench.dispatcher
 
 ## 如果中途失败或被拒绝
 
-- **执行前被拒绝**：如果识别不到完整的正式安装、目录归属不安全、后台服务归属冲突、存在正在运行的权限探测任务，或上一次升级/回滚曾被打断（先运行 `vibench upgrade --recover` 收拾），命令会在停止服务或删除任何文件前直接退出，原有服务和文件保持不变。
+- **执行前被拒绝**：如果识别不到完整的正式安装、目录归属不安全、后台服务归属冲突、存在正在运行的权限探测任务，或上一次升级/回滚曾被打断（先运行 `~/.vibench/bin/vibench upgrade --recover` 收拾），命令会在停止服务或删除任何文件前直接退出，原有服务和文件保持不变。
 - **停止服务或根外清理失败**：停服超时或失败会立刻停下，保留程序与数据库，并写明已停的部分和恢复办法；你同意的根外操作（重置授权、修改终端配置、清理凭据等）若失败，会先保留可重试的 CLI，并写明哪些改动已经生效。
-- **如何继续处理**：只要程序还未删且仍可识别，按提示排除原因后重新运行 `vibench uninstall --full`（已不存在的项会自动跳过）。如果程序已经删除，不要再尝试调用 `vibench`，直接对照结束输出里列出的余项和手动核对路径逐项处理。
+- **如何继续处理**：只要程序还未删且仍可识别，按提示排除原因后重新运行 `~/.vibench/bin/vibench uninstall --full`（已不存在的项会自动跳过）。如果程序已经删除，不要再尝试调用 `vibench`，直接对照结束输出里列出的余项和手动核对路径逐项处理。
 
 想了解 Vibench 运行期间的数据去向与联网行为，见[隐私与数据](privacy.md)；以后需要重装时，见[安装](install.md)。

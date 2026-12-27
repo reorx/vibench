@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { AgentEntry, AgentSelection, ProtocolError } from '../src/lib/api/types.ts';
 import { BUILT_IN_EXECUTION } from '../src/lib/agent-picker.ts';
 import { selectionIssue, selectionProblem } from '../src/lib/selection-problem.ts';
-import { agentDirectory } from '../src/storybook/fixtures.ts';
+import { agentDirectory, piEntry, piMissing } from '../src/storybook/fixtures.ts';
 
 // Why a choice of agent, model and effort cannot start on the device (ri-tcc-explore 第 2、3 节). A
 // failed check of the device's model directory comes back stale with an error: the error is said
@@ -201,5 +201,39 @@ describe('跟随最新的 Opus（kb/plans/2026-12-23-issue-default-model/index.m
     expect(selectionProblem(entries, BUILT_IN_EXECUTION)).toBe(
       '所选模型不可用：最新的 Opus。请选择其他模型，或点「刷新模型目录」。',
     );
+  });
+});
+
+describe('Pi 没装、没登录、没有这个模型', () => {
+  const pi: AgentSelection = { agent: 'pi', model: 'anthropic/claude-opus-5-6', effort: 'high' };
+
+  it('没装：说没有装，怎么装好以后登录', () => {
+    expect(selectionIssue([piMissing()], pi)).toEqual({
+      text: '这台设备没有装 Pi。',
+      hint: '装好以后在终端运行 pi，输入 /login 登录一家供应商，再点「刷新模型目录」。',
+      recheck: true,
+    });
+  });
+
+  it('没登录：运行 pi 再输入 /login，不是 pi login', () => {
+    const out = piEntry({
+      authenticated: false,
+      models: [],
+      error: { code: 'agent_not_authenticated', message: 'no provider' },
+    });
+    expect(selectionIssue([out], pi)).toEqual({
+      text: 'Pi 还没有登录任何供应商。',
+      hint: '在设备的终端运行 pi，输入 /login 登录，再点「刷新模型目录」。',
+      recheck: true,
+    });
+  });
+
+  it('别的错误照原样说；没有这个模型时写明是 Pi 的', () => {
+    const failed = piEntry({ installed: false, error: { code: 'agent_failed', message: 'pi exited (1)' } });
+    expect(selectionProblem([failed], pi)).toBe('pi exited (1)');
+    expect(selectionProblem([piEntry()], { ...pi, model: 'xai/grok-9' })).toBe(
+      '所选模型不可用：Pi · xai/grok-9。请选择其他模型，或点「刷新模型目录」。',
+    );
+    expect(selectionProblem([piEntry()], pi)).toBeUndefined();
   });
 });

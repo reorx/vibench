@@ -285,20 +285,27 @@ describe('codex 的路径', () => {
   });
 });
 
-describe('agy', () => {
+describe.each([
+  { name: 'agy', prefix: 'VIBENCH_AGY', path: 'agyPath', proxy: 'agyProxy' },
+  { name: 'pi', prefix: 'VIBENCH_PI', path: 'piPath', proxy: 'piProxy' },
+] as const)('$name', ({ name, prefix, path, proxy }) => {
   const load = (env: Record<string, string>, toml?: string) =>
-    loadConfig({ argv: toml ? ['--config', writeConfig('agy.toml', toml)] : [], env, home, vibenchHome: otherRoot });
+    loadConfig({ argv: toml ? ['--config', writeConfig(`${name}.toml`, toml)] : [], env, home, vibenchHome: otherRoot });
 
-  it('没配 agy_proxy 或写 none 都是直连，不跟着 claude_proxy', () => {
-    expect(load({ ...minimalEnv, VIBENCH_CLAUDE_PROXY: 'http://127.0.0.1:8888' }).agyProxy).toBeUndefined();
-    expect(load({ ...minimalEnv, VIBENCH_AGY_PROXY: 'none' }, 'agy_proxy = "http://127.0.0.1:7890"').agyProxy).toBeUndefined();
+  it('没配代理或写 none 都是直连，不跟着 claude_proxy', () => {
+    expect(load({ ...minimalEnv, VIBENCH_CLAUDE_PROXY: 'http://127.0.0.1:8888' })[proxy]).toBeUndefined();
+    const toml = `${name}_proxy = "http://127.0.0.1:7890"`;
+    expect(load({ ...minimalEnv, [`${prefix}_PROXY`]: 'none' }, toml)[proxy]).toBeUndefined();
   });
 
-  it('agy_path 和 agy_proxy 从 TOML 或环境变量来，格式和 claude_proxy 一样', () => {
-    const toml = 'agy_path = "~/bin/agy"\nagy_proxy = "http://127.0.0.1:7890"';
-    expect(load(minimalEnv, toml)).toMatchObject({ agyPath: join(home, 'bin/agy'), agyProxy: 'http://127.0.0.1:7890' });
-    expect(load({ ...minimalEnv, VIBENCH_AGY_PATH: '/opt/agy' }, toml).agyPath).toBe('/opt/agy');
-    expect(() => load({ ...minimalEnv, VIBENCH_AGY_PROXY: 'socks5://127.0.0.1:1' })).toThrow('agy_proxy must be');
+  it('路径和代理从 TOML 或环境变量来，格式和 claude_proxy 一样', () => {
+    const toml = `${name}_path = "~/bin/${name}"\n${name}_proxy = "http://127.0.0.1:7890"`;
+    expect(load(minimalEnv, toml)).toMatchObject({
+      [path]: join(home, 'bin', name),
+      [proxy]: 'http://127.0.0.1:7890',
+    });
+    expect(load({ ...minimalEnv, [`${prefix}_PATH`]: `/opt/${name}` }, toml)[path]).toBe(`/opt/${name}`);
+    expect(() => load({ ...minimalEnv, [`${prefix}_PROXY`]: 'socks5://127.0.0.1:1' })).toThrow(`${name}_proxy must be`);
   });
 });
 

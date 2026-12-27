@@ -54,7 +54,7 @@ export function sessionLamp(session: Session, fault = false): SessionLampView {
   if (session.status === 'failed') return { tone: 'fault', breathe: false, label: '出错' };
   if (activity === 'working' && session.waitingForUser) return { tone: 'ask', breathe: false, label: '等你回答' };
   if (activity === 'working') {
-    const label = session.retrying ? retryWords(session.retrying).short : '工作中';
+    const label = session.retrying ? retryWords(session.retrying, session.agent).short : '工作中';
     return { tone: 'work', breathe: true, label };
   }
   if (activity === 'starting') return { tone: 'work', breathe: true, label: '启动中' };

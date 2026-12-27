@@ -401,7 +401,7 @@ function configuration(data: Omit<ActivityConfiguration, 'label'>): ActivityConf
 }
 
 function agentLabel(agent: string): string {
-  return labelOf({ claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity' }, agent);
+  return labelOf({ claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity', pi: 'Pi' }, agent);
 }
 
 function labelOf(labels: Record<string, string>, value: string): string {

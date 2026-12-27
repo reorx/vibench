@@ -110,6 +110,7 @@ export class SessionManager {
       throw new CommandError('session_exists', `session ${sessionId} is already running`);
     const driver = this.drivers.get(payload.agent);
     const options: OpenOptions = {
+      sessionId,
       systemAppend: payload.systemAppend,
       permissions: payload.permissions,
       cli: payload.cli,
@@ -119,6 +120,7 @@ export class SessionManager {
       effort: payload.effort,
       env: payload.env,
       claudeRuntime: payload.claudeRuntime,
+      ...(payload.claudeTools && { claudeTools: payload.claudeTools }),
       ...(payload.claudeAuth && { claudeAuth: payload.claudeAuth }),
       mcpServers: payload.mcpServers,
       mcpStrict: payload.mcpStrict,
@@ -157,10 +159,7 @@ export class SessionManager {
     if (relayed) {
       options.mcpServers = relayed.servers;
       options.mcpToolTimeoutMs = limit ?? MCP_AGENT_TIMEOUT_MS;
-      if (stable) {
-        options.sessionId = sessionId;
-        options.prepareMcp = relayed.prepare;
-      }
+      if (stable) options.prepareMcp = relayed.prepare;
       session.releaseMcp = relayed.release;
     }
     try {
@@ -386,6 +385,9 @@ export class SessionManager {
         this.events.append(sessionId, 'session.agent_session_changed', payload);
         return;
       }
+      case 'context_start':
+        this.events.append(sessionId, 'session.context_start', { parts: event.parts });
+        return;
       case 'message':
         this.events.append(sessionId, 'session.message', { message: event.message });
         return;
@@ -461,6 +463,6 @@ function endedPayload(
   if (session.stopReason) return { reason: session.stopReason, exitCode };
   if (exitCode === 0 && !error) return { reason: 'exited', exitCode };
   const message =
-    error?.message ?? `claude exited with ${exitCode === null ? `signal ${event.signal}` : `code ${exitCode}`}`;
+    error?.message ?? `${session.agentId} exited with ${exitCode === null ? `signal ${event.signal}` : `code ${exitCode}`}`;
   return { reason: 'failed', exitCode, error: { message, ...(error?.detail && { detail: error.detail }) } };
 }

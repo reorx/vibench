@@ -159,6 +159,65 @@ export const Marks: Story = {
   },
 };
 
+export const DeskWidth: Story = {
+  name: '手机：「电脑宽度」先看全貌，点一处放大到原始大小；标注时转到「原始」；返回一层退一层，网页一直没有重新加载',
+  globals: phone,
+  play: async ({ canvasElement }) => {
+    // Of any frame: a page is loaded anew if ever its frame is moved.
+    const loads: Event[] = [];
+    const loaded = (event: Event) => event.target instanceof HTMLIFrameElement && loads.push(event);
+    canvasElement.ownerDocument.addEventListener('load', loaded, true);
+    await press(`审阅 ${PAGE}`);
+    const bar = () => document.querySelector<HTMLElement>('.rv-bar')!.getBoundingClientRect();
+    await button('写意见');
+    const { top, height } = bar();
+    await waitFor(() => expect(loads).toHaveLength(1), LONG);
+    const page = frame();
+    const look = () => document.querySelector('.rv-desk')!.getAttribute('data-look');
+    const scroller = () => document.querySelector<HTMLElement>('.rv-desk-scroll')!;
+
+    await press('按电脑宽度看');
+    const pick = await button('点一处，放大看那里');
+    expect([bar().top, bar().height]).toEqual([top, height]);
+    expect(page.offsetWidth).toBe(1280);
+    const whole = page.getBoundingClientRect();
+    expect(whole.width).toBeCloseTo(innerWidth - 16, 0);
+    expect(document.querySelector('.rv-head')).not.toBeVisible();
+
+    // A place on the right comes to the middle, as large as on a desktop.
+    await fireEvent.click(pick, { detail: 1, clientX: whole.left + whole.width * 0.6, clientY: whole.top + 20 });
+    await waitFor(() => expect(look()).toBe('full'), LONG);
+    expect(page.getBoundingClientRect().width).toBe(1280);
+    await waitFor(() => expect(scroller().scrollLeft).toBeCloseTo(1280 * 0.6 - innerWidth / 2, -1), LONG);
+    expect(await body.findByText('拖动看别处，点按照常操作')).toBeInTheDocument();
+    const { scrollLeft } = scroller();
+    await press('缩放');
+    await waitFor(() => expect(document.querySelector('.rv-desk-seen')).toBeVisible(), LONG);
+
+    // Marked at its own size, where it was.
+    await press('写意见');
+    await press('在页面上标注');
+    await body.findByText('两根手指滚动', undefined, LONG);
+    expect(look()).toBe('full');
+    expect(scroller().scrollLeft).toBeCloseTo(scrollLeft, 0);
+    expect([bar().top, bar().height]).toEqual([top, height]);
+    saying(page, { type: 'panned', left: -100, top: 0 });
+    await waitFor(() => expect(scroller().scrollLeft).toBeCloseTo(scrollLeft - 100, 0), LONG);
+
+    await storyRouter.current!.navigate(-1);
+    await button('原始');
+    expect(look()).toBe('full');
+    await storyRouter.current!.navigate(-1);
+    await button('按电脑宽度看');
+    expect(look()).toBe('off');
+    expect(document.querySelector('.rv-head')).toBeVisible();
+    expect(page.offsetWidth).toBe(innerWidth);
+    expect(frame()).toBe(page);
+    expect(loads).toHaveLength(1);
+    canvasElement.ownerDocument.removeEventListener('load', loaded, true);
+  },
+};
+
 export const Phone: Story = {
   name: '手机：从「写意见」里开始标注，底部栏换成提示，高度不变；写到一半按返回只退出标注，字和截图都还在',
   globals: phone,

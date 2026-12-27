@@ -18,7 +18,7 @@ group: 查阅
 Vibench 本身不收费，也不卖额度。
 
 - **软件免费**：Vibench 是开源软件，采用 AGPL-3.0 许可，个人使用和公司内部使用都不用付费，源码在 [GitHub]({repo})。
-- **额度用你自己的**：Vibench 不替你调用模型。Agent 用的是你已有的 Claude Code、Codex 或 Antigravity 订阅，用掉多少都算在对应订阅上，我们不经手，也不加价。
+- **额度用你自己的**：Vibench 不替你调用模型。Agent 用的是你已有的 Claude Code、Codex 或 Antigravity 订阅，用掉多少都算在对应订阅上；用 Pi 时算在你在 Pi 里登录的账号上。我们不经手，也不加价。
 - **要留意消耗速度**：几个 Agent 同时干活，额度会比你一个人用的时候掉得快。
 
 Agent 产出的代码和文档归你，不受 AGPL 约束。如果你打算修改 Vibench 后对外分发或作为服务提供，又不愿按 AGPL 公开修改，或者公司政策不允许使用 AGPL 软件，需要另谈商业授权，见仓库里的 `COMMERCIAL.md`。
@@ -48,7 +48,7 @@ Vibench 要装在一台 Apple Silicon 芯片的 Mac 上，这台叫主机。Linu
 
 不确定是哪种芯片的话，点屏幕左上角苹果菜单里的「关于本机」：显示「芯片」且为 Apple M 系列（如 M1、M2、M3、M4）的就是 Apple Silicon；显示「处理器」且写着 Intel 的，不能安装 Vibench，系统是 macOS 15 或更新时可以作为设备接入（试用）。
 
-另外，还需要至少用订阅登录一家 Agent：Claude Code、Codex 或 Antigravity 任意一家都行。
+另外，还需要至少登录一家 Agent：用订阅登录 Claude Code、Codex 或 Antigravity 任意一家，或者装好 Pi 并在 Pi 里登录。
 
 安装命令会先检查芯片和系统版本，不符合就直接提示并停下，不会装到一半。至于手机，它只是通过网页连回你的 Mac，见[在手机上用](phone.md)。
 
@@ -56,14 +56,14 @@ Vibench 要装在一台 Apple Silicon 芯片的 Mac 上，这台叫主机。Linu
 
 ### 三家 Agent 都要订阅吗？只有 API Key 能用吗？
 
-<!-- 事实：how-it-works.md「为什么 Coordinator 优先用 Claude」、apps/web/src/lib/setup-guide.ts:133。仅指 Coordinator，单独 Issue 见 setup.md。Pi 是后续计划（Q227，名称见 https://pi.dev）。 -->
+<!-- 事实：how-it-works.md「为什么 Coordinator 优先用 Claude」、apps/web/src/lib/setup-guide.ts:133。仅指 Coordinator，单独 Issue 见 setup.md。Pi 不在首次设置向导里（kb/plans/2026-12-25-pi-support「不做的事」；apps/web/src/lib/setup-guide.ts GUIDE_AGENTS）。 -->
 
 一家就够。Claude Code、Codex、Antigravity 里任意一家用订阅登录了，就能运行 Coordinator，三家的功能一样。
 
 - **只有一家**：照常使用，登录了哪家就用哪家的模型。
 - **有两家或三家**：可以按角色各选各的模型，比如规划用一家、写代码用另一家，混着派。
 - **有 Claude 的订阅**：Coordinator 默认优先用 Claude，原因见[为什么 Coordinator 优先用 Claude](how-it-works.md#为什么-coordinator-优先用-claude)。没有也照样能用。
-- **只有 API Key、没有订阅**：暂时还不能运行 Coordinator。我们会尽快支持只用 API Key 运行 Coordinator。下一步计划接入 Pi，它是一个通用的 Agent Harness，能接入各家的 API Key。
+- **只有 API Key、没有订阅**：装 [Pi](https://pi.dev)（一个通用的 Agent Harness，能接各家的 API Key）并在 Pi 里登录，就能用它运行 Coordinator 和 Worker，按量计费。首次设置向导还不认 Pi：到登录 Agent 那一步点「以后再说」，之后在模型里选 Pi 的。
 
 ### 我的代码和对话会经过你们的服务器吗？
 
@@ -72,7 +72,7 @@ Vibench 要装在一台 Apple Silicon 芯片的 Mac 上，这台叫主机。Linu
 不会。Vibench 运行在你自己的 Mac 上：
 
 - **代码和记录存在本机**：Agent 直接读写你本地的项目，对话、进展和 Agent 交上来的文件都存在这台 Mac 上。
-- **对话只在你和模型服务商之间**：Claude Code、Codex、Antigravity 照常连各自的模型服务商，和你平时在终端里用它们一样，不经过我们的服务器。
+- **对话只在你和模型服务商之间**：Claude Code、Codex、Antigravity、Pi 照常连各自的模型服务商，和你平时在终端里用它们一样，不经过我们的服务器。
 - **没有用量统计，也没有错误上报**。
 
 会向我们的服务发起请求的只有下面几处，都不带你的代码和对话：
@@ -88,7 +88,7 @@ Vibench 要装在一台 Apple Silicon 芯片的 Mac 上，这台叫主机。Linu
 
 <!-- 事实：apps/dispatcher/src/agents 下的 claude/sdk-driver.ts、codex/handshake.ts、agy/process.ts，pkill、killall 见 kill-guard.ts（#178），安装变更见 uninstall.md。 -->
 
-不会改动你现有的 Agent 配置。Vibench 不安装 hooks，也不碰 Claude Code、Codex、Antigravity 各自的配置文件。它的运行方式和你平时在终端里启动 Agent 差不多：直接调用你电脑上装好的程序，只在 Vibench 启动的会话里附带一些选项（比如用哪个模型、怎样接入 Coordinator）。这些选项只对 Vibench 启动的会话生效，你在终端里平时开的会话不受影响。
+不会改动你现有的 Agent 配置。Vibench 不安装 hooks，也不碰 Claude Code、Codex、Antigravity、Pi 各自的配置文件。它的运行方式和你平时在终端里启动 Agent 差不多：直接调用你电脑上装好的程序，只在 Vibench 启动的会话里附带一些选项（比如用哪个模型、怎样接入 Coordinator）。这些选项只对 Vibench 启动的会话生效，你在终端里平时开的会话不受影响。
 
 不过，有四件事会和平时不一样：
 
@@ -141,7 +141,7 @@ Vibench 要装在一台 Apple Silicon 芯片的 Mac 上，这台叫主机。Linu
 离开前可以在终端运行：
 
 ```sh
-vibench status
+~/.vibench/bin/vibench status
 ```
 
 还有没满足的条件时，末尾会在「要处理：」下面逐条列出，并写明怎么改；都满足时显示「无人值守的条件都满足。」其中和离开电脑最相关的是两件事：
@@ -175,7 +175,7 @@ vibench status
 查得到，而且有两处可看：
 
 - **Vibench 页面里**：点开任意 Worker，就能看到它的会话和正在做什么。
-- **各家 Agent 自己的目录里**：Vibench 启动的是原生的 Agent，会话记录照常由它们自己保存，例如 Claude Code 存在 `~/.claude/projects/`，Codex 存在 `~/.codex/`，Antigravity 存在 `~/.gemini/antigravity-cli/`。
+- **各家 Agent 自己的目录里**：Vibench 启动的是原生的 Agent，会话记录照常由它们自己保存，例如 Claude Code 存在 `~/.claude/projects/`，Codex 存在 `~/.codex/`，Antigravity 存在 `~/.gemini/antigravity-cli/`，Pi 存在 `~/.pi/agent/sessions/`。
 
 记录按会话运行时的工作目录归档：Worker 在你的项目里干活，记录就落在项目名下；Coordinator 默认在 Vibench 的目录里运行，记录不在你的项目名下。
 

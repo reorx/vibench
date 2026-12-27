@@ -20,6 +20,14 @@ export const devicePathReminder = (refs: string[], by: 'router' | 'worker') =>
     ? 'Have the Worker submit what the user needs to see there as an Artifact first. Then cancel each one still open and ask it again, giving the versioned Artifact ID (e.g. A3-1) instead of the path.'
     : 'Submit what the user needs to see there as an Artifact in this turn.');
 
+export const unknownOpenWorkerArgs = (keys: string[]) =>
+  'Unknown open_worker arguments: ' +
+  keys.join(', ') +
+  '.' +
+  (keys.includes('new_task')
+    ? ' Use new_task_title and new_task_content instead of the new_task object. Optional fields are new_task_parent, new_task_depends_on and new_task_quote.'
+    : '');
+
 export const workToolsText = {
   propose_questions: `Propose 1 to ${QUESTION_LIMIT} related Questions for the Router to release unchanged. Use multiple calls for more. Write each as a one-line question in the user’s language, with what waits, the trade-offs and your recommendation. For a file the user has to look at or approve, set for_user in submit_artifact instead.`,
   ask_user: `Release 1 to ${QUESTION_LIMIT} proposed Questions from one Worker unchanged by ID, or write 1 to ${QUESTION_LIMIT} new Questions. Use separate calls for more. For new Questions only, write each as one line ending in a question mark. Explain what waits in impact and each trade-off in the option description. Set for_worker to ask the whole group on behalf of one Worker whose reply supplies the details.`,
@@ -29,7 +37,7 @@ export const workToolsText = {
   withdraw_review:
     'Take back the request to review these files when the user no longer needs to look, such as after they approved in chat. Give the reason, shown to them. Other files of the same request keep waiting.',
   open_worker:
-    'Open a Worker with a permanent name and initial message. For scoped work, create its Task in the same call with new_task, or assign an existing one with task. The call returns immediately.',
+    'Open a Worker with a permanent name and initial message. For scoped work, create its Task in the same call with new_task_title and new_task_content, or assign an existing one with task. The call returns immediately.',
   message_worker:
     'Send a message to an active Worker. Omit task for follow-ups on the current Task, including decisions, answers and progress checks. An assignment adds the Task ID and title so the Worker can read the Task if needed. A working Worker receives the message during its turn. Refused while the user has taken over this Worker.',
   interrupt_worker:
@@ -98,7 +106,7 @@ export const workParam: Record<string, string> = {
   message: "Message for this assignment. Pass on the user's words with quote instead of copying them.",
   quote:
     "Entries to pass on whole, by ID (e.g. E:12): the user's messages and answers, and Worker replies. The system adds each one unchanged after your text, which may then be empty.",
-  new_task: 'New Task to create and assign to this Worker. Use task instead for an existing one.',
+  new_task_title: 'Title of the new Task. Supply it together with new_task_content. Use task for an existing Task.',
   role: roleDescription,
   task: 'Task ID: T followed by a positive integer without leading zeros.',
   messageTask:
@@ -107,9 +115,12 @@ export const workParam: Record<string, string> = {
   worktree: worktreeToolText.worktree,
   new_worktree: worktreeToolText.newWorktree,
   agent: 'Agent to run.',
+  agentOrPi:
+    'Agent to run. pi only when the user says Pi or the configuration gives this Worker a pi/ model. A model the user names without Pi, such as opus, is one of claude, codex or agy, even when you and the other Workers run on Pi.',
   provider:
     'Claude only. Pass subscription or api only when the user explicitly requests that Provider. Omit the field to inherit the role default.',
   model: 'Model to use.',
+  modelOrPi: 'Model to use. One of Pi’s is written pi/[provider/]model[:effort].',
   effort: 'Reasoning effort.',
   can_write_tasks: 'Whether this Worker can create and drop Tasks. Omit to use the role setting.',
   title: 'Short title.',
@@ -169,13 +180,15 @@ export const notifyRouterText = {
 };
 export const taskNoteRecorded = 'Progress recorded.';
 export const taskNoteReadOption = 'Use all to read the entire Task note history; the default is the latest ten.';
-export const workerOpened = (name: string, instructionsOnly?: 'codex' | 'agy', newTask?: string) =>
+/** Their read-only Workers are only told to be. */
+const INSTRUCTIONS_ONLY = { codex: 'Codex', agy: 'Antigravity', pi: 'Pi' };
+export const workerOpened = (name: string, instructionsOnly?: keyof typeof INSTRUCTIONS_ONLY, newTask?: string) =>
   (newTask ? `Created ${newTask}. ` : '') +
   'Accepted ' +
   name +
   '. Do not reopen this Worker. A startup failure will be reported separately.' +
   (instructionsOnly
-    ? ` ${instructionsOnly === 'agy' ? 'Antigravity' : 'Codex'} follows the read-only request through instructions only. All tools remain available.`
+    ? ` ${INSTRUCTIONS_ONLY[instructionsOnly]} follows the read-only request through instructions only. All tools remain available.`
     : '');
 export const workerMessaged = (name: string, working: boolean) =>
   'Queued input for ' + name + '.' + (working ? ' It will be delivered during the turn.' : '') + ' Do not resend it.';

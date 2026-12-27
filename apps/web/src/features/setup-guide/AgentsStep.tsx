@@ -211,7 +211,7 @@ function Unanswered({ agent, name, reason }: { agent: GuideAgent; name: string; 
           '现在没有设代理，需要的话换成你的代理地址运行：'
         )}
       </p>
-      <Cmd text="vibench config set dispatcher.claude_proxy http://127.0.0.1:7890" />
+      <Cmd text="~/.vibench/bin/vibench config set dispatcher.claude_proxy http://127.0.0.1:7890" />
     </>
   );
 }

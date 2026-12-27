@@ -1,4 +1,32 @@
-import type { DatabaseSync, StatementSync } from 'node:sqlite';
+import { DatabaseSync, StatementSync } from 'node:sqlite';
+import type { Recorder } from '@vibench/perf';
+
+/** Instrument just this connection, before either drizzle's cache or raw callers prepare statements.
+ * Look up the prototype on execution so perf:bench can install and remove its own meter independently. */
+export function recordQueries(client: DatabaseSync, perf: Recorder) {
+  const methods = StatementSync.prototype as unknown as Record<string, (...args: unknown[]) => unknown>;
+  client.prepare = function (sql: string) {
+    const statement = DatabaseSync.prototype.prepare.call(this, sql);
+    const record = perf.prepareQuery(sql);
+    const target = statement as unknown as typeof methods;
+    for (const method of ['get', 'all', 'run']) {
+      target[method] = function (...args) {
+        const at = performance.now();
+        let result: unknown;
+        try {
+          result = methods[method]!.apply(this, args);
+          return result;
+        } finally {
+          record(
+            performance.now() - at,
+            Array.isArray(result) ? result.length : result === undefined || method === 'run' ? 0 : 1,
+          );
+        }
+      };
+    }
+    return statement;
+  };
+}
 
 /**
  * How many statements a connection keeps. A list of IDs makes a text of its own for every length, so the texts have no

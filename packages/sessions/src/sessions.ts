@@ -71,6 +71,8 @@ export interface SessionsApi extends SessionsRequestsApi, SessionsControlApi {
   get(sessionId: string, tx?: Tx): SessionState | undefined;
   /** get of each of these sessions, by id, in a fixed number of statements; one there is none of is left out. */
   states(sessionIds: readonly string[], tx?: Tx): Map<string, SessionState>;
+  /** Server proxy only: verify retained facts, dropping stale ones. */
+  recheckStates?(sessionIds: readonly string[]): boolean;
   currentTurn(sessionId: string, tx?: Tx): number;
   input(sessionId: string, inputId: string, tx?: Tx): InputState | undefined;
   /**

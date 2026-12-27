@@ -1,0 +1,380 @@
+{
+ "agent": "pi",
+ "source": "Pi 1.10.0, a stub model, apps/dispatcher/scripts/pi-surface.ts --record",
+ "note": "Two turns, a compaction that is asked for, a turn that ends in one of its own, and one after it.",
+ "steps": [
+  {
+   "event": {
+    "ts": "2026-12-25T10:00:00.000Z",
+    "name": "session.started",
+    "payload": {
+     "agentSessionId": "00000000-0000-4000-8000-00000000000a",
+     "cwd": "/tmp/vibench-fixture/repo",
+     "model": "stub/big/one:free",
+     "effort": "high",
+     "transcriptPath": "/tmp/vibench-fixture/agent/sessions/session.jsonl"
+    }
+   }
+  },
+  {
+   "send": "a",
+   "text": "Hello",
+   "inputId": "10000000-0000-4000-8000-000000000001"
+  },
+  {
+   "event": {
+    "ts": "2026-12-25T10:00:00.200Z",
+    "name": "session.message",
+    "payload": {
+     "message": {
+      "type": "vibench/turnStarted",
+      "turnId": "00000000-0000-4000-8000-000000000001"
+     }
+    }
+   }
+  },
+  {
+   "receipt": "a"
+  },
+  {
+   "event": {
+    "ts": "2026-12-25T10:00:00.400Z",
+    "name": "session.message",
+    "payload": {
+     "message": {
+      "type": "message_end",
+      "message": {
+       "role": "assistant",
+       "content": [
+        {
+         "type": "text",
+         "text": "You said: Hello"
+        }
+       ],
+       "provider": "stub",
+       "model": "big/one:free",
+       "stopReason": "stop",
+       "usage": {
+        "input": 1000,
+        "output": 20,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "reasoning": 0,
+        "totalTokens": 1020
+       }
+      },
+      "contextWindow": 200000
+     }
+    }
+   }
+  },
+  {
+   "event": {
+    "ts": "2026-12-25T10:00:00.500Z",
+    "name": "session.message",
+    "payload": {
+     "message": {
+      "type": "vibench/turnEnded",
+      "turnId": "00000000-0000-4000-8000-000000000001",
+      "inputIds": [
+       "10000000-0000-4000-8000-000000000001"
+      ],
+      "outcome": "completed"
+     }
+    }
+   }
+  },
+  {
+   "send": "b",
+   "text": "Hello again",
+   "inputId": "10000000-0000-4000-8000-000000000002"
+  },
+  {
+   "event": {
+    "ts": "2026-12-25T10:00:00.700Z",
+    "name": "session.message",
+    "payload": {
+     "message": {
+      "type": "vibench/turnStarted",
+      "turnId": "00000000-0000-4000-8000-000000000002"
+     }
+    }
+   }
+  },
+  {
+   "receipt": "b"
+  },
+  {
+   "event": {
+    "ts": "2026-12-25T10:00:00.900Z",
+    "name": "session.message",
+    "payload": {
+     "message": {
+      "type": "message_end",
+      "message": {
+       "role": "assistant",
+       "content": [
+        {
+         "type": "text",
+         "text": "You said: Hello again"
+        }
+       ],
+       "provider": "stub",
+       "model": "big/one:free",
+       "stopReason": "stop",
+       "usage": {
+        "input": 1000,
+        "output": 20,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "reasoning": 0,
+        "totalTokens": 1020
+       }
+      },
+      "contextWindow": 200000
+     }
+    }
+   }
+  },
+  {
+   "event": {
+    "ts": "2026-12-25T10:00:01.000Z",
+    "name": "session.message",
+    "payload": {
+     "message": {
+      "type": "vibench/turnEnded",
+      "turnId": "00000000-0000-4000-8000-000000000002",
+      "inputIds": [
+       "10000000-0000-4000-8000-000000000002"
+      ],
+      "outcome": "completed"
+     }
+    }
+   }
+  },
+  {
+   "compact": true
+  },
+  {
+   "event": {
+    "ts": "2026-12-25T10:00:01.200Z",
+    "name": "session.message",
+    "payload": {
+     "message": {
+      "type": "vibench/turnStarted",
+      "turnId": "00000000-0000-4000-8000-000000000003"
+     }
+    }
+   }
+  },
+  {
+   "event": {
+    "ts": "2026-12-25T10:00:01.300Z",
+    "name": "session.message",
+    "payload": {
+     "message": {
+      "type": "compaction_start",
+      "reason": "manual"
+     }
+    }
+   }
+  },
+  {
+   "event": {
+    "ts": "2026-12-25T10:00:01.400Z",
+    "name": "session.message",
+    "payload": {
+     "message": {
+      "type": "compaction_end",
+      "reason": "manual",
+      "aborted": false,
+      "willRetry": false,
+      "tokensBefore": 1020,
+      "tokensAfter": 1458
+     }
+    }
+   }
+  },
+  {
+   "event": {
+    "ts": "2026-12-25T10:00:01.500Z",
+    "name": "session.message",
+    "payload": {
+     "message": {
+      "type": "vibench/turnEnded",
+      "turnId": "00000000-0000-4000-8000-000000000003",
+      "inputIds": [],
+      "outcome": "completed"
+     }
+    }
+   }
+  },
+  {
+   "compactReceipt": true
+  },
+  {
+   "send": "c",
+   "text": "@tokens 190000",
+   "inputId": "10000000-0000-4000-8000-000000000003"
+  },
+  {
+   "event": {
+    "ts": "2026-12-25T10:00:01.800Z",
+    "name": "session.message",
+    "payload": {
+     "message": {
+      "type": "vibench/turnStarted",
+      "turnId": "00000000-0000-4000-8000-000000000004"
+     }
+    }
+   }
+  },
+  {
+   "receipt": "c"
+  },
+  {
+   "event": {
+    "ts": "2026-12-25T10:00:02.000Z",
+    "name": "session.message",
+    "payload": {
+     "message": {
+      "type": "message_end",
+      "message": {
+       "role": "assistant",
+       "content": [
+        {
+         "type": "text",
+         "text": "You said: @tokens 190000"
+        }
+       ],
+       "provider": "stub",
+       "model": "big/one:free",
+       "stopReason": "stop",
+       "usage": {
+        "input": 190000,
+        "output": 20,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "reasoning": 0,
+        "totalTokens": 190020
+       }
+      },
+      "contextWindow": 200000
+     }
+    }
+   }
+  },
+  {
+   "event": {
+    "ts": "2026-12-25T10:00:02.100Z",
+    "name": "session.message",
+    "payload": {
+     "message": {
+      "type": "compaction_start",
+      "reason": "threshold"
+     }
+    }
+   }
+  },
+  {
+   "event": {
+    "ts": "2026-12-25T10:00:02.200Z",
+    "name": "session.message",
+    "payload": {
+     "message": {
+      "type": "compaction_end",
+      "reason": "threshold",
+      "aborted": false,
+      "willRetry": false,
+      "tokensBefore": 190020,
+      "tokensAfter": 1441
+     }
+    }
+   }
+  },
+  {
+   "event": {
+    "ts": "2026-12-25T10:00:02.300Z",
+    "name": "session.message",
+    "payload": {
+     "message": {
+      "type": "vibench/turnEnded",
+      "turnId": "00000000-0000-4000-8000-000000000004",
+      "inputIds": [
+       "10000000-0000-4000-8000-000000000003"
+      ],
+      "outcome": "completed"
+     }
+    }
+   }
+  },
+  {
+   "send": "d",
+   "text": "What is left?",
+   "inputId": "10000000-0000-4000-8000-000000000004"
+  },
+  {
+   "event": {
+    "ts": "2026-12-25T10:00:02.500Z",
+    "name": "session.message",
+    "payload": {
+     "message": {
+      "type": "vibench/turnStarted",
+      "turnId": "00000000-0000-4000-8000-000000000005"
+     }
+    }
+   }
+  },
+  {
+   "receipt": "d"
+  },
+  {
+   "event": {
+    "ts": "2026-12-25T10:00:02.700Z",
+    "name": "session.message",
+    "payload": {
+     "message": {
+      "type": "message_end",
+      "message": {
+       "role": "assistant",
+       "content": [
+        {
+         "type": "text",
+         "text": "You said: What is left?"
+        }
+       ],
+       "provider": "stub",
+       "model": "big/one:free",
+       "stopReason": "stop",
+       "usage": {
+        "input": 1000,
+        "output": 20,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "reasoning": 0,
+        "totalTokens": 1020
+       }
+      },
+      "contextWindow": 200000
+     }
+    }
+   }
+  },
+  {
+   "event": {
+    "ts": "2026-12-25T10:00:02.800Z",
+    "name": "session.message",
+    "payload": {
+     "message": {
+      "type": "vibench/turnEnded",
+      "turnId": "00000000-0000-4000-8000-000000000005",
+      "inputIds": [
+       "10000000-0000-4000-8000-000000000004"
+      ],
+      "outcome": "completed"
+     }
+    }
+   }
+  }
+ ]
+}

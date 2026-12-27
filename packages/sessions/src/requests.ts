@@ -731,7 +731,7 @@ export function unknownAnswersAfterRestart(tx: Tx, now: string): string[] {
     .from(asItems)
     .where(
       and(
-        eq(asItems.kind, 'request'),
+        sql`${asItems.kind} = 'request'`,
         sql`json_extract(${asItems.data}, '$.state') = 'pending'`,
         sql`json_extract(${asItems.data}, '$.answerDelivery') = 'pending'`,
       ),
@@ -791,7 +791,7 @@ export function continuedAfterRestart(tx: Tx, now: string): string[] {
     .from(asItems)
     .where(
       and(
-        eq(asItems.kind, 'request'),
+        sql`${asItems.kind} = 'request'`,
         sql`json_extract(${asItems.data}, '$.state') = 'pending'`,
         sql`json_extract(${asItems.data}, '$.detached') = 1`,
       ),

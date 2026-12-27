@@ -31,6 +31,7 @@ import { waitFor } from './wait.ts';
 export interface Response<T> {
   status: number;
   body: T;
+  serverTiming?: string;
 }
 
 type IssueCore = Pick<Issue, 'id' | 'projectId' | 'number' | 'title' | 'description' | 'attachments' | 'createdAt' | 'revision'>;
@@ -146,7 +147,16 @@ export class Api {
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const text = await response.text();
-    return { status: response.status, body: text === '' ? (null as T) : parseApiResponse<T>(text) };
+    const serverTiming = response.headers.get('server-timing');
+    return {
+      status: response.status,
+      body: text === '' ? (null as T) : parseApiResponse<T>(text),
+      ...(serverTiming && { serverTiming }),
+    };
+  }
+
+  reportPerformance(rows: import('../../../packages/http/src/page-perf.ts').PagePerformance) {
+    return this.request<null>('POST', '/api/perf/page', rows);
   }
 
   /** Throws unless the status is 2xx. */

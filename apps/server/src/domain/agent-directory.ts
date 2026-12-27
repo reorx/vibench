@@ -164,18 +164,29 @@ export class AgentDirectory {
     return claudeApiReadiness(this.gateway, deviceId, this.credentials, userId);
   }
 
-  /** agent: that agent's entry alone, so that a start does not wait for the other agent's check. */
+  /**
+   * Asked where the check calls for it, and waited for by nobody: what it says is in agentCatalog then, and goes to
+   * onCatalogChange. For an Agent that is not to hold up a reader of the others.
+   */
+  askAside(deviceId: string, agent: AgentId, check: AgentCheck = 'known'): void {
+    const key = keyOf(deviceId, agent, undefined);
+    if (!this.gateway.isOnline(deviceId) || (check === 'known' && this.isRecent(this.askedAt.get(key)))) return;
+    void this.askBehind(deviceId, agent, key);
+  }
+
+  /** agent: that agent's entry alone, or those, so that a start does not wait for the others' checks. */
   async list(
     deviceId: string,
     check: AgentCheck = 'known',
     projectId?: string,
-    agent?: AgentId,
+    agent?: AgentId | readonly AgentId[],
     /** everyProvider: Claude's API entry too when it is the one asked about. */
     choice?: { provider?: ClaudeProvider | null; userId?: string; everyProvider?: boolean },
   ): Promise<{ agents: AgentEntry[] }> {
     this.devices.pick(deviceId);
     if (projectId) this.projects.assertRunnableOn(projectId, deviceId);
-    const adapters = this.registry.list().filter((adapter) => !agent || adapter.agent === agent);
+    const only = agent && new Set([agent].flat());
+    const adapters = this.registry.list().filter((adapter) => !only || only.has(adapter.agent));
     const all = adapters.flatMap((adapter): Asked[] => {
       const providers: (ClaudeProvider | null)[] =
         adapter.agent !== 'claude'

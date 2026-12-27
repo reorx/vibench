@@ -247,7 +247,7 @@ const reasons = {
   uncertain: '结果未确认',
   end: '已结束',
 };
-const agents = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity' };
+const agents = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity', pi: 'Pi' };
 const states = { working: '工作中', idle: '空闲', waiting_system: '等系统', waiting_user: '等你', error: '出错' };
 
 function elapsed(at: string | null | undefined, now: number) {

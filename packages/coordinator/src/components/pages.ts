@@ -15,6 +15,7 @@ import {
 import type { AcceptancePage, PageItem } from '../types.ts';
 import { artifactAbout } from './artifact-about.ts';
 import { artifactId, parseArtifactId } from './artifacts.ts';
+import { kept } from '../kept.ts';
 import { attachmentRows, picturesOf, shotOf } from './attachments.ts';
 import { itemOf, type MessageRef, type Spot } from './message-refs.ts';
 import { commentRefs, doneCalls, entriesAbout, verdictOn } from './reviews.ts';
@@ -178,6 +179,9 @@ const a = crdArtifacts;
  * is that of every Task one of its versions was made for.
  */
 export function taskPages(tx: Tx, id: string): Map<number, string> {
+  return kept(tx, id, 'pages', ['crdArtifacts', 'crdTasks', 'crdAssignments', 'e:input'], () => readPages(tx, id));
+}
+function readPages(tx: Tx, id: string): Map<number, string> {
   const isPlan = sql<number>`json_type(${a.page}, '$.plan') is not null`;
   const pages = tx
     .select({ n: a.n, version: a.version })

@@ -93,7 +93,7 @@ Q1 open · Question 1? · with the deputy
 None.
 
 ## Role defaults
-- router: claude/claude-opus-5-5/high
+- router: claude/claude-opus-5-5:high
 - default: claude
 - advisor: claude
 - design: claude

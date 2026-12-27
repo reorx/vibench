@@ -3,7 +3,7 @@
 //
 // What a session's events become: the items and the types they use, the adapters that derive them
 // (deriveView) and read the agent's quota (readQuota), and the merge of what an event says about the
-// agent's context. Each agent's functions one by one are at @vibench/sessions/claude, /codex and /agy.
+// agent's context. Each agent's functions one by one are at @vibench/sessions/claude, /codex, /agy and /pi.
 export type {
   Answers,
   CompactionUpdate,
@@ -28,12 +28,14 @@ export type { CallReader, FileTraces, QuotaObservation, ReplyPiece, TurnReader, 
 export { claudeTurnReader } from './adapters/claude/turns.ts';
 export { codexTurnReader } from './adapters/codex/turns.ts';
 export { agyTurnReader } from './adapters/agy/turns.ts';
+export { piTurnReader } from './adapters/pi/turns.ts';
 export type { CodexDeclined, DeclinedText } from './adapters/codex/requests.ts';
 // Declining a request in the agent's format with the server's words (D21): the device's host and the server's.
 export { codexDeclinedText, declineResponse } from './adapters/decline.ts';
 export { claudeViewAdapter } from './adapters/claude/adapter.ts';
 export { codexViewAdapter } from './adapters/codex/adapter.ts';
 export { agyViewAdapter } from './adapters/agy/adapter.ts';
+export { piViewAdapter } from './adapters/pi/adapter.ts';
 export { mergeContextUsage } from './context-usage.ts';
 export { planWait, type UsageLimitWait } from './quota.ts';
 export { TASKS_PLACEHOLDER } from './tasks.ts';
@@ -126,5 +128,9 @@ export type * from './types.ts';
 
 export type { ClaudeApiAuthOutcome, CredentialBalanceChange } from './host.ts';
 
+export { contextMakeup } from './context-makeup.ts';
+export { contextUsage as claudeContextUsage } from './adapters/claude/view.ts';
 export { inspectEvents, inspectText, inspectToolCopy, segment } from './inspect.ts';
 export { mcpServer } from './context.ts';
+
+export { watchWrites, rowRules, freezeRead, type WriteWatch, type WriteRule } from './writes.ts';

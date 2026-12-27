@@ -1,0 +1,4 @@
+CREATE INDEX `as_items_kind` ON `as_items` (`session_id`,`kind`,`id`);--> statement-breakpoint
+CREATE INDEX `as_items_delivery` ON `as_items` (`delivery`,`session_id`,`ord`) WHERE "as_items"."delivery" IS NOT NULL;--> statement-breakpoint
+CREATE INDEX `as_items_running` ON `as_items` (`session_id`,`kind`,`id`) WHERE "as_items"."kind" = 'tool_call' AND json_extract("as_items"."data", '$.state') = 'running';--> statement-breakpoint
+CREATE INDEX `as_items_pending` ON `as_items` (`session_id`,`kind`,`id`) WHERE "as_items"."kind" = 'request' AND json_extract("as_items"."data", '$.state') = 'pending';

@@ -101,7 +101,7 @@ describe('what stands where on an acceptance page', () => {
 
   it('says which passage the words are on: of the complete plan, or of another file by its path', () => {
     const on = (file: string | null, quote: string | null = '10 minutes') => ({ ...said(null, 'longer'), quote, file });
-    expect(passageWords(on('plan/new.md'), 'plan/new.md')).toBe('说的是完整的方案里这一段：');
+    expect(passageWords(on('plan/new.md'), 'plan/new.md')).toBe('说的是 spec 里的这一段：');
     expect(passageWords(on('plan/one.md'), 'plan/new.md')).toBe('说的是 plan/one.md 里这一段：');
     expect(passageWords(on('notes.md'), undefined)).toBe('说的是 notes.md 里这一段：');
     expect(passageWords(on(null), 'plan/new.md')).toBe('说的是这一段：');

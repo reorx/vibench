@@ -45,7 +45,7 @@ describe.concurrent('server.web_bind', () => {
     expect(value(h, key)).toBeUndefined();
     await configCommand(h.ctx, set, OPTIONS);
     expect(value(h, key)).toBe('192.168.1.5');
-    expect(h.io.stdout).toContain('vibench service restart server');
+    expect(h.io.stdout).toContain('~/.vibench/bin/vibench service restart server');
     await configCommand(h.ctx, ['set', key, '10.2.3.4'], { ...OPTIONS, yes: true });
     expect(value(h, key)).toBe('10.2.3.4');
     await configCommand(h.ctx, ['unset', key], OPTIONS);
@@ -76,8 +76,8 @@ describe.concurrent('devices.bind', () => {
     const h = await host();
     await configCommand(h.ctx, ['set', 'devices.bind', '100.101.102.103'], OPTIONS);
     expect(value(h, 'devices.bind')).toBe('100.101.102.103');
-    expect(h.io.stderr).toContain('vibench config set devices.public_url http://100.101.102.103:4631');
-    expect(h.io.stdout).toContain('vibench service restart server 之后生效');
+    expect(h.io.stderr).toContain('~/.vibench/bin/vibench config set devices.public_url http://100.101.102.103:4631');
+    expect(h.io.stdout).toContain('~/.vibench/bin/vibench service restart server 之后生效');
   });
 
   test('not an IP, or every address without --allow-any: refused, nothing written', async () => {
@@ -119,11 +119,14 @@ describe.concurrent('other keys', () => {
     expect(value(h, 'server.web_origin')).toBe('https://vibench.example');
   });
 
-  test('Antigravity 的路径和代理与 Claude 隔离，未设置时沿用 PATH 和直连', async () => {
+  test.each([
+    ['Antigravity', 'agy'],
+    ['Pi', 'pi'],
+  ])('%s 的路径和代理与 Claude 隔离，未设置时沿用 PATH 和直连', async (_name, agent) => {
     const h = await host();
     for (const [key, value] of [
-      ['agy_path', '/opt/agy'],
-      ['agy_proxy', 'http://localhost:7897'],
+      [`${agent}_path`, `/opt/${agent}`],
+      [`${agent}_proxy`, 'http://localhost:7897'],
     ] as const) {
       const name = 'dispatcher.' + key;
       await configCommand(h.ctx, ['set', name, value], OPTIONS);
@@ -134,10 +137,16 @@ describe.concurrent('other keys', () => {
       await configCommand(h.ctx, ['unset', name], OPTIONS);
       expect(readDispatcherToml(h.ctx.paths.dispatcherToml)).not.toHaveProperty(key);
     }
+    await configCommand(h.ctx, ['list'], OPTIONS);
+    expect(h.io.stdout).toContain(`dispatcher.${agent}_path = （在 PATH 中查找）  （dispatcher.toml）`);
+    expect(h.io.stdout).toContain(`dispatcher.${agent}_proxy = （没有设置，不走代理）  （dispatcher.toml）`);
     expect(readDispatcherToml(h.ctx.paths.dispatcherToml)).toMatchObject({ claude_proxy: 'none', token: 'tok_a' });
     await expect(
-      configCommand(h.ctx, ['set', 'dispatcher.agy_proxy', 'socks5://localhost:1080'], OPTIONS),
+      configCommand(h.ctx, ['set', `dispatcher.${agent}_proxy`, 'socks5://localhost:1080'], OPTIONS),
     ).rejects.toThrow('none 或 http(s)');
+    await expect(configCommand(h.ctx, ['set', `dispatcher.${agent}_path`, agent], OPTIONS)).rejects.toThrow(
+      '必须是绝对路径或以 ~/ 开头',
+    );
   });
 
   test('Codex 的路径：设了看得到，清掉回到自动查找；相对路径被拒绝，什么都不写', async () => {
@@ -168,7 +177,7 @@ describe.concurrent('other keys', () => {
     for (const value of ['~/nowhere/codex', path]) {
       await configCommand(h.ctx, ['set', key, value], OPTIONS);
       expect(h.io.stdout).toEndWith(
-        `已设置 ${key}。vibench service restart dispatcher（会结束进行中的会话，之后自动恢复） 之后生效。\n`,
+        `已设置 ${key}。~/.vibench/bin/vibench service restart dispatcher（会结束进行中的会话，之后自动恢复） 之后生效。\n`,
       );
       await configCommand(h.ctx, ['get', key], OPTIONS);
       expect(h.io.stdout).toEndWith(`${value}\n`);
@@ -187,7 +196,7 @@ describe.concurrent('other keys', () => {
       claude_proxy: 'http://127.0.0.1:7897',
       token: 'tok_a',
     });
-    expect(h.io.stdout).toContain('vibench service restart dispatcher');
+    expect(h.io.stdout).toContain('~/.vibench/bin/vibench service restart dispatcher');
     await expect(configCommand(h.ctx, ['set', CLAUDE_PROXY_KEY, 'socks5://127.0.0.1:1080'], OPTIONS)).rejects.toThrow(
       'none 或 http(s)',
     );

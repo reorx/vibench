@@ -2,6 +2,7 @@ import { and, asc, eq } from 'drizzle-orm';
 import type { Tx } from '../host.ts';
 import { type ArtifactRow, crdAssignments, crdEntries, type EntryRow, type TaskRow } from '../schema.ts';
 import { allTasks } from './tasks.ts';
+import { kept } from '../kept.ts';
 
 // What work an Artifact was submitted for (artifact-review.md, PRD point 4): the Task its Worker had in hand
 // then, the one given last when it had several; with none in hand, the last it was given. Never given one: how
@@ -22,6 +23,13 @@ const CLOSED = new Set<TaskRow['status']>(['done', 'dropped']);
  * given one before. Reads the Tasks and the assignments once.
  */
 export function taskInHand(tx: Tx, id: string): (worker: string, entry: number, at: string) => TaskRow | undefined {
+  const { tasks, assignments } = kept(tx, id, 'inHand', ['crdTasks', 'crdAssignments'], () => readInHand(tx, id));
+  return (worker, entry, at) => {
+    const given = assignments.filter((a) => a.worker === worker && a.entry < entry).map((a) => tasks.get(a.task)!);
+    return given.findLast((t) => !CLOSED.has(t.status) || t.statusSince > at) ?? given.at(-1);
+  };
+}
+function readInHand(tx: Tx, id: string) {
   const tasks = new Map(allTasks(tx, id).map((task) => [task.n, task]));
   const assignments = tx
     .select({ task: crdAssignments.task, worker: crdAssignments.worker, entry: crdAssignments.entry })
@@ -29,10 +37,7 @@ export function taskInHand(tx: Tx, id: string): (worker: string, entry: number, 
     .where(eq(crdAssignments.coordinatorId, id))
     .orderBy(asc(crdAssignments.entry))
     .all();
-  return (worker, entry, at) => {
-    const given = assignments.filter((a) => a.worker === worker && a.entry < entry).map((a) => tasks.get(a.task)!);
-    return given.findLast((t) => !CLOSED.has(t.status) || t.statusSince > at) ?? given.at(-1);
-  };
+  return { tasks, assignments };
 }
 
 /** What the sessions were sent is read only when a Worker had no Task. */

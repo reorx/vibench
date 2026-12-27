@@ -67,7 +67,7 @@ it('uses the saved check time for protection, keeps change time separate and doe
     d.on('device.check', c=>({kind:'result',name:c.name,ok:true,payload:{items:[]}}));
     d.on('agent.inspect', c=>({kind:'result',name:c.name,ok:true,payload:{agent:c.payload.agent,installed:false,authenticated:false,models:[]}}));
   }});
-  await waitFor(()=>s.runtime.db.select().from(deviceAgents).all().length===3,'automatic checks');
+  await waitFor(()=>s.runtime.db.select().from(deviceAgents).all().length===4,'automatic checks');
   const id = (await s.api.get('/api/devices')).body.devices[0].id;
   s.clock.advance(60_000); s.clock.freeze(); await d.heartbeat();
   const checked = (await s.api.post(`/api/devices/${id}/check`)).body.device;

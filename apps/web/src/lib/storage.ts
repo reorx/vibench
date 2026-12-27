@@ -343,6 +343,7 @@ const AGENT_FOLDERS: Record<string, string> = {
   claude: '~/.claude',
   codex: '~/.codex',
   agy: '~/.gemini/antigravity-cli',
+  pi: '~/.pi/agent',
 };
 
 export function agentRows(result: StorageResult): Array<{ name: string; detail: string; bytes: number | null }> {

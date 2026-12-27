@@ -87,6 +87,7 @@ describe('the start of an in-project Router', () => {
       interactive: false,
       mcpStrict: true,
       claudeRuntime: RUNTIME,
+      claudeTools: { search: true },
       mcpServers: [{ name: 'coordinator', url: `http://127.0.0.1:4620/mcp/${id}/router` }],
     });
     expect(payload.ensureCwd).toBeFalsy();

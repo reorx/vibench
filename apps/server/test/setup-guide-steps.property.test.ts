@@ -1,3 +1,4 @@
+import type { AgentId } from '@vibench/protocol';
 import { describe, expect, it } from '@vibench/test-kit';
 import { guideState, type Decisions, type Facts } from '../src/domain/setup-guide/steps.ts';
 import { fc } from './support/property.ts';
@@ -5,7 +6,7 @@ import { fc } from './support/property.ts';
 // 设置向导的七步 (kb/plans/2026-12-17-onboarding/setup-guide.md「什么时候算完成」，第 7 步见
 // kb/plans/2026-12-25-install-app/index.md).
 
-const AGENTS = ['claude', 'codex', 'agy'] as const;
+const AGENTS: readonly AgentId[] = ['claude', 'codex', 'agy'];
 
 const NOTHING: Facts = {
   permissionsGranted: null,
@@ -139,11 +140,11 @@ describe('guideState，任何事实和决定', () => {
     const order = fc.shuffledSubarray([...AGENTS], { minLength: 3 });
     fc.assert(
       fc.property(facts, decisions, order, (given, decided, names) => {
-        const rename = (agent: (typeof AGENTS)[number]) => names[AGENTS.indexOf(agent)]!;
+        const rename = (agent: AgentId) => names[AGENTS.indexOf(agent)]!;
         const renamed: Facts = {
           ...given,
           agents: given.agents.map(({ agent, ready }) => ({ agent: rename(agent), ready })),
-          coordinatorAgents: given.coordinatorAgents.map((agent) => rename(agent as (typeof AGENTS)[number])),
+          coordinatorAgents: given.coordinatorAgents.map(rename),
         };
         expect(guideState(renamed, decided)).toEqual(guideState(given, decided));
       }),

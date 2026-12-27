@@ -36,7 +36,7 @@ group: 上手
 也可以在 Mac 上新开终端运行这条命令，等提示出现后再粘贴（输入时不显示，不要把码写进命令参数）：
 
 ```sh
-vibench relay join
+~/.vibench/bin/vibench relay join
 ```
 
 ### 没收到邮件或加入失败
@@ -52,7 +52,7 @@ vibench relay join
 <!-- 事实：账号和数据只在原来那台 Mac 的库里，没有云端副本（troubleshooting.md「换一台 Mac」的出处） -->
 原来那台 Mac 上的账号、项目记录和 Coordinator 不会跟到新 Mac，新 Mac 要重新安装、另设用户名和密码，见[出问题怎么办 · 换一台 Mac](troubleshooting.md#换一台-mac)。官方中转的名额按下面处理。
 
-旧版用户请先升级并连上中转一次，让中转认出这台 Mac。若升级前已清除主机身份，或要更换 Mac，请用申请邮箱联系 `vibench-support@intake.llc`，由维护者撤销旧主机资格后再发新码。只在本机退出中转或卸载（包括 `vibench uninstall --full`）都不会释放原有中转名额，详见[卸载与数据位置](uninstall.md)。
+旧版用户请先升级并连上中转一次，让中转认出这台 Mac。若升级前已清除主机身份，或要更换 Mac，请用申请邮箱联系 `vibench-support@intake.llc`，由维护者撤销旧主机资格后再发新码。只在本机退出中转或卸载（包括 `~/.vibench/bin/vibench uninstall --full`）都不会释放原有中转名额，详见[卸载与数据位置](uninstall.md)。
 
 ## 配对
 
@@ -63,7 +63,7 @@ vibench relay join
 <!-- 事实：在手机上登记一把通行密钥；以后手机就用它登录（facts: U-phone-1、P4；PasskeySection.tsx:33「托管网页（在 iPhone 等设备上经中转使用）只能用通行密钥登录。」） -->
 按这几步把 iPhone 连上 Mac（顺序别颠倒）：
 
-1. 在 Mac 上打开配对二维码。可以在设置向导第 4 步里直接看，也可以去「登录」页点「连接新设备」。在终端运行 `vibench pair-link` 或 `vibench relay pair-link` 也能打印链接和二维码。
+1. 在 Mac 上打开配对二维码。可以在设置向导第 4 步里直接看，也可以去「登录」页点「连接新设备」。在终端运行 `~/.vibench/bin/vibench pair-link` 或 `~/.vibench/bin/vibench relay pair-link` 也能打印链接和二维码。
 2. 用 iPhone 相机扫码，在 Safari 打开页面后，先点「拷贝配对链接」（此时链接还没有用掉）。
 3. 点 Safari 的分享按钮，选「添加到主屏幕」。
 4. 从主屏幕打开 Vibench，点「通过链接配对」，粘贴刚才拷贝的链接，按提示在手机上登记一把通行密钥——以后手机就用这把通行密钥登录。
@@ -85,7 +85,7 @@ iPhone 上 Safari 和主屏幕 App 的存储是分开的：在 Safari 里配对�
 <!-- 事实：vibench status 会列出无人值守还要满足的条件（自动登录、不睡眠）（facts: C-setup-7、C-status） -->
 一切都在你的 Mac 上跑，手机只是连回来看和说话。Mac 关机或睡眠，Coordinator 就停了，手机也连不上，所以离开前让 Mac 开着、不睡眠。
 
-想确认这台 Mac 还有哪些条件没满足，在终端运行 `vibench status`：有未满足的条件（比如自动登录、不睡眠）时，末尾会以「要处理：」列出具体项；都满足时会显示「无人值守的条件都满足。」
+想确认这台 Mac 还有哪些条件没满足，在终端运行 `~/.vibench/bin/vibench status`：有未满足的条件（比如自动登录、不睡眠）时，末尾会以「要处理：」列出具体项；都满足时会显示「无人值守的条件都满足。」
 
 ## 传的内容谁看得到
 

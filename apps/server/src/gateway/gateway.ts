@@ -1,3 +1,4 @@
+import { currentOperation, type Recorder } from '@vibench/perf';
 import { timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
@@ -68,6 +69,7 @@ export type SessionsReply = Exclude<SessionsDownMessage, { claudeAuth: unknown }
 export type ClaudeApiKeyMessage = Extract<SessionsDownMessage, { claudeAuth: unknown }>;
 
 export interface GatewayOptions {
+  perf?: Recorder;
   /** The shared secret of dev's and the tests' dispatchers; without it only device tokens are taken. */
   secret?: string;
   helloTimeoutMs: number;
@@ -86,6 +88,7 @@ interface PendingCommand {
   name: CommandName;
   connection: Connection;
   timer: NodeJS.Timeout;
+  timing?: { tookMs?: number };
   settle(outcome: CommandOutcome<CommandName>): void;
 }
 
@@ -118,6 +121,7 @@ export class DispatcherGateway {
 
   constructor(options: GatewayOptions) {
     this.options = options;
+    options.perf?.register('hello');
   }
 
   /**
@@ -211,6 +215,35 @@ export class DispatcherGateway {
     payload: CommandPayload<Name>,
     timeoutMs = this.options.commandTimeoutMs,
   ): Promise<CommandOutcome<Name>> {
+    const perf = this.options.perf;
+    if (!perf) return this.dispatchCommand(deviceId, name, payload, timeoutMs);
+    const op = currentOperation();
+    const at = perf.now();
+    // Keep wire metadata local to this call. Domain callers only get the outcome.
+    const timing: { tookMs?: number } = {};
+    return this.dispatchCommand(deviceId, name, payload, timeoutMs, timing).then((result) => {
+      const ms = perf.now() - at;
+      perf.count('command', name, ms);
+      // Only the split is known, not which leg of the round trip accounted for the difference.
+      const own = Math.min(ms, timing.tookMs ?? ms);
+      op?.span('device', at - op.at, own, -1, name);
+      if (ms > own) op?.span('road', at - op.at + own, ms - own, -1, name);
+      if (!result.ok) {
+        const { code } = result.error;
+        const message = code === 'internal_error' ? 'dispatcher reported an unclassified error' : 'command failed';
+        perf.error(message, { operation: name, name, code });
+      }
+      return result;
+    });
+  }
+
+  private dispatchCommand<Name extends CommandName>(
+    deviceId: string,
+    name: Name,
+    payload: CommandPayload<Name>,
+    timeoutMs: number,
+    timing?: { tookMs?: number },
+  ): Promise<CommandOutcome<Name>> {
     const connection = this.online.get(deviceId);
     // A socket that is closing is still in the map until its close event arrives.
     if (!connection || connection.socket.readyState !== connection.socket.OPEN || !this.isFresh(connection)) {
@@ -231,7 +264,7 @@ export class DispatcherGateway {
           'Claude API 需要受保护的 Dispatcher 连接，请检查本机启动配置或子设备的 TLS 入口',
         ),
       );
-    const outcome = this.waitForCommand<Name>(command.id, name, connection, timeoutMs);
+    const outcome = this.waitForCommand<Name>(command.id, name, connection, timeoutMs, timing);
     this.send(connection, command);
     return outcome;
   }
@@ -241,6 +274,7 @@ export class DispatcherGateway {
     name: Name,
     connection: Connection,
     timeoutMs: number,
+    timing?: { tookMs?: number },
   ): Promise<CommandOutcome<Name>> {
     return new Promise((resolve) => {
       const timer = setTimeout(() => this.settle(id, failed('command_timeout', '等待 Dispatcher 答复超时')), timeoutMs);
@@ -248,6 +282,7 @@ export class DispatcherGateway {
         name,
         connection,
         timer,
+        timing,
         settle: resolve as PendingCommand['settle'],
       });
     });
@@ -345,10 +380,19 @@ export class DispatcherGateway {
         }
         return this.drop(connection, CLOSE_CODES.versionMismatch, `server speaks protocol version ${PROTOCOL_VERSION}`);
       }
-      const parsed = dispatcherMessageSchema.safeParse(frame);
-      if (!parsed.success) throw parsed.error;
-      kind = parsed.data.kind;
-      this.handle(connection, parsed.data);
+      const hello = raw?.kind === 'hello' ? this.options.perf?.begin('work', 'hello') : undefined;
+      try {
+        const parsed = dispatcherMessageSchema.safeParse(frame);
+        if (!parsed.success) throw parsed.error;
+        kind = parsed.data.kind;
+        if (hello) hello.run(() => this.handle(connection, parsed.data));
+        else this.handle(connection, parsed.data);
+      } finally {
+        if (hello) {
+          hello.span('hello', 0, hello.elapsed());
+          hello.end();
+        }
+      }
     } catch (error) {
       this.options.logger.warn('dropping dispatcher connection', {
         deviceId: connection.deviceId,
@@ -408,6 +452,7 @@ export class DispatcherGateway {
       this.options.logger.warn('result without a pending command', { id: result.id, name: result.name });
       return;
     }
+    if (pending.timing && result.name === pending.name) pending.timing.tookMs = result.tookMs;
     if (!result.ok) return this.settle(result.id, { ok: false, error: this.withoutStack(connection, result) });
     if (result.name !== pending.name) {
       const message = `expected a result for ${pending.name}, got one for ${result.name}`;
@@ -445,6 +490,7 @@ export class DispatcherGateway {
 
   /** Closes the connection and releases everything that hangs on it, without waiting for the peer. */
   private drop(connection: Connection, code: number, reason: string): void {
+
     connection.socket.close(code, reason);
     this.cleanUp(connection);
   }
@@ -464,7 +510,6 @@ export class DispatcherGateway {
     this.options.hooks.onDisconnect(deviceId);
   }
 }
-
 
 function failed(code: string, message: string): { ok: false; error: ProtocolError } {
   return { ok: false, error: { code, message } };

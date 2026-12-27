@@ -17,7 +17,7 @@ group: 查阅
 ### Coordinator
 <!-- 事实：你只跟它对话。它把一件事拆成 Task、派给 Worker、盯住进度，要你拿主意时来问你；一个 Coordinator 跟着一个目标走，可以跨几天，做完了结束它（foundation 01-overview.md「定位」；README 开头） -->
 <!-- 事实：它本身是一条你订阅的 Claude Code、Codex 或 Antigravity 会话（G1，链到 how-it-works.md） -->
-你只跟它对话。它负责把一件事拆成 Task、派给 Worker、盯住进度，要你拿主意时来问你；一个 Coordinator 跟着一个目标走，可以跨几天，做完了结束它。它本身是一条你订阅的 Claude Code、Codex 或 Antigravity 会话，详见[它是怎么运转的](how-it-works.md)。
+你只跟它对话。它负责把一件事拆成 Task、派给 Worker、盯住进度，要你拿主意时来问你；一个 Coordinator 跟着一个目标走，可以跨几天，做完了结束它。它本身是一条 Claude Code、Codex、Antigravity 或 Pi 的会话，详见[它是怎么运转的](how-it-works.md)。
 
 ### Worker
 <!-- 事实：Coordinator 为一块活开的一个 Agent，有自己的名字，名字说它在做什么；详述见 coordinator-ui.md（foundation 00-terms.md Worker、name） -->
@@ -31,7 +31,7 @@ Coordinator 为一块具体活开的一个 Agent，有自己的名字说明它�
 ### harness
 <!-- 贯穿：G1 -->
 <!-- 事实：Claude Code、Codex、Antigravity 这类 Agent 的命令行程序；Vibench 里每个 Coordinator 和 Worker 都是一条 harness 会话，用你自己的订阅（foundation 01-overview.md「两层」） -->
-Claude Code、Codex、Antigravity 这类 Agent 的命令行程序。Vibench 里每个 Coordinator 和 Worker 都是一条 harness 会话，用你自己的订阅额度。
+Claude Code、Codex、Antigravity、Pi 这类 Agent 的命令行程序。Vibench 里每个 Coordinator 和 Worker 都是一条 harness 会话，用你自己的订阅额度或 API Key。
 
 ## 一件活里的东西
 
@@ -122,7 +122,7 @@ Vibench 的首页，把所有项目里「等你处理」的事、正在做的 Co
 
 ### 准入码
 
-让 Mac 加入官方中转的凭证，首次使用须在 7 天内。在[调查页](/survey)填写调查、勾选同意说明并留下邮箱后，系统会安排把与邮箱绑定的准入码发到这个邮箱，也请留意垃圾邮件。拿到后在 Mac 设置向导第 4 步或「登录 → 连接新设备」里粘贴加入，也可以在终端运行 `vibench relay join`。一个邮箱限一台 Mac，仅限本人使用；请保密、不要转发。同一台 Mac 可用原码重新加入，取代旧登记，不另占名额。已加入的 Mac 重连时无需填码，换机需联系维护者撤旧再发，手机另行扫码配对。详见[在手机上用](phone.md)。
+让 Mac 加入官方中转的凭证，首次使用须在 7 天内。在[调查页](/survey)填写调查、勾选同意说明并留下邮箱后，系统会安排把与邮箱绑定的准入码发到这个邮箱，也请留意垃圾邮件。拿到后在 Mac 设置向导第 4 步或「登录 → 连接新设备」里粘贴加入，也可以在终端运行 `~/.vibench/bin/vibench relay join`。一个邮箱限一台 Mac，仅限本人使用；请保密、不要转发。同一台 Mac 可用原码重新加入，取代旧登记，不另占名额。已加入的 Mac 重连时无需填码，换机需联系维护者撤旧再发，手机另行扫码配对。详见[在手机上用](phone.md)。
 
 ### 排队
 
@@ -139,14 +139,14 @@ Vibench 的首页，把所有项目里「等你处理」的事、正在做的 Co
 ### 命令行客户端
 <!-- 事实：会话外使用、由账号批准的 vibench 命令行；vibench login 打印验证码和批准链接，不问用户名和密码（kb/docs/glossary.md「命令行客户端」；apps/cli/src/client-args.ts、login.ts） -->
 <!-- 事实：权限只读、读 + 创建、读 + 创建 + 启动，在「登录」页改名、改权限、撤销（apps/web/src/lib/cli-clients.ts；features/account/CliClientSection.tsx） -->
-在终端里让 Agent 或脚本读写 Vibench 的 `vibench` 命令行，比如看项目和 Issue、新建 Issue。运行 `vibench login` 会打印验证码和链接，在 Vibench 网页上批准后才能用；已批准的列在「登录」页，可以改权限或撤销。它不是用来登录网页的，也不问用户名和密码；只用网页和手机时不需要它。
+在终端里让 Agent 或脚本读写 Vibench 的 `vibench` 命令行，比如看项目和 Issue、新建 Issue。运行 `~/.vibench/bin/vibench login` 会打印验证码和链接，在 Vibench 网页上批准后才能用；已批准的列在「登录」页，可以改权限或撤销。它不是用来登录网页的，也不问用户名和密码；只用网页和手机时不需要它。
 
 ## 设置和运行
 
 ### 设置向导
 <!-- 事实：装好后在浏览器里走的七步：系统授权、Agent、默认配置、手机、第一个 Project、跑第一个 Coordinator、安装 App；和终端里的 vibench setup 不是一回事（kb/docs/glossary.md「设置向导」；facts: U-setup-1） -->
 <!-- 事实：没走完时菜单里有「设置向导」，首页有「设置还差 N 步」的卡片（facts: U-setup-5、U-setup-6） -->
-装完 Vibench 后在浏览器里走的七步（系统授权、Agent、默认配置、手机、第一个 Project、跑第一个 Coordinator、安装 App），和终端里的 `vibench setup` 不是一回事。没走完时，首页有「设置还差 N 步」的卡片，菜单里有「设置向导」。
+装完 Vibench 后在浏览器里走的七步（系统授权、Agent、默认配置、手机、第一个 Project、跑第一个 Coordinator、安装 App），和终端里的 `~/.vibench/bin/vibench setup` 不是一回事。没走完时，首页有「设置还差 N 步」的卡片，菜单里有「设置向导」。
 
 ### 系统授权
 <!-- 事实：macOS「隐私与安全性」里给 Vibench 的权限：完全磁盘访问、辅助功能、屏幕录制、控制其他 App、本地网络、开发者工具；记在 Vibench 名下（kb/docs/glossary.md「系统授权」；facts: U-perm-1…U-perm-7） -->
@@ -158,7 +158,7 @@ macOS「隐私与安全性」里给 Vibench（`Vibench.app`）的权限，包括
 
 ### 额度
 <!-- 事实：你那家订阅的用量限制；页面上写剩余；用完时 Claude、Codex 会等恢复后自己接着做，Antigravity 会停下来，要你点「重试」（kb/docs/glossary.md「额度」；facts: G2-2、U-quota；一律写按钮上的「重试」，已定 J2） -->
-你那家 Agent 订阅的用量限制，页面上会显示剩余。用完时 Claude Code 和 Codex 会等恢复后自动接着做；Antigravity 自动重试两次后停下来，等你回来点「重试」或「换一条会话再试」（手机端在可以换会话时只保留「换一条会话再试」）。
+你那家 Agent 订阅的用量限制，页面上会显示剩余（Pi 没有）。用完时 Claude Code 和 Codex 会等恢复后自动接着做；Antigravity 自动重试两次后停下来，等你回来点「重试」或「换一条会话再试」（手机端在可以换会话时只保留「换一条会话再试」）。
 
 ### 会话自己停了
 <!-- 意图：已定（J5）：这一条按用户看到的现象立词头，不用「空闲释放」当词头，也不当成界面词。要解决的困惑是「会话怎么自己停了」，用户会误以为出了故障。解释里说清这是正常的、回复就会恢复。 -->

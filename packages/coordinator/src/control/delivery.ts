@@ -159,7 +159,8 @@ export function pump(ctx: Ctx, coordinatorId: string): void {
 function plannedSwitch(ctx: Ctx, tx: Tx, coordinator: CoordinatorRow): SwitchReason | null {
   const session = ctx.router.describe(tx, coordinator.id);
   if (!session) return null;
-  if (coordinator.routerSwitch && (session.idle || session.inTurn)) return 'requested';
+  if (coordinator.routerSwitch && (session.idle || session.inTurn || coordinator.preference?.broadcast))
+    return 'requested';
   const { tokens } = routerContextLimit(ctx, coordinator, session.contextLimitOverride);
   if (session.idle && session.usedTokens !== null && session.usedTokens > tokens) return 'tokens';
   return null;
@@ -182,11 +183,7 @@ function cutShort(tx: Tx, coordinatorId: string): boolean {
 
 type Switched = SessionSwitchedContent['reason'];
 
-function newSessionMode(
-  tx: Tx,
-  coordinator: CoordinatorRow,
-  switched: Switched | null,
-): RouterMode {
+function newSessionMode(tx: Tx, coordinator: CoordinatorRow, switched: Switched | null): RouterMode {
   // A preference change takes effect on the next session. Legacy rows retain their switch rules.
   if (coordinator.preference || switched === 'requested') return coordinator.routerMode;
   return lastRouterSession(tx, coordinator.id)?.mode ?? coordinator.routerMode;
@@ -332,7 +329,10 @@ export function retry(ctx: Ctx, tx: Tx, coordinator: CoordinatorRow, via?: Attem
   const same =
     last?.sawTurnEnd && ctx.router.describe(tx, coordinator.id) !== null && ctx.router.usable(tx, coordinator.id);
   const planned = via === undefined && same ? plannedSwitch(ctx, tx, coordinator) : null;
-  const way = via ?? (same && !planned ? 'deliver' : 'replace');
+  const way =
+    coordinator.routerSwitch && coordinator.preference?.broadcast
+      ? 'replace'
+      : (via ?? (same && !planned ? 'deliver' : 'replace'));
   if (open) closeAttempt(tx, open, ctx.now());
   startAttempt(ctx, tx, coordinator, batch, way, planned);
   return way;
@@ -728,8 +728,7 @@ export function createReports(ctx: Ctx): RouterReports {
       // D245: reference-only entries alongside idle housekeeping do not make it a new decision.
       const substantive = inputs.some(
         (input) =>
-          input.expects !== 'info' &&
-          !(input.kind === 'system.event' && HOUSEKEEPING.includes(String(input.event))),
+          input.expects !== 'info' && !(input.kind === 'system.event' && HOUSEKEEPING.includes(String(input.event))),
       );
       const card = recapCalls(tx, key.coordinatorId, key.batch).find((r) => r.content.tool === 'write_recap')?.content
         .args as { headline: string } | undefined;

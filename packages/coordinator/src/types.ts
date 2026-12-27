@@ -1,3 +1,4 @@
+import type { GlobalPreview } from './host.ts';
 import type { GuidelineChange, PageKind, PageMark, PageResult } from '@vibench/prompts';
 import type { TaskRow } from './schema.ts';
 import type { BackgroundTaskDetail, OpenOptions } from '@vibench/sessions';
@@ -287,6 +288,7 @@ export type AttemptOutcome = 'replied' | 'failed' | 'uncertain' | 'interrupted';
 export interface UserMessageContent {
   recap?: true;
   overview?: true;
+  broadcastModel?: true;
   text: string;
   /**
    * session: said in the Worker's own session (the entry's to), for nobody but the two of them; not there:
@@ -405,6 +407,10 @@ export type RouterSwitched = 'none' | 'next' | 'now';
  * first time). For the user only (expects null), like the switch it leads to; who: router.
  */
 export interface SwitchRequestedContent {
+  broadcast?: Omit<GlobalPreview['targets'][number], 'id' | 'title'> & {
+    id: string;
+    mode: 'temporary' | 'restore';
+  };
   event: 'switch_requested';
   model?: AgentChoice & { model: string };
   followsFile?: true;

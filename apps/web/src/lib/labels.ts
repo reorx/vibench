@@ -59,7 +59,15 @@ const END_REASON: Record<string, string> = {
 
 /** The agent by its name: Claude Code when none is known (sessions from before the agent selection). */
 export const agentLabel = (agent: string | undefined) =>
-  agent === 'claude' || !agent ? 'Claude Code' : agent === 'codex' ? 'Codex' : agent === 'agy' ? 'Antigravity' : agent;
+  agent ? (Object.hasOwn(AGENT_LABELS, agent) ? AGENT_LABELS[agent]! : agent) : 'Claude Code';
+const AGENT_LABELS: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity', pi: 'Pi' };
+
+/**
+ * A model in words alone, no maker's mark beside it. Pi runs the models of other makers, whose names are those the
+ * other agents use, so its own name goes in front (Pi · Claude Opus 5.6); any other model's name is enough.
+ */
+export const modelInWords = (agent: string, model: string) =>
+  agent === 'pi' ? `${agentLabel(agent)} · ${model}` : model;
 
 export function issueStatusLabel(status: string): string {
   return ISSUE_STATUS[status] ?? status;

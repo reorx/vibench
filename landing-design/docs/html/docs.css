@@ -276,10 +276,10 @@ article blockquote { margin-inline: 0; border-left: 3px solid var(--track); padd
 article table { display: block; overflow-x: auto; border-collapse: collapse; font-size: 16px; }
 article :is(th,td) { padding: 8px 12px; border: 1px solid var(--seam); min-width: 6em; }
 article th { background: var(--ground); text-align: left; }
-article code { font-family: var(--mono-lp); }
+article code { overflow-wrap: anywhere; font-family: var(--mono-lp); }
 article :not(pre) > code { background: var(--ground); padding: 2px 5px; font-size: .88em; }
 article pre { overflow: auto; }
-article .cmd code { white-space: pre; word-break: normal; font-size: 14px; line-height: 1.65; }
+article .cmd code { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.65; }
 article mark { color: #ad251d; background: #ffefeb; }
 footer nav { margin-top: 52px; padding-top: 20px; border-top: 1px solid var(--seam); display: flex; gap: 16px; }
 footer small { display: block; color: var(--faded); }

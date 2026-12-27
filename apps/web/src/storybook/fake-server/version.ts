@@ -106,7 +106,7 @@ export function gatedApi(api: ApiClient, gate: VersionGate, stage: Stage): ApiCl
         }
         throw error;
       }
-      await gate.inspect(answered(stage, 200));
+      await gate.inspect(answered(stage, name === 'reportPerformance' ? 204 : 200, name));
       return result;
     };
   }
@@ -144,8 +144,11 @@ function refused(stage: Stage, client: { apiVersion: number; tunnelVersion: numb
   });
 }
 
-function answered(stage: Stage, status: number): Response {
-  return new Response(null, { status, headers: headersOf(stage) });
+function answered(stage: Stage, status: number, name?: string): Response {
+  const headers = headersOf(stage);
+  if (name && !/login|logout|passkey|pair|auth|reportPerformance/i.test(name))
+    headers['Server-Timing'] = 'handle;dur=0.00';
+  return new Response(null, { status, headers });
 }
 
 function readable(value: unknown): VersionInfo | undefined {

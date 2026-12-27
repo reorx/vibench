@@ -3,6 +3,7 @@ import { taskApprovalWarning, workerSummary, type WorkerSummary } from './board.
 import { workerRoleInstructions } from './roles.ts';
 import { USAGE_LIMIT_CONTINUE_PROMPT, CONTINUE_PROMPT } from '../blocks/resume.ts';
 import { heading } from '../render.ts';
+import { modelText } from './model-text.ts';
 import { consecutiveFailures } from './refusals.ts';
 import { USER_TALKED_TEXT } from './direct.ts';
 import { submittedReviewLines } from './reviews.ts';
@@ -99,7 +100,7 @@ export const workerAppend = (w: Identity) =>
     'Before you wait for something in the background, work out how long it normally takes, then make the wait print progress and end with a report shortly after that time, not at an outer limit. When you end a turn while it runs, state what you are waiting for, how long it normally takes and has taken so far, its latest progress with the time, and when to look again. Never use &, nohup or setsid to start something whose result you need: nothing will wake you, and Vibench cannot see it.',
     'Always include the Artifact version in replies and tool arguments (A3-1, A3-2). When the user says A3, use the latest version at the time of their message. Do not repeat the bare ID. ' +
       (submitsPlanPages(w)
-        ? 'Submit every design you write, and every plan as its plan page, even a draft not yet up for review;'
+        ? 'Submit every design you write, and every spec as its plan page, even a draft not yet up for review;'
         : 'Submit every plan or design you write, even a draft not yet up for review;') +
       ' a path alone is not enough. Submit any other file, such as a report, only when the user needs to open it. If a page or document already shows the result, do not also submit screenshots of it.' +
       // An independent check has its own rule for screenshots (roles.ts).
@@ -236,7 +237,7 @@ export function workerTurnText(
           ...(brief
             ? []
             : [
-                'The system found these in the reply; this turn wrote or changed them. If one is a plan or design, or the user needs to open it, have the Worker submit it.',
+                'The system found these in the reply; this turn wrote or changed them. If one is a spec or design, or the user needs to open it, have the Worker submit it.',
               ]),
         ]
       : []),
@@ -375,12 +376,7 @@ export function sessionSwitchedText(c: SessionSwitched, links: string[] = []): s
  * Agents' tools read it; never sent to the Router on its own.
  */
 export function switchRequestedText(model?: { agent: string; model: string; effort: string | null }): string {
-  if (model)
-    return (
-      'The user chose ' +
-      [model.agent, model.model, model.effort].filter(Boolean).join('/') +
-      ' for the new Router session.'
-    );
+  if (model) return 'The user chose ' + modelText(model) + ' for the new Router session.';
   return 'The user asked for a new session of the Router; it switches when the next batch is sent.';
 }
 

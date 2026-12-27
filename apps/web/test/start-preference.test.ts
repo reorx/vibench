@@ -14,7 +14,7 @@ import {
   spareWords,
   startSource,
 } from '../src/lib/start-preference.ts';
-import { agentDirectory } from '../src/storybook/fixtures.ts';
+import { agentDirectory, piEntry } from '../src/storybook/fixtures.ts';
 
 // The start options (kb/plans/2026-12-16-start-options/index.md): where the settings come from, what is
 // wrong with the files, and which settings the user changed for this start.
@@ -24,7 +24,7 @@ const entries = agentDirectory();
 const SONNET: CoordinatorModelChoice = { agent: 'claude', model: 'claude-sonnet-5-5', effort: null };
 const OPUS: CoordinatorModelChoice = { agent: 'claude', model: 'claude-opus-5-5', effort: 'high' };
 const sonnet: CoordinatorPreferredModel = { text: 'sonnet', choice: SONNET, problem: null };
-const opus: CoordinatorPreferredModel = { text: 'opus/high', choice: OPUS, problem: null };
+const opus: CoordinatorPreferredModel = { text: 'opus:high', choice: OPUS, problem: null };
 const gone = (text: string, problem: CoordinatorPreferredModel['problem']): CoordinatorPreferredModel => ({
   text,
   choice: null,
@@ -135,6 +135,16 @@ describe('配置从哪来 startSource', () => {
     expect(startSource(preference(source, states))).toMatchObject({ line, path, why });
   });
 
+  it.each(['temporary', 'restore'] as const)('广播 %s 不推断项目文件是否存在', (mode) => {
+    const p = preference('global', ['missing', 'ok']);
+    p.files = p.files.filter((file) => file.scope === 'global');
+    p.broadcast = { id: 'first', at: p.appliedAt, mode };
+    const source = startSource(p, true);
+    expect(source.line).toContain(mode === 'temporary' ? '当前使用临时副本' : '当前使用日常全局配置');
+    expect(source.line).toContain('重新读取后，优先用项目配置');
+    expect(source.why).not.toContain('没有项目');
+  });
+
   it('文件写错：写出哪份、第几行、在哪；被项目文件替换的全局文件坏了不提', () => {
     const problems = { project: ['第 2 行：roles: 应为列表', '第 5 行：router: 应为对象'] };
     expect(startSource(preference('global', ['invalid', 'ok'], problems)).faults).toEqual([
@@ -189,7 +199,7 @@ describe('这次改了哪几项 changedItems', () => {
   });
 
   it('文件里的模型都用不了：指定了就算', () => {
-    const none = { ...p, router: { ...p.router, models: [gone('opus-9/high', 'unknown_model')] } };
+    const none = { ...p, router: { ...p.router, models: [gone('opus-9:high', 'unknown_model')] } };
     expect(changedItems({ routerModel: SONNET }, none)).toEqual(['model']);
   });
 
@@ -205,16 +215,40 @@ describe('这次改了哪几项 changedItems', () => {
 
 describe('一份模型列表这次用哪个 modelRow', () => {
   it('第一个能用的；后面能用的是备选，用不了的写原因', () => {
-    const row = modelRow([gone('neon/high', 'unknown_model'), opus, sonnet]);
+    const row = modelRow([gone('neon:high', 'unknown_model'), opus, sonnet]);
     expect(row).toMatchObject({ kind: 'runs', choice: OPUS });
-    expect(spareWords(row, entries)).toBe('备选 Sonnet 5.5。跳过了 neon/high，这台设备上没有');
+    expect(spareWords(row, entries)).toBe('备选 Sonnet 5.5。跳过了 neon:high，这台设备上没有');
     expect(spareWords(modelRow([opus]), entries)).toBeUndefined();
+    const PI: CoordinatorModelChoice = { agent: 'pi', model: 'anthropic/claude-opus-5-6', effort: 'high' };
+    const pi: CoordinatorPreferredModel = { text: 'pi/anthropic/opus:high', choice: PI, problem: null };
+    expect(spareWords(modelRow([opus, pi]), [piEntry()])).toBe('备选 Pi · Claude Opus 5.6 high');
+  });
+
+  it('effort 还写在斜线后面的，写出要改成什么', () => {
+    const old = gone('sonnet/high', 'slash_effort');
+    expect(spareWords(modelRow([old, opus]), entries)).toBe('跳过了 sonnet/high，effort 要写在冒号后面，改成 sonnet:high');
+    expect(modelRow([old])).toMatchObject({ kind: 'none', text: 'sonnet/high · effort 要写在冒号后面，改成 sonnet:high' });
+  });
+
+  it('Pi 的几种原因', () => {
+    const why = (text: string, problem: CoordinatorPreferredModel['problem']) => modelRow([gone(text, problem)]);
+    const expected: [string, CoordinatorPreferredModel['problem'], string][] = [
+      ['pi/opsu', 'unknown_model', '这台设备上没有'],
+      ['pi/anthropic/opus', 'unknown_model', 'Pi 没有登录 anthropic，或者 anthropic 没有这个型号'],
+      ['pi/mini', 'ambiguous_model', '名称对得上几个不同系列的模型'],
+      ['pi/opus', 'ambiguous_provider', 'Pi 里几家供应商都有，要写明哪一家，如 pi/anthropic/opus'],
+      ['pi/opus:hgih', 'unsupported_effort', '不支持这个 effort'],
+      ['pi/opus/high', 'slash_effort', 'effort 要写在冒号后面，改成 pi/opus:high'],
+      ['pi/opus', 'agent_unavailable', 'Agent 不可用'],
+    ];
+    for (const [text, problem, words] of expected)
+      expect(why(text, problem)).toMatchObject({ kind: 'none', text: `${text} · ${words}` });
   });
 
   it('一个都用不了：写第一个的原文和原因；列表是空的说没有写', () => {
-    expect(modelRow([gone('opus-9/high', 'unknown_model'), gone('sol', 'claude_only')])).toMatchObject({
+    expect(modelRow([gone('opus-9:high', 'unknown_model'), gone('sol', 'claude_only')])).toMatchObject({
       kind: 'none',
-      text: 'opus-9/high · 这台设备上没有',
+      text: 'opus-9:high · 这台设备上没有',
     });
     expect(modelRow([])).toMatchObject({ kind: 'none', text: '没有写模型' });
   });

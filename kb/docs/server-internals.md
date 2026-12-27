@@ -39,6 +39,13 @@ tags:
 
 **升级还没确认时不开门**（`src/held.ts` 的 `HeldDoors`，`kb/plans/2026-12-23-in-app-update/transaction.md` T5、T6）：`VIBENCH_HELD_BY` 指的文件在启动时还在，Server 就只做到「能检查」：owner socket、浏览器入口、主端口照常监听，中转、直连、局域网、子设备入口都不开，定时工作（会话、Coordinator、通知、清理文件、检查更新）也不开始。这时可能还要退回旧版本，写进库的都会丢，删掉的文件回不来。每 250 毫秒看一次，文件没了就按平时的顺序打开其余的，不用重启。没有这个变量时启动顺序和以前完全一样，`test/startup-order.test.ts` 守着。
 
+**把旧写法的 `coordinator.yaml` 换成冒号**（`src/domain/config-notation.ts` 的 `ConfigNotation`，`kb/plans/2026-12-25-pi-support/notation.md`）：开门以后第一件事，等主设备连上就做，只有安装版做（`config.version` 有值）：dev 和 live 读同一份全局配置，dev 先换了，live 的旧版就读不出来。
+
+- 名单是全局那一份，加上主设备上没有删除的 Project 的。Project 的先发 `repo.validate`，只看它报不报授权的错，免得读文件时卡在系统弹窗上。读用 `fs.readBytes`，写用 `fs.replace`，中间被人改过就重新读，最多三次。
+- 表 `coordinator_config_rewrite` 只有一行，`remaining` 记做到哪里：`null` 还没换，`[]` 换完了、以后不再看，否则是没写进去的 `{ path, error }`，下次启动只试这几个。后来加的 Project 不换。
+- 读配置的（`host.configReady`）遇到正在换就等它，最多 10 秒，再照常读。
+- 库里存的设置（`crd_coordinators.preference`）由迁移 `coordinator_config_colon` 换，更新失败时跟着库一起恢复。命令行回滚时也看这个迁移在不在旧版的包里，来判断旧版认不认冒号，所以不要改它的名字。
+
 - HTTP：`http/held-gate.ts` 在所有路由之前，规则见 server-api「Web 接口版本」的「正在更新」。
 - Dispatcher：`gateway.ts` 收到 `hello` 时先问 `admits`，不是 `VIBENCH_LOCAL_DISPATCHER_ID` 就用 1013 断开。不能只看是不是回环连接：子设备可能经转发进来，来源也是 127.0.0.1。
 - 这时从 owner socket 加入中转或 `on` 只写进注册文件，开门时才连；`direct_set` 报 `direct_unavailable`。
@@ -54,7 +61,7 @@ tags:
 
 包里另有两个给 `vibench` 和构建脚本用的入口，参数写在各自文件开头。安装版经 `bin/vibench` 的隐藏入口运行它们（`__db-tools`、`__server-cli smoke`；`relay`、`set-user`、`session-stop`、`verification-remove`、`dev-to-live` 同样经 `__server-cli <名>`）；在 checkout 里和 `src/cli/` 的其他脚本一样用 `mise exec -- bun src/cli/<名>.ts` 运行。`dev-to-live`、`verification-remove` 只在作为主模块时自己运行，隐藏入口调它们导出的 `devToLive`、`verificationRemove`：
 
-- `src/cli/db-tools.ts`（逻辑在 `src/db/tools.ts`）：库的快照、完整性、迁移条数、在拷贝上试迁移（`migrate-check`；在二进制里必须给 `--migrations`，默认目录不存在时报 `usage`），以及 live 切换回退用的 `clear-device-token`：Server 停着时清掉领养给设备设的令牌，让旧形态的共享密钥重新能连。它要拿到 Server 的 owner 锁，锁的目录默认是库所在 `data/` 旁边的 `relay/`，别的布局用 `--state-dir`。
+- `src/cli/db-tools.ts`（逻辑在 `src/db/tools.ts`）：库的快照、完整性、迁移条数、一台设备上全部项目的目录（`project-paths`，回滚时换配置文件的写法用）、把设备库里一个 Agent 的会话记成已结束（`end-device-sessions`，退回不认识它的版本之前用，要先停下 Dispatcher）、在拷贝上试迁移（`migrate-check`；在二进制里必须给 `--migrations`，默认目录不存在时报 `usage`），以及 live 切换回退用的 `clear-device-token`：Server 停着时清掉领养给设备设的令牌，让旧形态的共享密钥重新能连。它要拿到 Server 的 owner 锁，锁的目录默认是库所在 `data/` 旁边的 `relay/`，别的布局用 `--state-dir`。
 - `src/cli/smoke.ts`（逻辑在 `src/smoke.ts`）：构建时对解出的包跑一次，用包自己的 `bin/vibench` 和迁移建空库、启动、应答（含 Web 的首页和一个静态文件），拦住打包弄坏的东西。
 
 ## 代码地图
@@ -65,7 +72,11 @@ tags:
 |---|---|
 | `main.ts`、`runtime.ts`、`config.ts` | 见上面「启动与安装版」。 |
 | `bus.ts` | `WebEventBus`：事务提交后给 Web 的推送事件（类型是 `@vibench/http` 的 `PushEvent`）。 |
-| `stalls.ts` | 主线程停顿的记录：定时器晚到就记一行，写明期间谁跑了多久。怎么读见 [server-cli](server-cli.md)「看 Server 的日志」。 |
+| `packages/perf/src/stalls.ts` | 主线程停顿的记录：定时器晚到就记一行，写明期间谁跑了多久。怎么读见 [server-cli](server-cli.md)「看 Server 的日志」。 |
+| `packages/perf/src/sampler.ts` | 设置了 `VIBENCH_PERF_DIR` 才启用采样。Bun 进程内的 inspector 每 10 秒换一段，停顿检查先取证再换段，至少 1 秒的停顿列出最多 10 段程序。采样不可用或设置 `VIBENCH_PERF_SAMPLER=off` 时写 `stack: null`。 |
+| `relay/rpc.ts`、`relay/host.ts`、`auth/owner-commands.ts` | 仅 owner socket 接收 `perf_record` 和 `perf_memory`，绕过变更设置的串行队列。录制复用采样器，独占 5 到 120 秒，停机取消等待，写完已取得的记录。对象计数取自 `heapStats`，不取堆快照。见 [录制和内存](performance.md#录制和内存)。 |
+| `runtime.ts`、`logger.ts`、`packages/perf/` | 安装版每分钟汇总请求、命令、工作、报错、SQL 和资源用量。每小时看一次库和最长 Thread，满 6 小时后等一个没有请求的分钟再数堆中对象。停机等正在处理的请求结束，写完最后一段和小时样本。 |
+| `http/app.ts`、`http/web-entry.ts`、`relay/{ingress,http-tunnel}.ts` | 请求从第一个中间件到发完或断开。用异步上下文归集 `db/statements.ts` 的查询和 `gateway/gateway.ts` 的命令。隧道上传从第一块正文算接收时间。登录后的普通 API 回答用 `Server-Timing` 传固定段名和毫秒数，隧道压缩后追加 `gzip`。发送用时只进本机记录。 |
 | `errors.ts`、`ids.ts`、`logger.ts` | `AppError`（要让 Web 看到的错误，别的一律 500）、带前缀的 ULID（`newId`）、日志。 |
 | `gateway/gateway.ts` | Dispatcher 网关（`DispatcherGateway`）：握手、心跳、命令与答复的配对（没有原始事件和确认，B10 删了）；设备上的会话发来的消息交给 `onSessionsMessage`，回答经 `sendSessionsMessage`（类型上发不了带 Key 的那种）。 |
 | `db/schema.ts`、`db/client.ts` | 表的定义；打开数据库、执行迁移（`openDatabase`）；只读打开（`openDatabaseReadOnly`，Bun 下也打得开没有 `-wal` 的 WAL 库）。迁移文件在 `drizzle/`。经 drizzle 执行的语句由 `db/statements.ts` 按 SQL 文本复用，同一段只预编译一次；`db.$client` 是连接本身，不经过它。WebSocket 的服务端和连中转的客户端都用 npm 的 `ws`，经包别名 `ws-npm` 引入：`maxPayload` 在帧进内存之前挡住超长帧，以 1009 关闭（Bun 换上的内置实现不认它）。 |
@@ -243,7 +254,7 @@ Reporter 与回报（Agent 的写入统一经过 Reporter 回报）：
 | `migration-drill.ts` | `pnpm migration:drill <库> <目录>`：把一个库拷进目录（`VACUUM INTO`，原库只读）、对拷贝跑迁移，打印外键和完整性检查、大小、每条带 `-- vibench:logs` 的语句改了几行。B9 的切换迁移对 live 的演练用它（`tmp/2026-12-07-runtime-layering/rl-p6-b9/drill/results.md`）。 |
 | `session-stop.ts`、`stop-session.ts` | `pnpm session:stop`。停会话只经运行中的 Server，与确认通过、取消共用停止路径，没有离线回退。`verification:remove` 不停会话（决定 32），选中的会话没停就拒绝，要先用它停。 |
 | `db-tools.ts`、`smoke.ts` | 安装版用的，见「启动与安装版」。 |
-| `sessions-real.ts` | `@vibench/sessions` 对着真实 claude、codex 的检查（`mise exec -- bun src/cli/sessions-real.ts [claude] [codex] [agy]`，参数和前提写在文件开头）：进程里起 Server、临时库和 `VIBENCH_HOME`，把 Dispatcher 编译进临时目录再起，MCP 服务挂在 Server 自己的地址上；送一句、用 MCP 的 `sleep` 撑住回合时再送一句、打断、停（`base`）；另有三个恢复场景（`kill`、`restart`、`agent`：会话在 `sleep` 里干活时杀脚本自己的 Dispatcher、正常重启它、按它在沙箱里的登记杀这条会话的 Agent 进程组）和 `resend`（一条空闲的会话连发三次输入，每次在下一次 `sessions.send` 的一个时机断开设备的连接：命令写出去之前、写出去之后答复之前、答复之后副本到之前；重连后查原生记录里这句话只有一次、设备库和副本里各一条 item、`input()` 是已送达；切断的逻辑在 `sessions-real-resend.ts`），`--scenarios` 选跑哪些，默认全跑。另有第 6 期 A7 的八个 Issue 会话场景，只跑 claude，逻辑在 `sessions-real-issue.ts`（会话都带 `policy.statusItems`、`retryStart`，像 Issue 的会话那样开）：`ask`（提问，原生回答；Dispatcher 被杀、提问 detached 后用消息回答）、`plan`（plan mode 交 plan，带批注发回，再交；停止后 plan 留着）、`compact`（压缩：`compacting` 起止、压缩条目、`turn_ended` 带 `compact`；压缩中的输入被设备拒绝为 `session_compacting`，压缩完成后重发能送到）、`tasks`（子 agent 留下的后台孤儿被停，`sleep 3607` 不在了）、`retry`（启动失败：每次失败各有一条 `start_failed`，下一次 send 启动成功；跑过回合的会话停掉后带 `fresh` 再送，Agent 不记得）、`forget`（设备库里标 detached、`as_secrets` 没了）、`cli`（`read_with_cli` 会话运行 `launch.cli` 指的替身命令行，Server 收到的是它的会话凭据；真的 `vibench` 现在不认包的会话，要等 B 步）、`image`（第一条消息带的图，Agent 说出左红右蓝）。值的部分（图片、回答、判定）由 `test/sessions-real-issue.test.ts` 守着。花用户自己的额度，只在改了包或接线时跑。读录下结果的几项检查（每个回合收了哪几条输入、输入自己的记录、MCP 请求）是 `sessions-real-checks.ts` 里的纯函数，存下的记录（输出目录的 `<agent>.inputs.json`、`events.jsonl`、`mcp.jsonl`）可以拿来重跑；`test/sessions-real-checks.test.ts` 用一次真实运行录下的值和改坏的变体守着它们，改了检查或期望值先跑它。只跑 codex 时不需要 Claude 代理。 |
+| `sessions-real.ts` | `@vibench/sessions` 对着真实 claude、codex 的检查（`mise exec -- bun src/cli/sessions-real.ts [claude] [codex] [agy] [pi]`，参数和前提写在文件开头）：进程里起 Server、临时库和 `VIBENCH_HOME`，把 Dispatcher 编译进临时目录再起，MCP 服务挂在 Server 自己的地址上；送一句、用 MCP 的 `sleep` 撑住回合时再送一句、打断、停（`base`）；另有三个恢复场景（`kill`、`restart`、`agent`：会话在 `sleep` 里干活时杀脚本自己的 Dispatcher、正常重启它、按它在沙箱里的登记杀这条会话的 Agent 进程组）和 `resend`（一条空闲的会话连发三次输入，每次在下一次 `sessions.send` 的一个时机断开设备的连接：命令写出去之前、写出去之后答复之前、答复之后副本到之前；重连后查原生记录里这句话只有一次、设备库和副本里各一条 item、`input()` 是已送达；切断的逻辑在 `sessions-real-resend.ts`），`--scenarios` 选跑哪些，默认全跑。另有第 6 期 A7 的八个 Issue 会话场景，只跑 claude，逻辑在 `sessions-real-issue.ts`（会话都带 `policy.statusItems`、`retryStart`，像 Issue 的会话那样开）：`ask`（提问，原生回答；Dispatcher 被杀、提问 detached 后用消息回答）、`plan`（plan mode 交 plan，带批注发回，再交；停止后 plan 留着）、`compact`（压缩：`compacting` 起止、压缩条目、`turn_ended` 带 `compact`；压缩中的输入被设备拒绝为 `session_compacting`，压缩完成后重发能送到）、`tasks`（子 agent 留下的后台孤儿被停，`sleep 3607` 不在了）、`retry`（启动失败：每次失败各有一条 `start_failed`，下一次 send 启动成功；跑过回合的会话停掉后带 `fresh` 再送，Agent 不记得）、`forget`（设备库里标 detached、`as_secrets` 没了）、`cli`（`read_with_cli` 会话运行 `launch.cli` 指的替身命令行，Server 收到的是它的会话凭据；真的 `vibench` 现在不认包的会话，要等 B 步）、`image`（第一条消息带的图，Agent 说出左红右蓝）。值的部分（图片、回答、判定）由 `test/sessions-real-issue.test.ts` 守着。花用户自己的额度，只在改了包或接线时跑。读录下结果的几项检查（每个回合收了哪几条输入、输入自己的记录、MCP 请求）是 `sessions-real-checks.ts` 里的纯函数，存下的记录（输出目录的 `<agent>.inputs.json`、`events.jsonl`、`mcp.jsonl`）可以拿来重跑；`test/sessions-real-checks.test.ts` 用一次真实运行录下的值和改坏的变体守着它们，改了检查或期望值先跑它。只跑 codex 时不需要 Claude 代理。 |
 
 用法见 [server-cli](server-cli.md)。
 

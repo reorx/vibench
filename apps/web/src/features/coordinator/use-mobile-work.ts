@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { useCoordinatorList } from '@/app/coordinator-queries.ts';
 import { paths } from '@/app/paths.ts';
+import { operations } from '@/lib/page-operations.ts';
 import { useStreamState } from '@/app/queries.ts';
 import type { CoordinatorDetail } from '@/lib/api/types.ts';
 import {
@@ -37,13 +38,14 @@ type Surface =
   | 'settings'
   | 'record'
   /** The windows of the commands (CommandPanel.tsx), and the list of those made before, over either. */
-  | 'recap'
-  | 'overview'
+  | CommandKey
   | 'history'
   /** The 「命令」 menu over the input. */
   | 'commands'
   /** 「搜索消息」, from the title menu or the tag back to its results. */
   | 'search'
+  /** 「会话详情」, over the title menu or the Worker's card. */
+  | 'makeup'
   | 'issue';
 interface EntryState {
   fromHome?: boolean;
@@ -61,7 +63,7 @@ export function stepsHome(state: unknown): number | null {
 /** The command whose window is open: on top, or under its history. */
 export function commandLayer(layers: readonly Surface[]): CommandKey | null {
   const layer = layers.at(-1) === 'history' ? layers.at(-2) : layers.at(-1);
-  return layer === 'recap' || layer === 'overview' ? layer : null;
+  return layer === 'recap' || layer === 'overview' || layer === 'broadcast_model' ? layer : null;
 }
 
 /** One browser entry per surface, one work entry for the entire round. No draft or message in history. */
@@ -241,6 +243,8 @@ export function useMobileWork(
     else void navigate(paths.coordinators(), { replace: true });
   });
   const workerPanel = (name: string | null, session?: number, replace = false) => {
+    if (!name) operations.cancel('worker');
+    else if (!replace) operations.begin('worker', name);
     if (!name && layers.at(-2) === 'workers') return close();
     open(
       name ? 'worker' : 'workers',
@@ -324,10 +328,12 @@ export function useMobileWork(
               item !== 'record' &&
               item !== 'recap' &&
               item !== 'overview' &&
+              item !== 'broadcast_model' &&
               item !== 'history' &&
               item !== 'commands' &&
               item !== 'decided' &&
               item !== 'search' &&
+              item !== 'makeup' &&
               item !== 'issue',
           ) ?? direct,
         layers,

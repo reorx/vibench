@@ -77,7 +77,7 @@ it('validates role overrides and starts in the chosen directory with only explic
   dispatcher.files.set(project.path + '/.agents/coordinator.yaml', {
     modifiedAt: new Date().toISOString(),
     bytes: new TextEncoder().encode(
-      'worker: {models: [sol/high]}\nroles: [{name: advisor, description: ordinary, models: [sonnet]}, {name: execute, description: build, models: [sol/high]}]',
+      'worker: {models: [sol:high]}\nroles: [{name: advisor, description: ordinary, models: [sonnet]}, {name: execute, description: build, models: [sol:high]}]',
     ),
   });
   expect(coordinators.list()).toEqual([]);

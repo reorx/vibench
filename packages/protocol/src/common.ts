@@ -52,6 +52,10 @@ import { z } from 'zod';
  * 40: fs.create makes a new file on the device and never changes one that is there.
  * 41: remove repo.prepare after the last server caller was retired.
  * 42: device permissions.
+ * 58: pi (the Pi coding agent) is an agent, like agy in 34; fs.replace changes a file that is there.
+ * 57: sessions.context reads a breakdown of the current window.
+ * 56: command execution time and on-demand device diagnostics.
+ * 55: sessions.open can select Claude tools. An older dispatcher would silently ignore that selection.
  * 54: monitor.state names the busiest member of each process group: busyCommand and busyStartedAt.
  * 53: fs.places, fs.folders, fs.recentFolders, fs.createFolder, dialog.chooseFolder, dialog.close and worktree.repair:
  *     choosing the folder of a Project, and choosing it again after it was moved.
@@ -66,7 +70,7 @@ import { z } from 'zod';
  * 44: repo.validate reports the directory and optional repository root.
  * 43: repo.commits across local branches by author date.
  */
-export const PROTOCOL_VERSION = 54;
+export const PROTOCOL_VERSION = 58;
 
 /** Opaque identifier. The side that creates it picks the format. */
 export const idSchema = z.string().min(1);
@@ -112,6 +116,8 @@ export const ERROR_CODES = [
   'not_a_file',
   /** fs.create, fs.createFolder: something is at the path already, be it a symbolic link that leads nowhere. Nothing was written. */
   'file_exists',
+  /** fs.replace: the file does not have the sha256 the command names. Nothing was written. */
+  'file_changed',
   /** dialog.chooseFolder: this device has a folder window open already. */
   'dialog_open',
   'not_a_git_repo',
@@ -180,7 +186,7 @@ export const ERROR_CODES = [
 export type ErrorCode = (typeof ERROR_CODES)[number];
 export type ProtocolError = z.infer<typeof errorSchema>;
 
-export const agentIdSchema = z.enum(['claude', 'codex', 'agy']);
+export const agentIdSchema = z.enum(['claude', 'codex', 'agy', 'pi']);
 export type AgentId = z.infer<typeof agentIdSchema>;
 export type JsonObject = z.infer<typeof jsonObjectSchema>;
 export const resumeHandleSchema = z.object({ agent: agentIdSchema, agentSessionId: z.string().min(1) });

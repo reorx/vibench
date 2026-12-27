@@ -23,7 +23,7 @@ const IDENTITY = ['id', 'owner', 'deviceId'];
 const time = fc.integer({ min: 0, max: 7200 }).map((s) => new Date(Date.UTC(2026, 11, 1, 8) + s * 1000).toISOString());
 const words: Record<string, fc.Arbitrary<unknown>> = {
   status: fc.constantFrom('starting', 'running', 'ended'),
-  agent: fc.constantFrom('claude', 'codex', 'agy'),
+  agent: fc.constantFrom('claude', 'codex', 'agy', 'pi'),
 };
 /** The JSON columns whose insides the reads look at; any other gets an object with a time in it. */
 const shapes: Record<string, fc.Arbitrary<unknown>> = {

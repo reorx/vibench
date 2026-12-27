@@ -1,6 +1,10 @@
 import { loadavg } from 'node:os';
-import type { Logger } from './logger.ts';
+import { currentOperation } from './context.ts';
 import { type Usage, usage } from './rusage.ts';
+
+interface Logger {
+  warn(message: string, fields?: Record<string, unknown>): void;
+}
 
 // Everything the Server does runs on one thread, and SQLite reads are synchronous: while one thing runs, all others
 // wait. A timer sees that it came late; what ran in between has said its name here, so the log line says who it was.
@@ -13,6 +17,8 @@ const LISTED = 8;
 
 /** Work that has begun. The name is asked for only when it is needed: it may be known only then. */
 interface Work {
+  request: boolean;
+  owner?: ReturnType<typeof currentOperation>;
   name: string | (() => string);
   from: number;
 }
@@ -38,7 +44,35 @@ export interface StallLine {
   open: string[];
 }
 
+type Claim = (from: number, ms: number, name: string, owner: Work['owner']) => void;
+
 export class StallWatch {
+  private busy = 0;
+  private claim?: Claim;
+  private completed?: (name: string, ms: number, owner: Work['owner']) => void;
+  private checked?: (line?: StallLine) => void;
+
+  onWork(listener: typeof this.completed): void {
+    this.completed = listener;
+  }
+
+  get busyMs(): number {
+    return this.busy;
+  }
+
+  /** The same monotonic clock as the claimed intervals. */
+  time(): number {
+    return this.now();
+  }
+
+  onClaim(listener: Claim | undefined): void {
+    this.claim = listener;
+  }
+
+  onCheck(listener: ((line?: StallLine) => void) | undefined): void {
+    this.checked = listener;
+  }
+
   private readonly logger: Logger;
   private readonly now: () => number;
   private readonly open = new Set<Work>();
@@ -74,8 +108,8 @@ export class StallWatch {
    * Names what runs until the returned function is called. It may wait in between: at its end it gets the time since
    * its beginning that nothing else has claimed, and none from before the timer last came on time.
    */
-  begin(name: Work['name']): () => void {
-    const work = { name, from: this.advance() };
+  begin(name: Work['name'], request = false, owner?: Work['owner']): () => void {
+    const work = { name, request, from: this.advance(), owner: owner ?? (this.claim && currentOperation()) };
     this.open.add(work);
     return () => this.end(work);
   }
@@ -94,19 +128,24 @@ export class StallWatch {
   check(): void {
     const now = this.advance();
     const ms = now - this.checkedAt - EVERY_MS;
-    if (ms >= LATE_MS) this.logger.warn('main thread stalled', { ...this.line(ms) });
+    const line = ms >= LATE_MS ? this.line(ms) : undefined;
+    if (line) this.logger.warn('main thread stalled', { ...line });
     this.reset(now);
+    this.checked?.(line);
   }
 
   private end(work: Work): void {
     if (!this.open.delete(work)) return;
     this.advance();
+    const name = nameOf(work);
     let ms = 0;
     for (let last = this.unclaimed.at(-1); last && last.from >= work.from; last = this.unclaimed.at(-1)) {
+      this.claim?.(last.from, last.ms, name, work.owner);
       ms += last.ms;
       this.unclaimed.pop();
     }
-    const name = nameOf(work);
+    this.busy += ms;
+    if (!work.request) this.completed?.(name, ms, work.owner);
     const total = this.claimed.get(name) ?? { ms: 0, count: 0 };
     this.claimed.set(name, { ms: total.ms + ms, count: total.count + 1 });
   }

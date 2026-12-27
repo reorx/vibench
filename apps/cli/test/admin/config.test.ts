@@ -411,6 +411,7 @@ describe('serverEnv', () => {
       VIBENCH_DIRECT_PORT: '4632',
       VIBENCH_WEB_DIST: '/h/current/web',
       VIBENCH_DB_PATH: '/h/data/vibench.sqlite',
+      VIBENCH_PERF_DIR: '/h/logs/perf',
       VIBENCH_RELAY_STATE_DIR: '/h/relay',
       VIBENCH_RESOURCE_DIR: '/h/current/server',
       VIBENCH_DEVICE_BINARIES_DIR: '/h/device-binaries/0.16.0-local.202611131200',

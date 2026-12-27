@@ -9,6 +9,7 @@ it('renders a work rule refusal without logging a tool fault', async () => {
         name: 'probe',
         args: z.object({}),
         description: 'test',
+        scope: 'local',
         sideEffect: true,
         handler(tx, { caller }) {
           availableTask(tx, caller.coordinatorId, 7);

@@ -154,6 +154,6 @@ it('a removed device is still pushed with its agents', async () => {
   const stream=await openStream(s.server);
   expect((await s.server.api.delete('/api/devices/dsp_sub')).status).toBe(204);
   const pushed = await stream.waitForEvent('device.updated', (e) => e.device.id === 'dsp_sub' && e.device.removed);
-  expect(pushed.device.agents.map((a: any) => a.agent)).toEqual(['claude', 'codex', 'agy']);
+  expect(pushed.device.agents.map((a: any) => a.agent)).toEqual(['claude', 'codex', 'agy', 'pi']);
   await stream.close();
 });

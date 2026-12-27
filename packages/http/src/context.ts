@@ -1,3 +1,5 @@
+import type { AgentId } from './common.ts';
+
 export interface ContextSession {
   id: string;
   name: string;
@@ -56,3 +58,46 @@ export interface ContextSearch {
   before?: string;
   briefOnly?: boolean;
 }
+
+/** One thing that was in the context before the work began. `loaded` false: it takes its room at its first use. */
+export interface ContextStartPart {
+  kind: 'system' | 'tools' | 'instructions';
+  /** As the device names it: a tool, a file's path, or what a total is of (`system_tools`). */
+  name: string;
+  tokens: number;
+  loaded: boolean;
+}
+export interface ContextToolReturns {
+  name: string;
+  calls: number;
+  tokens: number;
+  /** At most three, the largest first; `text` is the call in a line, empty without arguments. */
+  largest: { text: string; tokens: number }[];
+}
+/**
+ * API 216: what the context of a session holds, counted on its device at the request. `available` alone has the
+ * parts, which add up to `usedTokens`; the other states say why there are none.
+ */
+export type ContextMakeup = {
+  agent: AgentId;
+  model: string | null;
+  effort: string | null;
+  device: { id: string; name: string };
+  windowTokens: number | null;
+} & (
+  | {
+      state: 'available';
+      usedTokens: number;
+      /** Empty `parts`: only the total is known. */
+      start: { tokens: number; parts: ContextStartPart[] };
+      input: number;
+      output: number;
+      /** What stands for the time before a compaction. */
+      summary: number;
+      tools: ContextToolReturns[];
+    }
+  | {
+      state: 'offline' | 'timeout' | 'failed' | 'missing' | 'expired' | 'empty' | 'compacted' | 'unsupported';
+      usedTokens: number | null;
+    }
+);

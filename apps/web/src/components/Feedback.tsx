@@ -350,7 +350,7 @@ function Preview({ initial, read, ask, close }: { initial: Snapshot; read: Read;
                   <details>
                     <summary>需要 Mac 上的诊断信息？</summary>
                     <small>
-                      在 Mac 终端运行 <code>vibench diagnostics</code>。需要最近的主机事件时，加上 <code>--events</code>
+                      在 Mac 终端运行 <code>~/.vibench/bin/vibench diagnostics</code>。需要最近的主机事件时，加上 <code>--events</code>
                       。检查后只复制两条标记之间的内容，和网页摘要贴在同一封邮件里。
                     </small>
                   </details>

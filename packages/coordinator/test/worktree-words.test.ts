@@ -57,7 +57,13 @@ it('what the tools and reads return', async () => {
     said.push(block(`${by}: ${tool} ${JSON.stringify(args)}`, result.ok ? result.text : `(rejected) ${result.reason}`));
   };
   const task = { title: 'Export page', content: 'The page that exports.' };
-  await say('open_worker', { name: 'coder', message: 'go', new_worktree: 'export-page', new_task: task });
+  await say('open_worker', {
+    name: 'coder',
+    message: 'go',
+    new_worktree: 'export-page',
+    new_task_title: task.title,
+    new_task_content: task.content,
+  });
   await say('open_worker', { name: 'checker', message: 'go', worktree: 'export-page' });
   git.work('vibench/export-page', { ahead: 3, dirty: 1 });
   const second = await open('Second');
