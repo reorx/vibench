@@ -66,6 +66,33 @@ function processOf({ host }: Pick<Ctx, 'host'>, worker: NonNullable<ReturnType<t
   const sample = worker.status === 'active' && session ? host.sessionProcess?.(session.sessionId) : null;
   return sample ? { ...sample, sampledMs: host.now().getTime() - Date.parse(sample.at) } : undefined;
 }
+
+/** Tasks as a list has them. */
+export function taskRows(
+  tx: Tx,
+  id: string,
+  tasks: ReturnType<typeof boardTasks>,
+  approvals?: ReturnType<typeof staleTaskApprovals>,
+) {
+  const blockers = taskBlockers(tx, id);
+  return tasks.map((t) => ({
+    ...t,
+    blockers: blockers.get('T' + t.n),
+    title: firstSentence(t.title),
+    note: taskNotes(tx, id, t.n, 1)[0]?.text,
+    staleApproval: approvals?.get(t.n),
+  }));
+}
+
+/** Workers as a list has them. */
+export function workerRows(tx: Tx, id: string, workers: ReturnType<typeof readWorkers>) {
+  return workers.map((w) => ({
+    ...w,
+    takenOver: !!w.takeover,
+    tasks: assignedWorkerTasks(tx, id, w.name).map((t) => t.n),
+  }));
+}
+
 export function listBoard(
   ctx: Pick<Ctx, 'host' | 'limits'>,
   tx: Tx,
@@ -85,7 +112,6 @@ export function listBoard(
     case 'tasks': {
       const approvals = forStatus ? staleTaskApprovals(tx, id) : undefined;
       const tasks = boardTasks(tx, id);
-      const blockers = taskBlockers(tx, id);
       const finished = (t: (typeof tasks)[number]) => t.status === 'done' || t.status === 'dropped';
       const done = forStatus
         ? tasks.filter(finished).sort((a, b) => b.statusSince.localeCompare(a.statusSince) || b.n - a.n)
@@ -95,13 +121,7 @@ export function listBoard(
       return composeBoardList({
         kind: what,
         finished: { shown: latest.length, total: done.length },
-        rows: shown.map((t) => ({
-          ...t,
-          blockers: blockers.get('T' + t.n),
-          title: firstSentence(t.title),
-          note: taskNotes(tx, id, t.n, 1)[0]?.text,
-          staleApproval: approvals?.get(t.n),
-        })),
+        rows: taskRows(tx, id, shown, approvals),
       });
     }
     case 'questions':
@@ -142,12 +162,10 @@ export function listBoard(
     case 'workers':
       return composeBoardList({
         kind: what,
-        rows: readWorkers(ctx, tx, id, archived).map((w) => ({
+        rows: workerRows(tx, id, readWorkers(ctx, tx, id, archived)).map((w) => ({
           ...w,
-          takenOver: !!w.takeover,
           // The Status is read for the whole: a sample is for who looks at the Workers.
           processGroup: forStatus ? undefined : processOf(ctx, w),
-          tasks: assignedWorkerTasks(tx, id, w.name).map((t) => t.n),
         })),
       });
   }

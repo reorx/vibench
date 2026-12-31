@@ -1,6 +1,16 @@
 import { Maximize2, Minimize2 } from 'lucide-react';
 import { Dialog } from 'radix-ui';
-import { type ComponentProps, type RefObject, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import {
+  type ComponentProps,
+  createContext,
+  type RefObject,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import { cn } from 'cn';
 import { Button } from '@/components/ui/button';
 import { ViewerLayerContext } from '@/features/sidebar/viewer-layer.ts';
@@ -11,9 +21,11 @@ import { drawerEscape } from '@/lib/deck-issues.ts';
 
 export type ViewerPlace = 'page' | 'window';
 
-/** For a file opened from `node`: over a dialog it covers that too. */
-export const placeOver = (node: Element | null): ViewerPlace =>
-  node?.closest('[role="dialog"], [role="alertdialog"]') ? 'window' : 'page';
+/** For a file opened from `node`: over a dialog that covers the window it covers that too. */
+export const placeOver = (node: Element | null): ViewerPlace => {
+  const dialog = node?.closest('[role="dialog"], [role="alertdialog"]');
+  return dialog && !dialog.closest('.mn-viewer') ? 'window' : 'page';
+};
 
 /** Covering the window or not, where there is a choice. */
 export interface ViewerSize {
@@ -64,6 +76,28 @@ function leftField(viewer: HTMLElement | null): boolean {
 }
 
 /**
+ * For a dialog that is not a modal one: the button pressed can be gone after it (「看最新版」), and the keys are the
+ * dialog's still. A modal one sees to it itself.
+ */
+export function useHeldFocus(panel: RefObject<HTMLElement | null>, on: boolean) {
+  useEffect(() => {
+    if (!on || !panel.current) return;
+    const held = new MutationObserver((changes) => {
+      if (document.activeElement !== document.body || !changes.some(({ removedNodes }) => removedNodes.length)) return;
+      panel.current?.focus({ preventScroll: true });
+    });
+    held.observe(panel.current, { childList: true, subtree: true });
+    return () => held.disconnect();
+  }, [on, panel]);
+}
+
+/**
+ * For a picture shown large over a viewer in the layer (features/coordinator/PictureDialog.tsx): puts the viewer out of
+ * reach, until what this returns is called. null: over no such viewer.
+ */
+export const UnderPictureContext = createContext<(() => () => void) | null>(null);
+
+/**
  * The viewer's own dialog. Beside the sidebar it is not a modal one, for that is to be pressed: the layout puts the
  * page under it out of reach instead, and what is pressed outside does not close it. Escape does one thing at a time:
  * what is open in it, then a field, then its size, and closes it last.
@@ -89,16 +123,12 @@ export function ViewerDialog({
   // a preview's button in a plan), without scrolling to it: nothing scrolled while the viewer was open, and the page
   // stays where the reader left it (an opener half out of what is seen would be brought into it).
   const opener = useRef(document.activeElement);
-  // The button pressed can be gone after it (「看最新版」): the keys are the viewer's still. A modal one sees to it itself.
-  useEffect(() => {
-    if (!at.inPage || !panel.current) return;
-    const held = new MutationObserver((changes) => {
-      if (document.activeElement !== document.body || !changes.some(({ removedNodes }) => removedNodes.length)) return;
-      panel.current?.focus({ preventScroll: true });
-    });
-    held.observe(panel.current, { childList: true, subtree: true });
-    return () => held.disconnect();
-  }, [at.inPage, at.element, panel]);
+  useHeldFocus(panel, at.inPage && at.element !== null);
+  const [under, setUnder] = useState(false);
+  const cover = useCallback(() => {
+    setUnder(true);
+    return () => setUnder(false);
+  }, []);
   if (at.element === null) return null;
   return (
     <Dialog.Root open modal={!at.inPage} onOpenChange={(open) => !open && onClose()}>
@@ -124,9 +154,10 @@ export function ViewerDialog({
             if (!drawerEscape(event) || onEscape?.() || leftField(panel.current) || at.shrink()) event.preventDefault();
           }}
           className={cn(at.className, className)}
+          inert={under}
           {...content}
         >
-          {children}
+          <UnderPictureContext value={at.inPage ? cover : null}>{children}</UnderPictureContext>
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

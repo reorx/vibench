@@ -177,6 +177,35 @@ it('每秒的检查只从索引里取要处理的条目，不把 Thread 读一�
     });
 });
 
+it('有问题等用户时，用户最后说话的时间沿索引逐个 Coordinator 查，不扫全部条目', async () => {
+  const w = await scripted({ clockEveryMs: 0 });
+  const id = w.create();
+  w.create();
+  w.say(id, 'go');
+  await w.settle();
+  const question = { question: 'Which?', impact: 'Waits.', options: [{ name: 'a' }, { name: 'b' }], recommend: 'a' };
+  expect(w.call(w.router.unplayed()[0]!, 'ask_user', { questions: [question] }).ok).toBe(true);
+  await w.settle();
+
+  const plans = executedDuring(() => w.coordinators.tick())
+    .filter((query) => query.includes('crd_entries') && query.includes('max('))
+    .map((query) => ({
+      query,
+      plan: w.client
+        .prepare(`EXPLAIN QUERY PLAN ${query}`)
+        .all()
+        .map((row) => String(row.detail)),
+    }));
+
+  const words = plans.filter(({ query }) => query.includes('from "crd_coordinators"'));
+  expect(words).toHaveLength(1);
+  // One seek for each of the two kinds, walked back from the latest entry.
+  expect(words[0]!.plan.filter((detail) => detail.includes('crd_entries'))).toEqual(
+    Array(2).fill('SEARCH crd_entries USING INDEX crd_entries_kind (coordinator_id=? AND kind=?)'),
+  );
+  expect(plans.filter(({ plan }) => plan.some((detail) => detail.startsWith('SCAN crd_entries')))).toEqual([]);
+});
+
 it('交回、静音、审阅、输入和批次按绑定后的条件查索引，和原顺序一致', async () => {
   const t = await directWorld({ task: true, idleRemindMs: 10_000 });
   const { w, id } = t;

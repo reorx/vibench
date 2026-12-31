@@ -612,10 +612,14 @@ export function CoordinatorWorkPage({
     if (mobile?.layer === 'viewer') setLayered(true);
   }, [mobile?.layer]);
   const phonePage = useRef<HTMLDivElement>(null);
-  /** Opened from a dialog over the page, it covers that too; the details of a record give way to it instead. */
+  /**
+   * Opened from a dialog over the window, it covers that too. A dialog of the page it only lies over (PageDialog.tsx),
+   * and the details of a record give way to it.
+   */
   const [place, setPlace] = useState<ViewerPlace>('page');
   const showFile = (value: Viewing) => {
-    setPlace(!records.dialog && underDialog((mobile ? phonePage : rails.page.ref).current) ? 'window' : 'page');
+    const over = mobile ? underDialog(phonePage.current) : !!rails.page.ref.current?.closest('[aria-hidden="true"]');
+    setPlace(!records.dialog && over ? 'window' : 'page');
     setViewing(value);
     setLayered(!!mobile);
     // Closed, it leaves the reader where the sheet of the files was opened.
@@ -955,6 +959,7 @@ export function CoordinatorWorkPage({
               index={visible.index}
               onIndex={(index) => setViewing({ ...visible, index })}
               onClose={close}
+              place={place}
             />
           )}
           {visible?.kind === 'draft' && <LocalFile view={visible.file} place={place} onClose={close} />}

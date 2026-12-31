@@ -13,6 +13,7 @@ import { artifacts } from '@/app/runtime.ts';
 import { useMediaQuery, WIDE_SCREEN } from '@/components/use-media-query.ts';
 import { ONLY_DOWNLOAD, usePreview } from '@/features/files/hosted-files.tsx';
 import { laid, type Place, sameScale, type Size, slidBy, stepTo } from '@/lib/large-picture.ts';
+import { PictureDialog } from './PictureDialog.tsx';
 import './acceptance-page.css';
 
 // A picture of an acceptance page (AcceptancePage.tsx): in its item, and large over the viewer. On the hosted page
@@ -128,7 +129,7 @@ export interface LargePicture {
 }
 
 /**
- * Pictures that belong together, one at a time over the viewer: fitted to the window, or at their own size once
+ * Pictures that belong together, one at a time over the viewer: fitted to its place, or at their own size once
  * pressed. The others are a press away at the sides, with the arrow keys, or with a finger. A press on the shadow round
  * the picture closes the layer, and only the layer. `title`: for pictures that have none of their own.
  */
@@ -154,27 +155,22 @@ export function PictureLayer({
     step(event.key === 'ArrowLeft' ? -1 : 1);
   };
   return (
-    <Dialog.Root open onOpenChange={(open) => !open && onClose()}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-[60] bg-[oklch(0.15_0.02_220/0.75)]" />
-        <Dialog.Content data-annotation-ui aria-describedby={undefined} className="ap-large" onKeyDown={keys}>
-          <div className="ap-large-head">
-            <Dialog.Title>{pictures[at]!.title ?? title}</Dialog.Title>
-            {count < 2 ? null : names.length === count ? (
-              <Switch names={names} at={at} onAt={onAt} />
-            ) : (
-              <span className="ap-large-count">
-                {at + 1} / {count}
-              </span>
-            )}
-            <Dialog.Close className="ap-large-shut" aria-label="关闭大图">
-              <X aria-hidden />
-            </Dialog.Close>
-          </div>
-          <Turning pictures={pictures} at={at} onStep={step} onClose={onClose} />
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+    <PictureDialog veil="bg-[oklch(0.15_0.02_220/0.75)]" onKeyDown={keys} onClose={onClose}>
+      <div className="ap-large-head vw-head">
+        <Dialog.Title>{pictures[at]!.title ?? title}</Dialog.Title>
+        {count < 2 ? null : names.length === count ? (
+          <Switch names={names} at={at} onAt={onAt} />
+        ) : (
+          <span className="ap-large-count">
+            {at + 1} / {count}
+          </span>
+        )}
+        <Dialog.Close className="ap-large-shut" aria-label="关闭大图">
+          <X aria-hidden />
+        </Dialog.Close>
+      </div>
+      <Turning pictures={pictures} at={at} onStep={step} onClose={onClose} />
+    </PictureDialog>
   );
 }
 

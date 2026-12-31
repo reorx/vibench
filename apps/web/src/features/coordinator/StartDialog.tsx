@@ -1,11 +1,14 @@
+import { usePhone } from './CoordinatorFrame.tsx';
 import { HoverTip } from './HoverTip.tsx';
 import { X } from 'lucide-react';
 import { Dialog } from 'radix-ui';
-import type { CSSProperties, RefObject } from 'react';
+import { type CSSProperties, type RefObject, useRef } from 'react';
 import { useDeckProjects } from '@/app/queries.ts';
 import { useVisibleArea } from '@/components/use-keyboard-inset.ts';
 import { ReadNotice } from '@/features/deck/ReadNotice.tsx';
+import type { StartComposerHandle } from '@/features/deck/sections.ts';
 import { StartComposer } from '@/features/deck/StartComposer.tsx';
+import { composerKey } from '@/lib/deck-composer.ts';
 import { drawerEscape } from '@/lib/deck-issues.ts';
 import './coordinator.css';
 import '@/features/deck/deck.css';
@@ -30,6 +33,8 @@ export function StartDialog({
 }) {
   const projects = useDeckProjects();
   const seen = useVisibleArea();
+  const phone = usePhone();
+  const composer = useRef<StartComposerHandle>(null);
   const aboveKeyboard = {
     bottom: seen?.below ?? 0,
     '--seen-height': seen && `${seen.bottom - seen.top}px`,
@@ -44,9 +49,21 @@ export function StartDialog({
             onOpenAutoFocus={(event) => {
               event.preventDefault();
               const dialog = event.currentTarget as HTMLElement;
-              const input = dialog.querySelector<HTMLTextAreaElement>('textarea:enabled');
+              // After the date in the name: a space and a word make it a name of its own. On a phone, the words.
+              const input = dialog.querySelector<HTMLInputElement | HTMLTextAreaElement>(
+                phone ? 'textarea:enabled' : '.dk-start-name input:enabled',
+              );
               (input ?? dialog).focus({ preventScroll: true });
               input?.setSelectionRange(input.value.length, input.value.length);
+            }}
+            onKeyDownCapture={(event) => {
+              // ⌘↵ begins from anywhere in the dialog, before a button takes it for a press. What is open over it,
+              // such as the list of projects, answers for itself.
+              if (!event.metaKey || !composerKey(event.nativeEvent)) return;
+              if ((event.target as Element).closest('[role="dialog"]') !== event.currentTarget) return;
+              if (!composer.current?.start()) return;
+              event.preventDefault();
+              event.stopPropagation();
             }}
             onCloseAutoFocus={(event) => {
               event.preventDefault();
@@ -70,6 +87,7 @@ export function StartDialog({
               </HoverTip>
             </header>
             <StartComposer
+              ref={composer}
               scope={null}
               projects={projects.data?.rows}
               initialProjectId={projectId}

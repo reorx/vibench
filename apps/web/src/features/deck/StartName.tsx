@@ -43,35 +43,7 @@ export function StartName({
     <>
       <div className="dk-start-name">
         <label htmlFor={id}>名称</label>
-        <input
-          ref={input}
-          id={id}
-          autoComplete="off"
-          spellCheck={false}
-          disabled={!settings}
-          placeholder={settings ? hint : ''}
-          value={value}
-          onChange={(event) => edit({ name: event.target.value })}
-          onKeyDown={(event) => {
-            if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-            event.preventDefault();
-            focusMessage();
-          }}
-        />
-        {value && (
-          <button
-            type="button"
-            aria-label="清空名称"
-            title="清空名称"
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={() => {
-              edit({ name: '' });
-              input.current?.focus();
-            }}
-          >
-            <X size={14} aria-hidden />
-          </button>
-        )}
+        {/* Drawn after the name, but before it in the page: Tab from the name is for the words under it. */}
         <Drop.Root>
           <Drop.Trigger type="button" disabled={!settings} aria-label="要不要自动填日期" title="要不要自动填日期">
             <Icon size={16} aria-hidden />
@@ -105,6 +77,36 @@ export function StartName({
             </p>
           </Drop.Content>
         </Drop.Root>
+        {value && (
+          <button
+            type="button"
+            aria-label="清空名称"
+            title="清空名称"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => {
+              edit({ name: '' });
+              input.current?.focus();
+            }}
+          >
+            <X size={14} aria-hidden />
+          </button>
+        )}
+        <input
+          ref={input}
+          id={id}
+          autoComplete="off"
+          spellCheck={false}
+          // Not `disabled`: the dialog puts the cursor here as it opens, which can be before they are read.
+          readOnly={!settings}
+          placeholder={settings ? hint : ''}
+          value={value}
+          onChange={(event) => edit({ name: event.target.value })}
+          onKeyDown={(event) => {
+            if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+            event.preventDefault();
+            focusMessage();
+          }}
+        />
       </div>
       {save.error && (
         <p className="dk-start-hint red" role="alert">

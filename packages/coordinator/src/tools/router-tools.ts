@@ -2,6 +2,7 @@ import { parseArtifactId, withArtifactIds } from '../components/artifacts.ts';
 import { ENTRY_ID, isEntryId } from '../entry-id.ts';
 import { boardStatus, listBoard, boardRecord } from '../board.ts';
 import { readOverview } from '../components/overview-card.ts';
+import { coordinatorRecord, listOthers } from '../roster.ts';
 import { latestRecap } from '../components/recap.ts';
 import { composeBoardList, readToolText } from '@vibench/prompts';
 import {
@@ -182,7 +183,7 @@ export function routerTools(ctx: Ctx, worker = false, fullContext = false): Tool
   const boardArgs = z.object({
     what: z
       .enum([
-        ...(['tasks', 'flags', 'workers', 'decisions', 'questions', 'artifacts', 'worktrees'] as const),
+        ...(['tasks', 'flags', 'workers', 'decisions', 'questions', 'artifacts', 'worktrees', 'coordinators'] as const),
         ...(worker ? [] : (['reminders'] as const)),
         ...(reader ? (['entries'] as const) : []),
       ])
@@ -210,6 +211,11 @@ export function routerTools(ctx: Ctx, worker = false, fullContext = false): Tool
       const coordinatorId = context.caller.coordinatorId;
       const place = placeOf(tx, context, reader ?? 'advisor', args.coordinator);
       const { asOf } = place;
+      if (args.what === 'coordinators') {
+        // As they are now, which a deputy that judges by an earlier moment is not to see.
+        if (asOf !== undefined) reject({ kind: 'not_found', ids: [args.what] });
+        return listOthers(tx, context.coordinator, args.archived);
+      }
       if (args.what === 'decisions') {
         const decisions = allDecisions(tx, coordinatorId).filter((d) => d.createdEntry <= (asOf ?? Infinity));
         return {
@@ -250,6 +256,14 @@ export function routerTools(ctx: Ctx, worker = false, fullContext = false): Tool
     scope: 'local',
     sideEffect: false,
     handler(tx, context, args) {
+      const named = coordinatorRow(tx, args.id);
+      if (named?.hostTag === context.coordinator.hostTag && (args.coordinator ?? named.id) === named.id) {
+        if (!reader) reject({ kind: 'coordinator_record', id: named.id });
+        const place = placeOf(tx, context, reader, named.id);
+        if (place.asOf !== undefined) reject({ kind: 'not_found', ids: [named.id] });
+        const limit = reader === 'router' ? ctx.limits.truncate : Infinity;
+        return outputOf(place, recordOf(place, coordinatorRecord(ctx, tx, named, limit)));
+      }
       const place = placeOf(tx, context, reader ?? 'advisor', reader ? args.coordinator : undefined);
       const mode = reader === 'router' ? currentRouterSession(tx, context.coordinator.id)?.mode : undefined;
       const files = mode && textFilesFor(ctx.host, mode);

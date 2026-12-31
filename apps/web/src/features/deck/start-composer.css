@@ -10,6 +10,10 @@
   gap: 10px;
   background: var(--fill);
 }
+/* As drawn from the top; the page has them in the order of Tab (StartComposer.tsx). */
+.dk .dk-start-box > .dk-start-name { order: -2; }
+.dk .dk-start-box > .dk-start-tags { order: -1; }
+.dk .dk-start-box > :is(.dk-start-tools, .dk-start-options) { order: 1; }
 .dk .dk-start-box textarea {
   width: 100%;
   min-height: 48px;
@@ -36,8 +40,9 @@
 .dk .dk-start-box { --name-line: #e2e2e2; }
 [data-theme='dark'] .dk .dk-start-box { --name-line: #3d3d3d; }
 [data-theme='dark'] .dk.start-dialog .dk-start-box { --name-line: #454545; }
-.dk .dk-start-name label { flex: none; margin-right: 8px; font-size: 13px; color: var(--text-3); }
-.dk .dk-start-name input {
+.dk .dk-start-name > label { order: -2; flex: none; margin-right: 8px; font-size: 13px; color: var(--text-3); }
+.dk .dk-start-name > input {
+  order: -1;
   flex: 1;
   min-width: 0;
   height: 100%;
@@ -50,6 +55,7 @@
   color: var(--text-1);
 }
 .dk .dk-start-name input::placeholder { font-weight: 400; color: var(--text-3); opacity: 1; }
+.dk .dk-start-name > button[aria-haspopup] { order: 1; }
 .dk .dk-start-name button {
   flex: none;
   display: grid;
@@ -133,6 +139,7 @@
 }
 .dk .dk-start-tools { gap: 4px; }
 .dk .dk-start-space { flex: 1; }
+.dk .dk-start-tools > button:focus-visible { outline-offset: 0; }
 .dk .dk-start-tools > button {
   display: inline-flex;
   align-items: center;
@@ -185,34 +192,38 @@
 .dk .dk-target-menu {
   position: relative;
   z-index: 10;
-  min-width: 280px;
-  max-width: min(480px, var(--radix-dropdown-menu-content-available-width));
-  max-height: var(--radix-dropdown-menu-content-available-height);
-  overflow: auto;
+  width: min(440px, var(--radix-popover-content-available-width));
   border-radius: 12px;
-  padding: 6px;
   background: var(--pop);
   box-shadow: var(--shadow);
   font-size: 12px;
   color: var(--text-3);
   outline: none;
 }
-.dk .dk-target-menu > div { padding: 7px 10px; }
-.dk .dk-target-menu [role=menuitem] {
+.dk .dk-target-in { display: flex; flex-direction: column; max-height: var(--radix-popover-content-available-height); }
+.dk .dk-target-in > p { padding: 10px 16px; }
+.dk .dk-target-in > p + [role=listbox] { padding-top: 0; }
+.dk .dk-target-in > label { flex: none; display: flex; align-items: center; gap: 8px; padding: 0 16px; border-bottom: 1px solid var(--line); }
+.dk .dk-target-in input { flex: 1; min-width: 0; height: 40px; border: 0; outline: none; background: transparent; font-size: 14px; color: var(--text-1); }
+.dk .dk-target-in input::placeholder { color: var(--text-3); opacity: 1; }
+.dk .dk-target-in > [role=listbox] { overflow-y: auto; overscroll-behavior: contain; padding: 6px; }
+.dk .dk-target-in > [role=listbox]:empty { display: none; }
+.dk .dk-target-in [role=option] {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 16px;
+  align-items: center;
+  gap: 10px;
+  min-height: 33px;
+  padding: 0 10px;
   border-radius: 7px;
-  overflow-wrap: anywhere;
-  outline: none;
   cursor: pointer;
   color: var(--text-1);
   font-size: 13.5px;
 }
-.dk .dk-target-menu small { color: var(--text-3); font-size: 12px; text-align: right; }
-.dk .dk-target-menu [data-selected=true] { background: var(--fill); }
-.dk .dk-target-menu [data-highlighted] { background: var(--fill-hover); }
+.dk .dk-target-in [role=option] > span { flex: none; max-width: 60%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.dk .dk-target-in small { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--text-3); font-size: 12px; text-align: right; }
+.dk .dk-target-in :is(svg, i) { flex: none; width: 14px; }
+.dk .dk-target-in [aria-selected=true] { background: var(--fill); }
+.dk .dk-target-in > footer { flex: none; display: flex; justify-content: space-between; gap: 16px; padding: 8px 16px; border-top: 1px solid var(--line); white-space: nowrap; }
 
 /* 选项 (StartOptions.tsx): what can be changed for this start. The rest is the title menu's too (coordinator/preference.css). */
 .dk .dk-start-options {
@@ -254,8 +265,9 @@
   .dk .dk-start-tag { height: 32px; font-size: 14px; }
   .dk .dk-start-tag button { width: 28px; height: 28px; }
   .dk .dk-start-hint { font-size: 13.5px; line-height: 20px; }
-  .dk .dk-target-menu { min-width: min(280px, calc(100vw - 20px)); border-radius: 15px; }
-  .dk .dk-target-menu [role=menuitem] { min-height: 46px; align-items: center; font-size: 15px; }
+  .dk .dk-target-menu { border-radius: 15px; }
+  .dk .dk-target-in [role=option] { min-height: 46px; font-size: 15px; }
+  .dk .dk-target-in small { padding-block: 4px; white-space: normal; overflow-wrap: anywhere; }
 }
 
 /* One line, of which the project's name gives way; a narrower phone has no room for that. */

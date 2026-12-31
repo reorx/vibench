@@ -1,6 +1,6 @@
 import { waitingFlag } from './components/flags.ts';
 import { among } from '@vibench/sessions';
-import { and, asc, desc, eq, gt, inArray, isNull, max } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNull, max, sql } from 'drizzle-orm';
 import { routerRowNeedsUser } from './attention.ts';
 import { coordinatorRow, type Limits } from './context.ts';
 import { isJudging, questionGroup } from './components/deputy.ts';
@@ -60,27 +60,36 @@ function noticeRow(tx: Tx, coordinatorId: string, id: number): NoticeRow | undef
     .get();
 }
 
+/** Per Coordinator: a max over all of them reads the whole crd_entries, every few seconds while something waits. */
+function lastWords(tx: Tx, coordinatorId?: string) {
+  const lastOf = (kind: 'user.message' | 'user.answer') =>
+    tx
+      .select({ at: crdEntries.at })
+      .from(crdEntries)
+      .where(and(eq(crdEntries.coordinatorId, crdCoordinators.id), eq(crdEntries.kind, kind), notCancelled()))
+      .orderBy(desc(crdEntries.seq))
+      .limit(1);
+  const last = tx
+    .select({
+      message: sql<string | null>`max(${lastOf('user.message')})`,
+      answer: sql<string | null>`max(${lastOf('user.answer')})`,
+    })
+    .from(crdCoordinators)
+    .where(coordinatorId === undefined ? undefined : eq(crdCoordinators.id, coordinatorId))
+    .get();
+  return later(last?.message, last?.answer);
+}
+
+const later = (a: string | null | undefined, b: string | null | undefined) => (a && (!b || a > b) ? a : b);
+
 /** Only reminders use reading progress. A page can advance it without a single user action. */
 export function userActivity(tx: Tx, coordinatorId?: string) {
-  const words = tx
-    .select({ at: max(crdEntries.at) })
-    .from(crdEntries)
-    .where(
-      and(
-        coordinatorId === undefined ? undefined : eq(crdEntries.coordinatorId, coordinatorId),
-        inArray(crdEntries.kind, ['user.message', 'user.answer']),
-        notCancelled(),
-      ),
-    )
-    .get();
   const marks = tx
     .select({ read: max(crdReadMarks.updatedAt), active: max(crdReadMarks.activeAt) })
     .from(crdReadMarks)
     .where(coordinatorId === undefined ? undefined : eq(crdReadMarks.coordinatorId, coordinatorId))
     .get();
-  const active = marks?.active;
-  const acted = active && (!words?.at || active > words.at) ? active : words?.at;
-  return { acted, read: marks?.read };
+  return { acted: later(marks?.active, lastWords(tx, coordinatorId)), read: marks?.read };
 }
 
 export function lastActivity(tx: Tx) {

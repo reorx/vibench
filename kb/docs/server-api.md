@@ -3538,7 +3538,7 @@ Server 启动时和此后每 24 小时检查一次。Coordinator 结束满 `VIBE
 
 API 105 起，Thread entry 的短 ID 写成 `E:129`，冒号后是没有前导零的正安全整数。`#129` 留给项目里的 Issue。Router 用 `read E:129` 回读，用 `list` 的 `before: "E:129"` 往前翻，`around: "E:129"` 看它的前后，`search` 按字找。`record_decision.links`、`open_flag.links` 和 `set_task_status.approval_entry` 引用 entry 时用同一写法。接管期间的私有记录仍按不存在处理。
 
-短 ID 只在一个 Coordinator 里有意义。`search`、`list`（只限 `entries`）和 `read`（只限 entry、Task、Decision、Question、Flag、Artifact）带 `coordinator: "crd_…"` 时，读的是同项目的另一个 Coordinator，编号也是它的。`E:129` 的含义没有变，不另造带 Coordinator 的编号。别的项目的、不存在的 Coordinator 都答 `Unavailable to this call`。这些调用在 Thread 上的 `links` 只有本 Coordinator 的编号。
+短 ID 只在一个 Coordinator 里有意义。`search`、`list`（只限 `entries`）和 `read`（只限 entry、Task、Decision、Question、Flag、Artifact）带 `coordinator: "crd_…"` 时，读的是同项目的另一个 Coordinator，编号也是它的。`read` 的 `id` 直接写 Coordinator 的 ID，读的是它的 Status、没完成的 Task 和在干活的 Worker，`list` 的 `coordinators` 列出同项目别的 Coordinator。`E:129` 的含义没有变，不另造带 Coordinator 的编号。别的项目的、不存在的 Coordinator 都答 `Unavailable to this call`。这些调用在 Thread 上的 `links` 只有本 Coordinator 的编号。
 
 HTTP 返回的 Decision、Flag、Question 和 Thread entry 的 `links` 也遵守这个约定。entry 内容里的 `returned`、`inferred`、`failed`、`handed`、`inHistory`、`settlingRefused` 中的 entry 引用一同迁移。整数序号、调用的原始 `args` 和历史批次原文保留。
 

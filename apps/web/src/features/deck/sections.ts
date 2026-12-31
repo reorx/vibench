@@ -34,6 +34,8 @@ export interface StartComposerHandle {
   toggleIssue: (issue: DeckTag) => void;
   /** For that project, unless something is already written for another. */
   focus: (projectId?: string) => void;
+  /** Begins, where 开工 would. False: the key is for what the composer is asking just now. */
+  start: () => boolean;
 }
 export interface StartComposerProps extends ScopeProps {
   ref?: Ref<StartComposerHandle>;

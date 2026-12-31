@@ -227,6 +227,7 @@ pnpm perf:bench --compare /tmp/before.json --save /tmp/after.json  # 只想比�
 - `--db` 换一个库，默认 live。`--rounds` 改轮数，`--json` 输出全部读数和语句。
 - **副本**：源库只读，Server 开着也能做。用 APFS 克隆，不占空间；登录、通行密钥、推送订阅、API Key 等凭据当场删掉；命令结束或按 Ctrl-C 就删副本，被强杀时由下一次运行删。`--make-copy` 做的那份要自己删，里面是真实数据，不要提交。
 - 全机同一时间只跑一个，后来的排队等。`--against` 从头到尾占着，机器忙时先用 `--only` 和 `--rounds` 缩小范围。
+- `--against` 任一边的 Server 报错就停下，写出是哪个 checkout 和最先的报错，不给读数。常见原因是旧版本不认识副本里的新表结构，缺了列的检查没做完，显得更快。
 
 ## 看 Server 的日志
 

@@ -120,6 +120,9 @@ export interface Report {
   cases: Measured[];
 }
 
+/** How the Server's own errors start on stderr: with --against each checkout runs its own perf:bench, old ones too. */
+const SERVER_ERROR = 'Server 报错：';
+
 /** The time the copy was made at, as far as its Coordinators know: every run on one copy measures the same work. */
 function timeOf(path: string): Date {
   const db = openDatabaseReadOnly(path);
@@ -145,7 +148,7 @@ function openRuntime(path: string, now: () => Date): Runtime {
   const logger: Logger = {
     info() {},
     warn() {},
-    error: (message, fields) => console.error(`Server 报错：${message}`, fields ?? ''),
+    error: (message, fields) => console.error(SERVER_ERROR + message, fields ?? ''),
   };
   return createRuntime({ ...config, relayStateDir: undefined }, { logger, now, agentSessions: { tickMs: 0 } });
 }
@@ -665,7 +668,10 @@ function takes(lock: DatabaseSync): boolean {
   }
 }
 
-/** One run of a checkout's own perf:bench on a clone of the copy. It ends with this process, also by Ctrl-C. */
+/**
+ * One run of a checkout's own perf:bench on a clone of the copy. It ends with this process, also by Ctrl-C. Work that
+ * failed is work not measured: a checkout older than the copy's tables would look fast.
+ */
 async function runCheckout(checkout: string, copy: string, options: string[]): Promise<Report> {
   const server = join(checkout, 'apps', 'server');
   const running = promisify(execFile)(
@@ -676,7 +682,15 @@ async function runCheckout(checkout: string, copy: string, options: string[]): P
   const stop = () => void running.child.kill();
   process.on('exit', stop);
   try {
-    return JSON.parse((await running).stdout) as Report;
+    const { stdout, stderr } = await running;
+    const at = stderr.indexOf(SERVER_ERROR);
+    if (at >= 0) {
+      const errors = stderr.split(SERVER_ERROR).length - 1;
+      throw new Error(
+        `${checkout} 量的时候 Server 报错 ${errors} 次，有的检查没做完，读数不能比较，已停下。最先的报错：\n${stderr.slice(at, at + 2000)}`,
+      );
+    }
+    return JSON.parse(stdout) as Report;
   } finally {
     process.off('exit', stop);
   }

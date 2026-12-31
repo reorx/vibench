@@ -1,8 +1,9 @@
 import { ChevronRight, Settings, SlidersHorizontal, X } from 'lucide-react';
 import { Dialog } from 'radix-ui';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useClosedByJump } from '../cmd-bar/page-shell.ts';
 import { HoverTip } from './HoverTip.tsx';
+import { giveFocusBack, PageDialog } from './PageDialog.tsx';
 import type { MobileWork } from './use-mobile-work.ts';
 
 export const VIEW_SETTINGS_KEY = 'vibench.coordinator.view.v1';
@@ -81,33 +82,33 @@ export function ViewSettings({
   const [desktopOpen, setDesktopOpen] = useState(false);
   useClosedByJump(() => setDesktopOpen(false), !mobile && desktopOpen);
   const open = mobile ? mobile.layer === 'settings' : desktopOpen;
-  const toggle = (next: boolean) => {
-    if (!mobile) setDesktopOpen(next);
-    else if (next) mobile.open('settings');
-    else mobile.close();
-  };
+  const button = useRef<HTMLButtonElement>(null);
+  const trigger = {
+    ref: button,
+    type: 'button',
+    'aria-haspopup': 'dialog',
+    'aria-expanded': open,
+    onClick: () => (mobile ? mobile.open('settings') : setDesktopOpen(true)),
+  } as const;
   return (
-    <Dialog.Root open={open} onOpenChange={toggle}>
+    <>
       {narrow ? (
         <HoverTip tip="界面设置" side="right" align="center" named>
-          <Dialog.Trigger className="wr-ic" aria-label="界面设置">
+          <button {...trigger} className="wr-ic" aria-label="界面设置">
             <SlidersHorizontal size={17} />
-          </Dialog.Trigger>
+          </button>
         </HoverTip>
       ) : (
-        <Dialog.Trigger className="view-settings">
+        <button {...trigger} className="view-settings">
           <Settings size={16} /> 界面设置 <ChevronRight size={15} className="ml-auto" />
-        </Dialog.Trigger>
+        </button>
       )}
-      <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/35" />
-        <Dialog.Content
-          tabIndex={-1}
-          onOpenAutoFocus={(event) => {
-            event.preventDefault();
-            (event.currentTarget as HTMLElement).focus({ preventScroll: true });
-          }}
-          className="fixed inset-x-0 bottom-0 z-50 mx-auto max-h-full w-full max-w-[400px] overflow-y-auto rounded-t-2xl bg-white px-5 pb-safe text-neutral-900 shadow-xl outline-none md:inset-y-0 md:my-auto md:h-fit md:rounded-2xl dark:bg-neutral-800 dark:text-neutral-100"
+      {open && (
+        <PageDialog
+          onClose={() => (mobile ? mobile.close() : setDesktopOpen(false))}
+          onClosed={() => giveFocusBack(button.current)}
+          described
+          className="inset-x-0 bottom-0 mx-auto max-h-full w-full max-w-[400px] overflow-y-auto rounded-t-2xl bg-white px-5 pb-safe text-neutral-900 shadow-xl outline-none md:inset-y-0 md:my-auto md:h-fit md:rounded-2xl dark:bg-neutral-800 dark:text-neutral-100"
         >
           <header className="flex items-center justify-between border-b border-panel-edge py-3">
             <Dialog.Title className="text-base font-semibold">Coordinator 界面设置</Dialog.Title>
@@ -144,8 +145,8 @@ export function ViewSettings({
           <Dialog.Description className="mt-3 border-t border-panel-edge py-4 text-xs leading-5 text-muted-foreground">
             {temporary ? '浏览器禁止保存设置，仅本页生效。' : '设置保存在此浏览器，所有 Coordinator 共用。'}
           </Dialog.Description>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+        </PageDialog>
+      )}
+    </>
   );
 }

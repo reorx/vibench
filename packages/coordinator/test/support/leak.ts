@@ -65,7 +65,7 @@ export interface Seen {
   text: string;
 }
 
-const ROUTER_LISTS = ['tasks', 'flags', 'workers', 'decisions', 'questions', 'artifacts', 'reminders', 'entries'];
+const ROUTER_LISTS = ['tasks', 'flags', 'workers', 'decisions', 'questions', 'artifacts', 'reminders', 'coordinators', 'entries'];
 const ADVISOR_LISTS = ROUTER_LISTS.filter((what) => what !== 'reminders');
 
 /** Every id there is to read: each entry, each Worker (archived too), each Task, Artifact, Decision, Question. */
@@ -170,6 +170,8 @@ async function reads(w: Seam, who: string, caller: ToolCaller, lists: string[], 
 async function readsFrom(w: Seam, who: string, caller: ToolCaller, id: string, every: string[]): Promise<Seen[]> {
   const { seen, call, search, records } = reader(w, who, caller);
   await call('list', { what: 'entries', limit: 100, coordinator: id });
+  await call('list', { what: 'coordinators', archived: true });
+  await call('read', { id });
   await records(every, { coordinator: id });
   await search({ coordinator: id });
   return seen;

@@ -58,15 +58,19 @@
 @media (display-mode: window-controls-overlay) and (max-width: 1015px) {
   .mn { --corner: 12px; --sheet-line: 0 0 0 1px; --sheet-top: 1px; }
 }
-/* A file over the page (viewer-layer.ts), above whatever the page has (up to 60), or over the whole window. Only its place
+/* A file or a dialog over the page (viewer-layer.ts), above whatever the page has (up to 60), or over the whole window. Only its place
    changes, never what holds it. Neither .mn-sheet nor .mn may have a transform, a filter or containment: `fixed` would be
    within them. A phone's stays under the menus and sheets, which are in the body at 50. */
 .mn-viewer { position: fixed; z-index: 50; inset: 0; }
 .mn-viewer:empty { display: none; }
+/* What a page kept out of sight has in it is hidden, not gone. */
+:not([data-viewer]) > .mn-viewer { pointer-events: none; }
 .mn-sheet > .mn-viewer { z-index: 70; }
 .mn-sheet:not([data-viewer='window']) > .mn-viewer { position: absolute; }
 [data-viewer='page']::after { z-index: 71; }
 .mn.covered > .sb { visibility: hidden; }
+/* What a dialog lies in (../coordinator/PageDialog.tsx). */
+.page-dialog { container: page-dialog / inline-size; }
 .mn-sheet[data-viewer='window'] { z-index: 50; border-radius: 0; box-shadow: none; }
 .mn-sheet[data-viewer='window']::after { display: none; }
 /* Over the window it has the lights and Chrome's buttons on its own head, whatever the page under it has above it. */

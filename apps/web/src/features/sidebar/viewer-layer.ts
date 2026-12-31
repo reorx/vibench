@@ -19,6 +19,8 @@ export interface ViewerLayer {
   docks: boolean;
   /** What an open viewer says of itself; null as it closes. */
   show: (open: OpenViewer | null) => void;
+  /** A dialog lies over the page (features/coordinator/PageDialog.tsx), until what this returns is called. */
+  cover: () => () => void;
   /** The width the sidebar was left at. */
   beside: (width: number) => void;
 }
@@ -27,3 +29,6 @@ export const ViewerLayerContext = createContext<ViewerLayer | null>(null);
 
 /** The one that is open: apart, so that the viewer itself is not drawn again for it. */
 export const OpenViewerContext = createContext<OpenViewer | null>(null);
+
+/** A viewer or a dialog lies over the page, which is out of reach meanwhile. */
+export const PageCoveredContext = createContext(false);

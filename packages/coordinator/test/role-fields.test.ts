@@ -121,7 +121,7 @@ it('applies each behavior independently for arbitrary role names', async () => {
         expect(tools.filter((tool) => tool._meta).map((tool) => tool.name)).toEqual(
           fields.canWriteTasks ? ['drop_task'] : [],
         );
-        expect(tools.find((tool) => tool.name === 'read')!.description.includes('entry or Worker')).toBe(
+        expect(tools.find((tool) => tool.name === 'read')!.description.includes('entry, Worker or Coordinator')).toBe(
           fields.fullContext,
         );
         expect(taskWorkers(w.db, id, 1, { implementersOnly: true }).includes(name)).toBe(!fields.independentCheck);

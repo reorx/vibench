@@ -1025,6 +1025,8 @@ pnpm release switch-app 1.3.0
 
 `release public` 和 `switch-app` 发官网时带上版本号。公布前核对通过后，`site-deploy.yml` 接着调用 `release-announce.yml`，任务名「Discord 公告」。它再核对一次，从公开仓库的标签 `v<版本>` 取 `CHANGELOG.md`，由 Vibench Release Bot 发到两个频道。
 
+第一次自动发到两个频道是 1.8.0（2026-12-31，[52903855585](https://github.com/reorx/vibench-full/actions/runs/52903855585)）：回读两条消息，正文与发布提交的更新记录一字不差，没有提及任何人，只有 `#announcements` 的那条推送给关注者。
+
 **文字在准备时给用户确认**：公告就是这一版的更新说明，`pnpm release prepare` 打印全文，和版本号一起给用户看。同意公开就包括原样发出，不再问第二次。要改字就在公开之前改更新说明，重新准备。单独看一版的全文：`mise exec -- node scripts/discord/cli.ts announce --version 1.3.0 --target public --dry-run`。
 
 **没发成不影响公开**：已经公开的版本和官网不回退，`release public` 照样做完，最后一行写「Discord 公告没有确认发出」、原因和运行链接。`switch-app` 会退出 1。

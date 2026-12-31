@@ -83,3 +83,19 @@ The docs site should have a search box.
 
 ### read {"id":"E:9","coordinator":"crd_1"}
 (rejected) Unavailable to this call: E:9. Use IDs from records visible to you.
+
+### list {"what":"coordinators"}
+No other open Coordinator in this project.
+
+### list {"what":"coordinators","archived":true}
+The Task IDs here are those of each Coordinator, not yours.
+crd_1 "Release 1.0" · no goal yet · ended 2026-12-05T04:00:00.000Z
+
+### read {"id":"crd_1"}
+From Coordinator crd_1 "Release 1.0". IDs here are its own: read them with coordinator "crd_1".
+
+crd_1
+title: Release 1.0
+status: ended
+endedAt: 2026-12-05T04:00:00.000Z
+lastActivity: 2026-12-02T09:01:00.000Z

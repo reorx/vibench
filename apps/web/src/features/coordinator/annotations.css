@@ -80,7 +80,6 @@
 .an-add svg { width: 15px; height: 15px; }
 
 /* ── One of them, large, to draw on (PictureDrawing.tsx). The ink is picture-canvas.ts's. ── */
-.an-drawing-veil { position: fixed; inset: 0; z-index: 60; background: rgb(20 22 26 / 88%); }
 .an-tools { display: flex; flex: none; gap: 2px; }
 .an-tools button { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; color: var(--muted-foreground); cursor: pointer; }
 .an-tools button:hover:enabled { background: var(--muted); color: var(--foreground); }

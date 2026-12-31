@@ -39,5 +39,5 @@
   [role='dialog'] > * { -webkit-app-region: initial; app-region: initial; }
   :is(.win-strip, .win-name, .mn .col > .head, .mn .dk-head, .mn .pm-head) :is(a, button, input, label, [role='status']),
   .mn-viewer .vw-head :is(a, button, h2, h3, p, .ver),
-  :is([role='dialog'], [data-radix-popper-content-wrapper], .menu, .menu-back, .wr-card, .grip, .sw-layer, .cb-shade) { -webkit-app-region: no-drag; app-region: no-drag; }
+  :is([role='dialog'], .page-shade, [data-radix-popper-content-wrapper], .menu, .menu-back, .wr-card, .grip, .sw-layer, .cb-shade) { -webkit-app-region: no-drag; app-region: no-drag; }
 }

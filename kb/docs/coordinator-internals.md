@@ -78,7 +78,7 @@ host（`src/host.ts`）：数据库、`now`、`timeZone`（用户的时区，工
 
 | 位置 | 内容 |
 |---|---|
-| `src/tools/table.ts`、`router-tools.ts`、`thread-tools.ts` | 工具表和 `callTool`；`write_status`、`record_decision`、`read_status`、`list`、`read`、`set_reminder`、`cancel_reminder`、`mute_check`；`search`、`list` 的 entries，以及三个读取读同项目别的 Coordinator 时怎么找到它（`placeOf`，按 `hostTag` 相等认，`context.ts` 的 `sameProject`） |
+| `src/tools/table.ts`、`router-tools.ts`、`thread-tools.ts` | 工具表和 `callTool`；`write_status`、`record_decision`、`read_status`、`list`、`read`、`set_reminder`、`cancel_reminder`、`mute_check`；`search`、`list` 的 entries，以及三个读取读同项目别的 Coordinator 时怎么找到它（`placeOf`，按 `hostTag` 相等认，`context.ts` 的 `sameProject`）。`list` 的 `coordinators` 和 `read` 一个 Coordinator 的 ID 在 `src/roster.ts` |
 | `src/tools/work-tools.ts`、`quotes.ts` | Worker 和 Task 的工具。`open_worker` 的 `new_task` 在同一个 savepoint 里建 Task 再开 Worker，要么都成要么都不成。`quotes.ts` 按编号取原文接在正文后，规则和能引用什么见 `kb/docs/agent-messages.md`。Worker 的表用 `workerTaskTools`，没有 `quote` |
 | `src/components/status.ts`、`decisions.ts`、`reminders.ts` | Status、Decision 和提醒的读取；Status 和 Decision 的写入规则 |
 | `src/components/deputy.ts` | autopilot 的规则：`settle` 按档位和判断算定、留、退回，`DEPUTY_LINE` 用于少问我和标记没把握，`judge` 分组、`giveUp`、选推荐项的比例，`waitsForUser`、`waitingForUser`（一道题是不是在等用户，页面、时钟、通知、Router 的文字都用它，不自己比 `open`）、`isDeputy`。列 Worker 给 Router 或数 Worker 时用 `isProgramWorker`、`notProgramWorker`，同时排除 deputy 和顺便问，保留旧的同名自定义角色 |

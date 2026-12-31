@@ -414,6 +414,9 @@ describe('what the Router is sent', () => {
       ['list', { what: 'tasks', ...other }],
       ['read', { id: 'E:2', ...other }],
       ['read', { id: 'E:9', ...other }],
+      ['list', { what: 'coordinators' }],
+      ['list', { what: 'coordinators', archived: true }],
+      ['read', { id: old.id }],
     ]);
     await expect(`${replies}\n`).toMatchFileSnapshot(snapshot('looking-back.txt'));
   });
@@ -481,6 +484,7 @@ describe('what the Router is sent', () => {
       { kind: 'status_nothing' },
       { kind: 'status_title' },
       { kind: 'not_found', ids: ['E:99', 'D7'] },
+      { kind: 'coordinator_record', id: 'crd_2' },
       { kind: 'decision_answer', ids: ['Q2', 'E:14'] },
       { kind: 'failed', message: 'cannot read properties of undefined' },
     ];

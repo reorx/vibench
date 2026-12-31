@@ -142,8 +142,10 @@
 .ap.phone .mine .when button { min-height: 28px; }
 
 /* ── A picture, large, over the viewer ── */
-.ap-large { position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column; padding: calc(env(safe-area-inset-top) + var(--win-h)) 0 env(safe-area-inset-bottom); outline: none; }
-.ap-large-head { display: flex; flex: none; align-items: center; gap: 14px; min-height: 52px; padding: 8px 10px 8px 18px; background: var(--card); color: var(--card-foreground); }
+.ap-large { display: flex; flex-direction: column; padding: calc(env(safe-area-inset-top) + var(--win-h)) 0 env(safe-area-inset-bottom); outline: none; }
+/* Beside the sidebar its head stands where the page's does (../sidebar/main-layout.css, also for the window). */
+.mn-sheet:not([data-viewer='window']) > .mn-viewer > .ap-large { padding-block: 0; }
+.ap-large-head { --vw-end: 10px; --rv-x: 18px; display: flex; flex: none; align-items: center; gap: 14px; min-height: 52px; padding: 8px 10px 8px 18px; background: var(--card); color: var(--card-foreground); }
 .ap-large-head h2 { flex: 1; min-width: 0; overflow: hidden; font-size: 14px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .ap-large-shut { display: grid; flex: none; place-items: center; width: 40px; height: 40px; border-radius: 8px; cursor: pointer; }
 .ap-large-shut:hover { background: var(--muted); }
@@ -176,7 +178,7 @@
 .ap-large-step .to { position: absolute; top: calc(50% + 42px); left: 50%; width: max-content; max-width: 112px; padding: 3px 9px; border-radius: 9px; background: var(--card); color: var(--card-foreground); box-shadow: 0 2px 10px rgb(0 0 0 / 24%); transform: translateX(-50%); font-size: 13px; font-weight: 600; line-height: 18px; text-align: center; overflow-wrap: anywhere; }
 .ap-large-step .to span { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 @media (max-width: 639px) {
-  .ap-large-head { padding-left: 14px; }
+  .ap-large-head { --rv-x: 14px; padding-left: 14px; }
   .ap-large-area { padding: 10px 0; }
   .ap-large-one > img { border-radius: 0; }
 }

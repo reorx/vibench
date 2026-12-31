@@ -10,6 +10,7 @@ import { COPY_FAILED, copyText } from '@/lib/copy-text.ts';
 import { formatFull } from '@/lib/format.ts';
 import { isBlank } from '@/lib/forms.ts';
 import { AttachmentLink, FileLinks, MessageFiles, type MessageFileLinks, OpenFiles } from './MessageFiles.tsx';
+import { giveFocusBack, PageDialog } from './PageDialog.tsx';
 import { Ic } from './parts.tsx';
 import type { MobileWork } from './use-mobile-work.ts';
 
@@ -99,54 +100,43 @@ function MessageDialog({ message, close }: { message: FullMessage; close: () => 
     }
   };
   return (
-    <Dialog.Root open onOpenChange={(open) => !open && close()}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/40" />
-        <Dialog.Content
-          tabIndex={-1}
-          onOpenAutoFocus={(event) => {
-            event.preventDefault();
-            (event.currentTarget as HTMLElement).focus({ preventScroll: true });
-          }}
-          onCloseAutoFocus={(event) => {
-            event.preventDefault();
-            message.opener.focus({ preventScroll: true });
-          }}
-          className="fixed inset-0 z-50 m-auto flex max-h-full flex-col overflow-hidden bg-white pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-neutral-900 shadow-xl outline-none md:h-fit md:max-h-[calc(100dvh-56px)] md:w-[min(760px,100%-48px)] md:rounded-2xl md:py-0 dark:bg-neutral-800 dark:text-neutral-100"
+    <PageDialog
+      onClose={close}
+      onClosed={() => giveFocusBack(message.opener)}
+      described
+      className="inset-0 m-auto flex max-h-full flex-col overflow-hidden bg-white pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-neutral-900 shadow-xl outline-none md:h-fit md:max-h-[calc(100%-56px)] md:w-[min(760px,100%-48px)] md:rounded-2xl md:py-0 dark:bg-neutral-800 dark:text-neutral-100"
+    >
+      <header className="flex shrink-0 items-center gap-2 border-b border-panel-edge p-3 pl-4 md:pl-6">
+        <div className="min-w-0 flex-1">
+          <Dialog.Title className="truncate text-[15px] font-semibold">
+            {message.worker ? 'Worker 收到的消息' : '你发的消息'}
+          </Dialog.Title>
+          <Dialog.Description className="text-xs text-muted-foreground">
+            {formatFull(message.at).slice(0, 16)} · {message.count}
+          </Dialog.Description>
+        </div>
+        <button
+          type="button"
+          className="rounded-lg bg-secondary px-3 py-2 text-[13px] font-medium hover:bg-muted"
+          onClick={copy}
+          aria-live="polite"
         >
-          <header className="flex shrink-0 items-center gap-2 border-b border-panel-edge p-3 pl-4 md:pl-6">
-            <div className="min-w-0 flex-1">
-              <Dialog.Title className="truncate text-[15px] font-semibold">
-                {message.worker ? 'Worker 收到的消息' : '你发的消息'}
-              </Dialog.Title>
-              <Dialog.Description className="text-xs text-muted-foreground">
-                {formatFull(message.at).slice(0, 16)} · {message.count}
-              </Dialog.Description>
-            </div>
-            <button
-              type="button"
-              className="rounded-lg bg-secondary px-3 py-2 text-[13px] font-medium hover:bg-muted"
-              onClick={copy}
-              aria-live="polite"
-            >
-              {label}
-            </button>
-            <Dialog.Close aria-label="关闭" className="grid size-9 place-items-center rounded-lg hover:bg-secondary">
-              <X size={18} />
-            </Dialog.Close>
-          </header>
-          <div
-            tabIndex={0}
-            className="min-h-0 overflow-y-auto overscroll-contain p-4 text-[15px] leading-relaxed md:p-6"
-          >
-            <div data-message-text className="whitespace-pre-wrap [overflow-wrap:anywhere]">
-              <MessageWords text={message.text} files={message.files} full />
-            </div>
-            {message.files?.length ? <MessageFiles files={message.files} /> : null}
-          </div>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+          {label}
+        </button>
+        <Dialog.Close aria-label="关闭" className="grid size-9 place-items-center rounded-lg hover:bg-secondary">
+          <X size={18} />
+        </Dialog.Close>
+      </header>
+      <div
+        tabIndex={0}
+        className="min-h-0 overflow-y-auto overscroll-contain p-4 text-[15px] leading-relaxed md:p-6"
+      >
+        <div data-message-text className="whitespace-pre-wrap [overflow-wrap:anywhere]">
+          <MessageWords text={message.text} files={message.files} full />
+        </div>
+        {message.files?.length ? <MessageFiles files={message.files} /> : null}
+      </div>
+    </PageDialog>
   );
 }
 

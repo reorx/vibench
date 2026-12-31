@@ -1,6 +1,6 @@
 ---
 created: 2026-11-05
-updated: 2026-12-30
+updated: 2026-12-31
 tags:
   - glossary
 ---
@@ -37,6 +37,7 @@ tags:
 | 供应商、`pi/…` | Pi 里提供模型的那一家，如 `anthropic`、`openai`、`openrouter`，写在 `pi/anthropic/opus` 的中间。用户在 Pi 里登录了哪几家就有哪几家。不带 `pi/` 的名字永远不指 Pi。 | 界面写「供应商」，写出它在 Pi 里的 ID。和 Provider 不是一回事：Provider 是 Claude 的认证与计费来源。`ambiguous_provider` 写「Pi 里几家供应商都有，要写明哪一家，如 pi/anthropic/opus」。 |
 | `router_unsupported` | 这家 Agent 还不能用作主会话，仍可用作 Worker。 | 还不能运行 Coordinator。历史快照里的 `claude_only` 保留原文。 |
 | Coordinator（新版）、一个 Coordinator | Coordinator 是新版界面，入口为 `/`，也指在项目里组织工作的一个 Coordinator。 | 旧版菜单里带「新版」小字的是界面入口。项目里可以新建多个 Coordinator。 |
+| 名单 | 一个 Coordinator 用 `list` 的 `coordinators` 看到的同项目别的 Coordinator：标题、目标、正在做的 Task、最近动静和是否在等用户。 | 只给 Agent 看，页面上没有。「最近动静」不算系统记录和接管期间的私聊，和页面的 `lastActivityAt` 不是一回事。 |
 | In Progress、工作中、运行中、进行中 | 类别 In Progress，也就是看板上的一列。<br>Workbench 侧栏和首页的「工作中」：Agent 在工作或在排队的 Issue，按下一步谁动分的一组，不是类别（见「Web 的界面」的「侧栏的 Tab」）。<br>执行状态 `running`，显示「运行中」。<br>会话状态 `running`，显示「运行中」，表示进程还活着，会话栏写作「进程运行中」。<br>回合进行中，即会话的 `busy`。 | 在哪一列看类别；「工作中」和类别对不上：In Progress 列里在等你的 Issue 在「轮到你」，To Merge 列里在跑合并会话的在「工作中」；Issue 走到哪一步看状态；进程在不在看会话状态；Agent 此刻是否在干活看 `busy` 和指示灯。 |
 | Done、已完成 | 类别 Done 里既有 `done` 也有 `cancelled` 的 Issue；状态 `done`「已完成」表示用户确认完成，或 To Merge 的合并经 Server 查 git 和回报后自动完成。 | 项目列表里 Done 的数目包含取消的 Issue。要分完成和取消，看状态。 |
 | 类别、分类（category） | 类别：看板上的列，项目数据，见「类别」。<br>待你处理的分类：关注原因的四个分组（出了问题、要你决定、停下来了、可以收尾），只在 Web，决定待你处理的颜色和筛选，见「待你处理的分类」。代码里叫 `AttentionCategory`。 | 说「类别」只指看板的列；关注原因的分组一律叫「分类」。分类不影响 Server 的任何行为。 |
@@ -454,6 +455,7 @@ Coordinator 的代发项包括 `coordinator_batch`（送给 Router 的 batch）�
 | 试答 | deputy 看一道题，说会怎么选，仍等用户答。`looking` 是正在试答，`look` 记用户主动要求（`asked`）或每题都看（`always`）。 |
 | deputy 看过的 Question（`deputy`） | autopilot 开着时，要问用户的题先给 deputy 看。题的 `status` 不加新值，另有 `deputy.state`：`judging`「deputy 在看」（还是 `open`，不算在等你）、`decided`「deputy 选了 A：…」（`answered`，`answeredBy` 是 `deputy`，旁边有「改」；你改过的写「你改成了 B：…」）、`left`「留给你定：〈理由〉」（没有理由的是没判断出来，写「deputy 没看成，等你定」）、`returned`「deputy 退回：〈缺什么〉」（`missing` 写明缺什么，补上后另问一题，`again` 记原题号）。`decided` 而 `sure` 低于 70 的加「没把握」。输入框上面和列表里写「deputy 替你定了 N 题」，首页和 Deck 的行上写「deputy 定了 N 题」。文字在 `apps/web/src/lib/coordinator-question.ts`。 |
 | autopilot 的系统记录 | `question_decided`：Thread 上写「deputy 替你选了 Q1；Q2、Q3 留给你」，退回的接「退回 Q3：〈缺什么〉」。没有代定和退回时不送 Router。`autopilot_switched` 记档位、来源和到期时间，写在「Autopilot」名下。`file_reviewed` 记先开工的文件和留给用户的选择，写「deputy 看了 A3-1：C4 留给你，其余先开工」，文件那一行写「16:20 已先开工」。`autopilot_report` 记早上的清单，`deputy_preferences_changed` 记 Router 改动的判断偏好。 |
+| 考题、练习题、必过题 | 评测 deputy 用的三种题。考题：任何一版提示词都没见过，一批只考一次，考完变练习题。练习题：考过或调词用过，只拿来比，不出达标结论。必过题：从练习题里挑的该等用户的题，改词先跑。见 `deputy-eval.md`。 |
 | 看过 deputy 定了什么 | 汇总的 `deputySeenSeq` 是这个用户看到哪一条，`deputyUnseen` 是之后又定了几道、还没被改的，页面写「deputy 定了 N 题」。打开列表就记下，每个用户各记各的。 |
 | 答题面板、组卡 | 答题面板在 Thread 栏或 Workers 栏下部浮出，逐题展开，允许跳过，选完后整组提交（D302、D303）。组卡出现在 Thread 的提问处或 Worker 会话中，每题一行写状态；组里有题可答时，点卡打开答题面板。 |
 | 提问（question） | Agent 问用户的问题，可以一次问几题。阻塞的提问会让关注变成 `question`。 |

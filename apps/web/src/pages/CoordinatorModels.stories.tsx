@@ -83,7 +83,7 @@ export const InvalidProjectFile: Story = {
     const pick = await dialog.findByRole('button', { name: '选项目' });
     await waitFor(() => expect(pick).toBeEnabled());
     await userEvent.click(pick);
-    await userEvent.click(await body.findByRole('menuitem', { name: /notes-site/ }));
+    await userEvent.click(await body.findByRole('option', { name: /notes-site/ }));
     await userEvent.click(await dialog.findByRole('button', { name: '清空名称' }));
     await userEvent.type(await dialog.findByRole('textbox', { name: '写一句话开工' }), '给页脚加上日期');
     await userEvent.click(dialog.getByRole('button', { name: '开工' }));

@@ -272,6 +272,7 @@ export { foldHead, foldText, needsFold, type FoldLimits } from './fold.ts';
 
 export { fromCoordinator, threadEntry, threadGuide, type ThreadEntry, type ThreadOf } from './coordinator/thread.ts';
 export { composeProjectSearch, composeSearch } from './coordinator/search.ts';
+export * from './coordinator/roster.ts';
 export type {
   ProjectSearchInput,
   ProjectSearchPlace,

@@ -8,7 +8,7 @@ tags:
 
 # 本地开发环境：起停、更新、日志、域名入口
 
-写给要在本机启动、更新或排查 `dev`、`storybook` 两组进程的人，包括 agent。不能做什么在根 `AGENTS.md`「本地开发环境」，这里是两组各是什么、怎么做。
+写给要在本机启动、更新或排查 `dev`、`storybook`、`eval` 三组进程的人，包括 agent。不能做什么在根 `AGENTS.md`「本地开发环境」，这里是各组是什么、怎么做。
 
 进程写在根目录的 `process-compose.yaml`，端口固定、只监听 127.0.0.1：
 
@@ -16,6 +16,7 @@ tags:
 |---|---|---|---|
 | `dev` | `server`（4620）、`dispatcher`、`web`（4621） | `https://vibench-dev.localhost`，登录 `dev` / `vibench-dev` | 真实的 Server 和 Dispatcher，启动 Issue 会运行真实的 claude。库在 `apps/server/data/dev.sqlite`，根目录 `~/.vibench.dev`。 |
 | `storybook` | `storybook`（4610） | `https://storybook.vibench-dev.localhost` | 核心页面的故事，不连 Server、不运行 claude。 |
+| `eval` | `deputy-eval`（4640） | `https://deputy-eval.vibench-dev.localhost`，不用登录 | deputy 历次测试的页面和跑模型的服务（[deputy-eval](deputy-eval.md)）。数据在 `~/.vibench.deputy-eval/`。 |
 
 dev 和 live 的 Dispatcher 可能报告同一个主目录，两边会用同一份 `~/.agents/coordinator.yaml`。自动化走查用 `pnpm stack`，避免触发真实配置里的高成本模型。
 
@@ -25,7 +26,7 @@ dev 和 live 的 Dispatcher 可能报告同一个主目录，两边会用同一�
 
 ```bash
 process-compose process list -o wide         # 是否在运行；connection refused 才是没运行
-process-compose up -D                        # 后台启动两组
+process-compose up -D                        # 后台启动全部三组
 process-compose process logs server -n 200   # 一个进程的输出，-f 持续跟随
 process-compose process restart web          # 更新 DEV 的 Web
 process-compose down                         # 全部停止
@@ -35,7 +36,18 @@ process-compose down                         # 全部停止
 
 dev 的 Claude 代理在 `~/.vibench.dev/dispatcher.toml` 的 `claude_proxy`。
 
-删掉 `apps/server/data/dev.sqlite`，dev 就回到空状态。这里的 `process-compose` 命令只管 dev 和 storybook，碰不到 live。
+删掉 `apps/server/data/dev.sqlite`，dev 就回到空状态。这里的 `process-compose` 命令只管这三组，碰不到 live。
+
+### 只起 eval
+
+已经在跑的一套是启动时读的配置，不会自己带上后来加的进程，而第一次 `project update` 会重启全部（见下）。不想动 dev 时另起一份只跑这一组的，用别的控制端口：
+
+```bash
+process-compose -p 4628 -n eval up -D        # 停掉用 process-compose -p 4628 down
+portless alias deputy-eval.vibench-dev 4640  # 只需一次；dev 组起来时也会登记
+```
+
+主的那套下次 `down` 再 `up` 会自己带上 `deputy-eval`，之前先停掉另起的这一份，否则 4640 被占着。改了 `apps/deputy-eval` 的代码要重启：页面在服务第一次被打开时打包。
 
 ## 更新 DEV
 

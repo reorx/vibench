@@ -68,9 +68,9 @@ export function RowLink({
       onClick={(event: MouseEvent) => {
         if (phone || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         if (here && !moving) {
-          // Return to its Thread. A file named in the address goes with the address.
+          // Return to its Thread. A file or an Issue named in the address goes with the address.
           uncover();
-          if (!search.has('artifact') && !search.has('request')) event.preventDefault();
+          if (!['artifact', 'request', 'issue'].some((over) => search.has(over))) event.preventDefault();
         } else if (shell && !here) {
           event.preventDefault();
           shell.goBack(row.id, true);

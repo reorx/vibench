@@ -147,6 +147,7 @@ export type RouterToolRejection =
   | { kind: 'status_nothing' }
   | { kind: 'status_title' }
   | { kind: 'not_found'; ids: string[] }
+  | { kind: 'coordinator_record'; id: string }
   | { kind: 'decision_answer'; ids: string[] }
   | { kind: 'reminder_missing' | 'reminder_fired' | 'reminder_cancelled'; id: string }
   | { kind: 'check_over'; id: string }
@@ -173,6 +174,8 @@ export function composeToolRejection(rejection: RouterToolRejection): string {
       return 'Omit title and supply the Status parts that changed.';
     case 'not_found':
       return `Unavailable to this call: ${rejection.ids.join(', ')}. Use IDs from records visible to you.`;
+    case 'coordinator_record':
+      return `You can list the Coordinators of this project but not read their records. To know more about ${rejection.id}, ask the Router.`;
     case 'decision_answer':
       return `Not recorded: a Question keeps its answer (${rejection.ids.join(', ')}). Record an answer only when it changes or ends an existing Decision, and link that Decision. To record a choice the user made in chat or in a group note, link that message or answer entry. The Questions can stay in links.`;
     case 'reminder_missing':

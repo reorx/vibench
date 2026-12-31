@@ -69,7 +69,7 @@
   },
   {
     "name": "list",
-    "description": "List tasks, decisions, flags, workers, questions, artifacts, worktrees, reminders or entries, one per line. Worktrees are those of the whole project, also of its other Coordinators. Reminders are pending only, earliest due first.",
+    "description": "List tasks, decisions, flags, workers, questions, artifacts, worktrees, coordinators, reminders or entries, one per line. Worktrees are those of the whole project, also of its other Coordinators. Coordinators are the others open in this project, each with its goal, Tasks in progress and their Workers, last activity and whether it waits for the user. Reminders are pending only, earliest due first.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -83,13 +83,14 @@
             "questions",
             "artifacts",
             "worktrees",
+            "coordinators",
             "reminders",
             "entries"
           ],
-          "description": "tasks, decisions, flags, workers, questions, artifacts, worktrees, reminders or entries"
+          "description": "tasks, decisions, flags, workers, questions, artifacts, worktrees, coordinators, reminders or entries"
         },
         "archived": {
-          "description": "Include archived Workers, or recycled worktrees.",
+          "description": "Include archived Workers, recycled worktrees or ended Coordinators.",
           "type": "boolean"
         },
         "before": {
@@ -121,14 +122,14 @@
   },
   {
     "name": "read",
-    "description": "Read a Task, Decision, Flag, Question, Artifact, reminder, entry or Worker. A Question includes its options and any answer. For Artifacts, A5 reads the latest version and A5-2 reads version 2. Both show the latest ID. You get records only; to see the file, read its original path, which gives the file as it is now. Overview and Recap cards are omitted from new session briefs, so when the user refers to one, use id /overview or /recap to read the latest saved card.",
+    "description": "Read a Task, Decision, Flag, Question, Artifact, reminder, entry, Worker or Coordinator. A Question includes its options and any answer. For Artifacts, A5 reads the latest version and A5-2 reads version 2. Both show the latest ID. You get records only; to see the file, read its original path, which gives the file as it is now. A Coordinator shows its Status, unfinished Tasks and the Workers at work with their worktrees. Overview and Recap cards are omitted from new session briefs, so when the user refers to one, use id /overview or /recap to read the latest saved card.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "id": {
           "type": "string",
           "minLength": 1,
-          "description": "Use the Worker name or a prefix followed by a positive integer without leading zeros. Prefixes: T for a Task, D for a Decision, F for a Flag, A for an Artifact, Q for a Question, R for a reminder and E: for an entry."
+          "description": "Use the Worker name or a prefix followed by a positive integer without leading zeros. Prefixes: T for a Task, D for a Decision, F for a Flag, A for an Artifact, Q for a Question, R for a reminder and E: for an entry. Or the ID of a Coordinator of this project."
         },
         "notes": {
           "description": "Use all to read the entire Task note history; the default is the latest ten.",

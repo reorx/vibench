@@ -198,7 +198,7 @@ const BOTTOM = '下一步，看全文';
 const statusBlock = async (name: string) =>
   within(await page().findByRole('region', { name: 'Status' })).getByRole('button', { name });
 const tab = (name: string) => within(page().getByRole('dialog', { name: 'Status' })).getByRole('tab', { name });
-const panel = () => page().getByRole('tabpanel');
+const panel = () => within(page().getByRole('dialog', { name: 'Status' })).getByRole('tabpanel');
 
 export const StatusList: Story = {
   name: '左栏的 Status 分两块、三段标题，长了截短；点哪一块，弹窗停在哪个 Tab',
@@ -220,8 +220,7 @@ export const StatusList: Story = {
     await userEvent.hover(ref);
     expect(await page().findByRole('tooltip')).toHaveTextContent('D1');
     await userEvent.click(ref);
-    await dialog('Decision D1');
-    expect(page().queryByRole('button', { name: /Status/ })).toBeNull();
+    expect(within(await dialog('Decision D1')).queryByRole('button', { name: /Status/ })).toBeNull();
     await userEvent.keyboard('{Escape}');
     await dismissed();
 

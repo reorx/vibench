@@ -25,6 +25,9 @@ Omit title and supply the Status parts that changed.
 ### not_found
 Unavailable to this call: E:99, D7. Use IDs from records visible to you.
 
+### coordinator_record
+You can list the Coordinators of this project but not read their records. To know more about crd_2, ask the Router.
+
 ### decision_answer
 Not recorded: a Question keeps its answer (Q2, E:14). Record an answer only when it changes or ends an existing Decision, and link that Decision. To record a choice the user made in chat or in a group note, link that message or answer entry. The Questions can stay in links.
 

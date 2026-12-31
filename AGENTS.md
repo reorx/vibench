@@ -30,6 +30,7 @@ Web ──HTTP / SSE──> Server <──WS（Dispatcher 主动外连）── 
 | `apps/web` | Node | React + Vite + Tailwind + shadcn/ui。新版 `/` 桌面 Deck、手机 Coordinator 列表，旧版 `/v1` 为 Signal Box（含 Workbench）。仅经 Server HTTP 和推送取数，同源代码构建托管 Web（`app.vibench.dev`） |
 | `apps/cli` | Bun | `vibench` 供 Agent 读 Issue、评论、交 `report`，另有安装版管理（会话限制见「正式环境」）和 Web 批准登录的客户端（仅会话外） |
 | `apps/e2e` | Node | 真实 Server、编译版 Dispatcher 与真实 claude 联调。`pnpm stack` 起走查环境 |
+| `apps/deputy-eval` | Bun | 本机工具：deputy 历次测试的数据、计分和原文查看，不进安装版 |
 | `video/` | macOS 26 / Swift | 剧本、演示环境和独立提词器，不进公开快照。提词器构建、测试、运行见 `video/teleprompter/AGENTS.md` |
 | `experiments` | — | 一次性实验，独立于 pnpm workspace |
 
@@ -53,7 +54,7 @@ Web ──HTTP / SSE──> Server <──WS（Dispatcher 主动外连）── 
 ## 开发
 
 - **改代码、写 plan 之前先查老坑**：`pnpm pitfalls <要改的文件或目录>`。
-- Node 24、Bun 1.4 由 `mise.toml` 固定，装依赖只用 `pnpm add`。`apps/{server,dispatcher,cli}` 和 `packages/{protocol,home,http,prompts,work-report,perf,sessions,coordinator}` 仅跑 `bun test`，`packages/{connection,noise,test-kit}` 先 Vitest 再 `bun test`，`apps/{web,relay,e2e}` 用 Vitest。
+- Node 24、Bun 1.4 由 `mise.toml` 固定，装依赖只用 `pnpm add`。`apps/{server,dispatcher,cli,deputy-eval}` 和 `packages/{protocol,home,http,prompts,work-report,perf,sessions,coordinator}` 仅跑 `bun test`，`packages/{connection,noise,test-kit}` 先 Vitest 再 `bun test`，`apps/{web,relay,e2e}` 用 Vitest。
 - 包之间直接引用 TypeScript 源码，没有构建步骤，import 路径带 `.ts` 后缀。
 - 改了 Server 的会话逻辑、Dispatcher、协议，或升级了 Claude Code、Agent SDK，plan 的验证一节要写明按 `kb/docs/verification-steps.md` 对着真实的 claude 走哪几步（用 `pnpm stack`，不用 `dev` 组）。
 - 压缩连续的 docs 提交用 `squash-docs` skill，加 `--files-pattern '(?:\.md$|^kb/)'`。
@@ -130,5 +131,6 @@ Web ──HTTP / SSE──> Server <──WS（Dispatcher 主动外连）── 
 - `kb/docs/reliability-checklist.md` — 开发任务收尾、写 plan 的验证一节或填验证 brief 之前，按改动对一遍。修完难查的 bug，看要不要写短复盘。
 - `kb/docs/deployment.md` — 发布、回滚、排查 live，改 `deploy/`、`deploy_all.sh`，发布托管 Web 或中转，处理主机身份文件的备份或设备库之前读。
 - `kb/docs/worktrunk.md` — 在终端里用 `wt` 接手 Vibench 建的 worktree，或设计 worktree 初始化阶段之前读。
+- `kb/docs/deputy-eval.md` — 看 deputy 测试结果、评测它或改它的内置提示词之前读。
 - `kb/known-issues.md` — 当前已知的问题和有意的简化。
 - `landing-design/AGENTS.md`、`video/AGENTS.md` — 接着做 landing page、介绍视频之前读。

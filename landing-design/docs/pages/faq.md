@@ -185,7 +185,7 @@ Vibench 要装在一台 Apple Silicon 芯片的 Mac 上，这台叫主机。Linu
 
 ### 菜单里标着「旧版」的 Signal Box 是什么？和现在的 Coordinator 有什么关系？
 
-<!-- 事实：apps/web/src/features/deck/DeckPage.stories.tsx 的旧版入口与 kb/docs/glossary.md 的 Issue 流程。下一版去掉它是产品决定（2026-12-31）。 -->
+<!-- 事实：apps/web/src/features/deck/DeckPage.stories.tsx 的旧版入口与 kb/docs/glossary.md 的 Issue 流程。之后去掉它是产品决定（2026-12-31），1.8.1 还带着。 -->
 
 Signal Box 是以 Issue 为中心的另一种工作模式。菜单里标着「旧版」，是因为它比现在的 Coordinator 推出得更早：你可以先把一条 Issue 写清楚，在它上面启动会话，让规划、执行、Code Review、验证按你的配置一步接一步自动往下走，不用每一步手动点。
 
@@ -196,4 +196,4 @@ Signal Box 是以 Issue 为中心的另一种工作模式。菜单里标着「�
 - **用 Coordinator**：想把一件事整体交出去、多块并行推进，自己只在关键处拿主意。
 - **用 Signal Box**：想要固定、确定的流程，每一步清清楚楚。如果你习惯 Jira、Linear 那样先建 Issue、把说明打磨好，把所有相关信息都归拢在一条 Issue 上，Signal Box 会更顺手。
 
-下一版会去掉旧版界面 Signal Box。在那之前照常能用，入口在右上角菜单里。
+之后的版本会去掉旧版界面 Signal Box。在那之前照常能用，入口在右上角菜单里。

@@ -1,0 +1,4 @@
+# `bun test` for this package. The flags that have no key here (--isolate) are in package.json.
+[test]
+root = "test"
+preload = ["../../scripts/test-guard.ts", "@vibench/test-kit/preload"]

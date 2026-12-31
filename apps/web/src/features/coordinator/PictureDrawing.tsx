@@ -12,6 +12,7 @@ import {
 } from '@/lib/picture-drawing.ts';
 import { HoverTip } from './HoverTip.tsx';
 import { Picture, type PictureSource } from './PagePicture.tsx';
+import { PictureDialog } from './PictureDialog.tsx';
 import { drawnOn, type ReadyPicture } from './picture-canvas.ts';
 
 // A picture of a comment being written, large over the viewer, to draw on (kb/docs/coordinator/ui/02-work.md
@@ -102,67 +103,57 @@ export function DrawingLayer({
     undo();
   };
   return (
-    <Dialog.Root open onOpenChange={(open) => !open && onClose()}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="an-drawing-veil" />
-        <Dialog.Content
-          data-annotation-ui
-          aria-describedby={undefined}
-          className="ap-large an an-drawing"
-          onKeyDown={keys}
-        >
-          <div className="ap-large-head">
-            <Dialog.Title>在图上画</Dialog.Title>
-            <div className="an-tools" role="group" aria-label="怎么画">
-              {TOOLS.map(({ tool: each, name, Icon }) => (
-                <HoverTip key={each} tip={name}>
-                  <button type="button" aria-label={name} aria-pressed={each === tool} onClick={() => setTool(each)}>
-                    <Icon aria-hidden />
-                  </button>
-                </HoverTip>
-              ))}
-              <HoverTip tip={UNDO}>
-                <button type="button" aria-label={UNDO} disabled={strokes.length === 0} onClick={undo}>
-                  <Undo2 aria-hidden />
-                </button>
-              </HoverTip>
-            </div>
-            <button type="button" className="rv-b solid" disabled={state === 'saving'} onClick={() => void done()}>
-              好了
+    <PictureDialog veil="bg-[rgb(20_22_26/88%)]" className="an an-drawing" onKeyDown={keys} onClose={onClose}>
+      <div className="ap-large-head vw-head">
+        <Dialog.Title>在图上画</Dialog.Title>
+        <div className="an-tools" role="group" aria-label="怎么画">
+          {TOOLS.map(({ tool: each, name, Icon }) => (
+            <HoverTip key={each} tip={name}>
+              <button type="button" aria-label={name} aria-pressed={each === tool} onClick={() => setTool(each)}>
+                <Icon aria-hidden />
+              </button>
+            </HoverTip>
+          ))}
+          <HoverTip tip={UNDO}>
+            <button type="button" aria-label={UNDO} disabled={strokes.length === 0} onClick={undo}>
+              <Undo2 aria-hidden />
             </button>
-          </div>
-          {state === 'failed' ? (
-            <p className="an-drawing-failed" role="alert">
-              没画上去，再点一次「好了」
-            </p>
-          ) : null}
-          <div ref={area} className="an-drawing-area">
-            <Picture {...source} onSize={() => setRead(true)} onFail={() => setRead(false)} />
-            {place ? (
-              <svg
-                className="an-ink"
-                role="img"
-                aria-label="画的线"
-                style={place}
-                onPointerDown={press}
-                onPointerMove={move}
-                onPointerUp={release}
-                onPointerCancel={() => setDrawing(null)}
-              >
-                {[...strokes, ...(drawing ? [drawing] : [])].map((stroke, at) => {
-                  const d = strokePath(stroke, place);
-                  return (
-                    <g key={at}>
-                      <path className="halo" d={d} />
-                      <path d={d} />
-                    </g>
-                  );
-                })}
-              </svg>
-            ) : null}
-          </div>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+          </HoverTip>
+        </div>
+        <button type="button" className="rv-b solid" disabled={state === 'saving'} onClick={() => void done()}>
+          好了
+        </button>
+      </div>
+      {state === 'failed' ? (
+        <p className="an-drawing-failed" role="alert">
+          没画上去，再点一次「好了」
+        </p>
+      ) : null}
+      <div ref={area} className="an-drawing-area">
+        <Picture {...source} onSize={() => setRead(true)} onFail={() => setRead(false)} />
+        {place ? (
+          <svg
+            className="an-ink"
+            role="img"
+            aria-label="画的线"
+            style={place}
+            onPointerDown={press}
+            onPointerMove={move}
+            onPointerUp={release}
+            onPointerCancel={() => setDrawing(null)}
+          >
+            {[...strokes, ...(drawing ? [drawing] : [])].map((stroke, at) => {
+              const d = strokePath(stroke, place);
+              return (
+                <g key={at}>
+                  <path className="halo" d={d} />
+                  <path d={d} />
+                </g>
+              );
+            })}
+          </svg>
+        ) : null}
+      </div>
+    </PictureDialog>
   );
 }

@@ -392,6 +392,7 @@ export function FileDialog({
   onIndex,
   onClose,
   notice,
+  place,
 }: {
   issueId: string;
   files: FileRef[];
@@ -400,9 +401,11 @@ export function FileDialog({
   onClose: () => void;
   /** A line under the head about the file shown now (a plan opened another version than the latest). */
   notice?: string;
+  place?: ViewerPlace;
 }) {
   return (
     <SourceDialog
+      place={place}
       sources={files.map((file) => issueSource(issueId, file))}
       index={index}
       onIndex={onIndex}

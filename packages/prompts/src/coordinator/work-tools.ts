@@ -245,31 +245,32 @@ export function workResult(
 export function readToolText(worker: boolean, fullContext: boolean) {
   const entries = !worker || fullContext;
   const what = !worker
-    ? 'tasks, decisions, flags, workers, questions, artifacts, worktrees, reminders or entries'
+    ? 'tasks, decisions, flags, workers, questions, artifacts, worktrees, coordinators, reminders or entries'
     : entries
-      ? 'tasks, decisions, flags, workers, questions, artifacts, worktrees or entries'
-      : 'tasks, decisions, flags, workers, questions, artifacts or worktrees';
+      ? 'tasks, decisions, flags, workers, questions, artifacts, worktrees, coordinators or entries'
+      : 'tasks, decisions, flags, workers, questions, artifacts, worktrees or coordinators';
   const records = 'Task, Decision, Flag, Question, Artifact' + (worker ? '' : ', reminder');
   const id =
     'Use the Worker name or a prefix followed by a positive integer without leading zeros. Prefixes: T for a Task, D for a Decision, F for a Flag, A for an Artifact, Q for a Question' +
     (worker ? '' : ', R for a reminder') +
-    (entries ? ' and E: for an entry.' : '.');
+    (entries ? ' and E: for an entry. Or the ID of a Coordinator of this project.' : '.');
   return {
     what,
-    archived: 'Include archived Workers, or recycled worktrees.',
+    archived: 'Include archived Workers, recycled worktrees or ended Coordinators.',
     id,
     coordinator:
       'Another Coordinator of this project, by its ID: only its entries, Tasks, Decisions, Questions, Flags and Artifacts can be read.',
     list:
       'List ' +
       what +
-      ', one per line. Worktrees are those of the whole project, also of its other Coordinators.' +
+      ', one per line. Worktrees are those of the whole project, also of its other Coordinators. Coordinators are the others open in this project, each with its goal, Tasks in progress and their Workers, last activity and whether it waits for the user.' +
       (worker ? '' : ' Reminders are pending only, earliest due first.'),
     read:
       'Read a ' +
       records +
-      (entries ? ', entry or Worker' : ' or Worker') +
+      (entries ? ', entry, Worker or Coordinator' : ' or Worker') +
       '. A Question includes its options and any answer. For Artifacts, A5 reads the latest version and A5-2 reads version 2. Both show the latest ID. You get records only; to see the file, read its original path, which gives the file as it is now.' +
+      (entries ? ' A Coordinator shows its Status, unfinished Tasks and the Workers at work with their worktrees.' : '') +
       (worker
         ? ''
         : ' Overview and Recap cards are omitted from new session briefs, so when the user refers to one, use id /overview or /recap to read the latest saved card.'),

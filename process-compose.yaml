@@ -3,8 +3,10 @@
 #   dev        真实的 Server、Dispatcher 和 Web。数据库保留在 apps/server/data/dev.sqlite。
 #   storybook  Web 的组件工作台：组件和页面的各种状态，背后是内存里的假 Server，不连 Server、不启动 claude。
 #              用法见 kb/docs/storybook.md。
+#   eval       deputy-eval：deputy 历次测试的页面和跑模型的服务。数据在 ~/.vibench.deputy-eval/。
+#              用法见 kb/docs/deputy-eval.md。
 #
-# 两组的端口不同，默认一起启动；只要一组时用 `process-compose up -n dev`。控制端口在 .pc_env 里。
+# 各组的端口不同，默认一起启动；只要一组时用 `process-compose up -n dev`。控制端口在 .pc_env 里。
 # 这里的密钥和密码只用于本机的开发环境，所有进程都只监听 127.0.0.1。
 
 version: "0.5"
@@ -16,7 +18,7 @@ processes:
   # 首次运行先安装 Portless；443 代理由 root 的 LaunchDaemon 常驻，见 AGENTS.md「Portless 域名入口」。
   portless-routes:
     namespace: dev
-    command: "portless proxy start && portless alias vibench-dev 4621 && portless alias storybook.vibench-dev 4610"
+    command: "portless proxy start && portless alias vibench-dev 4621 && portless alias storybook.vibench-dev 4610 && portless alias deputy-eval.vibench-dev 4640"
     log_location: tmp/process-compose/portless-routes.log
 
   # 数据库还不存在时创建用户 dev。set-user 会让已有的登录失效，所以不是每次启动都运行。
@@ -126,4 +128,22 @@ processes:
       initial_delay_seconds: 2
       period_seconds: 2
     log_location: tmp/process-compose/storybook.log
+    log_configuration: *log
+
+  # 页面是服务第一次被打开时打包的，改了代码要重启这个进程。页面上能花钱跑模型（经 claude），
+  # 所以和 Dispatcher 一样去掉 agent 会话带进来的变量。
+  deputy-eval:
+    namespace: eval
+    working_dir: apps/deputy-eval
+    command: |
+      unset NODE_ENV TEST $(compgen -e | grep -E '^(CLAUDE|VITEST)')
+      exec mise exec -- bun src/server.ts
+    readiness_probe:
+      http_get:
+        host: 127.0.0.1
+        port: 4640
+        path: /
+      initial_delay_seconds: 1
+      period_seconds: 2
+    log_location: tmp/process-compose/deputy-eval.log
     log_configuration: *log

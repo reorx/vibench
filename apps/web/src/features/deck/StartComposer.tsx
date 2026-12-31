@@ -1,12 +1,10 @@
-import { Box, ChevronDown, Paperclip, SlidersHorizontal, X } from 'lucide-react';
-import { DropdownMenu as Drop } from 'radix-ui';
+import { Paperclip, SlidersHorizontal, X } from 'lucide-react';
 import { useImperativeHandle, useLayoutEffect, useRef } from 'react';
 import { useNavigate } from 'react-router';
 import { useDeckDraft, useDeckIssue, useStartPreference, useStartSettings } from '@/app/queries.ts';
 import { sync } from '@/app/runtime.ts';
 import { attachmentDraft } from '@/features/attachments/use-attachment-draft.ts';
 import { useComposerFiles } from '@/features/coordinator/composer-files.tsx';
-import type { DeckProjectRow } from '@/lib/api/types.ts';
 import { MESSAGE_PLACE } from '@/lib/attachments.ts';
 import {
   chooseProject,
@@ -26,43 +24,12 @@ import {
 } from '@/lib/deck-composer.ts';
 import { changedItems, optionsLabel } from '@/lib/start-preference.ts';
 import { deckCoordinatorLink } from './coordinator-link.ts';
+import { ProjectTarget } from './ProjectTarget.tsx';
 import { ReadNotice } from './ReadNotice.tsx';
 import type { DeckTag, StartComposerProps } from './sections.ts';
 import { StartOptions, useStartDirectory } from './StartOptions.tsx';
 import { StartName } from './StartName.tsx';
 import './start-composer.css';
-
-function ProjectTarget({
-  projects,
-  projectId,
-  onChoose,
-}: {
-  projects?: DeckProjectRow[];
-  projectId: string | null;
-  onChoose: (id: string) => void;
-}) {
-  const project = projects?.find((p) => p.id === projectId);
-  return (
-    <Drop.Root>
-      <Drop.Trigger type="button" disabled={!projects?.length} className="dk-target" title={project?.name}>
-        <Box size={14} aria-hidden />
-        <span>{project?.name ?? (projectId && projects ? '重新选项目' : '选项目')}</span>
-        <ChevronDown size={12} aria-hidden />
-      </Drop.Trigger>
-      <Drop.Content align="start" sideOffset={6} collisionPadding={10} className="dk-target-menu">
-        <Drop.Label>开在哪个项目里</Drop.Label>
-        {projects?.map((p) => (
-          <Drop.Item key={p.id} textValue={p.name} data-selected={p.id === projectId} onSelect={() => onChoose(p.id)}>
-            <span>{p.name}</span>
-            <small>
-              {p.deviceName} · {p.path}
-            </small>
-          </Drop.Item>
-        ))}
-      </Drop.Content>
-    </Drop.Root>
-  );
-}
 
 function WorkingHint({ tag }: { tag: StartDraft['tags'][number] }) {
   const query = useDeckIssue(tag.id);
@@ -161,11 +128,22 @@ function Composer({
     },
     addIssue,
     toggleIssue: (issue) => (read().tags.some(({ id }) => id === issue.id) ? untag(issue.id) : addIssue(issue)),
+    start() {
+      if (files.asking) return false;
+      begin();
+      return true;
+    },
   }));
 
   const submit = async (action: 'start' | 'note') => {
     const here = field.current;
+    const at = document.activeElement as HTMLElement | null;
     const result = await submitComposer(slot, action, { ...target, apiBlock: status.apiBlock }, sync.deck);
+    // Not begun: the box, disabled while it was sent, has lost the cursor to the page or the dialog around it.
+    if (!result)
+      requestAnimationFrame(() => {
+        if (document.activeElement?.contains(field.current)) (at?.isConnected ? at : field.current)?.focus();
+      });
     if (!result || !here || field.current !== here || slot.get()) return;
     files.sent();
     files.lastSelection.current = null;
@@ -193,10 +171,14 @@ function Composer({
     files.asking;
   const apiBlock = draft.provider === 'api' && status.apiBlock;
   const startBlocked = !settings || !!apiBlock;
+  const begin = () => {
+    if (!locked && !startBlocked) void submit('start');
+  };
   return (
     <section aria-label={onCreated ? '开工与记事' : '开工'} className="dk-start">
+      {/* Tab goes from the name to the words to the project. What is drawn between them, the marks of Issues and the
+          files, comes before or after in the page and is put in its place by CSS `order`. */}
       <fieldset disabled={!!pending} className="dk-start-box">
-        <StartName draft={draft} settings={settings} edit={edit} focusMessage={() => field.current?.focus()} />
         {tags.length > 0 && (
           <div className="dk-start-tags">
             {tags.map((tag) => (
@@ -214,6 +196,7 @@ function Composer({
             ))}
           </div>
         )}
+        <StartName draft={draft} settings={settings} edit={edit} focusMessage={() => field.current?.focus()} />
         <textarea
           ref={field}
           autoFocus={!!onCreated}
@@ -247,15 +230,17 @@ function Composer({
           {...files.fieldProps}
         />
         {files.ask}
-        {files.strip}
         <div className="dk-start-tools">
           {scope === null && (
             <ProjectTarget
               projects={projects}
               projectId={projectId}
-              onChoose={(id) => {
+              onChoose={(id, begins) => {
                 placed.current = true;
-                slot.set(chooseProject(read(), id));
+                const next = chooseProject(read(), id);
+                slot.set(next);
+                // ⌘↵, which on a page with 记成 Issue is not for beginning.
+                if (begins && !onCreated && !next.error) begin();
               }}
             />
           )}
@@ -298,14 +283,16 @@ function Composer({
           )}
           <button
             type="button"
-            aria-keyshortcuts="Enter"
+            aria-keyshortcuts={onCreated ? 'Enter' : 'Meta+Enter'}
             className="dk-start-go"
             disabled={locked || startBlocked}
-            onClick={() => void submit('start')}
+            onClick={begin}
           >
-            开工<kbd aria-hidden>↵</kbd>
+            {/* ↵ is for the words alone, ⌘↵ for all of the dialog. */}
+            开工<kbd aria-hidden>{onCreated ? '↵' : '⌘↵'}</kbd>
           </button>
         </div>
+        {files.strip}
         {expanded && <StartOptions key={projectId} draft={draft} edit={edit} status={status} read={preference} changed={changed} />}
       </fieldset>
       {tags.map((tag) => (

@@ -6,7 +6,7 @@
 [data-theme='dark'] .mu-dialog .mu-which { color: #aaaaaa; }
 /* The top stays: read, or with a row opened, it grows downwards only. */
 @media (min-width: 768px) {
-  .mu-dialog { top: 7dvh; bottom: auto; margin-block: 0; height: auto; max-height: 86dvh; width: min(800px, calc(100vw - 32px)); }
+  .mu-dialog { top: 7%; bottom: auto; margin-block: 0; height: auto; max-height: 86%; width: min(800px, 100% - 32px); }
   .mu-dialog > header { padding-left: 24px; }
 }
 @media (max-width: 767.98px) {

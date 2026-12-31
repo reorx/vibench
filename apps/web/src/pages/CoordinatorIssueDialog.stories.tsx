@@ -140,10 +140,10 @@ export const Desktop: Story = {
     await waitFor(() => expect(menu).not.toBeInTheDocument());
     await click('查看附件 搜索结果.png');
     const file = await page().findByRole('dialog', { name: /搜索结果.png/ });
-    // Over the dialog it was opened from, it has the whole window: there is nothing to make larger.
-    const { left, width } = file.getBoundingClientRect();
-    expect([left, width]).toEqual([0, innerWidth]);
-    expect(within(file).queryByRole('button', { name: /最大化/ })).toBeNull();
+    // Over the dialog it was opened from, beside the sidebar as that is.
+    const { left, right } = file.getBoundingClientRect();
+    expect([left, right]).toEqual([document.querySelector('.sb')!.getBoundingClientRect().right, innerWidth]);
+    expect(within(file).getByRole('button', { name: '最大化' })).toBeVisible();
     await userEvent.keyboard('{Escape}');
     await dialog();
     await click('在输入框里提到 #123');

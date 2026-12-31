@@ -280,7 +280,7 @@ export const Home: Story = {
     await userEvent.click(phone.page().getByRole('button', { name: '新开一个 Coordinator' }));
     await waitFor(() => expect(input).toHaveFocus());
     await userEvent.click(phone.page().getByRole('button', { name: /选项目|vibench|notes-site/ }));
-    await userEvent.click(await phone.page().findByRole('menuitem', { name: /^vibench/ }));
+    await userEvent.click(await phone.page().findByRole('option', { name: /^vibench/ }));
     await userEvent.type(input, '给页脚加上日期');
     await userEvent.click(phone.page().getByRole('button', { name: '开工' }));
     await waitFor(() => expect(here()).toMatch(/^\/coordinators\//));
@@ -327,7 +327,7 @@ export const Begin: Story = {
     await expect(name.parentElement!.getBoundingClientRect().height).toBe(42);
     await waitFor(() => expect(input).toHaveFocus());
     await userEvent.click(within(dialog).getByRole('button', { name: /选项目|vibench|notes-site/ }));
-    await userEvent.click(await phone.page().findByRole('menuitem', { name: /^notes-site/ }));
+    await userEvent.click(await phone.page().findByRole('option', { name: /^notes-site/ }));
     await waitFor(() => expect(within(dialog).getByRole('button', { name: 'notes-site' })).toBeVisible());
     await waitFor(() => expect(Math.round(dialog.getBoundingClientRect().bottom)).toBe(window.innerHeight));
     await userEvent.type(input, '改一下页脚');

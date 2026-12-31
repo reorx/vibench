@@ -1,7 +1,7 @@
 import { createContext, type RefObject, useContext, useEffect, useLayoutEffect, useState } from 'react';
 import type { OpenOver, Recent } from '@/app/use-recent.ts';
 import { useStable } from '@/features/coordinator/stable.ts';
-import { OpenViewerContext } from '@/features/sidebar/viewer-layer.ts';
+import { PageCoveredContext } from '@/features/sidebar/viewer-layer.ts';
 
 /** What the frame around every page of the new interface (PageShell.tsx) holds for them. */
 export interface PageShellHandle {
@@ -81,9 +81,9 @@ export function useCloseOver(): () => void {
 /** For a work page: come to in order to write (⌘L), it has the cursor in its input, behind what is written there. */
 export function useWrittenTo(id: string, field: RefObject<HTMLTextAreaElement | null>, covered: boolean): void {
   const writing = useContext(PageShellContext)?.writing;
-  // The previous viewer can still make the sheet inert on the first render of the destination.
+  // The previous viewer or dialog can still make the sheet inert on the first render of the destination.
   // Keep its focus request until the layer is gone. A viewer of this page keeps focus itself.
-  const leavingViewer = useContext(OpenViewerContext) !== null && !covered;
+  const leavingViewer = useContext(PageCoveredContext) && !covered;
   useEffect(() => {
     if (!writing || leavingViewer) return;
     const write = () => {

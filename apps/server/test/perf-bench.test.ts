@@ -2,7 +2,7 @@ import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { asReplicaSessions, asReplicaSync } from '@vibench/sessions';
 import { once } from 'node:events';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -227,6 +227,32 @@ it('没有 Coordinator 和 Issue 的库也量得完，例行检查四项都在',
   for (const name of ['tick sessions', 'tick work report', 'tick coordinators', 'tick notices', 'GET /api/coordinators'])
     expect(names).toContain(name);
   expect(report.cases.find((c) => c.name === 'GET /api/deck/projects')!.queries).toBeGreaterThan(0);
+});
+
+it('--against 有一边的 Server 报错就停下，说出是哪一边和报了什么，不给读数', async () => {
+  const dir = directory();
+  const path = join(dir, 'source.sqlite');
+  running(path).close();
+  const other = join(dir, 'other');
+  const cli = join(other, 'apps', 'server', 'src', 'cli');
+  mkdirSync(cli, { recursive: true });
+  writeFileSync(
+    join(cli, 'perf-bench.ts'),
+    `console.error('Server 报错：a clock failed', { error: 'no such column: x' }); console.log('{"cases":[]}');`,
+  );
+
+  const run = promisify(execFile)(
+    process.execPath,
+    ['src/cli/perf-bench.ts', '--db', path, '--against', other, '--only', 'tick', '--rounds', '1'],
+    { env: { ...process.env, TMPDIR: dir + '/' } },
+  );
+
+  const failed = await run.then(
+    () => undefined,
+    (error: { code: number; stdout: string; stderr: string }) => error,
+  );
+  expect(failed).toMatchObject({ code: 1, stdout: '' });
+  for (const text of [other, 'a clock failed', 'no such column: x']) expect(failed!.stderr).toContain(text);
 });
 
 it('只比两边都有的读取，正好多三成也列出，数据量分开写', () => {

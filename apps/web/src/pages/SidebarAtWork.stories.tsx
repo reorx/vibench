@@ -10,6 +10,7 @@ import { storyRouter } from '@/storybook/route.ts';
 import { server } from '@/storybook/runtime.ts';
 import { shortcut } from '@/storybook/shortcut.ts';
 import { openWaits, sidebarParts } from '@/storybook/sidebar-parts.ts';
+import { project } from '@/storybook/fixtures.ts';
 import { coordinatorWorld } from '@/storybook/scenes/coordinators.ts';
 import { CoordinatorPage } from './CoordinatorPage.tsx';
 
@@ -403,7 +404,36 @@ export const QuestionAgain: Story = {
   },
 };
 
+/** Sixteen projects, the latest spoken in first; `Code` was added after that and has nothing yet, `scratch` long before. */
+const USED = ['paper-notes', 'tiny-shop', 'ledger', 'weather', 'photo-box', 'edge-cache', 'digest', 'playlist', 'clipboard'];
+const OLDER = ['voice-mac', 'hn-reader', 'agent-logbook'];
+function manyWorld(): World {
+  const world = listWorld();
+  const added = (name: string, createdAt: string) =>
+    project({ id: `p-${name}`, name, deviceId: 'dev_local', path: `/Users/me/Code/${name}`, createdAt });
+  const names = [...USED, ...OLDER];
+  const day = (n: number) => new Date(Date.parse(AT) - n * 86_400_000);
+  return {
+    ...world,
+    projects: [
+      ...world.projects!.filter(({ id }) => id !== 'p-mobile'),
+      ...names.map((name) => added(name, day(60).toISOString())),
+      added('Code', new Date(Date.parse(AT) + 60_000).toISOString()),
+      added('scratch', day(61).toISOString()),
+    ],
+    coordinators: [
+      ...world.coordinators!,
+      ...names.map((name, at) => {
+        const where = { project: name, device: 'Atlas', cwd: `~/Code/${name}` };
+        return freshCoordinator(`c-${name}`, `p-${name}`, 'dev_local', where, day(at + 1));
+      }),
+    ],
+  };
+}
+
 const NEW = '新开一个 Coordinator';
+/** ⌘↵ */
+const BEGIN = '{Meta>}{Enter}{/Meta}';
 async function openDialog(page: ReturnType<typeof parts>, name = NEW) {
   await userEvent.click(within(page.root()).getByRole('button', { name }));
   return dialogOpen();
@@ -411,17 +441,18 @@ async function openDialog(page: ReturnType<typeof parts>, name = NEW) {
 async function dialogOpen() {
   const dialog = within(await within(document.body).findByRole('dialog', { name: NEW }, LONG));
   const input = dialog.getByRole('textbox', { name: '写一句话开工' });
-  await waitFor(() => expect(dialog.getByRole('textbox', { name: '名称' })).toHaveValue(dateName()));
-  await waitFor(() => expect(input).toHaveFocus());
+  const named = dialog.getByRole<HTMLInputElement>('textbox', { name: '名称' });
+  await waitFor(() => expect(named).toHaveValue(dateName()));
+  await waitFor(() => expect(named).toHaveFocus());
   const project = (name: string) => dialog.findByRole('button', { name }, LONG);
-  return { dialog, input, project };
+  return { dialog, named, input, project };
 }
 const closed = () => waitFor(() => expect(within(document.body).queryByRole('dialog')).toBeNull());
 
 async function pick(dialog: ReturnType<typeof within>, from: string, to: string) {
   await userEvent.click(await dialog.findByRole('button', { name: from }, LONG));
-  const menu = await dialog.findByRole('menu', undefined, LONG);
-  await userEvent.click(within(menu).getByRole('menuitem', { name: new RegExp(to) }));
+  const menu = await dialog.findByRole('listbox', undefined, LONG);
+  await userEvent.click(within(menu).getByRole('option', { name: new RegExp(to) }));
   await waitFor(() => expect(menu).not.toBeInTheDocument());
 }
 
@@ -475,7 +506,7 @@ export const StartProject: Story = {
 };
 
 export const StartOne: Story = {
-  name: '从弹窗开工：项目菜单上 Esc 先关菜单，⌘↵ 不记 Issue，没建成稿子还在，建成就进到新的',
+  name: '从弹窗开工：项目菜单上 Esc 先关菜单，没建成稿子和光标都还在，在日历按钮上按 ⌘↵ 也开工，建成就进到新的',
   parameters: {
     world: listWorld({
       answers: { startDeck: { fail: { status: 409, code: 'device_offline', message: '设备不在线' } } },
@@ -489,9 +520,9 @@ export const StartOne: Story = {
     const top = input.getBoundingClientRect().top;
 
     await userEvent.click(await project('vibench'));
-    const menu = await dialog.findByRole('menu', undefined, LONG);
+    const menu = await dialog.findByRole('listbox', undefined, LONG);
     // Out of the dialog, nothing cutting it: its last row is what is hit there.
-    const last = within(menu).getAllByRole('menuitem').at(-1)!;
+    const last = within(menu).getAllByRole('option').at(-1)!;
     const edge = last.getBoundingClientRect();
     await expect(edge.bottom).toBeGreaterThan(box.getBoundingClientRect().bottom);
     await expect(last.contains(document.elementFromPoint(edge.x + 20, edge.bottom - 4))).toBe(true);
@@ -504,13 +535,14 @@ export const StartOne: Story = {
     await expect(input.getBoundingClientRect().top).toBe(top);
 
     await userEvent.type(input, '给搜索定一个基线');
-    await userEvent.keyboard('{Meta>}{Enter}{/Meta}');
-    await expect(input).toHaveValue('给搜索定一个基线');
     await userEvent.keyboard('{Enter}');
     await expect(await dialog.findByRole('alert', undefined, LONG)).toHaveTextContent('设备不在线');
     await expect(input).toHaveValue('给搜索定一个基线');
+    await waitFor(() => expect(input).toHaveFocus());
     delete server.world.answers.startDeck;
-    await userEvent.type(input, '{Enter}');
+    dialog.getByRole('button', { name: '要不要自动填日期' }).focus();
+    await userEvent.keyboard(BEGIN);
+    await expect(dialog.queryByRole('menu')).toBeNull();
     await closed();
     await waitFor(() => expect(address()).not.toBe(paths.coordinator('c-search')));
     await expect(server.deckStarts.at(-1)).toMatchObject({ projectId: 'p-vibench', text: '给搜索定一个基线' });
@@ -520,8 +552,9 @@ export const StartOne: Story = {
   },
 };
 
-export const StartEscape: Story = {
-  name: '弹窗开着不动：Esc 关掉，焦点回到「新开一个 Coordinator」，稿子仍是空的',
+export const StartKeys: Story = {
+  name: '弹窗全程用键盘：光标在日期后面，Tab 依次到正文和项目，回车搜项目再回车选定，⌘↵ 选定就开工；Esc 关掉，没写过的稿子仍是空的',
+  parameters: { world: manyWorld() },
   play: async ({ canvasElement }) => {
     const page = parts(canvasElement);
     await page.thread();
@@ -529,8 +562,62 @@ export const StartEscape: Story = {
     await userEvent.keyboard('{Escape}');
     await closed();
     await expect(within(page.root()).getByRole('button', { name: NEW })).toHaveFocus();
-    await storyRouter.current!.navigate(paths.deck());
-    await expect(await page.canvas.findByRole('button', { name: '选项目' }, LONG)).toBeVisible();
+
+    const { dialog, named, input, project } = await openDialog(page);
+    await expect(named.selectionStart).toBe(dateName().length);
+    await userEvent.keyboard(' 弹窗');
+    await expect(named).toHaveValue(dateName() + ' 弹窗');
+    await userEvent.tab();
+    await expect(input).toHaveFocus();
+    await userEvent.tab({ shift: true });
+    await expect(named).toHaveFocus();
+    await userEvent.tab();
+    await userEvent.keyboard('改键盘操作');
+    await userEvent.tab();
+    await expect(await project('vibench')).toHaveFocus();
+
+    await userEvent.keyboard('{Enter}');
+    const search = await dialog.findByRole('combobox', { name: '搜索项目的名称或路径' });
+    await waitFor(() => expect(search).toHaveFocus());
+    const names = () => dialog.getAllByRole('option').map((row) => row.querySelector('span')!.textContent);
+    // The chosen one, then the one just added, then by use. The rest is said to be there.
+    await expect(names()).toHaveLength(10);
+    await expect(names().slice(0, 4)).toEqual(['vibench', 'Code', 'notes-site', 'paper-notes']);
+    await expect(dialog.getByText('最近用过的 10 个，共 16 个')).toBeVisible();
+    await userEvent.keyboard('agent');
+    await expect(names()).toEqual(['agent-logbook']);
+    await userEvent.keyboard('{Enter}');
+    await waitFor(async () => expect(await project('agent-logbook')).toHaveFocus());
+    await expect(dialog.queryByRole('listbox')).toBeNull();
+
+    // ⌘↵ in the list begins in the row it is at; without a row, not in the project chosen before.
+    await userEvent.keyboard('{Enter}');
+    const again = await dialog.findByRole('combobox');
+    await waitFor(() => expect(again).toHaveFocus());
+    await userEvent.keyboard('nowhere' + BEGIN);
+    await expect(dialog.getByText('没有名称或路径里有「nowhere」的项目')).toBeVisible();
+    await expect(server.deckStarts).toHaveLength(0);
+    await userEvent.clear(again);
+    await userEvent.keyboard('tiny' + BEGIN);
+    await waitFor(() =>
+      expect(server.deckStarts.at(-1)).toMatchObject({
+        projectId: 'p-tiny-shop',
+        title: dateName() + ' 弹窗',
+        text: '改键盘操作',
+      }),
+    );
+  },
+};
+
+export const StartWalk: Story = {
+  tags: ['!test'],
+  name: '自己走一遍 · 16 个项目，按 ⌘O 新开一个 Coordinator，全程用键盘',
+  parameters: { world: manyWorld() },
+  play: async ({ canvasElement }) => {
+    const page = parts(canvasElement);
+    await page.thread();
+    await page.row(SEARCH);
+    await userEvent.click(within(page.root()).getByRole('button', { name: NEW }));
   },
 };
 

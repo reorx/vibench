@@ -5,8 +5,9 @@
  * new, then change this line.
  * 1.0.0 to 1.1.2 speak what was frozen before 1.0; 1.2.3 added the join outcomes below and vb_ codes; 1.2.4 and
  * 1.2.5 added only the optional machine header, which is outside the messages; 1.2.6 and 1.3.1 changed nothing here.
+ * Up to 1.8.0 only comments changed: the same messages and codes (1.8.0 sends relay_full_manual for every full relay).
  */
-export const stableVersion = '1.3.1';
+export const stableVersion = '1.8.0';
 export const hostId = `rh_${'a'.repeat(43)}`;
 export const credential = `rc_${'b'.repeat(43)}`;
 export const generation = 'c'.repeat(22);

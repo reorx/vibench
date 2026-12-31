@@ -16,6 +16,7 @@ import { useCoordinatorPrefetch } from '@/app/coordinator-prefetch.ts';
 import { paths } from '@/app/paths.ts';
 import { useDeckAttention, useDeckCoordinators, useDeckProjects } from '@/app/queries.ts';
 import { mac, useShortcut } from '@/app/shortcuts.tsx';
+import { useWords } from '@/components/use-words.ts';
 import type { CoordinatorLink } from '@/features/deck/sections.ts';
 import { ProjectCounts, RowIcon } from './row-parts.tsx';
 import { MutedLine, MuteMark, MuteWords } from '@/features/coordinator/NoticeMute.tsx';
@@ -482,30 +483,6 @@ function Bar({
       </p>
     </BarDialog>
   );
-}
-
-/** What is typed, and the words that filter: an input method's letters are not words yet. */
-function useWords() {
-  const [text, setText] = useState('');
-  const [words, setWords] = useState('');
-  const composes = useRef(false);
-  return {
-    text,
-    words,
-    input: {
-      onChange: (event: { target: HTMLInputElement }) => {
-        setText(event.target.value);
-        if (!composes.current) setWords(event.target.value);
-      },
-      onCompositionStart: () => {
-        composes.current = true;
-      },
-      onCompositionEnd: (event: { currentTarget: HTMLInputElement }) => {
-        composes.current = false;
-        setWords(event.currentTarget.value);
-      },
-    },
-  };
 }
 
 function BarDialog({

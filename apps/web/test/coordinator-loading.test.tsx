@@ -113,7 +113,7 @@ it('工作页的代码到了，从手机的列表打开和新开都直接是工�
   await router!.navigate(paths.newCoordinator());
   const dialog = within(await body().findByRole('dialog', { name: '新开一个 Coordinator' }, LONG));
   await userEvent.click(await dialog.findByRole('button', { name: '选项目' }, LONG));
-  await userEvent.click(await body().findByRole('menuitem', { name: /notes-site/ }, LONG));
+  await userEvent.click(await body().findByRole('option', { name: /notes-site/ }, LONG));
   await userEvent.type(dialog.getByRole('textbox', { name: '写一句话开工' }), '给页脚加上日期');
   await userEvent.click(dialog.getByRole('button', { name: '开工' }));
   await thread();

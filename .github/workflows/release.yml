@@ -82,7 +82,7 @@ jobs:
             browsers: true # packages/noise
             packages: >-
               packages/connection packages/http packages/noise packages/prompts packages/protocol packages/test-kit
-              packages/work-report apps/web apps/relay
+              packages/work-report apps/web apps/relay apps/deputy-eval
           # Jobs of their own, so that one slow test costs minutes to run again and not all of them.
           - { name: unit (sessions), system: ubuntu-24.04, minutes: 10, packages: packages/sessions }
           - { name: unit (coordinator), system: ubuntu-24.04, minutes: 10, packages: packages/coordinator }

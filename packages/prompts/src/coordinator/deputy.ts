@@ -53,7 +53,7 @@ export const DEPUTY_MEASURED =
  * Fills the template once: a placeholder inside what is filled in stays as it is, and so does any other {{…}}. told: the
  * preferences with how to use them, '' without any. A template that does not place them has them at its end.
  */
-function filled(template: string, rate: number, told: string): string {
+export function filled(template: string, rate: number, told: string): string {
   let placed = false;
   const text = template.replace(/\{\{(rate|preferences)\}\}(\n\n)?/g, (_, name: string, gap = '') => {
     if (name === 'rate') return rate + gap;

@@ -224,11 +224,11 @@ export const Create: Story = {
     const choose = await dialog.findByRole('button',{name:'选项目'});
     await waitFor(()=>expect(choose).toBeEnabled());
     await userEvent.click(choose);
-    const picker = within(await body.findByRole('menu'));
-    for (const name of document.querySelectorAll('[role="menuitem"] > span')) {
+    const picker = within(await body.findByRole('listbox'));
+    for (const name of document.querySelectorAll('[role="option"] > span')) {
       expect(name.scrollWidth, name.textContent ?? '').toBeLessThanOrEqual(name.clientWidth);
     }
-    await userEvent.click(await picker.findByRole('menuitem',{name:/notes-site/}));
+    await userEvent.click(await picker.findByRole('option',{name:/notes-site/}));
     await userEvent.type(await dialog.findByRole('textbox',{name:'写一句话开工'}),'给页脚加上日期');
     await userEvent.click(dialog.getByRole('button',{name:'开工'}));
     await button('查看全局');
