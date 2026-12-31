@@ -45,7 +45,7 @@ const file = (n: number) =>
     review: fc.option(
       fc.record({
         n: fc.constant(n),
-        state: fc.constantFrom('waiting', 'lgtm', 'comments', 'shelved', 'withdrawn' as const),
+        state: fc.constantFrom('waiting', 'lgtm', 'read', 'comments', 'shelved', 'withdrawn' as const),
         version: fc.integer({ min: 1, max: 3 }),
       }),
       { nil: undefined, freq: 2 },

@@ -1,8 +1,13 @@
-import { type ReactNode, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
-import { useClosedByJump, useWrittenTo } from '../cmd-bar/page-shell.ts';
+import type { PeerMessage } from '../../lib/coordinator-fold.ts';
+import { PageShown } from './coordinator-id.ts';
+import { type ReactNode, useContext, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
+import { useBroughtBack, useClosedByJump, useOpenOver, useWrittenTo } from '../cmd-bar/page-shell.ts';
+import { underDialog } from '../../app/shortcuts.tsx';
 import { FileDialog } from '../files/FileViewer.tsx';
+import type { ViewerPlace } from '../files/viewer-place.tsx';
 import { IssueDialog } from './IssueDialog.tsx';
 import { IssueProject, OpenIssueDialog, type OpenIssue } from './open-issue.ts';
+import type { AutopilotSend } from '../autopilot/Autopilot.tsx';
 import { useCoordinatorPresence } from './use-coordinator-presence.ts';
 import type { IssueNavigation, MobileWork } from './use-mobile-work.ts';
 import { MobileSurfaces, SideColumn } from './MobileWork.tsx';
@@ -30,6 +35,7 @@ import type { CoordinatorQuota } from '../../lib/coordinator-quota.ts';
 import type { CoordinatorLife, RouterSwitchAnswer } from '../../lib/coordinator-lifecycle.ts';
 import {
   answersFor,
+  feedbackFirst,
   nextToExpand,
   type PanelDraft,
   panelQuestions,
@@ -47,10 +53,9 @@ import {
 import { type ViewerRow, viewerRow } from '../../lib/coordinator-reviews.ts';
 import type { BlockRef, ThreadEntry } from '../../lib/coordinator-thread.ts';
 import type { WorkerView } from '../../lib/coordinator-view.ts';
-import { LeftColumn } from './LeftColumn.tsx';
+import { LeftColumn, type Part, type PartProps } from './LeftColumn.tsx';
 import { DebugCalls } from './DebugCalls.tsx';
 import { useViewSettings, ViewSettings } from './ViewSettings.tsx';
-import type { ListToggle } from './WorkHead.tsx';
 import {
   type ArtifactAccess,
   Artifacts,
@@ -72,6 +77,8 @@ import { CancelMessages, type MessageCancelling } from './CancelMessage.tsx';
 import { InterruptRouter, type RouterInterrupting } from './InterruptRouter.tsx';
 import type { MuteChoice } from './NoticeMute.tsx';
 import { useStable, useStableOptional } from './stable.ts';
+import { useWorkRails } from './use-work-rails.ts';
+import { ComponentsRail, RailGrips, RailToggle, WorkersRail } from './WorkRails.tsx';
 import type { ReadMark } from './use-thread-read.ts';
 import { type FlagReporting, Reporting } from './FlagReport.tsx';
 import './coordinator.css';
@@ -81,7 +88,7 @@ import './answer-panel.css';
 import './thread-nav.css';
 import './reply.css';
 
-// The three columns (kb/docs/coordinator/ui/00-layout.md) share their content with the phone:
+// The Thread between two columns, each a rail of icons until it is opened (kb/docs/coordinator/ui/00-layout.md), shares their content with the phone:
 // the Thread stays mounted with its sides as overlays, drawn a step after it (SideColumn). Display only:
 // whoever renders it holds the data and acts on what the user does (pages/CoordinatorPage.tsx with the
 // server, the demo story with its fixture). The shapes are @vibench/http's.
@@ -147,6 +154,8 @@ export interface CoordinatorActions {
   onQuotaAlerts?: (on: boolean) => Promise<unknown>;
   /** Mutes its notices until a time, or turns them on again; rejects with why not. */
   onNoticeMute?: (mute: MuteChoice) => Promise<unknown>;
+  /** Another level of autopilot by hand, or back to what the working hours say; rejects with why not. */
+  onAutopilot?: AutopilotSend;
   /** Replaces the guidelines this Coordinator has of its own; rejects with why not. */
   onGuidelines?: (input: import('@/lib/api/types.ts').CoordinatorGuidelinesInput) => Promise<unknown>;
   /** A new Router session: resolves with what the server did and the Router as it answered, rejects with why not. */
@@ -161,8 +170,8 @@ export interface CoordinatorActions {
   onArchiveWorker?: (name: string) => Promise<void>;
   /** A new session for a full-context Worker at its next input; rejects with why not. */
   onSwitchWorker?: (name: string) => Promise<void>;
-  /** Shelves a file that waits to be reviewed, as this version. Whether it went; why not is told above the input. */
-  onShelve?: (artifact: string) => Promise<boolean>;
+  /** Shelves or marks a waiting file read, as this version. Whether it went; why not is told above the input. */
+  onQuickReview?: (artifact: string, verdict: 'read' | 'shelved') => Promise<boolean>;
   /** Reports a Flag as handled, with a note. */
   reporting?: FlagReporting;
   /** Cancels words of the user nobody was given yet. */
@@ -183,17 +192,30 @@ export interface FileView {
   onVersion: (id: string) => void;
   /** Opens another file, with those it belongs to: a plan from its result. */
   onArtifact?: (id: string) => void;
+  /** Resume this file inside the group when the viewer mounts again. */
+  member?: string;
+  /** Told which one that came along with it is open over it, with each file shown and whenever it changes; undefined: none. */
+  onMember?: (path: string | undefined) => void;
   onClose: () => void;
   /** A Worker named in the viewer: it closes, the Workers column goes to its session. */
   onWorker: (name: string) => void;
+  /** Over the page beside the sidebar unless told. */
+  place?: ViewerPlace;
   /** What the files are dealt with by. */
   review: ReviewContext;
   /** Opened for the comments on the version shown; `entry`: those a message sent. */
   focus?: AnnotationFocus;
   /** A message of the Thread named in the viewer: it closes, the Thread goes to it. */
   onThread?: (entry: number) => void;
-  /** The same for a Worker's turn end, where the viewer is on a page of its own. */
-  onTurn?: (entry: number) => void;
+  /** A Worker's turn end named in the viewer: the Thread goes to it, and that Worker's session opens at the reply. */
+  onTurn: (entry: number, worker: string) => void;
+}
+
+/** How the switcher brings back what is open: an Artifact by its address, the rest as it is. */
+function leftOpen(viewing: Viewing, member: string | undefined) {
+  if (viewing.kind !== 'artifacts') return { search: '', held: viewing };
+  const artifact = viewing.ids[viewing.index]!;
+  return { search: new URLSearchParams({ artifact, ...(member && { file: member }) }).toString(), held: null };
 }
 
 /** The viewer's files as opened: Artifacts by full ID, so a list read again does not shift what is shown. */
@@ -233,6 +255,8 @@ export interface CoordinatorWorkPageProps extends CoordinatorActions {
   onFlagRead?: () => void;
   /** The Task the user went to from a Worker's chip (`?task=`): scrolled to and flashed on the left. */
   focusTask?: number | null;
+  /** The end of a turn of the open Worker the address leads to (`?turn=`, a Thread seq). */
+  focusTurn?: number | null;
   /** Goes to a Task on the left; without it the chips only show. */
   onTask?: (n: number) => void;
   /** Without it the group cards only show. */
@@ -276,11 +300,8 @@ export interface CoordinatorWorkPageProps extends CoordinatorActions {
   viewer?: (view: FileView) => ReactNode;
   /** Comments written in the viewer and not sent: the files' tags and rows say so. */
   unsentAnnotations?: UnsentAnnotations;
-  onHome?: () => void;
   /** A line under the Thread's head, for 设置向导; `menu` opens the title menu. */
   strip?: (menu: () => void) => ReactNode;
-  /** The list of every Coordinator over the left column; none on the phone. */
-  list?: ListToggle;
 }
 
 const NONE: ReadonlySet<number> = new Set();
@@ -324,6 +345,7 @@ export function CoordinatorWorkPage({
   focusToken = '',
   onFlagRead,
   focusTask = null,
+  focusTurn = null,
   onTask,
   answering,
   deputySeen,
@@ -342,9 +364,7 @@ export function CoordinatorWorkPage({
   files,
   viewer,
   unsentAnnotations,
-  onHome,
   strip,
-  list,
   ...actions
 }: CoordinatorWorkPageProps) {
   useCoordinatorPresence(
@@ -353,10 +373,27 @@ export function CoordinatorWorkPage({
   );
   // The same function throughout: what draws Markdown with it (Rich) is skipped while nothing else changed.
   const closeRef = useRef<() => void>(() => {});
+  const rails = useWorkRails({ components: focusTask !== null, workers: openWorker !== null });
   const onOpenWorker = useStable((...args: Parameters<typeof openWorkerGiven>) => {
     closeRef.current();
+    if (args[0] !== null) rails.open('workers', 'link');
     return openWorkerGiven(...args);
   });
+  // The part whose icon opened the column on the left.
+  const [at, setAt] = useState<Part | null>(null);
+  const showPart = (part: Part) => {
+    setAt(part);
+    rails.open('components', 'user');
+  };
+  const shownRails = mobile ? null : rails.shown;
+  if (at && shownRails && !shownRails.components) setAt(null);
+  // Gone to by the address too, back and forward: what it names is in sight.
+  const [went, setWent] = useState({ openWorker, focusTask });
+  if (went.openWorker !== openWorker || went.focusTask !== focusTask) {
+    setWent({ openWorker, focusTask });
+    if (openWorker !== null && went.openWorker !== openWorker) rails.open('workers', 'link');
+    if (focusTask !== null && went.focusTask !== focusTask) rails.open('components', 'link');
+  }
   const ended = work.life.state === 'ended';
   const sending = useMemo(() => ({ outbox, drafts, id: draftKey, ended }), [outbox, drafts, draftKey, ended]);
   // What is read of the Thread says which of them arrived.
@@ -367,7 +404,18 @@ export function CoordinatorWorkPage({
   const canAnswer = answering !== undefined && !ended;
   const [panel, setPanel] = useState<OpenPanel | null>(null);
   const [jump, setJump] = useState<QuestionJump | null>(null);
-  const [reply, setReply] = useState<{ sessionId: string; turn: number }>();
+  const [reply, setReply] = useState<{ sessionId: string } & ({ turn: number } | { entry: PeerMessage })>();
+  const onPeer = useStable((entry: PeerMessage) => {
+    if (!entry.inputSession) return;
+    setReply({ sessionId: entry.inputSession.id, entry });
+    if (!mobile && panel?.host === 'worker') setPanel(null);
+    onOpenWorker(entry.to, entry.inputSession.n);
+  });
+  // Once the destination is left, even via Back, reopening it must not resume the search.
+  const activeSession = session?.sessionId;
+  useEffect(() => {
+    return () => setReply((held) => (held?.sessionId === activeSession ? undefined : held));
+  }, [activeSession]);
   const goSource = (entry: ThreadEntry) => {
     if (entry.kind === 'worker.turn_end') {
       const { workerSession, sessionNumber, turn } = entry.content;
@@ -454,9 +502,14 @@ export function CoordinatorWorkPage({
   // The group the panel is open on, while there is something to say about it there: answered by a
   // submission, ended, or the Worker's session it stood in left behind, the panel is gone.
   const shown = panel ? groups.find((group) => group.askedEntry === panel.group) : undefined;
-  const asks = (group: QuestionGroup, { scope }: OpenPanel) =>
-    panelQuestions(group.questions, answering!.draft(group), scope).length > 0 ||
-    (scope.change === undefined && groupCancelled(group));
+  const asks = (group: QuestionGroup, { scope }: OpenPanel) => {
+    if (scope.change === undefined && !groupWaits(group) && group.questions.some((q) => q.cancelledBy === 'user'))
+      return groupCancelled(group);
+    return (
+      panelQuestions(group.questions, answering!.draft(group), scope).length > 0 ||
+      (scope.change === undefined && groupCancelled(group))
+    );
+  };
   const stays =
     panel !== null &&
     canAnswer &&
@@ -512,7 +565,11 @@ export function CoordinatorWorkPage({
           const { askedEntry } = shown;
           // A receipt arriving after the user moved to another group closes nothing there.
           void answering
-            .submit(askedEntry, answersFor(shown.questions, answering.draft(shown), panel.scope))
+            .submit(
+              askedEntry,
+              answersFor(shown.questions, answering.draft(shown), panel.scope),
+              feedbackFirst(shown.questions, answering.draft(shown), panel.scope),
+            )
             .then((through) => {
               if (!through) return;
               closePanel(askedEntry);
@@ -524,8 +581,21 @@ export function CoordinatorWorkPage({
     ) : null;
   // A failure is told on the panel while one is open, else above the input.
   const failures = stays ? [] : (answering?.failures ?? []);
-  const [viewing, setViewing] = useState<Viewing | null>(null);
-  useClosedByJump(() => setViewing(null), !mobile && viewing !== null);
+  const [viewing, replaceView] = useState(useBroughtBack<Viewing>(draftKey));
+  const onScreen = useContext(PageShown);
+  useClosedByJump(
+    (destination) => {
+      if (!destination || destination === draftKey) setViewing(null);
+    },
+    !mobile && viewing !== null,
+  );
+  /** The file that came along with the one shown, open over it. */
+  const [member, setMember] = useState<string>();
+  function setViewing(next: Viewing | null) {
+    setMember(undefined);
+    replaceView(next);
+  }
+  useOpenOver(mobile || !viewing ? null : leftOpen(viewing, member));
   const previousLayer = useRef(mobile?.layer);
   useEffect(() => {
     if (mobile && previousLayer.current === 'viewer' && mobile.layer !== 'viewer') setViewing(null);
@@ -541,7 +611,11 @@ export function CoordinatorWorkPage({
   useEffect(() => {
     if (mobile?.layer === 'viewer') setLayered(true);
   }, [mobile?.layer]);
+  const phonePage = useRef<HTMLDivElement>(null);
+  /** Opened from a dialog over the page, it covers that too; the details of a record give way to it instead. */
+  const [place, setPlace] = useState<ViewerPlace>('page');
   const showFile = (value: Viewing) => {
+    setPlace(!records.dialog && underDialog((mobile ? phonePage : rails.page.ref).current) ? 'window' : 'page');
     setViewing(value);
     setLayered(!!mobile);
     // Closed, it leaves the reader where the sheet of the files was opened.
@@ -561,7 +635,7 @@ export function CoordinatorWorkPage({
     };
   };
   const openArtifact: ArtifactAccess['open'] = (...of) => showFile(opening(...of));
-  const visible = mobile && mobile.layer !== 'viewer' && !carried ? null : viewing;
+  const visible = !onScreen || (mobile && mobile.layer !== 'viewer' && !carried) ? null : viewing;
   const viewed =
     visible?.kind === 'artifacts'
       ? visible.ids.flatMap((id) => namedArtifact(id, work.artifacts) ?? [])
@@ -575,11 +649,42 @@ export function CoordinatorWorkPage({
     ...(visible?.kind === 'artifacts' ? visible.row : { together: false }),
   };
   const routerInput = useRef<HTMLTextAreaElement>(null);
-  useWrittenTo(draftKey, routerInput);
-  const goEntry = (seq: number, center?: boolean) => {
-    if (!mobile) setPanel(null);
-    setJump((held) => ({ entry: seq, center, token: (held?.token ?? 0) + 1 }));
+  useWrittenTo(draftKey, routerInput, viewing !== null);
+  // The Worker whose card was just asked further: its input takes the focus once it is there. Not on the phone, whose
+  // keyboard comes up only for a tap in the input.
+  const [following, setFollowing] = useState<string | null>(null);
+  const followUp = (name: string) => {
+    onOpenWorker(name);
+    if (!mobile) setFollowing(name);
   };
+  const goEntry = (seq: number, center?: boolean, beside?: boolean) => {
+    if (!mobile) setPanel(null);
+    setJump((held) => ({ entry: seq, center, beside, token: (held?.token ?? 0) + 1 }));
+  };
+  /** The session of `worker`, at the turn `entry` is the end of; null: it could not be read, so at its end. */
+  const openTurn = useStable((worker: string, entry: ThreadEntry | null) => {
+    const of = entry?.kind === 'worker.turn_end' ? entry.content : null;
+    if (of) setReply({ sessionId: of.workerSession, turn: of.turn });
+    if (!mobile) return onOpenWorker(worker, of?.sessionNumber);
+    // In the place of the viewer it was asked for in, unless that was closed meanwhile.
+    if (mobile.layer === 'viewer' || mobile.layer === 'worker') mobile.workerPanel(worker, of?.sessionNumber, true);
+  });
+  /** To a Worker's turn end: in the Thread, and in full in its session beside it. An old one is read first. */
+  const goTurn = (seq: number, worker: string) => {
+    goEntry(seq, true, true);
+    const entry = work.entries.find((each) => each.seq === seq);
+    if (entry || !answering?.readEntry) return openTurn(worker, entry ?? null);
+    answering.readEntry(seq).then(
+      (read) => openTurn(worker, read),
+      () => openTurn(worker, null),
+    );
+  };
+  // On the phone once the layer the address asks for is there: until then it is drawn from the address alone.
+  const cameTurn = openWorker !== null && (!mobile || mobile.layers.length > 0) ? focusTurn : null;
+  const comeToTurn = useEffectEvent((seq: number) => goTurn(seq, openWorker!));
+  useEffect(() => {
+    if (cameTurn !== null) comeToTurn(cameTurn);
+  }, [cameTurn]);
   const records = useRecordDetails(work, mobile, now, {
     worker: onOpenWorker,
     entry: goEntry,
@@ -588,6 +693,7 @@ export function CoordinatorWorkPage({
     change: canAnswer ? (n) => goChange(n, 'thread') : undefined,
     closed: () => focus?.kind === 'flag' && onFlagRead?.(),
   });
+  const underFile = visible !== null && visible.kind !== 'issue' && place === 'page';
   // The Flag the address names, once the page has it: its details, as from its row on the left. The phone has a card.
   const cameFlag = !mobile && focus?.kind === 'flag' && work.flags.some(({ n }) => n === focus.n) ? `F${focus.n}` : null;
   const readFlag = useEffectEvent((id: string) => {
@@ -622,6 +728,11 @@ export function CoordinatorWorkPage({
         issueNavigation.show(n);
       }
     : null;
+  /** Also where the address names it already: its column may be closed since. */
+  const toTask = (n: number) => {
+    if (!mobile) rails.open('components', 'link');
+    onTask?.(n);
+  };
   const surface = mobile?.surface;
   // What stands in the Thread's place while it is read is not the Thread yet: the columns beside it wait for it.
   const threadThere = !reading?.pending;
@@ -666,6 +777,25 @@ export function CoordinatorWorkPage({
     () => (interrupt && atWork ? { stopping, interrupt } : null),
     [interrupt, atWork, stopping],
   );
+  const parts: PartProps = {
+    phone: !!mobile,
+    onRecord: records.links.open,
+    status: work.status,
+    onStatus: records.openStatus,
+    flags: work.flags,
+    tasks: work.tasks,
+    decisions: work.decisions,
+    artifacts: work.artifacts,
+    questions: work.questions,
+    onQuestions: goGroup,
+    ended,
+    workers: work.workers,
+    fresh: freshTasks,
+    focusFlag: focus?.kind === 'flag' ? focus.n : null,
+    focusTask,
+    now,
+    onWorker: onOpenWorker,
+  };
   const page = (
     <Sending value={sending}>
     <GoQuestion value={toQuestion}>
@@ -674,45 +804,40 @@ export function CoordinatorWorkPage({
         <OpenFiles value={openFiles ?? null}>
           <div
             className={mobile ? 'crd mobile' : 'crd'}
+            {...(mobile ? { ref: phonePage } : rails.page)}
             data-surface={surface}
             data-times={settings.display.times ? 'always' : undefined}
           >
+            {!mobile && <RailGrips rails={rails} />}
             <DebugCalls enabled={settings.display.debug} closeRef={closeRef}>
               <SentMessages mobile={mobile} links={files} load={reading?.onFull}>
                 <SideColumn phone={!!mobile} open={surface === 'global'} after={threadThere}>
-                  <LeftColumn
-                    closeGlobal={mobile?.layer === 'global' ? mobile.close : undefined}
-                    title={work.title}
-                    phone={!!mobile}
-                    onRecord={(id) => records.links.open(id)}
-                    status={work.status}
-                    onStatus={records.openStatus}
-                    flags={work.flags}
-                    tasks={work.tasks}
-                    decisions={work.decisions}
-                    artifacts={work.artifacts}
-                    questions={work.questions}
-                    onQuestions={goGroup}
-                    ended={ended}
-                    workers={work.workers}
-                    fresh={freshTasks}
-                    focusFlag={focus?.kind === 'flag' ? focus.n : null}
-                    focusTask={focusTask}
-                    now={now}
-                    onHome={onHome}
-                    list={list}
-                    settings={<ViewSettings {...settings} mobile={mobile} />}
-                    onWorker={onOpenWorker}
-                  />
+                  {shownRails && !shownRails.components ? (
+                    <ComponentsRail
+                      {...parts}
+                      rails={rails}
+                      onPart={showPart}
+                      settings={<ViewSettings {...settings} narrow />}
+                    />
+                  ) : (
+                    <LeftColumn
+                      {...parts}
+                      closeGlobal={mobile?.layer === 'global' ? mobile.close : undefined}
+                      fold={mobile ? undefined : <RailToggle side="components" rails={rails} />}
+                      at={at}
+                      settings={<ViewSettings {...settings} mobile={mobile} />}
+                    />
+                  )}
                 </SideColumn>
-                <div className="split" />
                 <ThreadColumn
+                      onPeer={onPeer}
                   routerInput={routerInput}
                   mobile={mobile}
                   folded={!settings.display.calls}
                   onFolded={(folded) => settings.change({ ...settings.display, calls: !folded })}
                   work={work}
                   onWorker={onOpenWorker}
+                  onFollowUp={talk && followUp}
                   drafts={drafts}
                   draftKey={draftKey}
                   onDraft={onDraft}
@@ -736,11 +861,27 @@ export function CoordinatorWorkPage({
                   strip={strip}
                   {...actions}
                 />
-                <div className="split" />
                 <SideColumn phone={!!mobile} open={surface === 'worker' || surface === 'workers'} after={threadThere}>
                   <FileLinks.Provider value={files}>
                     <ChangeQuestion value={changeInWorker ?? null}>
+                    {shownRails && !shownRails.workers ? (
+                      <WorkersRail
+                        rails={rails}
+                        workers={work.workers}
+                        tasks={work.tasks}
+                        questions={work.questions}
+                        ended={ended}
+                        endedAt={work.life.endedAt}
+                        now={now}
+                        onWorker={(name) => {
+                          rails.open('workers', 'user');
+                          onOpenWorker(name);
+                        }}
+                        onSwitch={ended ? undefined : actions.onSwitchWorker}
+                      />
+                    ) : (
                     <WorkersColumn
+                      fold={mobile ? undefined : <RailToggle side="workers" rails={rails} />}
                       phone={!!mobile}
                       mobile={mobile}
                       blocks={work.blocks}
@@ -762,22 +903,27 @@ export function CoordinatorWorkPage({
                       open={openWorker}
                       session={
                         session && reply && session.sessionId === reply.sessionId
-                          ? { ...session, focusReply: { turn: reply.turn, done: () => setReply(undefined) } }
+                                ? 'entry' in reply
+                                  ? { ...session, focusInput: { entry: reply.entry, done: () => setReply(undefined) } }
+                                  : { ...session, focusReply: { turn: reply.turn, done: () => setReply(undefined) } }
                           : session
                       }
                       now={now}
                       onOpen={onOpenWorker}
+                      following={following}
+                      onFollowed={() => setFollowing(null)}
                       onSession={onWorkerSession}
                       onDisplay={actions.onWorkerDisplay}
                       onArchive={ended ? undefined : actions.onArchiveWorker}
                       onSwitch={ended ? undefined : actions.onSwitchWorker}
-                      onTask={onTask}
+                      onTask={onTask && toTask}
                       talk={ended ? undefined : talk}
                     />
+                    )}
                     </ChangeQuestion>
                   </FileLinks.Provider>
                 </SideColumn>
-                {mobile && <MobileSurfaces mobile={mobile} answer={drawn('thread')} hasViewer={!!viewing} />}
+                {mobile && <MobileSurfaces mobile={mobile} now={now} answer={drawn('thread')} hasViewer={!!viewing} />}
               </SentMessages>
             </DebugCalls>
             {issueNavigation?.number && work.projectId ? (
@@ -798,7 +944,7 @@ export function CoordinatorWorkPage({
                       }
                 }
               />
-            ) : (
+            ) : underFile ? null : (
               records.dialog
             )}
           </div>
@@ -811,7 +957,7 @@ export function CoordinatorWorkPage({
               onClose={close}
             />
           )}
-          {visible?.kind === 'draft' && <LocalFile view={visible.file} onClose={close} />}
+          {visible?.kind === 'draft' && <LocalFile view={visible.file} place={place} onClose={close} />}
           {viewer && visible && visible.kind !== 'draft' && viewed.length > 0
             ? viewer({
                 files: viewed,
@@ -830,7 +976,10 @@ export function CoordinatorWorkPage({
                   const artifact = namedArtifact(id, work.artifacts);
                   if (artifact) setViewing(opening(artifact));
                 },
+                member,
+                onMember: setMember,
                 onClose: close,
+                place,
                 review,
                 focus: visible.kind === 'artifacts' ? visible.focus : undefined,
                 onThread: (entry) => {
@@ -839,6 +988,11 @@ export function CoordinatorWorkPage({
                   else setViewing(null);
                   if (!mobile && records.dialog) records.close();
                   goEntry(entry, true);
+                },
+                onTurn: (entry, worker) => {
+                  if (!mobile) setViewing(null);
+                  if (!mobile && records.dialog) records.close();
+                  goTurn(entry, worker);
                 },
                 onWorker: (name) => {
                   if (mobile) return mobile.workerPanel(name, undefined, true);

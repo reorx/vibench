@@ -50,7 +50,8 @@ export class StallWatch {
   private busy = 0;
   private claim?: Claim;
   private completed?: (name: string, ms: number, owner: Work['owner']) => void;
-  private checked?: (line?: StallLine) => void;
+  private checked?: (line?: StallLine, at?: number, mono?: number) => void;
+  private wall?: () => number;
 
   onWork(listener: typeof this.completed): void {
     this.completed = listener;
@@ -69,8 +70,9 @@ export class StallWatch {
     this.claim = listener;
   }
 
-  onCheck(listener: ((line?: StallLine) => void) | undefined): void {
+  onCheck(listener: typeof this.checked, wall?: () => number): void {
     this.checked = listener;
+    this.wall = wall;
   }
 
   private readonly logger: Logger;
@@ -129,9 +131,15 @@ export class StallWatch {
     const now = this.advance();
     const ms = now - this.checkedAt - EVERY_MS;
     const line = ms >= LATE_MS ? this.line(ms) : undefined;
-    if (line) this.logger.warn('main thread stalled', { ...line });
+    // Freeze both clocks before logging or starting an asynchronous sample.
+    const at = line && this.wall?.();
+    if (line)
+      this.logger.warn('main thread stalled', {
+        ...line,
+        ...(at === undefined ? {} : { ts: new Date(at).toISOString() }),
+      });
     this.reset(now);
-    this.checked?.(line);
+    this.checked?.(line, at, now);
   }
 
   private end(work: Work): void {

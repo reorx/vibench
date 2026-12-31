@@ -2,6 +2,8 @@ import { asc, eq } from 'drizzle-orm';
 import { describe, expect, it } from '@vibench/test-kit';
 import { claude } from '@vibench/sessions/testing';
 import usageLimitHit from '../../../apps/server/test/fixtures/usage-limit-hit.json';
+import { effectivePreference } from '../src/preference/effective.ts';
+import { applyPreference } from '../src/preference/runtime.ts';
 import { routerNeedsUser } from '../src/attention.ts';
 import { crdNotices } from '../src/schema.ts';
 import { recordNotice, updateCoordinator } from '../src/store.ts';
@@ -27,7 +29,7 @@ async function processing(options: WorldOptions = {}) {
 const notices = (w: Seam | Scripted, id: string) =>
   w.db.select().from(crdNotices).where(eq(crdNotices.coordinatorId, id)).orderBy(asc(crdNotices.id)).all();
 
-const records = (w: Seam | Scripted, id: string, event: SystemEventContent['event']) =>
+const records = (w: Seam | Scripted, id: string, event: SystemEventContent['event'] | 'session_switched') =>
   w.thread(id).filter((entry) => entry.kind === 'system.event' && (entry.content as { event: string }).event === event);
 
 const retries = (w: Seam | Scripted, id: string) => w.batches(id).map((batch) => batch.autoRetries);
@@ -374,13 +376,16 @@ describe('the usage limit (10a case 7), from the recorded sample at a fixed time
   const message = (body: Record<string, unknown>) => ({ name: 'session.message' as const, payload: { message: body } });
 
   /** The Router's turn ends on the usage limit: the sample's observation (reset as given, or none), its turn. */
-  async function hit(w: Seam, id: string, resetsAt: Date | null) {
+  async function hit(w: Seam, id: string, resetsAt: Date | null, rateLimitType = 'five_hour') {
     const sessionId = w.current(id);
     if (resetsAt) {
       const observed = usageLimitHit['85'];
       w.device.emit(
         sessionId,
-        message({ ...observed, rate_limit_info: { ...observed.rate_limit_info, resetsAt: resetsAt.getTime() / 1000 } }),
+        message({
+          ...observed,
+          rate_limit_info: { ...observed.rate_limit_info, rateLimitType, resetsAt: resetsAt.getTime() / 1000 },
+        }),
       );
     }
     const input = w.inputs(id, sessionId).at(-1)!.inputId;
@@ -395,6 +400,80 @@ describe('the usage limit (10a case 7), from the recorded sample at a fixed time
 
   const inHours = (w: Seam, hours: number) => new Date(w.clock.at + hours * 60 * MINUTE);
   const until = (w: Seam, id: string) => Date.parse(w.coordinator(id).routerReason!.until!);
+
+  it('an Opus-only refusal permits Sonnet; a missing launch directory records just the failure', async () => {
+    for (const missing of [false, true]) {
+      const catalog = { claude: { 'claude-opus-5-5': [], 'claude-sonnet-5-6': [] } };
+      const w = await seam({ agentCatalog: () => catalog });
+      const preference = effectivePreference([], {
+        catalog,
+        builtin: 'router: {models: [opus, sonnet]}',
+        appliedAt: 'start',
+      });
+      const id = w.create(applyPreference(preference, 'subscription'));
+      w.say(id, '开始');
+      await w.settle();
+      await w.started(id);
+      if (missing) w.host.routerDir = () => undefined;
+      w.twice = true;
+      await hit(w, id, inHours(w, 1), 'seven_day_opus');
+      expect(w.attempts(id)).toHaveLength(2);
+      expect(records(w, id, 'router_waiting')).toHaveLength(0);
+      expect(records(w, id, 'session_switched')).toHaveLength(missing ? 0 : 1);
+      if (missing) expect(w.coordinator(id).routerReason?.code).toBe('start_failed');
+      else expect(w.sessions.get(w.current(id))?.model).toBe('claude-sonnet-5-6');
+    }
+  });
+
+  for (const [models, expected] of [
+    ['sonnet', 'gpt-6.3-astra'],
+    ['opus, sonnet, sol:high', 'gpt-6.2-sol'],
+    ['sol, sonnet', null],
+  ] as const) {
+    it(`continues from Sonnet in [${models}] only with an eligible successor`, async () => {
+      const catalog = {
+        claude: { 'claude-sonnet-5-6': ['high'], 'claude-opus-5-5': ['high'] },
+        codex: { 'gpt-6.3-astra': ['medium'], 'gpt-6.2-sol': ['high'] },
+      };
+      const w = await seam({ agentCatalog: () => catalog });
+      const preference = effectivePreference(
+        [],
+        {
+          builtin: `router: {models: [${models}]}\nworker: {models: [opus]}`,
+          catalog,
+          appliedAt: 'start',
+        },
+        models.includes(',') ? { models: ['sonnet:high'] } : undefined,
+      );
+      const id = w.create(applyPreference(preference, 'subscription'));
+      w.say(id, '整理未完成的工作');
+      await w.settle();
+      await w.started(id);
+      await hit(w, id, inHours(w, 2));
+      if (!expected) {
+        expect(w.coordinator(id).routerState).toBe('waiting');
+        return;
+      }
+      expect(w.coordinator(id).routerState).toBe('processing');
+      expect(w.attempts(id)).toHaveLength(2);
+      expect(w.attempts(id)[1]).toMatchObject({ via: 'replace', batch: 1, routerSession: 2 });
+      expect(records(w, id, 'router_waiting')).toHaveLength(0);
+      expect(records(w, id, 'session_switched').map((e) => e.content)).toMatchObject([
+        {
+          reason: 'usage_limit',
+          from: 1,
+          to: 2,
+          who: 'router',
+          fromModel: { model: 'claude-sonnet-5-6' },
+          toModel: { model: expected, effort: expected.includes('astra') ? 'medium' : 'high' },
+        },
+      ]);
+      expect(w.coordinator(id).defaults.router.model).toBe('claude-sonnet-5-6');
+      expect(notices(w, id)).toEqual([]);
+      await w.started(id);
+      expect(w.inputs(id, w.current(id))[0]!.text.split('整理未完成的工作')).toHaveLength(2);
+    });
+  }
 
   it('waiting with its time once the turn is handled; at the time the batch goes on in the same session, not a retry', async () => {
     const { w, id, sessionId } = await processing();

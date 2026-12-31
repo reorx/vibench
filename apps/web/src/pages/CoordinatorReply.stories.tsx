@@ -1,18 +1,28 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { expect, fireEvent, userEvent, waitFor, within } from 'storybook/test';
 import { paths } from '@/app/paths.ts';
-import { ASKING, EARLY, EARLY_WORDS, POINTED_ID, pointedWorld } from '@/storybook/scenes/coordinator-pointed.ts';
+import {
+  ASKING,
+  EARLY,
+  EARLY_WORDS,
+  OWN,
+  ownWordsWorld,
+  PLAN,
+  PLAN_TITLE,
+  POINTED_ID,
+  pointedWorld,
+} from '@/storybook/scenes/coordinator-pointed.ts';
 import { server } from '@/storybook/runtime.ts';
-import { CoordinatorsPage } from './CoordinatorsPage.tsx';
+import { CoordinatorPage } from './CoordinatorPage.tsx';
 
 // Replying to a message of the Thread (kb/docs/coordinator/ui/02-work.md「回复一条消息」).
 
 const meta = {
   title: 'Coordinator/回复一条消息',
   id: 'coordinator-reply',
-  component: CoordinatorsPage,
+  component: CoordinatorPage,
   parameters: { url: paths.coordinator(POINTED_ID), world: pointedWorld() },
-} satisfies Meta<typeof CoordinatorsPage>;
+} satisfies Meta<typeof CoordinatorPage>;
 export default meta;
 type Story = StoryObj<typeof meta>;
 
@@ -221,6 +231,119 @@ export const PhoneRow: Story = {
     await userEvent.click(line.getByText(/plan 改好了/));
     await userEvent.click(line.getByRole('button', { name: '打开会话' }));
     await body.findByLabelText('search-api 的 session', undefined, LONG);
+  },
+};
+
+/** The line under one of the user's own messages, and the boxes over its bubble. */
+const foot = (seq: number) => thread().querySelector<HTMLElement>(`.th-entry[data-anchor="${seq}"] .ub-foot`)!;
+const about = (seq: number) => [...foot(seq).parentElement!.querySelectorAll<HTMLElement>('.ub-top > .refbox')];
+const box = (element: Element) => element.getBoundingClientRect();
+const opacity = (element: Element) => getComputedStyle(element).opacity;
+
+export const Own: Story = {
+  name: '桌面：自己的消息，关于什么都是气泡上面的小框，↩、复制、时间在下面同一个位置；排着的只有「取消发送」；回复自己',
+  globals: wide,
+  parameters: { world: ownWordsWorld() },
+  play: async () => {
+    const input = await field();
+    const waiting = await row(OWN.waiting);
+    const { waiting: _, ...given } = OWN;
+    const buttons = Object.values(given).map((seq) => {
+      const line = foot(seq);
+      expect(box(line).height).toBe(24);
+      const parts = ['.rp', '.tm'].map((part) => line.querySelector(part)!);
+      for (const part of parts) expect(opacity(part)).toBe('0');
+      return parts.map(box);
+    });
+    // The time at the same place under every message, the ↩ left of it.
+    for (const [reply, time] of buttons) {
+      expect(reply!.right).toBeLessThanOrEqual(time!.left);
+      expect(time!.right).toBe(buttons[0]![1]!.right);
+    }
+    // One that waits can be cancelled, and nothing else: that stands at the right end.
+    expect(box(foot(OWN.waiting)).height).toBe(24);
+    expect(foot(OWN.waiting).querySelector('.on-hover')).toBeNull();
+    const cancel = box(waiting.getByRole('button', { name: '取消发送' }));
+    expect(cancel.right).toBe(buttons[0]![1]!.right);
+
+    // What each is about, in the same boxes one over another, the bubble under them.
+    const boxes = (seq: number) => about(seq).map((each) => each.textContent);
+    expect(boxes(OWN.answer)).toEqual([`回答 Q1：${PLAN_TITLE}可以开始实现了吗？`]);
+    expect(boxes(OWN.direct)).toEqual([`直接发给了 ${ASKING}`]);
+    expect(boxes(OWN.both)).toEqual(['回复自己：好', `给 ${PLAN} 提了 1 条意见：${PLAN_TITLE}`]);
+    expect(boxes(OWN.comments)).toEqual([`给 ${PLAN} 提了 1 条意见：${PLAN_TITLE}`]);
+    expect(boxes(OWN.short)).toEqual([]);
+    expect(boxes(OWN.waiting)).toEqual([]);
+    const bubble = (seq: number) => foot(seq).parentElement!.querySelector('.ub');
+    expect(bubble(OWN.comments)).toBeNull();
+    for (const seq of [OWN.answer, OWN.direct, OWN.both]) {
+      const [stack, under] = [about(seq).map(box), box(bubble(seq)!)];
+      for (const [index, each] of stack.entries()) {
+        const next = stack[index + 1] ?? under;
+        expect(Math.round(next.top - each.bottom)).toBe(4);
+        expect(Math.round(each.height)).toBe(26);
+        // At the bubble's left edge, or its right edge and out to the left.
+        expect(each.left).toBeLessThanOrEqual(under.left);
+      }
+    }
+    expect(box(about(OWN.direct)[0]!).left).toBe(box(bubble(OWN.direct)!).left);
+
+    await userEvent.click((await row(OWN.answer)).getByRole('button', { name: '回复自己的这条消息' }));
+    await waitFor(() => expect(strip()).toHaveTextContent('回复自己：Q1 A：可以，照这样做'));
+    expect(input).toHaveFocus();
+    // Another one: its line stays whole while the mouse is elsewhere.
+    await userEvent.click((await row(OWN.both)).getByRole('button', { name: '回复自己的这条消息' }));
+    await waitFor(() => expect(strip()).toHaveTextContent('回复自己：分批可以，两处小改动。'));
+    await userEvent.hover(input);
+    await waitFor(() => {
+      for (const part of ['.rp', '.cp', '.tm']) expect(opacity(foot(OWN.both).querySelector(part)!)).toBe('1');
+    });
+    await userEvent.type(input, '不用两个字起{Enter}');
+    const sentRow = await row(OWN.waiting + 1);
+    const over = sentRow.getByRole('button', { name: /^回复自己：\s*分批可以，两处小改动。/ });
+    expect(box(over).bottom).toBeLessThanOrEqual(box(sentRow.getByText('不用两个字起')).top);
+    expect(sent()).toEqual([expect.objectContaining({ refs: [{ to: `E:${OWN.both}` }] })]);
+    await userEvent.click(over);
+    const original = thread().querySelector(`.th-entry[data-anchor="${OWN.both}"]`)!;
+    await waitFor(() => expect(original).toHaveAttribute('data-lit'));
+    inView(original);
+  },
+};
+
+export const OwnLook: Story = {
+  name: '自己的消息的样子（没有自动步骤，给截图和细看用）',
+  globals: wide,
+  parameters: { world: ownWordsWorld() },
+};
+
+export const OwnPhone: Story = {
+  name: '手机：点一下自己的消息出「回复」「复制」，小框不挪，排着的点了不出；点 Q1 仍打开那一题',
+  globals: phone,
+  parameters: { world: ownWordsWorld() },
+  play: async () => {
+    const input = await field();
+    const answer = await row(OWN.answer);
+    // Nothing to do about it: no line.
+    expect(foot(OWN.short)).not.toBeVisible();
+    const words = answer.getByRole('button', { name: /^回答 Q1/ });
+    const before = box(words).left;
+    const bubble = answer.getByText(/可以，照这样做/);
+    await userEvent.click(bubble);
+    answer.getByRole('group', { name: '自己的这条消息' });
+    answer.getByRole('button', { name: '复制' });
+    expect(box(words).left).toBe(before);
+    await userEvent.click(bubble);
+    expect(answer.queryByRole('button', { name: '复制' })).toBeNull();
+    await userEvent.click(bubble);
+    fireEvent.click(answer.getByRole('button', { name: '回复' }));
+    expect(input).toHaveFocus();
+    await waitFor(() => expect(strip()).toHaveTextContent('回复自己：Q1 A：可以，照这样做'));
+    const waiting = await row(OWN.waiting);
+    await userEvent.click(waiting.getByText('英文按整个词搜。'));
+    expect(waiting.queryByRole('button', { name: '回复' })).toBeNull();
+    await userEvent.click(answer.getByRole('button', { name: '查看 Q1' }));
+    await body.findByRole('dialog', undefined, LONG);
+    expect(answer.queryByRole('button', { name: '回复' })).toBeNull();
   },
 };
 

@@ -42,11 +42,11 @@ export function ProjectStep() {
   const ready = !projects.isPending && (offline || !places.isPending);
   return (
     <StepPage
-      title="选一个你熟悉的 Project"
-      lede="Project 就是这台 Mac 上的一个文件夹，代码仓库或文档文件夹都行。下一步 Coordinator 会去读它，选一个你熟悉的，它说得对不对你一眼就能看出来。"
+      title="选一个你熟悉的项目"
+      lede="项目就是这台 Mac 上的一个文件夹，代码仓库或文档文件夹都行。下一步 Coordinator 会去读它，选一个你熟悉的，它说得对不对你一眼就能看出来。"
       offline={offline}
       foot={{
-        why: added ? '' : '添加一个 Project 才能继续。',
+        why: added ? '' : '添加一个项目才能继续。',
         acts: (
           <Btn kind={added ? 'go' : ''} disabled={!added} onClick={() => go('first_run')}>
             继续

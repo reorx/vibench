@@ -1,3 +1,4 @@
+import { quotaLeft } from '../preference/quota-switch.ts';
 import { coordinatorRow, type Ctx } from '../context.ts';
 import { appendEntry } from '../control/thread.ts';
 import { featureOn } from '../features.ts';
@@ -25,12 +26,7 @@ export function sevenDay(agent: Agent, window: string): boolean {
   return window === 'gemini-weekly';
 }
 
-/** The whole percentage left, rounded as the quota panel does (quotaView, apps/web/src/lib/devices.ts); null: not known. */
-export function quotaLeft({ usedPercent, resetsAt, exhausted }: AgentQuotaWindow, now: number): number | null {
-  if (resetsAt !== null && Date.parse(resetsAt) <= now) return null;
-  if (exhausted) return 0;
-  return usedPercent === null ? null : Math.min(100, Math.max(1, 100 - Math.round(usedPercent)));
-}
+export { quotaLeft } from '../preference/quota-switch.ts';
 
 const alertKey = (agent: string, below: number, window: string) => `${agent}/${below}/${window}`;
 

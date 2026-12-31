@@ -42,13 +42,14 @@ it('defaults Task writes to plan alone and respects explicit overrides in both d
   const id = w.create();
   w.say(id, 'go');
   await w.settle();
-  for (const role of ['advisor', 'design', 'plan', 'execute', 'review', 'verify', undefined]) {
+  expect(w.call(id, 'open_worker', { name: 'old', role: 'advisor', message: 'go' }).ok).toBe(false);
+  for (const role of ['design', 'plan', 'execute', 'review', 'verify', undefined]) {
     const name = 'default-' + (role ?? 'none');
     expect(w.call(id, 'open_worker', { name, role, message: 'go' }).ok).toBe(true);
     expect(w.coordinators.worker(id, name)?.canWriteTasks).toBe(role === 'plan');
   }
   for (const [role, enabled] of [
-    ['advisor', true],
+    ['design', true],
     ['plan', false],
   ] as const) {
     const name = 'override-' + role;

@@ -398,3 +398,93 @@ test('lookup finds paused and suspect answers without a member or clear address 
   assert.doesNotMatch(JSON.stringify(rows), /@|private answer/);
   assert.deepEqual(a.all(admin.lookupSQL(sample.email)), []);
 });
+
+test('email alone renews exactly at expiry with original answer and recipient, once even after cleanup', async () => {
+  for (const cleanup of [false, true]) {
+    const a = setup();
+    await a.submit();
+    const [old] = await a.claim();
+    await a.register(old);
+    await a.tick();
+    await a.submit({ website: 'bot' });
+    a.advance(7 * day);
+    if (cleanup) await a.claim();
+    const requests = ['unknown@example.org', 'test+1@EXAMPLE.org', ' Test+1@example.org '];
+    for (const response of await Promise.all(requests.map((email) => a.resend(email)))) {
+      assert.deepEqual(
+        [response.status, await response.text(), Object.fromEntries(response.headers)],
+        [204, '', { 'cache-control': 'no-store' }],
+      );
+    }
+    const grants = await a.claim();
+    assert.equal(grants.length, 1);
+    const [next] = grants;
+    assert.notEqual(next.tokenHash, old.tokenHash);
+    assert.equal(next.memberId, old.memberId);
+    assert.equal(Date.parse(next.expiresAt), a.settings.now() + 7 * day);
+    assert.equal(a.all('SELECT DISTINCT answer_id FROM grants').length, 1);
+    assert.equal(a.all('SELECT * FROM answers').length, 4);
+    await a.register(next);
+    await a.tick();
+    assert.deepEqual(
+      a.sent.map((m) => m.body.to),
+      [['Test+1@example.org'], ['Test+1@example.org']],
+    );
+  }
+});
+
+test('a resend cannot bypass a later member event or a relay refusal, including after expiry', async () => {
+  for (const state of ['redeemed', 'suspended', 'open', 'rejected']) {
+    const a = setup();
+    await a.submit();
+    const [old] = await a.claim();
+    await a.register(old);
+    await a.tick();
+    a.advance(5 * minute);
+    await a.resend();
+    const [again] = await a.claim();
+    const { memberId, grantId, leaseId } = again;
+    if (state === 'rejected') await a.ack({ version: 1, state, memberId, grantId, leaseId, revision: 2 });
+    else await a.ack({ version: 1, state, memberId, revision: 2 });
+    await a.register(again);
+    await a.tick();
+    a.advance(7 * day);
+    const response = await a.resend();
+    assert.deepEqual([response.status, await response.text(), Object.fromEntries(response.headers)],
+      [204, '', { 'cache-control': 'no-store' }]);
+    assert.deepEqual(await a.claim(), []);
+    assert.equal(a.sent.length, 1);
+  }
+});
+
+test('the last resend and renewal share cooldown and the same rolling three deliveries', async () => {
+  const a = setup();
+  await a.submit();
+  const [first] = await a.claim();
+  await a.register(first);
+  await a.tick();
+  a.advance(7 * day - 1);
+  await a.resend();
+  const [last] = await a.claim();
+  assert.equal(last.grantId, first.grantId);
+  assert.equal(last.expiresAt, first.expiresAt);
+  await a.register(last);
+  await a.tick();
+  a.advance(1);
+  await a.resend();
+  assert.deepEqual(await a.claim(), []);
+  assert.equal(a.all('SELECT * FROM grants').length, 1);
+  a.advance(5 * minute - 1);
+  for (let i = 0; i < 2; i++) {
+    await Promise.all([a.resend(), a.resend('test+1@example.org')]);
+    const [next] = await a.claim();
+    assert.notEqual(next.grantId, first.grantId);
+    await a.register(next);
+    await a.tick();
+    a.advance(5 * minute);
+  }
+  await a.resend();
+  assert.deepEqual(await a.claim(), []);
+  assert.equal(a.sent.length, 4);
+  assert.equal(a.all('SELECT * FROM grants').length, 2);
+});

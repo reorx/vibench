@@ -25,7 +25,7 @@ tags:
 
 每种 Agent 不一样：
 
-- **Claude**：Dispatcher 给每个 MCP 服务写 `alwaysLoad: true`。工具定义的 `onDemand: true` 会在 `tools/list` 里变成 `_meta: { "anthropic/alwaysLoad": false }`，优先于服务设置。Claude Code 2.1.285 之前或会话没有 `ToolSearch` 时，工具照旧常驻。两种 Router 都显式加了 `ToolSearch`，全开内置工具的 Worker 本来就有。advisor 和 deputy 的启动名单不变。
+- **Claude**：Dispatcher 给每个 MCP 服务写 `alwaysLoad: true`。工具定义的 `onDemand: true` 会在 `tools/list` 里变成 `_meta: { "anthropic/alwaysLoad": false }`，优先于服务设置。Claude Code 2.1.285 之前或会话没有 `ToolSearch` 时，工具照旧常驻。两种 Router 都显式加了 `ToolSearch`，全开内置工具的 Worker 本来就有。有完整上下文的 Worker 和 deputy 的启动名单不变。
 - **Claude Worker 的内置工具**：全开时排除 `Workflow`、`ScheduleWakeup`、`ListAgents`。不能运行 Claude Code 的 workflow，用 `/loop` 要写明间隔。子 Agent、后台命令和 `Monitor` 仍可用。旧版 Issue 会话和升级前的会话沿用自己的启动选项。
 - **Codex**：Vibench 的工具本来就是按需的，开头的工具说明里没有它们，Agent 在代码里查 `ALL_TOOLS` 再调用。
 - **Antigravity**：没有量过占用。Antigravity 1.6.4 和 Codex 0.180.0 在真实会话里都能收到带上述标记的清单，Router 能丢 Task，Worker 能新建和关闭 Issue。
@@ -46,67 +46,67 @@ tags:
 下面这一段由脚本生成，不手改。`AGENTS.md`、用户的说明和技能取自维护者的机器和本项目，换一个用户或项目就不同。
 
 <!-- measure: start -->
-量于 2026-12-27，代码 `45f2ee228+本地改动`，Claude Code 2.1.354，按 `claude-opus-5-6` 数。使用次数从 2026-12-20 起。
+量于 2026-12-30，代码 `b0dc9ea8c+本地改动`，Claude Code 2.1.358，按 `claude-opus-5-6` 数。使用次数从 2026-12-23 起。
 
 ### 开工前就占着的
 
-| 部分 | Router | Worker | plan 的 Worker |
-|---|---:|---:|---:|
-| 系统提示词（Worker 含 Claude Code 自己的和 Vibench 追加的） | 6,131 | 5,904 | 5,904 |
-| Vibench 常驻工具的说明 | 9,488 | 4,501 | 4,858 |
-| 按需工具的名字（空会话的消息增量） | 177 | 46 | 60 |
-| Claude Code 的内置工具 | 821 | 5,774 | 5,774 |
-| 项目的 `AGENTS.md` | — | 7,437 | 7,437 |
-| 用户的说明和记忆 | — | 8,309 | 8,309 |
-| skill 和子 Agent 的列表 | — | 5,507 | 5,507 |
-| 用户自己接的 MCP 服务 | — | 2,531 | 2,545 |
-| **合计** | **16,617** | **40,009** | **40,394** |
+| 部分 | Router | Worker | plan 的 Worker | /btw 的 Worker |
+|---|---:|---:|---:|---:|
+| 系统提示词（Worker 含 Claude Code 自己的和 Vibench 追加的） | 6,553 | 6,264 | 6,264 | 3,229 |
+| Vibench 常驻工具的说明 | 10,060 | 4,673 | 5,031 | 3,346 |
+| 按需工具的名字（空会话的消息增量） | 177 | 46 | 60 | — |
+| Claude Code 的内置工具 | 821 | 5,774 | 5,774 | 5,190 |
+| 项目的 `AGENTS.md` | — | 6,932 | 6,932 | 6,932 |
+| 用户的说明和记忆 | — | 8,667 | 8,667 | 8,667 |
+| skill 和子 Agent 的列表 | — | 5,507 | 5,507 | 5,731 |
+| 用户自己接的 MCP 服务 | — | 2,531 | 2,543 | 2,525 |
+| **合计** | **17,611** | **40,394** | **40,778** | **35,620** |
 
-Vibench 追加给 Worker 的说明占其中 2,954。
+Vibench 追加给 Worker 的说明占其中 3,314。
 
-同一份配置下，改回全部常驻并恢复原来的内置工具，Router 是 20,364，Worker 是 44,891。现在分别少 3,747 和 4,882。在项目里开的 Router 少 4,042。按需工具的说明只在取用时计入，下面列出取一次的 token。
+同一份配置下，改回全部常驻并恢复原来的内置工具，Router 是 21,615，Worker 是 45,275。现在分别少 4,004 和 4,881。在项目里开的 Router 少 4,299。按需工具的说明只在取用时计入，下面列出取一次的 token。
 
 ### Router 的 37 个工具（26 个常驻、11 个按需）
 
 | 工具 | 加载 | token | 用过的会话 | 调用次数 |
 |---|---:|---:|---:|---:|
-| `write_recap` 写 Recap 卡片 | 按需 | 1,720 | 5%（5）| 10 |
-| `open_worker` 开 Worker | 常驻 | 1,498 | 89%（93）| 886 |
-| `set_preference` 改这个 Coordinator 的配置 | 按需 | 897 | 30%（32）| 54 |
-| `search` 搜 Thread | 常驻 | 652 | 55%（58）| 324 |
-| `ask_user` 向用户提问 | 常驻 | 562 | 90%（95）| 588 |
-| `create_worktree` 建 worktree | 常驻 | 554 | 7%（7）| 32 |
-| `list` 列出各类记录 | 常驻 | 500 | 67%（70）| 224 |
-| `message_worker` 给 Worker 发话 | 常驻 | 476 | 91%（96）| 2,296 |
-| `read` 按编号读记录 | 常驻 | 451 | 90%（95）| 1,233 |
-| `record_decision` 记决定 | 常驻 | 407 | 70%（73）| 218 |
-| `create_task` 建 Task | 常驻 | 406 | 86%（90）| 531 |
-| `write_overview` 写 Overview 卡片 | 按需 | 387 | 8%（8）| 10 |
-| `request_review` 请用户审阅文件 | 常驻 | 369 | 52%（55）| 283 |
-| `mute_check` 静音检查 | 常驻 | 366 | 52%（55）| 292 |
-| `set_task_status` 改 Task 状态、加记录 | 常驻 | 353 | 92%（97）| 3,337 |
-| `set_issue_state` 关掉或重开 Issue | 按需 | 343 | 18%（19）| 25 |
-| `write_status` 写标题、目标和进展 | 常驻 | 301 | 94%（99）| 1,516 |
-| `update_flag` 更新 Flag | 常驻 | 300 | 73%（77）| 302 |
-| `broadcast_models` 确认后把全局配置副本应用到所有开着的 Coordinator | 按需 | 298 | 0%（0）| 0 |
-| `open_flag` 开 Flag | 常驻 | 288 | 61%（64）| 134 |
-| `get_recap_materials` `/recap` 取材料 | 按需 | 285 | 5%（5）| 7 |
-| `comment_issue` 给 Issue 留评论 | 常驻 | 251 | 42%（44）| 92 |
-| `remove_worktree` 删 worktree | 常驻 | 240 | 15%（16）| 88 |
-| `read_issue_file` 读 Issue 的材料 | 按需 | 237 | 2%（2）| 2 |
-| `withdraw_review` 撤回审阅 | 按需 | 231 | 10%（11）| 17 |
-| `read_issue` 读 Issue | 常驻 | 219 | 38%（40）| 111 |
-| `interrupt_worker` 打断 Worker | 常驻 | 214 | 10%（11）| 20 |
-| `create_issue` 新建 Issue | 常驻 | 210 | 48%（50）| 90 |
-| `set_reminder` 设提醒 | 常驻 | 197 | 72%（76）| 383 |
-| `archive_worker` 归档 Worker | 常驻 | 168 | 92%（97）| 838 |
-| `drop_task` 丢弃 Task | 按需 | 167 | 17%（18）| 23 |
-| `list_issues` 列出 Issue | 常驻 | 158 | 45%（47）| 53 |
-| `cancel_question` 取消问题 | 常驻 | 145 | 43%（45）| 122 |
-| `read_status` 读 Status | 常驻 | 110 | 75%（79）| 98 |
-| `initial_instructions` 看配置文件的写法和可用模型 | 按需 | 103 | 10%（11）| 11 |
-| `cancel_reminder` 取消提醒 | 常驻 | 93 | 61%（64）| 246 |
-| `get_overview_materials` `/overview` 取材料 | 按需 | 77 | 9%（9）| 11 |
+| `write_recap` 写 Recap 卡片 | 按需 | 1,713 | 3%（3）| 4 |
+| `open_worker` 开 Worker | 常驻 | 1,574 | 93%（101）| 971 |
+| `set_preference` 改这个 Coordinator 的配置 | 按需 | 1,172 | 28%（31）| 49 |
+| `ask_user` 向用户提问 | 常驻 | 739 | 81%（88）| 421 |
+| `search` 搜 Thread | 常驻 | 649 | 60%（65）| 313 |
+| `create_worktree` 建 worktree | 常驻 | 616 | 12%（13）| 51 |
+| `list` 列出各类记录 | 常驻 | 498 | 72%（79）| 228 |
+| `message_worker` 给 Worker 发话 | 常驻 | 474 | 89%（97）| 2,160 |
+| `read` 按编号读记录 | 常驻 | 448 | 92%（100）| 1,166 |
+| `record_decision` 记决定 | 常驻 | 405 | 71%（77）| 311 |
+| `create_task` 建 Task | 常驻 | 404 | 73%（80）| 392 |
+| `update_flag` 更新 Flag | 常驻 | 395 | 78%（85）| 485 |
+| `open_flag` 开 Flag | 常驻 | 387 | 61%（66）| 168 |
+| `request_review` 请用户审阅文件 | 常驻 | 386 | 79%（86）| 528 |
+| `write_overview` 写 Overview 卡片 | 按需 | 386 | 6%（6）| 6 |
+| `mute_check` 静音检查 | 常驻 | 364 | 74%（81）| 440 |
+| `set_task_status` 改 Task 状态、加记录 | 常驻 | 352 | 91%（99）| 3,311 |
+| `set_issue_state` 关掉或重开 Issue | 按需 | 341 | 13%（14）| 22 |
+| `remove_worktree` 删 worktree | 常驻 | 309 | 29%（32）| 183 |
+| `write_status` 写标题、目标和进展 | 常驻 | 300 | 97%（106）| 1,899 |
+| `broadcast_models` 确认后把全局配置副本应用到所有开着的 Coordinator | 按需 | 297 | 2%（2）| 3 |
+| `get_recap_materials` `/recap` 取材料 | 按需 | 283 | 3%（3）| 4 |
+| `comment_issue` 给 Issue 留评论 | 常驻 | 250 | 44%（48）| 130 |
+| `read_issue_file` 读 Issue 的材料 | 按需 | 236 | 2%（2）| 2 |
+| `withdraw_review` 撤回审阅 | 按需 | 230 | 13%（14）| 22 |
+| `read_issue` 读 Issue | 常驻 | 218 | 37%（40）| 123 |
+| `interrupt_worker` 打断 Worker | 常驻 | 213 | 12%（13）| 17 |
+| `create_issue` 新建 Issue | 常驻 | 209 | 43%（47）| 81 |
+| `set_reminder` 设提醒 | 常驻 | 197 | 73%（80）| 393 |
+| `archive_worker` 归档 Worker | 常驻 | 168 | 91%（99）| 945 |
+| `drop_task` 丢弃 Task | 按需 | 166 | 17%（19）| 30 |
+| `list_issues` 列出 Issue | 常驻 | 157 | 43%（47）| 52 |
+| `cancel_question` 取消问题 | 常驻 | 145 | 32%（35）| 67 |
+| `read_status` 读 Status | 常驻 | 110 | 81%（88）| 123 |
+| `initial_instructions` 看配置文件的写法和可用模型 | 按需 | 102 | 8%（9）| 9 |
+| `cancel_reminder` 取消提醒 | 常驻 | 93 | 63%（69）| 253 |
+| `get_overview_materials` `/overview` 取材料 | 按需 | 76 | 6%（7）| 7 |
 
 ### Worker 的 18 个 Vibench 工具（14 个常驻、4 个按需）
 
@@ -114,24 +114,36 @@ Vibench 追加给 Worker 的说明占其中 2,954。
 
 | 工具 | 加载 | token | 用过的会话 | 调用次数 |
 |---|---:|---:|---:|---:|
-| `submit_artifact` 交文件 | 常驻 | 1,500 | 59%（355）| 995 |
-| `create_worktree` 建 worktree | 常驻 | 555 | 3%（19）| 27 |
-| `propose_questions` 提议问题 | 常驻 | 402 | 13%（77）| 112 |
-| `message_worker` 给 Worker 发话 | 常驻 | 347 | 58%（348）| 3,011 |
-| `create_task` 建 Task | 常驻 | 325 | 11%（65）| 381 |
-| `set_issue_state` 关掉或重开 Issue | 按需 | 318 | 2%（14）| 32 |
-| `read` 按编号读记录 | 常驻 | 277 | 92%（551）| 3,314 |
-| `notify_router` 回合中叫醒 Router | 常驻 | 256 | 26%（155）| 334 |
-| `create_issue` 新建 Issue | 按需 | 254 | 3%（20）| 24 |
-| `comment_issue` 给 Issue 留评论 | 常驻 | 233 | 37%（224）| 680 |
+| `submit_artifact` 交文件 | 常驻 | 1,563 | 74%（365）| 885 |
+| `create_worktree` 建 worktree | 常驻 | 596 | 7%（37）| 44 |
+| `propose_questions` 提议问题 | 常驻 | 402 | 13%（65）| 92 |
+| `message_worker` 给 Worker 发话 | 常驻 | 346 | 58%（287）| 2,117 |
+| `create_task` 建 Task | 常驻 | 325 | 10%（51）| 311 |
+| `set_issue_state` 关掉或重开 Issue | 按需 | 318 | 2%（12）| 30 |
+| `read` 按编号读记录 | 常驻 | 277 | 94%（468）| 2,859 |
+| `notify_router` 回合中叫醒 Router | 常驻 | 256 | 23%（116）| 235 |
+| `create_issue` 新建 Issue | 按需 | 254 | 3%（17）| 20 |
+| `comment_issue` 给 Issue 留评论 | 常驻 | 233 | 35%（173）| 544 |
 | `read_issue_file` 读 Issue 的材料 | 按需 | 220 | 0%（1）| 4 |
-| `read_issue` 读 Issue | 常驻 | 203 | 38%（229）| 583 |
-| `list` 列出各类记录 | 常驻 | 202 | 50%（302）| 941 |
-| `add_task_note` 给手上的 Task 记进度 | 常驻 | 189 | 90%（538）| 3,160 |
-| `drop_task` 丢弃 Task | 按需 | 180 | 2%（12）| 24 |
-| `use_worktree` 登记使用 worktree | 常驻 | 149 | 4%（24）| 28 |
-| `list_issues` 列出 Issue | 常驻 | 146 | 30%（183）| 255 |
-| `read_status` 读 Status | 常驻 | 74 | 69%（417）| 719 |
+| `use_worktree` 登记使用 worktree | 常驻 | 219 | 5%（27）| 31 |
+| `read_issue` 读 Issue | 常驻 | 203 | 37%（182）| 532 |
+| `list` 列出各类记录 | 常驻 | 202 | 53%（265）| 849 |
+| `add_task_note` 给手上的 Task 记进度 | 常驻 | 189 | 91%（453）| 2,493 |
+| `drop_task` 丢弃 Task | 按需 | 180 | 2%（9）| 17 |
+| `list_issues` 列出 Issue | 常驻 | 146 | 36%（178）| 246 |
+| `read_status` 读 Status | 常驻 | 74 | 74%（368）| 615 |
+
+### /btw 的 7 个 Vibench 工具（7 个常驻、0 个按需）
+
+| 工具 | 加载 | token |
+|---|---:|---:|
+| `list` | 常驻 | 430 |
+| `list_issues` | 常驻 | 145 |
+| `read` | 常驻 | 350 |
+| `read_issue` | 常驻 | 201 |
+| `read_status` | 常驻 | 73 |
+| `search` | 常驻 | 599 |
+| `submit_artifact` | 常驻 | 1,548 |
 
 ### Worker 的内置工具（Claude）
 
@@ -139,10 +151,10 @@ Vibench 追加给 Worker 的说明占其中 2,954。
 
 | 工具 | token | 用过的会话 | 调用次数 |
 |---|---:|---:|---:|
-| `Agent` | 1,757 | 19%（114）| 311 |
-| `Read` | 743 | 90%（541）| 10,305 |
-| `Edit` | 348 | 32%（194）| 1,420 |
-| `Write` | 236 | 92%（554）| 6,878 |
+| `Agent` | 1,757 | 32%（158）| 327 |
+| `Read` | 743 | 94%（467）| 10,492 |
+| `Edit` | 348 | 31%（152）| 1,003 |
+| `Write` | 236 | 93%（462）| 5,812 |
 <!-- measure: end -->
 
 ## Recap、Overview 和命令行

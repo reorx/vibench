@@ -1,7 +1,7 @@
 /* 设置向导。颜色、图标、按钮都取自 coordinator.css 和 deck.css 的变量（.crd、.dk），这里只有向导自己的排版。
    来自视觉稿 kb/plans/2026-12-17-onboarding/design/src/guide.css（V1）；最后一节是实现时补的。 */
 .crd.sg { display: grid; grid-template-columns: 300px 1px minmax(0, 1fr); height: 100%; min-width: 0; min-height: 0; }
-.crd.sg .dk-head { padding-inline: 20px 16px; }
+.crd.sg .dk-head { height: 52px; padding-inline: 20px 16px; border-bottom: 1px solid var(--line); gap: 8px; }
 .crd .sg-brand { font-size: 15px; font-weight: 600; letter-spacing: 0.01em; }
 
 /* 左栏：七步。和工作页左栏的 Tasks 同一种行、同一套圆角方形图标 */

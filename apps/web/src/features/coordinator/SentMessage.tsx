@@ -181,12 +181,9 @@ export function SentMessage({
   worker,
   unsent,
   preview,
-  side,
   renderText,
 }: Message & {
   preview?: number;
-  /** Stands left of the bubble, its bottom in line (the Thread's time); with files alone, left of them. */
-  side?: ReactNode;
   renderText?: (text: string) => ReactNode;
 }) {
   const messages = useContext(Messages);
@@ -224,33 +221,18 @@ export function SentMessage({
       ) : (
         <div className="ub">{words(text)}</div>
       );
-  const sent = files?.length ? <MessageFiles files={files} /> : null;
-  if (!side) return (
+  return (
     <>
       {bubble}
-      {sent}
+      {files?.length ? <MessageFiles files={files} /> : null}
     </>
-  );
-  return bubble ? (
-    <>
-      <div className="ub-at">
-        {side}
-        {bubble}
-      </div>
-      {sent}
-    </>
-  ) : (
-    <div className="ub-at">
-      {side}
-      {sent}
-    </div>
   );
 }
 
 const fileName = (reference: FileRef, key: number) => <AttachmentLink key={key} reference={reference} />;
 
 /** In the full dialog the links retain the original spelling, including path and delimiters. */
-function MessageWords({
+export function MessageWords({
   text,
   files = [],
   full,

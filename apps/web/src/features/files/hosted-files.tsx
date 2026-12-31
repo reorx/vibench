@@ -23,6 +23,7 @@ import { inlinePage } from '@/lib/artifact-bundle.ts';
 import { type PageSandbox, type SandboxStatus, SandboxView } from '@/lib/page-sandbox.ts';
 import type { DownloadHandle, DownloadState } from '@/lib/tunnel/download.ts';
 import { DeskView } from './DeskView.tsx';
+import { FileShown } from './KeptFiles.tsx';
 import { fileShown, isMarkablePage, Markable, useMarksOver } from './markable.ts';
 import type { SourceBundle } from './source.ts';
 import {
@@ -36,7 +37,8 @@ import {
 
 // Artifacts on the hosted page (kb/plans/2026-10-29-hosted-pwa-relay/tunnel.md「产物读取与下载」, PRD 功能 10):
 // nothing points at the host, the bytes come through the tunnel. A preview is read into memory only
-// within its limits (lib/tunnel/preview.ts) and let go when it is no longer shown; an SVG opens in a
+// within its limits (lib/tunnel/preview.ts) and let go when it is no longer drawn (the viewer of a
+// Coordinator keeps the files looked at: KeptFiles.tsx); an SVG opens in a
 // frame that runs no script and loads nothing, its thumbnail a PNG drawn from it; an HTML page runs
 // on the build's sandbox site (lib/page-sandbox.ts), or without one in such a frame too; a PDF and
 // everything else not previewed is a download, which goes to the browser's own downloads through the
@@ -232,7 +234,8 @@ function SandboxedPage({
  * (lib/page-sandbox.ts's SandboxView, kept in step with the frame): how far it got, and `reopen` for
  * a new opening after it failed (the frame takes `opening` as its key). With `onSize`, every size
  * the page reports once it is rendered (a page sent with the measuring script, embedDocument); with
- * `marks`, what is said to and by the marking script in it (withMarks).
+ * `marks`, what is said to and by the marking script in it (withMarks): others take their place without
+ * a new opening. Out of sight (KeptFiles.tsx) the page is not sent: it would be laid out in no room.
  */
 function useSandboxView(
   sandbox: PageSandbox,
@@ -246,6 +249,10 @@ function useSandboxView(
   const sized = useRef(onSize);
   sized.current = onSize;
   const measured = onSize !== undefined;
+  const marksNow = useRef(marks);
+  marksNow.current = marks;
+  const marked = marks !== undefined;
+  const inSight = useContext(FileShown);
   // Listening from before the frame can load: a shell from the cache may say ready before an effect would run.
   useLayoutEffect(() => {
     const shown = new SandboxView({
@@ -254,7 +261,7 @@ function useSandboxView(
       post: (message) => frame.current?.contentWindow?.postMessage(message, sandbox.origin),
       changed: setStatus,
       ...(measured && { onSize: (size: PageSize) => sized.current?.(size) }),
-      ...(marks && { onPageSaid: marks.heard }),
+      ...(marked && { onPageSaid: (said) => marksNow.current?.heard(said, frame.current!) }),
     });
     view.current = shown;
     const listen = (event: MessageEvent) => shown.message(event);
@@ -264,10 +271,10 @@ function useSandboxView(
       window.removeEventListener('message', listen);
       shown.close();
     };
-  }, [sandbox, opening, measured, marks]);
+  }, [sandbox, opening, measured, marked]);
   useEffect(() => {
-    if (html !== undefined) view.current?.document(html);
-  }, [html, opening]);
+    if (html !== undefined && inSight) view.current?.document(html);
+  }, [html, opening, inSight]);
   useEffect(() => {
     if (!marks || status !== 'rendered') return;
     // The page fills the shell, and so its frame.

@@ -19,6 +19,27 @@ const header = 'server-timing';
 const safe =
   /^(?:handle|receive|save|device|gzip);dur=\d+(?:\.\d+)?(?:, *(?:handle|receive|save|device|gzip);dur=\d+(?:\.\d+)?)*$/;
 
+it('睡醒跨日后请求按开始时刻存档，停顿和页面按系统钟对时', async () => {
+  const perfDir = dir();
+  const at = Date.UTC(2026, 11, 27, 23, 59, 59);
+  let wall = at,
+    mono = 0;
+  const stalls = new StallWatch({ warn() {} }, () => mono);
+  const server = await startTestServer({ perfDir }, undefined, { stalls, perfNow: () => wall });
+  const perf = server.runtime.perf!;
+  const op = perf.recorder.begin('request', 'GET /api/projects');
+  wall += 1800000;
+  mono += 500;
+  stalls.check();
+  op.end();
+  perf.page.receive([['opening', 500, 500, 500, 0, 0, 0, 0, 0, 0]], 'w');
+  await server.close();
+  const rows = await readRecords(perfDir);
+  expect(rows.find((r) => r.kind === 'request' && r.name === 'GET /api/projects')).toMatchObject({ at, ms: 500 });
+  expect(rows.find((r) => r.kind === 'stall')).toMatchObject({ at: wall, ms: 400 });
+  expect(rows.find((r) => r.kind === 'page')).toMatchObject({ at: wall - 500 });
+});
+
 it('默认关闭，写文件失败只报一次，请求仍成功', async () => {
   const off = await startTestServer();
   expect((await off.api.get('/api/projects')).headers.has(header)).toBe(false);

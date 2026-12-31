@@ -2,9 +2,9 @@
 
 PRD 第 10 节技术点的验证脚本。结论见 `kb/notes/2026-09-28-tech-verification.md`。
 
-这些脚本运行的是本目录锁定的 SDK 自带的 claude（2.1.283），不是 `PATH` 里的那个：只有 `bun-compile/minimal.ts` 传了 claude 的路径。所以不能用它们复查升级后的 claude，复查按 `kb/docs/claude-code-behavior.md` 第 2 节做。
+仅 `bun-compile/minimal.ts` 显式传 claude 路径。其余脚本使用本目录锁定的 SDK 自带 claude（2.1.283），不读 `PATH`。复查升级后的 claude 不能用这些脚本，按 `kb/docs/claude-code-behavior.md` 第 2 节做。
 
-这个目录独立于仓库根目录的 pnpm workspace，有自己的 `package.json` 和 `mise.toml`。
+本目录独立于根 pnpm workspace，自带 `package.json` 和 `mise.toml`。
 
 ## 准备
 
@@ -14,9 +14,9 @@ pnpm install
 export VIBENCH_SANDBOX=/path/to/临时目录
 ```
 
-`VIBENCH_SANDBOX` 必须指向仓库之外的临时目录。每个场景会在它下面新建一个只有两个文件的 git 仓库，Claude Code 以最大权限在里面运行。
+`VIBENCH_SANDBOX` 必须指向仓库之外的临时目录。每个场景在此新建仅含两文件的 git 仓库，供 Claude Code 以最大权限运行。
 
-运行日志写到 `logs/`，不进版本库。
+日志写 `logs/`，不入库。
 
 ## 场景（T1、T2、T3、T5）
 

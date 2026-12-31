@@ -53,15 +53,17 @@ export interface SessionProcess {
   /** When the host got the sample. */
   at: string;
 }
-type WorktreeCommand = 'worktree.create' | 'worktree.status' | 'worktree.remove';
+type WorktreeCommand = 'repo.validate' | 'worktree.create' | 'worktree.status' | 'worktree.remove';
 /** What the device answered, or why it did not do it. A code of the host's own is allowed beside the protocol's. */
 export type WorktreeAnswer<Name extends WorktreeCommand> =
   | { ok: true; payload: ResultPayload<Name> }
   | { ok: false; error: Omit<ProtocolError, 'code'> & { code: string } };
-/** The git worktrees of a device: the protocol's three commands, sent to the device given. */
+/** The git worktrees of a device: the protocol's repository and worktree commands, sent to the device given. */
 export interface CoordinatorWorktrees {
   /** Whether the Coordinator's directory is a git repository, by what the host has at hand. */
   usable(coordinator: Pick<CoordinatorRow, 'hostTag' | 'deviceId' | 'cwd'>): boolean;
+  projectBranch(deviceId: string, repoPath: string): string | null;
+  validate(deviceId: string, path: string): Promise<WorktreeAnswer<'repo.validate'>>;
   /** Refuses a worktree that the host keeps for something else. */
   create(deviceId: string, payload: CommandPayload<'worktree.create'>): Promise<WorktreeAnswer<'worktree.create'>>;
   status(deviceId: string, payload: CommandPayload<'worktree.status'>): Promise<WorktreeAnswer<'worktree.status'>>;
@@ -104,6 +106,9 @@ export interface CoordinatorsHost {
   localDeviceId?(): string | null;
   /** Waited for before a coordinator.yaml is read: after an update the host writes them in the notation of this version. */
   configReady?(): Promise<void>;
+  /** Only the installed version moves work_hours out of the files. */
+  installed?: boolean;
+  autopilotUpdated?(): void;
   /**
    * known: an Agent that the device has said can be used is taken at that, and asked again in the background, whose
    * other models come by followCatalog. live: every Agent is asked and waited for. only: these Agents alone.
@@ -154,6 +159,8 @@ export interface CoordinatorsHost {
   deviceHome?(deviceId: string): string | undefined;
   /** The start the device is on, by its last hello (it calls deviceConnected then); undefined: not known. */
   deviceBoot?(deviceId: string): DeviceBoot | undefined;
+  /** Synchronous device and protection gates after a quota refusal. */
+  canStartRouter?(deviceId: string, agent: AgentId): boolean;
   /** The quotas of the accounts the device's Agents are logged in with now. Not given: no quota alerts. */
   agentQuota?(deviceId: string): readonly AgentQuotaWindow[];
   /** Bytes an Artifact may have at most (default 16 MiB, as an attachment). */
@@ -201,6 +208,7 @@ export interface CoordinatorsHost {
   waitRepeatMs?: number;
   /** An idle Worker is brought to the Router after this long (default 10 minutes). */
   idleRemindMs?: number;
+  btwArchiveMs?: number;
   conversationIdleMs?: number;
   /** A Question group not answered is noted again after this long, the first time (default 10 minutes). */
   questionRemindMs?: number;
@@ -224,7 +232,7 @@ export interface CoordinatorsHost {
   muteFlagMaxMs?: number;
   /** How often the quotas are looked at for the alerts of the file (default 60 seconds). */
   quotaAlertEveryMs?: number;
-  /** A worktree nobody uses is recycled after this long, where the file has no `worktrees` (default 7 days). */
+  /** Long timeout for never-used or occupied worktrees and idle notices (default 7 days). */
   worktreeRecycleMs?: number;
   /** A worktree nobody uses is looked at no more often than this (default 1 hour). */
   worktreeLookMs?: number;
@@ -283,6 +291,7 @@ export const DEFAULTS = {
   waitCheckMs: 20 * 60 * 1000,
   waitRepeatMs: 30 * 60 * 1000,
   idleRemindMs: 10 * 60 * 1000,
+  btwArchiveMs: 10 * 60 * 1000,
   conversationIdleMs: 30 * 60 * 1000,
   questionRemindMs: 10 * 60 * 1000,
   noticeGraceMs: 5_000,
@@ -338,11 +347,17 @@ export type CoordinatorsRefusal =
   | 'deputy_unavailable'
   | 'worker_not_working'
   | 'router_not_processing'
+  | 'autopilot_day_changed'
+  | 'deputy_preferences_changed'
+  | 'deputy_prompt_changed'
   | 'guidelines_changed'
   | 'message_already_sent'
   | 'message_not_sent'
   | 'message_not_found'
   | 'flag_not_found'
+  | 'flag_not_waiting'
+  | 'flag_not_shelved'
+  | 'invalid_review'
   | 'review_not_open'
   | 'worktree_unavailable';
 
@@ -356,6 +371,8 @@ export class CoordinatorsError extends Error {
     | 'invalid_worker_display'
     | 'invalid_router_threshold'
     | 'invalid_title'
+    | 'invalid_deputy_preferences'
+    | 'invalid_deputy_prompt'
     | 'invalid_guidelines'
     | 'invalid_notice_mute'
     | 'invalid_answer'

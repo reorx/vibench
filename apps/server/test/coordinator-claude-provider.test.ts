@@ -205,7 +205,7 @@ it.each(['claude_api_key_missing', 'claude_api_transport_unprotected'] as const)
         name: 'reader',
         provider: 'api',
         agent: 'claude',
-        role: 'advisor',
+        role: 'verify',
         model: 'claude-sonnet-5-5',
         message: 'Review',
       }),

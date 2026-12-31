@@ -6,6 +6,7 @@ import { threadEntries } from '@/lib/coordinator-thread-cache.ts';
 import { coordinatorOf, playCoordinator } from '@/storybook/fake-server/coordinators.ts';
 import { storyRouter } from '@/storybook/route.ts';
 import { panelClock, server, sync } from '@/storybook/runtime.ts';
+import { openWaits, sidebarParts } from '@/storybook/sidebar-parts.ts';
 import {
   ASKING_ID,
   answeredWorld,
@@ -42,7 +43,7 @@ import {
 } from '@/storybook/scenes/coordinator-deputy.ts';
 import { coordinatorWorld } from '@/storybook/scenes/coordinators.ts';
 import type { WorkDemo } from '@/storybook/coordinator/work-demo.ts';
-import { CoordinatorsPage } from './CoordinatorsPage.tsx';
+import { CoordinatorPage } from './CoordinatorPage.tsx';
 
 // 成组提问的桌面路径（kb/docs/coordinator/ui/01-home.md、02-work.md「答题卡」「底部」），走应用的路由和
 // 数据层，连假 Server：首页直达答题面板，逐题选、写、跳过再一次提交，换组留草稿，取消、失败、丢回执，
@@ -51,10 +52,10 @@ import { CoordinatorsPage } from './CoordinatorsPage.tsx';
 const meta = {
   title: 'Coordinator/提问和回答',
   id: 'coordinator-questions',
-  component: CoordinatorsPage,
-  parameters: { url: paths.coordinator(GROUPED_ID), world: groupedWorld() },
+  component: CoordinatorPage,
+  parameters: { url: paths.coordinator(GROUPED_ID), world: groupedWorld(), rails: ['components'] },
   globals: { viewport: { value: 'wide', isRotated: false } },
-} satisfies Meta<typeof CoordinatorsPage>;
+} satisfies Meta<typeof CoordinatorPage>;
 
 export default meta;
 type Story = StoryObj<typeof meta>;
@@ -112,13 +113,13 @@ const cancel = (numbers: number[], quiet = false) =>
   );
 
 export const FromHome: Story = {
-  name: '从「等你处理」直达答题面板：每组一行，看提问时引的回复不进 Thread',
+  name: '从「待处理」直达答题面板：每组一行，看提问时引的回复不进 Thread',
+  beforeEach: openWaits,
   parameters: { url: paths.deck() },
   play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement);
-    const inbox = await canvas.findByRole('region', { name: '等你处理' }, LONG);
-    await expect(await within(inbox).findAllByRole('link', { name: /Q\d+–Q\d+/ }, LONG)).toHaveLength(2);
-    const row = within(inbox).getByRole('link', { name: /Q1–Q3.*下载做在哪一层/ });
+    const side = sidebarParts(canvasElement);
+    const row = await side.wait('下载做在哪一层');
+    await expect(side.asks()).toHaveLength(2);
     await expect(row).not.toHaveTextContent('决定 T1 拆成几步。');
     await userEvent.click(row);
     const page = await workPage(canvasElement);
@@ -272,7 +273,7 @@ export const Answering: Story = {
 
     // One bubble for the whole group, a line each.
     const queued = await within(page.thread).findByRole('region', { name: '排着' }, LONG);
-    const note = within(queued).getByRole('button', { name: '回答 Q1–Q3' });
+    const note = within(queued).getByRole('button', { name: /^回答 Q1–Q3/ });
     const bubble = note.closest('.ub-wrap')!;
     await expect(bubble.querySelectorAll('.ub-line')).toHaveLength(4);
     await expect(bubble).toHaveTextContent('一起上线');
@@ -365,14 +366,15 @@ export const Cancelled: Story = {
 
 export const FirstCancelled: Story = {
   tags: ['!test'],
-  name: '第一题取消了：首页、输入框上方和左栏都写第一道还在等的，左栏的编号照旧是整组；剩一题时照一题写',
+  beforeEach: openWaits,
+  name: '第一题取消了：侧栏、输入框上方和左栏都写第一道还在等的，左栏的编号照旧是整组；剩一题时照一题写',
   parameters: { url: paths.deck() },
   play: async ({ canvasElement }) => {
-    const inbox = await within(canvasElement).findByRole('region', { name: '等你处理' }, LONG);
-    await within(inbox).findByRole('link', { name: /Q1–Q3.*下载做在哪一层/ }, LONG);
+    const side = sidebarParts(canvasElement);
+    await side.wait('下载做在哪一层');
     cancel([1]);
-    const row = await within(inbox).findByRole('link', { name: /Q2–Q3.*要不要支持断点续传/ }, LONG);
-    await expect(inbox).not.toHaveTextContent('下载做在哪一层');
+    const row = await side.wait('要不要支持断点续传');
+    await expect(side.asks().join()).not.toContain('下载做在哪一层');
     await userEvent.click(row);
     const page = await workPage(canvasElement);
     await visibleQuestion(await page.panel(), 2);
@@ -445,6 +447,82 @@ export const Refused: Story = {
     await waitFor(() => expect(panel).toHaveTextContent('这组问题已经取消'), LONG);
     await waitFor(() => expect(panel).toHaveTextContent('这一组问题已经答过或取消了'), LONG);
     await expect(answerWrites()).toHaveLength(3);
+  },
+};
+
+export const CancelSelected: Story = {
+  name: '只取消失效的题，保留答案和整组补充',
+  play: async ({ canvasElement }) => {
+    const page = await workPage(canvasElement);
+    await userEvent.click(await page.row(PLAN_GROUP));
+    let panel = await page.panel();
+    const click = (name: string) => userEvent.click(within(panel).getByRole('button', { name }));
+    await userEvent.click(option(await visibleQuestion(panel, 1), /只做后台/));
+    await review(panel);
+    await userEvent.type(within(panel).getByRole('textbox', { name: '整组补充' }), '等下周');
+    await click('取消问题');
+    expect(within(panel).getByRole('button', { name: '确认取消' })).toBeDisabled();
+    await userEvent.click(within(panel).getByRole('checkbox', { name: /Q1/ }));
+    expect(panel).toHaveTextContent('Q1 的答案草稿会删除。');
+    await userEvent.keyboard('{Escape}');
+    expect(within(panel).getByRole('button', { name: '取消问题' })).toHaveFocus();
+    await click('取消问题');
+    await userEvent.click(within(panel).getByRole('checkbox', { name: /Q2/ }));
+    await userEvent.type(within(panel).getByRole('textbox'), '  已过期{Enter}了');
+    await click('收起');
+    await userEvent.click(await page.row(PLAN_GROUP));
+    panel = await page.panel();
+    expect(within(panel).getByRole('textbox')).toHaveValue('  已过期\n了');
+    await click('确认取消 Q2');
+    await waitFor(() => expect(panel).toHaveTextContent('Q2 你已取消'), LONG);
+    expect(within(panel).getByRole('textbox', { name: '整组补充' })).toHaveValue('等下周');
+    expect(panel).toHaveTextContent('只做后台');
+    expect(answerWrites()).toHaveLength(0);
+    expect(server.coordinatorWrites.filter((w) => w.call === 'cancelQuestions')).toMatchObject([
+      { numbers: [2], reason: '  已过期\n了' },
+    ]);
+  },
+};
+
+export const CancelConflict: Story = {
+  name: '另一端先处理了一题，保留原因并要求重选',
+  play: async ({ canvasElement }) => {
+    const page = await workPage(canvasElement);
+    await userEvent.click(await page.row(PLAN_GROUP));
+    const panel = await page.panel();
+    await review(panel);
+    await userEvent.click(within(panel).getByRole('button', { name: '取消问题' }));
+    for (const box of within(panel).getAllByRole('checkbox')) await userEvent.click(box);
+    await userEvent.type(within(panel).getByRole('textbox'), '演示结束');
+    cancel([2], true);
+    await userEvent.click(within(panel).getByRole('button', { name: '确认取消 3 题' }));
+    await waitFor(() => expect(panel).toHaveTextContent('Q2 已处理'), LONG);
+    expect(within(panel).getByRole('textbox')).toHaveValue('演示结束');
+    expect(within(panel).getByRole('button', { name: '确认取消 3 题' })).toBeDisabled();
+    expect(server.coordinatorWrites.filter((w) => w.call === 'cancelQuestions')).toHaveLength(1);
+  },
+};
+
+export const CancelReceipt: Story = {
+  name: '取消回执丢失时重读，不重发',
+  parameters: { world: { ...groupedWorld(), answers: { cancelCoordinatorQuestions: { holdResponse: true } } } },
+  play: async ({ canvasElement }) => {
+    const page = await workPage(canvasElement);
+    await userEvent.click(await page.row(PLAN_GROUP));
+    const panel = await page.panel();
+    await review(panel);
+    await userEvent.click(within(panel).getByRole('button', { name: '取消问题' }));
+    await userEvent.click(within(panel).getByRole('checkbox', { name: /Q2/ }));
+    await userEvent.click(within(panel).getByRole('button', { name: '确认取消 Q2' }));
+    await waitFor(() => expect(server.responseHeld('cancelCoordinatorQuestions')).toBe(true), LONG);
+    const offline = { status: 0, code: 'network_error', message: '网络断了' };
+    server.world.answers.getCoordinatorThread = { fail: offline };
+    server.releaseResponse('cancelCoordinatorQuestions', offline);
+    const check = await within(panel).findByRole('button', { name: '重新核对' }, LONG);
+    delete server.world.answers.getCoordinatorThread;
+    await userEvent.click(check);
+    await waitFor(() => expect(panel).toHaveTextContent('Q2 你已取消'), LONG);
+    expect(server.coordinatorWrites.filter((w) => w.call === 'cancelQuestions')).toHaveLength(1);
   },
 };
 
@@ -530,8 +608,7 @@ export const EndAndReopen: Story = {
         name: 'End',
       }),
     );
-    await first.canvas.findByRole('region', { name: '进行中的 Coordinator' }, LONG);
-    await expect(storyRouter.current!.state.location.pathname).toBe(paths.deck('p-vibench'));
+    await waitFor(() => expect(storyRouter.current!.state.location.pathname).toBe(paths.deck('p-vibench')), LONG);
     await storyRouter.current!.navigate(paths.coordinator(GROUPED_ID));
     const page = await workPage(canvasElement);
     const card = await page.card('Q1–Q3');
@@ -626,7 +703,7 @@ export const History: Story = {
 
     const scroll = page.thread.querySelector<HTMLElement>('.scroll')!;
     scroll.scrollTop = scroll.scrollHeight;
-    const note = within(page.thread).getByRole('button', { name: '回答 Q1' });
+    const note = within(page.thread).getByRole('button', { name: /^回答 Q1/ });
     await expect(note.closest('.ub-wrap')!).toHaveTextContent('A：trigram');
     await userEvent.click(note);
     await arrivedAt(page.thread, card);
@@ -672,12 +749,11 @@ export const AskedBefore: Story = {
 };
 
 export const OutsideBlock: Story = {
-  name: '没归进任何一块的提问：首页打开面板，答完从气泡回到提问处唯一的组卡',
+  beforeEach: openWaits,
+  name: '没归进任何一块的提问：从侧栏打开面板，答完从气泡回到提问处唯一的组卡',
   parameters: { url: paths.deck(), world: looseWorld() },
   play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement);
-    const inbox = await canvas.findByRole('region', { name: '等你处理' }, LONG);
-    await userEvent.click(await within(inbox).findByRole('link', { name: /这次发布要不要带迁移/ }, LONG));
+    await userEvent.click(await sidebarParts(canvasElement).wait('这次发布要不要带迁移'));
     const page = await workPage(canvasElement);
     await write(await page.panel());
     await userEvent.type(words(await visibleQuestion(await page.panel(), 1)), '这次不带{Enter}');
@@ -686,7 +762,7 @@ export const OutsideBlock: Story = {
     await expect(answerWrites()).toMatchObject([{ answers: [{ n: 1, text: '这次不带' }] }]);
 
     // Asked far back: the answer's bubble reads that stretch and goes to the card.
-    await userEvent.click(await within(page.thread).findByRole('button', { name: '回答 Q1' }, LONG));
+    await userEvent.click(await within(page.thread).findByRole('button', { name: /^回答 Q1/ }, LONG));
     const card = await page.card('Q1');
     await arrivedAt(page.thread, card);
     await expect(within(page.thread).getAllByRole('region', { name: '问题组 Q1' })).toHaveLength(1);
@@ -875,10 +951,8 @@ export const DeputyJudging: Story = {
   name: 'autopilot · deputy 在看：不算等你处理，用户能先答；同组还在看的题不变成没回答，答了的以用户为准',
   parameters: { url: paths.deck(), world: deputyWorld() },
   play: async ({ canvasElement }) => {
-    const list = await within(canvasElement).findByRole('region', { name: '进行中的 Coordinator' }, LONG);
-    const row = await within(list).findByRole('link', { name: /对话导出/ }, LONG);
-    await expect(row).toHaveTextContent('1 个在工作autopilot');
-    await expect(row).not.toHaveTextContent('等你');
+    const row = await sidebarParts(canvasElement).row('对话导出');
+    await expect(row).not.toHaveAccessibleName(/等你/);
     await userEvent.click(row);
 
     const page = await workPage(canvasElement);
@@ -1025,7 +1099,7 @@ export const DeputyTakesWhileWriting: Story = {
 
 export const DeputyCouldNot: Story = {
   name: 'autopilot · deputy 没看成：等你定，和平时一样答；关掉以后定过的还能改，它的会话里没有接管和归档',
-  parameters: { url: paths.coordinator(DEPUTY_ID), world: deputyWorld() },
+  parameters: { url: paths.coordinator(DEPUTY_ID), world: deputyWorld(), rails: ['workers'] },
   play: async ({ canvasElement }) => {
     const page = await workPage(canvasElement);
     const card = await page.card('Q1–Q3');
@@ -1050,7 +1124,7 @@ export const DeputyOff: Story = {
     const page = await workPage(canvasElement);
     const card = await page.card('Q1–Q3');
     playDeputy(turnedOff);
-    await within(page.thread).findByText('你关掉了 autopilot', undefined, LONG);
+    await within(page.thread).findByText(/^你关掉了，到 /, undefined, LONG);
     await expect(within(card).getByRole('button', taken(1))).toBeVisible();
     await expect(asks(page.thread)).toBeVisible();
     await userEvent.click(within(card).getByRole('button', taken(1)));

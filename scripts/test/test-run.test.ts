@@ -1170,6 +1170,30 @@ test('pnpm test --changed with nothing to test: exit 0, no lock, no log', async 
 
 // ---- what passed before ----
 
+test('story shards: one failure fails the step, reruns only that page and leaves no pass', async (t) => {
+  const r = repo(t, { '.gitignore': 'tmp/\npassed/\n', 'apps/web/package.json': '{}' });
+  const [step] = groupsFor('stories')![0].steps;
+  const go = (code: number) =>
+    fakeRun(
+      {
+        command: 'stories',
+        root: r.dir,
+        passed: join(r.dir, 'passed'),
+        results: {
+          [step.label]: { output: code ? ' FAIL  stories 2 (chromium)  test/stories-2.test.tsx > Example' : '', code },
+        },
+      },
+      { VIBENCH_STORY_SHARDS: '3' },
+    ).done;
+  const failed = await go(1);
+  assert.equal(failed.code, 1, failed.out);
+  const fixed = await go(0);
+  assert.equal(fixed.code, 0, fixed.out);
+  assert.doesNotMatch(fixed.out, /同一份代码/);
+  assert.match((await go(0)).out, /同一份代码/);
+  assert.match(failed.out, /VIBENCH_STORY_SHARDS=3 pnpm --dir apps\/web test:stories test\/stories-2\.test\.tsx/);
+});
+
 test('after a failure the same command runs only what did not pass; a changed dependency and --fresh run it again', async (t) => {
   const r = repo(t, {
     '.gitignore': 'tmp/\npassed/\npnpm-exec-summary.json\n',
@@ -1376,7 +1400,7 @@ test('the summary says how many cases the change adds and which files took over 
   // A step in one package has no prefix; a long list is cut; the file that draws every story says nothing.
   const many = Array.from({ length: 14 }, (_, i) => ` ✓ test/f${i}.test.ts (1 test) ${6000 + i}ms`);
   const single = await fakeRun(
-    plan([...many, ' ✓ test/stories.test.tsx > all 200000ms'].join('\n'), {
+    plan([...many, ' ✓ test/stories.test.tsx > all 200000ms', ' ✓ test/stories-3.test.tsx > part 60000ms'].join('\n'), {
       args: ['--dir', 'apps/web', 'test:stories'],
       pnpmSummary: false,
     }),

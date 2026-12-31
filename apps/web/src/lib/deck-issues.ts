@@ -21,7 +21,7 @@ export function drawerEscape(
   return e.key === 'Escape' && !e.defaultPrevented && !e.repeat && !e.isComposing && e.keyCode !== 229;
 }
 
-export const openGroups = ['正在进行', '准备做', '其余'] as const;
+export const openGroups = ['准备做', '正在进行', '其余'] as const;
 
 // Pages already use creation time and the ID tie-breaker. Preserve that order on regrouping.
 export function issueGroups(rows: readonly DeckIssueRow[]) {
@@ -40,8 +40,8 @@ export function stateName(state: string) {
 export function rowMeta(row: DeckIssueRow, scope: string | null) {
   if (scope !== null && row.state !== 'open' && !row.endedAt) return stateName(row.state);
   const date = row.endedAt ?? row.createdAt;
-  const right = scope === null ? row.projectName : formatFull(date).slice(5, 10);
-  return row.state === 'open' ? right : stateName(row.state) + ' · ' + right;
+  if (row.state === 'open') return scope === null ? row.projectName : '';
+  return stateName(row.state) + ' · ' + (scope === null ? row.projectName : formatFull(date).slice(5, 10));
 }
 
 export function issueTag(issue: DeckIssueDetail | DeckIssueRow) {

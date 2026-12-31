@@ -27,6 +27,7 @@ token = "change-me"
 # Proxy for Claude processes: an HTTP(S) proxy URL, or "none" for direct access.
 # Default: none (claude connects directly). Empty/invalid values fail; an unreachable proxy never
 # falls back to direct access.
+# With permission on the device page, automatic updates may also use this proxy if GitHub is unreachable directly.
 # VIBENCH_CLAUDE_PROXY
 # claude_proxy = "http://127.0.0.1:7890"
 

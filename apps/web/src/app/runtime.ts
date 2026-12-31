@@ -16,6 +16,9 @@ import { followNotice, type NoticeMessage } from '@/lib/notice-intent.ts';
 import { createDevicePush, onReturn } from '@/lib/device-push.ts';
 import { notificationSettingsQuery } from '@/lib/notification-settings.ts';
 import { createAlertPrefs } from '@/lib/page-alerts.ts';
+import { LOCAL_OWNER } from '@/lib/push-notice.ts';
+import { isIos } from '@/lib/push-support.ts';
+import { watchNoticeReturn } from './notice-return.ts';
 import { createPushClient, type NoticeMarks } from '@/lib/push-client.ts';
 import { createPictureStore } from '@/lib/comment-pictures.ts';
 import { createCommentSender } from '@/lib/comment-sending.ts';
@@ -141,7 +144,7 @@ export const version = new VersionGate({
     input === '/api/perf/page' ? transport.fetch(input, init) : recorder.fetch(transport.fetch, input, init),
 });
 
-/** What the user wrote and has not sent, written down just before a reload the versions ask for. */
+/** What the user wrote and has not sent, written down just before a reload or full-page navigation. */
 export const drafts = createReloadDrafts(typeof window === 'undefined' ? undefined : tabStorage(), () =>
   ['mismatch', 'unreadable'].includes(version.state.status),
 );
@@ -177,7 +180,7 @@ export const sendReview = createCommentSender({
 
 /** The notes on Flags reported as handled, until they are sent: with the page. */
 export const flagReports = createFlagReports({
-  say: (id, n, note, sendId) => sync.coordinators.reportFlag(id, n, note, sendId),
+  say: (id, n, note, sendId, action) => sync.coordinators.reportFlag(id, n, note, sendId, action),
   newId: localId,
 });
 
@@ -467,6 +470,22 @@ export function startRuntime(mode: RuntimeMode = { kind: 'local' }): void {
   if ('serviceWorker' in navigator) {
     push.register().catch((error: unknown) => console.warn('could not register the service worker', error));
     push.onNotice((message) => void openNotice(message));
+    const env = push.environment();
+    if (env.standalone && isIos(env.userAgent, env.maxTouchPoints) && env.hasNotification) {
+      watchNoticeReturn({
+        stream,
+        api,
+        owner: async () => {
+          if (Notification.permission !== 'granted') return null;
+          if (mode.kind === 'local') return LOCAL_OWNER;
+          const owner = await mode.store.noticeOwner();
+          return owner?.activeHostId === mode.hostId && owner.generation === mode.connection.generation ? owner : null;
+        },
+        endpoint: async () => (await push.current())?.json.endpoint,
+        notifications: async () => (await navigator.serviceWorker.ready).getNotifications(),
+        open: (entry) => routerRef.current?.navigate(entry),
+      });
+    }
   }
 
   updateWatch.start(mode.kind === 'hosted' ? `host:${mode.hostId}` : 'local');
@@ -475,7 +494,7 @@ export function startRuntime(mode: RuntimeMode = { kind: 'local' }): void {
   void version.check();
   // As usePhone has it: a page wrongly guessed only reads what it does not show.
   const phone = !window.matchMedia('(min-width: 768px)').matches;
-  startFirstReads(firstPage(window.location, phone), { queryClient, api, sync, stream });
+  startFirstReads(firstPage(window.location, phone), phone, { queryClient, api, sync, stream });
   followPage({
     window,
     document,
@@ -488,11 +507,8 @@ export function startRuntime(mode: RuntimeMode = { kind: 'local' }): void {
   });
   soundPlayer.start(window);
   pageAlerts.start();
-  // Reloaded by hand (⌘R) rather than with the notice's button while the versions differ: the
-  // drafts are written down all the same.
-  window.addEventListener('pagehide', () => {
-    if (version.state.status === 'mismatch' || version.state.status === 'unreadable') drafts.flush();
-  });
+  // Even with matching versions Safari can replace the whole page when a notification opens.
+  window.addEventListener('pagehide', drafts.flush);
 
   // For looking at the push channel and the versions from the browser console while developing.
   if (import.meta.env.DEV) {
@@ -583,6 +599,7 @@ function localStorageOf(): Storage | undefined {
 export function loginAgain(): void {
   incidents.reset(false);
   stream.stop();
+  sync.coordinators.forget();
   queryClient.removeQueries({ queryKey: queryKeys.me });
   const router = routerRef.current;
   if (!router) return;

@@ -862,6 +862,8 @@ describe('多个标签页、断开与回到前台', () => {
     });
     t.tabs.deliver({ generation: 3, kind: 'disconnect' });
     await flush();
+    expect(t.onPairingChanged).toHaveBeenCalledOnce();
+    expect(t.connection.state.hostName).toBe('Other');
     socket.hostSend({ kind: 'response', id: 1, status: 200, headers: [], apiVersion: 1, tunnelVersion: 1 });
     await expect(pending).rejects.toBeDefined();
   });

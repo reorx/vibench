@@ -72,6 +72,7 @@ async function candidate(ctx: Ctx, row: CoordinatorRow, a: Input) {
       return read;
     },
     10000,
+    ctx.host.installed,
   );
   if (!file?.data)
     throw new ToolRejection(

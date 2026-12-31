@@ -1,10 +1,14 @@
+import { PeerRun, PeerNavigation } from './PeerMessages.tsx';
+import { peerRuns, isPeerMessage, type PeerMessage, type PeerGroup } from '../../lib/coordinator-fold.ts';
 import {
   type ComponentProps,
+  type Dispatch,
   Fragment,
   type KeyboardEvent,
   memo,
   type ReactNode,
   type RefObject,
+  type SetStateAction,
   useCallback,
   useContext,
   useEffect,
@@ -21,30 +25,47 @@ import { commandLayer, type MobileWork } from './use-mobile-work.ts';
 import { MobileActions, Progress } from './MobileWork.tsx';
 import { useLastReadMark, useMobileReading } from './use-mobile-reading.ts';
 import { useDesktopReading } from './use-desktop-reading.ts';
+import { THREAD_PAGE } from '@/lib/coordinator-thread-cache.ts';
 import { useFollowEnd } from '../workbench/use-follow-end.ts';
-import type { CoordinatorDetail, CoordinatorQuestion, CoordinatorSearchHit } from '../../lib/api/types.ts';
+import type {
+  AutopilotNow,
+  CoordinatorDetail,
+  CoordinatorQuestion,
+  CoordinatorSearchHit,
+} from '../../lib/api/types.ts';
+import { levelName, reviewedWords, switchedWords } from '../../lib/autopilot.ts';
+import { Autopilot, AutopilotRow, type AutopilotSend, AutopilotStill } from '../autopilot/Autopilot.tsx';
 import { DeputyDecided, type DeputySeen } from './DeputyDecided.tsx';
 import { ReviewAsks } from './ReviewAsks.tsx';
-import { Requested, ReviewCard, ShelvedLine } from './ReviewCard.tsx';
+import { Requested, ReviewCard, ReviewLine } from './ReviewCard.tsx';
 import { SentMessage } from './SentMessage.tsx';
-import { CancelButton, CancelledLine } from './CancelMessage.tsx';
+import { CancelButton, CancelledLine, CancelMessages } from './CancelMessage.tsx';
 import { RouterAtWork, SendNowButton } from './InterruptRouter.tsx';
 import { canSend, type DraftStore, sendButton } from '../../lib/coordinator-draft.ts';
-import { unsettled } from '../../lib/coordinator-outbox.ts';
+import { first as firstOut, unsettled } from '../../lib/coordinator-outbox.ts';
 import { looseFiles, pointedComments } from '../../lib/coordinator-annotations.ts';
 import { storedArtifact } from '../../lib/coordinator-artifacts.ts';
-import { handledWords } from '../../lib/coordinator-flags.ts';
+import { handledWords, shelfWords } from '../../lib/coordinator-flags.ts';
 import { filesSaidText, pastReviews } from '../../lib/coordinator-reviews.ts';
-import { quotedMessages, replyHold, type ReplyTarget, replyTarget, replyTo } from '../../lib/coordinator-refs.ts';
+import {
+  quotedMessage,
+  quotedMessages,
+  replyHold,
+  type ReplyTarget,
+  replyTarget,
+  replyTo,
+} from '../../lib/coordinator-refs.ts';
 import {
   COMMANDS,
   type CommandKey,
   fillStart,
   mentionCandidates,
+  mentionedAtStart,
   mentionQuery,
   mentionWorker,
   slashCandidates,
 } from '../../lib/coordinator-mention.ts';
+import { asksAside, btwWaiting } from '../../lib/coordinator-btw.ts';
 import { overviewReturned } from '../../lib/coordinator-overview-card.ts';
 import { sentDirectNote } from '../../lib/coordinator-talk.ts';
 import {
@@ -83,7 +104,9 @@ import {
   firstLine,
   heldWords,
   isCancelled,
+  isWaiting,
   onlyShelved,
+  onlyRead,
   pendingSwitchRequest,
   retriedStops,
   systemDetail,
@@ -102,7 +125,7 @@ import {
 import { restartWords, type ThreadRestart } from '../../lib/coordinator-restart.ts';
 import { MODELS_CHANGED_NOTE } from '../../lib/coordinator-models.ts';
 import { workerFacts } from '../../lib/coordinator-work.ts';
-import type { WorkerView } from '../../lib/coordinator-view.ts';
+import { isBtw, type WorkerView } from '../../lib/coordinator-view.ts';
 import { routerAuthWarning } from '../../lib/claude-provider.ts';
 import { commandFailure, errorWords } from '../../lib/coordinator-error.ts';
 import { reminderBar } from '../../lib/coordinator-reminders.ts';
@@ -111,6 +134,8 @@ import { firstMessage } from '../../lib/deck-work.ts';
 import { cardState, latestRecap, type RecapState, recapState } from '../../lib/coordinator-recap.ts';
 import { timeMarks } from '../../lib/coordinator-time-marks.ts';
 import { myMessages, newBelow } from '../../lib/coordinator-my-messages.ts';
+import { ownText } from '../../lib/coordinator-own-words.ts';
+import { isBlank } from '../../lib/forms.ts';
 import { MessageSearch } from '../../lib/coordinator-search.ts';
 import { redrawn } from '../../lib/redraws.ts';
 import type { CoordinatorActions, CoordinatorWork } from './CoordinatorWorkPage.tsx';
@@ -120,17 +145,21 @@ import { useEntryState } from '../../app/entry-memory.ts';
 import { OpenIssueDialog } from './open-issue.ts';
 import { IssueCallCard } from './IssueCard.tsx';
 import { FileLinks, type MessageFileLinks, Pictures } from './MessageFiles.tsx';
-import { HoverTip, ThreadTips } from './HoverTip.tsx';
+import { HoverTip, PeerWords, ThreadTips } from './HoverTip.tsx';
 import { MuteMark, TitleMute } from './NoticeMute.tsx';
 import { PhoneHome } from './PhoneHome.tsx';
 import { CopyReply, ThreadToday, TimeMarkLine, useToday, When, WhenRoom } from './thread-time.tsx';
 import {
   AnnotationBoxes,
+  AnswerBox,
   createTaps,
+  DirectBox,
   Pointing,
+  OwnFoot,
   Replyable,
   ReplyBox,
   ReplyButton,
+  SaidWithPictures,
   Replying,
   ReplyStrip,
 } from './Reply.tsx';
@@ -164,11 +193,15 @@ import { OverviewCard, Overviews } from './OverviewCard.tsx';
 import { RecapCard, Recaps } from './RecapCard.tsx';
 import { BroadcastConfirmations } from './BroadcastConfirmations.tsx';
 import { BroadcastStart } from './BroadcastStart.tsx';
+import { type AsideActions, BtwCard } from './BtwCard.tsx';
+import { type AskAgain, BtwStart } from './BtwStart.tsx';
+import { BtwWaiting } from './BtwWaiting.tsx';
 import { CommandMenu, type CommandSend, type PanelPlace } from './CommandPanel.tsx';
 import { type OverviewSending, OverviewStart } from './OverviewStart.tsx';
 import { type RecapSending, RecapStart } from './RecapStart.tsx';
 import { ToolName, useDebug } from './DebugCalls.tsx';
-import { Link, useParams } from 'react-router';
+import { Link } from 'react-router';
+import { useCoordinatorId } from './coordinator-id.ts';
 import { paths } from '@/app/paths.ts';
 import { captureFeedback } from '@/app/FeedbackButton.tsx';
 import { underDialog, useShortcut } from '@/app/shortcuts.tsx';
@@ -183,14 +216,19 @@ import { useComposerFiles, useComposition } from './composer-files.tsx';
 // read-only line once ended. The phone also has a progress strip and a last-read marker. Both report how
 // far the user has read (use-thread-read.ts), each on its own terms.
 
-/** A question card, its source reply, or any entry (a Recap's source). A new token allows repeated visits. */
+/**
+ * A question card, its source reply, or any entry (a Recap's source). A new token allows repeated visits. `beside`: it
+ * opens in the Workers column too, which takes the focus; here it stays lit until the Thread is pressed.
+ */
 export type QuestionJump = { token: number } & (
   | { n: number }
   | { reply: number }
-  | { entry: number; center?: boolean }
+  | { entry: number; center?: boolean; beside?: boolean }
 );
 
-const NO_GAPS: readonly number[] = [];
+type Gap = { after: number; before: number };
+type ReadGap = (after: number, before?: number) => void;
+const NO_GAPS: readonly Gap[] = [];
 const NO_WORKERS: readonly WorkerView[] = [];
 
 /** The blocks that have a card, by number, with its state. */
@@ -212,8 +250,8 @@ export interface ThreadReading {
   hasOlder?: boolean;
   onOlder?: () => void;
   /** Seqs after which a stretch is not loaded. */
-  gaps?: readonly number[];
-  onGap?: (after: number) => void;
+  gaps?: readonly Gap[];
+  onGap?: ReadGap;
   /** The first seq of the stretch that reaches the Thread's end; absent while that is not read. */
   endFrom?: number;
   /** Only history is loaded and the Thread went on. */
@@ -232,7 +270,8 @@ export interface ThreadReading {
   /** What the user came for was handled before they came: what became of it. */
   handled?: { words: string; onClose: () => void };
   /** The first seq in view, 0 when nothing is. */
-  onView?: (seq: number) => void;
+  onView?: (view: { from: number; to: number; atEnd: boolean }) => void;
+  onEnd?: () => void;
 }
 
 interface Props extends CoordinatorActions {
@@ -243,8 +282,11 @@ interface Props extends CoordinatorActions {
   /** The head's button; without it, or on the phone, the head has none. */
   onFolded?: (folded: boolean) => void;
   work: CoordinatorWork;
+  onPeer?: (entry: PeerMessage) => void;
   /** Opens a Worker's session: the one numbered `session` when given, else the one it reads by default. */
   onWorker: (name: string, session?: number) => void;
+  /** Opens the session of a Worker that answered a side question, its input ready to be written in. */
+  onFollowUp?: (name: string) => void;
   /** Where what the user writes to the Router is held, and its key there: the input reads it itself (useDraft). */
   drafts: DraftStore;
   draftKey: string;
@@ -286,7 +328,9 @@ export function ThreadColumn({
   folded = false,
   onFolded,
   work,
+  onPeer,
   onWorker,
+  onFollowUp,
   drafts,
   draftKey,
   onDraft,
@@ -317,19 +361,31 @@ export function ThreadColumn({
   onReloadPreference,
   onQuotaAlerts,
   onNoticeMute,
+  onAutopilot,
   onGuidelines,
   onSwitchRouterModel,
   onSwitchRouter,
   onSearch,
-  onShelve,
+  onQuickReview,
 }: Props) {
   const { title, life, router, entries, blocks, workers: live } = work;
   // What the blocks are handed stays the same object while its content does, so that a block that did not
   // change is skipped (stable.ts): the Workers by their names (their states are read live), the rest kept.
   const workers = useNamedWorkers(live);
   const questions = useKept(work.questions);
+  // The pending count belongs to the header. A new queued message leaves the active block alone.
+  const blockLife = useKept(life);
+  const blockRouter = useKept({
+    state: router.state,
+    reason: router.reason,
+    autoRetries: router.autoRetries,
+    interrupting: router.interrupting,
+    retrying: router.retrying,
+    session: router.session,
+  });
   const ended = life.state === 'ended';
-  const gaps = useKept(reading.gaps ?? NO_GAPS);
+  const ranges = useKept(reading.gaps ?? NO_GAPS);
+  const gaps = useMemo(() => ranges.map((gap) => gap.after), [ranges]);
   const progress = ended || reading.hasNewer ? NO_WORKERS : live;
   const view = useMemo(
     () => threadView(entries, blocks, { workers: progress, gaps }),
@@ -345,7 +401,15 @@ export function ThreadColumn({
   const queued = view.find((item) => item.kind === 'queued');
   // The overview counts everything pending; the page may hold only part of it.
   const waiting = Math.max(router.pending?.count ?? 0, queued?.kind === 'queued' ? queued.entries.length : 0);
-  const items = useKept(useMemo(() => withGaps(view, gaps), [view, gaps]));
+  // Reading older entries shifts every array index. Compare by React key instead, including the partly
+  // read block on the boundary: if it gained entries it must still be drawn again.
+  const pieces = useKept(
+    useMemo(() => {
+      const rows = withGaps(view, ranges);
+      return { order: rows.map(itemKey), byKey: Object.fromEntries(rows.map((row) => [itemKey(row), row])) };
+    }, [view, ranges]),
+  );
+  const items = useMemo(() => pieces.order.map((key) => pieces.byKey[key]!), [pieces]);
   // The faint marks of the day and of an hour gone by, from what is read so far; the times write 「今天」 by `today`.
   const marks = useMemo(() => timeMarks(items), [items]);
   const today = useToday(now);
@@ -362,7 +426,16 @@ export function ThreadColumn({
   const { sendKey, rows: outgoing } = useOutgoing();
   const { endFrom } = reading;
   const unread = useMemo(() => unsettled(outgoing, entries, endFrom), [outgoing, entries, endFrom]);
-  const pending = historyOnly ? [] : unread;
+  // Questions on the side stand over the input, answered or not: the Thread's end has the other words.
+  const { asides, notAsides } = useMemo(
+    () => ({ asides: unread.filter(asksAside), notAsides: unread.filter((row) => !asksAside(row)) }),
+    [unread],
+  );
+  const pending = historyOnly ? [] : notAsides;
+  const waitingAsides = useMemo(
+    () => (ended ? [] : btwWaiting(entries, live, historyOnly ? undefined : (endFrom ?? 0))),
+    [ended, entries, live, historyOnly, endFrom],
+  );
   // Only the open tray's own group can take a reader back to the submitted answer.
   // A late receipt for another group must leave the current reading position alone.
   const last = entries.at(-1);
@@ -397,7 +470,10 @@ export function ThreadColumn({
             (entry.content.recap || entry.content.overview || entry.content.broadcastModel),
         )?.seq;
   useLayoutEffect(() => {
-    if (recapSaid !== undefined) follow.end();
+    if (recapSaid !== undefined) {
+      setSaidAfter(null);
+      follow.end();
+    }
   }, [recapSaid, follow]);
   const { opened, pressed, toggle } = useCallFolds(folded);
   // Drawn anew: by what arrived, by a fold opened or closed, or in the other layout (phone or desktop, the
@@ -405,14 +481,7 @@ export function ThreadColumn({
   const phone = !!mobile;
   const drawn = useMemo(() => ({ entries, opened, folded, phone }), [entries, opened, folded, phone]);
   useLastReadMark(scroll, mobile?.boundary, drawn);
-  const { pin, moved } = useScrollAnchor(
-    scroll,
-    drawn,
-    follow.following,
-    followPx,
-    (key) => reading.onView?.(Number(key ?? 0)),
-    folded,
-  );
+  const { pin, moved } = useScrollAnchor(scroll, drawn, follow.following, followPx, reading.onView, folded);
   const pinned = useStable(pin);
   const foldToggle = useCallback(
     (seqs: readonly number[], line: HTMLElement) => {
@@ -472,6 +541,7 @@ export function ThreadColumn({
     endSearch();
     if (!historyOnly) {
       follow.end();
+      reading.onEnd?.();
       return measureAway();
     }
     latestAsked.current = true;
@@ -527,10 +597,12 @@ export function ThreadColumn({
   const target =
     jump &&
     ('entry' in jump ? jump.entry : 'reply' in jump ? jump.reply : questions.find((q) => q.n === jump.n)?.askedEntry);
+  const peerTarget = jump && 'entry' in jump && jump.token !== landed ? jump.entry : undefined;
+  const peers = useMemo(() => ({ phone, onPeer, target: peerTarget }), [phone, onPeer, peerTarget]);
   const held = target && entries.find((entry) => entry.seq === target);
   const onAt = reading.onAt;
   useLayoutEffect(() => {
-    if (!jump || !target) return;
+    if (!jump || !target || reached.current === jump.token) return;
     if (!held) {
       // Once for each time the user asked, and only after the Thread's first page is in.
       if (entries.length > 0 && sought.current !== jump.token) {
@@ -547,7 +619,7 @@ export function ThreadColumn({
         : element.querySelector<HTMLElement>(
             'reply' in jump ? `.th-entry[data-anchor="${target}"]` : `[data-group="${target}"]`,
           ));
-    if (!element || !card || reached.current === jump.token) return;
+    if (!element || !card) return;
     reached.current = jump.token;
     setLanded(jump.token);
     if (!('n' in jump)) {
@@ -557,10 +629,15 @@ export function ThreadColumn({
     // The column alone scrolls: scrollIntoView would also move a narrow window sideways.
     // A message replied to goes to the middle, unless it is taller than what is in view.
     const above = 'entry' in jump && jump.center ? (element.clientHeight - card.offsetHeight) / 2 : 24;
-    element.scrollTop += card.getBoundingClientRect().top - element.getBoundingClientRect().top - Math.max(24, above);
+    const top = element.scrollTop + card.getBoundingClientRect().top - element.getBoundingClientRect().top;
+    // WebKit truncates a fractional scrollTop. Land the Question on the nearest pixel on every visit.
+    element.scrollTop = 'n' in jump ? Math.round(top - 24) : top - Math.max(24, above);
     arrived();
+    for (const lit of element.querySelectorAll<HTMLElement>('[data-lit]')) delete lit.dataset.lit;
     card.dataset.lit = '';
-    card.addEventListener('blur', () => delete card.dataset.lit, { once: true });
+    const dim = () => delete card.dataset.lit;
+    if ('entry' in jump && jump.beside) return element.addEventListener('pointerdown', dim, { once: true });
+    card.addEventListener('blur', dim, { once: true });
     card.focus({ preventScroll: true });
   }, [jump, target, held, entries, arrived, onAt]);
   // A card opened at the end grows below what was pressed: the follower must not pull it up to the end.
@@ -585,7 +662,7 @@ export function ThreadColumn({
   const [desktopMenu, setMenu] = useState(false);
   const feedback = useFeedback();
   const debug = !!useDebug();
-  const { coordinatorId } = useParams();
+  const coordinatorId = useCoordinatorId();
   const dismissFeedback = useRef<(() => void) | undefined>(undefined);
   const readFeedback = useStable(() => captureFeedback(undefined, { life, router, workers: live }));
   useLayoutEffect(
@@ -628,9 +705,9 @@ export function ThreadColumn({
   const again = queuedFor('recap');
   const askCommand: typeof onCommand =
     onCommand &&
-    ((text, open) => {
+    ((text, open, extra) => {
       said();
-      return onCommand(text, open);
+      return onCommand(text, open, extra);
     });
   // An Overview pressed for and not yet in the Thread, waiting, or being written: not another.
   const [askingOverview, setAskingOverview] = useState(false);
@@ -667,13 +744,13 @@ export function ThreadColumn({
     () => (ended ? null : { phone, drafts, draftKey, pick: reply, taps }),
     [ended, phone, drafts, draftKey, reply, taps],
   );
-  const quoted = useKept(useMemo(() => quotedMessages(entries), [entries]));
-  // Read once each: what a message says does not change.
+  const quoted = useKept(useMemo(() => quotedMessages(entries, questions), [entries, questions]));
+  // Read once each: what a message says does not change. That it was cancelled since is known from `quoted`.
   const named = useRef(new Map<number, Promise<ReplyTarget | null>>());
   const nameEntry = useStableOptional(
     readEntry &&
       ((seq: number) => {
-        const asked = named.current.get(seq) ?? readEntry(seq).then(replyTarget);
+        const asked = named.current.get(seq) ?? readEntry(seq).then((entry) => quotedMessage(entry, questions));
         named.current.set(seq, asked);
         asked.catch(() => named.current.delete(seq));
         return asked;
@@ -688,12 +765,18 @@ export function ThreadColumn({
   const requested = useMemo(() => ({ past, ended }), [past, ended]);
   // The rail's ticks, of what is read.
   const mineList = useMemo(() => myMessages(entries, questions), [entries, questions]);
-  const pickMine = useStable((seq: number) => toEntry?.(seq));
+  const pickMine = useStable((seq: number) => {
+    // Not in the Thread before its answer: its Worker has it.
+    const waits = waitingAsides.find((question) => question.seq === seq)?.to;
+    if (waits) onWorker(waits);
+    else toEntry?.(seq);
+  });
   // 「搜索消息」, over the whole history. The search outlives its list once the reader went to a result, until they
   // are back at the end, say something or end it.
   const ask = useStableOptional(onSearch);
   const [search] = useState(() => new MessageSearch((input, signal) => ask!(input, signal), errorWords));
   const [searchOpen, setSearchOpen] = useState(false);
+  useEffect(() => () => setSearchOpen(false), []);
   // Where the keyboard was as the search was opened by its key.
   const searchFrom = useRef<HTMLElement | null>(null);
   const searchByKey = () => {
@@ -782,6 +865,23 @@ export function ThreadColumn({
     }),
     [overviewCards, overviewLatest, overviewNow, askNow, overviewBusy, overviewAgain],
   );
+  // The command whose window is open on the desktop: one at a time. The phone's is a layer.
+  const [commandShown, setCommandShown] = useState<CommandKey | null>(null);
+  const [askAgain, setAskAgain] = useState<AskAgain | null>(null);
+  const askAsideAgain = useStableOptional(
+    askCommand && !ended
+      ? (text: string) => {
+          setAskAgain((held) => ({ text, token: (held?.token ?? 0) + 1 }));
+          if (mobile) mobile.open('btw');
+          else setCommandShown('btw');
+        }
+      : undefined,
+  );
+  const followUp = useStableOptional(ended ? undefined : onFollowUp);
+  const asideActions = useMemo<AsideActions>(
+    () => ({ read, onFollowUp: followUp, onAskAgain: askAsideAgain, onToggled }),
+    [read, followUp, askAsideAgain, onToggled],
+  );
   const gap = useStableOptional(reading.onGap);
   const full = useStableOptional(reading.onFull);
   // Before the first session there is no switch flag. Only the latest choice still applies.
@@ -797,8 +897,8 @@ export function ThreadColumn({
         item={item}
         folded={folded}
         ended={ended}
-        life={routed ? life : undefined}
-        router={routed ? router : undefined}
+        life={routed ? blockLife : undefined}
+        router={routed ? blockRouter : undefined}
         retried={item.kind === 'between' && retried.has(item.entry.seq)}
         switchPending={
           item.kind === 'between' && (firstModel === item.entry.seq ? 'first' : switchPending === item.entry.seq)
@@ -811,6 +911,7 @@ export function ThreadColumn({
         onGap={gap}
         onFull={full}
         asked={asked}
+        asides={asideActions}
       />
     );
   };
@@ -954,6 +1055,7 @@ export function ThreadColumn({
                 ) : (
                   <LiveWorkers.Provider value={live}>
                     <MentionWorker.Provider value={mobile || ended ? null : mention}>
+                      <PeerNavigation.Provider value={peers}>
                       <CallFolds.Provider value={folds}>
                         <Recaps.Provider value={recaps}>
                           <Overviews.Provider value={overviews}>
@@ -979,9 +1081,14 @@ export function ThreadColumn({
                                   <section className="th-batch th-out" aria-label="还没送到的消息">
                                     <PendingSaid
                                       rows={pending}
+                                      head={firstOut(unread)}
                                       sendKey={sendKey}
                                       field={routerInput}
-                                      side={(at) => <When at={at} />}
+                                      foot
+                                      over={(text) => {
+                                        const name = goesTo(text, workers);
+                                        return name && <DirectBox name={name} sending workers={workers} onWorker={worker} />;
+                                      }}
                                       renderText={(part) => (
                                         <Inline text={part} workers={workers} onWorker={worker} />
                                       )}
@@ -994,6 +1101,7 @@ export function ThreadColumn({
                           </Overviews.Provider>
                         </Recaps.Provider>
                       </CallFolds.Provider>
+                      </PeerNavigation.Provider>
                     </MentionWorker.Provider>
                   </LiveWorkers.Provider>
                 )}
@@ -1003,6 +1111,7 @@ export function ThreadColumn({
             </div>
             {reading.pending ? <ThreadWaiting title={title} /> : null}
             <ThreadTips root={scroll} />
+            {!phone && <PeerWords root={scroll} />}
             {mobile ? null : (
               <MessageRail
                 scroll={scroll}
@@ -1087,13 +1196,13 @@ export function ThreadColumn({
                   mobile={mobile}
                   work={work}
                   now={now}
-                  onShelve={onShelve}
+                  onQuickReview={onQuickReview}
                   onEntry={onEntry}
                   deputySeen={deputySeen}
                 />
               ) : ended ? null : (
                 <>
-                  <ReviewAsks now={now} onShelve={onShelve} />
+                  <ReviewAsks now={now} onQuickReview={onQuickReview} />
                   <div className="asks-in" ref={asks}>
                     <AskBar questions={questions} now={now} onOpen={onGroup} />
                     {deputySeen ? <DeputyDecided questions={questions} seen={deputySeen} box={asks} /> : null}
@@ -1103,7 +1212,18 @@ export function ThreadColumn({
               {!ended && coordinatorId && !!work.meta?.toolConfirmations?.length && (
                 <BroadcastConfirmations key={coordinatorId} id={coordinatorId} requests={work.meta.toolConfirmations} />
               )}
-              <PendingNote rows={unread} drawn={!historyOnly} scroll={scroll} onShow={toPending} />
+              <PendingNote rows={notAsides} drawn={!historyOnly} scroll={scroll} onShow={toPending} />
+              {ended ? null : (
+                <BtwWaiting
+                  questions={waitingAsides}
+                  rows={asides}
+                  lane={unread}
+                  sendKey={sendKey}
+                  field={routerInput}
+                  workers={live}
+                  onWorker={worker}
+                />
+              )}
               {ended ? (
                 <div className="endbar">
                   <span>已经 end，只能看</span>
@@ -1121,9 +1241,13 @@ export function ThreadColumn({
                   <Composer
                     field={routerInput}
                     mobile={mobile}
+                    autopilot={work.meta && onAutopilot && { now: work.meta.autopilot, change: onAutopilot }}
                     recap={work.recap?.last && askCommand ? { choices: work.recap, send: askCommand } : undefined}
                     overview={askOverview ? { busy: overviewBusy, ask: askOverview } : undefined}
                     broadcast={askCommand}
+                    btw={askCommand && { send: askCommand, meta: work.meta, again: askAgain }}
+                    shown={commandShown}
+                    onShown={setCommandShown}
                     newestCards={{ recap: newestWritten(states), overview: newestWritten(overviewStates) }}
                     onCard={onEntry}
                     entries={entries}
@@ -1247,6 +1371,7 @@ function itemKey(item: DrawnPiece): string {
   if (item.kind === 'block') return `b${item.n}`;
   if (item.kind === 'between') return `e${item.entry.seq}`;
   if (item.kind === 'talk') return `t${item.entry.seq}`;
+  if (item.kind === 'aside') return `a${item.entry.seq}`;
   if (item.kind === 'cancelled') return `c${item.entries[0]!.seq}`;
   return 'queued';
 }
@@ -1409,15 +1534,20 @@ const ThreadPiece = memo(function ThreadPiece({
   onGap,
   onFull,
   asked,
+  asides,
 }: {
   asked: Asked;
+  asides: AsideActions;
   item: DrawnPiece;
   /** The calls are drawn as one line each time (CallFolds' `folded`). */
   folded: boolean;
   ended: boolean;
   /** Given to a block still being worked on and to what waits, which say how the Router is; not to the others. */
   life?: CoordinatorLife;
-  router?: CoordinatorDetail['router'];
+  router?: Pick<
+    CoordinatorDetail['router'],
+    'state' | 'reason' | 'autoRetries' | 'interrupting' | 'retrying' | 'session'
+  >;
   /** A stop of the Router's the Server already retried by itself. */
   retried: boolean;
   /** The switch_requested record that still waits for the next batch (pendingSwitchRequest). */
@@ -1429,13 +1559,27 @@ const ThreadPiece = memo(function ThreadPiece({
   holds?: number | null;
   workers: readonly WorkerView[];
   onWorker: (name: string, session?: number) => void;
-  onGap?: (after: number) => void;
+  onGap?: ReadGap;
   onFull?: (seq: number) => void;
 }) {
   redrawn('ThreadPiece', itemKey(item));
   if (item.kind === 'gap') return <GapRow gap={item} onGap={onGap} />;
   const input = (entry: ThreadEntry) => <Input entry={entry} workers={workers} onWorker={onWorker} asked={asked} />;
-  const row = (each: ThreadInput | ThreadCancelled | ThreadGap | ThreadRestart) => {
+  const row = (each: ThreadInput | ThreadCancelled | ThreadGap | ThreadRestart | PeerGroup) => {
+    if (each.kind === 'peers')
+      return (
+        <PeerRun
+          key={'peers:' + each.entries[0]!.seq}
+          entries={each.entries}
+          workers={workers}
+          onWorker={onWorker}
+          wrap={(entry, child) => (
+            <Entry key={entry.seq} entry={entry} onFull={onFull}>
+              {child}
+            </Entry>
+          )}
+        />
+      );
     if ('seq' in each)
       return (
         <Entry key={each.seq} entry={each} onFull={onFull}>
@@ -1454,6 +1598,8 @@ const ThreadPiece = memo(function ThreadPiece({
     );
   };
   if (item.kind === 'cancelled') return row(item);
+  if (item.kind === 'aside')
+    return <BtwCard item={item} workers={workers} onWorker={onWorker} onFull={onFull} actions={asides} />;
   if (item.kind === 'talk')
     return (
       <p className="th-sys" data-anchor={item.entry.seq}>
@@ -1504,7 +1650,7 @@ const ThreadPiece = memo(function ThreadPiece({
     return (
       <section className="th-batch th-queued" aria-label="排着">
         <span className="th-cap">{queuedCaption(life!, router!, countWords(item.entries), holds)}</span>
-        {item.rows.map(row)}
+        {peerRuns(item.rows).map(row)}
       </section>
     );
   const halt = item.processing && !item.reply ? blockHalt(life!, router!) : null;
@@ -1530,7 +1676,7 @@ const ThreadPiece = memo(function ThreadPiece({
     <article className="th-turn" aria-label={`第 ${item.n} 块`} data-block={item.n}>
       <div className="th-batch">
         {item.caption ? <span className="th-cap">{item.caption}</span> : null}
-        {item.rows.map(row)}
+        {peerRuns(item.rows).map(row)}
       </div>
       {item.cardCalls?.map((c) => (
         <ToolName key={c.seq} entry={c} />
@@ -1611,7 +1757,14 @@ function AskedAt({
   const group = asked.groups.find((each) => each.askedEntry === entry.seq);
   // The Thread can be a read ahead of the overview that has the Questions: the call, until then.
   return group ? (
-    <GroupCard group={group} ended={ended} workers={workers} onWorker={onWorker} onOpen={asked.onGroup} />
+    <GroupCard
+      group={group}
+      all={asked.questions}
+      ended={ended}
+      workers={workers}
+      onWorker={onWorker}
+      onOpen={asked.onGroup}
+    />
   ) : (
     <div className="th-row tool">
       <Ic name="tool" />
@@ -1627,14 +1780,20 @@ function AskedAt({
   );
 }
 
-/** Where a stretch of the Thread is not loaded: the one way to read it. */
-function GapRow({ gap, onGap }: { gap: ThreadGap; onGap?: (after: number) => void }) {
+/** Include both boundaries in the piece so filling from below also changes the memoized row. */
+function GapRow({ gap, onGap }: { gap: ThreadGap; onGap?: ReadGap }) {
+  const count = gap.before! - gap.after - 1;
   return (
-    <div className="th-more">
-      <span>中间有一段没读</span>
+    <div className="th-more th-gap">
+      <span>中间 {count} 条没有显示</span>
       <button type="button" className="lnk" onClick={() => onGap?.(gap.after)}>
-        读出来
+        {count > THREAD_PAGE ? '接着上面读' : '读出来'}
       </button>
+      {count > THREAD_PAGE && (
+        <button type="button" className="lnk" onClick={() => onGap?.(gap.after, gap.before)}>
+          接着下面读
+        </button>
+      )}
     </div>
   );
 }
@@ -1687,38 +1846,43 @@ function Input({
 }) {
   if (entry.kind === 'user.answer') {
     const links = entry.links.filter((each) => !Number.isNaN(questionNumber(each)));
+    const copy = entry.truncated ? undefined : ownText(entry, asked.questions);
     return (
-      <div className="ub-wrap">
-        {/* As written: no marks are read into an answer. The time stands left of the bubble. */}
-        <div className="ub-at">
-          <When at={entry.at} />
-          <div className="ub">
-            {answerLines(entry.content, asked.questions, links).map((line) =>
-              line.n === null ? (
-                <Fragment key="one">{line.words}</Fragment>
-              ) : (
-                <div key={line.n} className="ub-line">
-                  <ShortRef id={`Q${line.n}`} />
-                  {line.words}
+      <Replyable entry={entry} className="ub-wrap" other={copy ? { copy } : undefined} questions={asked.questions}>
+        <div className="ub-main">
+          <div className="ub-top">
+            <AnswerBox
+              links={links}
+              questions={asked.questions}
+              onGo={() => asked.onCard(questionNumber(links[0]))}
+            />
+            {/* As written: no marks are read into an answer. */}
+            <div className="ub">
+              {answerLines(entry.content, asked.questions, links).map((line) =>
+                line.n === null ? (
+                  <Fragment key="one">{line.words}</Fragment>
+                ) : (
+                  <div key={line.n} className="ub-line">
+                    <ShortRef id={`Q${line.n}`} />
+                    {line.words}
+                  </div>
+                ),
+              )}
+              {'answers' in entry.content && entry.content.note && (
+                <div className="ub-line">
+                  <span className="id">整组补充</span>
+                  {entry.content.note}
                 </div>
-              ),
-            )}
-            {'answers' in entry.content && entry.content.note && (
-              <div className="ub-line">
-                <span className="id">整组补充</span>
-                {entry.content.note}
-              </div>
-            )}
+              )}
+            </div>
           </div>
+          <OwnFoot entry={entry} copy={copy} questions={asked.questions} />
         </div>
-        {links.length > 0 ? (
-          <button type="button" className="ub-note" onClick={() => asked.onCard(questionNumber(links[0]))}>
-            回答 {answerRange(links)}
-          </button>
-        ) : null}
-      </div>
+      </Replyable>
     );
   }
+  if (isPeerMessage(entry))
+    return <PeerRun entries={[entry]} workers={workers} onWorker={onWorker} wrap={(_, child) => child} />;
   if (entry.kind === 'user.message') return <Said entry={entry} workers={workers} onWorker={onWorker} />;
   if (entry.kind === 'worker.message') {
     const open = () => onWorker(entry.from, entry.session?.n);
@@ -1734,19 +1898,7 @@ function Input({
                 workers={workers}
                 onWorker={(name) => onWorker(name, entry.session?.n)}
               />
-              {entry.to && entry.to !== 'router' ? (
-                <>
-                  <span>发给</span>
-                  <WorkerName
-                    className="who"
-                    name={entry.to}
-                    workers={workers}
-                    onWorker={(name) => onWorker(name, entry.inputSession?.n)}
-                  />
-                </>
-              ) : (
                 <span>回合中发出，当时仍在工作</span>
-              )}
             </div>
             <LongWords seq={entry.seq} text={entry.content.text} />
           </div>
@@ -1758,15 +1910,16 @@ function Input({
   }
   if (entry.kind === 'worker.turn_end')
     return <TurnEnd entry={entry} workers={workers} onWorker={onWorker} questions={asked.questions} />;
-  if (entry.kind === 'system.event' && entry.content.event === 'question_decided')
+  const said = spokenEvent(entry);
+  if (said)
     return (
       <div className="th-row wraps">
-        <Ic name="in" />
+        <Ic name={said.icon} />
         <span className="bd">
           <span className="ln">
-            <span className="who">deputy</span>
+            <span className="who">{said.who}</span>
             <span className="t">
-              <Inline text={decidedLine(entry.content)} workers={NO_WORKERS} />
+              <Inline text={said.words} workers={NO_WORKERS} />
             </span>
           </span>
         </span>
@@ -1975,6 +2128,16 @@ function SystemLine({ entry, text, ...named }: { entry: ThreadEntry } & Componen
   ));
 }
 
+/** What Autopilot and the deputy did, under their own names. */
+function spokenEvent(entry: ThreadEntry): { icon: string; who: string; words: string } | null {
+  if (entry.kind !== 'system.event') return null;
+  const { content } = entry;
+  if (content.event === 'question_decided') return { icon: 'in', who: 'deputy', words: decidedLine(content) };
+  if (content.event === 'file_reviewed') return { icon: 'in', who: 'deputy', words: reviewedWords(content) };
+  if (content.event !== 'autopilot_switched') return null;
+  return { icon: 'autopilot', who: 'Autopilot', words: switchedWords(content) };
+}
+
 /** How the line about a worktree begins: the worktree and its name (`systemWords`). */
 function worktreeNamed(entry: ThreadEntry): string | null {
   if (entry.kind !== 'system.event') return null;
@@ -2117,10 +2280,10 @@ function Action({
 
 /**
  * The user's words, under 「已处理 F13 …」 when they report a Flag, or what they did with files and said of them whole
- * (「LGTM A3-2 搜索接口的 plan」): the bubble, each
- * placeholder of a file as its name; the files under it; and under
- * them, while the files are still being put on the device or once they never were, what became of the
- * words (API 92). Files alone with blank words have no bubble.
+ * (「LGTM A3-2 搜索接口的 plan」): over it what they are about (`AboutBox`): the message they reply to, the Worker they went
+ * to, the files they comment on; the bubble, each placeholder of a file as its name; the files under it; and at the end
+ * one line (`OwnFoot`), where it also says what became of the words while the files are still being put on the device or
+ * once they never were (API 92). Files or comments alone with blank words have no bubble.
  */
 function Said({
   entry,
@@ -2132,15 +2295,24 @@ function Said({
   onWorker: (name: string) => void;
 }) {
   const held = heldWords(entry);
+  // 「取消发送」 and the rest of its line; an ended Coordinator has none.
+  const cancellable = useContext(CancelMessages) !== null;
+  const waits = isWaiting(entry) && (cancellable || held !== null);
   const start = firstMessage(entry);
   const showIssue = useContext(OpenIssueDialog);
   const { list } = useContext(Artifacts);
   const files = useMemo(() => looseFiles(entry), [entry]);
-  if (onlyShelved(entry)) return <ShelvedLine entry={entry} />;
+  if (onlyShelved(entry) || onlyRead(entry)) return <ReviewLine entry={entry} />;
   const said = filesSaidText(entry, (id) => storedArtifact(id, list)?.title);
-  const { handled } = entry.content;
+  const { handled, shelved } = entry.content;
   const text =
-    start?.text ?? [handled && handledWords(handled), entry.content.text, said].filter(Boolean).join('\n');
+    start?.text ??
+    [handled && handledWords(handled), shelved && shelfWords(shelved), entry.content.text, said]
+      .filter(Boolean)
+      .join('\n');
+  // Only the beginning was read: that is not the message.
+  const own = ownText(entry);
+  const copy = entry.truncated ? undefined : isBlank(own) ? text : own;
   // Cancelled, they went to nobody.
   const direct = isCancelled(entry) ? null : sentDirectTo(entry);
   const replied = replyTo(entry);
@@ -2152,74 +2324,88 @@ function Said({
   const picture = useOwnPictures(sendId);
   return (
     <Pictures.Provider value={picture}>
-    <div
-      className={filling === undefined ? 'ub-wrap' : 'ub-wrap ub-fills'}
-      style={filling ? { animationDelay: `-${filling}ms` } : undefined}
-    >
-      {start && (
-        <div className="th-start">
-          <div className="th-tags">
-            {start.issues.map((issue) => {
-              const label = (
-                <>
-                  <span className="id">#{issue.number}</span>
-                  {issue.title}
-                </>
-              );
-              return showIssue ? (
-                <button
-                  key={issue.id}
-                  type="button"
-                  aria-haspopup="dialog"
-                  onClick={(event) => showIssue(issue.number, event.currentTarget)}
-                >
-                  {label}
-                </button>
-              ) : (
-                <span key={issue.id}>{label}</span>
-              );
-            })}
+      <Replyable
+        entry={entry}
+        className={filling === undefined ? 'ub-wrap' : 'ub-wrap ub-fills'}
+        style={filling ? { animationDelay: `-${filling}ms` } : undefined}
+        other={copy && !isBlank(copy) ? { copy } : undefined}
+      >
+        {start && (
+          <div className="th-start">
+            <div className="th-tags">
+              {start.issues.map((issue) => {
+                const label = (
+                  <>
+                    <span className="id">#{issue.number}</span>
+                    {issue.title}
+                  </>
+                );
+                return showIssue ? (
+                  <button
+                    key={issue.id}
+                    type="button"
+                    aria-haspopup="dialog"
+                    onClick={(event) => showIssue(issue.number, event.currentTarget)}
+                  >
+                    {label}
+                  </button>
+                ) : (
+                  <span key={issue.id}>{label}</span>
+                );
+              })}
+            </div>
+            <div className="th-prefix">
+              <span>系统附加</span>
+              {start.prefix}
+            </div>
           </div>
-          <div className="th-prefix">
-            <span>系统附加</span>
-            {start.prefix}
+        )}
+        <div className="ub-main">
+          <div className="ub-top">
+            {replied === null ? null : <ReplyBox seq={replied} />}
+            {direct ? <DirectBox name={direct} workers={workers} onWorker={onWorker} /> : null}
+            <AnnotationBoxes entry={entry} />
+            {((!start && !pointedComments(entry).length) || text || entry.truncated || files.length > 0) && (
+              <SentMessage
+                text={text}
+                at={entry.at}
+                files={files}
+                preview={entry.truncated ? entry.seq : undefined}
+                renderText={(part) => (
+                  <Inline
+                    text={part}
+                    issuesOnly={!!start}
+                    literal={!!handled || !!shelved}
+                    workers={workers}
+                    onWorker={onWorker}
+                  />
+                )}
+              />
+            )}
           </div>
+          <SaidWithPictures entry={entry} />
+          <OwnFoot entry={waits ? undefined : entry} copy={copy}>
+            {held ? (
+              <span role="status" className={held.tone === 'error' ? 'w bad' : 'w'}>
+                {held.text}
+              </span>
+            ) : null}
+            <SendNowButton entry={entry} />
+            <CancelButton entry={entry} place="thread" />
+          </OwnFoot>
         </div>
-      )}
-      {((!start && !pointedComments(entry).length) || text || entry.truncated || files.length > 0) && (
-        <SentMessage
-          text={text}
-          at={entry.at}
-          files={files}
-          preview={entry.truncated ? entry.seq : undefined}
-          side={<When at={entry.at} />}
-          renderText={(part) => (
-            <Inline text={part} issuesOnly={!!start} literal={!!handled} workers={workers} onWorker={onWorker} />
-          )}
-        />
-      )}
-      {replied === null ? null : <ReplyBox seq={replied} />}
-      <AnnotationBoxes entry={entry} />
-      {direct ? (
-        <span className="ub-to">
-          直接发给了 <WorkerRef name={direct} workers={workers} onWorker={onWorker} />
-        </span>
-      ) : null}
-      {held ? (
-        <span
-          role="status"
-          className={`px-1 pt-0.5 text-xs leading-[18px] ${held.tone === 'error' ? 'text-danger-ink' : 'text-muted-foreground'}`}
-        >
-          {held.text}
-        </span>
-      ) : null}
-      <span className="ub-acts">
-        <SendNowButton entry={entry} />
-        <CancelButton entry={entry} place="thread" />
-      </span>
-    </div>
+      </Replyable>
     </Pictures.Provider>
   );
+}
+
+/** How much room the buttons of so many commands need (broadcast.css, btw.css); fewer have the least. */
+const UNDER: Record<number, string | undefined> = { 3: 'three', 4: 'four' };
+
+/** Whom words on their way go to straight, as far as the page can tell; the host says to whom they went. */
+function goesTo(text: string, workers: readonly WorkerView[]): string | null {
+  const name = mentionedAtStart(text);
+  return workers.some((worker) => worker.name === name && worker.status === 'active' && !isBtw(worker)) ? name : null;
 }
 
 /** After the row of a talk: what became of its first words while they wait or once they never went (API 101). */
@@ -2327,9 +2513,13 @@ function CallRow({ entry, inProgress }: { entry: ThreadEntry; inProgress?: boole
 function Composer({
   field,
   mobile,
+  autopilot,
   recap,
   overview,
   broadcast,
+  btw,
+  shown,
+  onShown,
   newestCards,
   onCard,
   entries,
@@ -2349,11 +2539,17 @@ function Composer({
 }: {
   field: RefObject<HTMLTextAreaElement | null>;
   mobile?: MobileWork;
+  /** Without it the button only shows where Autopilot will be. */
+  autopilot?: { now: AutopilotNow; change: AutopilotSend };
   /** Without it there is nothing to ask a Recap of, or no one to ask. */
   recap?: RecapSending;
   /** Without it no one to ask. */
   overview?: OverviewSending;
   broadcast?: CommandSend;
+  btw?: Pick<ComponentProps<typeof BtwStart>, 'send' | 'meta' | 'again'>;
+  /** The command whose window is open on the desktop; not used on the phone. */
+  shown: CommandKey | null;
+  onShown: Dispatch<SetStateAction<CommandKey | null>>;
   /** The block of the newest Recap and of the newest Overview written. */
   newestCards: Record<'recap' | 'overview', number | null>;
   /** Takes the reader to a card of theirs, by its entry. */
@@ -2380,7 +2576,7 @@ function Composer({
 }) {
   const phone = !!mobile;
   // Read here, and not by the page: a key typed redraws the input alone.
-  const draft = useDraft(drafts, draftKey);
+  const draft = useDraft(drafts, draftKey, field);
   const box = useRef<HTMLDivElement>(null);
   // Where the caret is, for the candidates of an `@` or a `/` at the start.
   const [caret, setCaret] = useState(0);
@@ -2404,6 +2600,7 @@ function Composer({
   const query = draft.reply ? null : mentionQuery(draft.text, caret);
   const offered = new Set<CommandKey>([
     ...(recap ? (['recap'] as const) : []),
+    ...(btw ? (['btw'] as const) : []),
     ...(broadcast ? (['broadcast_model'] as const) : []),
     ...(overview ? (['overview'] as const) : []),
   ]);
@@ -2411,12 +2608,10 @@ function Composer({
   // The 「命令」 menu: the phone's always, the desktop's where the line under the input has no room.
   const menuItems = COMMANDS.filter(({ key }) => offered.has(key));
   const [menuOpen, setMenuOpen] = useState(false);
-  // The command whose window is open on the desktop: one at a time. The phone's is a layer.
-  const [shown, setShown] = useState<CommandKey | null>(null);
   const pick = (key: CommandKey) => {
     if (mobile) return mobile.open(key, undefined, true);
     setMenuOpen(false);
-    setShown(key);
+    onShown(key);
   };
   // The card picked in a window's history. The phone goes there once the browser is back from the window.
   const [card, setCard] = useState<number | null>(null);
@@ -2426,19 +2621,20 @@ function Composer({
     setCard(null);
     onCard?.(card);
   }, [card, inWindow, onCard]);
-  const { coordinatorId = '' } = useParams();
+  const coordinatorId = useCoordinatorId() ?? '';
   const place = (key: CommandKey): PanelPlace => ({
     mobile,
     box,
     field,
     opened: shown === key,
-    onOpened: (open) => setShown((held) => (open ? key : held === key ? null : held)),
+    onOpened: (open) => onShown((held) => (open ? key : held === key ? null : held)),
     cards: { coordinatorId, now, newest: newestCards, onPick: setCard },
   });
   const windows = (
     <>
       {recap ? <RecapStart recap={recap} now={now} entries={entries} {...place('recap')} /> : null}
       {overview ? <OverviewStart overview={overview} {...place('overview')} /> : null}
+      {btw ? <BtwStart key={`btw ${draftKey}`} {...btw} {...place('btw')} /> : null}
       {broadcast ? <BroadcastStart key={draftKey} send={broadcast} {...place('broadcast_model')} /> : null}
     </>
   );
@@ -2523,9 +2719,15 @@ function Composer({
             {!phone && strip}
             {phone && files.strip}
             {phone && files.iconPicker}
-            {mobile && menuItems.length > 0 && draft.text === '' ? (
+            {mobile && (menuItems.length > 0 || autopilot) && draft.text === '' ? (
               <CommandMenu
                 items={menuItems}
+                first={
+                  autopilot && (
+                    <AutopilotRow level={autopilot.now.level} onOpen={() => mobile.open('autopilot', undefined, true)} />
+                  )
+                }
+                autopilot={autopilot && autopilot.now.level !== 'off' ? levelName(autopilot.now.level) : undefined}
                 phone
                 open={mobile.layer === 'commands'}
                 onOpenChange={(open) => (open ? mobile.open('commands') : mobile.close())}
@@ -2546,10 +2748,9 @@ function Composer({
                     ? '对 Coordinator 说…'
                     : empty
                       ? '说要做的事，比如：给 Issue 加全文搜索，Server、Web、CLI 都要'
-                      : '说要做的事，或者问进展'
+                      : '给 Coordinator 发消息'
               }
               rows={1}
-              value={draft.text}
               onChange={(event) => {
                 onDraft(event.target.value);
                 // Text from an input method or dictation comes without a key: no select event follows.
@@ -2613,11 +2814,12 @@ function Composer({
           {sentDirectNote(sentTo)}
         </p>
       ) : null}
-      <div className={menuItems.length === 3 ? 'under three' : 'under'} hidden={phone}>
-        <span className="autopilot" aria-disabled="true">
-          <span className="tr" />
-          Autopilot
-        </span>
+      <div className={['under', UNDER[menuItems.length]].filter(Boolean).join(' ')} hidden={phone}>
+        {autopilot ? (
+          <Autopilot key={draftKey} auto={autopilot.now} send={autopilot.change} mobile={mobile} />
+        ) : (
+          <AutopilotStill />
+        )}
         {windows}
         {!phone && menuItems.length > 0 ? (
           <CommandMenu

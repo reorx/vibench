@@ -33,6 +33,7 @@ import { compareSemver, parseRelease, releaseFileFor, sha256File } from './manif
 import {
   assets,
   checkTag,
+  createDraft,
   current,
   gh,
   isStable,
@@ -352,8 +353,7 @@ function checkCommit({ candidate, tag }: Context, isPublic: boolean) {
 }
 
 /** With a tag the target of its Release means nothing to GitHub: the tag is what checkCommit looks at. */
-function ownRelease({ candidate, tag }: Context): Release {
-  const release = releaseOf(tag);
+function ownRelease({ candidate, tag }: Context, release = releaseOf(tag)): Release {
   if (!release || release.prerelease) throw Error('找不到可发布的 ' + tag);
   if (candidate.tree && release.target_commitish !== candidate.target) throw Error('Release 目标与公开快照不符');
   return release;
@@ -362,22 +362,36 @@ function ownRelease({ candidate, tag }: Context): Release {
 /** A private source's tag is made by GitHub when the Release goes public; a public one has its tag already. */
 const tagArgs = ({ tree, target }: Candidate) => (tree ? ['--target', target] : ['--verify-tag']);
 
+/** The list can lag a write by several seconds. Only a successful read can establish absence. */
+function afterCreate(tag: string): Release | undefined {
+  for (const seconds of [0, 2, 4, 8, 16]) {
+    if (seconds) run('sleep', String(seconds));
+    const release = releaseOf(tag);
+    if (release) return release;
+  }
+}
+
 function draft(context: Context): Result {
   const { candidate, tag, files } = context;
-  if (releaseOf(tag)) {
-    checkCommit(context, !ownRelease(context).draft);
-    return { created: false };
-  }
-  checkCommit(context, false);
-  const { notes } = parseRelease(read(files.manifest));
-  gh('create', tag, '--draft', ...tagArgs(candidate), '--title', tag, '--notes=' + notes);
-  settled(() => {
-    if (!releaseOf(tag))
+  let release = releaseOf(tag);
+  const limit = 3;
+  for (let attempt = 1; !release; attempt++) {
+    checkCommit(context, false);
+    const { notes } = parseRelease(read(files.manifest));
+    const result = createDraft(tag, tagArgs(candidate), notes ?? '');
+    if (result === 'unknown') console.error(`建 ${tag} 草稿时断线，正在核对 GitHub 上有没有这一版。`);
+    release = afterCreate(tag);
+    if (result === 'created') {
+      if (release) return { created: true };
       throw Error(
         `草稿已经建好，但半分钟后 GitHub 的列表里还查不到。在 https://github.com/${repository}/releases 看到它之后再重跑，早了会建出第二份`,
       );
-  });
-  return { created: true };
+    }
+    if (!release && attempt === limit)
+      throw Error(`试了 ${limit} 次，仍然查不到 ${tag} 的草稿或公开版本。网络恢复后重跑同一条命令。`);
+  }
+  checkCommit(context, !ownRelease(context, release).draft);
+  return { created: false };
 }
 
 function upload(context: Context): Result {

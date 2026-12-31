@@ -336,5 +336,30 @@
         }
       }
     }
+  ],
+  "declarative": [
+    {
+      "web_push": 8030,
+      "mutable": true,
+      "notification": {
+        "title": "Vibench",
+        "body": "Vibench 有新的待处理事项。",
+        "navigate": "https://app.vibench.dev/notification?host=rh_Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7x&version=233&coordinator=crd_123&question=2",
+        "data": {
+          "apiVersion": 233,
+          "hostId": "rh_Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7Hq7x",
+          "notice": {
+            "kind": "coordinator",
+            "noticeId": "crd_123:3",
+            "coordinator": { "id": "crd_123", "title": "结账页改版" },
+            "event": "question",
+            "ref": "Q2",
+            "occurrence": 1,
+            "text": "支付先接 Stripe 还是 Adyen？",
+            "question": { "forWorker": "checkout", "count": 2, "files": 0, "filesKind": null, "askedEntry": 41, "waitedMinutes": null }
+          }
+        }
+      }
+    }
   ]
 }

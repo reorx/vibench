@@ -180,7 +180,7 @@ const work = [
 add_task_note answer_questions archive_worker ask_user cancel_question cancel_reminder create_task
 create_worktree drop_task get_overview_materials get_recap_materials interrupt_worker list message_worker
 mute_check notify_router open_flag open_worker propose_questions read read_status record_decision
-remove_worktree request_review search set_preference set_reminder set_task_status submit_artifact
+remove_worktree request_review review_file search set_preference set_reminder set_task_status submit_artifact
 update_flag use_worktree withdraw_review write_overview write_recap write_status`
     .split(/\s+/)
     .map((name) => 'mcp ' + name),

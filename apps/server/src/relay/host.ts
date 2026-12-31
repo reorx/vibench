@@ -291,7 +291,11 @@ export class HostRelay {
     const parsed = commandSchema.safeParse(value);
     if (!parsed.success) return Promise.reject(new Error('invalid_message'));
     // A recording must neither block owner commands nor queue a second recording.
-    if (parsed.data.command === 'perf_record' || parsed.data.command === 'perf_memory')
+    if (
+      parsed.data.command === 'perf_record' ||
+      parsed.data.command === 'perf_memory' ||
+      parsed.data.command === 'worktree_scan'
+    )
       return this.execute(parsed.data);
     if (this.pending >= 16) return Promise.reject(new Error('capacity'));
     this.pending++;
@@ -314,6 +318,7 @@ export class HostRelay {
       command.command === 'set_user' ||
       command.command === 'stop_session' ||
       command.command === 'pair_code' ||
+      command.command === 'worktree_scan' ||
       command.command === 'permission_check' ||
       command.command === 'perf_record' ||
       command.command === 'perf_memory' ||

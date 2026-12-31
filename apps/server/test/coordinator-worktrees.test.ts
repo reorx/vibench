@@ -172,6 +172,16 @@ describe('the host’s part', () => {
     const project = await createProject(server);
     const issue = await createIssue(server, project.id);
     insertWorktree(server, issue.id, deviceId, { path: '/wt/app/page', branch: 'vibench/page' });
+    const validation = coordinatorWorktrees(server.runtime.db, {
+      sendCommand: async () => ({
+        ok: true,
+        payload: { gitRoot: '/wt/app/page', currentBranch: 'vibench/page', dir: '/wt/app/page/src' },
+      }),
+    } as never);
+    expect(await validation.validate(deviceId, '/wt/app/page/src')).toMatchObject({
+      ok: false,
+      error: { code: 'worktree_of_issue' },
+    });
     const asked: unknown[] = [];
     const sendCommand = async (_device: string, name: string, payload: unknown) => {
       asked.push([name, payload]);

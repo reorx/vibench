@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { fc } from '../../../packages/connection/test/support/property.ts';
 import {
+  peerItem,
   decisionMark,
   flagRows,
   sessionTurns,
@@ -1040,5 +1041,27 @@ describe('直接谈（直通这一批）', () => {
     expect(taskNoteLine(task(4, 'x', { notes }), NOW)).toBe('builder · 2 分钟前 · 写了一半');
     expect(taskNoteLine(task(5, 'x', { notes: [notes[0]!] }), NOW)).toBe('Coordinator · 30 分钟前 · 先看接口');
     expect(taskNoteLine(task(6, 'x'), NOW)).toBeNull();
+  });
+});
+
+describe('定位收件', () => {
+  const make = itemsOf('as_inbox');
+  it('同文按时间，优先完整结尾，再找简报', () => {
+    const entry = { at: ago(2), content: { text: '完成' } };
+    const brief = make.input(ago(2), '简报：完成。');
+    const near = make.input(ago(3), '新提示\n完成');
+    expect(peerItem(entry, [make.input(ago(9), '旧提示\n完成'), brief, near])).toBe(near);
+    expect(peerItem(entry, [brief])).toBe(brief);
+    expect(peerItem(entry, [make.text(ago(2), '完成')])).toBeUndefined();
+  });
+
+  it('任意开头、重复发送都能按原文和时间认回', () => {
+    fc.assert(
+      fc.property(fc.array(fc.tuple(fc.string(), fc.string({ minLength: 1 }))), (pairs) => {
+        const items = pairs.map(([prefix, text], i) => make.input(ago(i), prefix + '\n' + text));
+        pairs.forEach(([, text], i) => expect(peerItem({ at: ago(i), content: { text } }, items)).toBe(items[i]));
+      }),
+      { seed: 326 },
+    );
   });
 });

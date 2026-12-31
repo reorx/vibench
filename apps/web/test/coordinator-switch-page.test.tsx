@@ -4,15 +4,16 @@ import { createMemoryRouter } from 'react-router';
 import { RouterProvider } from 'react-router/dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { page } from 'vitest/browser';
+import { operations } from '@/lib/page-operations.ts';
 import { paths } from '@/app/paths.ts';
 import { routes } from '@/app/routes.tsx';
 import { ThemeProvider } from '@/app/theme.tsx';
-import { COORDINATOR_LIST_KEY } from '@/lib/coordinator-list.ts';
 import { forgetRedraws, redraws } from '@/lib/redraws.ts';
+import { SIDEBAR_KEY } from '@/lib/sidebar-list.ts';
 import { appStart } from '@/storybook/coordinator/home-demo.ts';
 import { demoAnswer } from '@/storybook/coordinator/work-demo.ts';
 import { playCoordinator } from '@/storybook/fake-server/coordinators.ts';
-import { dock, openVersions, queryClient, server, stream, sync } from '@/storybook/runtime.ts';
+import { coordinatorDrafts, dock, openVersions, queryClient, server, stream, sync } from '@/storybook/runtime.ts';
 import { ASKING_ID, askingCoordinator } from '@/storybook/scenes/coordinator-questions.ts';
 import { REVIEW_ID, reviewWorld, SHOTS } from '@/storybook/scenes/coordinator-review.ts';
 import { coordinatorWorld } from '@/storybook/scenes/coordinators.ts';
@@ -23,6 +24,8 @@ import '@/index.css';
 // long it stays at most is coordinator-switch.test.ts's.
 
 const SEARCH = 'Issue 全文搜索';
+/** Of what waits, A5-1. */
+const SHOTS_TITLE = /窄屏搜索框的截图/;
 const PROC = 'Dispatcher 进程登记重构';
 
 let root: Root | undefined;
@@ -49,13 +52,12 @@ beforeEach(() => {
     await gates.get(id)?.promise;
     return read(id, ...rest);
   });
-  localStorage.setItem(COORDINATOR_LIST_KEY, 'true');
 });
 afterEach(() => {
   watch?.disconnect();
   vi.restoreAllMocks();
   vi.useRealTimers();
-  localStorage.removeItem(COORDINATOR_LIST_KEY);
+  localStorage.removeItem(SIDEBAR_KEY);
   root?.unmount();
   router.dispose();
   stream.stop();
@@ -85,18 +87,22 @@ async function settled() {
   }
 }
 
-const one = <T extends Element = HTMLElement>(selector: string) => document.querySelector<T>(selector);
+const one = <T extends Element = HTMLElement>(selector: string) =>
+  document.querySelector<T>(`:is(${selector}):not([data-kept-hidden] *)`);
 const title = () => one('.center .title-name')?.textContent;
 /** The work page of this one, its Thread included. */
 const shows = (name: string) => one('main[aria-label="Thread"]') !== null && title() === name;
 const waiting = () => one('[data-slot="coordinator-waiting"]');
 const leaving = () => one('[data-leaving]');
-const row = (text: RegExp) => {
-  const found = [...document.querySelectorAll<HTMLElement>('.clist a')].find((each) => text.test(each.textContent!));
-  return found ?? expect.fail(`列表里没有 ${text}`);
+/** Something that waits, in the other of the sidebar's two lists. */
+const row = async (text: RegExp) => {
+  one('#sb-tab-waits')!.click();
+  await settled();
+  const found = [...document.querySelectorAll<HTMLElement>('.sb .sb-hit')].find((each) => text.test(each.textContent!));
+  return found ?? expect.fail(`待处理里没有 ${text}`);
 };
 /** The row of the Coordinator itself, not of something of it that waits. */
-const rowOf = (id: string) => one(`.clist a[href="${paths.coordinator(id)}"]`)!;
+const rowOf = (id: string) => one(`.sb a[href="${paths.coordinator(id)}"]`)!;
 const at = () => router.state.location.pathname + router.state.location.search;
 /** Whether what came is on its way up from the faded, or was as it came. */
 const comesUp = () => one('.center > .th-view')!.getAnimations().length > 0;
@@ -121,7 +127,7 @@ async function open(url: string, there: () => unknown, width = 1440) {
   await until('推送连上', () => stream.state === 'open', 20);
   await settled();
 }
-const openSearch = () => open(paths.coordinator('c-search'), () => shows(SEARCH) && one('.clist a[href*="c-proc"]'));
+const openSearch = () => open(paths.coordinator('c-search'), () => shows(SEARCH) && one('.sb a[href*="c-proc"]'));
 
 function hold(id: string) {
   const gate = Promise.withResolvers<void>();
@@ -150,6 +156,11 @@ it('内容到之前旧的那一个还在、点不到，列表的高亮先移过�
   await openSearch();
   const letThrough = hold('c-proc');
   const standIns = seen('[data-slot="coordinator-waiting"]', '.wt-thread');
+  const hidden = document.createElement('div');
+  hidden.dataset.keptHidden = '';
+  hidden.innerHTML = '<div class="crd"><div class="center"><div class="th-view"></div></div></div>';
+  document.body.append(hidden);
+  const animate = vi.spyOn(hidden.querySelector('.th-view')!, 'animate');
   forgetRedraws();
   rowOf('c-proc').click();
   await until('变淡', leaving);
@@ -159,7 +170,7 @@ it('内容到之前旧的那一个还在、点不到，列表的高亮先移过�
   expect(at()).toBe(paths.coordinator('c-search'));
   expect(one('main[aria-label="Thread"]')!.closest('[inert]')).toBe(leaving());
   expect(rowOf('c-proc').closest('[inert]')).toBeNull();
-  expect(rowOf('c-proc').getAttribute('aria-current')).toBe('true');
+  expect(rowOf('c-proc').getAttribute('aria-current')).toBe('page');
   expect(rowOf('c-search').getAttribute('aria-current')).toBeNull();
   // The page before is only faded, not drawn again.
   expect(redraws('Opened')).toEqual([]);
@@ -169,37 +180,25 @@ it('内容到之前旧的那一个还在、点不到，列表的高亮先移过�
   expect(at()).toBe(paths.coordinator('c-proc'));
   expect(leaving()).toBeNull();
   expect(standIns()).toEqual([]);
+  expect(animate).not.toHaveBeenCalled();
   // Read on the way here: the page asks for nothing again.
   await pass(1000);
   await settled();
   expect(vi.mocked(server.api.getCoordinator).mock.calls.filter(([id]) => id === 'c-proc')).toHaveLength(1);
 });
 
-it('点 Flag：列表留到内容到了，再让给左栏', async () => {
+it('点 Flag：到了就换上，直接打开它的详情，侧栏一直在', async () => {
   await openSearch();
   const letThrough = hold('c-proc');
-  row(/F2.*node 连不上/).click();
+  const flag = await row(/node 连不上/);
+  flag.click();
   await until('变淡', leaving);
   await settled();
-  expect(one('.clist')).not.toBeNull();
+  expect(flag.isConnected).toBe(true);
   letThrough();
   await until('换上', () => shows(PROC));
-  await until('列表让开', () => !one('.clist'));
   await until('Flag 的弹窗', () => one('[role="dialog"]')?.textContent?.includes('node 连不上'));
-});
-
-it('点 Flag，0.6 秒没到：列表仍在，左栏有了内容才让开', async () => {
-  await openSearch();
-  const letThrough = hold('c-proc');
-  row(/F2.*node 连不上/).click();
-  await until('变淡', leaving);
-  await pass(600);
-  await until('占位', waiting);
-  await settled();
-  expect(one('.clist')).not.toBeNull();
-  letThrough();
-  await until('换上', () => shows(PROC));
-  await until('列表让开', () => !one('.clist'));
+  expect(flag.isConnected).toBe(true);
 });
 
 it('等的时候又点了另一行：去后点的那一个，先点的到了也不换', async () => {
@@ -208,7 +207,7 @@ it('等的时候又点了另一行：去后点的那一个，先点的到了也�
   const second = hold(ASKING_ID);
   rowOf('c-proc').click();
   await until('变淡', leaving);
-  row(/中文分词/).click();
+  (await row(/中文分词/)).click();
   await settled();
   first();
   await settled();
@@ -232,9 +231,7 @@ it('等的时候点回现在这一个：不去了，变淡的恢复', async () =
 });
 
 it('等的时候，旧的那一页要看的问题答完了：它不改地址，照样去点的那一个', async () => {
-  await open(paths.coordinator(ASKING_ID, { target: { kind: 'question', n: 1 } }), () =>
-    one('.clist a[href*="c-proc"]'),
-  );
+  await open(paths.coordinator(ASKING_ID, { target: { kind: 'question', n: 1 } }), () => one('.sb a[href*="c-proc"]'));
   await until('问题', () => one('[aria-label="问题组 Q1"], [aria-label="回答问题"]'));
   // Two reads that pushes ask for start a second apart at least: the answer's is to come within the hold.
   await pass(1500);
@@ -260,7 +257,7 @@ it('0.6 秒没到：换成新的标题和占位，2 秒前不出字；到了填�
   await until('占位', waiting);
   expect(title()).toBe(PROC);
   expect(one('.center .title-project')!.textContent).toBe('vibench');
-  expect(one('.clist')).not.toBeNull();
+  expect(one('.sb')).not.toBeNull();
   expect(one('.wt-words')!.textContent).toBe('');
   await pass(1000);
   await settled();
@@ -278,7 +275,7 @@ it('读不到：标题和列表都在，说原因，「再读一次」能读出�
   rowOf('c-proc').click();
   await until('读不到', () => one('.wt-error'), 20);
   expect(title()).toBe(PROC);
-  expect(one('.clist')).not.toBeNull();
+  expect(one('.sb')).not.toBeNull();
   expect(one('.wt-error')!.textContent).toContain(`读不到「${PROC}」`);
   expect(one('.wt-error [role="alert"]')!.textContent).toBe('服务器出错');
   server.world.answers.getCoordinator = { delayMs: 0 };
@@ -286,15 +283,28 @@ it('读不到：标题和列表都在，说原因，「再读一次」能读出�
   await until('读出来', () => shows(PROC));
 });
 
-it('点的是文件：到了直接铺满窗口，不先出它的工作页；关掉后在它所在的 Coordinator', async () => {
+it('直接打开请求页，尚未跳转到文件或工作页就取消切换计时', async () => {
+  const release = hold('c-search');
+  const cancel = vi.spyOn(operations, 'cancel');
+  const url = paths.coordinator('c-search') + '?request=12';
+  await open(url, () => one('.wt-doc'));
+  expect(at()).toBe(url);
+  expect(cancel).toHaveBeenCalledWith('coordinator');
+  release();
+  await until('没有对应文件时回到工作页', () => shows(SEARCH));
+});
+
+it('点的是文件：到了直接打开，不先出它的工作页；关掉后在它所在的 Coordinator', async () => {
   await openSearch();
   const letThrough = hold(REVIEW_ID);
-  row(new RegExp(SHOTS)).click();
+  const cancel = vi.spyOn(operations, 'cancel');
+  (await row(SHOTS_TITLE)).click();
   await until('变淡', leaving);
   const before = seen('[data-slot="coordinator-waiting"]', '.wt-doc');
   letThrough();
   await until('查看器', () => one('.rv-viewer'));
   expect(at()).toContain(`artifact=${SHOTS}`);
+  expect(cancel).toHaveBeenCalledWith('coordinator');
   expect(one('.center')).toBeNull();
   expect(before()).toEqual([]);
   one('.rv-viewer .rv-x')!.click();
@@ -305,7 +315,7 @@ it('点的是文件：到了直接铺满窗口，不先出它的工作页；关�
 it('点的是文件，0.6 秒没到：先出查看器的顶栏，有编号和标题；这时也能关', async () => {
   await openSearch();
   const letThrough = hold(REVIEW_ID);
-  const pressed = row(new RegExp(SHOTS));
+  const pressed = await row(SHOTS_TITLE);
   pressed.click();
   await until('变淡', leaving);
   await pass(600);
@@ -321,14 +331,14 @@ it('点的是文件，0.6 秒没到：先出查看器的顶栏，有编号和标
 });
 
 it('从首页点进来：首页变淡、点不到，到了再换', async () => {
-  await open(paths.deck(), () => one('a.row'));
+  await open(paths.deck(), () => one('.sb a[href*="c-proc"]'));
   const letThrough = hold('c-proc');
   const standIns = seen('[data-slot="coordinator-waiting"]', '.wt-thread');
-  const pressed = [...document.querySelectorAll<HTMLElement>('a.row')].find((each) => each.textContent!.includes(PROC));
-  pressed!.click();
+  const pressed = rowOf('c-proc');
+  pressed.click();
   await until('变淡', leaving);
   await settled();
-  expect(pressed!.isConnected).toBe(true);
+  expect(pressed.isConnected).toBe(true);
   expect(leaving()!.closest('[inert]')).not.toBeNull();
   expect(router.state.location.pathname).toBe(paths.deck());
   letThrough();
@@ -354,7 +364,7 @@ it('手机：内容还没到就点返回，回到列表；内容随后到了也�
   const letThrough = hold('c-proc');
   [...document.querySelectorAll<HTMLElement>('a, button')].find(isProc)!.click();
   await until('新的一屏', waiting);
-  one('[aria-label="回待办首页"]')!.click();
+  one('[aria-label="返回"]')!.click();
   await until('列表', () => !waiting() && router.state.location.key === key);
   letThrough();
   await settled();
@@ -368,4 +378,60 @@ it('直接打开地址：名字还不知道，先是同一个外壳，不出「�
   expect(document.body.textContent).not.toContain('正在读');
   letThrough();
   await until('内容', () => shows(SEARCH));
+});
+
+it('桌面从侧栏切回和经过首页前进后退都复用对话，回来重新取草稿，窄屏只留当前页', async () => {
+  await openSearch();
+  const thread = one('.th-scroll')!;
+  const input = one<HTMLTextAreaElement>('.center textarea')!;
+  expect(input).toBeTruthy();
+  rowOf('c-proc').click();
+  await until('另一个', () => shows(PROC));
+  expect(thread.isConnected).toBe(true);
+  expect(thread.checkVisibility()).toBe(false);
+  coordinatorDrafts.edit('c-search', '别处写的草稿');
+  rowOf('c-search').click();
+  await until('切回来', () => shows(SEARCH));
+  await settled();
+  expect(one('.th-scroll')).toBe(thread);
+  expect(input.value).toBe('别处写的草稿');
+  expect(document.querySelectorAll('[data-tall-headers]')).toHaveLength(1);
+  void router.navigate('/');
+  await until('首页', () => !one('.center'));
+  await settled();
+  expect(document.querySelector('[data-kept-hidden] [data-tall-headers]')).toBeNull();
+  void router.navigate(-1);
+  await until('后退', () => shows(SEARCH));
+  expect(one('.th-scroll')).toBe(thread);
+  void router.navigate(1);
+  await until('前进', () => !one('.center'));
+  rowOf('c-search').click();
+  await until('从首页回来', () => shows(SEARCH));
+  expect(one('.th-scroll')).toBe(thread);
+  await page.viewport(390, 844);
+  await until('关掉其余的', () => !document.querySelector('[data-kept-hidden]'));
+  coordinatorDrafts.clear();
+});
+
+it('已有后台页，从待处理打开 Flag 仍换新页面并定位到该条', async () => {
+  await open(paths.coordinator('c-proc'), () => shows(PROC) && rowOf('c-search'));
+  const before = one('.center');
+  rowOf('c-search').click();
+  await until('另一个', () => shows(SEARCH));
+  expect(before?.isConnected).toBe(true);
+  (await row(/node 连不上/)).click();
+  await until('Flag 的弹窗', () => one('[role="dialog"]')?.textContent?.includes('node 连不上'));
+  expect(one('.center')).not.toBe(before);
+});
+
+it('侧栏回来仍开着离开时的 Worker，带目标的独立链接仍指向原地址', async () => {
+  await open(paths.coordinator('c-proc') + '?worker=proc-registry', () => shows(PROC) && rowOf('c-search'));
+  const before = one('.th-scroll');
+  rowOf('c-search').click();
+  await until('另一个', () => shows(SEARCH));
+  expect(rowOf('c-proc').getAttribute('href')).toBe(paths.coordinator('c-proc'));
+  rowOf('c-proc').click();
+  await until('回来', () => shows(PROC));
+  expect(at()).toContain('worker=proc-registry');
+  expect(one('.th-scroll')).toBe(before);
 });

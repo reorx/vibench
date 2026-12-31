@@ -33,10 +33,9 @@ if 'og.png"' not in home or not (site / 'og.png').is_file():
     sys.exit('首页的分享图缺失：先运行 uv run landing-design/og/render.py b，再重新生成 site/index.html')
 form = json.loads((survey / 'form.json').read_text())
 del form['mail']  # Only the Worker needs the delivery templates.
-del form['notices']
 html = (src / 'index.html').read_text().replace('?v=VERSION', f'?v={form["version"]}')
 css = fonts_css() + strip_css((site / 'src/kit.css').read_text() + '\n' + (src / 'page.css').read_text())
-js = 'const form = ' + json.dumps(form, ensure_ascii=False) + ';\n' + (src / 'page.js').read_text() + '\n' + (src / 'status.js').read_text()
+js = 'const form = ' + json.dumps(form, ensure_ascii=False) + ';\n' + (src / 'page.js').read_text()
 dist = here / 'dist'
 if dist.exists():
     shutil.rmtree(dist)

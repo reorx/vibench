@@ -13,6 +13,18 @@ export function coordinatorWorktrees(db: Db, gateway: Pick<DispatcherGateway, 's
   return {
     usable: ({ hostTag }) =>
       db.select({ git: projects.git }).from(projects).where(eq(projects.id, hostTag)).get()?.git ?? false,
+    projectBranch: (deviceId, repoPath) =>
+      db
+        .select({ branch: projects.currentBranch })
+        .from(projects)
+        .where(and(eq(projects.deviceId, deviceId), eq(projects.path, repoPath)))
+        .get()?.branch ?? null,
+    async validate(deviceId, path) {
+      const answer = await gateway.sendCommand(deviceId, 'repo.validate', { path });
+      if (answer.ok && answer.payload.gitRoot && issueWithWorktree(db, deviceId, { path: answer.payload.gitRoot }))
+        return { ok: false, error: { code: 'worktree_of_issue', message: 'The repository is an Issue worktree.' } };
+      return answer;
+    },
     async create(deviceId, payload) {
       // restore takes on what is there: an Issue's worktree would then have two that remove it.
       const issue = payload.mode === 'restore' && issueWithWorktree(db, deviceId, payload);
@@ -40,7 +52,7 @@ export function coordinatorWorktrees(db: Db, gateway: Pick<DispatcherGateway, 's
 function issueWithWorktree(
   db: Db,
   deviceId: string,
-  { repoPath, path, branch }: Pick<CommandPayload<'worktree.create'>, 'repoPath' | 'path' | 'branch'>,
+  { repoPath, path, branch }: Partial<Pick<CommandPayload<'worktree.create'>, 'repoPath' | 'path' | 'branch'>>,
 ) {
   return db
     .select({ number: issues.number })
@@ -52,7 +64,7 @@ function issueWithWorktree(
         eq(issueWorktrees.deviceId, deviceId),
         isNull(issueWorktrees.recycledAt),
         or(
-          and(eq(projects.path, repoPath), eq(issueWorktrees.branch, branch)),
+          repoPath && branch ? and(eq(projects.path, repoPath), eq(issueWorktrees.branch, branch)) : undefined,
           path === undefined ? undefined : eq(issueWorktrees.path, path),
         ),
       ),

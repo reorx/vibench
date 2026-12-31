@@ -4,6 +4,13 @@
 /** Why the system cancelled the unresolved Questions for a Worker: kept on each as its reason (D248). */
 export const QUESTIONS_CANCELLED_REASON = 'The user began talking with the Worker directly in its session.';
 
+export function userCancelledQuestionsText(c: { questions: string[]; reason?: string }) {
+  return (
+    `The user cancelled ${c.questions.join(', ')}. Stop waiting for these answers. This authorizes no option and cancels no Task.` +
+    (c.reason ? '\nReason from the user:\n' + c.reason : '')
+  );
+}
+
 /** questions_cancelled: the Worker the user began talking with, and the Questions cancelled for it. */
 export function questionsCancelledText(c: { worker: string; questions: readonly string[] }): string {
   return `The user began talking with Worker ${c.worker} directly in its session. These Questions for it were cancelled: ${c.questions.join(', ')}.`;

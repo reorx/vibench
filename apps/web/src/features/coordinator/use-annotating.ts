@@ -5,10 +5,9 @@ import type { DraftPicture } from '@/lib/comment-pictures.ts';
 import {
   type AnnotationDraft,
   type CommentBody,
+  commentCount,
   type DraftMark,
-  keepPanelOpen,
   type Placed,
-  readPanelOpen,
   type SentGroup,
   sentGroups,
 } from '@/lib/coordinator-annotations.ts';
@@ -49,12 +48,12 @@ export interface Annotating {
   onReadSent: () => void;
   /** Nothing can be written or sent once the Coordinator ended. */
   ended: boolean;
-  /** Whether the list stands beside the text (the desktop). */
+  /**
+   * Whether the list stands beside the text (the desktop): by itself for a version with comments, sent or not, and
+   * away for one with none. What the user pressed holds for that version until the viewer closes.
+   */
   panel: boolean;
-  /** The user's own choice, held for the next file too. */
   setPanel: (open: boolean) => void;
-  /** Opened for now: to write in it, or for what is in it. */
-  showPanel: () => void;
   focus: AnnotationFocus | undefined;
   add: (passage: Placed, body: CommentBody) => void;
   addItem: (item: string, body: CommentBody) => void;
@@ -98,12 +97,12 @@ export function useAnnotating({
   const picturesKept = useSyncExternalStore(draftPictures.subscribe, draftPictures.kept);
   const read = useSentAnnotations(id, artifact);
   const sent = useMemo(() => sentGroups(read.data?.annotations ?? []), [read.data]);
-  const [panel, setOpen] = useState(() => focus !== undefined || readPanelOpen(window));
-  const setPanel = (open: boolean) => {
-    setOpen(open);
-    keepPanelOpen(window, open);
-  };
+  const [panels, setPanels] = useState<Readonly<Record<string, boolean>>>({});
   if (artifact === undefined) return undefined;
+  const setPanel = (open: boolean) => setPanels((held) => ({ ...held, [artifact]: open }));
+  const panel = panels[artifact] ?? (commentCount(draft) > 0 || sent.length > 0);
+  // Once there it stays: with its last comment taken off it does not go from under the pointer.
+  if (panel && panels[artifact] === undefined) setPanel(true);
   return {
     artifact,
     file,
@@ -117,20 +116,12 @@ export function useAnnotating({
     ended,
     panel,
     setPanel,
-    showPanel: () => setOpen(true),
     focus,
     add: ({ quote, start, end }, body) => {
       drafts.add(id, artifact, { id: localId(), quote, start, end, ...body, ...(file && { file }) });
-      setPanel(true);
     },
-    addItem: (item, body) => {
-      drafts.addItem(id, artifact, { id: localId(), item, ...body });
-      setPanel(true);
-    },
-    addMark: (mark) => {
-      drafts.addMark(id, artifact, mark);
-      setPanel(true);
-    },
+    addItem: (item, body) => drafts.addItem(id, artifact, { id: localId(), item, ...body }),
+    addMark: (mark) => drafts.addMark(id, artifact, mark),
     changeMark: (mark) => drafts.changeMark(id, artifact, mark),
     took: (mark, { shot, partial }) => {
       const held = drafts.get(id, artifact).marks.find((each) => each.id === mark);

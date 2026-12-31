@@ -60,46 +60,50 @@ const count = (records: ClockRecord[]) => {
 
 describe('the clocks over any jumps of time', () => {
   const pairs = [0, 2, 4, 6, 8, 10, 12, 14, 16, 18];
-  it.each(pairs)('%i: at most one record about each thing a round; the next about it a threshold later at the soonest', async (from) => {
-    const router = new ScriptedRouter();
-    const w = await seam(LIMITS, router);
-    await fc.assert(
-      fc.asyncProperty(fc.array(jump, { minLength: 1, maxLength: 20 }), fc.boolean(), async (jumps, withTask) => {
-        const story = await clockStory(w, router, [7, 30], withTask);
-        await w.tick(0);
-        await story.answer();
-        for (const ms of jumps) {
-          const before = count(story.records());
-          await w.tick(ms);
+  it.each(pairs)(
+    '%i: at most one record about each thing a round; the next about it a threshold later at the soonest',
+    async (from) => {
+      const router = new ScriptedRouter();
+      const w = await seam(LIMITS, router);
+      w.coordinators.setAutopilotDay([{ from: '00:00', rest: null }], w.coordinators.autopilotSettings().day);
+      await fc.assert(
+        fc.asyncProperty(fc.array(jump, { minLength: 1, maxLength: 20 }), fc.boolean(), async (jumps, withTask) => {
+          const story = await clockStory(w, router, [7, 30], withTask);
+          await w.tick(0);
           await story.answer();
-          for (const [key, n] of count(story.records())) {
-            const made = n - (before.get(key) ?? 0);
-            expect({ key, made }).toEqual({ key, made: Math.min(made, 1) });
+          for (const ms of jumps) {
+            const before = count(story.records());
+            await w.tick(ms);
+            await story.answer();
+            for (const [key, n] of count(story.records())) {
+              const made = n - (before.get(key) ?? 0);
+              expect({ key, made }).toEqual({ key, made: Math.min(made, 1) });
+            }
           }
-        }
-        const records = story.records();
-        if (jumps.reduce((sum, ms) => sum + ms, 0) >= LIMITS.questionRemindMs)
-          expect(records.some((r) => r.kind === 'question_reminder' && r.about === story.busy)).toBe(true);
-        const byThing = new Map<string, ClockRecord[]>();
-        for (const r of records) byThing.set(thing(r), [...(byThing.get(thing(r)) ?? []), r]);
-        for (const list of byThing.values())
-          for (let i = 1; i < list.length; i++)
-            expect(Date.parse(list[i]!.at) - Date.parse(list[i - 1]!.at)).toBeGreaterThanOrEqual(threshold(list[i]!));
-        // Reminders are owed, not repeated: each fires once.
-        const fired = records.filter((r) => r.kind === 'reminder_due').flatMap((r) => r.detail.split(','));
-        expect(new Set(fired).size).toBe(fired.length);
-        // An idle spell is told once.
-        expect(records.filter((r) => r.kind === 'worker_idle').length).toBeLessThanOrEqual(1);
-        for (const entry of w.thread(story.busy))
-          if (entry.content.event === 'worker_idle') expect(entry.expects).toBe(withTask ? null : 'act');
-        for (const id of [story.busy, story.still]) w.coordinators.end(id);
-        await w.settle();
-        for (const { sessionId } of [story.slow, story.done])
-          if (w.runner.of('stop', sessionId).length) w.device.emit(sessionId, claude.ended('stopped'));
-        await w.settle();
-      }),
-      // A path of one number starts at that story of the seed's.
-      { numRuns: runs(2), path: String(from) },
-    );
-  });
+          const records = story.records();
+          if (jumps.reduce((sum, ms) => sum + ms, 0) >= LIMITS.questionRemindMs)
+            expect(records.some((r) => r.kind === 'question_reminder' && r.about === story.busy)).toBe(true);
+          const byThing = new Map<string, ClockRecord[]>();
+          for (const r of records) byThing.set(thing(r), [...(byThing.get(thing(r)) ?? []), r]);
+          for (const list of byThing.values())
+            for (let i = 1; i < list.length; i++)
+              expect(Date.parse(list[i]!.at) - Date.parse(list[i - 1]!.at)).toBeGreaterThanOrEqual(threshold(list[i]!));
+          // Reminders are owed, not repeated: each fires once.
+          const fired = records.filter((r) => r.kind === 'reminder_due').flatMap((r) => r.detail.split(','));
+          expect(new Set(fired).size).toBe(fired.length);
+          // An idle spell is told once.
+          expect(records.filter((r) => r.kind === 'worker_idle').length).toBeLessThanOrEqual(1);
+          for (const entry of w.thread(story.busy))
+            if (entry.content.event === 'worker_idle') expect(entry.expects).toBe(withTask ? null : 'act');
+          for (const id of [story.busy, story.still]) w.coordinators.end(id);
+          await w.settle();
+          for (const { sessionId } of [story.slow, story.done])
+            if (w.runner.of('stop', sessionId).length) w.device.emit(sessionId, claude.ended('stopped'));
+          await w.settle();
+        }),
+        // A path of one number starts at that story of the seed's.
+        { numRuns: runs(2), path: String(from) },
+      );
+    },
+  );
 });

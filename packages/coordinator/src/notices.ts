@@ -1,12 +1,23 @@
-import { and, asc, eq, gt, inArray, isNull, max } from 'drizzle-orm';
+import { waitingFlag } from './components/flags.ts';
+import { among } from '@vibench/sessions';
+import { and, asc, desc, eq, gt, inArray, isNull, max } from 'drizzle-orm';
 import { routerRowNeedsUser } from './attention.ts';
 import { coordinatorRow, type Limits } from './context.ts';
-import { isJudging, questionGroup, waitingForUser } from './components/deputy.ts';
-import { reviewRequests } from './components/reviews.ts';
+import { isJudging, questionGroup } from './components/deputy.ts';
+import { waitingQuestionsOf } from './components/questions.ts';
+import { reviewRequests, reviewRequestsOf } from './components/reviews.ts';
 import { notCancelled } from './entries.ts';
 import { entrySeq } from './entry-id.ts';
 import type { CoordinatorsDb, Tx } from './host.ts';
-import { crdBatches, crdEntries, crdFlags, crdNotices, crdQuestions, crdReadMarks, type NoticeRow } from './schema.ts';
+import {
+  crdBatches,
+  crdCoordinators,
+  crdEntries,
+  crdNotices,
+  crdQuestions,
+  crdReadMarks,
+  type NoticeRow,
+} from './schema.ts';
 import { purgeNotices, settleNotice } from './store.ts';
 import type { NoticeMute, NoticeSettlement, ReplyNoticePayload } from './types.ts';
 
@@ -50,13 +61,13 @@ function noticeRow(tx: Tx, coordinatorId: string, id: number): NoticeRow | undef
 }
 
 /** Only reminders use reading progress. A page can advance it without a single user action. */
-export function userActivity(tx: Tx, coordinatorId: string) {
+export function userActivity(tx: Tx, coordinatorId?: string) {
   const words = tx
     .select({ at: max(crdEntries.at) })
     .from(crdEntries)
     .where(
       and(
-        eq(crdEntries.coordinatorId, coordinatorId),
+        coordinatorId === undefined ? undefined : eq(crdEntries.coordinatorId, coordinatorId),
         inArray(crdEntries.kind, ['user.message', 'user.answer']),
         notCancelled(),
       ),
@@ -65,11 +76,43 @@ export function userActivity(tx: Tx, coordinatorId: string) {
   const marks = tx
     .select({ read: max(crdReadMarks.updatedAt), active: max(crdReadMarks.activeAt) })
     .from(crdReadMarks)
-    .where(eq(crdReadMarks.coordinatorId, coordinatorId))
+    .where(coordinatorId === undefined ? undefined : eq(crdReadMarks.coordinatorId, coordinatorId))
     .get();
   const active = marks?.active;
   const acted = active && (!words?.at || active > words.at) ? active : words?.at;
   return { acted, read: marks?.read };
+}
+
+export function lastActivity(tx: Tx) {
+  const { acted, read } = userActivity(tx);
+  const reopened = tx
+    .select({ at: max(crdCoordinators.reopenedAt) })
+    .from(crdCoordinators)
+    .get()?.at;
+  return [acted, read, reopened].reduce<string>((last, at) => (at && at > last ? at : last), '');
+}
+
+export function lastRequest(tx: Tx, ids: readonly string[]) {
+  const n = crdNotices;
+  return tx
+    .select({ at: max(n.createdAt) })
+    .from(n)
+    .where(and(among(n.coordinatorId, ids), inArray(n.event, ['question', 'review']), eq(n.occurrence, 1)))
+    .get()?.at;
+}
+
+export function waitingThings(tx: Tx, now: Date) {
+  const c = crdCoordinators;
+  const ids = tx
+    .select({ id: c.id, mute: c.noticeMute })
+    .from(c)
+    .where(eq(c.status, 'open'))
+    .all()
+    .filter(({ mute }) => !isNoticeMuted(mute, now))
+    .map(({ id }) => id);
+  const questions = waitingQuestionsOf(tx, ids);
+  const reviews = reviewRequestsOf(tx, ids, true).sort((a, b) => a.at.localeCompare(b.at));
+  return questions.length || reviews.length ? { ids, questions, reviews } : null;
 }
 
 /**
@@ -80,6 +123,10 @@ export function userActivity(tx: Tx, coordinatorId: string) {
 export function checkNotice(tx: Tx, coordinatorId: string, id: number, now: Date, limits: Limits): NoticeCheck {
   const notice = noticeRow(tx, coordinatorId, id);
   if (!notice || notice.settledAt !== null) return 'obsolete';
+  if (notice.event === 'question_reminder') {
+    if (!isLatest(tx, notice) || !waitingThings(tx, now)) return 'obsolete';
+    return now.getTime() - Date.parse(notice.createdAt) > SPAN.other ? 'expired' : 'live';
+  }
   const coordinator = coordinatorRow(tx, coordinatorId);
   if (coordinator?.status !== 'open' || !holds(tx, notice)) return 'obsolete';
   if (isNoticeMuted(coordinator.noticeMute, now)) return 'muted';
@@ -107,16 +154,6 @@ function groupJudged(tx: Tx, { coordinatorId, ref }: NoticeRow): boolean {
 function holds(tx: Tx, notice: NoticeRow): boolean {
   const { coordinatorId, ref } = notice;
   switch (notice.event) {
-    case 'question_reminder':
-      return (
-        (!!tx
-          .select({ n: crdQuestions.n })
-          .from(crdQuestions)
-          .where(and(eq(crdQuestions.coordinatorId, coordinatorId), waitingForUser()))
-          .get() ||
-          reviewRequests(tx, coordinatorId).length > 0) &&
-        isLatest(tx, notice)
-      );
     // A file of it still waits by this request: not dealt with, nor asked for again since.
     case 'review':
       return reviewRequests(tx, coordinatorId).some((request) => 'E:' + request.entry === ref);
@@ -138,15 +175,7 @@ function holds(tx: Tx, notice: NoticeRow): boolean {
     }
     case 'flag': {
       const n = shortNumber(ref, 'F');
-      const flag =
-        n === undefined
-          ? undefined
-          : tx
-              .select({ status: crdFlags.status, blocking: crdFlags.blocking, reported: crdFlags.reportedEntry })
-              .from(crdFlags)
-              .where(and(eq(crdFlags.coordinatorId, coordinatorId), eq(crdFlags.n, n)))
-              .get();
-      return flag?.status === 'open' && flag.blocking && flag.reported === null && isLatest(tx, notice);
+      return n !== undefined && !!waitingFlag(tx, coordinatorId, n) && isLatest(tx, notice);
     }
     case 'router_stopped': {
       const coordinator = coordinatorRow(tx, coordinatorId);
@@ -179,6 +208,18 @@ function holds(tx: Tx, notice: NoticeRow): boolean {
 
 /** No later notice of the same thing: reminders share one sequence even when their ref changes. */
 function isLatest(tx: Tx, notice: NoticeRow): boolean {
+  if (notice.event === 'question_reminder') {
+    // Before host-wide numbering two Coordinators could both have a pending #7.
+    const n = crdNotices;
+    const latest = tx
+      .select({ owner: n.coordinatorId, id: n.id })
+      .from(n)
+      .where(eq(n.event, notice.event))
+      .orderBy(desc(n.createdAt), desc(n.occurrence), desc(n.coordinatorId), desc(n.id))
+      .limit(1)
+      .get();
+    return latest?.owner === notice.coordinatorId && latest.id === notice.id;
+  }
   return !tx
     .select({ id: crdNotices.id })
     .from(crdNotices)
@@ -186,7 +227,7 @@ function isLatest(tx: Tx, notice: NoticeRow): boolean {
       and(
         eq(crdNotices.coordinatorId, notice.coordinatorId),
         eq(crdNotices.event, notice.event),
-        notice.event === 'question_reminder' ? undefined : eq(crdNotices.ref, notice.ref),
+        eq(crdNotices.ref, notice.ref),
         gt(crdNotices.occurrence, notice.occurrence),
       ),
     )

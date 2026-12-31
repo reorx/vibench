@@ -31,6 +31,8 @@ export interface RecorderOptions {
   write: (row: PerfRecord) => void;
   /** Unix milliseconds. */
   now?: () => number;
+  /** Milliseconds on the StallWatch clock. */
+  monotonic?: () => number;
   watch?: StallWatch;
   stack?: () => Frame[] | null;
   /** Code constants only. Unknown labels are collapsed before aggregation. */
@@ -146,12 +148,14 @@ export class Operation {
   private readonly start: number;
   ended = false;
 
-  constructor(recorder: Recorder, kind: OperationKind, name: string, via?: Via, received?: number) {
+  constructor(recorder: Recorder, kind: OperationKind, name: string, via?: Via, received?: number, started?: number) {
     this.recorder = recorder;
     this.at = received ?? recorder.now();
-    this.start = recorder.watch?.time() ?? this.at;
+    this.start = started ?? recorder.monotonic();
     this.row = {
       ...recorder.base(this.at),
+      clock: recorder.clock,
+      mono: this.start,
       kind,
       name: recorder.label(name),
       via,
@@ -171,7 +175,7 @@ export class Operation {
   }
 
   elapsed() {
-    return Math.max(0, this.recorder.now() - this.at);
+    return Math.max(0, this.recorder.monotonic() - this.start);
   }
 
   span(name: SpanName, offset: number, ms: number, parent = -1, detail?: string) {
@@ -192,7 +196,7 @@ export class Operation {
     const row = this.row;
     if (this.ended) return row;
     this.ended = true;
-    row.ms = Math.max(0, this.recorder.now() - this.at);
+    row.ms = this.elapsed();
     if (options.name) row.name = this.recorder.label(options.name);
     if (options.cut) row.cut = true;
     if (options.bytes !== undefined) row.bytes = options.bytes;
@@ -204,6 +208,8 @@ export class Operation {
 }
 
 export class Recorder {
+  readonly clock = crypto.randomUUID();
+  readonly monotonic: () => number;
   readonly now: () => number;
   readonly watch?: StallWatch;
   private readonly options: RecorderOptions;
@@ -227,14 +233,18 @@ export class Recorder {
 
   constructor(options: RecorderOptions) {
     this.options = options;
-    this.now = options.now ?? (() => performance.timeOrigin + performance.now());
+    this.now = options.now ?? Date.now;
+    this.monotonic = options.monotonic ?? (() => options.watch?.time() ?? performance.now());
     this.since = this.now();
     this.hour = Math.floor(this.since / hourMs);
     this.names = new Set(options.names);
     this.messages = new Set(options.messages?.map(messageKey));
     this.codes = new Set(options.codes ?? []);
     this.watch = options.watch;
-    this.watch?.onCheck((line) => this.stall(line, line && line.ms >= 1000 ? options.stack?.() : null));
+    this.watch?.onCheck(
+      (line, at, mono) => this.stall(line, line && line.ms >= 1000 ? options.stack?.() : null, at, mono),
+      this.now,
+    );
     this.watch?.onClaim((from, ms, name, owner) => {
       if (this.recording) {
         const overlap = ms - Math.max(0, this.recording.start - from);
@@ -260,8 +270,8 @@ export class Recorder {
     return !this.open.size && !Object.keys(this.counts.req).length;
   }
 
-  begin(kind: OperationKind, name: string, via?: Via, received?: number) {
-    const op = new Operation(this, kind, name, via, received);
+  begin(kind: OperationKind, name: string, via?: Via, received?: number, started?: number) {
+    const op = new Operation(this, kind, name, via, received, started);
     this.open.add(op);
     return op;
   }
@@ -285,6 +295,7 @@ export class Recorder {
     this.rollHour();
     this.count(row.kind, row.name, row.ms, row.via);
     if (row.kind === 'startup' || row.ms >= 300 || row.cut) this.emit(row);
+    else if (Math.floor(row.at / hourMs) !== this.hour) this.emit(row);
     else if ((this.samples.get(row.name)?.ms ?? -1) < row.ms) this.samples.set(row.name, row);
   }
 
@@ -336,7 +347,7 @@ export class Recorder {
   }
 
   observe(sampler: Pick<Sampler, 'check'>) {
-    this.watch?.onCheck((line) => this.stall(line, sampler.check(line?.ms)));
+    this.watch?.onCheck((line, at, mono) => this.stall(line, sampler.check(line?.ms), at, mono), this.now);
   }
 
   /** The recording can span minute boundaries. Count executions, not preparations. */
@@ -355,15 +366,17 @@ export class Recorder {
   }
 
   /** Freeze the window before waiting for inspector. It can reply after the next query or tick. */
-  stall(line?: StallLine, stack: Frame[] | Promise<Frame[] | null> | null = null) {
+  stall(line?: StallLine, stack: Frame[] | Promise<Frame[] | null> | null = null, at?: number, mono?: number) {
     const recent = this.recent;
     this.recent = new Queries();
     if (!line) return;
     add(this.counts.stall, line.ms);
     const { ms, cpuMs, coreWaitMs, diskReadMb, pageReads, load, unnamedMs } = line;
     const row: StallRecord = {
-      ...this.base(this.now()),
+      ...this.base(at ?? this.now()),
       kind: 'stall',
+      clock: this.clock,
+      mono: mono ?? this.monotonic(),
       ms,
       cpuMs,
       coreWaitMs,
@@ -387,6 +400,7 @@ export class Recorder {
       const task = stack.then(publish, () => publish(null)).finally(() => this.pending.delete(task));
       this.pending.add(task);
     } else if (ms >= 1000) publish(Array.isArray(stack) ? stack : null);
+    else if (ms >= 400 && row.source === 'server') this.emit(row);
     else if (ms > (this.worst?.ms ?? 0)) this.worst = row;
   }
 
@@ -405,6 +419,7 @@ export class Recorder {
     const row: MinuteRecord = {
       ...this.base(this.since),
       kind: 'minute',
+      ...(this.options.source === 'server' ? { allStalls400: true as const } : {}),
       ...this.counts,
       sql: Object.fromEntries(this.queries.top()),
       err,
@@ -444,7 +459,7 @@ export class Recorder {
     this.samples.clear();
     this.hour = hour;
   }
-  private emit(row: Exclude<PerfRecord, { kind: 'sql' }>) {
+  private emit(row: Exclude<PerfRecord, { kind: 'sql' | 'stallHit' }>) {
     const day = Math.floor(row.at / 86400000);
     const hashes = row.kind === 'minute' ? Object.keys(row.sql) : row.sql.map((q) => q[0]);
     // A stall in the new day may be written before the previous minute or hourly samples.

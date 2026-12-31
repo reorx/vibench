@@ -11,6 +11,7 @@ import { operations } from '@/lib/page-operations.ts';
 import { firstPage } from './first-reads.ts';
 import { Interface } from './interface.ts';
 import { PageShell } from '@/features/cmd-bar/PageShell.tsx';
+import { EmptyMain } from '@/features/sidebar/MainLayout.tsx';
 import { CoordinatorFrame } from '@/features/coordinator/CoordinatorFrame.tsx';
 import { ApiFault, Page } from '@/components/panel.tsx';
 import { Button } from '@/components/ui/button';
@@ -54,8 +55,10 @@ export function AppLayout() {
 
 /** Keep the first frame's background and title bar while the login check holds back the outlet. */
 function PendingPage() {
-  const coordinator = useMatch('/coordinators/:coordinatorId?/*');
+  const coordinator = useMatch('/coordinators/:coordinatorId');
+  const under = useMatch('/coordinators/:coordinatorId?/*');
   const home = useMatch('/');
+  const phoneHome = useMatch('/deck');
   const projects = useMatch('/projects');
   const deck = useMatch('/projects/:projectId/deck');
   const project = useMatch('/projects/:projectId');
@@ -63,9 +66,8 @@ function PendingPage() {
   const storage = useMatch('/storage');
   const notifications = useMatch('/notifications');
   const welcome = useMatch('/welcome');
-  return coordinator || home || projects || deck || project || settings || storage || notifications || welcome ? (
-    <CoordinatorFrame>{null}</CoordinatorFrame>
-  ) : null;
+  if (coordinator || home || phoneHome || projects || project || settings) return <EmptyMain />;
+  return under || deck || storage || notifications || welcome ? <CoordinatorFrame>{null}</CoordinatorFrame> : null;
 }
 
 function AppPages() {

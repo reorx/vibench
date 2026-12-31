@@ -205,8 +205,8 @@ describe.concurrent('vibench setup', () => {
     try {
       const failure = await setup(host.ctx, { yes: false, claudeProxy }).catch((e: Error) => e);
       expect(failure).toBeInstanceOf(Error);
-      expect((failure as Error).message).toContain('加入中转失败：中转已满，这次没有用掉准入码。你已排队，轮到你时会发邮件。');
-      expect((failure as Error).message).toContain('查看申请  https://vibench.dev/survey#status');
+      expect((failure as Error).message).toContain('加入中转失败：中转已满，这次没有用掉准入码。请在有效期内稍后再试。手工发放的码请联系发码人。');
+      expect((failure as Error).message).not.toMatch(/排队|survey/);
       expect(JSON.stringify(opsLog(host.home))).toContain('REFUSED-FULL');
       expect(host.io.stdout + (failure as Error).message).not.toContain('REFUSED-FULL');
       const again = testContext(host.home, {

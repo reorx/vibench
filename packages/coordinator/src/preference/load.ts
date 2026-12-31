@@ -10,7 +10,12 @@ export interface LoadedFile extends PreferenceFile {
   errorLines?: number[];
 }
 
-export async function loadPreferences(paths: Locations, readFile: DeviceFiles['readFile'], deadlineMs: number) {
+export async function loadPreferences(
+  paths: Locations,
+  readFile: DeviceFiles['readFile'],
+  deadlineMs: number,
+  installed = false,
+) {
   async function read(scope: Scope, location: Location): Promise<LoadedFile> {
     const { path, deviceId } = location;
     const base = { scope, path, data: null };
@@ -21,7 +26,7 @@ export async function loadPreferences(paths: Locations, readFile: DeviceFiles['r
         if (code === 'path_not_found') return { ...base, state: 'missing', problems: [] };
         return { ...base, state: code === 'too_large' ? 'invalid' : 'unreadable', problems: [message || code] };
       }
-      const parsed = parsePreference(new TextDecoder('utf-8', { fatal: true }).decode(result.value.bytes));
+      const parsed = parsePreference(new TextDecoder('utf-8', { fatal: true }).decode(result.value.bytes), installed);
       return {
         scope,
         path,

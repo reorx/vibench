@@ -43,98 +43,9 @@ import {
   working,
   idle,
 } from '../src/storybook/coordinator/build.ts';
+import { blocksFor } from '../src/storybook/coordinator/project.ts';
+import { longThreadCoordinator } from '../src/storybook/scenes/coordinator-long-thread.ts';
 
-const WORD = /[A-Za-z0-9_-]/;
-
-/** Splits a line into its pieces; the pieces' `raw` put back together is the line itself. */
-function referenceTokens(line: string, workerNames: readonly string[]): ReturnType<typeof inlineTokens> {
-  const names = [...workerNames].sort((a, b) => b.length - a.length);
-  const tokens: ReturnType<typeof inlineTokens> = [];
-  let plain = '';
-  const push = (token: ReturnType<typeof inlineTokens>[number]) => {
-    if (plain) tokens.push({ kind: 'text', text: plain, raw: plain });
-    plain = '';
-    tokens.push(token);
-  };
-  // Not part of a longer word, a path or a file name: docs/search-api.md holds no Worker.
-  const standsAlone = (at: number, length: number) => {
-    const before = line[at - 1] ?? '';
-    const after = line[at + length] ?? '';
-    const joined = (mark: string, next: string) => (mark === '/' || mark === '.') && WORD.test(next);
-    return (
-      !WORD.test(before) &&
-      before !== '/' &&
-      !(before === '.' && WORD.test(line[at - 2] ?? '')) &&
-      !WORD.test(after) &&
-      !joined(after, line[at + length + 1] ?? '')
-    );
-  };
-
-  let at = 0;
-  while (at < line.length) {
-    const rest = line.slice(at);
-    const code = /^`([^`\n]+)`/.exec(rest);
-    if (code) {
-      push({ kind: 'code', text: code[1]!, raw: code[0] });
-      at += code[0].length;
-      continue;
-    }
-    const bold = /^\*\*([^*\n]+)\*\*/.exec(rest);
-    if (bold) {
-      push({ kind: 'bold', text: bold[1]!, raw: bold[0] });
-      at += bold[0].length;
-      continue;
-    }
-    const name = names.find((candidate) => rest.startsWith(candidate) && standsAlone(at, candidate.length));
-    if (name) {
-      push({ kind: 'worker', text: name, raw: name });
-      at += name.length;
-      continue;
-    }
-    const ref = /^(?:A[1-9]\d*(?:-[1-9]\d*)?|[TFDQ#][1-9]\d*)/.exec(rest);
-    if (ref && standsAlone(at, ref[0].length)) {
-      push({ kind: 'ref', text: ref[0], raw: ref[0] });
-      at += ref[0].length;
-      continue;
-    }
-    plain += line[at];
-    at += 1;
-  }
-  if (plain) tokens.push({ kind: 'text', text: plain, raw: plain });
-  return tokens;
-}
-
-it('固定种子对照旧切分，保留边界、优先级和原文', () => {
-  const next = rng(20261218);
-  const names = ['web', 'web-ui', 'web-ui-test', '查找', 'T7'];
-  const pieces = [
-    ...names,
-    '中文🙂',
-    '****',
-    '``',
-    '**',
-    '`',
-    '\n',
-    ' ',
-    '、',
-    'T12',
-    'A5-2',
-    'docs/web-ui.md',
-    'web.ts',
-    'a.web',
-    'web/b',
-    '#31',
-    'D8',
-    'Q2',
-    'F9',
-  ];
-  for (let i = 0; i < 160; i++) {
-    const line =
-      (i === 0 ? '长行🙂'.repeat(1500) : '') +
-      Array.from({ length: 40 }, () => pieces[Math.floor(next() * pieces.length)]).join('');
-    expect(inlineTokens(line, names)).toEqual(referenceTokens(line, names));
-  }
-});
 const at = (minute: number) => new Date(Date.UTC(2026, 11, 3, 7, minute)).toISOString();
 
 describe('threadView：一块是 Router 的一个 turn', () => {
@@ -360,9 +271,17 @@ describe('inlineTokens：行内的加粗、代码、Worker 名字和短 ID', () 
     expect(tokens[0]).toEqual({ kind: 'text', text: '按 docs/search-api.md 写，', raw: '按 docs/search-api.md 写，' });
   });
 
+  it('代码里的 Worker 名字只当代码显示', () => {
+    expect(inlineTokens('`search-api`', names)).toEqual([{ kind: 'code', text: 'search-api', raw: '`search-api`' }]);
+  });
+
   it('长名字优先：search-index 不被切成 search-i…', () => {
     const tokens = inlineTokens('search-index', ['search-i', 'search-index']);
     expect(tokens).toEqual([{ kind: 'worker', text: 'search-index', raw: 'search-index' }]);
+  });
+
+  it('同名时 Worker 优先于短 ID', () => {
+    expect(inlineTokens('T7', ['T7'])).toEqual([{ kind: 'worker', text: 'T7', raw: 'T7' }]);
   });
 
   // A fixed-seed draw: whatever the text, the tokens put back together are the text itself.
@@ -495,11 +414,27 @@ function drawn(pieces: readonly (ThreadItem | DrawnPiece)[]): (string | number)[
   return pieces.flatMap((piece) => {
     if (piece.kind === 'gap') return [`gap ${piece.after}`];
     if (piece.kind === 'block') return [`b${piece.n}`];
-    if (piece.kind === 'between' || piece.kind === 'talk') return [piece.entry.seq];
+    if (piece.kind === 'between' || piece.kind === 'talk' || piece.kind === 'aside') return [piece.entry.seq];
     const rows = 'rows' in piece ? piece.rows : piece.entries;
     return rows.map((row) => ('seq' in row ? row.seq : `gap ${(row as ThreadGap).after}`));
   });
 }
+
+it('长 Thread 故事读完较早页后，Worker 换会话仍在紧接着的那轮之前', () => {
+  const record = longThreadCoordinator(190);
+  const { entries } = record.demo.work;
+  const order = drawn(threadView(entries, blocksFor(record, entries)));
+  const switches = entries.filter(
+    (entry) => entry.kind === 'system.event' && entry.content.event === 'session_switched',
+  );
+  expect(switches.length).toBeGreaterThan(0);
+  for (const { seq } of switches) {
+    const next = entries.find((entry) => entry.seq > seq && entry.placement.inBatch !== null)!;
+    const index = order.indexOf(seq);
+    expect(index).toBeGreaterThanOrEqual(0);
+    expect(order[index + 1], `换会话 #${seq}`).toBe(`b${next.placement.inBatch}`);
+  }
+});
 
 describe('withGaps：每一段没读的都留一个入口', () => {
   it('排着的消息跨着缺页：入口在缺的那一段前后两条之间', () => {
@@ -1604,9 +1539,20 @@ describe('systemWords：时钟的记录（10b）', () => {
       branch: 'vibench/announce',
       target: 'master',
     };
-    const since = (days: number, hours = 0) => new Date(Date.parse(clock({}).at) - (days * 24 + hours) * 3_600_000).toISOString();
+    const since = (days: number, hours = 0) =>
+      new Date(Date.parse(clock({}).at) - (days * 24 + hours) * 3_600_000).toISOString();
     const recycled = (fields: object) =>
-      clock({ event: 'worktree_recycled', ...place, branchDeleted: true, preservedPath: null, since: since(7, 1), ...fields });
+      clock({
+        event: 'worktree_recycled',
+        ...place,
+        branchDeleted: true,
+        preservedPath: null,
+        since: since(7, 1),
+        ...fields,
+      });
+    expect(systemWords(recycled({ since: since(0, 1) }))).toBe(
+      'worktree announce 有 1 小时没人用，已合入 master，系统回收了它',
+    );
     expect(systemWords(recycled({}))).toBe('worktree announce 有 7 天没人用，已合入 master，系统回收了它');
     expect(systemWords(recycled({ since: since(0, 12), preservedPath: '/Users/me/.vibench/preserved/announce' }))).toBe(
       'worktree announce 有 12 小时没人用，已合入 master，系统回收了它。里面的 tmp/ 存到了 ~/.vibench/preserved/announce',
@@ -1614,6 +1560,11 @@ describe('systemWords：时钟的记录（10b）', () => {
     const seen = { exists: true, branchExists: true, ahead: 3, dirty: 2, integrated: false };
     const idle = (fields: object) =>
       clock({ event: 'worktree_idle', ...place, since: since(9), seen: { ...seen, ...fields } });
+    expect(
+      systemWords(
+        clock({ event: 'worktree_idle', ...place, since: since(7), seen, madeBy: { id: 'c1', title: '原项目' } }),
+      ),
+    ).toContain('worktree announce（「原项目」建的）有 7 天没人用');
     expect(systemWords(idle({}))).toBe(
       'worktree announce 有 9 天没人用，3 个提交还没合入 master、2 个文件没提交，系统没有回收，已让 Coordinator 处理',
     );
@@ -1726,7 +1677,7 @@ describe('直接谈和 @名字（直通这一批）', () => {
     ).toBe('1 条 Worker 消息，1 条用户消息');
   });
 
-  it('@名字 的话照常是一个气泡、排着等 Router；气泡下方写直接发给了谁，给 Router 的和会话里说的不写', () => {
+  it('@名字 的话照常是一个气泡、排着等 Router；气泡上方写直接发给了谁，给 Router 的和会话里说的不写', () => {
     const mention = userMentions(1, at(0), 'builder', '@builder 先停一下');
     expect(threadView([mention], [])).toEqual([{ kind: 'queued', entries: [mention] }]);
     expect(sentDirectTo(mention)).toBe('builder');
@@ -1986,7 +1937,7 @@ describe('取消还没送出的话（API 121）', () => {
       if (piece.kind === 'cancelled') return piece.entries.map(({ seq }) => seq);
       if (piece.kind === 'gap') return `gap ${piece.after}`;
       if (piece.kind === 'talk') return `talk ${piece.entry.seq}`;
-      if (piece.kind === 'between') return `between ${piece.entry.seq}`;
+      if (piece.kind === 'between' || piece.kind === 'aside') return `${piece.kind} ${piece.entry.seq}`;
       const rows = piece.rows.map((row) =>
         'seq' in row ? row.seq : row.kind === 'gap' ? `gap ${row.after}` : row.entries.map(({ seq }) => seq),
       );

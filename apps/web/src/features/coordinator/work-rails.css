@@ -1,0 +1,102 @@
+/* The desktop work page on its sheet (features/sidebar): the Thread, and beside it two columns that are rails of icons
+   until they are opened (WorkRails.tsx). `data-rails` names the open ones; the widths are those of lib/work-rails.ts. */
+/* `--l` and `--r` are the page's own (use-work-rails.ts). The distances (--sb-*) and the room for the window's buttons
+   (--head-start, --head-end) are main-layout.css's. */
+.crd[data-rails] { --head: calc(var(--sb-box) + 2 * var(--sb-row-gap)); --shut: calc(var(--sb-box) + 2 * var(--sb-out)); grid-template-columns: var(--l) minmax(0, 1fr) var(--r); }
+[data-theme='dark'] .crd[data-rails] { --bg: #1e1e1e; }
+
+/* The lines: down both sides of the Thread, and one under the three heads. Beside a rail its column has the line, which
+   ends under the head where the title bar is put away: the button there reaches over it. */
+.crd[data-rails] > .center { border-inline: 1px solid var(--line); }
+.crd[data-rails]:not([data-rails~='components']) > .center { border-left-color: transparent; }
+.crd[data-rails]:not([data-rails~='workers']) > .center { border-right-color: transparent; }
+.crd[data-rails] > .left.wr > :is(.head, .wr-in) { margin-right: -1px; border-right: 1px solid var(--line); }
+.crd[data-rails] > .right.wr > :is(.head, .wr-in) { margin-left: -1px; border-left: 1px solid var(--line); }
+.crd[data-rails] > .left.wr > .head { border-right-width: clamp(0px, 1px - var(--head-start), 1px); }
+.crd[data-rails] > .right.wr > .head { border-left-width: clamp(0px, 1px - var(--win-r), 1px); }
+.crd[data-rails] > .col > .head { gap: var(--sb-in); padding: 0 var(--sb-out); border-bottom: 0; box-shadow: inset 0 -1px var(--line); }
+
+/* The heads. The button that opens and closes a column is in the same place in both: at the window's edge, clear of the
+   window's own buttons. Beside a rail that is over the Thread's head, which leaves it the room. */
+.crd[data-rails] > .left > .head { padding-left: max(var(--sb-out), var(--head-start)); }
+.crd[data-rails] > .right > .head { padding-right: var(--head-end); }
+.crd[data-rails] > .col.wr { overflow: visible; }
+.crd[data-rails] > .col.wr > .head { position: relative; z-index: 2; padding: 0; pointer-events: none; }
+.crd[data-rails] > .col.wr .wr-toggle { position: absolute; top: var(--sb-row-gap); pointer-events: auto; }
+.crd[data-rails] > .left.wr .wr-toggle { left: max(var(--sb-out), var(--head-start)); }
+.crd[data-rails] > .right.wr .wr-toggle { right: var(--head-end); }
+.crd[data-rails]:not([data-rails~='components']) > .center > .head { padding-left: max(var(--sb-out), var(--head-start) + var(--sb-box) + var(--sb-in) - var(--shut)); }
+.crd[data-rails]:not([data-rails~='workers']) > .center > .head { padding-right: max(var(--sb-out), var(--head-end) + var(--sb-box) + var(--sb-in) - var(--shut)); }
+.crd[data-rails] :is(.wr-toggle, .head-r > .ib) { width: var(--sb-box); height: var(--sb-box); border-radius: 7px; }
+.crd[data-rails] :is(.wr-toggle, .head-r > .ib) > :is(svg, .ic) { width: 16px; height: 16px; }
+.crd[data-rails] .head-r { gap: var(--sb-in); margin-left: var(--sb-in); }
+.crd[data-rails] .head .title-btn { gap: var(--sb-in); height: var(--sb-box); padding: 0 var(--sb-in); border-radius: 7px; font-size: 14.5px; }
+.crd[data-rails] .right > .head :is(.rh-t, .bc) { flex: 1; font-size: 14px; }
+.crd[data-rails] .rh-t { color: var(--text-1); font-weight: 600; line-height: var(--sb-box); }
+.crd[data-rails] .menu.at-title { top: calc(var(--head) - 4px); }
+.crd[data-rails] .menu.wk-card { top: calc(var(--head) + 2px); }
+/* The reminder: its ground from line to line, its words where the title's are. */
+.crd[data-rails] .rmd { padding: 0 calc(var(--sb-out) + var(--sb-in)); }
+.crd[data-rails] .rmd:not(.open) .rmd-row { min-height: 30px; column-gap: var(--sb-in); }
+.crd[data-rails] .dock { padding-bottom: var(--sb-out); }
+.crd[data-rails] .dock-in { gap: var(--sb-in); }
+.crd[data-rails] .apn-anchor { margin-bottom: calc(-1 * var(--sb-in)); }
+
+/* The open columns: a title --sb-out from the edge, the ground of a row too, its icon and words within it. */
+.crd[data-rails] > .left > .lbody, .crd[data-rails] > .right > .wklist { padding: var(--sb-row-gap) var(--sb-out) 24px; }
+.crd[data-rails] :is(.left, .right) .sec-h { height: var(--sb-box); margin-bottom: 0; }
+.crd[data-rails] .left :is(.sec + .sec, [data-part] + [data-part] > .sec), .crd[data-rails] .right .grp + .grp { margin-top: 24px; }
+.crd[data-rails] .left .st { gap: 0; margin: 0 calc(-1 * var(--sb-in)); }
+.crd[data-rails] .left .st-part { padding: var(--sb-in); }
+.crd[data-rails] .left .st-part .lbl:not(:first-of-type) { margin-top: 12px; }
+.crd[data-rails] :is(.left, .right) .rows { gap: 0; }
+.crd[data-rails] :is(.left, .right) .row { column-gap: var(--sb-in); width: 100%; margin: 0; padding: var(--sb-in); }
+.crd[data-rails] .wk-past { contain-intrinsic-block-size: auto 71px; }
+/* Over the times, which are --sb-in into their rows. */
+.crd[data-rails] .left .sec-swap { margin-right: 2px; }
+.crd[data-rails] .kids { padding: 0 var(--sb-in); }
+.crd[data-rails] .rows > div > .kids { padding-bottom: var(--sb-in); }
+.crd[data-rails] .kid { gap: var(--sb-in); padding: 3px 0 3px 22px; }
+.crd[data-rails] .wrow:has(+ .kids)::after, .crd[data-rails] .row:has(+ .child)::after { left: 13px; top: 28px; }
+/* A child Task stands under its parent's words; the line to it comes down from the parent's icon. */
+.crd[data-rails] :is(.left, .right) .row.child { margin-left: 22px; width: calc(100% - 22px); }
+.crd[data-rails] .row.child:has(+ .child)::after { left: -9px; top: -1px; }
+.crd[data-rails] .row.child::before { left: -9px; top: -1px; height: 18px; }
+.crd[data-rails] .pin-btn { top: 25px; right: 2px; }
+.crd[data-rails] .wrow:not(:has(.t2:not(:empty))) > .pin-btn { top: 4px; }
+.crd[data-rails] .view-settings { gap: var(--sb-in); margin-top: 24px; }
+.crd[data-rails] .wk-info { padding: 2px calc(var(--sb-out) + var(--sb-in)); }
+.crd[data-rails] .right > .wk-dock { padding: var(--sb-out); }
+
+/* The lines beside the Thread are what the columns are pulled by. */
+.crd > .rail-grip { z-index: 20; }
+.crd > .rail-grip.of-components { left: calc(var(--l) - 4px); }
+.crd > .rail-grip.of-workers { right: calc(var(--r) - 4px); }
+
+/* The rails. A card lies over the page, not within the column. */
+.crd .col.wr { position: static; }
+.crd .wr-in { display: flex; flex-direction: column; gap: var(--sb-in); padding: var(--sb-row-gap) 0 var(--sb-out) var(--sb-out); scrollbar-width: none; }
+.crd .wr-ic { flex: none; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; box-sizing: border-box; width: var(--sb-box); min-height: var(--sb-box); padding: var(--sb-in) 0; border-radius: 7px; color: var(--text-2); font-size: 11px; line-height: 12px; font-variant-numeric: tabular-nums; }
+.crd .wr-ic > svg { flex: none; }
+.crd .wr-ic.none { color: var(--text-3); opacity: .55; }
+.crd button.wr-ic:is(:hover, [data-on]) { background: var(--fill); color: var(--text-1); opacity: 1; }
+.crd .wr-ic.amber.amber { color: var(--amber); }
+
+.crd .wr-card { position: absolute; z-index: 30; box-sizing: border-box; max-height: calc(100% - 24px - var(--win-h)); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--conn) transparent; border: 1px solid var(--line); border-radius: 12px; background: var(--pop); box-shadow: var(--shadow); }
+/* Where the mouse goes from the icon to the card there is no gap. */
+.crd .wr-card::before { content: ''; position: absolute; inset-block: 0; width: 8px; }
+.crd .wr-card.left { left: 53px; width: 340px; }
+.crd .wr-card.left::before { right: 100%; }
+.crd .wr-card.right { right: 53px; width: 380px; padding: 8px 18px 2px; font-size: 13px; line-height: 20px; font-variant-numeric: tabular-nums; }
+.crd .wr-card > .lbody { padding: 8px var(--sb-out) var(--sb-out); }
+.crd[data-rails] .wr-card.right .row { width: calc(100% + 2 * var(--sb-in)); margin: 0 calc(-1 * var(--sb-in)); }
+.crd[data-rails] .wr-card.right .kids { padding-inline: 0; }
+.crd[data-rails] .wr-card.right .wrow:has(+ .kids)::after { left: 7px; }
+.crd .wr-card h3.sec-h { height: 22px; font-weight: 600; }
+.crd .wr-card .sec-meta { opacity: 1; }
+.crd .wr-card.right .wc-context { margin-top: 10px; }
+.crd .wr-card button.kid { width: 100%; border-radius: 6px; }
+.crd .wr-card button.kid:hover .t { color: var(--text-1); text-decoration: underline; text-underline-offset: 3px; }
+
+/* The part whose icon opened the column. */
+.crd [data-part].at > .sec { margin-inline: -6px; padding-inline: 6px; border-radius: 10px; --fill-hover: var(--fill); animation: crd-flash 1.6s ease-out; }

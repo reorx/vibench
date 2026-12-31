@@ -1,10 +1,12 @@
-import { type NoticeMessage, readNoticeMessage } from './notice-intent.ts';
-import { type NoticeDisplay, notificationOptions } from './push-notice.ts';
+import { inAppWindow } from './app-window.ts';
+import { clickEntry, type NoticeMessage, readNoticeMessage } from './notice-intent.ts';
+import { LOCAL_OWNER, type NoticeDisplay, notificationOptions } from './push-notice.ts';
 import { bytesBase64url } from './tunnel/keys.ts';
 import {
   applicationServerKey,
   type BrowserSubscriptions,
   type HeldSubscription,
+  isIos,
   type PushEnvironment,
   subscribeWith,
 } from './push-support.ts';
@@ -81,9 +83,7 @@ export function createPushClient(): PushClient {
     environment: () => ({
       userAgent: navigator.userAgent,
       maxTouchPoints: navigator.maxTouchPoints,
-      standalone:
-        window.matchMedia('(display-mode: standalone)').matches ||
-        (navigator as Navigator & { standalone?: boolean }).standalone === true,
+      standalone: inAppWindow(),
       secure: window.isSecureContext,
       hasServiceWorker: 'serviceWorker' in navigator,
       hasPushManager: 'PushManager' in window,
@@ -99,7 +99,14 @@ export function createPushClient(): PushClient {
     unsubscribe,
     show: async (shown) => {
       const ready = await navigator.serviceWorker.ready;
-      await ready.showNotification(shown.title, notificationOptions(shown));
+      const options: NotificationOptions & { navigate?: string } = notificationOptions(shown);
+      if (isIos(navigator.userAgent, navigator.maxTouchPoints) && inAppWindow()) {
+        // The page has just claimed this notice for its own pairing. iOS may skip notificationclick.
+        const { hostId } = shown.data;
+        const owner = hostId === null ? LOCAL_OWNER : { ...LOCAL_OWNER, mode: 'hosted' as const, activeHostId: hostId };
+        options.navigate = new URL(clickEntry(shown.data, owner), window.location.origin).href;
+      }
+      await ready.showNotification(shown.title, options);
     },
     onNotice: (listener) => {
       navigator.serviceWorker.addEventListener('message', (event: MessageEvent<unknown>) => {

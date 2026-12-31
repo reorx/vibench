@@ -1,5 +1,5 @@
 import { continuedAfterRestart, unknownAnswersAfterRestart } from './requests.ts';
-import { and, eq, isNotNull, lte, ne, or } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, lte, or } from 'drizzle-orm';
 import { refreshBusy } from './busy.ts';
 import { type Ctx, inputIdOf, iso, later, sessionRow, setDelivery } from './context.ts';
 import { endSession, failStart, notStarted } from './end.ts';
@@ -160,7 +160,11 @@ export function recoverAfterRestart(ctx: Ctx): void {
       .set({ interruptPending: false, interruptTurn: null, interruptAfter: null, updatedAt: now })
       .where(and(eq(asSessions.interruptPending, true), lte(asSessions.interruptTurn, asSessions.turnCount)))
       .run();
-    const open = tx.select({ id: asSessions.id }).from(asSessions).where(ne(asSessions.status, 'ended')).all();
+    const open = tx
+      .select({ id: asSessions.id })
+      .from(asSessions)
+      .where(inArray(asSessions.status, ['starting', 'running']))
+      .all();
     return [...new Set([...open.map(({ id }) => id), ...answers, ...continued])];
   });
   for (const id of sessions) ctx.afterWrite(id);
@@ -188,8 +192,8 @@ export function startTimeouts(ctx: Ctx, tx: Tx, now: string): string[] {
     if (row.recover && row.startKind === 'resume')
       recoveryFailed(tx, row, { reason: 'start_timeout', retryable: true, error }, now);
     else failStart(tx, row, error, now);
+
     ctx.kill.add(row.id);
   }
   return due.map((row) => row.id);
 }
-

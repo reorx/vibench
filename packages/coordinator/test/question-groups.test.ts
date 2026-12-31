@@ -1,4 +1,5 @@
 import { describe, expect, it } from '@vibench/test-kit';
+import { entryBody } from '../src/composer/batch.ts';
 import { patchQuestion } from '../src/store.ts';
 import type { QuestionDeputy } from '../src/types.ts';
 import { fc } from './support/property.ts';
@@ -66,6 +67,62 @@ async function deputyGroup(states: ('judging' | 'left' | 'decided')[]) {
 }
 const TOOK = ['answered', { option: 'a' }, 'deputy'];
 const OPEN = ['open', null, null];
+
+describe('the user cancels only selected Questions', () => {
+  it('writes one ordered event and leaves every other row untouched', async () => {
+    await fc.assert(
+      fc.asyncProperty(fc.subarray([3, 2, 1], { minLength: 1 }), async (numbers) => {
+        const { world, id, askedEntry } = await firstGroup();
+        const api = world.coordinators;
+        const before = api.questions(id);
+        const reason = '  过期了\n' + 'x'.repeat(2000) + '  ';
+        const seq = api.cancelQuestions(id, askedEntry, numbers, reason);
+        const links = before.filter((q) => numbers.includes(q.n)).map((q) => 'Q' + q.n);
+        expect(api.entry(id, seq)).toMatchObject({
+          kind: 'system.event',
+          from: 'system',
+          to: 'router',
+          expects: 'act',
+          links,
+          content: { event: 'user_cancelled_questions', questions: links, reason },
+        });
+        const text = entryBody(world.db, api.entry(id, seq)!, 20);
+        expect(text).toContain('The user cancelled ' + links.join(', '));
+        expect(text).toContain('This authorizes no option and cancels no Task.');
+        expect(text.endsWith(reason)).toBe(true);
+        for (const q of before) {
+          const row = api.question(id, q.n);
+          if (numbers.includes(q.n))
+            expect(row).toMatchObject({ status: 'cancelled', cancelledBy: 'user', cancelReason: reason });
+          else expect(row).toEqual(q);
+        }
+        expect(() => api.cancelQuestions(id, askedEntry, numbers)).toThrow();
+        expect(api.entry(id, seq + 1)).toBeFalsy();
+      }),
+      { seed: 241228, numRuns: 12 },
+    );
+  });
+
+  it('rejects the entire stale set, permits judging, and keeps cancellation through later answers', async () => {
+    const { world, id, askedEntry, answer } = await deputyGroup(['judging', 'decided', 'left']);
+    const api = world.coordinators;
+    const before = api.questions(id);
+    for (const ns of [[], [1, 1], [1, 4], [1, 2]]) {
+      expect(() => api.cancelQuestions(id, askedEntry, ns)).toThrow();
+      expect(api.questions(id)).toEqual(before);
+    }
+    const seq = api.cancelQuestions(id, askedEntry, [1], '  ');
+    expect(api.entry(id, seq)!.content).not.toHaveProperty('reason');
+    expect(
+      answer([
+        { n: 1, option: 'a' },
+        { n: 3, option: 'b' },
+      ]).links,
+    ).toEqual(['Q3']);
+    expect(api.question(id, 1)).toMatchObject({ status: 'cancelled', cancelReason: null });
+    expect(() => api.cancelQuestions(id, askedEntry, [3])).toThrow();
+  });
+});
 
 describe('the user answers a group the deputy looks at', () => {
   it('one it still looks at is not skipped; the user is told of nothing until it is done', async () => {

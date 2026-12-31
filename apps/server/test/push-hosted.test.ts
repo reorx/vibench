@@ -1,6 +1,6 @@
 import { createECDH, createHash, randomBytes } from 'node:crypto';
 import { join } from 'node:path';
-import { readPushEnvelope } from '@vibench/connection/push';
+import { readPush } from '@vibench/connection/push';
 import { pushEnvelopes } from '@vibench/connection/fixtures/push';
 import { API_VERSION } from '@vibench/connection/version';
 import type { PushNotice } from '@vibench/http';
@@ -11,7 +11,7 @@ import type { PushSender } from '../src/domain/push.ts';
 import { callManagement } from '../src/relay/rpc.ts';
 import { startSession, type TestServer } from './support/harness.ts';
 import { HOST_ID, OTHER_HOST_ID, joinedHost, stateDir, writeRegistration } from './support/host.ts';
-import { count, hostedServer, loginDevice, registerDevice } from './support/passkeys.ts';
+import { ORIGIN, count, hostedServer, loginDevice, registerDevice } from './support/passkeys.ts';
 import { emitQuestion, livePlanQuestion } from './support/questions.ts';
 import { TunnelClient } from './support/tunnel-client.ts';
 import { waitFor } from './support/wait.ts';
@@ -71,7 +71,7 @@ function sent(sender: ReturnType<typeof recorder>) {
   return sender.mock.calls.map(([target, payload, options]) => ({
     endpoint: target.endpoint,
     payload,
-    envelope: JSON.parse(payload) as PushNotice,
+    envelope: readPush(payload) as PushNotice,
     topic: options.topic,
   }));
 }
@@ -465,6 +465,30 @@ describe('托管网页的地址改了', () => {
 });
 
 describe('信封、topic 与载荷预算', () => {
+  it('已知网页地址时，只有 Apple 收到自带通知入口和通用文字的推送，托管和本机各自保留原信封', async () => {
+    const { s, sender } = await server();
+    const { device } = await registerDevice(s);
+    await s.api.post(SUBS, input(APPLE + 'local'));
+    await device.json('POST', SUBS, input('https://another.push.apple.com/hosted'));
+    await device.json('POST', SUBS, input(FCM + 'other'));
+    const apple = (data: PushNotice) => ({
+      web_push: 8030,
+      mutable: true,
+      notification: {
+        title: 'Vibench',
+        body: 'Vibench 有新的待处理事项。',
+        navigate: `${ORIGIN}/notification?host=${data.hostId ?? 'local'}&version=${API_VERSION}&page=notifications`,
+        data,
+      },
+    });
+    const hosted = { ...pushEnvelopes.hostedEnabled, hostId: HOST_ID };
+    expect(sender.mock.calls.map(([, payload]) => JSON.parse(payload))).toEqual([
+      apple(pushEnvelopes.localEnabled),
+      apple(hosted),
+      hosted,
+    ]);
+  });
+
   it('enabled、test、attention 都套固定信封：本机 hostId 为 null，托管是订阅时的主机 ID；attention 的 topic 按入口和主机隔离、32 个 base64url 字符；enabled/test 没有 topic', async () => {
     const { s, sender } = await server();
     const { device } = await registerDevice(s);
@@ -492,7 +516,8 @@ describe('信封、topic 与载荷预算', () => {
     ]);
     for (const { topic, payload, envelope } of attention) {
       expect(topic).toMatch(/^[A-Za-z0-9_-]{32}$/);
-      expect(readPushEnvelope(payload)).toEqual(envelope);
+      const wire = JSON.parse(payload);
+      expect(wire.notification?.data ?? wire).toEqual(envelope);
       expect(Object.keys(envelope)).toEqual(['apiVersion', 'hostId', 'notice']);
       expect(shape(envelope.notice)).toEqual(shape(pushEnvelopes.hostedAttention.notice));
       expect(envelope.notice).toEqual(attention[0]!.envelope.notice);
@@ -509,8 +534,8 @@ describe('信封、topic 与载荷预算', () => {
       q.input.questions[0]!.question = '🦊\u0001"中文\\'.repeat(2000);
     });
     for (const { payload, envelope } of sent(sender)) {
-      expect(Buffer.byteLength(payload)).toBeLessThanOrEqual(3000);
-      expect(readPushEnvelope(payload)).toEqual(envelope);
+      expect(Buffer.byteLength(JSON.stringify(envelope))).toBeLessThanOrEqual(3000);
+      expect(Buffer.byteLength(payload) + 103).toBeLessThanOrEqual(4096);
       expect(envelope.notice.kind).toBe('attention');
     }
     // A title that only fits after shortening: both envelopes, each with its own shell, stay in budget.
@@ -521,8 +546,8 @@ describe('信封、topic 与载荷预算', () => {
     s.runtime.bus.publish([{ type: 'issue.updated', issue: (await s.api.get(`/api/issues/${id}`)).body.issue }]);
     await waitFor(() => sender.mock.calls.length === 2);
     for (const { payload, envelope } of sent(sender)) {
-      expect(Buffer.byteLength(payload)).toBeLessThanOrEqual(3000);
-      expect(readPushEnvelope(payload)).toEqual(envelope);
+      expect(Buffer.byteLength(JSON.stringify(envelope))).toBeLessThanOrEqual(3000);
+      expect(Buffer.byteLength(payload) + 103).toBeLessThanOrEqual(4096);
       expect((envelope.notice as any).issue.title.startsWith('🦊')).toBe(true);
     }
   });

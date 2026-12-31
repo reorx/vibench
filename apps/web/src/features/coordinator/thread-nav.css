@@ -12,12 +12,9 @@
 .crd[data-times='always'] .th .tm { opacity: 1; }
 .crd .th-sys > .tm { flex: none; margin-left: auto; padding-left: 12px; }
 .crd .th-row.wraps .end { align-self: flex-start; padding-top: 1px; }
-/* A bubble's left of it, bottoms in line. */
+/* Of cancelled words left of their line; the time of the user's words is on the line under them (reply.css). */
 .crd .ub-at { position: relative; display: flex; justify-content: flex-end; max-width: 100%; }
-.crd .ub-at > .tm { position: absolute; right: calc(100% + 10px); bottom: 7px; }
-.crd .ub-gone .ub-at > .tm { bottom: 1px; }
-.crd .ub-wrap:has(> .ub-at > .ub-fold), .crd .ub-at:has(> .ub-fold) { width: 100%; }
-.crd .ub-at > .ub-fold { flex: 1; min-width: 0; }
+.crd .ub-at > .tm { position: absolute; right: calc(100% + 10px); bottom: 1px; }
 /* A reply's under it, in the space between blocks. */
 .crd .reply-wrap { position: relative; }
 .crd .rfoot { position: absolute; left: 0; top: 100%; padding-top: 6px; display: flex; align-items: center; gap: 10px; }
@@ -29,9 +26,9 @@
 /* What reaches past a block (the reply's time) is still painted where the browser skips the block. */
 .crd .th > [data-drawn] { overflow-clip-margin: 32px; }
 /* The full time and the copy button's words (HoverTip.tsx ThreadTips). */
-.crd.tip.thread-tip { position: fixed; z-index: 60; pointer-events: none; white-space: nowrap; font-size: 12.5px; line-height: 18px; padding: 6px 10px; }
+.crd.tip.thread-tip { max-width: calc(100vw - 16px); overflow-wrap: anywhere; position: fixed; z-index: 60; pointer-events: none; white-space: pre-wrap; font-size: 12.5px; line-height: 18px; padding: 6px 10px; }
 
-/* The phone has no hover: the times show only always, a bubble's under it. */
+/* The phone has no hover: the times show only always, that of cancelled words under their line. */
 .crd.mobile:not([data-times='always']) .th .tm { display: none; }
 .crd.mobile .ub-at { flex-direction: column; align-items: flex-end; }
 .crd.mobile .ub-at > .tm { position: static; padding: 2px 4px 0; }

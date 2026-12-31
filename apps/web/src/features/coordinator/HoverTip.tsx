@@ -235,3 +235,81 @@ export function HoverPanel({
     </Popover>
   );
 }
+
+/** One selectable preview for the Thread. Keep the next row clear whenever there is room above. */
+export function PeerWords({ root }: { root: RefObject<HTMLElement | null> }) {
+  const [preview, setPreview] = useState<{ text: string; box: DOMRect }>();
+  const panel = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const node = panel.current;
+    if (!node || !preview) return;
+    const { box } = preview;
+    const above = box.top - 14;
+    const below = innerHeight - box.bottom - 14;
+    node.style.right = Math.max(8, innerWidth - box.right) + 'px';
+    node.style.maxWidth = Math.min(600, box.width, innerWidth - 16) + 'px';
+    node.style.maxHeight = '';
+    const top = above >= node.offsetHeight || above >= below;
+    node.style.maxHeight = Math.min(240, top ? above : below) + 'px';
+    node.style.bottom = top ? innerHeight - box.top + 6 + 'px' : '';
+    node.style.top = top ? '' : box.bottom + 6 + 'px';
+  }, [preview]);
+  useEffect(() => {
+    const thread = root.current;
+    if (!thread) return;
+    let anchor: HTMLElement | null = null;
+    let timer: number | undefined;
+    const hide = () => {
+      clearTimeout(timer);
+      observer.disconnect();
+      anchor = null;
+      setPreview(undefined);
+    };
+    const observer = new MutationObserver(() => {
+      if (!anchor?.isConnected || anchor.getAttribute('aria-expanded') !== 'false') hide();
+    });
+    const over = (event: PointerEvent) => {
+      if (event.pointerType !== 'mouse' || !(event.target instanceof Element)) return;
+      const node = event.target.closest<HTMLElement>('.peer-line .words[aria-expanded="false"]');
+      clearTimeout(timer);
+      if (panel.current?.contains(event.target)) return;
+      if (!node || !thread.contains(node)) {
+        if (anchor) timer = window.setTimeout(hide, 200);
+        return;
+      }
+      if (anchor === node && panel.current) return;
+      hide();
+      anchor = node;
+      timer = window.setTimeout(() => {
+        const row = node.closest('.peer-line');
+        if (!row || !node.isConnected || node.getAttribute('aria-expanded') !== 'false') return;
+        setPreview({ text: node.textContent ?? '', box: row.getBoundingClientRect() });
+        observer.observe(thread, { childList: true, subtree: true, attributeFilter: ['aria-expanded'] });
+      }, 150);
+    };
+    const leave = (event: PointerEvent) => {
+      if (!event.relatedTarget) hide();
+    };
+    document.addEventListener('pointerover', over);
+    document.addEventListener('pointerout', leave);
+    thread.addEventListener('scroll', hide, true);
+    window.addEventListener('resize', hide);
+    return () => {
+      clearTimeout(timer);
+      observer.disconnect();
+      document.removeEventListener('pointerover', over);
+      document.removeEventListener('pointerout', leave);
+      thread.removeEventListener('scroll', hide, true);
+      window.removeEventListener('resize', hide);
+    };
+  }, [root]);
+  return (
+    preview &&
+    createPortal(
+      <div ref={panel} className="crd tip words-pop">
+        {preview.text}
+      </div>,
+      document.body,
+    )
+  );
+}

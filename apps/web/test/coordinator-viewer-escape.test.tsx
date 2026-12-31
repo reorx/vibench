@@ -8,12 +8,13 @@ import { fireEvent, waitFor, within } from 'storybook/test';
 import { paths } from '@/app/paths.ts';
 import { routes } from '@/app/routes.tsx';
 import { ThemeProvider } from '@/app/theme.tsx';
+import { keepOpen } from '@/storybook/rails.ts';
 import { annotationDrafts, openVersions, queryClient, server, stream, sync } from '@/storybook/runtime.ts';
 import { MARKS_ID, marksWorld, PAGE, PICTURE, saying } from '@/storybook/scenes/coordinator-marks.ts';
 import '@/index.css';
 
-// The viewer over the work page and on a page of its own (features/coordinator/CoordinatorFileViewer.tsx): it fills the
-// window, and Escape closes one thing at a time, the viewer last. The keys are the browser's own, so that what has the
+// The viewer over the work page and on a page of its own (features/coordinator/CoordinatorFileViewer.tsx): it covers
+// the page, and Escape closes one thing at a time, the viewer last. The keys are the browser's own, so that what has the
 // focus is what gets them. What a web page says of Escape is said here for it: test/build/page-marks-*.test.ts.
 
 const LONG = { timeout: 5000 };
@@ -28,11 +29,13 @@ afterEach(() => {
   sync.dispose();
   queryClient.clear();
   annotationDrafts.clear();
+  keepOpen();
 });
 
 async function open(address: string) {
   await page.viewport(1400, 860);
   server.reset(marksWorld());
+  keepOpen('components');
   openVersions();
   stream.start();
   const router = createMemoryRouter(routes, { initialEntries: [address] });
@@ -70,7 +73,7 @@ async function openRow(id: string) {
 }
 const escape = () => userEvent.keyboard('{Escape}');
 const asked = () => body.findByRole('alertdialog', undefined, LONG);
-/** The field for what is said of the whole file. Whether its panel is open is kept from one file to the next. */
+/** The field for what is said of the whole file. Its panel is there already for a file with comments. */
 async function whole() {
   const held = () => body.queryByRole('textbox', { name: '整体意见' });
   if (!held()) await userEvent.click(within(viewer()!).getByRole('button', { name: '写意见' }));
@@ -79,13 +82,15 @@ async function whole() {
   return field;
 }
 
-test('从工作页点开也占满窗口，没有灰底、边距和圆角；按 Esc 关掉，回到刚才点的那一条', async () => {
+test('从工作页点开正好盖住右边的页面，没有灰底、边距和圆角；按 Esc 关掉，回到刚才点的那一条', async () => {
   const dialog = await openRow(PICTURE);
   const { left, top, width, height } = dialog.getBoundingClientRect();
-  expect([left, top, width, height]).toEqual([0, 0, innerWidth, innerHeight]);
+  const side = document.querySelector('.sb')!.getBoundingClientRect().width;
+  expect([left, top, width, height]).toEqual([side, 0, innerWidth - side, innerHeight]);
   const { borderRadius, borderTopWidth, boxShadow } = getComputedStyle(dialog);
   expect([borderRadius, borderTopWidth, boxShadow]).toEqual(['0px', '0px', 'none']);
-  expect(document.elementsFromPoint(1, 1)[0]).toSatisfy((top: Element) => dialog.contains(top));
+  // The sidebar's grip lies over the first few pixels, and still drags.
+  expect(document.elementsFromPoint(side + 12, 1)[0]).toSatisfy((top: Element) => dialog.contains(top));
   await escape();
   await gone();
   await waitFor(async () => expect(await row(PICTURE)).toHaveFocus());

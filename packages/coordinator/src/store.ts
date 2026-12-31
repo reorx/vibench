@@ -1,4 +1,5 @@
 import { and, eq, inArray, isNull, lt, max, or, sql } from 'drizzle-orm';
+import { DEFAULT_DAY } from './autopilot/day.ts';
 import type { Tx } from './host.ts';
 import {
   type AttemptRow,
@@ -25,6 +26,9 @@ import {
   crdBatchAttempts,
   crdBatches,
   crdCoordinators,
+  crdSettings,
+  crdDeputyPrompts,
+  crdDeputyPreferences,
   crdReadMarks,
   crdDecisions,
   crdEntries,
@@ -57,6 +61,26 @@ import type {
 // Every write to the crd_ tables, one group per table (kb/plans/coordinator/coordinator-loop.md「写表只经
 // 一层」). Nothing else in the package inserts, updates or deletes them: phase 11 declares here which
 // table's change is which part of the screens. Reads may be anywhere.
+
+export function insertDay(tx: Tx, day: (typeof crdSettings.$inferSelect)['day']) {
+  tx.insert(crdSettings).values({ id: 1, day }).onConflictDoNothing().run();
+}
+
+export function recordPreferences(tx: Tx, data: typeof crdDeputyPreferences.$inferInsert) {
+  return tx.insert(crdDeputyPreferences).values(data).returning({ n: crdDeputyPreferences.n }).get().n;
+}
+
+export function recordPrompt(tx: Tx, data: typeof crdDeputyPrompts.$inferInsert) {
+  return tx.insert(crdDeputyPrompts).values(data).returning({ n: crdDeputyPrompts.n }).get().n;
+}
+
+/** What is not given stays as it is. */
+export function saveSettings(tx: Tx, data: Partial<Omit<typeof crdSettings.$inferSelect, 'id'>>) {
+  tx.insert(crdSettings)
+    .values({ id: 1, day: DEFAULT_DAY, ...data })
+    .onConflictDoUpdate({ target: crdSettings.id, set: data })
+    .run();
+}
 
 export function insertQuestion(tx: Tx, row: QuestionRow) {
   tx.insert(crdQuestions).values(row).run();
@@ -654,7 +678,10 @@ export function resetFailStreak(tx: Tx, id: string, name: string): void {
 
 export function insertWorkerSession(
   tx: Tx,
-  row: Omit<WorkerSessionRow, 'endedReason' | 'deathCounted' | 'turnsSeen' | 'failedRun' | 'settlingRefused'>,
+  row: Omit<
+    WorkerSessionRow,
+    'endedReason' | 'deathCounted' | 'turnsSeen' | 'failedRun' | 'settlingRefused' | 'prompt'
+  > & { prompt?: number },
 ): void {
   tx.insert(crdWorkerSessions)
     .values({ ...row, endedReason: null, deathCounted: false, turnsSeen: 0, failedRun: 0, settlingRefused: [] })
@@ -795,6 +822,9 @@ export function patchFlag(
       | 'updatedAt'
       | 'blocking'
       | 'blockingSince'
+      | 'canActSince'
+      | 'shelvedEntry'
+      | 'shelvedAt'
       | 'impact'
       | 'state'
       | 'checkMutedUntil'

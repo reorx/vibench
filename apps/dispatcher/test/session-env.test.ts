@@ -34,6 +34,8 @@ import { createLogger } from '../src/log.ts';
 import { test } from './support/event-loop.ts';
 import { FakeCodex } from './support/fake-codex.ts';
 import { FakeSdk } from './support/fake-sdk.ts';
+import { setTerminalVariables, sessionEnvironment } from '../src/agents/environment.ts';
+import { sortVariables } from '../src/agents/terminal-environment.ts';
 import { traceHang } from './support/hang-trace.ts';
 
 const env = {
@@ -82,7 +84,7 @@ function tempDir() {
  * assertion prints what it got, and the rest of the environment has secrets. Double quotes only,
  * so it fits in a shell script's single quotes.
  */
-const PICKED = `Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith("VIBENCH_") || ${JSON.stringify(['HOME', 'PATH', 'HTTPS_PROXY', 'NO_PROXY', ...Object.keys(USER_VARIABLES), ...AUTH_VARIABLES])}.includes(k)))`;
+const PICKED = `Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith("VIBENCH_") || ${JSON.stringify(['HOME', 'PATH', 'HTTPS_PROXY', 'NO_PROXY', 'TEST_CONFIG_DIR', 'TEST_ONLY_TOKEN', ...Object.keys(USER_VARIABLES), ...AUTH_VARIABLES])}.includes(k)))`;
 
 /**
  * Spawns a process the way the SDK spawns claude: through our spawnClaudeCodeProcess, with
@@ -671,7 +673,7 @@ describe("the dispatcher's own VIBENCH_ variables stay out of every claude, code
     for (const process of ['--version', 'update', '--mode']) expect(readFileSync(join(dir, `${process}-env`), 'utf8')).toBe('');
   });
 
-  test("none of the variables the dispatcher reads its configuration from; the user's own as they are", async () => {
+  test("all four processes get the user's settings and terminal paths, never dispatcher credentials or terminal keys", async () => {
     // As runtimeHome and loadConfig read them, not a copy of their lists; main.ts reads VIBENCH_LOG_LEVEL too.
     const read = new Set(['VIBENCH_LOG_LEVEL']);
     const sources: Record<string, string> = { VIBENCH_SERVER_URL: 'http://127.0.0.1:4620', VIBENCH_DISPATCHER_TOKEN: 'secret' };
@@ -686,14 +688,32 @@ describe("the dispatcher's own VIBENCH_ variables stay out of every claude, code
     const saved = [...config, ...Object.keys(USER_VARIABLES)].map((name) => [name, process.env[name]] as const);
     Object.assign(process.env, Object.fromEntries(config.map((name) => [name, `config-${name}`])), USER_VARIABLES);
     try {
+      const terminal = { TEST_CONFIG_DIR: osHome, TEST_ONLY_TOKEN: 'synthetic' };
+      setTerminalVariables(await sortVariables(terminal, process.env, async (path) => path === osHome));
       const sdk = new FakeSdk();
-      const session = await claudeDriver(sdk).create(options, () => {});
+      const session = await claudeDriver(sdk).create(
+        { ...options, env: sessionEnvironment(env, osHome, 'claude') },
+        () => {},
+      );
       const claude = await claudeProcessEnvironment(sdk.options!).finally(() => session.stop());
-      for (const seen of [claude, await codexProcessEnvironment(env), await agyProcessEnvironment(env), await piProcessEnvironment(env)]) {
-        expect(vibench(seen)).toEqual(env);
+      const processes = {
+        claude,
+        codex: await codexProcessEnvironment(sessionEnvironment(env, osHome, 'codex')),
+        agy: await agyProcessEnvironment(sessionEnvironment(env, osHome, 'agy')),
+        pi: await piProcessEnvironment(sessionEnvironment(env, osHome, 'pi')),
+      };
+      for (const [agent, seen] of Object.entries(processes)) {
+        expect(vibench(seen)).toEqual({
+          ...env,
+          VIBENCH_DEVICE_HOME: osHome,
+          ...(agent === 'codex' ? {} : { VIBENCH_TERMINAL_ONLY: 'TEST_ONLY_TOKEN' }),
+        });
+        expect(seen.TEST_CONFIG_DIR).toBe(osHome);
+        expect(seen.TEST_ONLY_TOKEN).toBeUndefined();
         expect(seen).toMatchObject({ HOME: process.env.HOME!, PATH: process.env.PATH!, ...USER_VARIABLES });
       }
     } finally {
+      setTerminalVariables({ passed: {}, names: [] });
       for (const [name, value] of saved) {
         if (value === undefined) delete process.env[name];
         else process.env[name] = value;
@@ -712,13 +732,16 @@ test('worktree cleanup strips dispatcher credentials and catches errors before t
       '-e',
       `
       import { cleanRemovals } from './src/commands/worktree.ts';
+      import { occupancy } from './src/commands/occupancy.ts';
       const spawn = Bun.spawn;
       let count = 0;
       Bun.spawn = (cmd, options) => {
         if (!options.env || Object.keys(options.env).some(k => k.startsWith('VIBENCH_'))) process.exit(2);
+        if (cmd[0].endsWith('lsof')) throw Error('cannot inspect');
         if (++count === 1) throw Error('injected cleanup failure');
         return spawn(cmd, options);
       };
+      if (!await occupancy('${dir}', 'darwin')) process.exit(3);
       await cleanRemovals('${dir}');
       await cleanRemovals('${dir}');
       console.log(count);

@@ -4,15 +4,16 @@ import { paths } from '../src/app/paths.ts';
 import { ApiError, OutcomeUnknownError } from '../src/lib/api/client.ts';
 import type { DeletedProject, ManagedProject, ProjectDetailsResponse } from '../src/lib/api/types.ts';
 import {
-  activeWhen,
-  byActivity,
+  coordinatorCounts,
   countWords,
   deletedFacts,
   deleteQuestion,
+  inOrder,
   matchesProject,
   moveBlock,
   projectFacts,
   projectFailure,
+  projectPlace,
   shortPath,
 } from '../src/lib/project-management.ts';
 
@@ -30,6 +31,30 @@ const row: ManagedProject = {
 };
 const one = [{ id: 'atlas', online: true }];
 const two = [...one, { id: 'orbit', online: false }];
+
+it('项目表的先后和侧栏一样，还没排进去的在最后', () => {
+  const rows = ['new', 'a', 'b', 'c'].map((id) => ({ id }));
+  expect(inOrder(rows, ['c', 'gone', 'a', 'b']).map(({ id }) => id)).toEqual(['c', 'a', 'b', 'new']);
+});
+
+it('每个项目数出正在工作的和其余的，和侧栏的图标一致，结束的不算', () => {
+  const open = { ...deckExample().coordinators.rows[0]!, state: 'open' as const, routerNeedsUser: false };
+  const counts = coordinatorCounts([
+    { ...open, projectId: 'a', workingWorkerCount: 2 },
+    { ...open, projectId: 'a', workingWorkerCount: 1, attentionCount: 3 },
+    { ...open, projectId: 'a', workingWorkerCount: 1, routerNeedsUser: true },
+    { ...open, projectId: 'a', workingWorkerCount: 0 },
+    { ...open, projectId: 'a', state: 'ended' },
+    { ...open, projectId: 'b', state: 'ended' },
+  ]);
+  expect([...counts]).toEqual([['a', { working: 2, rest: 2 }]]);
+});
+
+it('项目在哪：只有一台在线的设备时不写设备', () => {
+  expect(projectPlace(row, one)).toBe('~/code/blog');
+  expect(projectPlace(row, two)).toBe('Atlas · ~/code/blog');
+  expect(projectPlace(row, [{ id: 'atlas', online: false }])).toBe('Atlas（离线） · ~/code/blog');
+});
 
 it('地址：列表、去恢复某一个，设置的地址不变', () => {
   expect(paths.projects()).toBe('/projects');
@@ -62,18 +87,6 @@ describe('一行的第二行', () => {
     ['文件夹不在，不写分支', { folder: 'missing' }, two, { missing: true, words: 'Atlas · ~/code/blog' }],
     ['没去看过，照常写', { folder: null }, one, { missing: false, words: '~/code/blog · main' }],
   ])('%s', (_, change, devices, facts) => expect(projectFacts({ ...row, ...change }, devices)).toEqual(facts));
-});
-
-it('按最近活动排，没有活动的按添加的时间：刚添加的在最上面', () => {
-  const at = (id: string, lastActivityAt: string | null, createdAt: string) => ({ ...row, id, lastActivityAt, createdAt });
-  const rows = [
-    at('busy', '2026-12-25T03:00:00.000Z', '2026-01-01T00:00:00.000Z'),
-    at('old', '2026-12-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'),
-    at('new', null, '2026-12-25T03:59:00.000Z'),
-  ];
-  const sorted = byActivity(rows);
-  expect(sorted.map(({ id }) => id)).toEqual(['new', 'busy', 'old']);
-  expect(sorted.map((each) => activeWhen(each, now))).toEqual(['1 分钟前', '1 小时前', '12月1日']);
 });
 
 it('按名字或路径找，不分大小写，两头的空白不算，~ 和完整路径都认', () => {

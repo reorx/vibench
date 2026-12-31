@@ -14,7 +14,7 @@ import {
   workerWrite,
 } from '@/storybook/coordinator/build.ts';
 import { ISSUES_ID, issuesWorld } from '@/storybook/scenes/coordinator-issues.ts';
-import { CoordinatorsPage } from './CoordinatorsPage.tsx';
+import { CoordinatorPage } from './CoordinatorPage.tsx';
 
 const backend = 'backend-wiring-exec';
 const reviewer = 'coordinator-config-integration-merge-verify';
@@ -105,9 +105,9 @@ function namesWorld() {
 const meta = {
   title: 'Coordinator/Thread',
   id: 'coordinator-thread',
-  component: CoordinatorsPage,
+  component: CoordinatorPage,
   parameters: { url: paths.coordinator(ISSUES_ID), world: threadWorld() },
-} satisfies Meta<typeof CoordinatorsPage>;
+} satisfies Meta<typeof CoordinatorPage>;
 export default meta;
 type Story = StoryObj<typeof meta>;
 

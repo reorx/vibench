@@ -3,7 +3,7 @@ import type { SessionImage } from '@vibench/protocol';
 import type { CoordinatorFiles, CoordinatorsHost, Tx } from '../host.ts';
 import { type AttemptRow, crdBatchAttempts, crdRouterSessions, type RouterSessionRow } from '../schema.ts';
 import type { AttemptKey } from '../store.ts';
-import type { AttemptVia, ContextUsage, FailReason, LimitPlan, RouterMode } from '../types.ts';
+import type { AgentChoice, AttemptVia, ContextUsage, FailReason, LimitPlan, RouterMode } from '../types.ts';
 
 // The Router's run (K18, kb/plans/coordinator/coordinator-loop.md「Router 的运行」): the one narrow
 // interface the control layer uses the Router through. The control layer calls it with a transaction;
@@ -15,6 +15,7 @@ export type { AttemptKey };
 
 /** An attempt of a batch, as the control layer hands it to the run. */
 export interface Attempt extends AttemptKey {
+  choice?: AgentChoice;
   /** Native images are numbered within this input, including on retry. */
   images?: SessionImage[];
   text: string;
@@ -40,6 +41,7 @@ export interface TurnRef {
 }
 
 export interface RouterDescription {
+  choice: AgentChoice | null;
   contextLimitOverride: number | null;
   n: number;
   sessionId: string;
@@ -55,7 +57,14 @@ export interface RouterDescription {
   moved: boolean;
 }
 
+export interface RouterSnapshot {
+  choice: AgentChoice;
+  usage?: { window: string | null; resetsAt: string | null; turn: number } | null;
+  authSource?: string | null;
+}
+
 export interface RouterRun {
+  snapshots(tx: Tx, sessionIds: string[]): Map<string, RouterSnapshot>;
   /**
    * Sends the text to the current session, opening the first one when there is none. Returns what it
    * became; null when it could not even open a session, having reported the attempt failed.
@@ -112,6 +121,7 @@ export interface Failure {
   errorCode?: string;
   /** usage_limit: the plan the turn's end carried. */
   limit?: LimitPlan;
+  turn?: number;
   source?: string;
 }
 
@@ -143,6 +153,7 @@ export interface RouterEnv {
   /** Now, as stored. */
   now(): string;
   reports: RouterReports;
+  transaction(write: (tx: Tx) => void): void;
   /** Defer in-memory effects of a host command. Durable inputs are written directly via tx. */
   afterCommit(effect: () => void): void;
 }

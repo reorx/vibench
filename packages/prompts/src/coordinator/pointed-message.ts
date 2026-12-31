@@ -1,5 +1,5 @@
 import { quoteBlock } from '../blocks/plan-review.ts';
-import { type HandledFlag, handledLabel } from './flags.ts';
+import { type HandledFlag, handledLabel, type ShelvedFlag, shelvedLabel } from './flags.ts';
 
 /**
  * A message replied to, a passage of an Artifact or of a file that went along with it, an item of an acceptance page,
@@ -26,7 +26,7 @@ interface Spot {
 
 interface Verdict {
   artifact: string;
-  verdict: 'lgtm' | 'shelved';
+  verdict: 'lgtm' | 'read' | 'shelved';
 }
 
 /**
@@ -39,13 +39,21 @@ export function composePointedMessage(
   refs: readonly Reference[] = [],
   review: readonly Verdict[] = [],
   handled?: HandledFlag,
+  shelved?: ShelvedFlag,
 ): string {
+  if (shelved) return [text, shelvedLabel(shelved)].filter(Boolean).join('\n\n');
   if (handled) return [text, handledLabel(handled)].filter(Boolean).join('\n\n');
   if (!refs.length && !review.length) return text;
   const line = (words: string) => words.replace(/\s+/gu, ' ').trim();
   const parts = text ? [text] : [];
   for (const { artifact, verdict } of review)
-    parts.push(verdict === 'lgtm' ? `[System: LGTM on ${artifact}]` : `[System: the user shelved ${artifact}]`);
+    parts.push(
+      verdict === 'read'
+        ? `[System: the user read ${artifact} and had no comments]`
+        : verdict === 'lgtm'
+          ? `[System: LGTM on ${artifact}]`
+          : `[System: the user shelved ${artifact}]`,
+    );
   for (const ref of refs) {
     if ('excerpt' in ref) {
       parts.push(`[System: reply to ${ref.to} from ${ref.from}, excerpt below]\n${quoteBlock(ref.excerpt)}`);

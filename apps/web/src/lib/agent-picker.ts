@@ -1,5 +1,6 @@
 import type { AgentPreset, AgentPresetState } from './api/types.ts';
 import type { AgentEntry, AgentModel, AgentSelection } from './api/types.ts';
+import { beingChecked } from './agent-directory.ts';
 import { agentLabel, modelInWords } from './labels.ts';
 import { directoryEntry, providerLabel, providerOf } from './claude-provider.ts';
 
@@ -163,13 +164,13 @@ export function effortLevel(effort: string | null | undefined): number {
 /**
  * Whether the device's directory says it has no such model (设备没有): the agent missing from it, or
  * its models without this one. Not knowing (the directory not read yet, the agent's check failed
- * with nothing kept) is not saying so.
+ * with nothing kept, an older list being checked again) is not saying so.
  */
 export function missingModel(entries: AgentEntry[] | undefined, selection: AgentSelection): boolean {
   if (!entries) return false;
   const entry = directoryEntry(entries, selection);
   if (!entry) return true;
-  return Boolean(entry.inspection) && !modelOf(entries, selection);
+  return Boolean(entry.inspection) && !beingChecked(entry) && !modelOf(entries, selection);
 }
 
 /**
@@ -473,9 +474,12 @@ export function newIssueEffort(efforts: string[]): string | null {
 
 /** Whether a choice runs on the device: its agent signed in there, its model there, its effort one the model has. */
 function runsOn(entries: AgentEntry[], selection: AgentSelection): boolean {
-  const inspection = directoryEntry(entries, selection)?.inspection;
+  const entry = directoryEntry(entries, selection);
+  const inspection = entry?.inspection;
   const model = modelOf(entries, selection);
-  if (!inspection?.installed || !inspection.authenticated || !model) return false;
+  if (!inspection?.installed || !inspection.authenticated) return false;
+  // Not in an older list: kept until the check going on has said so.
+  if (!model) return beingChecked(entry);
   const { effort } = currentSelection(entries, selection);
   if (effort) return model.efforts.includes(effort);
   return !model.efforts.length || Boolean(model.defaultEffort);

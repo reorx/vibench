@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>封面 · Vibench 的全平台客户端架构</title>
+<!-- 1200×630，由同目录的 render.py 导出成 ../images/cover.png。外壳的颜色和字取自落地页的 kit.css。 -->
+<link rel="stylesheet" href="../../../../site/src/kit.css">
+<link rel="stylesheet" href="fonts.css">
+<style>
+.card { position: relative; width: 1200px; height: 630px; overflow: hidden; background: var(--ground); }
+.card canvas { position: absolute; inset: 0; width: 1200px; height: 630px; }
+.mark { position: absolute; left: 48px; top: 44px; display: flex; align-items: center; gap: 14px; }
+.mark .wordmark { font-size: 15px; padding: 8px 8px 6px 11px; }
+.mark .url { font: 600 17px/1 var(--mono-lp); color: var(--faded); letter-spacing: 0.02em; }
+.lp h1 { position: absolute; left: 48px; top: 94px; font-size: 62px; font-weight: 800; line-height: 1.16; }
+.tag { position: absolute; transform: translate(-50%, -100%); padding: 6px 11px 5px; border-radius: 3px; background: var(--paper); border: 1px solid oklch(from var(--track) l c h / 0.7); color: var(--ink); font: 650 18px/1.25 var(--sans); white-space: nowrap; }
+.tag::after { content: ''; position: absolute; left: 50%; top: 100%; width: 1px; height: var(--stem); background: oklch(from var(--ink) l c h / 0.45); }
+.tag.lead { background: var(--plate); color: var(--plate-ink); border-color: var(--plate); font-size: 21px; font-weight: 700; padding: 8px 14px 7px; }
+.tag.lead span { margin-left: 12px; padding-left: 12px; border-left: 1px solid oklch(from var(--plate-ink) l c h / 0.4); font-weight: 600; color: oklch(from var(--plate-ink) l c h / 0.82); }
+.tag.lead::after { background: var(--plate); }
+</style>
+</head>
+<body class="lp day">
+<div class="card">
+  <canvas></canvas>
+  <div class="mark"><span class="wordmark">VIBENCH</span><span class="url">vibench.dev/blog</span></div>
+  <h1>Vibench 的全平台<br>客户端架构</h1>
+</div>
+<script>
+window.SPEC = {
+  mac: { x: 6.9, z: 6, yaw: -0.22, w: 13.2, d: 8.6, h: 8.2, tilt: 0.2 },
+  other: { x: -2.6, z: -10, yaw: 0.2, w: 8.4, d: 5.4, h: 5.2, tilt: 0.18, bezel: 0.22 },
+  android: { x: -13.6, z: -1, yaw: 0.36, w: 2.6, h: 5.55, r: 0.36 },
+  iphone: { x: -7.2, z: 8.6, yaw: 0.26, w: 2.65, h: 5.7, r: 0.5 },
+  lift: { other: 1.2, android: 1.4, iphone: 0.9 },
+};
+</script>
+<script src="screens.js"></script>
+<script src="cover.js"></script>
+</body>
+</html>

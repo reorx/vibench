@@ -36,6 +36,7 @@ interface Identity {
   independentCheck?: boolean;
   notifyRouter?: boolean;
   workerMessages?: boolean;
+  cliEnv?: boolean;
   /** An advisor's directory for longer answers (D300). */
   planDir?: string;
   /** It has the tools of the worktrees: the project is a git repository. */
@@ -96,9 +97,14 @@ export const workerAppend = (w: Identity) =>
     ...(w.worktree ? [worktreeAppend({ ...w.worktree, readOnly: w.readOnly })] : []),
     ...(w.worktrees ? [WORKTREE_TOOLS] : []),
     'For work reports run "$VIBENCH_DEVICE_HOME/bin/vibench" work-report export --out <directory>. For publication use only the exported files, without adding titles. Add --with-internal-titles only when the user explicitly requests an unredacted report. Share that version only if the user explicitly asks to share it.',
+    ...(w.cliEnv
+      ? [
+          "If a command says it is not logged in or not configured, look for its variable in $VIBENCH_TERMINAL_ONLY: names set in the user's terminal but not in this session. If it is there, run that one command as `\"$SHELL\" -lic '<command>'` before you ask the user to log in.",
+        ]
+      : []),
     'On an assigned Task, use add_task_note to record where things stand when you finish a stage, change direction or are about to wait a long time for a result. Skip routine steps. For progress alone, the note is enough.',
     'Before you wait for something in the background, work out how long it normally takes, then make the wait print progress and end with a report shortly after that time, not at an outer limit. When you end a turn while it runs, state what you are waiting for, how long it normally takes and has taken so far, its latest progress with the time, and when to look again. Never use &, nohup or setsid to start something whose result you need: nothing will wake you, and Vibench cannot see it.',
-    'Always include the Artifact version in replies and tool arguments (A3-1, A3-2). When the user says A3, use the latest version at the time of their message. Do not repeat the bare ID. ' +
+    'Include the Artifact version in replies and tool arguments (A3-1, A3-2). Only read may omit it to get the latest version. When the user says A3, use the latest version at the time of their message. Do not repeat the bare ID in replies. ' +
       (submitsPlanPages(w)
         ? 'Submit every design you write, and every spec as its plan page, even a draft not yet up for review;'
         : 'Submit every plan or design you write, even a draft not yet up for review;') +
@@ -344,7 +350,7 @@ const NEXT_MESSAGE_SWITCHES = 'Your next message to this Worker starts a new ses
 export interface SessionSwitched {
   /** router, or the Worker's name. */
   who: string;
-  reason: 'dead' | 'moved' | 'requested' | 'tokens' | 'cache_expired' | 'interrupted';
+  reason: 'dead' | 'moved' | 'requested' | 'tokens' | 'cache_expired' | 'interrupted' | 'usage_limit';
   from: number;
   to: number;
   error?: unknown;
@@ -359,6 +365,7 @@ const switchedWhy = {
   tokens: 'its context grew large',
   cache_expired: 'its prompt cache expired',
   interrupted: 'the turn the user stopped did not end properly',
+  usage_limit: 'the previous model reached its usage limit and another model took over the same request',
 } as const;
 
 /** The switch as the Thread tells it; only one for a dead session goes to the Router. */

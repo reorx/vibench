@@ -1,3 +1,4 @@
+import { lastEntrySeq } from './store.ts';
 import { entryId } from './entry-id.ts';
 import {
   DIRECT_TALK_TEXT,
@@ -23,7 +24,7 @@ import {
   OPENED,
   UNUSED_WORKTREES,
 } from '@vibench/prompts';
-import { isDeputy, tookIt } from './components/deputy.ts';
+import { isProgramWorker, tookIt } from './components/deputy.ts';
 import { questions, questionRow } from './components/questions.ts';
 import { REMINDER_ID, reminderRow } from './components/reminders.ts';
 import {
@@ -36,7 +37,7 @@ import {
   recentArtifacts,
 } from './components/artifacts.ts';
 import { artifactAbout } from './components/artifact-about.ts';
-import { approvedVersions, latestVersion, reviewRows, reviewsByNumber } from './components/reviews.ts';
+import { accepts, approvedVersions, latestVersion, reviewRows, reviewsByNumber } from './components/reviews.ts';
 import { unopened, wasOpened } from './components/unopened.ts';
 import { pageRecord } from './files/acceptance-page.ts';
 import { crdEntries, crdWorkerSessions, type ReviewRow } from './schema.ts';
@@ -47,11 +48,11 @@ import { assignedWorkerTasks, staleTaskApprovals, taskNotes, withCheckMute } fro
 import { composeStatus } from './composer/tools.ts';
 import { clip, cut, firstSentence } from './composer/truncate.ts';
 import { allDecisions, decisionId } from './components/decisions.ts';
-import { allFlags, flagForAgent, flagRow } from './components/flags.ts';
+import { allFlags, flagForAgent, flagRow, taskBlockers } from './components/flags.ts';
 import { readFlags, boardTasks, readReminders, readWorkers, readWorker } from './reads.ts';
 import { type Ctx, coordinatorRow } from './context.ts';
 import { worktreeLines } from './worktrees/lines.ts';
-import { projectWorktrees, worktreesOfWorker } from './worktrees/records.ts';
+import { visibleWorktrees, worktreesOfWorker } from './worktrees/records.ts';
 import { unusedWorktrees } from './worktrees/recycle.ts';
 import { shownModels } from './preference/pi-names.ts';
 import type { Tx } from './host.ts';
@@ -79,11 +80,12 @@ export function listBoard(
     case 'worktrees':
       return composeBoardList({
         kind: what,
-        rows: worktreeLines(tx, id, projectWorktrees(tx, coordinatorRow(tx, id)!, archived)),
+        rows: worktreeLines(tx, id, visibleWorktrees(tx, coordinatorRow(tx, id)!, archived)),
       });
     case 'tasks': {
       const approvals = forStatus ? staleTaskApprovals(tx, id) : undefined;
       const tasks = boardTasks(tx, id);
+      const blockers = taskBlockers(tx, id);
       const finished = (t: (typeof tasks)[number]) => t.status === 'done' || t.status === 'dropped';
       const done = forStatus
         ? tasks.filter(finished).sort((a, b) => b.statusSince.localeCompare(a.statusSince) || b.n - a.n)
@@ -95,6 +97,7 @@ export function listBoard(
         finished: { shown: latest.length, total: done.length },
         rows: shown.map((t) => ({
           ...t,
+          blockers: blockers.get('T' + t.n),
           title: firstSentence(t.title),
           note: taskNotes(tx, id, t.n, 1)[0]?.text,
           staleApproval: approvals?.get(t.n),
@@ -188,7 +191,7 @@ function questionRows(tx: Tx, id: string) {
 
 /** Unopened, unless the user's LGTM or comments on this very version say they saw it, which would contradict that. */
 function unseen(file: Parameters<typeof unopened>[0], latest: number, review: ReviewRow | undefined): boolean {
-  const handled = review && review.version === file.version && (review.state === 'lgtm' || review.state === 'comments');
+  const handled = review && review.version === file.version && (accepts(review.state) || review.state === 'comments');
   return !handled && unopened(file, latest);
 }
 
@@ -226,11 +229,12 @@ export function boardStatus(
   c: CoordinatorRow,
   worker: boolean,
   before?: number,
-  options: { entries?: boolean } = {},
+  options: { entries?: boolean; allDecisions?: boolean; asOf?: number } = {},
 ) {
   const sections = [];
   const links: string[] = [];
-  for (const what of boardGroups) {
+  const historical = options.asOf !== undefined && lastEntrySeq(tx, c.id) > options.asOf;
+  for (const what of historical ? [] : boardGroups) {
     const view = listBoard(ctx, tx, c.id, what, false, true);
     sections.push({ name: what, text: view.text });
     links.push(...view.links);
@@ -248,13 +252,13 @@ export function boardStatus(
       }
     }
   }
-  if (!worker) {
+  if (!worker && !historical) {
     const reminders = composeReminderList(readReminders(tx, c.id));
     if (reminders.links.length) {
       sections.push(reminders);
       links.push(...reminders.links);
     }
-    const unused = unusedWorktrees(tx, c.id, projectWorktrees(tx, c));
+    const unused = unusedWorktrees(tx, c.id, visibleWorktrees(tx, c));
     if (unused.length)
       sections.push({
         name: UNUSED_WORKTREES,
@@ -263,9 +267,25 @@ export function boardStatus(
     const catalog = options.entries === false ? null : (ctx.host.agentCatalog?.(c.deviceId) ?? {});
     sections.push(...deviceSections(c.defaults, catalog && shownModels(catalog), !!c.preference));
   }
+  const view = statusView(tx, c, { before, ...options });
+  if (historical) {
+    view.goal = view.summary = view.next = view.title = null;
+    view.decisions = view.decisions.filter((d) => d.createdEntry <= options.asOf!);
+  }
+  if (options.allDecisions && view.decisions.length) {
+    // A past Decision can say in its reason that it was made on the user's behalf.
+    // If even the Decisions alone would overflow the brief, keep every ID and a prefix for each.
+    const texts = view.decisions.map((d) => [d.chose, d.why].filter(Boolean).join(' · '));
+    const budget = ctx.limits.briefBudgetChars;
+    const limit =
+      [...texts.join('\n')].length + texts.length * 8 > budget
+        ? Math.max(1, Math.floor(budget / texts.length) - 8)
+        : Infinity;
+    view.decisions = view.decisions.map((d, i) => ({ ...d, chose: clip(texts[i]!, limit) }));
+  }
   const status = composeStatus(
     tx,
-    statusView(tx, c, { before, entries: options.entries }),
+    view,
     worker,
     sections,
     worker ? {} : { preference: c.preference, ownGuidelines: c.ownGuidelines },
@@ -295,9 +315,10 @@ export function boardRecord(
   key: string,
   limit: number,
   allNotes = false,
+  asOf?: number,
 ) {
   let data: Record<string, unknown> | undefined;
-  const artifact = resolveArtifact(tx, id, key);
+  const artifact = resolveArtifact(tx, id, key, 'latest');
   if (artifact) {
     const { row: a, versions } = artifact;
     const session = tx
@@ -351,11 +372,15 @@ export function boardRecord(
       ? [
           {
             name: 'page',
-            text: pageLines(pageRecord(a.page, followsOf(a, approvedVersions(tx, id, [a]))), a.pageChecks?.unmatched ?? []).join('\n'),
+            text: pageLines(
+              pageRecord(a.page, followsOf(a, approvedVersions(tx, id, [a]))),
+              a.pageChecks?.unmatched ?? [],
+            ).join('\n'),
           },
         ]
       : [];
-    return { text: composeRouterRecord({ id: key, fields: recordFields(data), body }), ids: [key] };
+    const resolved = artifactId(a.n, a.version);
+    return { text: composeRouterRecord({ id: resolved, fields: recordFields(data), body }), ids: [resolved] };
   }
   let note: string | undefined;
   let body: { name: string; text: string }[] = [];
@@ -363,10 +388,11 @@ export function boardRecord(
     const [row] = boardTasks(tx, id, Number(key.slice(1)));
     if (row) {
       const { checkMute, ...t } = withCheckMute(row, ctx.host.now().toISOString());
+      const blockers = taskBlockers(tx, id).get(key);
       const approval = staleTaskApprovals(tx, id, { task: t.n }).get(t.n);
       if (approval !== undefined) note = taskApprovalWarning(t.n, approval);
       const history = taskNotes(tx, id, t.n, allNotes ? -1 : 10);
-      const worktrees = projectWorktrees(tx, coordinatorRow(tx, id)!, true).filter(
+      const worktrees = visibleWorktrees(tx, coordinatorRow(tx, id)!, true).filter(
         (w) => w.coordinatorId === id && w.task === t.n,
       );
       body = [
@@ -375,6 +401,7 @@ export function boardRecord(
       ];
       data = {
         ...t,
+        ...(blockers && { ready: false, heldUpBy: blockers }),
         title: cut(t.title, limit),
         content: cut(t.content, limit),
         droppedReason: t.droppedReason && cut(t.droppedReason, limit),
@@ -387,10 +414,25 @@ export function boardRecord(
     }
   } else if (/^Q[1-9]\d*$/.test(key)) {
     const q = questionRow(tx, id, Number(key.slice(1)));
+    if (asOf !== undefined) {
+      if (!q || q.askedEntry > asOf) return undefined;
+      const { question, impact, options, recommend, forWorker, askedEntry, links } = q;
+      return {
+        text: composeRouterRecord({
+          id: key,
+          fields: recordFields({ question, impact, options, recommend, forWorker, askedEntry, links }),
+          body,
+        }),
+        ids: [key],
+      };
+    }
     if (q) {
       // In words and not as it is stored; once the user answered, what the deputy made of it is over.
-      const { deputy, ...told } = q;
-      data = { ...told, ...(deputy && (q.status === 'open' || tookIt(q)) && { deputy: deputyNote(deputy) }) };
+      const { deputy, feedback: _private, ...told } = q;
+      data = {
+        ...told,
+        ...(deputy && !deputy.look && (q.status === 'open' || tookIt(q)) && { deputy: deputyNote(deputy) }),
+      };
     }
     // The group note lives on the answer entry, including when every question was skipped.
     if (q && (q.status === 'answered' || q.status === 'skipped')) {
@@ -424,7 +466,7 @@ export function boardRecord(
   } else if (/^F[1-9]\d*$/.test(key)) {
     const row = flagRow(tx, id, Number(key.slice(1)));
     if (row) {
-      const { checkMute, reported, ...f } = flagForAgent(tx, row, ctx.host.now().toISOString());
+      const { checkMute, reported, shelved, ...f } = flagForAgent(tx, row, ctx.host.now().toISOString());
       data = {
         ...f,
         links: f.links.map((ref) => displayArtifact(ref)),
@@ -433,12 +475,13 @@ export function boardRecord(
         state: f.state && cut(f.state, limit),
         createdEntry: entryId(f.createdEntry),
         ...(checkMute && { checkMute }),
+        ...(shelved && { shelved: { ...shelved, entry: entryId(shelved.entry) } }),
         ...(reported && { reported: { ...reported, entry: entryId(reported.entry) } }),
       };
     }
   } else {
     const found = readWorker(ctx, tx, id, key);
-    const w = found && !isDeputy(found) ? found : null;
+    const w = found && !isProgramWorker(found) ? found : null;
     const processGroup = w && processOf(ctx, w);
     if (w) {
       body = worktreesOfText(worktreeLines(tx, id, worktreesOfWorker(tx, coordinatorRow(tx, id)!, key, true)));

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { API_VERSION } from '@vibench/connection/version';
-import { coordinatorNotices, pushEnvelopes } from '@vibench/connection/fixtures/push';
+import { coordinatorNotices, digest, pushEnvelopes } from '@vibench/connection/fixtures/push';
 import { paths } from '../src/app/paths.ts';
 import { contentDisplay, GENERIC_TEXT, LOCAL_OWNER, pushDisplay } from '../src/lib/push-notice.ts';
 import { clickEntry, noticeEntryUrl, noticeRoute, readNoticeEntry } from '../src/lib/notice-intent.ts';
@@ -149,4 +149,8 @@ describe('a Coordinator notice', () => {
       });
     }
   });
+});
+
+it('合并的推送从通知入口落到待处理', () => {
+  expect(landing({ ...pushEnvelopes.localCoordinatorReminder, notice: digest })).toBe('/?list=waits');
 });

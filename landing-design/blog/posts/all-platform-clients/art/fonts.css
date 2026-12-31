@@ -1,0 +1,3 @@
+/* 画图用的本机字体，取自 apps/web 的依赖；中文用系统的苹方 */
+@font-face { font-family: "Overpass Variable"; src: url(../../../../../apps/web/node_modules/@fontsource-variable/overpass/files/overpass-latin-wght-normal.woff2) format("woff2"); font-weight: 100 900; }
+@font-face { font-family: "Overpass Mono Variable"; src: url(../../../../../apps/web/node_modules/@fontsource-variable/overpass-mono/files/overpass-mono-latin-wght-normal.woff2) format("woff2"); font-weight: 300 700; }

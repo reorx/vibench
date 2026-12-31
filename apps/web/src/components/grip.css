@@ -1,0 +1,6 @@
+/* Over the line between two columns, wide enough to take hold of; the line itself is its middle pixel (Grip.tsx). */
+.grip { position: absolute; z-index: 4; inset-block: 0; width: 9px; cursor: col-resize; touch-action: none; }
+.grip::after { content: ''; position: absolute; inset: 0 3px; border-radius: 2px; background: #9a9a97; opacity: 0; transition: opacity 0.12s 0.08s; }
+[data-theme='dark'] .grip::after { background: #6d6d6d; }
+.grip:is(:hover, [data-on], :focus-visible)::after { opacity: 1; }
+.grip:focus-visible { outline: none; }

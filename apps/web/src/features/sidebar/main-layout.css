@@ -1,0 +1,87 @@
+/* The grey sidebar and the white sheet that holds the page, from the sidebar to the window's edges (MainLayout.tsx).
+
+   Distances, the same in all of it. --sb-out: from the edges, and between the groups. --sb-in: from what is lit to what is
+   in it, and between things side by side. An icon of 16 with --sb-in around it is a box of 28. --sb-row-gap: over and
+   under a row of buttons at the top; 6 instead of 8 where the title bar is put away, for the row to be level with
+   Chrome's own buttons, which are then on it. (On .sb by itself: a phone's and the switcher's parts of the sidebar.) */
+.mn, .crd.dk.sb {
+  --sb-out: 12px;
+  --sb-in: 6px;
+  --sb-box: 28px;
+  --sb-row-gap: max(6px, 8px - var(--win-h));
+}
+.mn {
+  --edge: #e2e2e0;
+  /* The end of a row across the top, clear of Chrome's buttons. */
+  --head-end: max(var(--sb-out), var(--win-r) + var(--sb-in));
+  /* What of the lights is on the page: they are on the sidebar, where there is one. */
+  --head-start: 0px;
+  display: flex;
+  overflow: auto hidden;
+  background: #f2f2f1;
+}
+[data-theme='dark'] .mn { --edge: #2b2b2b; background: #151515; }
+.mn-sheet { position: relative; isolation: isolate; flex: 1; min-width: 740px; overflow: hidden; border-radius: var(--corner, 0) 0 0; background: #fff; box-shadow: var(--sheet-line, -1px 0 0 0) var(--edge); }
+[data-theme='dark'] .mn-sheet { background: #1e1e1e; }
+/* Over the sheet lies a title bar, or a strip, of the sidebar's grey: a line and a corner tell them apart. In a tab the
+   browser's own bar is there, and with the title bar put away nothing is. The line is around the sheet, not on it: 1px
+   is kept over it, or .mn cuts it off. Over the sidebar too, for the two first rows to stay level. */
+@media (display-mode: standalone) {
+  .mn { --corner: 12px; --sheet-line: 0 0 0 1px; --sheet-top: 1px; }
+}
+.mn:not(.ph, .own) { padding-top: var(--sheet-top, 0px); }
+/* Chrome's ground behind its buttons is the sidebar's grey: on the white page it is a notch, a little wider than they are.
+   Over the settings of a project (z-index 31), which come up to the same corner. */
+.mn-sheet::after {
+  content: '';
+  position: absolute;
+  z-index: 32;
+  top: 0;
+  right: 0;
+  display: block;
+  width: min(var(--win-r) * 99, var(--win-r) + 4px);
+  height: calc(var(--sb-box) + 2 * var(--sb-row-gap));
+  border: solid var(--edge);
+  border-width: 0 0 min(1px, var(--win-r)) min(1px, var(--win-r));
+  border-radius: 0 0 0 10px;
+  background: var(--chrome, #f2f2f1);
+  pointer-events: none;
+}
+/* The room for the lights and the buttons is above the page (window-frame.css): none is kept on it. */
+:root[data-notices] .mn, .mn.ph { --win-l: 0px; --win-r: 0px; --win-h: 0px; }
+@media (max-width: 1015px) {
+  .mn { --win-l: 0px; --win-r: 0px; --win-h: 0px; }
+}
+@media (display-mode: window-controls-overlay) {
+  :root[data-notices] .mn { --corner: 12px; --sheet-line: 0 0 0 1px; --sheet-top: 1px; }
+}
+@media (display-mode: window-controls-overlay) and (max-width: 1015px) {
+  .mn { --corner: 12px; --sheet-line: 0 0 0 1px; --sheet-top: 1px; }
+}
+/* A file over the page (viewer-layer.ts), above whatever the page has (up to 60), or over the whole window. Only its place
+   changes, never what holds it. Neither .mn-sheet nor .mn may have a transform, a filter or containment: `fixed` would be
+   within them. A phone's stays under the menus and sheets, which are in the body at 50. */
+.mn-viewer { position: fixed; z-index: 50; inset: 0; }
+.mn-viewer:empty { display: none; }
+.mn-sheet > .mn-viewer { z-index: 70; }
+.mn-sheet:not([data-viewer='window']) > .mn-viewer { position: absolute; }
+[data-viewer='page']::after { z-index: 71; }
+.mn.covered > .sb { visibility: hidden; }
+.mn-sheet[data-viewer='window'] { z-index: 50; border-radius: 0; box-shadow: none; }
+.mn-sheet[data-viewer='window']::after { display: none; }
+/* Over the window it has the lights and Chrome's buttons on its own head, whatever the page under it has above it. */
+[data-viewer='window'] > .mn-viewer { --win-l: var(--all-l); --win-r: var(--all-r); --win-h: var(--all-h); }
+[data-viewer='window'] > .mn-viewer > * { padding-block: env(safe-area-inset-top) env(safe-area-inset-bottom); }
+.mn-viewer .vw-head { padding-right: max(var(--vw-end, 6px), var(--win-r) + 6px); }
+[data-viewer='window'] > .mn-viewer .vw-head { padding-left: max(var(--rv-x, 16px), var(--win-l)); }
+@media (max-width: 639px) {
+  .mn-viewer .vw-head { padding-right: var(--vw-end, 6px); }
+  [data-viewer='window'] > .mn-viewer { --win-l: 0px; --win-r: 0px; }
+  [data-viewer='window'] > .mn-viewer > * { padding-top: calc(env(safe-area-inset-top) + var(--win-h)); }
+}
+/* A Coordinator in a window of its own: no sidebar, and all of it white. */
+.mn.own { --head-start: var(--win-l); }
+.mn.own .mn-sheet { border-radius: 0; box-shadow: none; }
+.mn.own .mn-sheet::after { display: none; }
+/* The space the sidebar will take, until its code is there. */
+.mn-side { flex: none; width: 276px; }

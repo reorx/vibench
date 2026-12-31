@@ -8,7 +8,7 @@ import type {
   CoordinatorTaskVNext,
 } from '../../lib/api/types.ts';
 import type { WorkerView } from '../../lib/coordinator-view.ts';
-import { reportedRow } from '../../lib/coordinator-flags.ts';
+import { flagWaits, reportedRow } from '../../lib/coordinator-flags.ts';
 import { decisionMark, flagRows, shortSpan, taskLine, taskRows } from '../../lib/coordinator-work.ts';
 import { formatClock, formatFull } from '../../lib/format.ts';
 import { QuestionSection } from './QuestionSection.tsx';
@@ -16,15 +16,15 @@ import { HoverTip } from './HoverTip.tsx';
 import { ArtifactSection } from './Artifacts.tsx';
 import { approvalWords, CutShort, Ic, Inline, Rich, Section, TaskIcon } from './parts.tsx';
 import type { StatusTab } from './StatusDialog.tsx';
-import { type ListToggle, WorkHead } from './WorkHead.tsx';
 
-// The left column of the work page (ui/02-work.md「左栏」): the Coordinator's five components.
+// The left column of the work page (ui/02-work.md「左栏」): the Coordinator's components, each a part that stands by
+// itself on the card of its icon too (WorkRails.tsx).
 
-interface Props {
-  closeGlobal?: () => void;
+export type Part = 'status' | 'flags' | 'questions' | 'tasks' | 'artifacts' | 'decisions';
+
+export interface PartProps {
   phone: boolean;
   onRecord: (id: string) => void;
-  title: string | null;
   status: CoordinatorDetail['status'];
   /** Opens it whole, at one of its two tabs; `opener`: the block pressed. */
   onStatus: (tab: StatusTab, opener: HTMLElement) => void;
@@ -45,52 +45,151 @@ interface Props {
   /** The Task the user went to from a Worker's chip: scrolled to and flashed. */
   focusTask?: number | null;
   now: Date;
-  onHome?: () => void;
-  /** Every Coordinator over this one; the column stays under it, out of reach. */
-  list?: ListToggle;
-  settings: ReactNode;
   onWorker: (name: string) => void;
 }
 
+const DESKTOP: readonly Part[] = ['status', 'flags', 'questions', 'tasks', 'artifacts', 'decisions'];
+
+/** On the phone Flags stand up front only while there are any. */
+const onPhone = (flags: boolean): readonly Part[] =>
+  flags
+    ? ['status', 'flags', 'questions', 'tasks', 'artifacts', 'decisions']
+    : ['status', 'questions', 'tasks', 'artifacts', 'flags', 'decisions'];
+
 export function LeftColumn({
   closeGlobal,
-  phone,
-  onRecord,
-  title,
-  status,
-  onStatus,
-  flags,
-  tasks,
-  decisions,
-  artifacts,
-  questions,
-  onQuestions,
-  ended,
-  workers,
-  fresh,
-  focusFlag = null,
-  focusTask = null,
-  now,
-  onHome,
-  list,
+  fold,
+  at = null,
   settings,
-  onWorker,
-}: Props) {
+  ...props
+}: PartProps & {
+  closeGlobal?: () => void;
+  /** Makes the column a rail again; on the phone there is none. */
+  fold?: ReactNode;
+  /** The part whose icon opened the column: gone to and flashed. */
+  at?: Part | null;
+  settings: ReactNode;
+}) {
+  const { phone, flags } = props;
   const swipe = useRef<number | null>(null);
+  const body = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (at) body.current?.querySelector(`[data-part="${at}"]`)?.scrollIntoView({ block: 'start' });
+  }, [at]);
+  const parts = phone ? onPhone(flagRows(flags).length > 0) : DESKTOP;
+  return (
+    <aside className="col left" aria-label="Coordinator 的 component">
+      <header className="head">{phone ? <h1>全局</h1> : fold}</header>
+      <div
+        ref={body}
+        className="scroll lbody"
+        onTouchStart={(event) => {
+          const el = event.currentTarget;
+          swipe.current =
+            closeGlobal && el.scrollTop + el.clientHeight >= el.scrollHeight - 1 ? event.touches[0]!.clientY : null;
+        }}
+        onTouchEnd={(event) => {
+          if (swipe.current !== null && swipe.current - event.changedTouches[0]!.clientY > 54) closeGlobal?.();
+          swipe.current = null;
+        }}
+      >
+        {/* The keys keep a part's folds as Flags move. */}
+        {parts.map((part) => (
+          <div key={part} data-part={part} className={at === part ? 'at' : undefined}>
+            <LeftPart part={part} {...props} />
+          </div>
+        ))}
+        {settings}
+      </div>
+    </aside>
+  );
+}
+
+export function LeftPart({ part, ...props }: PartProps & { part: Part }) {
+  switch (part) {
+    case 'status':
+      return <Status {...props} />;
+    case 'flags':
+      return <Flags {...props} />;
+    case 'questions': {
+      const { questions, tasks, ended, phone, now, onQuestions } = props;
+      return <QuestionSection {...{ questions, tasks, ended, phone, now }} onGroup={onQuestions} />;
+    }
+    case 'tasks':
+      return <Tasks {...props} />;
+    case 'artifacts': {
+      const { workers, artifacts, now, phone } = props;
+      return <ArtifactSection {...{ workers, artifacts, now, phone }} />;
+    }
+    case 'decisions':
+      return <Decisions {...props} />;
+  }
+}
+
+function Status({ status, workers, onWorker, onStatus }: PartProps) {
+  return (
+    <Section title="Status" meta={status.updatedAt ? `${formatClock(status.updatedAt)} 更新` : null}>
+      <StatusBody status={status} workers={workers} onWorker={onWorker} onOpen={onStatus} />
+    </Section>
+  );
+}
+
+function Tasks({ tasks, fresh, focusTask = null, flags, now, onRecord }: PartProps) {
   const rows = taskRows(tasks);
+  const focused = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (focusTask !== null) focused.current?.scrollIntoView({ block: 'nearest' });
+  }, [focusTask]);
+  return (
+    <Section title="Tasks" count={rows.open.length + rows.finished.length} reveal={focusTask}>
+      <TaskList {...{ rows, fresh, focused, flags, now, onRecord }} focus={focusTask} />
+    </Section>
+  );
+}
+
+function Decisions({ decisions, onRecord }: PartProps) {
+  return (
+    <Section title="Decisions" count={decisions.length}>
+      {decisions.length === 0 ? (
+        <p className="sec-empty">还没有 Decision</p>
+      ) : (
+        <div className="rows">
+          {decisions.map((decision) => (
+            <HoverTip key={decision.n} tip={formatFull(decision.createdAt)}>
+              <button
+                type="button"
+                aria-haspopup="dialog"
+                className="row noico solo"
+                onClick={() => onRecord(`D${decision.n}`)}
+              >
+                <span className="main">
+                  <span className="t1">
+                    <span className="id">D{decision.n}</span>
+                    {decision.chose}
+                  </span>
+                  <span className="t2">
+                    {decisionMark(decision) ? <span className="by">{decisionMark(decision)}</span> : null}
+                    {decision.why}
+                  </span>
+                </span>
+              </button>
+            </HoverTip>
+          ))}
+        </div>
+      )}
+    </Section>
+  );
+}
+
+function Flags({ flags, focusFlag = null, now, onRecord }: PartProps) {
   const openFlags = flagRows(flags);
   const visibleFlag = openFlags.some((flag) => flag.n === focusFlag);
   const focused = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (visibleFlag) focused.current?.scrollIntoView({ block: 'nearest' });
   }, [focusFlag, visibleFlag]);
-  const taskFocused = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (focusTask !== null) taskFocused.current?.scrollIntoView({ block: 'nearest' });
-  }, [focusTask]);
-  // Keep the fold state when the first Flag opens or the last one closes.
-  const flagsSection = (
-    <Section key="flags" title="Flags" count={openFlags.length} reveal={focusFlag}>
+  return (
+    <Section title="Flags" count={openFlags.length} reveal={focusFlag}>
       {openFlags.length === 0 ? (
         <p className="sec-empty">没有 Flag</p>
       ) : (
@@ -105,7 +204,7 @@ export function LeftColumn({
               data-flag={`F${flag.n}`}
               onClick={() => onRecord(`F${flag.n}`)}
             >
-              <span className={`ico${flag.blocking && !flag.reported ? ' amber' : ''}`}>
+              <span className={`ico${flagWaits(flag) ? ' amber' : ''}`}>
                 <Ic name="flag" />
               </span>
               <span className="main">
@@ -129,78 +228,6 @@ export function LeftColumn({
       )}
     </Section>
   );
-  return (
-    <aside className="col left" aria-label="Coordinator 的 component" inert={list?.open}>
-      {phone ? (
-        <header className="head">
-          <h1>全局</h1>
-        </header>
-      ) : (
-        <WorkHead title={title} onHome={onHome} list={list} />
-      )}
-      <div
-        className="scroll lbody"
-        onTouchStart={(event) => {
-          const el = event.currentTarget;
-          swipe.current =
-            closeGlobal && el.scrollTop + el.clientHeight >= el.scrollHeight - 1 ? event.touches[0]!.clientY : null;
-        }}
-        onTouchEnd={(event) => {
-          if (swipe.current !== null && swipe.current - event.changedTouches[0]!.clientY > 54) closeGlobal?.();
-          swipe.current = null;
-        }}
-      >
-        <Section title="Status" meta={status.updatedAt ? `${formatClock(status.updatedAt)} 更新` : null}>
-          <StatusBody status={status} workers={workers} onWorker={onWorker} onOpen={onStatus} />
-        </Section>
-        {openFlags.length > 0 && flagsSection}
-        <QuestionSection {...{ questions, tasks, ended, phone, now }} onGroup={onQuestions} />
-        <Section title="Tasks" count={rows.open.length + rows.finished.length} reveal={focusTask}>
-          <TaskList
-            rows={rows}
-            fresh={fresh}
-            focus={focusTask}
-            focused={taskFocused}
-            flags={flags}
-            now={now}
-            onRecord={onRecord}
-          />
-        </Section>
-        <ArtifactSection workers={workers} artifacts={artifacts} now={now} />
-        {openFlags.length === 0 && flagsSection}
-        <Section title="Decisions" count={decisions.length}>
-          {decisions.length === 0 ? (
-            <p className="sec-empty">还没有 Decision</p>
-          ) : (
-            <div className="rows">
-              {decisions.map((decision) => (
-                <HoverTip key={decision.n} tip={formatFull(decision.createdAt)}>
-                  <button
-                    type="button"
-                    aria-haspopup="dialog"
-                    className="row noico solo"
-                    onClick={() => onRecord(`D${decision.n}`)}
-                  >
-                    <span className="main">
-                      <span className="t1">
-                        <span className="id">D{decision.n}</span>
-                        {decision.chose}
-                      </span>
-                      <span className="t2">
-                        {decisionMark(decision) ? <span className="by">{decisionMark(decision)}</span> : null}
-                        {decision.why}
-                      </span>
-                    </span>
-                  </button>
-                </HoverTip>
-              ))}
-            </div>
-          )}
-        </Section>
-        {settings}
-      </div>
-    </aside>
-  );
 }
 
 /** How the Status begins, in two blocks. Either opens it whole (StatusDialog.tsx). */
@@ -213,7 +240,7 @@ function StatusBody({
   status: CoordinatorDetail['status'];
   workers: readonly WorkerView[];
   onWorker: (name: string) => void;
-  onOpen: Props['onStatus'];
+  onOpen: PartProps['onStatus'];
 }) {
   if (!goal && !summary && !next) return <p className="sec-empty">Coordinator 写了 Status 会出现在这里</p>;
   const markdown = (title: string, text: string) => (

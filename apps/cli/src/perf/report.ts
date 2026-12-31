@@ -136,7 +136,7 @@ const template = `<!doctype html>
 <nav class="ranges"></nav>
 <section><h2>和目标比</h2>
 <p class="sub">即使没有请求在等待，Server 直接记录的停顿也算在内。</p>
-<p class="sub">秒数取中位数。≤ 表示中位数所在档的上界。派工和新会话至少需要 5 次记录。</p><div id="targets"></div><p class="sub" id="agent"></p></section>
+<p class="sub">秒数取中位数。≤ 表示中位数所在档的上界。派工和新会话至少需要 5 次记录。</p><div id="targets"></div><p class="sub" id="coverage"></p><p class="sub" id="agent"></p></section>
 <section><h2>每小时的变化</h2><div class="chart" id="stall"></div><div class="chart" id="refresh"></div></section>
 <section><h2>最慢的几次操作</h2><div class="slow"><div class="list" id="list"></div><div id="detail"></div></div></section>
 <section><h2>设备启动</h2><p class="sub" id="boot-count"></p><div id="boots"></div></section>
@@ -253,6 +253,7 @@ function select(i){
   el('period').textContent=time(d.from)+' 到 '+time(d.to)+(d.versions.length?' · ':'')+d.versions.map(v=>v.v).join('、');
   document.querySelectorAll('nav button').forEach((b,j)=>b.classList.toggle('on',i===j));
   table('targets',['项目','现在','目标','*上一版','结果'],d.targets.map(t=>[text(t.name),reading(t,t.unit),fmt(t.limit,t.unit),reading(t.previous,t.unit),'<span class="state '+(t.missed==null?'':t.missed?'bad':'good')+'">'+(t.value==null?'暂无':t.status)+'</span>']));
+  el('coverage').textContent=d.coverageText;
   el('agent').textContent=(d.targets.some(t=>t.value==null)?'暂无表示这一版还没有记录。':'')+(i?'Agent 指标见第一个时段。':'Dispatcher 看最近 7 天。')+(d.writeMs==null?'':'Router 写参数中位 '+seconds(d.writeMs))+(d.escapes?' · 转义 '+d.escapes.escaped+' / '+d.escapes.total:'');
   chart(d.hours,'stall','每小时一共卡住多少秒');
   chart(d.hours,'refresh','刷新一次 Coordinator 页面要多少毫秒',50);
@@ -260,7 +261,7 @@ function select(i){
   show(d.slow);
   showStarts(d.startups);
   showRecordings(d.recordings);
-  table('versions',['版本','*小时','请求','每千次卡住','刷新中位'],d.versions.map(v=>[text(v.v),num(v.hours),v.requests,v.stallPer1000==null?'—':num(v.stallPer1000)+' 秒',reading(v.values.refresh)]));
+  table('versions',['版本','停顿与覆盖时间','请求','每千次卡住','刷新中位'],d.versions.map(v=>[text(v.v),text(v.coverageText),v.requests,v.stallPer1000==null?'—':num(v.stallPer1000)+' 秒',reading(v.values.refresh)]));
   table('errors',['操作与报错','次数','比例','变化'],d.errors.map(e=>[text([...new Set([e.source,e.operation,e.name,e.message,e.code].filter(Boolean))].join(' · ')),e.count,e.rate==null?'—':num(e.rate*100)+'%',e.status]));
   table('pages',['操作','次数','平均用时'],d.pages.map(p=>[text(p.name),p.n,seconds(p.ms)]));
   table('objects',['对象类型','最近数量','增减'],d.objects.map(p=>[text(p.name),p.count,p.delta==null?'—':(p.delta>0?'+':'')+p.delta]));

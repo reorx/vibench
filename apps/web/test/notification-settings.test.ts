@@ -76,6 +76,7 @@ describe('类型和提示音的规则', () => {
     const types = Object.values(coordinatorNotices).map(({ event }) => event);
     expect([...EVENTS].sort()).toEqual([...types].sort());
     expect(EVENTS.at(-1)).toBe('question_reminder');
+    expect(NOTICE_TYPES.at(-1)?.when).toContain('所有 Coordinator 合成一条再提醒。休息时段不发');
   });
 
   it('任何设置、任何一类：不是「不响」，就是一个存在的音；不认识的回到这一类默认的', () => {

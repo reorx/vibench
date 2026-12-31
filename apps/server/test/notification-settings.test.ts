@@ -135,6 +135,7 @@ it('the question off, the reminder on: nothing when it is asked, the reminder wh
   const { push, server } = await setup();
   await subscribe(server, PHONE);
   const { id, call, coordinators } = await asking(server);
+  coordinators.setAutopilotDay([{ from: '00:00', rest: null }], coordinators.autopilotSettings().day);
   await save(server.api, without('question'));
   ask(call, 'Which database?');
   await settle(server);

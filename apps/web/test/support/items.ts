@@ -245,6 +245,7 @@ export function device(overrides: Partial<Device> = {}): Device {
     sshTarget: null,
     sshTargetSuggestion: null,
     autoUpdate: false,
+    updateProxyAllowed: false,
     upgrade: null,
     claudeGuard: null,
     agents: [],

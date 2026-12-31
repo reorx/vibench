@@ -778,11 +778,12 @@ it('round trips positive Artifact numbers and versions, with an explicit first v
     expect(parseArtifactId(id)).toBeUndefined();
 });
 
-it('allocates consecutive, unique versions by path, even on reverting in the same turn', async () => {
+it('allocates consecutive versions and reads the latest by number, even on reverting in the same turn', async () => {
   await fc.assert(
     fc.asyncProperty(fc.array(fc.integer({ min: 1, max: 4 }), { minLength: 1, maxLength: 12 }), async (paths) => {
       const t = await world();
       const versions = new Map<number, number>();
+      const read = (id: string) => t.w.coordinators.callTool({ coordinatorId: t.id, sessionId: t.sid }, 'read', { id });
       for (const key of paths) {
         const path = key + '.md';
         const version = (versions.get(key) ?? 0) + 1;
@@ -791,6 +792,7 @@ it('allocates consecutive, unique versions by path, even on reverting in the sam
         t.device.write('/work/app/' + path, String(version % 2));
         const result = await t.submit({ path, title: path });
         expect(result.ok && result.text.split('.')[0]).toBe(artifactId(n, version));
+        expect(read('A' + n)).toEqual(read(artifactId(n, version)));
       }
       expect(t.artifacts()).toHaveLength(paths.length);
     }),
@@ -849,11 +851,13 @@ it('shares versions across Workers, pins turn links, questions and Router links,
   }
   const read = (id: string) => call('read', { id });
   for (const key of ['D1', 'F1']) expect(read(key)).toMatchObject({ text: expect.stringContaining('A1-1') });
-  for (const ref of ['A1', 'A1-9'])
-    expect(read(ref)).toMatchObject({
-      ok: false,
-      reason: expect.stringMatching(/A1-1.*A1-2.*A1-3.*latest.*A1-3/i),
-    });
+  const latest = read('A1');
+  expect(latest).toMatchObject({ ok: true, text: expect.stringMatching(/^A1-3[\s\S]*Third/) });
+  expect(w.thread(id).at(-1)).toMatchObject({ links: ['A1-3'], content: { returned: ['A1-3'] } });
+  expect(read('A1-9')).toMatchObject({
+    ok: false,
+    reason: expect.stringMatching(/A1-1.*A1-2.*A1-3.*latest.*A1-3/i),
+  });
   expect(read('A1-2')).toMatchObject({ text: expect.stringMatching(/Second[\s\S]*versions: 3[\s\S]*latest: A1-3/) });
   expect(read('A1-1')).toMatchObject({ text: expect.not.stringContaining('Second') });
   const other = w.create();

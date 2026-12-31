@@ -20,6 +20,7 @@ import '@/features/coordinator/coordinator.css';
 import './deck.css';
 import { DropdownMenu as Drop } from 'radix-ui';
 import { useContext, useRef, useState, type ReactNode } from 'react';
+import { AutopilotIcon } from '@/features/autopilot/AutopilotIcon.tsx';
 import { NoticeChip } from '@/features/notifications/NoticeChip.tsx';
 import { useAlertMark } from '@/features/notifications/use-device-notices.ts';
 import { Badge } from '@/features/update/parts.tsx';
@@ -38,25 +39,36 @@ import { useLogout } from '@/app/use-logout.ts';
 import { AccountMenuContext, logoutFault, THEMES } from '@/components/app-header.tsx';
 import { COMMUNITY_URL, DiscordMark } from '@/components/community.tsx';
 import { ApiFault } from '@/components/panel.tsx';
+import { usePhone } from '@/features/coordinator/CoordinatorFrame.tsx';
+import { HoverTip } from '@/features/coordinator/HoverTip.tsx';
 import { KeyList } from '@/features/cmd-bar/KeyList.tsx';
 import type { AlertMark } from '@/lib/page-alerts.ts';
 import type { ThemeChoice } from '@/lib/theme.ts';
 import { connectionWay } from '@/lib/tunnel/connection-notice.ts';
 
-export function DeckHeader({ name, detail }: { name: string; detail?: string }) {
+/** The menu of every page but the old ones, and beside it what an update of Vibench has to say in words. */
+export function CoordinatorMenu() {
   return (
-    <header className="dk-head">
-      <h1 title={name}>{name}</h1>
-      <span title={detail} className="dk-location">
-        {detail}
-      </span>
-      <CoordinatorMenu />
-    </header>
+    <div className="crd dk" style={{ display: 'contents' }}>
+      <MenuChips />
+      <MainMenu />
+    </div>
   );
 }
 
-/** The menu of every page but the old ones, and beside it what an update of Vibench has to say in words. */
-export function CoordinatorMenu() {
+/** What an update and the notifications have to say in words, while they have. */
+export function MenuChips() {
+  const mark = useAlertMark();
+  return (
+    <>
+      <UpdateChip />
+      <NoticeChip mark={mark} />
+    </>
+  );
+}
+
+/** `look`: a plain icon, in the sidebar's own look. */
+export function MainMenu({ look, size = 16 }: { look?: string; size?: number }) {
   const { view, seen } = useUpdateScope();
   const shortcuts = useShortcutsOn();
   const [showKeys, setShowKeys] = useState(false);
@@ -64,10 +76,24 @@ export function CoordinatorMenu() {
   const level = useConnectionLevel();
   const scope = useContext(AccountMenuContext);
   const mark = useAlertMark();
+  const trigger = (
+    <Drop.Trigger
+      ref={button}
+      aria-label="导航与账号"
+      title={look ? undefined : '菜单'}
+      className={look ?? 'dk-menu-button'}
+    >
+      <Menu size={size} />
+      {!look && <ChevronDown size={12} />}
+      {level !== 'none' ? (
+        <span className="dk-dot" data-slot="connection-dot" data-level={level} />
+      ) : (
+        view.dot && <Badge />
+      )}
+    </Drop.Trigger>
+  );
   return (
-    <div className="crd dk" style={{ display: 'contents' }}>
-      <UpdateChip />
-      <NoticeChip mark={mark} />
+    <>
       <Drop.Root
         open={scope?.open}
         onOpenChange={(open) => {
@@ -75,17 +101,15 @@ export function CoordinatorMenu() {
           scope?.setOpen(open);
         }}
       >
-        <Drop.Trigger ref={button} aria-label="导航与账号" title="菜单" className="dk-menu-button">
-          <Menu size={16} />
-          <ChevronDown size={12} />
-          {level !== 'none' ? (
-            <span className="dk-dot" data-slot="connection-dot" data-level={level} />
-          ) : (
-            view.dot && <Badge />
-          )}
-        </Drop.Trigger>
+        {look ? (
+          <HoverTip tip="菜单" named>
+            {trigger}
+          </HoverTip>
+        ) : (
+          trigger
+        )}
         <Drop.Content align="end" sideOffset={5} collisionPadding={8} className="dk-menu">
-          <MenuItems mark={mark}>
+          <MenuItems mark={mark} projects={!look}>
             <UpdateMenuItem />
             {shortcuts && (
               <Drop.Item onSelect={() => setShowKeys(true)}>
@@ -97,12 +121,22 @@ export function CoordinatorMenu() {
         </Drop.Content>
       </Drop.Root>
       {showKeys && shortcuts && <KeyList opener={button} close={() => setShowKeys(false)} />}
-    </div>
+    </>
   );
 }
 
-function MenuItems({ mark, children }: { mark: AlertMark | null; children: ReactNode }) {
+function MenuItems({
+  mark,
+  projects,
+  children,
+}: {
+  mark: AlertMark | null;
+  /** No way to the projects stands beside this menu. */
+  projects: boolean;
+  children: ReactNode;
+}) {
   const feedback = useFeedback();
+  const phone = usePhone();
   const waiting = useDeckProjects().data?.totals.issueWaitingCount ?? 0;
   const { choice, setChoice } = useTheme();
   const account = useContext(AccountMenuContext);
@@ -112,12 +146,14 @@ function MenuItems({ mark, children }: { mark: AlertMark | null; children: React
   const hostName = host?.state.hostName;
   return (
     <>
-      <Drop.Item asChild>
-        <Link to={paths.projects()}>
-          <Folder />
-          Project 管理
-        </Link>
-      </Drop.Item>
+      {phone && projects && (
+        <Drop.Item asChild>
+          <Link to={paths.projects()}>
+            <Folder />
+            项目
+          </Link>
+        </Drop.Item>
+      )}
       <Drop.Item asChild>
         <Link to={paths.account()}>
           <KeyRound />
@@ -141,6 +177,12 @@ function MenuItems({ mark, children }: { mark: AlertMark | null; children: React
         <Link to={paths.models()}>
           <Cpu />
           模型
+        </Link>
+      </Drop.Item>
+      <Drop.Item asChild>
+        <Link to={paths.autopilot()}>
+          <AutopilotIcon />
+          autopilot 和工作时段
         </Link>
       </Drop.Item>
       <Drop.Item asChild>

@@ -1,3 +1,10 @@
+import { beginReviews, leftChoice, reviewsPlans } from '../autopilot/files.ts';
+import { parseArtifactId } from '../components/artifacts.ts';
+import { questions } from '../components/questions.ts';
+import { patchQuestion } from '../store.ts';
+import { settleGroups } from './deputy-tool.ts';
+import { DEPUTY_REVIEWS, invalidReviewChoice, invalidAgain, reviewChoiceWhy } from '@vibench/prompts';
+import type { Judgement } from '../components/deputy.ts';
 import { isBlank, notifyRouterText, openRoleHelp } from '@vibench/prompts';
 import { featureOn } from '../features.ts';
 import { appendEntry } from '../control/thread.ts';
@@ -9,7 +16,8 @@ import {
   cancelQuestion,
   openWorkerQuestionIds,
 } from '../components/questions.ts';
-import { isDeputy, isJudging, questionGroup } from '../components/deputy.ts';
+import { isBtw } from '../components/btw.ts';
+import { isDeputy, isProgramWorker, pendingJudgement, questionGroup } from '../components/deputy.ts';
 import { requestReview, REVIEW_LIMIT, withdrawReview } from '../components/reviews.ts';
 import { hasWaitingInputs } from '../entries.ts';
 import { peerText, workerPeerMessage } from '@vibench/prompts';
@@ -30,6 +38,8 @@ import {
   workParam,
   taskNoteRecorded,
   workerOpened,
+  assignmentWarning,
+  flagResult,
   workerMessaged,
   workResult,
   workerMessage,
@@ -38,7 +48,7 @@ import {
   worktreeStands,
 } from '@vibench/prompts';
 import { addWorkerNote, createTask, dropTask, setTaskStatus } from '../components/tasks.ts';
-import { openFlag, updateFlag } from '../components/flags.ts';
+import { openFlag, updateFlag, flagRow, taskBlockers } from '../components/flags.ts';
 import {
   openWorker,
   messageWorker,
@@ -52,7 +62,14 @@ import { type Ctx, coordinatorRow } from '../context.ts';
 import type { Tx } from '../host.ts';
 import type { CoordinatorRow, WorktreeRow } from '../schema.ts';
 import { patchWorktree, recordWorkerInput } from '../store.ts';
-import { checkDirectory, checkRequest, type MadeWorktree, makeWorktree, usableWorktree } from '../worktrees/device.ts';
+import {
+  checkDirectory,
+  checkRequest,
+  type MadeWorktree,
+  makeWorktree,
+  resolveRepo,
+  usableWorktree,
+} from '../worktrees/device.ts';
 import { gitOf } from '../worktrees/lines.ts';
 import { containsCwd, deviceWorktrees, worktreesOfWorker } from '../worktrees/records.ts';
 import { ROUTER } from '../worktrees/usage.ts';
@@ -60,7 +77,7 @@ import { madeText } from './worktree-tools.ts';
 import { mentionsDevicePath } from '../files/mentions.ts';
 import { missingIds } from '../components/decisions.ts';
 import { quoted } from './quotes.ts';
-import { reject, type ToolDef } from './table.ts';
+import { reject, ToolRejection, type ToolDef } from './table.ts';
 const task = z.string().regex(/^T[1-9]\d*$/);
 const num = (s: string) => Number(s.slice(1));
 const optionalNum = (s: string | undefined) => (s === undefined ? undefined : num(s));
@@ -121,7 +138,7 @@ export function workerMessageTool(ctx: Ctx): ToolDef<{ name: string; message: st
       });
       if (name === from) return refused('self');
       // The deputy is in no list of theirs.
-      if (!target || isDeputy(target)) return refused('missing');
+      if (!target || isProgramWorker(target)) return refused('missing');
       if (target.status === 'archived') return refused('archived');
       if (!currentSession(tx, id, name)) return refused('session');
       if (target.takenOverAt) return refused('taken');
@@ -207,6 +224,17 @@ const question = z.object({
 });
 const group = z.array(question).min(1).max(QUESTION_LIMIT);
 const questionId = z.string().regex(/^Q[1-9]\d*$/);
+const routerGroup = z
+  .array(
+    question.extend({
+      from_review: z
+        .strictObject({ id: z.string().regex(/^A[1-9]\d*-[1-9]\d*$/), item: z.string().regex(/^C[1-9]\d*$/) })
+        .optional()
+        .describe(workParam.from_review!),
+    }),
+  )
+  .min(1)
+  .max(QUESTION_LIMIT);
 const artifactVersions = z
   .array(z.string().regex(/^A[1-9]\d*-[1-9]\d*$/))
   .min(1)
@@ -233,9 +261,52 @@ function pathReminder(
 }
 
 /** With autopilot on, the Questions just asked go to the deputy; the words that say so, '' when they do not. */
-function deputyLooks(ctx: Ctx, tx: Tx, id: string, entry: number): string {
-  const asked = questionGroup(tx, id, entry).filter(isJudging);
-  return askDeputy(ctx, tx, id, asked, entry) ? DEPUTY_LOOKS : '';
+function deputyLooks(
+  ctx: Ctx,
+  tx: Tx,
+  id: string,
+  entry: number,
+  again?: string,
+  inputs?: z.infer<typeof routerGroup>,
+): string {
+  const rows = questionGroup(tx, id, entry);
+  const level = coordinatorRow(tx, id)!.autopilotLevel;
+  const returned = questions(tx, id).filter((q) => q.cancelledBy === 'deputy');
+  const previous = again ? returned.find((q) => q.n === num(again)) : undefined;
+  if (again && (!previous || rows.length !== 1 || inputs?.[0]?.from_review)) throw new ToolRejection(invalidAgain);
+  const known = new Map<number, Judgement>();
+  for (const [i, row] of rows.entries()) {
+    const ref = inputs?.[i]?.from_review;
+    if (ref) {
+      const choice = leftChoice(tx, id, ref.id, ref.item);
+      if (!choice) throw new ToolRejection(invalidReviewChoice);
+      // A file judgement supplies no confidence. Treat it conservatively on a later raise.
+      known.set(row.n, {
+        n: row.n,
+        why: reviewChoiceWhy(ref.id, ref.item),
+        sure: 0,
+        touches: choice.touches,
+        missing: choice.missing,
+      });
+      continue;
+    }
+    const prior = previous ?? returned.findLast((q) => q.question === row.question);
+    if (prior) {
+      row.deputy = { ...(row.deputy ?? { state: 'left', why: null, sure: null }), again: prior.n };
+      patchQuestion(tx, id, row.n, { deputy: row.deputy });
+    }
+  }
+  if (known.size)
+    settleGroups(
+      ctx,
+      tx,
+      id,
+      level,
+      rows.filter((q) => known.has(q.n)),
+      known,
+    );
+  const asked = rows.filter((row) => pendingJudgement(row) && !known.has(row.n));
+  return askDeputy(ctx, tx, id, asked, entry) && level !== 'off' ? DEPUTY_LOOKS : '';
 }
 
 export function proposeQuestionsTool(ctx: Ctx): ToolDef {
@@ -332,6 +403,7 @@ const newWorker = {
   new_task_quote: quote,
   worktree: opt,
   new_worktree: opt,
+  repo: opt,
   cwd: opt,
   agent: z.enum(['claude', 'codex', 'agy', 'pi']).optional(),
   provider: z.enum(['subscription', 'api']).optional(),
@@ -404,7 +476,7 @@ function worktreeOf(ctx: Ctx, tx: Tx, coordinator: CoordinatorRow, a: NewWorkerA
   if ([a.worktree, a.new_worktree, a.cwd].filter((place) => place !== undefined).length > 1)
     refuse({ kind: 'worktree_place' });
   if (made) return made.row;
-  const maker = { coordinator, by: ROUTER };
+  const maker = { coordinator, by: ROUTER, repo: a.repo };
   if (a.worktree !== undefined) return usableWorktree(ctx, tx, maker, a.worktree);
   if (a.cwd === undefined) return;
   let root: WorktreeRow | undefined;
@@ -434,35 +506,49 @@ function openWorkerTool(ctx: Ctx): ToolDef {
   };
 }
 
+function warning(tx: Tx, id: string, task?: string) {
+  return task ? assignmentWarning(task, taskBlockers(tx, id).get(task)) : '';
+}
+
 const openWorkerCall = (ctx: Ctx) =>
   tool(
     'open_worker',
     newWorker,
     (tx, { caller, coordinator, seq }, a, prepared) => {
       const id = caller.coordinatorId;
-      const made = prepared as MadeWorktree | undefined;
-      const worktree = worktreeOf(ctx, tx, coordinator, a, made);
+      const { made, repo } = (prepared ?? {}) as { made?: MadeWorktree; repo?: string };
+      const worktree = worktreeOf(ctx, tx, coordinator, { ...a, repo }, made);
       const { input, task, created, args } = workerInput(ctx, tx, id, a, seq);
       if (made) recordTask(tx, made.row, input.task);
       const { worker } = openWorker(ctx, tx, id, { ...input, worktree }, seq, workerComposer(tx, id, ctx.host));
       const only = worker.readOnly && worker.agent !== 'claude' ? worker.agent : undefined;
       return {
-        text: [workerOpened(a.name, only, created?.task), ...(made ? [madeText(made)] : [])].join(' '),
+        text:
+          [workerOpened(a.name, only, created?.task), ...(made ? [madeText(made)] : [])].join(' ') +
+          warning(tx, id, task),
         links: [a.name, ...(task ? [task] : [])],
         ...(a.quote || created ? { args } : {}),
       };
     },
     NEW_WORKER_WORDS,
     {
-      waits: (a) => a.new_worktree !== undefined,
+      waits: (a) => a.new_worktree !== undefined || a.repo !== undefined,
       // What can be told before is told before: a worktree made for a Worker that is not opened stays.
       async prepare({ coordinator }, a) {
-        const maker = { coordinator, by: ROUTER };
+        if (a.repo !== undefined && a.new_worktree === undefined && a.worktree === undefined)
+          refuse({ kind: 'worktree_repo_place' });
+        const repo = await resolveRepo(ctx, coordinator, a.repo);
+        if (a.new_worktree === undefined) return { ok: true, value: { repo } };
+        const maker = { coordinator, by: ROUTER, repo };
         const request = { name: a.new_worktree! };
         worktreeOf(ctx, ctx.db, coordinator, a);
         checkRequest(ctx, maker, request);
         tryOut(ctx, (tx) => workerToOpen(ctx, tx, coordinator.id, workerInput(ctx, tx, coordinator.id, a, 0).input));
-        return { ok: true, value: await makeWorktree(ctx, maker, request), stands: worktreeStands(request.name) };
+        return {
+          ok: true,
+          value: { made: await makeWorktree(ctx, maker, request) },
+          stands: worktreeStands(request.name),
+        };
       },
     },
   );
@@ -473,14 +559,15 @@ export function workTools(ctx: Ctx): ToolDef[] {
     tool(
       'ask_user',
       {
-        questions: group.optional(),
+        questions: routerGroup.optional(),
+        again: questionId.optional(),
         release: z.array(questionId).min(1).max(QUESTION_LIMIT).optional(),
         for_worker: opt,
       },
       (tx, { caller, seq, attempt }, a) => {
         const id = caller.coordinatorId;
         if (a.release) {
-          if (a.questions || a.for_worker !== undefined) refuse({ kind: 'question_mode' });
+          if (a.questions || a.again || a.for_worker !== undefined) refuse({ kind: 'question_mode' });
           const refs = releaseQuestions(tx, id, a.release.map(num), seq, ctx.now(), (db, sid, item) =>
             ctx.router.inputDelivered(db, sid, item),
           );
@@ -490,13 +577,14 @@ export function workTools(ctx: Ctx): ToolDef[] {
         const worker = a.for_worker === undefined ? undefined : workerRow(tx, id, a.for_worker);
         if (a.for_worker !== undefined) {
           if (!worker) refuse({ kind: 'unknown_worker' });
+          if (isBtw(worker)) refuse({ kind: 'unknown_worker' });
           if (isDeputy(worker)) refuse({ kind: 'deputy_worker' });
           if (worker.status !== 'active') refuse({ kind: 'archived_worker' });
         }
         const refs = askQuestions(
           tx,
           id,
-          a.questions,
+          a.questions.map(({ from_review: _, ...input }) => input),
           a.for_worker ?? null,
           seq,
           ctx.now(),
@@ -504,7 +592,10 @@ export function workTools(ctx: Ctx): ToolDef[] {
           attempt?.batch,
         );
         const reminder = pathReminder(ctx, tx, id, a.questions, refs, 'router', worker?.cwd);
-        return { text: sentences(refs.join(', '), deputyLooks(ctx, tx, id, seq), reminder), links: refs };
+        return {
+          text: sentences(refs.join(', '), deputyLooks(ctx, tx, id, seq, a.again, a.questions), reminder),
+          links: refs,
+        };
       },
     ),
     tool('cancel_question', { id: questionId, reason: string }, (tx, { caller }, a) => {
@@ -514,9 +605,22 @@ export function workTools(ctx: Ctx): ToolDef[] {
     tool(
       'request_review',
       { artifacts: artifactVersions, note: z.string().max(300).optional() },
-      (tx, { caller, seq }, a) => {
-        const { newer, shelved } = requestReview(tx, caller.coordinatorId, a, seq, ctx.now());
-        return { text: reviewRequested(a.artifacts, newer, shelved), links: a.artifacts };
+      (tx, { caller, seq, coordinator }, a) => {
+        const id = caller.coordinatorId;
+        const { newer, shelved } = requestReview(tx, id, a, seq, ctx.now());
+        const files = reviewsPlans(coordinator.autopilotLevel)
+          ? beginReviews(
+              tx,
+              id,
+              ctx.now(),
+              a.artifacts.map((ref) => parseArtifactId(ref)!.n),
+            )
+          : [];
+        if (files.length) askDeputy(ctx, tx, id, [], seq, files);
+        return {
+          text: sentences(reviewRequested(a.artifacts, newer, shelved), files.length ? DEPUTY_REVIEWS : ''),
+          links: a.artifacts,
+        };
       },
       { note: 'reviewNote' },
     ),
@@ -540,7 +644,7 @@ export function workTools(ctx: Ctx): ToolDef[] {
         const result = messageWorker(ctx, tx, id, { ...args, task: optionalNum(a.task) }, seq, workerMessage);
         if ('refusal' in result) return { committedRefusal: result.refusal };
         return {
-          text: workerMessaged(a.name, result.working),
+          text: workerMessaged(a.name, result.working) + warning(tx, id, a.task),
           links: [a.name, ...(a.task ? [a.task] : [])],
           ...(quote && { args }),
         };
@@ -561,7 +665,7 @@ export function workTools(ctx: Ctx): ToolDef[] {
       const left = worktreesOfWorker(tx, coordinatorRow(tx, caller.coordinatorId)!, a.name);
       return {
         text:
-          workResult('archived', tasks) +
+          workResult('archived', tasks, taskBlockers(tx, caller.coordinatorId)) +
           openQuestionReminder(refs) +
           worktreesLeft(left.map((row) => ({ name: row.name, ...gitOf(row) }))),
         links: [a.name, ...tasks, ...refs],
@@ -585,19 +689,26 @@ export function workTools(ctx: Ctx): ToolDef[] {
           { status: a.status, note: a.note, approvalEntry: entrySeq(a.approval_entry ?? '') },
           ctx.now(),
         ).map(taskId);
-        return { text: workResult('ready', ready), links: [a.id, ...ready] };
+        return { text: workResult('ready', ready, taskBlockers(tx, caller.coordinatorId)), links: [a.id, ...ready] };
       },
     ),
     tool(
       'open_flag',
-      { title: string, impact: string, blocking: z.boolean(), state: opt, links: z.array(string).optional() },
+      {
+        title: string,
+        impact: string,
+        blocking: z.boolean(),
+        can_act_now: z.boolean().optional(),
+        state: opt,
+        links: z.array(string).optional(),
+      },
       (tx, { caller, seq }, a) => {
         const entryRefs = (a.links ?? []).filter(isEntryId);
         const missing = missingIds(tx, caller.coordinatorId, entryRefs);
         if (missing.length) reject({ kind: 'not_found', ids: missing });
         const flag = openFlag(tx, caller.coordinatorId, { ...a, at: ctx.now(), entry: seq });
         const id = 'F' + flag.n;
-        return { text: id, links: [id] };
+        return { text: a.can_act_now === undefined ? flagResult(id, !!flag.canActSince, true) : id, links: [id] };
       },
     ),
     tool(
@@ -606,6 +717,7 @@ export function workTools(ctx: Ctx): ToolDef[] {
         id: z.string().regex(/^F[1-9]\d*$/),
         impact: opt,
         blocking: z.boolean().optional(),
+        can_act_now: z.boolean().optional(),
         state: opt,
         checking: z.boolean().optional(),
         status: z.literal('closed').optional(),
@@ -613,7 +725,10 @@ export function workTools(ctx: Ctx): ToolDef[] {
       (tx, { caller, seq }, a) => {
         const { id, ...patch } = a;
         updateFlag(tx, caller.coordinatorId, num(id), patch, ctx.now(), seq);
-        return { text: id, links: [id] };
+        const f = flagRow(tx, caller.coordinatorId, num(id))!;
+        const hint =
+          patch.can_act_now === undefined && f.status === 'open' && f.shelvedEntry === null && f.reportedEntry === null;
+        return { text: hint ? flagResult(id, !!f.canActSince, patch.blocking !== undefined) : id, links: [id] };
       },
     ),
   ];

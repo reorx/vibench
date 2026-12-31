@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@vibench/test-kit';
 import { claude } from '@vibench/sessions/testing';
-import { CLOCKS, type Clock } from '../src/clocks/index.ts';
+import { HOST_CLOCKS, CLOCKS, type Clock } from '../src/clocks/index.ts';
 import { setIdleReminded, setQuiet } from '../src/store.ts';
 import { changeFacts } from './support/facts.ts';
 import { ScriptedRouter } from './support/scripted-router.ts';
@@ -25,19 +25,21 @@ function probes(throws: (name: string, id: string) => boolean = () => false) {
 }
 
 describe('the round of clocks', () => {
-  it('runs them in order: reminders, stalls, waits for background tasks, idle Workers, the deputy, Questions, the quiet, the Tasks, the Flags, the files, the quota', () => {
+  it('runs them in order: reminders, stalls, waits for background tasks, idle Workers, the deputy, the quiet, the Tasks, the Flags, the files, the quota', () => {
+    expect(HOST_CLOCKS.map((clock) => clock.name)).toEqual(['questions']);
     expect(CLOCKS.map((clock) => clock.name)).toEqual([
       'reminders',
       'stall',
       'wait',
       'idle',
+      'autopilot',
       'deputy',
-      'questions',
       'quiet',
       'taskCheck',
       'flagCheck',
       'fileCheck',
       'quotaAlert',
+      'btwArchive',
     ]);
   });
 
@@ -97,13 +99,14 @@ describe('the round of clocks', () => {
       'reminders',
       'wait',
       'idle',
+      'autopilot',
       'deputy',
-      'questions',
       'quiet',
       'taskCheck',
       'flagCheck',
       'fileCheck',
       'quotaAlert',
+      'btwArchive',
     ]);
     expect(runs.filter((run) => run.id === two).map((run) => run.name)).toEqual(CLOCKS.map((clock) => clock.name));
     expect(w.logs.filter((line) => line.level === 'error')).toEqual([
@@ -115,6 +118,40 @@ describe('the round of clocks', () => {
     ]);
   });
 
+  it('runs the host clock once after both deputies and rolls back its failure alone', async () => {
+    const order: string[] = [];
+    const w = await scripted({
+      clockEveryMs: 0,
+      clocks: [
+        {
+          name: 'deputy',
+          run(_ctx, tx, id) {
+            order.push(id);
+            setQuiet(tx, id, { quietCount: 1 });
+          },
+        },
+      ],
+      hostClocks: [
+        {
+          name: 'questions',
+          run(_ctx, tx) {
+            order.push('host');
+            setQuiet(tx, order[0]!, { quietCount: 2 });
+            throw new Error('questions broke');
+          },
+        },
+      ],
+    });
+    const ids = [w.create(), w.create()];
+    await w.tick();
+    expect(order.slice(0, 2).sort()).toEqual(ids.sort());
+    expect(order.slice(2)).toEqual(['host']);
+    expect(w.coordinator(order[0]!).quietCount).toBe(1);
+    expect(w.logs.filter((line) => line.level === 'error')).toMatchObject([
+      { message: 'a host clock failed', fields: { clock: 'questions', error: 'Error: questions broke' } },
+    ]);
+  });
+
   it('undoes what the clock that threw wrote, and only that', async () => {
     const w = await scripted({
       clockEveryMs: 0,
@@ -122,9 +159,9 @@ describe('the round of clocks', () => {
         name,
         run(_ctx, tx, id) {
           if (name === 'idle') setQuiet(tx, id, { quietCount: 1 });
-          if (name === 'questions') {
+          if (name === 'deputy') {
             setQuiet(tx, id, { quietEntry: 7 });
-            throw new Error('questions broke');
+            throw new Error('deputy broke');
           }
         },
       })),
@@ -145,9 +182,9 @@ describe('the round of clocks', () => {
             const workers = reads.workers(tx);
             seen.push({ clock: name, workers, reminded: workers.map(({ worker }) => worker.idleRemindedFor) });
             if (name === 'stall') setIdleReminded(tx, id, 'builder', 'written');
-            if (name === 'questions') {
+            if (name === 'deputy') {
               setIdleReminded(tx, id, 'builder', 'undone');
-              throw new Error('questions broke');
+              throw new Error('deputy broke');
             }
           },
         })),
@@ -165,22 +202,22 @@ describe('the round of clocks', () => {
       ['stall', null],
       ['wait', 'written'],
       ['idle', 'written'],
+      ['autopilot', 'written'],
       ['deputy', 'written'],
-      ['questions', 'written'],
       ['quiet', 'written'],
       ['taskCheck', 'written'],
       ['flagCheck', 'written'],
       ['fileCheck', 'written'],
       ['quotaAlert', 'written'],
+      ['btwArchive', 'written'],
     ]);
-    const [reminders, stall, wait, idle, deputy, questions, quiet, taskCheck, flagCheck, fileCheck, quotaAlert] = seen.map(
-      ({ workers }) => workers,
-    );
+    const [reminders, stall, wait, idle, autopilot, deputy, quiet, taskCheck, flagCheck, fileCheck, quotaAlert] =
+      seen.map(({ workers }) => workers);
     expect(stall).toBe(reminders);
     expect(idle).toBe(wait);
+    expect(autopilot).toBe(idle);
     expect(deputy).toBe(idle);
-    expect(questions).toBe(idle);
-    expect(quiet).not.toBe(questions);
+    expect(quiet).not.toBe(deputy);
     expect(taskCheck).toBe(quiet);
     expect(flagCheck).toBe(quiet);
     expect(fileCheck).toBe(quiet);

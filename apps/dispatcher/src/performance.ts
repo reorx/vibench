@@ -73,8 +73,9 @@ export class DevicePerformance {
     log: Logger,
     now?: () => number,
     private readonly sampler = new Sampler({ continuous: false }),
+    monotonic = now,
   ) {
-    this.watch = new StallWatch(log, now);
+    this.watch = new StallWatch(log, monotonic);
     this.files = new PerfFiles({
       dir,
       owner: 'device',
@@ -118,8 +119,8 @@ export class DevicePerformance {
   }
 
   /** Bind the watch to this command without carrying a timing context into the long-lived agent callbacks. */
-  begin(command: Command, received: number) {
-    const op = this.recorder.begin('command', command.name, undefined, received);
+  begin(command: Command, received: number, started: number) {
+    const op = this.recorder.begin('command', command.name, undefined, received, started);
     const end = this.watch.begin(command.name, false, op);
     const from = op.elapsed();
     op.span('queue', 0, from);
@@ -197,7 +198,7 @@ export class DevicePerformance {
     this.watch.stop();
     await this.sampler.close();
     this.startup.finish(true);
-    this.recorder.close(this.metrics());
+    await this.recorder.close(this.metrics());
     await this.files.flush();
   }
 }

@@ -72,21 +72,19 @@ export function IssueDrawer({ id, scope, onTag, onOpen, onClose }: IssueDrawerPr
     const root = sheet.current?.closest('.dk');
     const previous = opener.current;
     onClose();
-    // W2 may be moving the left panel out of inert in the same commit.
+    // The page behind is still inert in this commit.
     requestAnimationFrame(() => {
       if (!root?.isConnected || root.querySelector('.dk-issue-sheet')) return;
       const row = previous?.isConnected
         ? previous
         : root.querySelector<HTMLElement>('[data-issue-row="' + CSS.escape(id) + '"]');
-      const target = row ?? root.querySelector<HTMLElement>('.dk-issues');
-      const rail = root.querySelector<HTMLElement>('.dk-left .dk-rail');
-      (target?.closest('[inert]') ? rail : target)?.focus({ preventScroll: true });
+      (row ?? root.querySelector<HTMLElement>('.dk-issues'))?.focus({ preventScroll: true });
     });
   }
 
   return (
     <div className="dk-issue-overlay">
-      <button tabIndex={-1} aria-label="返回中栏" className="dk-issue-veil" onClick={close} />
+      <button tabIndex={-1} aria-label="关闭 Issue 详情" className="dk-issue-veil" onClick={close} />
       <section ref={sheet} className="dk-issue-sheet" role="dialog" aria-label="Issue 详情" tabIndex={-1}>
         <header className="dk-head">
           <strong>Issue</strong>

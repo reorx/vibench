@@ -111,6 +111,9 @@ async function host(options: { local?: Files; released?: Files; base?: string; s
     version: VERSION,
     update: { channel: options.released || options.stable ? 'stable' : 'local', check: false, url: 'https://app.vibench.dev/release.json' },
     deviceBinariesDir: dir,
+    // Never serve the checkout's compiled binaries for the host platform.
+    cliBinary: join(dir, 'vibench'),
+    dispatcherBinary: join(dir, 'vibench-dispatcher'),
     devicesManifest: join(dir, 'devices.json'),
     deviceDownloadBase: options.base ?? 'https://downloads.invalid',
   });

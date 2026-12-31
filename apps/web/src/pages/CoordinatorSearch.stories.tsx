@@ -4,7 +4,7 @@ import { paths } from '@/app/paths.ts';
 import { storyRouter } from '@/storybook/route.ts';
 import { sync } from '@/storybook/runtime.ts';
 import { FIRST_WORDS, SEARCH_ID, searchWorld } from '@/storybook/scenes/coordinator-search.ts';
-import { CoordinatorsPage } from './CoordinatorsPage.tsx';
+import { CoordinatorPage } from './CoordinatorPage.tsx';
 
 // 搜索消息（kb/docs/coordinator/ui/02-work.md「搜索消息」）：在整个历史里找一句话并跳过去。场景里要找的话都在
 // 打开时还没读到的那一段。搜索的规则在 lib/coordinator-search.ts 的测试和假 Server 的对照测试里，这里只看页面走得通。
@@ -12,10 +12,10 @@ import { CoordinatorsPage } from './CoordinatorsPage.tsx';
 const meta = {
   title: 'Coordinator/搜索消息',
   id: 'coordinator-search',
-  component: CoordinatorsPage,
+  component: CoordinatorPage,
   parameters: { url: paths.coordinator(SEARCH_ID), world: searchWorld() },
   globals: { viewport: { value: 'wide', isRotated: false } },
-} satisfies Meta<typeof CoordinatorsPage>;
+} satisfies Meta<typeof CoordinatorPage>;
 export default meta;
 type Story = StoryObj<typeof meta>;
 

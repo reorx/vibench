@@ -1,0 +1,117 @@
+/* Around the main pages of a phone (PhoneShell.tsx): the top row, a list or a page, and the bar over its lower end. */
+.mn.ph {
+  --ph-ground: #f2f2f1;
+  --ph-foot: max(10px, env(safe-area-inset-bottom, 0px));
+  position: relative;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--ph-ground);
+  -webkit-tap-highlight-color: transparent;
+}
+[data-theme='dark'] .mn.ph { --ph-ground: #151515; }
+/* What shows past the ends when it is pulled. */
+body:has(.mn.ph) { background: #f2f2f1; }
+[data-theme='dark'] body:has(.mn.ph) { background: #151515; }
+
+.crd.dk.sb.ph-top { flex-direction: row; align-items: center; gap: 4px; height: 52px; padding: 0 10px; }
+.ph-space { flex: none; height: 52px; }
+.ph-top > .grow { flex: 1; }
+.crd.ph-top :is(.sb-nv, .sb-ib) { width: 48px; height: 40px; border-radius: 20px; }
+.crd.ph-top .sb-ib { width: 40px; }
+.crd.ph-top .sb-ib .dk-dot { top: 8px; right: 7px; }
+.crd.dk.sb.ph-chips { flex-flow: row wrap; height: auto; gap: 6px; padding: 0 12px 8px; }
+.crd.dk.sb.ph-chips:not(:has(button, a)) { display: none; }
+
+/* A page */
+.ph-sheet { position: relative; flex: 1; min-height: 0; overflow: hidden; border-radius: 18px 18px 0 0; background: #fff; box-shadow: 0 0 4px rgb(0 0 0 / 5%); }
+[data-theme='dark'] .ph-sheet { background: #1e1e1e; }
+
+/* A list */
+.crd.dk.sb.ph-list {
+  display: block;
+  flex: 1;
+  padding: 0 10px calc(var(--ph-foot) + 84px);
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  -webkit-mask: none;
+  mask: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+}
+.ph-list .sb-rows { min-height: 0; padding: 0; }
+.ph-list .sb-sec { height: 36px; margin-top: 8px; font-size: 13.5px; }
+.ph-list .sb-rows > section:first-child .sb-sec { margin-top: 5px; }
+.crd.ph-list .sb-fold { gap: 5px; padding: 0 10px; }
+.crd.ph-list .sb-fold .of { padding-left: 8px; }
+.ph-list .sb-fold > svg { opacity: 1; }
+.ph-list .sb-sec > .sb-n { margin-right: 7px; }
+.ph-list .sb-r { height: 44px; border-radius: 10px; font-size: 15.5px; }
+.crd.ph-list .sb-r > .sb-hit { gap: 10px; padding: 0 10px; }
+.ph-list .sb-r .mute-mark { margin-left: -3px; }
+.ph-list .sb-r .sb-hit > .sb-n { margin-right: -2px; }
+.crd.ph-list .sb-hit { -webkit-touch-callout: none; }
+.sb.ph-list :is(.sb-r, .sb-td) .when { width: 42px; font-size: 13px; }
+.sb.ph-list .sb-r.ended:has(> .ph-act) .when { width: auto; }
+.ph-list .sb-r:has(> .ph-act) > .sb-hit { padding-right: 88px; }
+.crd.ph-list .ph-act { position: absolute; inset: 0 0 0 auto; padding: 0 10px; font-size: 14px; color: var(--text-1); }
+.ph-list .sb-n { min-width: 20px; height: 20px; line-height: 20px; font-size: 12.5px; }
+.ph-list .sb-td { border-radius: 10px; font-size: 15px; line-height: 21px; }
+.crd.ph-list .sb-td > .sb-hit { gap: 10px; padding: 9px 10px; }
+.ph-list .sb-td .sb-st { margin-top: 2px; }
+.crd.ph-list .sb-td .who { font-size: 13px; line-height: 19px; }
+.ph-list .sb-none { padding: 14px 10px; font-size: 14.5px; line-height: 22px; }
+.ph-list :is(.sb-err, .sb-rows > .sb-err) { padding: 4px 10px 8px; font-size: 13.5px; line-height: 20px; }
+.crd.ph-list .dk-read { padding: 8px 9px; }
+.ph-list .sb-wait { gap: 34px; padding: 22px 10px; }
+/* A dragged project's name above the finger. Square: iOS fills what is outside of round corners with white. */
+.ph-list .ph-lift { position: fixed; z-index: -1; top: 0; left: 0; max-width: 60vw; padding: 10px 14px; overflow: hidden; background: var(--pop); color: var(--text-1); font-size: 15px; line-height: 20px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+/* A finger leaves no mark behind; pressed, a row answers at once. */
+.ph-list :is(.sb-r, .sb-td):is(:hover, :has(:focus-visible)):not(.cur) { background: none; }
+.ph-list :is(.sb-r, .sb-td):active:not(.cur, :has(.ph-act:active)), .ph-list .sb-r[data-busy] { background: var(--sb-row); }
+
+/* The bar */
+.crd.dk.sb.ph-bot {
+  position: absolute;
+  z-index: 5;
+  right: 12px;
+  bottom: var(--ph-foot);
+  left: 12px;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  height: 58px;
+  padding: 0;
+  pointer-events: none;
+}
+/* What scrolls under it fades into the ground. */
+.ph-bot::before { content: ''; position: absolute; inset: -26px -12px calc(var(--ph-foot) * -1); background: linear-gradient(transparent, var(--ph-ground) 62%); }
+.ph:has(> .ph-sheet:not([hidden])) .ph-bot::before { background: linear-gradient(transparent, #fff 62%); }
+[data-theme='dark'] .ph:has(> .ph-sheet:not([hidden])) .ph-bot::before { background: linear-gradient(transparent, #1e1e1e 62%); }
+.ph-bot > * { position: relative; pointer-events: auto; }
+.ph-tabs { display: flex; width: calc(100% - 120px); height: 58px; margin-right: auto; padding: 4px; border-radius: 29px; background: var(--pop); box-shadow: var(--shadow); }
+.crd .ph-tabs > button { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 1px; min-width: 0; border-radius: 25px; font-size: 11.5px; line-height: 15px; font-weight: 500; color: var(--text-3); touch-action: manipulation; }
+.crd .ph-tabs > button[aria-selected='true'] { background: var(--fill); color: var(--text-1); font-weight: 600; }
+.ph-tabs .ph-ic { position: relative; }
+.ph-tabs .sb-n { position: absolute; top: -4px; left: calc(50% + 7px); min-width: 17px; height: 17px; padding: 0 4px; font-size: 11px; line-height: 17px; box-shadow: 0 0 0 2px var(--pop); }
+.ph-tabs [aria-selected='true'] .sb-n { box-shadow: 0 0 0 2px var(--fill); }
+.crd .ph-rd { display: grid; flex: none; place-items: center; width: 52px; height: 52px; border-radius: 26px; background: var(--pop); box-shadow: var(--shadow); color: var(--text-2); touch-action: manipulation; }
+.crd :is(.ph-rd, .ph-tabs > button, .ph-top a, .ph-top button):active { opacity: 0.6; }
+[data-theme='dark'] .crd.ph-bot { --pop: #2a2a2a; --fill: #3a3a3a; }
+/* An Issue over the page has actions of its own down there. */
+.ph:has(.dk-issue-overlay) .ph-bot { display: none; }
+.ph-note { position: absolute; z-index: 6; right: 0; bottom: calc(var(--ph-foot) + 70px); left: 0; display: flex; justify-content: center; pointer-events: none; }
+.ph-note > span { max-width: 90%; padding: 8px 14px; border-radius: 9px; background: #2b2b2b; color: #fff; font-size: 13.5px; line-height: 20px; }
+[data-theme='dark'] .ph-note > span { background: #e6e6e6; color: #1b1b1b; }
+
+/* What a held row opens, in a sheet from below. */
+.ph-menu { display: flex; flex-direction: column; margin: 0 -8px; }
+.ph-menu > button, .ph-menu > [role='group'] > button { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 0 10px; border-radius: 12px; font-size: 16px; text-align: left; }
+.ph-menu button:active { background: var(--muted); }
+.ph-menu button:disabled { opacity: 0.5; }
+.ph-menu svg { flex: none; color: var(--muted-foreground); }
+.ph-menu small { margin-left: auto; font-size: 13.5px; color: var(--muted-foreground); }
+.ph-say { font-size: 15px; line-height: 23px; overflow-wrap: anywhere; }
+.ph-say + .ph-say { margin-top: 8px; color: var(--muted-foreground); }
+.ph-yesno { display: flex; gap: 10px; }
+.ph-yesno > button { flex: 1; height: 46px; border-radius: 12px; background: var(--muted); font-size: 16px; font-weight: 500; }
+.ph-yesno > .yes { background: var(--foreground); color: var(--background); }

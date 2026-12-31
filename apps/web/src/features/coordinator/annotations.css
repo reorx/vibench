@@ -154,6 +154,7 @@
 .an-group.whole-file > .an-strip { margin-top: 8px; }
 
 /* ── The phone: the sheets. ── */
+.an-sheet { border-radius: 18px 18px 0 0; }
 .an-sheet [data-slot='sheet-header'] { gap: 8px; padding: 10px 5px 4px 16px; }
 .an-sheet [data-slot='sheet-title'] { font-size: 17px; font-weight: 600; line-height: 24px; }
 .an-sheet .an-shut { display: grid; flex: none; place-items: center; width: 40px; height: 40px; color: var(--muted-foreground); }

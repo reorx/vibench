@@ -409,6 +409,44 @@ it.each([1, 30001])('a working Claude session pauses for %i ms and resumes itsel
   expect(w.batches(id)).toHaveLength(batches);
   expect(workerState(w.sessions.get(sessionId)!, w.clock.now().toISOString()).state).toBe('working');
 });
+it.each([
+  ['started', false],
+  ['completed', true],
+] as const)('after a device crash, request only missing Codex inputs (steer %s)', async (_, recorded) => {
+  const { w, id, sessionId, append, records } = await setup(new ScriptedRouter(), 'codex');
+  w.device.emit(sessionId, codex.started());
+  await w.settle();
+  w.device.emit(sessionId, codex.turnStarted());
+  const echo = (method: string, index: number) => {
+    const { inputId: clientId, text } = w.inputs(id, sessionId)[index]!;
+    const item = { type: 'userMessage', id: 'item-' + index, clientId, content: [{ type: 'text', text }] };
+    const params = { threadId: 'codex-thread', turnId: 'turn-1', item };
+    w.device.emit(sessionId, { name: 'session.message', payload: { message: { method, params } } });
+  };
+  echo('item/started', 0);
+  echo('item/completed', 0);
+  await w.settle();
+  const second = append();
+  w.db.transaction((tx) =>
+    messageWorker(testCtx(w), tx, id, { name: 'builder', message: 'and this' }, second, workerInput.message),
+  );
+  await w.settle();
+  echo('item/started', 1);
+  if (recorded) echo('item/completed', 1);
+  await w.settle();
+  w.device.crash();
+  w.device.connect(w.sessions);
+  await w.settle();
+  w.device.emit(sessionId, codex.started());
+  await w.settle();
+  expect(
+    records()
+      .filter((row) => row.expects === 'act')
+      .map((row) => row.links),
+  ).toEqual(recorded ? [] : [['builder', 'E:' + second]]);
+  expect(w.batches(id)).toHaveLength(recorded ? 0 : 1);
+  expect(w.inputs(id, sessionId).map((input) => input.text)).toEqual(['go', 'and this', 'resume']);
+});
 it('attributes neither Codex instruction when the second arrives mid-turn', async () => {
   const { w, id, sessionId, append, records } = await setup(new ScriptedRouter(), 'codex');
   w.device.emit(sessionId, codex.started());

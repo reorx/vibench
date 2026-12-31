@@ -116,7 +116,11 @@ it('is on the summary, the Deck’s row and what waits, and sent to the other pa
   const answer = await mute(server, id, { until });
   expect(answer.body.summary.noticeMute).toEqual(set);
   await stream.waitForEvent('deck.changed', (event) => event.coordinatorId === id);
-  const updated = await stream.waitForEvent('coordinator.updated', (event) => event.summary.id === id);
+  // The question's update can arrive after ready, before the mute.
+  const updated = await stream.waitForEvent(
+    'coordinator.updated',
+    (event) => event.summary.id === id && event.rev >= answer.body.rev,
+  );
   expect(updated.summary.noticeMute).toEqual(set);
   expect(await read()).toEqual({ mutes: [set, set, set], rest: before.rest });
   // Over, it is still given as it was set.

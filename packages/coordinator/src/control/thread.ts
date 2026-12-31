@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNotNull, isNull, lt, ne, or, type SQL } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, lt, ne, or, sql, type SQL } from 'drizzle-orm';
 import { replyLookupKey } from '../files/reply-files.ts';
 import { waitingEntry } from '../entries.ts';
 import type { Ctx } from '../context.ts';
@@ -51,7 +51,13 @@ export function pendingForRouter(ctx: Ctx, tx: Tx, coordinatorId: string): Pendi
     tx
       .select({ seq: crdEntries.seq })
       .from(crdEntries)
-      .where(and(eq(crdEntries.coordinatorId, coordinatorId), waitingEntry()))
+      .where(
+        and(
+          eq(crdEntries.coordinatorId, coordinatorId),
+          waitingEntry(),
+          sql`json_extract(${crdEntries.content}, '$.btw') is null`,
+        ),
+      )
       .orderBy(asc(crdEntries.seq))
       .limit(1)
       .get()?.seq ?? null;

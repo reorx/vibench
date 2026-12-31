@@ -4,6 +4,7 @@ import {
   emptyBroadcast,
   fillStart,
   mentionCandidates,
+  mentionedAtStart,
   mentionQuery,
   mentionWorker,
   slashCandidates,
@@ -106,6 +107,7 @@ describe('slashCandidates：开头的 / 列出 /recap、/overview，打完整了
     expect(slashCandidates('/', 1)).toEqual([
       { name: '/recap', about: '总结你上次发消息之后的事。后面可以写从什么时候开始' },
       { name: '/overview', about: '看所有工作现在各到哪了、在等谁。后面可以写侧重看什么' },
+      { name: '/btw', about: '顺便问一句，不打断 Coordinator。后面写要问的问题' },
       { name: '/broadcast_model', about: '调整所有开着的 Coordinator 的模型。后面写改动要求，确认后才广播' },
     ]);
     expect(names('/broad')).toEqual(['/broadcast_model']);
@@ -115,7 +117,7 @@ describe('slashCandidates：开头的 / 列出 /recap、/overview，打完整了
   });
 
   it('只列给出的几个：还没说过话时没有 /recap', () => {
-    expect(names('/')).toEqual(['/recap', '/overview', '/broadcast_model']);
+    expect(names('/')).toEqual(['/recap', '/overview', '/btw', '/broadcast_model']);
     expect(slashCandidates('/', 1, new Set(['overview'])).map(({ name }) => name)).toEqual(['/overview']);
     expect(slashCandidates('/', 1, new Set())).toEqual([]);
   });
@@ -151,4 +153,24 @@ describe('slashCandidates：开头的 / 列出 /recap、/overview，打完整了
     expect(fillStart('/re', '/recap')).toEqual({ text: '/recap ', caret: 7 });
     expect(fillStart('/re 从昨天', '/recap')).toEqual({ text: '/recap 从昨天', caret: 7 });
   });
+});
+
+it('开头的 @名字：和真实的 Coordinator 读得一样', async () => {
+  const modulePath = new URL('../../../packages/coordinator/src/control/address.ts', import.meta.url).pathname;
+  const { mentionedName } = await import(modulePath);
+  const text = fc
+    .tuple(
+      fc.constantFrom('@', '@@', ' @', ''),
+      fc.oneof(
+        fc.constantFrom('search-api', 'a1', 'user', 'router', 'Search', 'x-', '9a', 'a'.repeat(33), 'b2b', '名字', ''),
+        fc.string({ maxLength: 6 }),
+      ),
+      fc.constantFrom('', ' ', '\n', '：', ' 看看', ',', '\u00a0x'),
+    )
+    .map((parts) => parts.join(''));
+  fc.assert(
+    fc.property(text, (words) => {
+      expect(mentionedAtStart(words)).toBe(mentionedName(words));
+    }),
+  );
 });

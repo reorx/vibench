@@ -7,7 +7,7 @@ import type { SessionEvent } from '@vibench/sessions';
 import { ClaudeGuard } from '../../src/agents/claude/guard.ts';
 import type { AgentDriver } from '../../src/agents/interface.ts';
 import { DriverRegistry } from '../../src/agents/registry.ts';
-import { LocalRunner } from '../../src/local-runner.ts';
+import { LocalRunner, type LocalRunnerOptions } from '../../src/local-runner.ts';
 import { createLogger, type Logger } from '../../src/log.ts';
 import { DEFAULT_DEADLINES, defaultPrivacy, type AgentDeadlines, type PrivacyOptions } from '../../src/privacy.ts';
 import { openDeviceStore } from '../../src/session-store.ts';
@@ -18,6 +18,7 @@ export interface LocalRunnerSetup {
   /** A directory of its own for the store, the guard's home, the Vibench home and the attachments. */
   dir: string;
   drivers: AgentDriver[];
+  terminal?: LocalRunnerOptions['terminal'];
   privacy?: PrivacyOptions;
   deadlines?: AgentDeadlines;
   guard?: ClaudeGuard;
@@ -36,6 +37,7 @@ export function localRunner(setup: LocalRunnerSetup) {
     deviceId: DEVICE,
     db: store.db,
     drivers: new DriverRegistry(setup.drivers),
+    terminal: setup.terminal,
     guard,
     log,
     privacy: setup.privacy ?? { ...defaultPrivacy(join(dir, 'home'), {}), locations: [] },

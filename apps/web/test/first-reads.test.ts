@@ -17,6 +17,8 @@ import '../src/app/runtime.ts';
 
 vi.mock('@/pages/coordinator-routes.ts', () => ({}));
 vi.mock('@/features/deck/DeckPage.tsx', () => ({}));
+vi.mock('@/features/sidebar/Sidebar.tsx', () => ({}));
+vi.mock('@/features/sidebar/PhoneShell.tsx', () => ({}));
 
 interface Asked {
   method: string;
@@ -45,7 +47,7 @@ function storage(): Storage {
 }
 
 /** Opens the app at `address` as the Mac's own page. Nothing answers until the test does. */
-async function open(address: string, { phone = false } = {}) {
+async function open(address: string, { phone = false, sessionStorage = storage() } = {}) {
   const { pathname, search } = new URL(address, 'http://localhost');
   const asked: Asked[] = [];
   const sources: Source[] = [];
@@ -53,7 +55,7 @@ async function open(address: string, { phone = false } = {}) {
     location: { pathname, search },
     history: { replaceState: () => undefined },
     localStorage: storage(),
-    sessionStorage: storage(),
+    sessionStorage,
     matchMedia: (query: string) => ({ matches: query === '(min-width: 768px)' && !phone }),
   });
   vi.stubGlobal('window', page);
@@ -88,7 +90,7 @@ async function open(address: string, { phone = false } = {}) {
     },
   );
   const runtime = await import('../src/app/runtime.ts');
-  const { coordinatorCode, deckCode } = await import('../src/app/first-reads.ts');
+  const { coordinatorCode, deckCode, phoneCode, sidebarCode } = await import('../src/app/first-reads.ts');
   const location = { pathname, search };
   const went: string[] = [];
   runtime.routerRef.current = {
@@ -118,7 +120,8 @@ async function open(address: string, { phone = false } = {}) {
   const ready = () => say({ type: 'ready', streamId: 'str_1', versions: PAGE_DISCOVERY });
   const waiting = () => asked.map(({ method, url }) => `${method} ${url}`);
   /** The page code here already. */
-  const downloaded = () => [...(coordinatorCode.here ? ['coordinators'] : []), ...(deckCode.here ? ['deck'] : [])];
+  const codes = { coordinators: coordinatorCode, deck: deckCode, phone: phoneCode, sidebar: sidebarCode };
+  const downloaded = () => Object.entries(codes).flatMap(([name, code]) => (code.here ? [name] : []));
   return { ...runtime, downloaded, asked, sources, went, take, answer, say, ready, waiting };
 }
 
@@ -128,7 +131,6 @@ async function settle(): Promise<void> {
 }
 
 const row = (title: string): CoordinatorSummary => summaryOf(HERE, { title });
-const list = (rev: number, title: string) => ({ rev, coordinators: [row(title)] });
 const overview = (rev: number, title: string, lastSeq = 1) =>
   overviewView(detailOf(row(title), { rev, lastSeq, stableSeq: lastSeq }));
 const thread = (rev: number, words: string[]) => ({
@@ -143,7 +145,11 @@ const thread = (rev: number, words: string[]) => ({
 
 const OPENING = ['GET /api/version', 'GET /api/auth/me'];
 const WORK = `/api/coordinators/${HERE}`;
-const DECK = ['projects', 'stats', 'attention', 'coordinators', 'issues?group=open'].map((name) => `/api/deck/${name}`);
+const SIDEBAR = ['attention', 'coordinators', 'layout'].map((name) => `/api/deck/${name}`);
+const DECK = [
+  ...SIDEBAR,
+  ...['projects', 'start-settings', 'stats', 'issues?group=open'].map((name) => `/api/deck/${name}`),
+];
 
 beforeEach(() => {
   vi.resetModules();
@@ -153,31 +159,75 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it('同版本整页打开通知、返回、手动刷新，没发的字只还一份，断开后不写回', async () => {
+  const sessionStorage = storage();
+  const load = async (address: string) => {
+    vi.resetModules();
+    return open(address, { phone: true, sessionStorage });
+  };
+  const work = '/coordinators/' + HERE;
+  const first = await load(work);
+  await first.answer('/api/version', PAGE_DISCOVERY);
+  first.coordinatorDrafts.edit(HERE, '  先看窄屏\n');
+  for (const address of [
+    `/notification?host=local&version=${PAGE_DISCOVERY.apiVersion}&coordinator=crd_2&question=2`,
+    work,
+    work,
+  ]) {
+    window.dispatchEvent(new Event('pagehide'));
+    const page = await load(address);
+    expect(page.coordinatorDrafts.get(HERE).text).toBe('  先看窄屏\n');
+    expect(page.drafts.peek('coordinators', (value) => value)).toBeUndefined();
+  }
+  const current = await import('../src/app/runtime.ts');
+  current.drafts.keep('message', () => '旧主机');
+  current.forgetHost();
+  window.dispatchEvent(new Event('pagehide'));
+  expect(sessionStorage.getItem('vibench:reload-drafts')).toBeNull();
+});
+
 describe('打开页面：什么都没回答之前就都发出去了', () => {
   it.each([
-    ['手机首页', '/', true, 'coordinators', ['/api/coordinators', '/api/projects']],
+    ['手机上打开就是列表', '/', true, ['phone'], [...SIDEBAR, '/api/deck/projects']],
     [
-      '手机上的项目地址（也是首页列表）',
+      '手机首页',
+      '/deck',
+      true,
+      ['deck', 'phone'],
+      ['attention', 'projects', 'start-settings', 'stats', 'issues?group=open'].map((name) => `/api/deck/${name}`),
+    ],
+    [
+      '手机上的一个项目',
       '/projects/prj_a',
       true,
-      'coordinators',
-      ['/api/coordinators', '/api/projects'],
+      ['deck', 'phone'],
+      ['attention', 'projects', 'start-settings', 'stats?projectId=prj_a', 'issues?projectId=prj_a&group=open'].map(
+        (name) => `/api/deck/${name}`,
+      ),
     ],
-    ['桌面上新建 Coordinator', '/?new=1', false, 'coordinators', ['/api/coordinators', '/api/projects']],
-    ['桌面首页', '/', false, 'deck', DECK],
+    ['桌面上新建 Coordinator', '/?new=1', false, ['deck', 'sidebar'], DECK],
+    ['桌面首页', '/', false, ['deck', 'sidebar'], DECK],
     [
       '桌面的一个项目',
       '/projects/prj_a',
       false,
-      'deck',
+      ['deck', 'sidebar'],
       [
+        ...SIDEBAR,
         '/api/deck/projects',
-        ...['stats', 'attention', 'coordinators'].map((name) => `/api/deck/${name}?projectId=prj_a`),
+        '/api/deck/start-settings',
+        '/api/deck/stats?projectId=prj_a',
         '/api/deck/issues?projectId=prj_a&group=open',
       ],
     ],
-    ['手机工作页', `/coordinators/${HERE}?reply=3`, true, 'coordinators', [WORK, `${WORK}/thread`, '/api/projects']],
-    ['桌面工作页', `/coordinators/${HERE}/`, false, 'coordinators', [WORK, `${WORK}/thread`, '/api/projects']],
+    ['手机工作页', `/coordinators/${HERE}?reply=3`, true, ['coordinators', 'phone'], [WORK, `${WORK}/thread`, '/api/projects']],
+    [
+      '桌面工作页',
+      `/coordinators/${HERE}/`,
+      false,
+      ['coordinators', 'sidebar'],
+      [...SIDEBAR, WORK, `${WORK}/thread`, '/api/projects'],
+    ],
   ])('%s：版本、登录、推送通道、页面代码和第一份读取', async (_name, address, phone, code, reads) => {
     const t = await open(address, { phone });
 
@@ -185,7 +235,7 @@ describe('打开页面：什么都没回答之前就都发出去了', () => {
     expect(t.sources.map((source) => source.url)).toEqual([
       `/api/stream?apiVersion=${PAGE_DISCOVERY.apiVersion}&tunnelVersion=${PAGE_DISCOVERY.tunnelVersion}`,
     ]);
-    expect(t.downloaded()).toEqual([code]);
+    expect(t.downloaded()).toEqual(code);
   });
 
   it.each(['/v1/projects', '/devices', '/projects/prj_a?state=open', `/coordinators/${HERE}/report`])(
@@ -224,7 +274,7 @@ describe('版本', () => {
     const t = await open('/', { phone: true });
     const sent = t.api.markCoordinatorRead(HERE, { seq: 1 });
     await t.answer('/api/auth/me', { user: USER });
-    await t.answer('/api/coordinators', list(1, '看板'));
+    await t.answer('/api/deck/coordinators', { rows: [] });
     expect(t.waiting().filter((each) => !each.startsWith('GET'))).toEqual([]);
 
     await t.answer('/api/version', PAGE_DISCOVERY);
@@ -309,20 +359,22 @@ describe('没登录或登录过期', () => {
 });
 
 describe('第一次读取和通道就绪之间', () => {
-  it('手机首页：在途的回答留下、先显示，通道就绪之后再读一次，中间的变化显示出来', async () => {
+  it('手机的列表：在途的回答留下、先显示，通道就绪之后再读一次，中间的变化显示出来', async () => {
     const t = await open('/', { phone: true });
     await t.answer('/api/version', PAGE_DISCOVERY);
     await t.answer('/api/auth/me', { user: USER });
-    t.sync.coordinators.watchList();
+    const stop = new QueryObserver(t.queryClient, t.sync.deck.read.attention(null)).subscribe(() => undefined);
     await t.ready();
-    expect(t.waiting().filter((each) => each === 'GET /api/coordinators')).toHaveLength(1);
+    expect(t.waiting().filter((each) => each === 'GET /api/deck/attention')).toHaveLength(1);
 
-    await t.answer('/api/coordinators', list(1, '旧标题'));
-    expect(t.sync.coordinators.list()?.map((each) => each.title)).toEqual(['旧标题']);
+    const shown = () => t.queryClient.getQueryData(queryKeys.deck.attention(null));
+    await t.answer('/api/deck/attention', s.attention);
+    expect(shown()).toEqual(s.attention);
 
-    await t.answer('/api/coordinators', list(2, '新标题'));
-    expect(t.sync.coordinators.list()?.map((each) => each.title)).toEqual(['新标题']);
-    expect(t.waiting()).not.toContain('GET /api/coordinators');
+    await t.answer('/api/deck/attention', { ...s.attention, rows: [] });
+    expect(shown()).toMatchObject({ rows: [] });
+    expect(t.waiting()).not.toContain('GET /api/deck/attention');
+    stop();
   });
 
   it('工作页：全貌和 Thread 都留下，通道就绪之后各补一次', async () => {
@@ -375,22 +427,27 @@ describe('第一次读取和通道就绪之间', () => {
   });
 });
 
-it('断开主机：缓存清空，之后才到的回答不写回来', async () => {
+it.each(['断开主机', '另一个标签页退出登录'])('%s：迟到的列表不写回来，也不在新登录下重发', async (how) => {
   const t = await open('/', { phone: true });
   await t.answer('/api/version', PAGE_DISCOVERY);
   await t.answer('/api/auth/me', { user: USER });
-  await t.answer('/api/projects', { projects: [] });
-  const late = t.take('/api/coordinators');
+  await t.answer('/api/deck/projects', s.projects);
+  const late = t.take('/api/deck/coordinators');
 
-  t.forgetHost();
-  late.answer(200, list(1, '看板'));
+  if (how === '断开主机') t.forgetHost();
+  else t.loginAgain();
+  late.answer(200, { rows: [] });
   await settle();
 
-  expect(
-    t.queryClient
-      .getQueryCache()
-      .getAll()
-      .filter((query) => query.state.data !== undefined),
-  ).toEqual([]);
+  if (how === '断开主机') {
+    expect(
+      t.queryClient
+        .getQueryCache()
+        .getAll()
+        .filter((query) => query.state.data !== undefined),
+    ).toEqual([]);
+  }
+  expect(t.queryClient.getQueryData(queryKeys.deck.coordinators(null))).toBeUndefined();
   expect(t.stream.state).toBe('closed');
+  expect(t.waiting()).not.toContain('GET /api/deck/coordinators');
 });

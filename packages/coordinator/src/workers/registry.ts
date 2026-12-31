@@ -6,6 +6,7 @@ import { refuse } from '../refusal.ts';
 import type { AutoInput, InterruptResult, LaunchOptions } from '@vibench/sessions';
 import type { AgentCatalog, CoordinatorsHost, Tx } from '../host.ts';
 import { coordinatorRow, type Ctx } from '../context.ts';
+import { BTW, isBtw } from '../components/btw.ts';
 import { DEPUTY, isDeputy } from '../components/deputy.ts';
 import { availableTask, assignedWorkerTasks, followUpInput, taskWorkers } from '../components/tasks.ts';
 import type { CoordinatorRow, WorkerRow, WorktreeRow, TaskRow } from '../schema.ts';
@@ -178,7 +179,7 @@ export function workerToOpen(
   if (coordinator?.status !== 'open') refuse({ kind: 'coordinator_closed' });
   const { name, message, role } = input;
   // The deputy's name is only kept from new Workers: one that has it already is still called by it (validName).
-  if (!validName(name) || name === DEPUTY) refuse({ kind: 'invalid_name' });
+  if (!validName(name) || name === DEPUTY || name === BTW) refuse({ kind: 'invalid_name' });
   if (workerRow(tx, id, name)) refuse({ kind: 'duplicate_name' });
   if (!message.trim()) refuse({ kind: 'empty_brief' });
   const cwd = input.worktree?.path ?? input.cwd ?? coordinator.cwd;
@@ -208,7 +209,7 @@ export function workerToOpen(
   }
   const worker: WorkerRow = {
     ...newWorker({ coordinatorId: id, name, cwd, createdAt, choice }),
-    worktree: input.worktree?.name ?? null,
+    worktree: input.worktree?.repoPath === coordinator.cwd ? input.worktree.name : null,
     role: role ?? null,
     roleDescription: configured?.description ?? null,
     roleInstructions: configured?.instructions ?? null,
@@ -238,6 +239,7 @@ export function openWorker(ctx: Ctx, tx: Tx, id: string, input: NewWorker, entry
 /** The Router's to message, interrupt and archive: neither one the user has taken over nor the deputy. */
 function requireManaged(tx: Tx, id: string, name: string) {
   const worker = workerRow(tx, id, name);
+  if (worker && isBtw(worker)) refuse({ kind: 'unknown_worker' });
   if (worker && isDeputy(worker)) refuse({ kind: 'deputy_worker' });
   if (worker?.takenOverAt) refuse({ kind: 'worker_taken_over' });
 }

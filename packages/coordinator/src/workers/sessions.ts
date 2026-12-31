@@ -4,7 +4,7 @@ import type { WorkRefusal } from '@vibench/prompts';
 import { and, eq, isNull, max } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/sqlite-core';
 import { among, type AutoInput, type LaunchOptions, type SessionState } from '@vibench/sessions';
-import { notDeputy } from '../components/deputy.ts';
+import { notProgramWorker } from '../components/deputy.ts';
 import type { Ctx } from '../context.ts';
 import { OWNER, type CoordinatorsHost, type Tx } from '../host.ts';
 import {
@@ -175,7 +175,7 @@ export function workerCounts(ctx: Pick<Ctx, 'host' | 'limits'>, tx: Tx, ids: rea
     .select({ id: crdWorkers.coordinatorId, streak: crdWorkers.failStreak, session: s })
     .from(crdWorkers)
     .leftJoin(s, and(eq(s.coordinatorId, crdWorkers.coordinatorId), eq(s.name, crdWorkers.name), eq(s.n, lastN)))
-    .where(and(among(crdWorkers.coordinatorId, ids), eq(crdWorkers.status, 'active'), notDeputy()))
+    .where(and(among(crdWorkers.coordinatorId, ids), eq(crdWorkers.status, 'active'), notProgramWorker()))
     .all();
   const states = sessionStates(
     ctx.host,
@@ -269,7 +269,7 @@ export function openWorkerSession(
     claudeCredentialUserId: provider === 'api' ? coordinator.createdBy : null,
     launch: {
       ...start.launch,
-      cliEnv: host.cliAvailable?.(coordinator.deviceId) ?? false,
+      cliEnv: start.launch.cliEnv ?? host.cliAvailable?.(coordinator.deviceId) ?? false,
       claudeRuntime: agent === 'claude' ? host.claudeRuntime(coordinator.createdBy) : undefined,
     },
     observeGit: true,

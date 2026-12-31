@@ -1,16 +1,31 @@
-import { Fragment, useContext, useState, useSyncExternalStore } from 'react';
+import { Check } from 'lucide-react';
+import { Fragment, type Ref, useContext, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '../../components/ui/dropdown-menu.tsx';
 import type { CoordinatorArtifact } from '../../lib/api/types.ts';
 import {
   allCleared,
+  type ArtifactFile,
+  type ArtifactFilter,
   type ArtifactKind,
   artifactFiles,
   artifactGroups,
   artifactId,
+  artifactType,
+  filterChoices,
+  filterFiles,
+  FORMATS,
   KIND_WORDS,
   listedKind,
   newerThan,
+  nothingWords,
   storedArtifact,
   storedId,
+  TYPES,
 } from '../../lib/coordinator-artifacts.ts';
 import { pageNotes } from '../../lib/acceptance-page.ts';
 import { backWords, commentCount, unsentOf } from '../../lib/coordinator-annotations.ts';
@@ -77,54 +92,64 @@ export const unsentFocus = (unsent: ArtifactAccess['unsent'], artifact: Coordina
 const LISTED = 6;
 
 /**
- * Every file once, by time, type or submitting Worker; what waits for the user first, then what they shelved, then
- * what was submitted for them and they have not opened. Opening one shows its latest version.
+ * Every file once, by time or submitting Worker; what waits for the user first, then what they shelved. The type and
+ * the format narrow it. Opening one shows its latest version, and moves nothing.
  */
 export function ArtifactSection({
   artifacts,
   now,
   workers,
+  phone,
 }: {
   workers: readonly WorkerView[];
   artifacts: readonly CoordinatorArtifact[];
   now: Date;
+  phone?: boolean;
 }) {
   const { open, reviews } = useContext(Artifacts);
-  const [by, setBy] = useState<'time' | 'type' | 'worker'>('time');
+  const [by, setBy] = useState<Grouping>('time');
+  const [filter, setFilter] = useState<ArtifactFilter>(ANY);
   const [all, setAll] = useState(false);
-  const rows = artifactFiles(artifacts);
+  const every = useRef<HTMLButtonElement>(null);
+  const files = artifactFiles(artifacts);
+  const rows = filterFiles(files, filter);
   const { groups, rest } = artifactGroups(rows, {
     by,
     now,
     limit: all ? null : LISTED,
-    rank: (latest) => reviewRank(reviewOf(latest, reviews), latest),
+    rank: (latest) => reviewRank(reviewOf(latest, reviews)),
   });
   const gone = allCleared(artifacts);
-  const choice = (value: typeof by, words: string) => (
-    <button type="button" className={by === value ? 'on' : ''} aria-pressed={by === value} onClick={() => setBy(value)}>
-      {words}
-    </button>
-  );
   return (
     <Section
       title="Artifacts"
-      count={rows.length}
-      aside={
-        // With one row there is nothing to group.
-        rows.length > 1 ? (
-          <span className="sec-by" role="group" aria-label="Artifacts 的分组">
-            {choice('time', '按时间')}
-            {choice('type', '按类型')}
-            {choice('worker', '按 Worker')}
-          </span>
-        ) : null
-      }
+      count={rows.length < files.length ? `${rows.length} / ${files.length}` : files.length}
+      // With one file there is nothing to group or narrow.
+      aside={files.length > 1 ? <Regroup by={by} onChange={setBy} /> : null}
     >
-      {rows.length === 0 ? (
+      {files.length > 1 ? (
+        <Filters files={files} filter={filter} phone={phone} every={every} onChange={setFilter} />
+      ) : null}
+      {files.length === 0 ? (
         <p className="sec-empty">Worker 交的文件会出现在这里</p>
       ) : (
         <>
           {gone ? <p className="sec-gone">内容都已清理，只留下编号和记录</p> : null}
+          {rows.length === 0 ? (
+            <p className="sec-none">
+              {nothingWords(filter)}
+              <button
+                type="button"
+                onClick={() => {
+                  setFilter(ANY);
+                  // The button goes with the words.
+                  every.current?.focus();
+                }}
+              >
+                显示全部
+              </button>
+            </p>
+          ) : null}
           {groups.map((group) => (
             <Fragment key={group.label ?? ''}>
               {group.label ? (
@@ -158,6 +183,118 @@ export function ArtifactSection({
   );
 }
 
+type Grouping = 'time' | 'worker';
+
+const ANY: ArtifactFilter = { type: null, format: null };
+
+const GROUPINGS: Record<Grouping, { words: string; is: string; icon: string; other: Grouping }> = {
+  time: { words: '按时间', is: '按时间分组', icon: 'clock', other: 'worker' },
+  worker: { words: '按 Worker', is: '按 Worker 分组', icon: 'bot', other: 'time' },
+};
+
+/** How the rows are grouped, as one icon; a press takes the other way. */
+function Regroup({ by, onChange }: { by: Grouping; onChange: (by: Grouping) => void }) {
+  const { is, icon, other } = GROUPINGS[by];
+  const press = `点一下改成${GROUPINGS[other].words}`;
+  return (
+    <HoverTip
+      side="top"
+      align="end"
+      named
+      tip={
+        <>
+          {is}
+          <span className="tip-sub">{press}</span>
+        </>
+      }
+    >
+      <button type="button" className="sec-swap" aria-label={`${is}，${press}`} onClick={() => onChange(other)}>
+        <Ic name={icon} />
+      </button>
+    </HoverTip>
+  );
+}
+
+/** What the list is narrowed to: a type, a format, or both. Of what every file is alike in there is no choice. */
+function Filters({
+  files,
+  filter,
+  phone,
+  every,
+  onChange,
+}: {
+  files: readonly ArtifactFile[];
+  filter: ArtifactFilter;
+  phone?: boolean;
+  /** The choice of every type. */
+  every: Ref<HTMLButtonElement>;
+  onChange: (filter: ArtifactFilter) => void;
+}) {
+  const { types, formats } = filterChoices(files, filter.type);
+  if (types.length < 2 && formats.length < 2) return null;
+  const chosen = (type: ArtifactFilter['type']) => ({
+    type: 'button' as const,
+    className: filter.type === type ? 'on' : '',
+    'aria-pressed': filter.type === type,
+    onClick: () => onChange({ ...filter, type }),
+  });
+  const ofType = filterFiles(files, { ...filter, format: null }).length;
+  const format = (value: ArtifactFilter['format'], name: string, means: string, count: number) => (
+    <DropdownMenuItem
+      key={name}
+      role="menuitemradio"
+      aria-checked={filter.format === value}
+      className="fmt-row"
+      disabled={count === 0}
+      onSelect={() => onChange({ ...filter, format: value })}
+    >
+      <span>{filter.format === value ? <Check aria-hidden /> : null}</span>
+      <span>{name}</span>
+      <small>{means}</small>
+      <span className="c">{count}</span>
+    </DropdownMenuItem>
+  );
+  return (
+    <div className="sec-filter">
+      {types.length > 1 ? (
+        <span role="group" aria-label="类型">
+          <button ref={every} {...chosen(null)}>
+            全部
+          </button>
+          {types.map((type) => (
+            <HoverTip key={type} side="top" tip={TYPES[type].means}>
+              <button {...chosen(type)}>
+                {type === 'none' ? null : <KindMark kind={type} named />}
+                {TYPES[type].name}
+              </button>
+            </HoverTip>
+          ))}
+        </span>
+      ) : null}
+      {formats.length > 1 ? (
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            className={`fmt${filter.format ? ' on' : ''}`}
+            aria-label={filter.format ? `格式：${FORMATS[filter.format].name}` : undefined}
+          >
+            {filter.format ? FORMATS[filter.format].name : '格式'}
+            <Ic name="down" />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent
+            aria-label="格式"
+            align="end"
+            collisionPadding={8}
+            className={`crd tip fmt-menu${phone ? ' mobile' : ''}`}
+          >
+            {format(null, '全部格式', '', ofType)}
+            {formats.map(({ format: each, count }) => format(each, FORMATS[each].name, FORMATS[each].means, count))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      ) : null}
+    </div>
+  );
+}
+
 /** A file: its number, and what its latest version says. `gone`: every file's content is, said once above them. */
 function Row({
   workers,
@@ -176,13 +313,13 @@ function Row({
   const { unsent, reviews } = useContext(Artifacts);
   const waiting = useUnsent(versions);
   const review = reviewOf(artifact, reviews);
-  const mark = reviewMark(review, artifact);
+  const mark = reviewMark(review, artifact, versions);
   const id = `A${artifact.n}`;
   const cleared = artifact.clearedAt !== null;
   const given = {
     className: `row${cleared ? ' gone' : ''}`,
-    // The whole title and where the file was, for a title cut short.
-    title: `${artifact.title}\n${artifact.path}`,
+    // What it is, the whole title and where the file was, for a title cut short.
+    title: `${TYPES[artifactType(artifact)].name}，${artifact.title}\n${artifact.path}`,
     'data-artifact': id,
   };
   const body = (

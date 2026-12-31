@@ -24,6 +24,9 @@ const rules: WriteRule[] = [
   ...tables.flatMap((name) =>
     rowRules('crd_' + name, 'coordinator_id', 'crd' + ('_' + name).replace(/_(\w)/g, (_, c) => c.toUpperCase())),
   ),
+  ...rowRules('crd_settings', '', 'crdSettings'),
+  ...rowRules('crd_deputy_preferences', '', 'crdDeputyPreferences'),
+  ...rowRules('crd_deputy_prompts', '', 'crdDeputyPrompts'),
   ...rowRules('crd_worktrees', '', 'crdWorktrees'),
   ...rowRules('crd_coordinators', 'id', 'crdCoordinators'),
   { ...entry, on: 'insert', part: "'e:' || NEW.kind" },

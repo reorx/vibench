@@ -1,3 +1,4 @@
+import { configureAdvisor } from './support/advisor.ts';
 import { describe, expect, it } from '@vibench/test-kit';
 import { crdAssignments } from '../src/schema.ts';
 import { searchThread } from '../src/search.ts';
@@ -33,6 +34,7 @@ async function world(words = ASK) {
 it('keeps free text at the top level across all four roles', async () => {
   const { w, id, call } = await world();
   const tools = w.coordinators.routerTools();
+  configureAdvisor(w, id);
   for (const role of ['plan', 'advisor']) {
     expect(call('open_worker', { name: 'test-' + role, role, message: 'go' }).ok).toBe(true);
     const { sessionId } = currentSession(w.db, id, 'test-' + role)!;
@@ -57,7 +59,10 @@ it('keeps free text at the top level across all four roles', async () => {
   for (const tool of ['ask_user', 'propose_questions'])
     for (const field of ['impact', 'options[].description', 'options[].name', 'question', 'recommend'])
       nested.delete(tool + '.questions[].' + field);
+  // These descriptions belong to one Question or one choice in the batch.
   nested.delete('answer_questions.answers[].why');
+  nested.delete('answer_questions.answers[].missing');
+  nested.delete('review_file.choices[].missing');
   // Existing short paths, branch names, IDs and model names.
   for (const field of [
     'create_worktree.existing.branch',
@@ -70,7 +75,13 @@ it('keeps free text at the top level across all four roles', async () => {
   ])
     nested.delete(field);
   // Existing preference documents mirror the user's structured configuration.
-  for (const field of ['guideline.text', 'roles[].description', 'roles[].instructions'])
+  for (const field of [
+    'guideline.text',
+    'deputy_preferences.old',
+    'deputy_preferences.new',
+    'roles[].description',
+    'roles[].instructions',
+  ])
     nested.delete('set_preference.' + field);
   expect(
     [...nested].sort(),
@@ -184,7 +195,7 @@ describe('open_worker with new_task', () => {
     const { w, id, call, last } = await world();
     expect(call('open_worker', { name: 'login-speed', message: '开始吧。', ...flat }).ok).toBe(true);
     for (const query of ['登录慢', '只查原因']) {
-      const { hits } = searchThread(w.db, { coordinatorId: id, input: { query, scope: 'all' }, viewer: 'user' });
+      const { hits } = await searchThread(w.db, { coordinatorId: id, input: { query, scope: 'all' }, viewer: 'user' });
       expect(hits.map((hit) => hit.entry.seq)).toEqual([last().seq]);
     }
   });

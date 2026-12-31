@@ -37,7 +37,7 @@ const session: CoordinatorSession = {
   contextSwitch: { defaultTokens: 150_000, overrideTokens: null, tokens: 150_000, measured: false },
 };
 
-it('工作时段和定期检查写现在用的值；没有工作时段就不提 Flag 和文件', () => {
+it('定期检查写现在用的值；没有工作时段就不提 Flag 和文件', () => {
   const MIN = 60_000;
   const checks = {
     workHours: ['09:00-13:00', '15:00-23:00'],
@@ -49,18 +49,16 @@ it('工作时段和定期检查写现在用的值；没有工作时段就不提 
     worktreeAfterMs: 7 * 24 * 60 * MIN,
   };
   expect(checkWords(checks)).toEqual({
-    hours: '09:00-13:00、15:00-23:00',
     checks: 'Task 20 分钟没人做、Flag 3 小时没更新，就让 Coordinator 看一下',
     files: '交给你看的文件超过 1 个工作小时没打开过，也让它看一下',
     mute: '它可以先静音，Task 最长 2 小时，Flag 最长 7 天',
-    worktree: '7 天没人用就回收',
+    worktree: '通常 1 小时，未用过或被占用时等 7 天',
   });
   expect(checkWords({ ...checks, workHours: [], worktreeAfterMs: 12 * 60 * MIN })).toEqual({
-    hours: null,
     checks: 'Task 20 分钟没人做，就让 Coordinator 看一下',
     files: null,
     mute: '它可以先静音，Task 最长 2 小时',
-    worktree: '12 小时没人用就回收',
+    worktree: '通常 1 小时，未用过或被占用时等 12 小时',
   });
 });
 
@@ -195,8 +193,13 @@ describe('有配置文件之前开的 legacySettings', () => {
     });
     expect(modelRow(router.models)).toMatchObject({ kind: 'runs', choice: SONNET });
     expect(modelRow(worker.models)).toEqual({ kind: 'unchecked', text: '默认模型' });
-    expect(roles.map(({ name }) => name)).toEqual(['advisor', 'plan', 'design', 'execute', 'review', 'verify']);
-    expect(modelRow(roles[1]!.models)).toMatchObject({ kind: 'runs', choice: OPUS });
-    expect(roles[0]!.models).toEqual([]);
+    expect(roles.map(({ name }) => name)).toEqual(['plan', 'design', 'execute', 'review', 'verify']);
+    expect(modelRow(roles[0]!.models)).toMatchObject({ kind: 'runs', choice: OPUS });
+    expect(roles[1]!.models).toEqual([]);
+    expect(
+      legacySettings({ defaults: { router: SONNET, default: SONNET, advisor: OPUS } }).roles.find(
+        (r) => r.name === 'advisor',
+      )?.models[0]?.choice,
+    ).toEqual(OPUS);
   });
 });

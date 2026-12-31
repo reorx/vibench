@@ -1,42 +1,71 @@
-import { useQuery } from '@tanstack/react-query';
-import { useId, type ReactNode } from 'react';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { useEffect, useId, type ReactNode } from 'react';
 import { useInterfacePaths } from '@/app/interface.ts';
 import { useDeviceName, useProject } from '@/app/queries.ts';
-import { api } from '@/app/runtime.ts';
+import { api, sync } from '@/app/runtime.ts';
 import { ApiFault, CautionBox } from '@/components/panel.tsx';
 import { Button } from '@/components/ui/button';
 import { GeminiQuota, ProviderStatus, useProviderStatus } from '@/features/agents/ProviderStatus.tsx';
+import { beingChecked, rereadWhileChecked } from '@/lib/agent-directory.ts';
 import { latestName } from '@/lib/agent-picker.ts';
 import type { AgentModel, AgentSelection, ClaudeProvider } from '@/lib/api/types.ts';
 import { directoryEntry, providerOf, providerLabel } from '@/lib/claude-provider.ts';
 import { SIGNAL_BOX_AGENTS } from '@/lib/device-error.ts';
 import { byProvider } from '@/lib/pi-models.ts';
+import { queryKeys } from '@/lib/query-keys.ts';
 import { selectionIssue } from '@/lib/selection-problem.ts';
 
 /** The agents and models of the device a session will run on: `deviceId` when chosen, the project's master otherwise. */
 export function useAgentDirectory(projectId: string, chosenDeviceId?: string) {
   const project = useProject(projectId);
   const deviceId = chosenDeviceId ?? project.data?.deviceId;
-  const device = useDeviceName(deviceId);
-  const query = useQuery({
-    queryKey: ['agents', deviceId, projectId],
-    queryFn: () => api.listAgents(deviceId!, projectId, true),
-    enabled: Boolean(deviceId),
-    staleTime: 60_000,
-  });
-  return { ...query, error: project.error ?? query.error, device, deviceId };
+  const directory = useDirectory(deviceId, projectId, 60_000);
+  return { ...directory, error: project.error ?? directory.error };
 }
 
 /** The device is known already. The prompts page has no project, Deck inspects the selected project's directory. */
 export function useDeviceDirectory(deviceId: string | undefined, projectId?: string) {
+  return useDirectory(deviceId, projectId, projectId === undefined ? 60_000 : 0);
+}
+
+/**
+ * Read as the model page does: the last check at once, the device asked again behind it, and what that finds read when
+ * it is pushed (`sync.storeListedDevice`). Only `recheck`, the user's own refresh, waits for the device; `refreshing`
+ * while it does, or while there is nothing to show yet.
+ */
+function useDirectory(deviceId: string | undefined, projectId: string | undefined, staleTime: number) {
   const device = useDeviceName(deviceId);
   const query = useQuery({
-    queryKey: ['agents', deviceId, projectId ?? null],
-    queryFn: () => api.listAgents(deviceId!, projectId, true),
+    queryKey: queryKeys.agentDirectory(deviceId, projectId),
+    queryFn: () => api.listAgents(deviceId!, projectId),
     enabled: Boolean(deviceId),
-    staleTime: projectId === undefined ? 60_000 : 0,
+    staleTime,
   });
-  return { ...query, error: query.error, device, deviceId };
+  const { refetch } = query;
+  const checking = query.data?.some(beingChecked) ?? false;
+  useEffect(
+    () => (checking ? rereadWhileChecked(() => void refetch({ cancelRefetch: false })) : undefined),
+    [checking, deviceId, projectId, refetch],
+  );
+  const live = useMutation({
+    mutationFn: (at: { deviceId: string; projectId: string | undefined }) =>
+      api.listAgents(at.deviceId, at.projectId, true),
+    onSuccess: (entries, at) => sync.storeAgentDirectory(at.deviceId, at.projectId, entries),
+  });
+  // Asked of the device shown now, not of the one before it.
+  const here = live.variables?.deviceId === deviceId && live.variables?.projectId === projectId;
+  // A failed refresh is over once the directory has been read since.
+  const failed = here && live.submittedAt >= query.dataUpdatedAt ? live.error : null;
+  return {
+    ...query,
+    error: failed ?? query.error,
+    device,
+    deviceId,
+    refreshing: (here && live.isPending) || (query.isFetching && !query.data),
+    recheck: () => {
+      if (deviceId) live.mutate({ deviceId, projectId });
+    },
+  };
 }
 
 export { agentLabel } from '@/lib/labels.ts';
@@ -189,10 +218,10 @@ export function AgentSelector({
           <Button
             type="button"
             variant="secondary"
-            disabled={directory.isFetching}
-            onClick={() => void directory.refetch()}
+            disabled={directory.refreshing}
+            onClick={directory.recheck}
           >
-            {directory.isFetching ? '正在刷新…' : '刷新模型目录'}
+            {directory.refreshing ? '正在刷新…' : '刷新模型目录'}
           </Button>
         </div>
       </div>

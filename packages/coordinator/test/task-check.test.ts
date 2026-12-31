@@ -187,6 +187,24 @@ describe('the check of every Task', () => {
     ]);
   });
 
+  it('a blocking Flag names Tasks in its text as well as links, until it closes', async () => {
+    const t = await world();
+    for (const title of ['One', 'Two', 'Three', 'Four', 'Five']) t.task(title);
+    t.call('open_flag', {
+      title: '等T2的确认',
+      impact: 'Blocks T3 and T50',
+      state: 'T4 等 PORT5',
+      links: ['T1'],
+      blocking: true,
+    });
+    t.call('open_flag', { title: 'Note', impact: 'T5', blocking: false });
+    await t.until(25);
+    expect(t.told()).toEqual([[20, 'T5#1']]);
+    t.call('update_flag', { id: 'F1', status: 'closed' });
+    await t.until(45);
+    expect(t.told().slice(1)).toEqual([[45, 'T1#1 T2#1 T3#1 T4#1']]);
+  });
+
   const blocked: [string, (t: Awaited<ReturnType<typeof world>>) => Promise<() => Promise<unknown>>][] = [
     [
       'a blocking Flag that names it',
@@ -456,13 +474,19 @@ describe('the check of every Task', () => {
     t.task('Build');
     t.call('mute_check', { id: 'T1', minutes: 600, reason: 'Long.' });
     t.call('mute_check', { id: 'T1', minutes: 30, reason: 'Shorter.' });
+    expect(t.w.call(t.id, 'mute_check', { id: 'T1', minutes: 60, reason: ' ' }).ok).toBe(false);
     await t.until(55);
     expect(t.told()).toEqual([[50, 'T1#1']]);
+    const first = 'muted 2 times · last reason: "Shorter."';
+    expect(t.w.attempts(t.id).at(-1)!.text).toContain(first);
+    expect(t.w.attempts(t.id).at(-1)!.text).toContain('Before muting again, verify');
     t.call('mute_check', { id: 'T1', minutes: 600, reason: 'Long.' });
     await t.until(70);
     expect(t.call('mute_check', { id: 'T1', minutes: 0, reason: 'It can go on.' })).toContain('T1 is checked again');
     await t.until(90);
     expect(t.told().slice(1)).toEqual([[90, 'T1#1']]);
+    expect(t.w.attempts(t.id).at(-1)!.text).toContain('muted 3 times · last reason: "Long."');
+    expect(t.call('read', { id: 'E:' + t.records()[0]!.seq })).toContain(first);
   });
 
   it('7: nothing done: after 40 minutes, then 80, up to 24 hours; a new status and it is 20 again', async () => {
@@ -659,6 +683,34 @@ describe('what happened on the live Coordinators', () => {
 });
 
 describe('a file waiting for the user', () => {
+  it('a shelved file holds only the Task it was submitted for, until the user returns to it', async () => {
+    const t = await reviewWorld({ task: true, taskCheckMs: 20 * MIN });
+    const file = await t.submit('plan.md');
+    t.asked([file]);
+    t.shelve(file);
+    await t.w.settle();
+    await t.answer();
+    const { w, id } = t;
+    expect(w.call(id, 'create_task', { title: 'Next', content: 'Build' }).ok).toBe(true);
+    expect(w.call(id, 'message_worker', { name: NAME, task: 'T2', message: 'Next.' }).ok).toBe(true);
+    await t.reply('Ready.');
+    await t.answer();
+    const checks = () =>
+      t
+        .thread()
+        .filter((e) => e.content.event === 'task_check')
+        .map((e) => e.links);
+    await w.tick(25 * MIN);
+    await t.answer();
+    expect(checks()).toEqual([['T2', NAME]]);
+    t.lgtm(file);
+    await w.settle();
+    await t.answer();
+    await w.tick(19 * MIN);
+    expect(checks()).toHaveLength(1);
+    await w.tick(MIN);
+    expect(checks().at(-1)).toContain('T1');
+  });
   it.each(['active', 'archived'])('holds up the Tasks of the Worker (%s) that handed it in; then 20 minutes from the verdict', async (status) => {
     const t = await reviewWorld({ task: true, taskCheckMs: 20 * MIN });
     await t.reply('Here is the plan.');

@@ -3,7 +3,7 @@ import { ENTRY_ID, isEntryId } from '../entry-id.ts';
 import { boardStatus, listBoard, boardRecord } from '../board.ts';
 import { readOverview } from '../components/overview-card.ts';
 import { latestRecap } from '../components/recap.ts';
-import { readToolText } from '@vibench/prompts';
+import { composeBoardList, readToolText } from '@vibench/prompts';
 import {
   composeDecisionRecorded,
   composeRouterList,
@@ -38,7 +38,8 @@ import { type Ctx, coordinatorRow, taskCheckLimits } from '../context.ts';
 import type { CoordinatorFiles, Tx } from '../host.ts';
 import type { CoordinatorRow } from '../schema.ts';
 import { currentRouterSession, textFilesFor } from '../control/router.ts';
-import { insertReminder, patchFlag, setTaskCheck, settleReminder } from '../store.ts';
+import { questions } from '../components/questions.ts';
+import { lastEntrySeq, insertReminder, patchFlag, setTaskCheck, settleReminder } from '../store.ts';
 import { reject, type ToolDef } from './table.ts';
 import type { ThreadReader } from '../entries.ts';
 import { listEntries, outputOf, type Place, placeOf, readableEntry, recordOf, searchTool } from './thread-tools.ts';
@@ -82,9 +83,15 @@ function readRecord(ctx: Ctx, tx: Tx, place: Place, id: string, reading: Reading
     const entry = reader ? readableEntry(tx, place, id) : undefined;
     return entry && composeEntryRecord(tx, entry, limit, reader === 'router' ? 'router' : 'worker', files);
   }
-  if (!/^D[1-9]\d*$/.test(id)) return boardRecord(ctx, tx, coordinatorId, id, limit, allNotes);
+  if (!/^D[1-9]\d*$/.test(id)) {
+    const historical = place.asOf !== undefined && lastEntrySeq(tx, coordinatorId) > place.asOf;
+    if (historical && !/^Q[1-9]\d*$/.test(id)) return undefined;
+    return boardRecord(ctx, tx, coordinatorId, id, limit, allNotes, place.asOf);
+  }
   const decision = decisionRow(tx, coordinatorId, Number(id.slice(1)));
-  return decision && composeDecisionRecord(tx, decision, limit);
+  return decision && decision.createdEntry <= (place.asOf ?? Infinity)
+    ? composeDecisionRecord(tx, decision, limit)
+    : undefined;
 }
 
 function coordinatorOf(tx: Tx, coordinatorId: string): CoordinatorRow {
@@ -165,7 +172,8 @@ export function routerTools(ctx: Ctx, worker = false, fullContext = false): Tool
     handler(tx, context) {
       // The entries before this call: the call being made is not one to read about.
       const coordinator = coordinatorOf(tx, context.caller.coordinatorId);
-      const status = boardStatus(ctx, tx, coordinator, worker, context.seq || undefined);
+      const place = placeOf(tx, context, reader ?? 'advisor');
+      const status = boardStatus(ctx, tx, coordinator, worker, place.beforeSeq, { asOf: place.asOf });
       return { text: status.text, links: status.ids };
     },
   };
@@ -200,15 +208,32 @@ export function routerTools(ctx: Ctx, worker = false, fullContext = false): Tool
     sideEffect: false,
     handler(tx, context, args) {
       const coordinatorId = context.caller.coordinatorId;
+      const place = placeOf(tx, context, reader ?? 'advisor', args.coordinator);
+      const { asOf } = place;
       if (args.what === 'decisions') {
-        const decisions = allDecisions(tx, coordinatorId);
+        const decisions = allDecisions(tx, coordinatorId).filter((d) => d.createdEntry <= (asOf ?? Infinity));
         return {
           text: composeRouterList({ what: 'decisions', lines: decisions.map(decisionLine) }),
           links: decisions.map((decision) => decisionId(decision.n)),
         };
       }
-      if (args.what !== 'entries') return listBoard(ctx, tx, coordinatorId, args.what, args.archived);
-      const place = placeOf(tx, context, reader!, args.coordinator);
+      if (args.what !== 'entries') {
+        if (asOf !== undefined && lastEntrySeq(tx, coordinatorId) > asOf) {
+          if (args.what !== 'questions') reject({ kind: 'not_found', ids: [args.what] });
+          const rows = questions(tx, coordinatorId)
+            .filter((q) => q.askedEntry <= asOf)
+            .map((q) => ({
+              ...q,
+              status: 'open' as const,
+              answer: null,
+              answeredBy: null,
+              cancelledBy: null,
+              deputy: null,
+            }));
+          return composeBoardList({ kind: 'questions', rows });
+        }
+        return listBoard(ctx, tx, coordinatorId, args.what, args.archived);
+      }
       return outputOf(place, listEntries(tx, place, { ...args, limit: args.limit ?? LIST_DEFAULT }));
     },
   };

@@ -13,6 +13,22 @@ export interface RelatedUse extends Pick<WorktreeUseRow, 'coordinatorId' | 'work
   archivedAt: string | null;
 }
 
+export const MERGED_GRACE_MS = 60 * 60_000;
+
+/** The long timeout still applies to a tree made in advance, and to reminders and occupied directories. */
+export function recycleTime(
+  row: Pick<WorktreeRow, 'createdAt'>,
+  uses: readonly RelatedUse[],
+  after: number,
+  now: number,
+) {
+  const since = idleSince(row, uses);
+  const elapsed = since === null ? -1 : now - Date.parse(since);
+  const expired = elapsed >= after;
+  const workedIn = uses.some((use) => use.worker !== ROUTER);
+  return { since, expired, ready: expired || (workedIn && elapsed >= MERGED_GRACE_MS) };
+}
+
 /** Whether this is a Worker that may still go on in it: not archived, in an open Coordinator. */
 export const inUse = (use: RelatedUse): boolean =>
   use.worker !== ROUTER && use.coordinator.open && use.archivedAt === null;
@@ -65,7 +81,9 @@ export function removalBlockers(uses: readonly RelatedUse[], coordinatorId: stri
 export function answerable(row: Pick<WorktreeRow, 'coordinatorId'>, uses: readonly RelatedUse[]): string | null {
   const open = uses.filter((use) => use.coordinator.open);
   if (open.some((use) => use.coordinatorId === row.coordinatorId)) return row.coordinatorId;
-  return open.reduce<RelatedUse | null>((last, use) => (last && last.at >= use.at ? last : use), null)?.coordinatorId ?? null;
+  return (
+    open.reduce<RelatedUse | null>((last, use) => (last && last.at >= use.at ? last : use), null)?.coordinatorId ?? null
+  );
 }
 
 /**

@@ -69,14 +69,15 @@ function Shown({
 }) {
   const navigate = useNavigate();
   // The phone's round goes on after the file (use-mobile-work.ts).
-  const { state } = useLocation();
+  const { state, search } = useLocation();
   const { summary, artifacts, reviews, tasks } = detail;
   const { id } = summary;
   const ended = summary.state === 'ended';
-  const open = () => ({ ...viewerRow(file, { reviews, list: artifacts }), fresh });
-  const [held, setHeld] = useState(open);
+  const open = (opened: number) => ({ ...viewerRow(file, { reviews, list: artifacts }), fresh, opened });
+  const [held, setHeld] = useState(() => open(0));
   // The address was changed to a file of none of the tabs, or they were chosen from what was read before.
-  if ((fresh && !held.fresh) || !held.files.some(({ n }) => n === file.n)) setHeld(open());
+  const other = !held.files.some(({ n }) => n === file.n);
+  if ((fresh && !held.fresh) || other) setHeld(open(held.opened + (other ? 1 : 0)));
   const { files: row, together, name, question } = held;
   const files = row.map((each) =>
     each.n === file.n ? file : (namedArtifact(`A${each.n}`, artifacts) ?? each),
@@ -84,12 +85,18 @@ function Shown({
   const to = (where: string) => {
     if (!headedElsewhere(id)) void navigate(where, { replace: true, state });
   };
-  const show = (artifact: string) => to(paths.coordinatorArtifact(id, artifact));
+  // Come back to from the switcher, the Worker that was open beside the Thread is there again once the file closes.
+  const beside = [...new URLSearchParams(search)].filter(([name]) => name === 'worker' || name === 'workerSession');
+  const stay = (where: string) => {
+    const rest = new URLSearchParams(beside).toString();
+    to(rest ? `${where}${where.includes('?') ? '&' : '?'}${rest}` : where);
+  };
+  const show = (artifact: string) => stay(paths.coordinatorArtifact(id, artifact));
   const leave = (where: string) => {
     leaveViewerWindow();
     to(where);
   };
-  const close = () => closeViewer(() => to(paths.coordinator(id)));
+  const close = () => closeViewer(() => stay(paths.coordinator(id)));
   const title = `${artifactId(file)} ${file.title}`;
   useEffect(() => {
     const original = document.title;
@@ -100,6 +107,8 @@ function Shown({
   }, [title]);
   return (
     <CoordinatorFileViewer
+      // Opened anew: at its usual size, with nothing of the last one's.
+      key={held.opened}
       coordinator={detail}
       files={files}
       list={artifacts}
@@ -113,11 +122,11 @@ function Shown({
       onArtifact={show}
       member={member}
       onMember={(path) => {
-        if (path !== member) to(paths.coordinatorArtifact(id, artifactId(file), path));
+        if (path !== member) stay(paths.coordinatorArtifact(id, artifactId(file), path));
       }}
       onClose={close}
       onWorker={(worker) => leave(`${paths.coordinator(id)}?${new URLSearchParams({ worker })}`)}
-      onTurn={(entry) => leave(paths.coordinator(id, { target: { kind: 'reply', n: entry } }))}
+      onTurn={(entry, worker) => leave(paths.coordinatorTurn(id, worker, entry))}
       review={{
         reviews,
         tasks,

@@ -1,8 +1,8 @@
-import { ChevronDown, List, Paperclip, SlidersHorizontal, X } from 'lucide-react';
+import { Box, ChevronDown, Paperclip, SlidersHorizontal, X } from 'lucide-react';
 import { DropdownMenu as Drop } from 'radix-ui';
 import { useImperativeHandle, useLayoutEffect, useRef } from 'react';
 import { useNavigate } from 'react-router';
-import { useDeckDraft, useDeckIssue, useStartPreference } from '@/app/queries.ts';
+import { useDeckDraft, useDeckIssue, useStartPreference, useStartSettings } from '@/app/queries.ts';
 import { sync } from '@/app/runtime.ts';
 import { attachmentDraft } from '@/features/attachments/use-attachment-draft.ts';
 import { useComposerFiles } from '@/features/coordinator/composer-files.tsx';
@@ -27,8 +27,9 @@ import {
 import { changedItems, optionsLabel } from '@/lib/start-preference.ts';
 import { deckCoordinatorLink } from './coordinator-link.ts';
 import { ReadNotice } from './ReadNotice.tsx';
-import type { StartComposerProps } from './sections.ts';
+import type { DeckTag, StartComposerProps } from './sections.ts';
 import { StartOptions, useStartDirectory } from './StartOptions.tsx';
+import { StartName } from './StartName.tsx';
 import './start-composer.css';
 
 function ProjectTarget({
@@ -44,12 +45,12 @@ function ProjectTarget({
   return (
     <Drop.Root>
       <Drop.Trigger type="button" disabled={!projects?.length} className="dk-target" title={project?.name}>
-        <List size={15} aria-hidden />
-        <span>{project?.name ?? (projectId && projects ? '重新选 Project' : '选 Project')}</span>
+        <Box size={14} aria-hidden />
+        <span>{project?.name ?? (projectId && projects ? '重新选项目' : '选项目')}</span>
         <ChevronDown size={12} aria-hidden />
       </Drop.Trigger>
       <Drop.Content align="start" sideOffset={6} collisionPadding={10} className="dk-target-menu">
-        <Drop.Label>开在哪个 Project 里</Drop.Label>
+        <Drop.Label>开在哪个项目里</Drop.Label>
         {projects?.map((p) => (
           <Drop.Item key={p.id} textValue={p.name} data-selected={p.id === projectId} onSelect={() => onChoose(p.id)}>
             <span>{p.name}</span>
@@ -107,15 +108,22 @@ function Composer({
   // Once each time it opens, after a reload's draft is back: a project chosen here since is the user's.
   const placed = useRef(false);
   useLayoutEffect(() => {
-    if (placed.current || initialProjectId === undefined) return;
-    placed.current = true;
+    if (placed.current) return;
+    placed.current = initialProjectId !== undefined;
     const held = slot.get();
     if (held) slot.set(openIn(held, initialProjectId));
   }, [slot, initialProjectId]);
 
   const draft = current ?? startDraft(start);
   const { projectId, tags, text, expanded, pending, unknown } = draft;
-  const target = { scope, initialProjectId, projects: scope === null ? projects : undefined, confirmedProject };
+  const settings = useStartSettings();
+  const target = {
+    scope,
+    initialProjectId,
+    projects: scope === null ? projects : undefined,
+    confirmedProject,
+    settings,
+  };
   const project = composerProject(projectId, target);
   const status = useStartDirectory(expanded || draft.provider === 'api' ? project : undefined);
   const preference = useStartPreference(project?.id, expanded);
@@ -129,18 +137,30 @@ function Composer({
   const files = useComposerFiles(field, draft, (text) => edit({ text }), attachments);
   // W2 closes the drawer / side overlay in the same event. Wait until this input is no longer inert.
   const focusSoon = () => requestAnimationFrame(() => field.current?.focus());
+  const untag = (id: string) => edit({ tags: read().tags.filter((tag) => tag.id !== id) });
+  const addIssue = (issue: DeckTag) => {
+    const latest = read();
+    if (latest.pending) return;
+    slot.set(
+      scope !== null && scope !== issue.projectId
+        ? { ...latest, error: '只能添加这个项目的 Issue。' }
+        : tagIssue(latest, issue),
+    );
+    focusSoon();
+  };
   useImperativeHandle(ref, () => ({
-    focus: focusSoon,
-    addIssue(issue) {
-      const latest = read();
-      if (latest.pending) return;
-      slot.set(
-        scope !== null && scope !== issue.projectId
-          ? { ...latest, error: '只能添加当前 Project 的 Issue。' }
-          : tagIssue(latest, issue),
-      );
+    focus(id) {
+      if (id !== undefined && scope === null) {
+        const latest = read();
+        const next = openIn(latest, id);
+        if (next !== latest) slot.set(next);
+      }
+      // iOS brings the keyboard only for a focus within the tap itself.
+      field.current?.focus();
       focusSoon();
     },
+    addIssue,
+    toggleIssue: (issue) => (read().tags.some(({ id }) => id === issue.id) ? untag(issue.id) : addIssue(issue)),
   }));
 
   const submit = async (action: 'start' | 'note') => {
@@ -162,11 +182,7 @@ function Composer({
     const { to, state } = deckCoordinatorLink(result.id, scope);
     void navigate(to, { state });
   };
-  const placeholder = tags.length
-    ? '补一句话，或者直接回车开工'
-    : scope !== null || project
-      ? '写一句话，回车开一个 Coordinator'
-      : '写一句话，回车开一个 Coordinator（先选 Project）';
+  const placeholder = tags.length ? '补一句要求，或者直接开工' : '想做什么？写一句话就开工';
   const expired = expiredFile(draft);
   const locked =
     (scope === null ? !projects : !project) ||
@@ -176,9 +192,11 @@ function Composer({
     attachments.failed ||
     files.asking;
   const apiBlock = draft.provider === 'api' && status.apiBlock;
+  const startBlocked = !settings || !!apiBlock;
   return (
     <section aria-label={onCreated ? '开工与记事' : '开工'} className="dk-start">
       <fieldset disabled={!!pending} className="dk-start-box">
+        <StartName draft={draft} settings={settings} edit={edit} focusMessage={() => field.current?.focus()} />
         {tags.length > 0 && (
           <div className="dk-start-tags">
             {tags.map((tag) => (
@@ -188,7 +206,7 @@ function Composer({
                 <button
                   type="button"
                   aria-label={'拿掉 #' + tag.number}
-                  onClick={() => edit({ tags: tags.filter((t) => t.id !== tag.id) })}
+                  onClick={() => untag(tag.id)}
                 >
                   <X size={12} aria-hidden />
                 </button>
@@ -198,6 +216,7 @@ function Composer({
         )}
         <textarea
           ref={field}
+          autoFocus={!!onCreated}
           rows={2}
           value={text}
           placeholder={placeholder}
@@ -222,7 +241,7 @@ function Composer({
               return;
             }
             event.preventDefault();
-            if (locked || (action === 'start' ? apiBlock : !onCreated || tags.length)) return;
+            if (locked || (action === 'start' ? startBlocked : !onCreated || tags.length)) return;
             void submit(action);
           }}
           {...files.fieldProps}
@@ -281,7 +300,7 @@ function Composer({
             type="button"
             aria-keyshortcuts="Enter"
             className="dk-start-go"
-            disabled={locked || !!apiBlock}
+            disabled={locked || startBlocked}
             onClick={() => void submit('start')}
           >
             开工<kbd aria-hidden>↵</kbd>
@@ -300,7 +319,7 @@ function Composer({
       )}
       {unknown && (
         <p className="dk-start-hint red" role="alert">
-          提交结果未知，原稿还在。请先核对{unknown === 'start' ? ' Coordinator 列表' : onCreated ? '左栏的 Issue 列表' : '首页左栏的 Issue 列表'}
+          提交结果未知，原稿还在。请先核对{unknown === 'start' ? ' Coordinator 列表' : onCreated ? '下面的 Issue 列表' : '首页的 Issue 列表'}
           ，避免重复提交。
           <button type="button" onClick={() => edit({ unknown: undefined })}>
             已核对，继续编辑

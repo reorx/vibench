@@ -17,7 +17,10 @@ async function world() {
   const w = await seam({ worktrees: git });
   const ctx = testCtx(w);
   const id = w.create({ title: 'First' });
-  const make = (name: string, more: { by?: string; id?: string } & Partial<Parameters<typeof makeWorktree>[2]> = {}) => {
+  const make = (
+    name: string,
+    more: { by?: string; id?: string } & Partial<Parameters<typeof makeWorktree>[2]> = {},
+  ) => {
     const { by = 'router', id: of = id, ...request } = more;
     return makeWorktree(ctx, { coordinator: w.coordinator(of), by }, { name, ...request });
   };
@@ -36,6 +39,40 @@ const refusal = (made: Promise<unknown>) =>
       return error.reason;
     },
   );
+
+it('follows deleted targets including recycled records and restores even after the branch is gone', async () => {
+  const { git, make, remove, row, ctx, key } = await world();
+  await make('release');
+  await make('next', { base: 'vibench/release' });
+  await make('page', { base: 'vibench/next' });
+  await remove('next');
+  await remove('release');
+  await observeWorktree(ctx, key('page'));
+  expect(row('page')).toMatchObject({ target: 'master', observation: { integrated: true } });
+  git.branches.set('old', { ahead: 0 });
+  await make('again', { base: 'old' });
+  await remove('again');
+  git.branches.delete('old');
+  await restoreWorktree(ctx, key('again'));
+  expect(row('again')).toMatchObject({ target: 'master', recycledAt: null });
+});
+
+it('a cycle stops without comparing to itself or treating an unmerged commit as merged', async () => {
+  const { w, ctx, git, make, row, key } = await world();
+  await make('first');
+  await make('second', { base: 'vibench/first' });
+  w.db.run("UPDATE crd_worktrees SET target = 'vibench/second' WHERE name='first'");
+  git.work('vibench/second', { ahead: 1 });
+  const before = git.of('status').length;
+  await observeWorktree(ctx, key('second'), true);
+  expect(
+    git
+      .of('status')
+      .slice(before)
+      .map((p) => p.target),
+  ).toEqual(['vibench/first', 'master']);
+  expect(row('second')).toMatchObject({ target: 'vibench/first', observation: { integrated: false } });
+});
 
 describe('makeWorktree', () => {
   it('makes it at the place the device gives its branch, records who made it and looks at it once', async () => {
@@ -121,7 +158,11 @@ describe('makeWorktree', () => {
     expect(await at('/work/app', 'master')).toEqual({ kind: 'worktree_project_dir' });
     expect(await at('app-t160')).toEqual({ kind: 'worktree_relative' });
     // Recorded already, as another name.
-    expect(await at('/code/app-t160', 't160-page')).toEqual({ kind: 'worktree_taken', path: '/code/app-t160', name: 'page' });
+    expect(await at('/code/app-t160', 't160-page')).toEqual({
+      kind: 'worktree_taken',
+      path: '/code/app-t160',
+      name: 'page',
+    });
     // Another branch is checked out there.
     expect(await at('/code/app-t160', 'master')).toMatchObject({ kind: 'worktree_failed', action: 'make' });
     expect(git.directories.size).toBe(1);
@@ -300,7 +341,15 @@ describe('recordWorktreeUse', () => {
     await make('announce');
     w.db.run("UPDATE crd_worktrees SET idle_noticed_at = 't'");
     const { deviceId, repoPath } = key('announce');
-    recordWorktreeUse(w.db, { deviceId, repoPath, worktree: 'announce', coordinatorId: id, worker: 'coder', how: 'used', at: 't2' });
+    recordWorktreeUse(w.db, {
+      deviceId,
+      repoPath,
+      worktree: 'announce',
+      coordinatorId: id,
+      worker: 'coder',
+      how: 'used',
+      at: 't2',
+    });
     expect(row('announce')?.idleNoticedAt).toBeNull();
   });
 });

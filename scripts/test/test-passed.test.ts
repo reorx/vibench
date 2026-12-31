@@ -114,6 +114,10 @@ test('another command, runtime switch or unit is another key', (t) => {
   const r = repository(t);
   const code = new Code(r.dir);
   const key = (u: Unit, env = {}) => unitKey(u, code, env);
+  const shards = { VIBENCH_STORY_SHARDS: '3' };
+  assert.notEqual(key(unit('stories')), key(unit('stories'), shards));
+  assert.equal(key(unit('apps/a')), key(unit('apps/a'), shards));
+  assert.equal(key(unit('hosted:web')), key(unit('hosted:web'), shards));
   assert.equal(key(unit('apps/a')), key(unit('apps/a'), { HOME: '/elsewhere', VIBENCH_TEST_FRESH: '1' }));
   const keys = [
     key(unit('apps/a')),
@@ -153,6 +157,8 @@ test('no package of this repository reads all of it, or it would never be skippe
   }
   // What pnpm does not know, and what a scan of the text has to find.
   const has = (unit: string, path: string) => assert.ok(inputsOf(unit, code).includes(path), `${unit}: ${path}`);
+  has('apps/cli', 'deploy/release');
+  has('apps/e2e', 'deploy/release');
   has('apps/web', 'apps/server');
   has('apps/web', 'packages/coordinator');
   has('packages/connection', 'apps/server');

@@ -44,12 +44,12 @@ for (const [index, workers] of WORKERS.entries()) {
   test(`${count} 种 Agent：1440、1280、1024 和手机 390，顶栏一行放得下，标题看得到开头，面板不出窗口`, async () => {
     await page.viewport(1440, 800);
     const world = quotaWorld({ agents: AGENTS, workers: workers() });
-    await composeStory({ parameters: { ...meta.parameters, world } }, meta).run();
+    await composeStory({ parameters: { ...meta.parameters, world, rails: ['workers'] } }, meta).run();
     const wrong: string[] = [];
     for (const width of [1440, 1280, 1024, 390]) {
       await page.viewport(width, 800);
       // The phone's page is drawn anew: not the head of the width before.
-      await waitFor(() => expect(!!document.querySelector('.crd.mobile')).toBe(width < 768));
+      await waitFor(() => expect(!!document.querySelector('.crd:not([data-kept-hidden] *).mobile')).toBe(width < 768));
       await frames();
       const button = await canvas().findByRole('button', { name: /^剩余额度/ }, LONG);
       const head = button.closest<HTMLElement>('.head')!;
@@ -92,14 +92,14 @@ for (const [index, workers] of WORKERS.entries()) {
   });
 }
 
-test('窗口从 1200 缩到 1024：项目名消失以后不再冒出来，一直没有半截的', async () => {
-  await page.viewport(1200, 800);
+test('手机从 760 缩到 320：项目名消失以后不再冒出来，一直没有半截的', async () => {
+  await page.viewport(760, 800);
   await composeStory({ parameters: { ...meta.parameters, world: quotaWorld() } }, meta).run();
   await waitFor(() => expect(document.querySelector('.title-project')).not.toBeNull(), LONG);
   const head = document.querySelector<HTMLElement>('.col.center > .head')!;
   const wrong: string[] = [];
   let goneAt: number | null = null;
-  for (let width = 1200; width >= 1024; width -= 8) {
+  for (let width = 760; width >= 320; width -= 8) {
     await page.viewport(width, 800);
     await frames();
     const { shown, whole } = projectShown(head);
@@ -117,8 +117,13 @@ test('项目列表还没读到时，顶栏和标题菜单都不写项目，也�
   world.answers = { ...world.answers, listProjects: { holdResponse: true } };
   await composeStory({ parameters: { ...meta.parameters, world } }, meta).run();
   await waitFor(() => expect(server.responseHeld('listProjects')).toBe(true), LONG);
-  const button = await waitFor(() => document.querySelector<HTMLElement>('.title-btn')!, LONG);
-  const title = document.querySelector('.title-name')!.textContent!;
+  // The placeholder already has a title, but it is a heading rather than the menu button.
+  const button = await waitFor(() => {
+    const found = document.querySelector<HTMLButtonElement>('button.title-btn:not([data-kept-hidden] *)');
+    expect(found).not.toBeNull();
+    return found!;
+  }, LONG);
+  const title = button.querySelector('.title-name')!.textContent!;
   expect(title).not.toBe('');
   expect(button).toHaveAccessibleName(title);
   await userEvent.click(button);

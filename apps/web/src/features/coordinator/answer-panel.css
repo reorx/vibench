@@ -86,8 +86,9 @@
 .crd .qp-edit { color: var(--blue); font-size: 13px; }
 
 /* ── 最大化：盖住中间整栏（标题栏留着），上面消息、下面问题 ── */
-.crd .col.center:has(.apn[data-max]) :is(.dock, .dock-in, .apn-anchor) { position: static; }
-.crd .apn[data-max] { inset: 52px 0 0; max-height: none; z-index: 6; border: 0; border-radius: 0; box-shadow: none; background: var(--bg); }
+/* Only these ancestors need to give up positioning. Matching :has on the column invalidates the Thread on each key. */
+.crd .col.center :is(.dock, .dock-in, .apn-anchor):has(.apn[data-max]) { position: static; }
+.crd .apn[data-max] { inset: var(--head) 0 0; max-height: none; z-index: 6; border: 0; border-radius: 0; box-shadow: none; background: var(--bg); }
 .crd .apn[data-max] .qp-head { padding: 8px 32px; border-bottom: 1px solid var(--line); }
 .crd .apn[data-max] > :is(.qp-src, .qp-low) { width: 100%; max-width: 824px; margin: 0 auto; padding-left: 32px; padding-right: 32px; }
 /* Let the active page take its intrinsic height first. Only the message grows into free space. */
@@ -160,6 +161,19 @@
 }
 
 .crd .qp-cancel, .crd .apn-other { margin: 4px 16px; max-height: 48px; overflow-y: auto; font-size: 13px; }
+
+.crd .qp-pick { font-size: 14px; overflow-wrap: anywhere; }
+.crd .qp-pick h3 { font-size: 16px; margin: 0 0 8px; }
+.crd .qp-pick p, .crd .qp-target small { display: block; margin: 4px 0; color: var(--text-2); font-size: 13px; }
+.crd .qp-target { display: flex; gap: 10px; align-items: baseline; padding: 10px; margin: 8px 0; border: 1px solid var(--line); border-radius: 10px; }
+.crd .qp-target input { flex: none; width: 16px; height: 16px; accent-color: var(--red); }
+.crd .qp-target:has(:checked) { border-color: var(--red); }
+.crd .qp-pick .qp-loss p, .crd .qp-btn.qp-dismiss { color: var(--red); }
+.crd .qp-btn.qp-confirm { background: var(--red); border-color: var(--red); color: white; }
+.crd .qp-btn.qp-confirm:hover:not(:disabled) { background: var(--red); opacity: .88; }
+.crd .qp-pick .cmd-err button { text-decoration: underline; }
+.crd .qp-pick .qp-words { display: block; margin-top: 5px; }
+.crd .qp-cancel { overflow-wrap: anywhere; white-space: pre-wrap; }
 .crd .qp-clear { float: right; margin: 0 0 0 8px; line-height: 23px; font-size: 13px; }
 .crd .qp-page:focus { outline: none; }
 .crd .qp-words:not([hidden]) { display: block; }

@@ -1,0 +1,58 @@
+This is a new session of the Router. Your earlier session's context is not here; this brief rebuilds it from the Coordinator's data: the Status, then the Thread before what you are sent now. What is already decided, created or opened stands; do not do it again.
+
+## Status of this Coordinator
+Title: None.
+Goal: None.
+Summary: None.
+Next: None.
+
+## Recent Decisions
+5 earlier Decisions not shown. list decisions shows all.
+D6 Choice 6.
+D7 Choice 7.
+D8 Choice 8.
+D9 Choice 9.
+D10 Choice 10.
+D11 Choice 11.
+D12 Choice 12.
+D13 Choice 13.
+D14 Choice 14.
+D15 Choice 15.
+D16 Choice 16.
+D17 Choice 17.
+D18 Choice 18.
+D19 Choice 19.
+D20 Choice 20.
+D21 Choice 21.
+D22 Choice 22.
+D23 Choice 23.
+D24 Choice 24.
+D25 Choice 25.
+
+## tasks
+None.
+
+## workers
+None.
+
+## flags
+None.
+
+## questions
+None.
+
+## artifacts
+None.
+
+## Role defaults
+- router: claude/claude-opus-5-5:high
+- default: claude
+- design: claude
+- plan: claude
+- execute: claude
+- review: claude
+- verify: claude
+
+## The Thread before this, oldest first
+ROUTER is you. Unnamed tool calls are yours. In tools write entry 12 as E:12. Indented lines belong to the entry above. Use read for text ending in " …" or marked "chars omitted". Calls to set_task_status, read, read_status, list, search and initial_instructions are omitted:
+None.

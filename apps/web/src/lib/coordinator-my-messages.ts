@@ -1,11 +1,10 @@
 import type { CoordinatorQuestion } from './api/types.ts';
-import { looseFiles, pointedComments } from './coordinator-annotations.ts';
-import { handledWords } from './coordinator-flags.ts';
-import { answerLines, answerRange, questionNumber } from './coordinator-question.ts';
-import { dealtLine } from './coordinator-reviews.ts';
+import { looseFiles } from './coordinator-annotations.ts';
+import { dealtWith, mine, ownText } from './coordinator-own-words.ts';
+import { answerRange } from './coordinator-question.ts';
 import { quotedMessages, REPLY_UNREAD, replyLabel, replyTo } from './coordinator-refs.ts';
-import { isCancelled, sentDirectTo, talkedInSession, type ThreadEntry } from './coordinator-thread.ts';
-import { firstMessage } from './deck-work.ts';
+import { isQuestion } from './coordinator-btw.ts';
+import { sentDirectTo, type ThreadEntry } from './coordinator-thread.ts';
 
 // 「我的消息」 (kb/docs/coordinator/ui/02-work.md「搜索消息」): what the user said in the Thread and the answers they
 // gave, among the entries read so far, for the rail on the desktop. The Server's search has the same rule over the
@@ -23,31 +22,12 @@ export interface MyMessage {
   files: number;
   /** The Worker the words went straight to. */
   to: string | null;
+  /** Asked on the side: a Worker of its own answers it. */
+  btw: boolean;
   /** What the words replied to, 「回复 search-cli」; null for words that replied to none. */
   reply: string | null;
   /** What was done with files or a Flag, 「LGTM A5-1，给 A3-2 提了 3 条意见」, 「已处理 F13 …」; null for nothing. */
   reviewed: string | null;
-}
-
-/** Said by the user to the Thread: not cancelled, not a command, not talked in a Worker's session. */
-function mine(entry: ThreadEntry): boolean {
-  if (entry.kind === 'user.answer') return true;
-  if (entry.kind !== 'user.message' || isCancelled(entry) || talkedInSession(entry)) return false;
-  return !entry.content.recap && !entry.content.overview;
-}
-
-function answerText(entry: ThreadEntry & { kind: 'user.answer' }, questions: readonly CoordinatorQuestion[]): string {
-  const links = entry.links.filter((link) => !Number.isNaN(questionNumber(link)));
-  const lines = answerLines(entry.content, questions, links).map(({ n, words }) =>
-    n === null ? words : `Q${n} ${words}`,
-  );
-  const note = 'answers' in entry.content ? entry.content.note : undefined;
-  return [...lines, ...(note ? [`整组补充 ${note}`] : [])].join('\n');
-}
-
-function dealtWith(entry: ThreadEntry): string | null {
-  const { review = [], handled } = entry.kind === 'user.message' ? entry.content : {};
-  return handled ? handledWords(handled) : dealtLine(review, pointedComments(entry)) || null;
 }
 
 /** The user's messages among `entries`, oldest first. `questions` give an answer's options their letters. */
@@ -56,7 +36,7 @@ export function myMessages(
   questions: readonly CoordinatorQuestion[] = [],
 ): MyMessage[] {
   const seen = new Set<number>();
-  const quoted = quotedMessages(entries);
+  const quoted = quotedMessages(entries, questions);
   const replied = (entry: ThreadEntry) => {
     const seq = replyTo(entry);
     if (seq === null) return null;
@@ -71,12 +51,11 @@ export function myMessages(
         seq: entry.seq,
         at: entry.at,
         answer,
-        text: answer
-          ? answerText(entry, questions)
-          : (firstMessage(entry)?.text ?? (entry.kind === 'user.message' ? entry.content.text : '')),
+        text: ownText(entry, questions),
         range: answer ? answerRange(entry.links) || null : null,
         files: looseFiles(entry).length,
         to: sentDirectTo(entry),
+        btw: isQuestion(entry),
         reply: replied(entry),
         reviewed: dealtWith(entry),
       };
@@ -84,11 +63,12 @@ export function myMessages(
 }
 
 /** What a note is made of. A search result knows less of what the words point at than the entry does. */
-type MineNoted = Pick<MyMessage, 'range' | 'files' | 'to'> & Partial<Pick<MyMessage, 'reply' | 'reviewed'>>;
+type MineNoted = Pick<MyMessage, 'range' | 'files' | 'to'> & Partial<Pick<MyMessage, 'btw' | 'reply' | 'reviewed'>>;
 
 /** What is said under a message: what it answered, replied to or did with files or a Flag, its attachments, whom it went straight to. */
 export function mineNote(item: MineNoted): string {
   return [
+    item.btw ? '顺便问' : '',
     item.range ? `回答 ${item.range}` : '',
     item.reply ?? '',
     item.reviewed ?? '',

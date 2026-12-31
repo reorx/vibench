@@ -4,7 +4,7 @@ import { paths } from '@/app/paths.ts';
 import { VIEW_SETTINGS_KEY } from '@/features/coordinator/ViewSettings.tsx';
 import { storyRouter } from '@/storybook/route.ts';
 import { CALLS_ID, callsWorld } from '@/storybook/scenes/coordinator-calls.ts';
-import { CoordinatorsPage } from './CoordinatorsPage.tsx';
+import { CoordinatorPage } from './CoordinatorPage.tsx';
 
 // 工作页收起调用细节（kb/docs/coordinator/ui/02-work.md「展开和折叠」）：顶栏的按钮、点开一处、界面设置里的
 // 同一个选项。场景照 2026-12-16「Coordinator 机制优化」的记录。滚动位置在 test/coordinator-call-fold.test.tsx。
@@ -12,10 +12,10 @@ import { CoordinatorsPage } from './CoordinatorsPage.tsx';
 const meta = {
   title: 'Coordinator/收起调用细节',
   id: 'coordinator-calls',
-  component: CoordinatorsPage,
+  component: CoordinatorPage,
   parameters: { url: paths.coordinator(CALLS_ID), world: callsWorld() },
   globals: { viewport: { value: 'wide', isRotated: false } },
-} satisfies Meta<typeof CoordinatorsPage>;
+} satisfies Meta<typeof CoordinatorPage>;
 
 export default meta;
 type Story = StoryObj<typeof meta>;

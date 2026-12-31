@@ -6,13 +6,13 @@
 <link rel="stylesheet" href="./survey.css?v=VERSION">
 <script defer src="./survey.js?v=VERSION"></script>
 <body class="lp" data-sky="day">
-<main>
+<main id="code">
 <a class="brand" href="/">Vibench</a>
 <noscript>NOSCRIPT</noscript>
-<div class="kicker" id="kicker" hidden></div>
+<a id="get-code" href="#code" hidden></a>
 <h1 tabindex="-1"></h1>
 <p id="intro"></p>
-<div id="queue" hidden></div>
+<div id="capacity" hidden><p aria-live="polite"></p><button class="link" id="recheck" hidden></button></div>
 <form novalidate method="post" action="/survey/submit" hidden>
 <input name="website" hidden tabindex="-1" autocomplete="off">
 <div id="questions"></div>
@@ -35,18 +35,26 @@
 <button type="submit"></button>
 </form>
 <section hidden>
-<p id="upgrade" class="note"></p>
-<button id="check" type="button"></button>
 <div id="again">
 <p id="wait"></p>
 <button id="resend" type="button"></button>
 <p role="status"></p>
 </div>
 <button id="retry" type="button"></button>
-<p id="support"></p>
 <a id="back" href="/#install"></a>
 </section>
-<section id="status" hidden></section>
+<section id="recovery" hidden>
+<form id="recover" method="post" action="/survey/resend" novalidate>
+<label for="recipient"></label>
+<input id="recipient" type="email" required maxlength="254" autocomplete="email" aria-describedby="issue">
+<p id="issue" class="error" role="alert"></p>
+<button type="submit"></button>
+</form>
+<p id="limit"></p>
+<a href="#" id="apply"></a>
+<p id="legacy"></p>
+</section>
+<p id="support" hidden></p>
 </main>
 </body>
 </html>

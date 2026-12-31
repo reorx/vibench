@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { useParams } from 'react-router';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { useCoordinatorId } from './coordinator-id.ts';
 import { ArrowRightLeft, Grid3x3, Info, Palette, Pin, PinOff, X } from 'lucide-react';
 import { Popover as PopoverPrimitive } from 'radix-ui';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover.tsx';
@@ -193,6 +193,99 @@ function ContextRules({ card }: { card: ContextCard }) {
   );
 }
 
+/** What its session runs on and how full it is: on the card of its name, and beside its icon (WorkRails.tsx). */
+export function WorkerContext({
+  worker,
+  ended,
+  endedAt,
+  viewing,
+  hints = true,
+  onSwitch,
+  children,
+}: Pick<Props, 'worker' | 'ended' | 'endedAt' | 'viewing' | 'onSwitch'> & { hints?: boolean; children?: ReactNode }) {
+  const now = useNow(1000);
+  const card = workerContextCard(worker, new Date(now), ended);
+  const last = ended || worker.status === 'archived';
+  const past = pastSessionTarget(worker, viewing) !== null;
+  return (
+    <section className="wc-context" aria-label={last ? '最后一条会话' : '当前会话'}>
+      <div className="wc-usage">
+        <div className="wc-key">
+          {last
+            ? '最后一条会话'
+            : past && worker.currentSession
+              ? `当前会话 · 第 ${worker.currentSession.n} 条`
+              : '当前会话'}
+          <HoverPanel
+            label="什么时候换会话"
+            className="wc-pop"
+            hoverable={hints}
+            panel={<ContextRules card={card} />}
+          >
+            <button className="wc-icon wc-info" type="button" aria-label="查看换会话规则">
+              <Info size={15} />
+            </button>
+          </HoverPanel>
+        </div>
+        {children}
+        {!card.blocked && onSwitch && (canSwitchWorker(worker) || (worker.fullContext && !!card.request)) && (
+          <SwitchSession name={worker.name} onSwitch={onSwitch} request={card.request} />
+        )}
+      </div>
+      <SessionFacts
+        model={
+          <ModelFace
+            choice={{ agent: worker.agent, model: workerModelName(worker), effort: worker.observedEffort }}
+            entries={undefined}
+            noEffort="Effort 未知"
+          />
+        }
+        usage={worker.contextUsage}
+        times={workerTimes(worker, now, endedAt)}
+        meter={card}
+        blocked={card.blocked}
+      />
+      {card.notice && (
+        <p className="wc-notice" role="status">
+          {card.notice}
+        </p>
+      )}
+    </section>
+  );
+}
+
+/** Rows of a `wc-dl`: the Agent it runs, and where. */
+export function WorkerSetup({ worker }: { worker: WorkerView }) {
+  return (
+    <>
+      <dt>Agent</dt>
+      <dd>
+        {agentLabel(worker.agent)}
+        {worker.agent === 'claude' && (
+          <>
+            {' '}
+            · <span>{providerLabel(worker.provider)}</span>
+            <ClaudeAuthObservation authSource={worker.authSource} authMismatch={worker.authMismatch} />
+          </>
+        )}
+        {worker.model && <code className="wc-model">{worker.model}</code>}
+      </dd>
+      <dt>目录</dt>
+      <dd>
+        <code>{worker.cwd}</code>
+        {worker.worktree && (
+          <>
+            <span className="wc-tag">worktree</span>
+            <span className="wc-worktree">
+              {workerWorktreeWords(worker.worktree, worker.status === 'archived')}
+            </span>
+          </>
+        )}
+      </dd>
+    </>
+  );
+}
+
 interface Props {
   worker: WorkerView;
   ended: boolean;
@@ -219,7 +312,7 @@ export function WorkerCard({
   detail,
   close,
 }: Props) {
-  const { coordinatorId } = useParams();
+  const coordinatorId = useCoordinatorId();
   const detailButton = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const archiveButton = useRef<HTMLButtonElement>(null);
@@ -270,15 +363,12 @@ export function WorkerCard({
   }, [close, confirming, pending]);
   const display = useDisplay(worker, onDisplay);
   const { disabled, error, change } = display;
-  const now = useNow(1000);
-  const card = workerContextCard(worker, new Date(now), ended);
+  const { blocked } = workerContextCard(worker, new Date(), ended);
   const archived = worker.status === 'archived';
   const last = ended || archived;
-  const model = workerModelName(worker);
   const current = worker.currentSession?.id ?? null;
   const inUse = current ?? worker.sessions.at(-1)?.id;
   const held = worker.sessions.find((s) => s.id === (viewing ?? current)) ?? worker.sessions.at(-1);
-  const past = pastSessionTarget(worker, viewing) !== null;
   const pinLabel = worker.pinnedAt ? '取消置顶' : '置顶';
   return (
     <>
@@ -355,61 +445,21 @@ export function WorkerCard({
           </p>
         )}
         {!confirming && (
-          <section className="wc-context" aria-label={last ? '最后一条会话' : '当前会话'}>
-            <div className="wc-usage">
-              <div className="wc-key">
-                {last
-                  ? '最后一条会话'
-                  : past && worker.currentSession
-                    ? `当前会话 · 第 ${worker.currentSession.n} 条`
-                    : '当前会话'}
-                <HoverPanel
-                  label="什么时候换会话"
-                  className="wc-pop"
-                  hoverable={!colorsOpen}
-                  panel={<ContextRules card={card} />}
-                >
-                  <button className="wc-icon wc-info" type="button" aria-label="查看换会话规则">
-                    <Info size={15} />
-                  </button>
-                </HoverPanel>
-              </div>
-              {coordinatorId && inUse && (
-                <button
-                  ref={detailButton}
-                  type="button"
-                  className="wc-switch wc-detail"
-                  aria-haspopup="dialog"
-                  aria-expanded={detail.open}
-                  onClick={detail.show}
-                >
-                  <Grid3x3 size={14} />
-                  会话详情
-                </button>
-              )}
-              {!card.blocked && onSwitch && (canSwitchWorker(worker) || (worker.fullContext && !!card.request)) && (
-                <SwitchSession name={worker.name} onSwitch={onSwitch} request={card.request} />
-              )}
-            </div>
-            <SessionFacts
-              model={
-                <ModelFace
-                  choice={{ agent: worker.agent, model, effort: worker.observedEffort }}
-                  entries={undefined}
-                  noEffort="Effort 未知"
-                />
-              }
-              usage={worker.contextUsage}
-              times={workerTimes(worker, now, endedAt)}
-              meter={card}
-              blocked={card.blocked}
-            />
-            {card.notice && (
-              <p className="wc-notice" role="status">
-                {card.notice}
-              </p>
+          <WorkerContext {...{ worker, ended, endedAt, viewing, onSwitch }} hints={!colorsOpen}>
+            {coordinatorId && inUse && (
+              <button
+                ref={detailButton}
+                type="button"
+                className="wc-switch wc-detail"
+                aria-haspopup="dialog"
+                aria-expanded={detail.open}
+                onClick={detail.show}
+              >
+                <Grid3x3 size={14} />
+                会话详情
+              </button>
             )}
-          </section>
+          </WorkerContext>
         )}
         <section aria-label="Worker 配置" hidden={confirming}>
           <dl className="wc-dl">
@@ -439,30 +489,7 @@ export function WorkerCard({
                 '—'
               )}
             </dd>
-            <dt>Agent</dt>
-            <dd>
-              {agentLabel(worker.agent)}
-              {worker.agent === 'claude' && (
-                <>
-                  {' '}
-                  · <span>{providerLabel(worker.provider)}</span>
-                  <ClaudeAuthObservation authSource={worker.authSource} authMismatch={worker.authMismatch} />
-                </>
-              )}
-              {worker.model && <code className="wc-model">{worker.model}</code>}
-            </dd>
-            <dt>目录</dt>
-            <dd>
-              <code>{worker.cwd}</code>
-              {worker.worktree && (
-                <>
-                  <span className="wc-tag">worktree</span>
-                  <span className="wc-worktree">
-                    {workerWorktreeWords(worker.worktree, worker.status === 'archived')}
-                  </span>
-                </>
-              )}
-            </dd>
+            <WorkerSetup worker={worker} />
           </dl>
         </section>
       </div>
@@ -475,7 +502,7 @@ export function WorkerCard({
           last={last}
           runs={{ agent: worker.agent, model: worker.model, effort: worker.observedEffort }}
           usage={worker.contextUsage}
-          limit={card.blocked ? null : (worker.contextSwitch?.tokens ?? null)}
+          limit={blocked ? null : (worker.contextSwitch?.tokens ?? null)}
           close={detail.close}
           opener={detailButton.current}
         />

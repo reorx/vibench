@@ -7,3 +7,4 @@ export * from './monitor.ts';
 export * from './platforms.ts';
 export * from './sessions.ts';
 export * from './json-schema.ts';
+export * from './version-mismatch.ts';

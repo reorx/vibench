@@ -84,10 +84,7 @@ async function sizesRead(run: () => unknown): Promise<{ rects: number; points: n
 /** The long Thread opened at its end, with its latest page read in, or all of it. */
 async function opened(all: boolean) {
   await page.viewport(1440, 900);
-  // Without the records of the system: read in with the older pages, they are drawn at the end and the view
-  // there would differ from the latest page's.
   const record = longThreadCoordinator(190);
-  record.demo.work.entries = record.demo.work.entries.filter((entry) => entry.kind !== 'system.event');
   const world = coordinatorWorld({ coordinators: [record] });
   world.answers = Object.fromEntries(Object.keys(server.api).map((call) => [call, { delayMs: 0 }]));
   server.reset(world);

@@ -319,6 +319,9 @@ export interface PageMark {
   kind: 'image' | 'text';
 }
 
+/** The page, Router and inspection summary show only these checks, including on older versions. */
+export const visiblePageMark = (mark: PageMark) => mark.kind === 'image';
+
 const listed = (names: string[]) =>
   names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
 interface ItemSides {
@@ -343,14 +346,16 @@ function pageUnseen(items: readonly ItemSides[], marks: readonly (PageMark & { n
   const [it, them] = pictures.length === 1 ? ['it', 'it'] : ['they', 'them'];
   return [
     ...(pictures.length
-      ? [`Not opened since ${it} last changed: ${pictures.join(', ')}. Open ${them}, and submit again if anything is off.`]
+      ? [
+          `Not opened since ${it} last changed: ${pictures.join(', ')}. Open ${them}, and submit again if anything is off.`,
+          'The page tells the user which pictures are still unopened when your turn ends.',
+        ]
       : []),
     ...(texts.length
       ? [
-          `Not found in what your session printed or read: ${shownIn(texts, items)}. Print ${texts.length === 1 ? 'it' : 'them'} from a run, and submit again if anything differs.`,
+          `Not found in what your session printed or read: ${shownIn(texts, items)}. Only you get this reminder. Your own explanations need no source. For quotes, check the original output and resubmit if it differs. Output from a command that mentions the page file name does not count.`,
         ]
       : []),
-    ...(pictures.length || texts.length ? ['The page tells the user what is still so when your turn ends.'] : []),
   ];
 }
 
@@ -414,15 +419,12 @@ const line = (text: string) => text.replace(/\s+/gu, ' ').trim();
 
 /** What the page tells the user of its marks, for the Router. */
 function pageMarked(items: PageRecord['items'], marks: readonly PageMark[]): string[] {
-  const pictures = marks.filter(({ kind }) => kind === 'image');
-  const texts = marks.filter(({ kind }) => kind === 'text');
-  const told = [
-    ...(pictures.length
-      ? [`did not open ${shownIn(pictures, items)} after ${pictures.length === 1 ? 'it' : 'they'} last changed`]
-      : []),
-    ...(texts.length ? [`printed or read nothing with ${shownIn(texts, items)}`] : []),
+  const pictures = marks.filter(visiblePageMark);
+  if (!pictures.length) return [];
+  const subject = pictures.length === 1 ? 'it' : 'they';
+  return [
+    `The page tells the user that its Workers did not open ${shownIn(pictures, items)} after ${subject} last changed.`,
   ];
-  return told.length ? [`The page tells the user that its Workers ${told.join(' and ')}.`] : [];
 }
 
 export const followsText = ({ artifact, approved }: NonNullable<PageRecord['follows']>) =>

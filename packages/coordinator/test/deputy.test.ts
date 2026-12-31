@@ -1,3 +1,4 @@
+import { configureAdvisor } from './support/advisor.ts';
 import { and, eq } from 'drizzle-orm';
 import { describe, expect, it } from '@vibench/test-kit';
 import { AUTOPILOT_ON, DEPUTY_LOOKS, deputySystemPrompt } from '@vibench/prompts';
@@ -86,7 +87,7 @@ describe('a Question asked with autopilot on', () => {
     const result = await t.look([
       { id: 'Q1', why: 'A colour, as they chose before.', sure: 88 },
       { id: 'Q2', why: 'Both read well.', sure: 55 },
-      { id: 'Q3', why: 'It goes public.', leave: true, sure: 95 },
+      { id: 'Q3', why: 'It goes public.', touches: 'yours', sure: 95 },
     ]);
     expect(result).toEqual({ ok: true, text: 'Q1 decided. Q2 and Q3 left to the user.' });
     expect(t.states()).toEqual([TAKEN, LEFT, LEFT]);
@@ -103,9 +104,12 @@ describe('a Question asked with autopilot on', () => {
       },
     });
     expect(t.questions().map(({ answer, deputy }) => [answer, deputy])).toEqual([
-      [{ option: 'a' }, { state: 'decided', why: 'A colour, as they chose before.', sure: 88, entry: record!.seq }],
-      [null, { state: 'left', why: 'Both read well.', sure: 55 }],
-      [null, { state: 'left', why: 'It goes public.', sure: 95 }],
+      [
+        { option: 'a' },
+        { state: 'decided', touches: 'easy', why: 'A colour, as they chose before.', sure: 88, entry: record!.seq },
+      ],
+      [null, { state: 'left', touches: 'easy', why: 'Both read well.', sure: 55 }],
+      [null, { state: 'left', touches: 'yours', why: 'It goes public.', sure: 95 }],
     ]);
     expect(t.told()).toEqual([['Question 2?', 2]]);
     const sent = (await t.answer()).join('\n');
@@ -123,7 +127,7 @@ describe('a Question asked with autopilot on', () => {
     await t.ask(1);
     await t.begin();
     await t.w.tick(2 * MIN);
-    await t.look([{ id: 'Q1', leave: true }]);
+    await t.look([{ id: 'Q1', touches: 'yours' }]);
     const [notice] = t.questionNotices();
     const asked = Date.parse(t.questions()[0]!.createdAt);
     expect(Date.parse(notice!.createdAt) - asked).toBeGreaterThanOrEqual(2 * MIN);
@@ -139,7 +143,7 @@ describe('a Question asked with autopilot on', () => {
     await t.begin();
     await t.w.tick(11 * MIN);
     expect(reminders()).toEqual([]);
-    await t.look([{ id: 'Q2', leave: true }]);
+    await t.look([{ id: 'Q2', touches: 'yours' }]);
     expect(t.states()).toEqual([LEFT, LEFT]);
     await t.ask(1);
     await t.begin();
@@ -152,7 +156,7 @@ describe('a Question asked with autopilot on', () => {
     await t.ask(2);
     const before = t.router.sent.length;
     await t.look([
-      { id: 'Q1', leave: true },
+      { id: 'Q1', touches: 'yours' },
       { id: 'Q2', sure: 69 },
     ]);
     expect(t.records('question_decided')).toMatchObject([
@@ -166,7 +170,7 @@ describe('a Question asked with autopilot on', () => {
     const t = await deputyWorld();
     await t.ask(2);
     await t.begin();
-    expect(t.judge([{ id: 'Q1', leave: true }])).toMatchObject({ ok: true, text: 'Q1 left to the user.' });
+    expect(t.judge([{ id: 'Q1', touches: 'yours' }])).toMatchObject({ ok: true, text: 'Q1 left to the user.' });
     expect(t.states()).toEqual([LEFT, JUDGING]);
     expect(t.told()).toEqual([]);
     expect(t.judge([{ id: 'Q2' }])).toMatchObject({ ok: true, text: 'Q2 decided.' });
@@ -220,7 +224,7 @@ describe('a Question the user or time settles first', () => {
     });
     expect(t.questions()[0]).toMatchObject({ answer: { option: 'b' }, answeredBy: 'user-1' });
     expect(t.states()[2]).toEqual(TAKEN);
-    expect(t.judge([{ id: 'Q3', leave: true }])).toEqual({
+    expect(t.judge([{ id: 'Q3', touches: 'yours' }])).toEqual({
       ok: true,
       text: 'Q3 unchanged: you took it already.',
     });
@@ -241,7 +245,8 @@ describe('a Question the user or time settles first', () => {
     expect(t.judge([{ id: 'Q1' }])).toEqual({ ok: true, text: 'Q1 unchanged: it is already left to the user.' });
     for (let hour = 0; hour < 12; hour++) await t.w.tick(60 * MIN);
     expect(t.states()).toEqual([LEFT, LEFT]);
-    // The next one goes to it all the same.
+    // The original manual window ended at 13:00. Turn it on again for the next question.
+    t.set({ level: 'low' });
     await t.finish();
     await t.ask(1);
     expect(t.states()[2]).toEqual(JUDGING);
@@ -299,7 +304,7 @@ describe('what the deputy is sent later', () => {
   it('what the user said and what was decided since, and the new Questions, in the same session', async () => {
     const t = await deputyWorld();
     await t.ask(2);
-    await t.look([{ id: 'Q1' }, { id: 'Q2', leave: true }]);
+    await t.look([{ id: 'Q1' }, { id: 'Q2', touches: 'yours' }]);
     const group = t.questions()[0]!.askedEntry;
     t.w.say(t.id, 'Keep the page quiet.');
     t.did('record_decision', { chose: 'No animation', why: 'They want it quiet.' });
@@ -355,7 +360,7 @@ describe('the user talks with the deputy', () => {
   it('only it is told; its reply is the user’s, and the Router sees neither', async () => {
     const t = await deputyWorld();
     await t.ask(1);
-    await t.look([{ id: 'Q1', leave: true }]);
+    await t.look([{ id: 'Q1', touches: 'yours' }]);
     await t.answer();
     const seq = t.speak('Why did you leave it?');
     await t.w.settle();
@@ -389,7 +394,7 @@ describe('the user talks with the deputy', () => {
     expect(api.workerViews(t.id).find(({ worker }) => worker.name === 'deputy')!.worker.interruptible).toBe(false);
     const seq = api.say(t.id, '@deputy take them all');
     expect(t.w.thread(t.id).find((e) => e.seq === seq)).toMatchObject({ to: 'router' });
-    t.set({ on: false });
+    t.set({ level: 'off' });
     expect(refusal(() => t.speak('Come back', { reactivate: true }))).toMatchObject({ refusal: 'worker_archived' });
     expect(t.deputy()!.status).toBe('archived');
   });
@@ -401,7 +406,15 @@ describe('the deputy and the others', () => {
     await t.ask(1);
     const names = (sessionId: string) =>
       t.w.coordinators.toolsFor({ coordinatorId: t.id, sessionId }).map(({ name }) => name);
-    expect(names(t.session()).toSorted()).toEqual(['answer_questions', 'list', 'read', 'read_status', 'search']);
+    expect(names(t.session()).toSorted()).toEqual([
+      'answer_questions',
+      'list',
+      'read',
+      'read_status',
+      'review_file',
+      'search',
+    ]);
+    configureAdvisor(t.w, t.id);
     t.did('open_worker', { name: 'guide', role: 'advisor', message: 'Stand by.' });
     const guide = t.w.coordinators.worker(t.id, 'guide')!.sessions[0]!.sessionId;
     expect(names(guide)).not.toContain('answer_questions');
@@ -447,7 +460,7 @@ describe('the deputy and the others', () => {
       .get()!;
     // From before the name was kept.
     insertWorker(t.w.db, { ...row, name: 'deputy' });
-    t.set({ on: true });
+    t.set({ level: 'low' });
     await t.w.settle();
     await t.ask(1);
     expect(t.only().name).toBe('deputy-2');
@@ -478,7 +491,7 @@ describe('the deputy and the others', () => {
     expect(approve).toMatchObject({ ok: false });
     // One that took nothing is not there to quote.
     await t.ask(1);
-    await t.look([{ id: 'Q2', leave: true }]);
+    await t.look([{ id: 'Q2', touches: 'yours' }]);
     const none = 'E:' + t.records('question_decided')[1]!.seq;
     expect(t.call('message_worker', { name: 'builder', message: 'And?', quote: [none] })).toMatchObject({ ok: false });
     expect(t.call('read', { id: none })).toMatchObject({ ok: false });
@@ -489,7 +502,7 @@ describe('the deputy and the others', () => {
     await t.ask(1);
     await t.begin();
     for (let i = 0; i < 5; i++) await t.w.tick(2 * MIN);
-    t.judge([{ id: 'Q1', leave: true }]);
+    t.judge([{ id: 'Q1', touches: 'yours' }]);
     await t.finish();
     for (let i = 0; i < 5; i++) await t.w.tick(2 * MIN);
     const events = t.w.thread(t.id).flatMap((e) => (e.kind === 'system.event' ? [e.content.event] : []));
@@ -507,16 +520,16 @@ describe('turning autopilot on and off', () => {
     const check = () => t.w.coordinators.notices.check(t.id, notice!.id, t.w.clock.now());
     t.w.clock.advance(MIN);
     expect(check()).toBe('live');
-    t.set({ on: true });
+    t.set({ level: 'low' });
     await t.w.settle();
     expect(check()).toBe('judging');
     const [record] = t.records('autopilot_switched');
-    expect(record).toMatchObject({ to: 'router', expects: 'act', content: { on: true, by: 'user-1' } });
+    expect(record).toMatchObject({ to: 'router', expects: 'act', content: { level: 'low', by: 'user' } });
     expect((await t.answer()).join()).toContain(AUTOPILOT_ON);
     expect(t.states()).toEqual([JUDGING, JUDGING]);
     await t.up();
     expect(t.inputs()[0]).toContain('### Q2');
-    await t.look([{ id: 'Q1' }, { id: 'Q2', leave: true }]);
+    await t.look([{ id: 'Q1' }, { id: 'Q2', touches: 'yours' }]);
     expect(t.states()).toEqual([TAKEN, LEFT]);
     expect(t.told()).toEqual([['Question 2?', 1]]);
     t.w.clock.advance(MIN);
@@ -532,13 +545,13 @@ describe('turning autopilot on and off', () => {
     await t.w.turn(t.id, { sessionId: t.session(), reply: '' });
     t.w.device.fail(t.session());
     await t.w.settle();
-    t.set({ on: false });
+    t.set({ level: 'off' });
     expect(t.states()).toEqual([PLAIN, PLAIN]);
-    t.set({ on: true });
+    t.set({ level: 'low' });
     expect(t.logged()).toEqual(['the deputy could not be asked: its Questions are left to the user']);
     expect(t.states()).toEqual([LEFT, LEFT]);
     expect(t.told()).toEqual([['Question 1?', 2]]);
-    expect(t.w.coordinator(t.id).autopilotSince).not.toBeNull();
+    expect(t.w.coordinator(t.id).autopilotLevel).toBe('low');
   });
 
   describe('a notice of a group not sent yet when it is turned on', () => {
@@ -550,7 +563,7 @@ describe('turning autopilot on and off', () => {
       const { id } = t.questionNotices()[0]!;
       const check = () => t.w.coordinators.notices.check(t.id, id, t.w.clock.now());
       expect(check()).toBe('live');
-      t.set({ on: true });
+      t.set({ level: 'low' });
       await t.w.settle();
       await t.answer();
       await t.begin();
@@ -567,7 +580,7 @@ describe('turning autopilot on and off', () => {
 
     it('says what the deputy left, from when it was through', async () => {
       const { t, id, now, check } = await unsent();
-      t.judge([{ id: 'Q1' }, { id: 'Q2', leave: true }, { id: 'Q3', leave: true }]);
+      t.judge([{ id: 'Q1' }, { id: 'Q2', touches: 'yours' }, { id: 'Q3', touches: 'yours' }]);
       expect(t.questionNotices()).toMatchObject([{ id, ...asked(2, 2, now) }]);
       // As one just asked: the user, who was here a moment ago, has their time to see it.
       expect(check()).toBe('hold');
@@ -577,15 +590,15 @@ describe('turning autopilot on and off', () => {
 
     it('also when the first of the group is one of them', async () => {
       const { t, id, now } = await unsent();
-      t.judge([{ id: 'Q1', leave: true }, { id: 'Q2' }, { id: 'Q3' }]);
+      t.judge([{ id: 'Q1', touches: 'yours' }, { id: 'Q2' }, { id: 'Q3' }]);
       expect(t.questionNotices()).toMatchObject([{ id, ...asked(1, 1, now) }]);
     });
 
     it('waits for the last judgement of the group, or for autopilot to be turned off', async () => {
       const { t, id, now, check } = await unsent();
-      t.judge([{ id: 'Q1' }, { id: 'Q2', leave: true }]);
+      t.judge([{ id: 'Q1' }, { id: 'Q2', touches: 'yours' }]);
       expect(check()).toBe('judging');
-      t.set({ on: false });
+      t.set({ level: 'off' });
       expect(t.questionNotices()).toMatchObject([{ id, ...asked(2, 2, now) }]);
       expect(check()).toBe('hold');
     });
@@ -602,7 +615,7 @@ describe('turning autopilot on and off', () => {
         const { t, settle } = await unsent();
         settle(as);
         const before = t.questionNotices();
-        t.judge([{ id: 'Q1' }, { id: 'Q2', leave: true }, { id: 'Q3', leave: true }]);
+        t.judge([{ id: 'Q1' }, { id: 'Q2', touches: 'yours' }, { id: 'Q3', touches: 'yours' }]);
         expect(t.questionNotices()).toEqual(before);
       }
     });
@@ -611,10 +624,10 @@ describe('turning autopilot on and off', () => {
   it('off: what it looks at is an ordinary Question again and the user is told; what it took stays', async () => {
     const t = await deputyWorld();
     await t.ask(2);
-    await t.look([{ id: 'Q1' }, { id: 'Q2', leave: true }]);
+    await t.look([{ id: 'Q1' }, { id: 'Q2', touches: 'yours' }]);
     await t.ask(1);
     t.w.clock.advance(MIN);
-    t.set({ on: false });
+    t.set({ level: 'off' });
     await t.w.settle();
     expect(t.states()).toEqual([TAKEN, LEFT, PLAIN]);
     expect(t.told()).toEqual([
@@ -623,7 +636,7 @@ describe('turning autopilot on and off', () => {
     ]);
     expect(t.notices().at(-1)!.createdAt).toBe(t.w.clock.now().toISOString());
     expect(t.records('autopilot_switched').at(-1)).toMatchObject({
-      ...{ to: 'router', expects: 'info', content: { on: false, by: 'user-1' } },
+      ...{ to: 'router', expects: 'info', content: { level: 'off', by: 'schedule' } },
     });
     expect(t.deputy()!.status).toBe('archived');
     expect(t.judge([{ id: 'Q3' }])).toMatchObject({ ok: false });
@@ -638,9 +651,9 @@ describe('turning autopilot on and off', () => {
   it('on again: the same deputy in the same session, with a new one only for another model', async () => {
     const t = await deputyWorld();
     await t.ask(1);
-    await t.look([{ id: 'Q1', leave: true }]);
-    t.set({ on: false });
-    t.set({ on: true });
+    await t.look([{ id: 'Q1', touches: 'yours' }]);
+    t.set({ level: 'off' });
+    t.set({ level: 'low' });
     expect(t.deputy()!.status).toBe('archived');
     await t.ask(1);
     expect(t.only().status).toBe('active');
@@ -648,9 +661,9 @@ describe('turning autopilot on and off', () => {
     // Left once, it stays the user's.
     expect(t.states()).toEqual([LEFT, JUDGING]);
     await t.look([{ id: 'Q2' }]);
-    t.set({ on: false });
+    t.set({ level: 'off' });
     t.catalog.now = { claude: { 'claude-opus-5-7': ['high'] }, codex: false, agy: false };
-    t.set({ on: true });
+    t.set({ level: 'low' });
     await t.ask(1);
     expect(t.only()).toMatchObject({ status: 'active', model: 'claude-opus-5-7' });
     expect(t.sessions()).toHaveLength(2);
@@ -668,14 +681,34 @@ describe('turning autopilot on and off', () => {
     expect(await patch({ roles: [{ name: 'deputy', description: 'Mine.' }] })).toMatchObject({ ok: false });
   });
 
-  it('without a model it cannot be turned on, and nothing changes; the minutes can', async () => {
+  it('does not fall back from Opus without an explicit deputy list', async () => {
+    const t = await deputyWorld({
+      off: true,
+      agentCatalog: () => ({
+        claude: { 'claude-fable-5-2': ['high'] },
+        agy: { 'gemini-4-neon': ['high'] },
+        codex: false,
+      }),
+    });
+    expect(refusal(() => t.set({ level: 'high' }))).toMatchObject({ refusal: 'deputy_unavailable' });
+    expect(t.records('autopilot_switched')).toEqual([]);
+    const caller = { coordinatorId: t.id, sessionId: t.w.routerSessions(t.id).at(-1)!.sessionId };
+    expect(
+      await t.w.coordinators.callToolAsync(caller, 'set_preference', {
+        deputy: { models: ['opus:high', 'fable:high'] },
+      }),
+    ).toMatchObject({ ok: true });
+    t.set({ level: 'high' });
+    await t.ask(1);
+    expect(t.only()).toMatchObject({ model: 'claude-fable-5-2', effort: 'high' });
+  });
+
+  it('without a model it cannot be turned on, and nothing changes', async () => {
     const t = await deputyWorld({ off: true, agentCatalog: () => ({ claude: false, codex: false, agy: false }) });
-    expect(refusal(() => t.set({ on: true, reviewMinutes: 5 }))).toMatchObject({
+    expect(refusal(() => t.set({ level: 'low' }))).toMatchObject({
       ...{ code: 'not_allowed', refusal: 'deputy_unavailable' },
     });
-    expect(t.w.coordinator(t.id)).toMatchObject({ autopilotSince: null, autopilotReviewMinutes: 30 });
-    t.set({ reviewMinutes: 5 });
-    expect(t.w.coordinator(t.id)).toMatchObject({ autopilotSince: null, autopilotReviewMinutes: 5 });
+    expect(t.w.coordinator(t.id)).toMatchObject({ autopilotLevel: 'off', autopilotManual: null });
     expect(t.records('autopilot_switched')).toEqual([]);
   });
 
@@ -687,12 +720,12 @@ describe('turning autopilot on and off', () => {
     t.w.coordinators.end(t.id);
     const events = t.w.thread(t.id).flatMap((e) => (e.kind === 'system.event' ? [e.content.event] : []));
     expect(events.slice(-2)).toEqual(['autopilot_switched', 'coordinator_ended']);
-    expect(t.records('autopilot_switched').at(-1)!.content).toMatchObject({ on: false, by: 'system' });
+    expect(t.records('autopilot_switched').at(-1)!.content).toMatchObject({ level: 'off', by: 'system' });
     expect(t.states()).toEqual([TAKEN, PLAIN]);
     expect(t.deputy()!.status).toBe('archived');
     t.w.coordinators.reopen(t.id);
     await t.w.settle();
-    expect(t.w.coordinator(t.id).autopilotSince).toBeNull();
+    expect(t.w.coordinator(t.id).autopilotLevel).toBe('off');
     expect(t.states()).toEqual([TAKEN, PLAIN]);
     expect(await t.ask(1)).toBe('Q3');
   });

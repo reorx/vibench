@@ -144,14 +144,9 @@ export function swipe({ x, y, w, h }, rand) {
   const end = [0.2, 0.45, 0.7].map((t) => [x + w + 3 + n(2.5), y + h * t]);
   const start = [0.75, 0.5, 0.22].map((t) => [x - 3 + n(2.5), y + h * t]);
   const edge = [...top, ...end, ...bottom.reverse(), ...start];
-  return {
-    d: 'M' + edge.map((p) => p.map(fix).join(',')).join('L') + 'Z',
-    line: `M${fix(x - 8)},${fix(y + h / 2)}L${fix(x + w + 10)},${fix(y + h / 2)}`,
-    length: Math.round(w + 18),
-  };
+  return 'M' + edge.map((p) => p.map(fix).join(',')).join('L') + 'Z';
 }
 
-/** The ink around a centre line. The line itself, drawn wide, is the mask that lets the ink appear. */
 export function ink(points, size = 4, thinning = 0.35) {
   const outline = getStroke(points, {
     size,
@@ -168,8 +163,5 @@ export function ink(points, size = 4, thinning = 0.35) {
     const [nx, ny] = outline[(i + 1) % outline.length];
     d += `${fix(x)},${fix(y)} ${fix((x + nx) / 2)},${fix((y + ny) / 2)} `;
   });
-  const line = 'M' + points.map((p) => p.map(fix).join(',')).join('L');
-  let length = 0;
-  for (let i = 1; i < points.length; i++) length += Math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1]);
-  return { d: d.trim() + 'Z', line, length: Math.round(length) };
+  return d.trim() + 'Z';
 }

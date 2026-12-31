@@ -242,7 +242,7 @@ export function broadcastWorld(restore = false, checking = false) {
           id,
           title: ['1.0.0 发布', '文档整理', '网站上线'][i]!,
           switched: i === 2 ? 'now' : 'next',
-          added: i === 0 ? ['design', 'advisor'] : [],
+          added: i === 0 ? ['design', 'reader'] : [],
           removed: i === 0 ? ['release'] : [],
           changed: i === 0 ? ['plan 从不能建撤任务改为可以'] : [],
           settings: i === 0 ? ['下一次会话不再读取项目'] : [],

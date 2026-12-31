@@ -22,9 +22,9 @@ tags:
 | coordinator.yaml | 配置文件 | 定 Router 的设置、Worker 的默认模型、各 role 和 guidelines。项目的 `.agents/coordinator.yaml` 整份替换主机的 `~/.agents/coordinator.yaml`，都没有就用内置的 |
 | guidelines | | coordinator.yaml 里用户写给 Router 的要求，原样放在系统提示词最后，和前面的说明冲突时以它为准 |
 | 自己的 guidelines | | 用户给一个 Coordinator 单独定的几条，一条一条加减，不在文件里，接在 coordinator.yaml 的 guidelines 后面，冲突时以它为准。跟着这个 Coordinator，重新读取、换会话、End 再 Reopen 都还在 |
-| advisor | | 只读项目，给 Router 答疑的 Worker。可以没有，也可以同时有几个。原来叫 Leader |
-| autopilot | | 一个 Coordinator 的开关，默认关，只有用户能切。开着时，问用户的题先交给 deputy。开着不等于用户不在 |
-| deputy | | 替用户答 Question 的 Worker，autopilot 开着时才有，一个 Coordinator 一个。只读项目，看得到整个 Thread，不接 Router 和别的 Worker 的活。见 `10-components.md`「deputy 先看」 |
+| full_context | | 自定义 role 可以让 Worker 读整个 Thread（仍受接管和提醒的可见性限制）。旧的 `advisor` 依靠这个字段，配置文件里已有的 role 继续有效 |
+| autopilot | | 每个 Coordinator 有「关」「少问我」「开发不问」「推到底」四档。默认关，按主机时段自动切换，用户可临时换档。开着时先让 deputy 判断题，开发不问以上也让它看方案和设计稿 |
+| deputy | | 判断 Question 和方案选择的 Worker，一个 Coordinator 一个。开着 autopilot 时可代答，关着时可试答。只读项目，判断题时读 Thread 到这一组提问为止，不接 Router 和别的 Worker 的活。见 `10-components.md`「deputy 先看」 |
 | plan | | 调查需求和问题、写计划、按需拆 Task 的 Worker。默认能建 Task，不动手实现 |
 | name | 名字 | Worker 的标识，也是界面上那个简短的称呼。说它管哪一块，不重复 role。在 Coordinator 里永久唯一 |
 | message | 话 | Router 写给 Worker 的那一段：这一次要它做什么。原样送，开 Worker 和给它发话时都必须有 |
@@ -44,6 +44,8 @@ tags:
 | Decision | 决议 | Router 记下后续工作要遵守的用户决定（在聊天、直聊或答题的整组补充里说的），以及改变或结束旧决定的 Question 答案。deputy 替用户答的不算，见 `10-components.md` |
 | Flag | 提请注意的事 | Router 认为用户迟早要知道的事，或只有用户能执行的操作。`blocking` 的那些是瓶颈。Router 写 |
 | Question | 提问 | Worker 或 Router 写的问题。由 Router 用 `ask_user` 原样放行或新写，能按题取消 |
+| 标注这道题 | | 用户随题留下的标记、原因、对试答的评价和记过的偏好，存放在 Question 的 `feedback` 里 |
+| 试答 | | deputy 只说会选什么，题仍等用户答。用户可以主动看，也可以每题都让它看，答完再对照 |
 | Question group | 一组提问 | Router 一次 `ask_user` 放行或新写的 1 到 6 个 Question（D301）。这几题是一起问的：替同一个 Worker 问，或都不替；一起通知、一起看、一次提交，Router 为这一组只醒一次。组不是新的 component，没有自己的状态：每题仍有自己的短 ID 和 `status`，取消也按题。一个 Question 也可以是一组里唯一的一题。界面上叫答题面板（组的作答）和组卡（Thread 上代表它）|
 | features | 实验功能 | Coordinator 上的一组开关：拿不准但先采纳的功能。包括 `notify_router` 和 `worker_messages`，启动时和中途都能改。不叫 flag：Flag 是 component 的名字 |
 | Artifact | 产物 | Worker 用 `submit_artifact` 交上来的、要给用户看的一个文件：plan、报告、设计稿、截图、diff。component 之一，交的时候存一份快照，交了不改。和 Issue 的产物是两套数据，互不相干 |

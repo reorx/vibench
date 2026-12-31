@@ -116,7 +116,7 @@ export function FirstRunStep() {
             </span>
           ) : (
             <span className="dk-start-hint">
-              还没有 Project。<LinkButton onClick={() => go('project')}>先添加一个</LinkButton>
+              还没有项目。<LinkButton onClick={() => go('project')}>先添加一个</LinkButton>
             </span>
           )}
         </div>

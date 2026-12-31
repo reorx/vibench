@@ -1,3 +1,5 @@
+import { after, entriesAbout, standing } from '../src/components/reviews.ts';
+import { CATALOG } from './support/deputy.ts';
 import { describe, expect, it } from '@vibench/test-kit';
 import type { EntryRow, SayOptions } from '../src/index.ts';
 import { fc, runs } from './support/property.ts';
@@ -16,6 +18,7 @@ const file = fc.integer({ min: 1, max: FILES });
 const some = fc.uniqueArray(file, { minLength: 1, maxLength: FILES });
 
 type Op =
+  | { op: 'read' }
   | { op: 'submit'; n: number }
   | { op: 'request'; files: number[] }
   | { op: 'withdraw'; files: number[] }
@@ -24,6 +27,7 @@ type Op =
   | { op: 'batch'; busy: boolean };
 
 const op: fc.Arbitrary<Op> = fc.oneof(
+  { weight: 3, arbitrary: fc.constant({ op: 'read' as const }) },
   { weight: 2, arbitrary: fc.record({ op: fc.constant('submit' as const), n: file }) },
   { weight: 4, arbitrary: fc.record({ op: fc.constant('request' as const), files: some }) },
   { weight: 2, arbitrary: fc.record({ op: fc.constant('withdraw' as const), files: some }) },
@@ -87,8 +91,11 @@ function fromTheThread(thread: EntryRow[]): Map<number, Read> {
 /** Does it, or is refused: either way the two must agree afterwards. */
 async function run(t: ReviewWorld, step: Op, versions: number[], said: number[]) {
   const latest = (n: number) => `A${n}-${versions[n - 1]}`;
-  if (step.op === 'submit') {
-    await t.submit(`${step.n}.md`);
+  if (step.op === 'read') {
+    const seq = quietly(() => t.markRead(latest(3)));
+    if (seq !== undefined) said.push(seq);
+  } else if (step.op === 'submit') {
+    await t.submit(`${step.n}.md`, step.n === 3 ? { kind: 'result' } : {});
     versions[step.n - 1]!++;
   } else if (step.op === 'request') t.request(step.files.map(latest));
   else if (step.op === 'withdraw') t.withdraw(step.files.map(latest));
@@ -120,6 +127,22 @@ function quietly<T>(what: () => T): T | undefined {
 }
 
 describe('files the user is asked to review (property, fixed seed)', () => {
+  it('only the last result wakes the Router, in every order', async () => {
+    await fc.assert(
+      fc.asyncProperty(some, async (order) => {
+        const t = await reviewWorld({ task: true });
+        const files: string[] = [];
+        for (let n = 1; n <= FILES; n++) files.push(await t.submit(n + '.md', { kind: 'result' }));
+        t.asked(order.map((n) => files[n - 1]!).sort());
+        expect(order.map((n) => t.entry(t.markRead(files[n - 1]!)).expects)).toEqual([
+          ...order.slice(1).map(() => 'info'),
+          'reply',
+        ]);
+      }),
+      { numRuns: runs(10) },
+    );
+  });
+
   it('the table is the Thread read from the start, and everyone counting what waits sees the same files', async () => {
     const seen = new Set<string>();
     await fc.assert(
@@ -128,7 +151,7 @@ describe('files the user is asked to review (property, fixed seed)', () => {
         const { w, id } = t;
         const versions = Array<number>(FILES).fill(1);
         const said: number[] = [];
-        for (let n = 1; n <= FILES; n++) await t.submit(`${n}.md`);
+        for (let n = 1; n <= FILES; n++) await t.submit(`${n}.md`, n === 3 ? { kind: 'result' } : {});
         t.request([1, 2, 3].map((n) => `A${n}-1`));
         t.say({}, 'Go on.');
         for (const step of ops) {
@@ -174,6 +197,88 @@ describe('files the user is asked to review (property, fixed seed)', () => {
       }),
       { numRuns: runs(12) },
     );
-    expect([...seen].sort()).toEqual(['comments', 'lgtm', 'shelved', 'taken back', 'waiting', 'withdrawn']);
+    expect([...seen].sort()).toEqual(['comments', 'lgtm', 'read', 'shelved', 'taken back', 'waiting', 'withdrawn']);
   });
 });
+
+it('starts each plan version at most once, even after failure, replacement, user action or another request', async () => {
+  const steps = fc.array(
+    fc.constantFrom('finish', 'late', 'timeout', 'version', 'request', 'down', 'up', 'comment', 'lgtm', 'shelve'),
+    { minLength: 5, maxLength: 17 },
+  );
+  await fc.assert(
+    fc.asyncProperty(steps, async (ops) => {
+      const t = await reviewWorld({ task: true, agentCatalog: () => CATALOG, deputyJudgeMs: 1000 });
+      const { w, id } = t;
+      const api = w.coordinators;
+      const submit = () => t.submit('plan.md', { kind: 'plan' });
+      api.setAutopilot(id, { level: 'mid' });
+      let ref = await submit();
+      let old = ref;
+      t.asked([ref]);
+      const sessionId = api.worker(id, 'deputy')!.sessions[0]!.sessionId;
+      await w.started(id, { sessionId });
+      await w.settle();
+      const events = () => t.thread().filter((e) => e.content.event === 'file_reviewed');
+      for (const op of ops) {
+        const before = t.state(1)!;
+        const pending = before.deputy?.state === 'looking';
+        switch (op) {
+          case 'late':
+          case 'finish':
+          case 'timeout': {
+            const target = op === 'late' ? old : ref;
+            if (op === 'timeout') await w.tick(1000);
+            else
+              expect(
+                api.callTool({ coordinatorId: id, sessionId }, 'review_file', { id: target, choices: [] }).ok,
+              ).toBe(true);
+            expect(t.state(1)!.state).toBe(before.state);
+            if (pending && target === ref) {
+              expect(t.state(1)).toMatchObject({
+                state: 'waiting',
+                started: expect.any(String),
+                deputy: { state: op === 'timeout' ? 'failed' : 'done' },
+              });
+              expect(events().at(-1)).toMatchObject({ expects: 'act', content: { id: ref, leave: [] } });
+            }
+            break;
+          }
+          case 'version':
+            old = ref;
+            ref = await submit();
+            break;
+          case 'request':
+            t.asked([ref]);
+            break;
+          case 'down':
+            api.setAutopilot(id, { level: 'low' });
+            break;
+          case 'up':
+            api.setAutopilot(id, { level: 'high' });
+            break;
+          case 'comment':
+            t.comment(ref);
+            break;
+          case 'lgtm':
+            if (before.state === 'waiting') t.lgtm(ref);
+            break;
+          case 'shelve':
+            if (before.state === 'waiting') t.shelve(ref);
+            break;
+        }
+        const starts = events().map((e) => e.content.id);
+        expect(new Set(starts).size).toBe(starts.length);
+        const replay = entriesAbout(w.db, id, 1).reduce<ReturnType<typeof standing>>(
+          (prev, e) => after(prev, e, 1),
+          undefined,
+        );
+        const actual = standing(w.db, id, 1)!;
+        expect(actual.state).toBe(replay?.state);
+        if (actual.deputy?.state !== 'looking') expect(actual).toEqual(replay!);
+        else expect(actual.dueEntry).toBeNull();
+      }
+    }),
+    { numRuns: runs(24) },
+  );
+}, 60_000);

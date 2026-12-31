@@ -2,7 +2,9 @@ import { Dialog, Popover } from 'radix-ui';
 import { type ReactNode, type RefObject, useEffect, useEffectEvent, useRef, useState } from 'react';
 import { useCoordinatorCards } from '@/app/coordinator-queries.ts';
 import { useKeyboardInset } from '@/components/use-keyboard-inset.ts';
+import type { CoordinatorMessageInput } from '../../lib/api/types.ts';
 import { type Command, type CommandKey, COMMANDS } from '../../lib/coordinator-mention.ts';
+import { Wheel } from '../autopilot/AutopilotIcon.tsx';
 import { CommandHistory, HistoryRow } from './CommandHistory.tsx';
 import { Ic } from './parts.tsx';
 import { commandLayer, type MobileWork } from './use-mobile-work.ts';
@@ -20,6 +22,8 @@ export type CommandSend = (
   text: string,
   /** Whether the window that can say so still is open; when not, the page says it above the input. */
   open?: () => boolean,
+  /** `/btw` alone: the model of this one, and its name, by which the same one sent again is told. */
+  extra?: Pick<CoordinatorMessageInput, 'model' | 'sendId'>,
 ) => Promise<string | null>;
 
 /** The cards made so far, for the second level. */
@@ -203,6 +207,9 @@ export function CommandPanel({
   );
 }
 
+/** The commands that leave cards of their own behind; the window of any other has one level and says its command. */
+const hasHistory = (key: CommandKey): key is keyof CardsAccess['newest'] => key === 'recap' || key === 'overview';
+
 const pastTitle = ({ label }: Command) => `${label} 历史`;
 
 /** What stands in the window. Mounted as it opens: what was made is read each time. */
@@ -217,7 +224,8 @@ function Levels({
   Title: typeof Dialog.Title | 'p';
   children: ReactNode;
 }) {
-  if (panel.command.key === 'broadcast_model')
+  const { key } = panel.command;
+  if (!hasHistory(key))
     return (
       <>
         <div className="bm-head">
@@ -231,7 +239,7 @@ function Levels({
       </>
     );
   return (
-    <CardLevels panel={panel} kind={panel.command.key} title={title} Title={Title}>
+    <CardLevels panel={panel} kind={key} title={title} Title={Title}>
       {children}
     </CardLevels>
   );
@@ -281,7 +289,7 @@ function CardLevels({
  * development React attaches refs twice, the Trigger's own anchor (a button soon replaced) then wins over the
  * input box, and the popover opens at the window's top left.
  */
-function useOpener(open: boolean, change: (open: boolean) => void) {
+export function useOpener(open: boolean, change: (open: boolean) => void) {
   const button = useRef<HTMLButtonElement>(null);
   // Closed by a press elsewhere: the focus stays where that press put it.
   const elsewhere = useRef(false);
@@ -315,6 +323,8 @@ function useOpener(open: boolean, change: (open: boolean) => void) {
  */
 export function CommandMenu({
   items,
+  first,
+  autopilot,
   phone,
   open,
   onOpenChange,
@@ -322,6 +332,10 @@ export function CommandMenu({
   onPick,
 }: {
   items: readonly Command[];
+  /** Above the commands, what is not one: the phone's Autopilot. */
+  first?: ReactNode;
+  /** The level's name while Autopilot is on: the phone's button shows that it is. */
+  autopilot?: string;
   phone: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -333,7 +347,13 @@ export function CommandMenu({
   return (
     <Popover.Root open={open} onOpenChange={onOpenChange}>
       <Popover.Anchor virtualRef={box as RefObject<HTMLElement>} />
-      <button {...opener.button} className={phone ? 'rc-ph' : 'rc-btn cmd-btn'} aria-haspopup="menu">
+      <button
+        {...opener.button}
+        className={phone ? 'rc-ph' : 'rc-btn cmd-btn'}
+        aria-haspopup="menu"
+        aria-label={autopilot && `命令，Autopilot：${autopilot}`}
+      >
+        {autopilot ? <Wheel on /> : null}
         命令
       </button>
       <Popover.Portal>
@@ -355,6 +375,7 @@ export function CommandMenu({
           onCloseAutoFocus={(event) => event.preventDefault()}
           onInteractOutside={opener.onInteractOutside}
         >
+          {first}
           {items.map(({ key, icon, label, about, menu }) => (
             <button key={key} type="button" role="menuitem" className="cmd" onClick={() => onPick(key)}>
               <Ic name={icon} />
@@ -371,7 +392,7 @@ export function CommandMenu({
 }
 
 /** The phone's: at the bottom, above its keyboard. */
-function Sheet({ className, ...props }: React.ComponentProps<typeof Dialog.Content>) {
+export function Sheet({ className, ...props }: React.ComponentProps<typeof Dialog.Content>) {
   const inset = useKeyboardInset();
   return (
     <Dialog.Content

@@ -1,10 +1,15 @@
 [
   {
     "name": "create_worktree",
-    "description": "Make a git worktree of the project: a directory and a branch of its own, both placed and named by the system. Never make one with git worktree add or any other tool. Your session stays in its directory: work in the worktree by its path. Every Coordinator of the project shares the names. The name of a recycled worktree brings it back at the same path, on its branch if that was kept. One made by hand is taken on as it is: by its name when it has the directory and branch the system would give it, otherwise with existing.",
+    "description": "Make a git worktree: a directory and a branch of its own, both placed and named by the system. Your session stays in its directory: work in the worktree by its path. Names are shared within each repository. The name of a recycled worktree brings it back at the same path, on its branch if that was kept. One made by hand is taken on as it is: by its name when it has the directory and branch the system would give it, otherwise with existing.",
     "inputSchema": {
       "type": "object",
       "properties": {
+        "repo": {
+          "description": "Absolute path to a git repository on this device. Defaults to the Coordinator’s project. Required when the project is not a git repository.",
+          "type": "string",
+          "minLength": 1
+        },
         "name": {
           "type": "string",
           "description": "Name of the work, such as export-page: lowercase letters, digits and hyphens, at most 32 characters, starting with a letter. Do not name it after a Task: T5 is another Task in another Coordinator."
@@ -54,6 +59,11 @@
         "name": {
           "type": "string",
           "description": "Name of the worktree."
+        },
+        "repo": {
+          "description": "Absolute path to a git repository on this device. Defaults to the Coordinator’s project. Required when the project is not a git repository.",
+          "type": "string",
+          "minLength": 1
         }
       },
       "required": [

@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>架构图 · Vibench 的全平台客户端架构</title>
+<!-- 一份内容，两种排法：电脑上 1080 宽左右排，手机上（?phone）390 宽上下排，由同目录的 render.py 导出。
+     浅青色一条是前端，横跨外面的设备和 Mac；深色一块是后端，只在 Mac 里有。蓝线是请求，终点都是 Vibench Server。 -->
+<link rel="stylesheet" href="../../../../site/src/kit.css">
+<link rel="stylesheet" href="fonts.css">
+<style>
+.card { position: relative; overflow: hidden; background: var(--ground); font-family: var(--sans); color: var(--ink); line-height: 1.35; --req: oklch(0.6 0.15 250); }
+.card > * { position: absolute; }
+.card canvas { display: block; width: 100%; height: auto; }
+.d-lines { inset: 0; }
+.d-at { left: calc(var(--x) * 1px); top: calc(var(--y) * 1px); width: calc(var(--w) * 1px); height: calc(var(--h) * 1px); }
+.d-mac { background: var(--paper); border: 2px solid var(--ink); border-radius: 18px; }
+.d-front { background: oklch(0.6 0.15 250 / 0.1); border: 1.5px solid oklch(0.6 0.15 250 / 0.4); border-radius: 12px; }
+.d-back { background: oklch(0.23 0.022 215 / 0.055); border: 1.5px solid oklch(0.23 0.022 215 / 0.32); border-radius: 12px; }
+.d-cap { display: flex; align-items: center; gap: 10px; font-size: 15px; font-weight: 600; white-space: nowrap; }
+.d-cap i { padding: 4px 9px 2px; border-radius: 3px; background: oklch(0.52 0.15 250); color: #fff; font-style: normal; font-weight: 700; font-size: 14px; line-height: 1.4; }
+.d-cap.dark i { background: var(--plate); color: var(--plate-ink); }
+.d-where { display: flex; align-items: baseline; gap: 12px; white-space: nowrap; }
+.d-where b { font-size: 21px; font-weight: 800; }
+.d-where span { font-size: 14.5px; color: var(--faded); }
+.d-where code { font: 600 14px/1 var(--mono-lp); color: var(--ink); }
+.d-name { transform: translateX(-50%); font-size: 15px; font-weight: 700; white-space: nowrap; }
+
+.d-dev { filter: drop-shadow(0 5px 9px oklch(0.23 0.022 215 / 0.2)); }
+.d-phone, .d-lid { background: oklch(0.27 0.018 225); }
+.d-lid { padding: 5px 5px 4px; border-radius: 9px 9px 0 0; }
+.d-lid canvas { border-radius: 4px 4px 0 0; }
+.d-foot { height: 8px; margin-inline: -16px; background: oklch(0.7 0.012 205); border-radius: 2px 2px 8px 8px; }
+.d-win { border-radius: 9px; overflow: hidden; border: 1px solid oklch(from var(--track) l c h / 0.8); filter: drop-shadow(0 5px 9px oklch(0.23 0.022 215 / 0.18)); }
+
+.d-server { display: flex; flex-direction: column; justify-content: center; align-items: center; background: var(--plate); color: var(--plate-ink); border-radius: 9px; }
+.d-server b { font-size: 26px; font-weight: 800; line-height: 1.25; }
+.d-server span { font-size: 15px; color: oklch(from var(--plate-ink) l c h / 0.8); }
+.d-node { display: flex; flex-direction: column; justify-content: center; align-items: center; background: var(--paper); border: 1.5px solid oklch(from var(--track) l c h / 0.9); border-radius: 9px; text-align: center; }
+.d-node b { font-size: 17px; font-weight: 700; }
+.d-node span { font-size: 14px; color: var(--faded); }
+.d-or { display: grid; place-items: center; margin: -15px 0 0 -15px; border-radius: 50%; background: oklch(0.86 0.025 185); font-size: 14px; font-weight: 700; }
+.d-lock { display: flex; align-items: center; gap: 5px; font-size: 14px; font-weight: 700; color: oklch(0.45 0.09 190); white-space: nowrap; }
+.d-lock svg { width: 14px; height: 14px; }
+.d-hint { font-size: 14px; font-weight: 600; color: oklch(0.47 0.14 250); white-space: nowrap; }
+.d-app { background: var(--paper); border: 1.5px solid var(--ink); border-radius: 9px; }
+.d-app b { font-size: 17px; font-weight: 800; margin-right: 8px; }
+.d-app p { padding: 9px 13px 0; font-size: 14px; color: var(--faded); white-space: nowrap; }
+.d-app p b { color: var(--ink); }
+.d-agents { display: flex; flex-wrap: wrap; gap: 6px 8px; padding: 5px 13px 0; }
+.d-agents span { display: inline-flex; align-items: center; gap: 6px; padding: 5px 8px 3px; border-radius: 4px; background: oklch(from var(--ground) l c h / 0.6); font-size: 13.5px; font-weight: 650; line-height: 1.3; white-space: nowrap; }
+.d-agents svg { width: 13px; height: 13px; margin-top: -2px; }
+
+/* 手机上的图比电脑上窄，字小一号 */
+.tall .d-where { gap: 9px; }
+.tall .d-where b { font-size: 18px; }
+.tall .d-where span { font-size: 13px; }
+.tall .d-where code { font-size: 12.5px; }
+.tall .d-cap { font-size: 13.5px; gap: 8px; }
+.tall .d-cap i { font-size: 13px; padding: 3px 7px 1px; }
+.tall :is(.d-name, .d-node span, .d-lock, .d-hint) { font-size: 13px; }
+.tall .d-node b { font-size: 16px; }
+.tall .d-server b { font-size: 23px; }
+.tall .d-server span { font-size: 14px; }
+.tall .d-app p { font-size: 13px; padding: 5px 11px 0; line-height: 1.45; }
+.tall .d-app p b { display: block; font-size: 16px; }
+.tall .d-agents { flex-wrap: nowrap; justify-content: space-between; gap: 0; padding: 3px 11px 0; }
+.tall .d-agents span { padding: 0; gap: 5px; background: none; font-size: 12.5px; }
+.tall .d-agents svg { width: 12px; height: 12px; }
+.tall .d-foot { height: 6px; margin-inline: -9px; }
+</style>
+</head>
+<body class="lp day">
+<div class="card"></div>
+<script src="screens.js"></script>
+<script>
+const phone = location.search === '?phone';
+const card = document.querySelector('.card');
+const LOCK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>';
+const put = (cls, [x, y, w, h], html = '') => {
+  const el = document.createElement('div');
+  el.className = `d-at ${cls}`;
+  for (const [k, v] of Object.entries({ x, y, w, h })) if (v != null) el.style.setProperty(`--${k}`, v);
+  if (w == null) el.style.width = 'max-content';
+  if (h == null) el.style.height = 'auto';
+  el.innerHTML = html;
+  card.append(el);
+  return el;
+};
+const handset = (screen, x, y, w, r, bezel = 4) => {
+  const el = put('d-dev d-phone', [x, y, w]);
+  Object.assign(el.style, { padding: `${bezel}px`, borderRadius: `${r}px` });
+  screen.style.borderRadius = `${r - bezel}px`;
+  el.append(screen);
+};
+const laptop = (screen, x, y, w) => put('d-dev', [x, y, w], '<div class="d-lid"></div><div class="d-foot"></div>').firstChild.append(screen);
+const windowed = (screen, x, y, w) => put('d-win', [x, y, w]).append(screen);
+const lines = (w, h, body) =>
+  card.insertAdjacentHTML(
+    'beforeend',
+    `<svg class="d-lines" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" fill="none" stroke="var(--req)" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+      <defs><marker id="tip" viewBox="0 0 12 12" refX="4" refY="6" markerWidth="18" markerHeight="18" markerUnits="userSpaceOnUse" orient="auto"><path d="M1 .5 11 6 1 11.5Z" fill="var(--req)" stroke="none"/></marker></defs>${body}</svg>`,
+  );
+const SERVER = '<b>Vibench Server</b><span>会话和用户数据</span>';
+const RELAY = '<b>官方中转</b><span>只转发密文</span>';
+const DIRECT = '<b>Tailscale</b><span>直接连到 Mac</span>';
+const E2E = `${LOCK}端到端加密`;
+const app = (agents) => `<p><b>Vibench.app</b>原生后台程序，拿着系统权限运行 Agent</p><div class="d-agents">${agents}</div>`;
+
+const wide = (screen, agents) => {
+  card.style.cssText = 'width:1080px;height:690px';
+  put('d-mac', [588, 22, 472, 646]);
+  put('d-where', [36, 38], '<b>手机和另一台电脑</b><span>打开 <code>app.vibench.dev</code></span>');
+  put('d-where', [618, 38], '<b>你的 Mac</b><span>打开 <code>localhost:4638</code></span>');
+  put('d-front', [20, 80, 1022, 292]);
+  put('d-cap', [36, 94], '<i>Web 前端</i>所有设备打开的都是同一套，可安装 App（PWA）');
+  handset(screen.iphone, 40, 137, 92, 15);
+  handset(screen.android, 156, 137, 92, 11);
+  laptop(screen.other, 290, 160, 242);
+  put('d-name', [86, 344], 'iPhone');
+  put('d-name', [202, 344], 'Android');
+  put('d-name', [411, 344], '另一台电脑');
+  windowed(screen.mac, 664, 108, 320);
+  put('d-name', [824, 344], 'App 窗口');
+  put('d-back', [606, 412, 436, 238]);
+  put('d-cap dark', [622, 424], '<i>后端</i>只有一份，在你的 Mac 上');
+  // 请求：三台设备汇成一股，过一段两股道，进 Mac。本机的直接往下
+  lines(
+    1080,
+    690,
+    `<path d="M86 372V472a30 30 0 0 0 30 30H122"/><path d="M202 372V384a20 20 0 0 1-20 20H86"/><path d="M411 372V384a20 20 0 0 1-20 20H86"/>
+     <path d="M122 502C148 502 144 462 170 462H496C522 462 518 502 544 502H606" marker-end="url(#tip)"/>
+     <path d="M122 502C148 502 144 592 170 592H496C522 592 518 502 544 502"/>
+     <path d="M928 372V443" marker-end="url(#tip)"/>
+     <path d="M824 550V566" stroke="var(--ink)" stroke-width="3" stroke-linecap="butt"/>`,
+  );
+  put('d-node', [190, 431, 178, 62], RELAY);
+  put('d-node', [190, 561, 178, 62], DIRECT);
+  put('d-or', [279, 527, 30, 30], '或');
+  put('d-lock', [384, 434], E2E);
+  put('d-lock', [384, 564], E2E);
+  put('d-hint', [942, 384], '不出本机');
+  put('d-server', [622, 458, 404, 92], SERVER);
+  put('d-app', [622, 566, 404, 70], app(agents));
+};
+
+const tall = (screen, agents) => {
+  card.classList.add('tall');
+  card.style.cssText = 'width:390px;height:952px';
+  put('d-where', [16, 14], '<b>手机和另一台电脑</b><span>打开 <code>app.vibench.dev</code></span>');
+  put('d-front', [10, 48, 370, 228]);
+  put('d-cap', [22, 59], '<i>Web 前端</i>所有设备都是同一套，可安装 App（PWA）');
+  handset(screen.iphone, 26, 93, 70, 12, 3);
+  handset(screen.android, 116, 93, 70, 9, 3);
+  laptop(screen.other, 219, 128, 138);
+  put('d-name', [61, 251], 'iPhone');
+  put('d-name', [151, 251], 'Android');
+  put('d-name', [288, 251], '另一台电脑');
+  put('d-mac', [10, 470, 370, 472]);
+  put('d-where', [26, 484], '<b>你的 Mac</b><span>打开 <code>localhost:4638</code></span>');
+  put('d-front', [20, 518, 262, 186]);
+  put('d-cap', [32, 528], '<i>Web 前端</i>同一套');
+  windowed(screen.mac, 46, 558, 210);
+  put('d-back', [20, 732, 350, 200]);
+  lines(
+    390,
+    952,
+    `<path d="M61 276V282a16 16 0 0 0 16 16H195"/><path d="M151 276V282a16 16 0 0 0 16 16H195"/><path d="M288 276V282a16 16 0 0 1-16 16H195V320"/>
+     <path d="M195 320H120a16 16 0 0 0-16 16V424a16 16 0 0 0 16 16H310a16 16 0 0 1 16 16V759" marker-end="url(#tip)"/>
+     <path d="M195 320H270a16 16 0 0 1 16 16V440"/>
+     <path d="M80 704V759" marker-end="url(#tip)"/>
+     <path d="M195 838V850" stroke="var(--ink)" stroke-width="3" stroke-linecap="butt"/>`,
+  );
+  put('d-node', [22, 342, 164, 56], RELAY);
+  put('d-node', [204, 342, 164, 56], DIRECT);
+  put('d-or', [195, 370, 26, 26], '或').style.margin = '-13px 0 0 -13px';
+  put('d-lock', [114, 408], E2E);
+  put('d-lock', [296, 408], E2E);
+  put('d-hint', [92, 709], '不出本机');
+  put('d-cap dark', [104, 742], '<i>后端</i>只有一份，在 Mac 上');
+  put('d-server', [32, 774, 326, 66], SERVER);
+  put('d-app', [32, 850, 326, 74], app(agents));
+};
+
+screens().then(async (screen) => {
+  // 图标只有一份，在产品里
+  const source = await (await fetch('/apps/web/src/features/agents/ProviderLogo.tsx')).text();
+  const mark = (key) => {
+    const [, box, d] = source.match(new RegExp(`\\b${key}: \\{\\s*viewBox: '([^']+)'[\\s\\S]*?\\bd: '([^']+)'`));
+    return `<svg viewBox="${box}" fill="currentColor"><path d="${d}"/></svg>`;
+  };
+  const agents = [['claude', 'Claude Code'], ['codex', 'Codex'], ['agy', 'Antigravity'], ['pi', 'Pi']].map(([key, name]) => `<span>${mark(key)}${name}</span>`).join('');
+  (phone ? tall : wide)(screen, agents);
+  // 每次减半，再缩到要画的大小：一步缩到位，界面里的小字会缺笔画
+  for (const canvas of card.querySelectorAll('canvas')) {
+    const box = canvas.getBoundingClientRect();
+    const [w, h] = [box.width, box.height].map((each) => Math.round(each * devicePixelRatio));
+    let from = canvas;
+    while (from.width > w) {
+      const next = document.createElement('canvas');
+      next.width = Math.max(w, Math.ceil(from.width / 2));
+      next.height = Math.max(h, Math.ceil(from.height / 2));
+      const c = next.getContext('2d');
+      c.imageSmoothingQuality = 'high';
+      c.drawImage(from, 0, 0, next.width, next.height);
+      from = next;
+    }
+    Object.assign(canvas, { width: w, height: h });
+    canvas.getContext('2d').drawImage(from, 0, 0);
+  }
+  await document.fonts.ready;
+  document.body.dataset.ready = '1';
+});
+</script>
+</body>
+</html>

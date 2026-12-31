@@ -41,7 +41,7 @@ export function requireProject(tx: Tx, projectId: string): ProjectRow {
 }
 
 export function projectDeleted(): AppError {
-  return new AppError(409, 'project_deleted', '这个 Project 已经删除，恢复后才能继续');
+  return new AppError(409, 'project_deleted', '这个项目已经删除，恢复后才能继续');
 }
 
 /** For whatever starts, sends or changes something. Reading by address goes on with requireProject. */

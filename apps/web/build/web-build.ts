@@ -307,7 +307,9 @@ interface Manifest {
  * /probe, and it is a test app of its own, apart from Vibench's.
  */
 export function probeManifest(manifest: Manifest): Manifest {
-  return { ...manifest, id: '/probe', start_url: '/probe', scope: '/', name: 'Vibench 探测', short_name: '探测' };
+  // Its page keeps no room for the window's buttons.
+  const { display_override: _, ...rest } = manifest;
+  return { ...rest, id: '/probe', start_url: '/probe', scope: '/', name: 'Vibench 探测', short_name: '探测' };
 }
 
 /**

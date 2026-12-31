@@ -22,14 +22,49 @@
   .crd .turn-end .end:not(:has(.git)) > .rp-room { display: none; }
 }
 
-/* ── What the words point at, under the bubble: above 「直接发给了」 and what became of them. ── */
+/* ── The line under the user's words (OwnFoot) ── */
+/* What the message is about, the bubble, what hangs under it and the line; the phone's actions are not in here. */
+.crd .ub-main { display: flex; flex-direction: column; align-items: flex-end; max-width: 100%; }
+/* What the message is about, over the bubble (AboutBox). As wide as the bubble and its files, not as what is under them:
+   a box starts at the bubble's left edge; wider than the bubble, it reaches out to the left. */
+.crd .ub-top { display: flex; flex-direction: column; align-items: flex-end; max-width: 100%; }
+.crd .ub-top > :is(.refbox, .rb-pics) { align-self: flex-start; }
+.crd .ub-top > .rb-pics { justify-content: flex-start; }
+.crd .ub-top > :is(.refbox, .rb-pics) + .ub { margin-top: 4px; }
+/* Always as high: nothing below moves as what it says comes and goes. What the mouse brings is at the right end, at the
+   same place under every message, how the message stands left of it. When they do not fit side by side, the words keep
+   the first line. */
+.crd .ub-foot { align-self: stretch; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; column-gap: 12px; min-height: 24px; margin-bottom: -4px; padding: 2px 6px 0; font-size: 12px; line-height: 22px; color: var(--text-3); }
+.crd .ub-foot .words { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; column-gap: 10px; min-width: 0; text-align: right; }
+.crd .ub-foot .words:empty { display: none; }
+.crd .ub-foot .words > * { padding: 0; font-size: 12px; line-height: 22px; }
+.crd .ub-foot .words .w { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow-wrap: anywhere; color: var(--text-2); }
+.crd .ub-foot .words .w:is(.bad, [role='alert']) { color: var(--red); }
+.crd .ub-out .words > button { font-weight: 500; color: var(--blue); }
+.crd .ub-out .words > button:hover { text-decoration: underline; text-underline-offset: 3px; }
+.crd .ub-foot .on-hover { flex: none; display: inline-flex; align-items: center; gap: 2px; }
+.crd .ub-foot .on-hover .tm { margin-left: 6px; line-height: 22px; white-space: nowrap; }
+.crd .ub-foot :is(.cp, .rp) { display: inline-grid; place-items: center; width: 24px; height: 22px; border-radius: 6px; color: var(--text-3); opacity: 0; transition: opacity 0.12s; }
+/* The whole line stays on the one replied to, while the keyboard is on it, and beside why it never went. */
+.crd .ub-wrap:hover .ub-foot :is(.cp, .rp), .crd .ub-foot:has(:is(.cp, .rp):focus-visible, .rp.on) :is(.cp, .rp, .tm), .crd .ub-foot > .words:not(:empty) + .on-hover :is(.cp, .rp, .tm), .crd .ub-foot .cp.done { opacity: 1; }
+.crd .ub-foot :is(.cp, .rp):is(:hover, :focus-visible) { color: var(--text-1); background: var(--fill-hover); }
+.crd .ub-foot .rp.on { color: var(--blue); }
+.crd .ub-foot .cp.done { color: var(--green); }
+/* The phone has no hover: the line is there while it says something, as high on the way as 「取消发送」 after it. */
+.crd.mobile .ub-foot { margin-bottom: 0; }
+.crd.mobile .ub-foot :is(.cp, .rp), .crd.mobile:not([data-times='always']) .ub-foot .on-hover { display: none; }
+.crd.mobile:not([data-times='always']) .ub-wrap:not(.ub-out) .ub-foot:has(> .words:empty) { display: none; }
+.crd.mobile .ub-out .ub-foot { min-height: 38px; }
+.crd.mobile .ub-foot .words > :is(.w, .ub-cancel) { font-size: 13px; }
+.crd.mobile .ub-foot .words > .ub-cancel, .crd.mobile .ub-out .words > button { min-height: 36px; padding: 0 4px; font-size: 13px; }
+
+/* ── What the words are about, a box each (AboutBox). ── */
 .crd .refbox { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; margin-top: 4px; padding: 3px 9px 3px 7px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); font-size: 12.5px; line-height: 18px; color: var(--text-2); }
 .crd .refbox:hover:not(:disabled) { background: var(--row-hover); border-color: var(--conn); }
 .crd .refbox > svg { flex: none; color: var(--text-3); }
 .crd .refbox .rb-who { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-1); font-weight: 500; }
 .crd .refbox .rb-ex { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.crd .refbox .rb-id { color: var(--text-3); }
-.crd .ub-wrap > .refbox:first-child { margin-top: 0; }
+.crd .col.center .refbox [data-worker-name] { color: inherit; text-decoration: none; }
 .crd .refbox.loading .rb-ex { color: var(--text-3); }
 .crd .refbox.lost .rb-ex { color: var(--red); }
 .crd.mobile .refbox { min-height: 34px; font-size: 13px; }
@@ -59,10 +94,12 @@
 /* ── The phone: nothing is there until a message is tapped; then its ground, and the actions under it. ── */
 .crd.mobile [data-tap] { cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .crd.mobile .reply-wrap.sel { background: var(--row-hover); box-shadow: 0 0 0 8px var(--row-hover); border-radius: 3px; }
+.crd.mobile .ub-wrap.sel > .ub-main .ub { background: var(--fill-hover); }
 .crd.mobile .rw.sel { background: var(--row-hover); box-shadow: 0 0 0 8px var(--row-hover); clip-path: inset(0 -8px round 8px); }
 /* A long message ends out of view: the actions stay at the bottom of what is in it. */
 .crd .tapbar { position: sticky; bottom: 8px; z-index: 3; display: flex; align-items: center; width: max-content; margin: 8px 0 2px; border: 1px solid var(--conn); border-radius: 10px; background: var(--bg); box-shadow: 0 2px 8px rgb(0 0 0 / 7%); cursor: default; }
 .crd .rw > .tapbar { margin: 4px 0 8px 26px; }
+.crd .ub-wrap > .tapbar { margin: 6px 0 2px; }
 .crd .tapbar button { display: inline-flex; align-items: center; gap: 6px; height: 38px; padding: 0 14px; font-size: 14px; color: var(--text-1); }
 .crd .tapbar button + button { border-left: 1px solid var(--line); }
 .crd .tapbar svg { flex: none; color: var(--text-2); }

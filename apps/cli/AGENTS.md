@@ -1,16 +1,14 @@
 # CLI（`vibench`）
 
-一个用 Bun 编译的二进制，有三种用途（0.33.0 起还装着 Server，见「Server 的入口」）：
+Bun 单文件二进制，0.33.0 起含 Server（见「Server 的入口」）。每台设备装在 `VIBENCH_HOME` 下的 `bin/vibench`（默认 `~/.vibench`，dev 用 `~/.vibench.dev`，`pnpm stack` 用临时目录）。会话说明提供路径、可直接用的命令和用法入口。
 
-- **会话里**：Agent 凭 Server 启动会话时注入的三个环境变量，直接调用 Server 的 `/agent/v1`，读本项目的 Issue（默认是这条会话所属的那个，也能按序号读别的）。Reporter 的 `report` 先暂存，正常结束回合后生效。做事会话可用 `comment` 给本项目任一 Issue 留评论，也可经 `/api` 用 `issue create` 建本项目草稿。
-- **会话外的命令行客户端**：在主机或其他可直连主机的设备上运行 `login`，经 Web 批准后读概况、项目和任意项目的 Issue，按权限创建草稿、启动和写评论。
-- **安装版运维**：安装版的管理命令（`setup`、`status`、`upgrade`、`rollback`、`service`、`config`…），代码在 `src/admin/`，会话里只放行 `status [--json]`、帮助和显式确认的发布包升级。
+- 会话内凭三个注入变量直连 `/agent/v1`，默认读本 Issue，可按序号读同项目其他 Issue。Reporter 的 `report` 暂存至回合正常结束。做事会话可用 `comment` 评论本项目任一 Issue，或经 `/api` 用 `issue create` 建本项目草稿。
+- 会话外在主机或可直连设备 `login`，Web 批准后读概况、项目和任意项目 Issue，按权限建草稿、启动、评论。
+- 安装版管理在 `src/admin/`，会话内仅放行 `status [--json]`、帮助和显式确认的发布包升级。
 
-它装在每台设备 Vibench 根目录的 `bin/vibench`（`VIBENCH_HOME`，默认 `~/.vibench`；dev 是 `~/.vibench.dev`，`pnpm stack` 是临时目录），会话说明给出这个路径、直接使用的命令和按需查阅用法的入口。
+按改动读对应文档。
 
-本文只留在这个目录里做任何改动都要守的规则。其余在这几处：
-
-- `kb/docs/cli-internals.md`（下面写作「实现说明」）：各部分的实现细节、和旧版本的兼容、测试写法。改哪一块，先读那里对应的一节。
+- `kb/docs/cli-internals.md`（实现说明）：实现、旧版兼容与测试，修改前读对应节。
 - `kb/docs/server-api.md`「Agent 命令行」：`/agent/v1` 的接口、回报的校验、文件投递、下载。返回和回报清单的类型在 `packages/http/src/agent.ts`。
 - `kb/docs/deployment.md`「Tailscale 直连」：改安装版的 `direct` 或 `relay leave` 之前读。
 - `kb/docs/deployment.md`「安装版」：管理命令对用户的行为（setup、升级与回滚、后台服务、配置）。改管理命令的行为，同一个提交里改它。
@@ -20,7 +18,7 @@
 
 `perf` 在 `src/perf/`，会话内外都可用，独立于管理命令分发。只读本机，报告写当前目录。只输出统计和登记过的名称，不要透传原始日志、会话信息或异常。见 [性能排查](../../kb/docs/performance.md)。
 
-和 Dispatcher 一样：开发、测试、编译都在 Bun 上，`package.json` 的脚本都经过 `mise exec --`，类型用 `@types/bun`。依赖只用 `pnpm add` 装，不要 `bun add`、`bun install`。原因见 `apps/dispatcher/AGENTS.md`「这个目录用 Bun，不用 Node」。
+开发、测试、编译用 Bun、`@types/bun`，`package.json` 脚本经 `mise exec --`。只用 `pnpm add`，禁用 `bun add`、`bun install`。见 `apps/dispatcher/AGENTS.md`「这个目录用 Bun，不用 Node」。
 
 | 命令（在本目录） | 做什么 |
 |---|---|
@@ -40,29 +38,11 @@
 
 ## 代码在哪里
 
-| 文件 | 作用 |
-|---|---|
-| `src/main.ts` | 入口：管理命令先分走；然后解析参数、读环境变量、请求、需要时升级并重新执行、输出。只有这里处理错误：`CliError` 原样打到标准错误，以它的退出码结束。 |
-| `src/args.ts` | 参数和 `--help`（`USAGE`）。读命令那几行由 `@vibench/prompts` 的 `READ_COMMANDS`、`READ_OTHER_ISSUE` 生成，与 `skill` 共用读命令表，存在 `help` 时用其完整文字（下载的 `--force` 只在 CLI 帮助里列出，`test/args.test.ts` 守着）；写命令和限制的说明写在这里。这里不发请求、不读文件。 |
-| `src/client.ts` | 三个环境变量、直连不走代理、超时、Server 的错误怎么讲给 Agent。 |
-| `src/render.ts` | 给 Agent 读的纯文本；`--json` 不经过这里。 |
-| `src/create-issue.ts`、`src/attachments.ts` | 两种身份共用创建流程。图片先在本地检查完，依次上传成功后才建 Issue。 |
-| `src/report-form.ts` | `report` 的文件检查、类型、SHA-256 和 multipart。 |
-| `src/legacy.ts` | 对旧 Server 的回退：旧路由、旧字段名。 |
-| `src/version.ts`、`src/update.ts` | 版本（「版本号」）和自我升级（「自我升级」）。 |
-| `src/host-refusal.ts`、`src/flock.ts` | 只能当设备的机器（Linux）上拒绝管理主机的命令；Linux 的文件锁。 |
-| `src/admin/commands.ts` | 管理命令、隐藏入口的名单和会话内拒绝。小而静态，`main.ts` 静态引用的只有它。 |
-| `src/entries.ts` | 隐藏入口 `__server`、`__db-tools`、`__server-cli`：跑 `apps/server` 的模块（「Server 的入口」）；`__service-plist` 打印这个版本的 plist。 |
-| `src/admin/cli.ts` | 管理命令的入口（`runAdmin`）：参数、根目录、建 `AdminContext`、锁、升级中断时拒绝改动；`ADMIN_USAGE`、`OPS_USAGE`。 |
-| `src/admin/direct.ts` | 安装版的 Tailscale 直连和离开中转后的转发清理。 |
-| `src/admin/` 其余 | 一件事一个文件，多数看名字就知道。猜不到的：`context.ts`（`AdminContext`：路径、终端、包的运行方式、服务、Mac 的事实，测试换成假的）、`launcher.ts`（`service-run`）、`underway.ts`、`recovery.ts`（升级中断后等待和自动恢复）、`package.ts`（解包、核对）、`state.ts`（`run/state.json`、`run/upgrade.json`、`current`/`previous`、锁）、`node-admin.ts`（跑版本目录自己的 `db-tools` 和当前版本的 Server 脚本：它的 `bin/vibench`，带 `node/` 的旧版本是它的 Node）、`owner.ts`（owner socket）、`ops.ts`（user、relay、logs、service、运维命令）、`unattended.ts`（`status` 的无人值守检查）、`io.ts`（问答、确认）。 |
-| `scripts/install.ts`、`install-local.ts` | 原子安装 `installLocal` 和手动安装入口。正式目录始终拒绝，由安装版的升级命令管理。 |
-| `test/support/` | 假 Server（`/agent/v1` 和 `/cli/download`）、用 `@vibench/http` 类型写的示例数据、在独立进程里运行 CLI 的辅助函数。 |
-| `test/admin/support/` | 假发布包（`fake-package.ts`）、`testContext()`（临时根目录、预先写好的回答、假 `launchctl`、固定的 Mac 事实，服务是真的 `service-run` 进程）、`installedHost()`（setup 之后的样子）、`instantInstalled()`（同样的主机，不起进程，新用例用它）。 |
+改动前先查实现说明[文件索引](../../kb/docs/cli-internals.md#文件索引)和对应节。`src/main.ts` 先分管理命令，统一处理普通命令错误。`src/args.ts` 与 `skill` 共用读命令表，不读文件或发请求。手动安装拒绝正式目录。管理测试新用例用 `instantInstalled()`。
 
 ## 会话外的命令行客户端
 
-- 任一会话标记存在时走会话模式。客户端的登录、退出和身份查询必须在读取凭据文件前拒绝。会话内的帮助不列客户端命令。会话外的帮助先列管理这台 Mac 的命令，再列客户端命令。
+- 任一会话标记即进入会话模式，读凭据前拒绝客户端登录、退出和身份查询，帮助不列客户端命令。会话外顺序见「管理命令（安装版）」。
 - `login` 申请的是终端里的 Agent 或脚本的权限，不是网页登录。帮助和 `login` 显示验证码之前都要写明这一点，并指向重设网页密码的 `vibench user`。
 - `src/login.ts` 保存每个 Server 的待批准申请或令牌。默认文件是 `~/.config/vibench/credentials.json`，权限 0600；测试子进程用临时的 `HOME` 和 `VIBENCH_CONFIG_DIR`，默认连 `http://127.0.0.1:1`。测地址回落时显式移除 `VIBENCH_SERVER`。等待超时退出 4，再运行 `login` 可续等，`--wait 0` 查一次，`--new` 领到新验证码才替换当前 Server 的待批准申请。退出调用 Server 撤销自己的令牌。
 - 子设备从 tailnet 直连主机的设备入口（默认 4631）。Server 地址依次取 `--server`、`VIBENCH_SERVER`、凭据中唯一的地址、本机 `config.toml` 的回环端口（默认 4630）。首次登录子设备需指定主机地址。批准链接使用 `/account/cli/authorize?code=…`，连接回环地址时才展示本机浏览器入口，远端只展示可用的托管链接和验证码。
@@ -72,7 +52,7 @@
 
 ## 会话里的命令
 
-工作报告由 `src/work-report.ts` 处理。Server 决定可见内容并返回完整网页，只有命令行能访问调用者指定的本地目录和浏览器，所以 `work-report export` 自己写文件。只在显式传入 `--with-internal-titles` 时请求完整版。
+工作报告（`src/work-report.ts`）由 Server 决定可见内容并返回完整网页。仅 CLI 能访问指定目录和浏览器，`work-report export` 自行写文件。仅显式传入 `--with-internal-titles` 时请求完整版。
 
 - **写入命令**有 `report`、`comment` 和 `issue create`，用法以 `src/args.ts` 的 `USAGE` 为准。会话角色和哪些参数能用由 Server 判定。`report` 拒绝 `--issue`；`comment` 反过来必须带 `--issue N`（写自己的 Issue 也要写序号），`--text` 必填且不能只有空白，两者在本地检查，不通过退出码 2、不发请求。
 - **会话建草稿**：与客户端共用默认选择、图片检查、创建和结果输出。会话使用自己的凭据和项目路径 `current`；本地拒绝 `--project` 和 `--start`，退出 2。角色、10 个上限由 Server 检查。

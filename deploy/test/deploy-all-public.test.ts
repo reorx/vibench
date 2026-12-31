@@ -47,6 +47,24 @@ const onlineAfter = [
 ];
 
 describe('deploy_all.sh for everybody', { concurrency: 4 }, () => {
+test('missing Playwright browsers stop both preview and release before going online', async (t) => {
+  const w = await prepared(t);
+  const env = { PLAYWRIGHT_BROWSERS_PATH: join(w.root, 'empty') };
+  for (const flag of ['--dry-run', '--yes']) {
+    const r = await w.run(['--confirm', w.confirm, flag], env);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /chromium-\d+[^]*chromium_headless_shell-\d+[^]*webkit-\d+/);
+    assert.match(r.stderr, /playwright install chromium webkit/);
+    assert.deepEqual(r.calls, []);
+  }
+  const preview = (...skip: string[]) => w.run(['--local-only', '--dry-run', '--skip-live', ...skip], env);
+  const local = await preview();
+  assert.equal(local.status, 1);
+  assert.match(local.stderr, /playwright install chromium webkit/);
+  const skipped = await preview('--skip-hosted-e2e', '--skip-web-build');
+  assert.equal(skipped.status, 0, skipped.stderr);
+});
+
 test('live gets the X.Y.Z package itself, and only then is that version made public', async (t) => {
   const w = await prepared(t);
   const dry = await w.run(['--confirm', w.confirm, '--dry-run']);

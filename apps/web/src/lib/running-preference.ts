@@ -32,6 +32,7 @@ const NAMES: Record<string, string> = {
   'router.workerMessages': ITEM_NAMES.messages,
   guidelines: 'Guidelines',
   'worker.models': 'Worker 模型',
+  'deputy.models': 'deputy 模型',
 };
 
 function overrideName(path: string): string {
@@ -128,7 +129,7 @@ export function readingHint(setting: string, session: CoordinatorSession | null,
 }
 
 /** The roles a Coordinator had before there were config files (packages/coordinator workers/roles.ts). */
-const LEGACY_ROLES = ['advisor', 'plan', 'design', 'execute', 'review', 'verify'];
+const LEGACY_ROLES = ['plan', 'design', 'execute', 'review', 'verify'];
 
 /**
  * What the system brings back to the Coordinator, and how long that may hold off. No working hours: no Flags and no
@@ -138,11 +139,10 @@ export function checkWords(inForce: CoordinatorChecks) {
   const { workHours, taskAfterMs, flagEveryMs, fileEveryMs, muteTaskMaxMs, muteFlagMaxMs, worktreeAfterMs } = inForce;
   const flags = workHours.length > 0;
   return {
-    hours: flags ? workHours.join('、') : null,
     checks: `Task ${formatSpan(taskAfterMs)}没人做${flags ? `、Flag ${formatSpan(flagEveryMs)}没更新` : ''}，就让 Coordinator 看一下`,
     files: flags ? `交给你看的文件超过 ${formatWorkSpan(fileEveryMs)}没打开过，也让它看一下` : null,
     mute: `它可以先静音，Task 最长 ${formatSpan(muteTaskMaxMs)}${flags ? `，Flag 最长 ${formatSpan(muteFlagMaxMs)}` : ''}`,
-    worktree: `${formatSpan(worktreeAfterMs)}没人用就回收`,
+    worktree: `通常 1 小时，未用过或被占用时等 ${formatSpan(worktreeAfterMs)}`,
   };
 }
 
@@ -158,7 +158,7 @@ export function legacySettings({ defaults }: Pick<CoordinatorMeta, 'defaults'>):
   return {
     router: { models: models(defaults.router) },
     worker: { models: models(defaults.default) },
-    roles: LEGACY_ROLES.map((name) => ({
+    roles: (defaults.advisor ? ['advisor', ...LEGACY_ROLES] : LEGACY_ROLES).map((name) => ({
       name,
       description: '',
       instructions: '',

@@ -3,7 +3,7 @@ import { allArtifacts, artifactId, parseArtifactId } from './artifacts.ts';
 import { wroteCard } from './cards.ts';
 import { reviewRows } from './reviews.ts';
 import { and, asc, desc, eq, lt, isNull, sql } from 'drizzle-orm';
-import { visibleToRouter } from '../entries.ts';
+import { matchedKind, matchedSeq, visibleToRouter } from '../entries.ts';
 import type { Tx } from '../host.ts';
 import { kept } from '../kept.ts';
 import {
@@ -20,6 +20,7 @@ export function manual(row: Pick<EntryRow, 'kind' | 'content' | 'held'>) {
   return (
     row.kind === 'user.message' &&
     row.held === null &&
+    !row.content.btw &&
     !row.content.recap &&
     !row.content.overview &&
     row.content.via !== 'session'
@@ -122,11 +123,11 @@ export function recapCalls(tx: Tx, id: string, batch: number) {
       and(
         eq(e.coordinatorId, id),
         eq(e.byBatch, batch),
-        eq(e.kind, 'router.call'),
+        eq(matchedKind, 'router.call'),
         sql`json_extract(${e.content},'$.recap') is not null`,
       ),
     )
-    .orderBy(asc(e.seq))
+    .orderBy(matchedSeq)
     .all();
 }
 export function touched(rows: Pick<EntryRow, 'kind' | 'links' | 'rejected' | 'content'>[]) {
@@ -169,7 +170,16 @@ export function recapObjects(tx: Tx, id: string) {
     put(
       'Q' + r.n,
       r.askedEntry,
-      [r.status, r.answer?.option, r.answer?.text, r.cancelReason, r.question].filter(Boolean).join(' · '),
+      [
+        r.status,
+        r.cancelledBy === 'user' && r.cancelledBy,
+        r.answer?.option,
+        r.answer?.text,
+        r.cancelReason,
+        r.question,
+      ]
+        .filter(Boolean)
+        .join(' · '),
       r.status === 'open',
     );
   for (const r of tx.select().from(crdFlags).where(eq(crdFlags.coordinatorId, id)).all())

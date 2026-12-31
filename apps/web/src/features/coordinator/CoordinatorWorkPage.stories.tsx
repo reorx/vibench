@@ -23,7 +23,7 @@ import { useDraftStore } from './use-draft-store.ts';
 // Coordinator 工作页（桌面，kb/docs/coordinator/ui/02-work.md、03-workers.md）：一条已有的工作和一次续话。
 // 互动由故事的 fixture 持有（src/storybook/coordinator/work-demo.ts）：说的话排给 Router，左下角
 // 「演示」的每一步放出 Server 接着会推来的变化；改名、End、Reopen、重试也由 fixture 照 Server 的规则改。
-// 页面组件只接数据和动作。没有接 Server。从首页进来、新建和 Router 停下了见 CoordinatorHomePage 的故事。
+// 页面组件只接数据和动作。没有接 Server。从列表进来、新开一个见 features/sidebar/PhoneShell.stories.tsx。
 
 /** `refuse`: how many sends fail before one goes, as the server refusing them would. */
 function Demo({ start, refuse = 0 }: { start: () => WorkDemo; refuse?: number }) {
@@ -91,6 +91,7 @@ const meta = {
   id: 'coordinator-work',
   component: Demo,
   args: { start: demoStart },
+  parameters: { rails: ['workers', 'components'] },
   globals: { viewport: { value: 'wide', isRotated: false } },
 } satisfies Meta<typeof Demo>;
 

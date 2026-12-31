@@ -37,7 +37,7 @@ describe('停在哪一步', () => {
   it('首页卡片写明差哪几步', () => {
     expect(cardWords({ steps: steps('skipped', 'done', 'done', 'done'), remaining: 3 })).toEqual({
       title: '设置还差 3 步',
-      text: '添加第一个 Project，跑第一个 Coordinator，安装 App',
+      text: '添加第一个项目，跑第一个 Coordinator，安装 App',
     });
   });
 });

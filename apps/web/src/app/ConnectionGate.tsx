@@ -12,6 +12,7 @@ import { type ConnectionNotice, connectionView } from '@/lib/tunnel/connection-n
 import { version, versionControl } from './runtime.ts';
 import { ShellUpdateBanner } from './ShellUpdateBanner.tsx';
 import { VersionBanner } from './VersionBanner.tsx';
+import { WindowStrip } from './WindowStrip.tsx';
 
 /**
  * The hosted page around the app (PRD 功能 4): until its tunnel to the paired host has been ready
@@ -42,23 +43,33 @@ export function ConnectionGate({
     case 'unpaired':
       return (
         <>
+          <WindowStrip />
           <ShellUpdateBanner />
           {unpaired}
         </>
       );
     case 'loading':
       return (
-        <ShellColumn>
-          <p role="status" className="text-sm text-muted-foreground">
-            正在加载…
-          </p>
-        </ShellColumn>
+        <>
+          <WindowStrip />
+          <ShellColumn>
+            <p role="status" className="text-sm text-muted-foreground">
+              正在加载…
+            </p>
+          </ShellColumn>
+        </>
       );
     case 'version':
-      return <VersionPage />;
+      return (
+        <>
+          <WindowStrip />
+          <VersionPage />
+        </>
+      );
     case 'page':
       return (
         <>
+          <WindowStrip />
           <ShellUpdateBanner />
           <ShellColumn>
             <NoticePage notice={view.notice} connection={connection} disconnect={disconnect} />
@@ -100,7 +111,7 @@ function VersionPage() {
 /** The column the hosted shell's pages use (连接你的 Mac): the wordmark, then the page, then which web this is. */
 function ShellColumn({ children }: { children: ReactNode }) {
   return (
-    <main className="mx-auto flex min-h-dvh w-full max-w-sm flex-col justify-center px-5 py-10">
+    <main className="mx-auto flex min-h-[calc(100dvh-var(--win-h))] w-full max-w-sm flex-col justify-center px-5 py-10">
       <div className="mb-10">
         <Wordmark />
       </div>

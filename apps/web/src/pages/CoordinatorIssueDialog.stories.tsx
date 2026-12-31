@@ -11,7 +11,7 @@ import { storyRouter } from '@/storybook/route.ts';
 import { artifacts } from '@/storybook/runtime.ts';
 import { ISSUES_ID, issuesWorld } from '@/storybook/scenes/coordinator-issues.ts';
 import { PreviewLoader } from '@/lib/tunnel/preview.ts';
-import { CoordinatorsPage } from './CoordinatorsPage.tsx';
+import { CoordinatorPage } from './CoordinatorPage.tsx';
 
 function dialogWorld() {
   const world = issuesWorld();
@@ -75,9 +75,9 @@ const url = paths.coordinator(ISSUES_ID);
 const meta = {
   title: 'Coordinator/Issue 详情',
   id: 'coordinator-issue-dialog',
-  component: CoordinatorsPage,
+  component: CoordinatorPage,
   parameters: { url: url + '?issue=123', world: dialogWorld() },
-} satisfies Meta<typeof CoordinatorsPage>;
+} satisfies Meta<typeof CoordinatorPage>;
 export default meta;
 type Story = StoryObj<typeof meta>;
 const page = () => within(document.body);
@@ -139,7 +139,11 @@ export const Desktop: Story = {
     await userEvent.keyboard('{Escape}');
     await waitFor(() => expect(menu).not.toBeInTheDocument());
     await click('查看附件 搜索结果.png');
-    await page().findByRole('dialog', { name: /搜索结果.png/ });
+    const file = await page().findByRole('dialog', { name: /搜索结果.png/ });
+    // Over the dialog it was opened from, it has the whole window: there is nothing to make larger.
+    const { left, width } = file.getBoundingClientRect();
+    expect([left, width]).toEqual([0, innerWidth]);
+    expect(within(file).queryByRole('button', { name: /最大化/ })).toBeNull();
     await userEvent.keyboard('{Escape}');
     await dialog();
     await click('在输入框里提到 #123');

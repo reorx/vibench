@@ -31,9 +31,12 @@ it('Codex 0.178 echoes clientId on both item notifications, including steer and 
       for (const method of ['item/started', 'item/completed']) {
         const item = { type: 'userMessage', id: text, clientId, content: [{ type: 'text', text, text_elements: [] }] };
         const child = device.emit(id, note(method, { item, threadId: 'child', turnId }));
-        expect(codexTurnReader.inputIds(child).mentioned).toEqual([]);
+        expect(codexTurnReader.inputIds(child)).toEqual({ mentioned: [], inHistory: [] });
         const event = device.emit(id, note(method, { item, threadId: 'codex-thread', turnId }));
-        expect(codexTurnReader.inputIds(event).mentioned).toEqual([clientId]);
+        expect(codexTurnReader.inputIds(event)).toEqual({
+          mentioned: [clientId],
+          inHistory: method === 'item/completed' ? [clientId] : [],
+        });
       }
     }
     expected.push(inputs);
@@ -44,6 +47,28 @@ it('Codex 0.178 echoes clientId on both item notifications, including steer and 
   expect(turns.map((t) => t.inputs)).toEqual(expected);
   expect(turns.flatMap((t) => t.inferred)).toEqual([]);
   expect(new Set(turns.flatMap((t) => t.inputs)).size).toBe(expected.flat().length);
+});
+
+it('does not confirm incomplete userMessage echoes or use the item ID as the input ID', async () => {
+  const r = await rig();
+  const id = openSession(r, { agent: 'codex', observeGit: false });
+  await r.settle();
+  const device = r.runner.device(DEVICE);
+  device.emit(id, codex.started());
+  await r.settle();
+  const input = sendInput(r, id, 'hello');
+  await r.settle();
+  for (const [turnId, clientId] of [
+    ['turn-1', null],
+    ['turn-1', ''],
+    ['turn-1', 1],
+    [null, input],
+    ['', input],
+  ]) {
+    const item = { type: 'userMessage', id: input, clientId };
+    const event = device.emit(id, note('item/completed', { item, threadId: 'codex-thread', turnId }));
+    expect(codexTurnReader.inputIds(event).inHistory).toEqual([]);
+  }
 });
 
 it('identifies the MCP server from tool detail only', () => {

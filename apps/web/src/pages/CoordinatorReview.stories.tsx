@@ -1,13 +1,14 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test';
 import { paths } from '@/app/paths.ts';
-import { readPanelOpen } from '@/lib/coordinator-annotations.ts';
 import { artifact, routerCall, workerSubmit } from '@/storybook/coordinator/build.ts';
 import { nextSeq, replyAdvance, type WorkDemo } from '@/storybook/coordinator/work-demo.ts';
 import { playCoordinator } from '@/storybook/fake-server/coordinators.ts';
+import { phoneParts } from '@/storybook/phone-parts.ts';
 import { annotationDrafts, server } from '@/storybook/runtime.ts';
+import { openWaits, sidebarParts } from '@/storybook/sidebar-parts.ts';
 import { PASSAGES, PLAN, REVIEW_ID, reviewWorld, SHOTS } from '@/storybook/scenes/coordinator-review.ts';
-import { CoordinatorsPage } from './CoordinatorsPage.tsx';
+import { CoordinatorPage } from './CoordinatorPage.tsx';
 
 // Files the user is asked to review (kb/docs/coordinator/ui/02-work.md「需要你审阅」「审阅一个文件」), through the app's
 // routes and data layer: above the input, in the viewer, the left column, the Thread, on the desktop and the phone.
@@ -18,10 +19,10 @@ const phone = { viewport: { value: 'phone', isRotated: false } };
 const meta = {
   title: 'Coordinator/审阅 Artifact',
   id: 'coordinator-review',
-  component: CoordinatorsPage,
-  parameters: { url: paths.coordinator(REVIEW_ID), world: reviewWorld('one') },
+  component: CoordinatorPage,
+  parameters: { url: paths.coordinator(REVIEW_ID), world: reviewWorld('one'), rails: ['components'] },
   globals: wide,
-} satisfies Meta<typeof CoordinatorsPage>;
+} satisfies Meta<typeof CoordinatorPage>;
 export default meta;
 type Story = StoryObj<typeof meta>;
 
@@ -64,6 +65,24 @@ export const Work: Story = {
   tags: ['!test'],
   name: '自己走一遍 · 六个文件、三个问题都在等你',
   parameters: { world: reviewWorld('many') },
+};
+
+export const Result: Story = {
+  tags: ['!test'],
+  name: '结果 · 看完就合入',
+  parameters: { world: reviewWorld('result') },
+};
+
+export const Finished: Story = {
+  tags: ['!test'],
+  name: '结果 · 已经合入，看完不用叫醒 Coordinator',
+  parameters: { world: reviewWorld('finished') },
+};
+
+export const Mixed: Story = {
+  tags: ['!test'],
+  name: '结果和方案一起 · 结果点已读，方案点 LGTM 再 Send',
+  parameters: { world: reviewWorld('mixed') },
 };
 
 export const Lgtm: Story = {
@@ -117,8 +136,6 @@ export const Group: Story = {
     await showing('A11-1');
     await press('写意见');
     await waitFor(async () => expect(await whole()).toHaveFocus());
-    // Wherever the viewer is opened next, a window of its own too, they stand beside the file again.
-    expect(readPanelOpen(window)).toBe(true);
     await userEvent.type(await whole(), '同义词先放十个');
     // ⌘↵ puts the comments away: with several files they go together.
     await userEvent.keyboard('{Meta>}{Enter}{/Meta}');
@@ -233,8 +250,17 @@ export const Leave: Story = {
     await left(11, '1 条意见没发');
 
     dialog = await review('搜索二期：总 plan');
+    const list = () => body.queryByRole('complementary', { name: '意见' });
     expect(tab('A10-1')).toHaveAccessibleName(/LGTM/);
     expect(tab('A11-1')).toHaveAccessibleName(/1 条意见/);
+    // Each file by itself: the comments stand beside the one that has some, and only there.
+    expect(list()).toBeNull();
+    await userEvent.click(tab('A11-1'));
+    await showing('A11-1');
+    expect(list()).toHaveTextContent('A11-1');
+    await userEvent.click(tab('A12-1'));
+    await showing('A12-1');
+    expect(list()).toBeNull();
     await userEvent.click(within(dialog).getByRole('button', { name: '关闭' }));
     await userEvent.click(within(await asked()).getByRole('button', { name: 'Send 2 份' }));
     await waitFor(() => expect(sent()).toHaveLength(1), LONG);
@@ -333,23 +359,24 @@ export const LeftColumn: Story = {
 };
 
 export const WithQuestions: Story = {
-  name: '文件和问题同时等你：上方两块，文件在上；答题面板里写着还有文件，点了打开一起请你看的那几份；发完就关上，问题仍在上方等着',
+  name: '文件和问题同时等你：上方两块，文件在上；审阅一份发完就关上，问题仍在上方等着；答题面板里只有问题，不提还有文件在等',
   parameters: { world: reviewWorld('many') },
   play: async () => {
     const above = await asks();
     expect(within(above).getAllByRole('button', { name: /^搁置/ })).toHaveLength(3);
     const question = body.getByRole('button', { name: /问了 3 个问题/ });
     expect(above.compareDocumentPosition(question) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    await userEvent.click(question);
-    await userEvent.click(await body.findByRole('button', { name: new RegExp(`还有 6 个文件等你审阅：${PLAN}`) }, LONG));
-    const dialog = await viewer();
+    const dialog = await review('搜索接口的 plan');
     // What was asked for by itself is by itself.
     expect(within(dialog).queryByRole('navigation')).toBeNull();
     await userEvent.click(within(dialog).getByRole('button', { name: 'LGTM' }));
     await userEvent.click(within(dialog).getByRole('button', { name: 'Send' }));
     await noViewer();
     expect(sent()).toHaveLength(1);
-    await body.findByRole('button', { name: /问了 3 个问题/ }, LONG);
+    await press(/问了 3 个问题/);
+    const panel = await body.findByRole('region', { name: '回答问题' }, LONG);
+    await within(panel).findByRole('button', { name: '核对答案' });
+    expect(panel).not.toHaveTextContent('等你审阅');
   },
 };
 
@@ -509,6 +536,14 @@ export const SameTurn: Story = {
       expect(box.left).toBeGreaterThanOrEqual(left - 1);
       expect(box.right).toBeLessThanOrEqual(right + 1);
     };
+    await waitFor(() => inSight('A21-1'), LONG);
+    // The row gets wider and narrower: the one shown stays in sight.
+    const { clientWidth } = row8;
+    await press('最大化');
+    await waitFor(() => expect(row8.clientWidth).toBeGreaterThan(clientWidth), LONG);
+    await waitFor(() => inSight('A21-1'), LONG);
+    await press('退出最大化');
+    await waitFor(() => expect(row8.clientWidth).toBe(clientWidth), LONG);
     await waitFor(() => inSight('A21-1'), LONG);
     // Round to the first.
     await userEvent.keyboard('{ArrowRight}');
@@ -763,14 +798,13 @@ export const PhoneGroup: Story = {
   },
 };
 
-/** What waits in the list of the home page: one request a row, however many files it asked for. */
+/** What waits in the sidebar: one request a row, however many files it asked for. */
 export const Home: Story = {
-  name: '首页的「等你处理」：一次请你看的几个文件是一行，写着要你看什么；点了直接打开第一个',
+  name: '侧栏的「待处理」：一次请你看的几个文件是一行；点了直接打开第一个',
+  beforeEach: openWaits,
   parameters: { url: paths.deck(), world: reviewWorld('many') },
-  play: async () => {
-    const waits = within(await body.findByRole('region', { name: '等你处理' }, LONG));
-    const request = await waits.findByRole('link', { name: /搜索二期：总 plan，另有 2 个文件/ }, LONG);
-    expect(request).toHaveTextContent('要你看：分期的先后，和每期做到哪算完');
+  play: async ({ canvasElement }) => {
+    const request = await sidebarParts(canvasElement).wait('搜索二期：总 plan，另有 2 个文件');
     await userEvent.click(request);
     const dialog = await viewer();
     expect(dialog).toHaveTextContent('A10-1');
@@ -778,11 +812,12 @@ export const Home: Story = {
 };
 
 export const PhoneHome: Story = {
-  name: '手机首页的「等你处理」也列出要你审阅的文件，点了直接打开',
+  name: '手机的「待处理」：要你审阅的几个文件也是一行，点了直接打开第一个',
+  beforeEach: openWaits,
   globals: phone,
   parameters: { url: paths.coordinators(), world: reviewWorld('group') },
   play: async () => {
-    await userEvent.click(await body.findByRole('button', { name: /3 份方案等你批准.*搜索二期：总 plan/ }, LONG));
+    await userEvent.click(await phoneParts().wait('搜索二期：总 plan，另有 2 个文件'));
     const dialog = await viewer();
     expect(dialog).toHaveTextContent('A10-1');
   },

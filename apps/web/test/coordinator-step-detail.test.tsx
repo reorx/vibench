@@ -20,6 +20,8 @@ test('固定后运行结束，原步骤已收进工具行，换到手机再回�
     const rect = side.getBoundingClientRect();
     expect(rect.top).toBeGreaterThanOrEqual(0);
     expect(rect.bottom).toBeLessThanOrEqual(window.innerHeight);
-    expect(rect.right).toBeLessThan(document.querySelector('.crd .right')!.getBoundingClientRect().left);
+    expect(rect.right).toBeLessThan(
+      document.querySelector('.crd:not([data-kept-hidden] *) .right')!.getBoundingClientRect().left,
+    );
   });
 });

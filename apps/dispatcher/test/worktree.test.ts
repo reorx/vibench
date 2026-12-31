@@ -15,6 +15,7 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -26,6 +27,7 @@ import {
   worktreeRepair,
   worktreeStatus,
 } from '../src/commands/worktree.ts';
+import { occupancy } from '../src/commands/occupancy.ts';
 import { CommandError } from '../src/errors.ts';
 import { traced } from './support/hang-trace.ts';
 
@@ -152,6 +154,56 @@ function snapshot(dir: string): Record<string, string> {
   walk(dir);
   return files;
 }
+
+it('Linux 的 cwd 查根目录、子目录和相似前缀，读不到时保留', async () => {
+  const proc = realpathSync(mkdtempSync(join(root, 'proc-')));
+  const at = join(proc, 'work');
+  mkdirSync(at);
+  mkdirSync(join(proc, '12'));
+  writeFileSync(join(proc, '12', 'comm'), 'shell\n');
+  symlinkSync(at + '-other', join(proc, '12', 'cwd'));
+  expect(await occupancy(at, 'linux', proc)).toBeNull();
+  mkdirSync(join(proc, '34'));
+  writeFileSync(join(proc, '34', 'comm'), 'editor\n');
+  symlinkSync(at, join(proc, '34', 'cwd'));
+  expect(await occupancy(at, 'linux', proc)).toBe('34 editor');
+  expect(await occupancy(at, 'linux', join(proc, 'missing'))).not.toBeNull();
+});
+
+it('扫描与回收都拒绝已换分支的 worktree', async () => {
+  const { repo, path } = makeRepoWithWorktree();
+  await git(path, 'checkout', '-q', '-b', 'elsewhere');
+  const order = { repoPath: repo, path, branch: BRANCH, target: 'main', deleteMergedBranch: true };
+  expect((await rejection(worktreeStatus({ ...order, checkOccupancy: false }))).code).toBe('path_occupied');
+  expect((await rejection(worktreeRemove({ ...order, requireMerged: true }))).code).toBe('path_occupied');
+  expect(existsSync(path)).toBe(true);
+});
+
+it('回收前核对工作目录和分支，扫描不改仓库，手动删除沿用原规则', async () => {
+  const { repo, path } = makeRepoWithWorktree();
+  const order = { repoPath: repo, path, branch: BRANCH, target: 'main', deleteMergedBranch: true };
+  mkdirSync(join(path, 'sub'));
+  mkdirSync(path + '-other');
+  const shell = Bun.spawn(['/bin/cat'], { cwd: join(path, 'sub'), stdin: 'pipe' });
+  const neighbor = Bun.spawn(['/bin/cat'], { cwd: path + '-other', stdin: 'pipe' });
+  try {
+    const seen = await worktreeStatus({ ...order, checkOccupancy: true });
+    expect(seen.occupied).toContain(String(shell.pid));
+    expect(seen.occupied).not.toContain(String(neighbor.pid));
+    const error = await rejection(worktreeRemove({ ...order, unlessOccupied: true }));
+    expect(error.code).toBe('worktree_occupied');
+    expect(error.detail).toContain('cat');
+    expect(existsSync(path)).toBe(true);
+    await git(path, 'commit', '--allow-empty', '-m', 'after scan');
+    expect((await rejection(worktreeRemove({ ...order, requireMerged: true }))).code).toBe('worktree_unmerged');
+    expect(existsSync(path)).toBe(true);
+    expect((await worktreeRemove(order)).branchDeleted).toBe(false);
+  } finally {
+    shell.stdin.end();
+    neighbor.stdin.end();
+    await Promise.all([shell.exited, neighbor.exited]);
+  }
+});
 
 describe.concurrent('worktree.create', () => {
   it('新 Issue：在 worktree_root/<仓库目录名>/<分支名的最后一段> 下建 worktree 和分支，起点是项目目录当前的分支，项目目录不变', async () => {

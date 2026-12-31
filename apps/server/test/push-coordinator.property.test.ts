@@ -1,7 +1,12 @@
 import { describe, expect, it } from '@vibench/test-kit';
 import { PUSH_PAYLOAD_LIMIT } from '@vibench/connection/push';
 import { API_VERSION } from '@vibench/connection/version';
-import { coordinatorAtLimit, coordinatorNotices, PUSH_FIXTURE_HOST_ID } from '@vibench/connection/fixtures/push';
+import {
+  coordinatorAtLimit,
+  coordinatorNotices,
+  digest,
+  PUSH_FIXTURE_HOST_ID,
+} from '@vibench/connection/fixtures/push';
 import type { PushNoticeContent } from '@vibench/http';
 import { fitCoordinatorNotice } from '../src/domain/push.ts';
 
@@ -38,9 +43,29 @@ describe('a Coordinator push cut to fit', () => {
     expect(() => fitCoordinatorNotice({ ...coordinatorNotices.flag, ref: 'F' + '9'.repeat(3000) })).toThrow();
   });
 
+  it('bounds hosted digests even for long project names, without changing the original', () => {
+    for (const unit of ['🪵', '长', '\\', '\u0001']) {
+      const title = unit.repeat(200);
+      const across = {
+        ...digest.question.across,
+        top: digest.question.across.top.map((t) => ({ ...t, title, project: title })),
+      };
+      const fitted = fitCoordinatorNotice({
+        ...digest,
+        coordinator: { ...digest.coordinator, title, project: title },
+        question: { ...digest.question, across },
+        text: unit.repeat(3000),
+      });
+      expect(hostedBytes(fitted)).toBeLessThanOrEqual(PUSH_PAYLOAD_LIMIT);
+      expect(fitted.question!.across!.top.map((t) => t.title)).toEqual(Array(2).fill(unit.repeat(80)));
+      expect(across.top[0]!.title).toBe(title);
+    }
+  });
+
   it('for any title and text: fits, IDs whole, title and text whole-character prefixes, the text as long as fits', () => {
     const notices: Notice[] = [
       ...Object.values(coordinatorNotices),
+      digest,
       { ...coordinatorNotices.question, event: 'question_reminder' },
     ];
     for (let run = 0; run < RUNS; run++) {

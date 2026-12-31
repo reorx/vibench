@@ -136,14 +136,52 @@ for (const [name, size] of SIZES) {
     await within(out()[0]!).findByText('发送中', undefined, LONG);
     const place = () => [...thread.querySelectorAll('.ub')].at(-1)!.getBoundingClientRect().top;
     const before = place();
+    const last = () => [...thread.querySelectorAll<HTMLElement>('.ub-wrap')].at(-1)!;
+    const height = last().offsetHeight;
     await line.next();
     await waitFor(() => expect(out()).toHaveLength(0), LONG);
     await frames();
     expect(below()).toBeLessThanOrEqual(2);
-    // 「取消发送」 stands where 「发送中」 stood.
+    // 「取消发送」 is on the line 「发送中」 was on.
     expect(Math.abs(place() - before), '气泡没有动').toBeLessThanOrEqual(name === '手机' ? 20 : 2);
+    // The line under it is there from the start: nothing after it moves.
+    expect(last().offsetHeight, '气泡下面那一行一样高').toBe(height);
     expect(texts(thread).slice(-2)).toEqual(['第一句', '第二句']);
     expect(said()).toEqual(['第一句', '第二句']);
+  });
+
+  test(`${name}：@名字 直接发的，路上气泡上面的小框就写「直接发给 …」，送到后改成「直接发给了 …」，气泡不动`, async () => {
+    const canvas = await app(paths.coordinator(GROUPED_ID), size);
+    const thread = await canvas.findByRole('main', { name: 'Thread' }, LONG);
+    const input = await within(thread).findByRole<HTMLTextAreaElement>('textbox', { name: ROUTER }, LONG);
+    const line = slowly();
+    const press = async (text: string) => {
+      await userEvent.fill(input, text);
+      if (name === '桌面') await userEvent.keyboard('{Enter}');
+      else await userEvent.click(within(thread).getByRole('button', { name: '发送消息' }));
+    };
+    // One waits already: the line over those that wait is there.
+    await press('第一句');
+    await line.next();
+    await waitFor(() => expect(out()).toHaveLength(0), LONG);
+    await press(`@${PLANNER} 先看这个`);
+    await waitFor(() => expect(out()).toHaveLength(1), LONG);
+    await within(out()[0]!).findByText('发送中', undefined, LONG);
+    await frames();
+    const last = () => [...thread.querySelectorAll<HTMLElement>('.ub-wrap')].at(-1)!;
+    const says = () => last().querySelector('.refbox')!;
+    // From the column's lower end: what is said over the input once they are there takes its height off the column.
+    const view = thread.querySelector<HTMLElement>('.th-scroll')!;
+    const place = () => view.getBoundingClientRect().bottom - last().querySelector('.ub')!.getBoundingClientRect().top;
+    expect(says().textContent).toBe(`直接发给 ${PLANNER}`);
+    const [before, left] = [place(), says().getBoundingClientRect().left];
+    await line.next();
+    await waitFor(() => expect(out()).toHaveLength(0), LONG);
+    await frames();
+    expect(says().textContent).toBe(`直接发给了 ${PLANNER}`);
+    expect(says().getBoundingClientRect().left).toBe(left);
+    // Nothing to cancel here: on the phone the line under it goes, and what is over it comes down by its height.
+    expect(Math.abs(place() - before), '气泡没有动').toBeLessThanOrEqual(name === '手机' ? 38 : 2);
   });
 
   test(`${name}：在 Worker 的会话里按下就在末尾，时间线上有了才让位；路上不能交回`, async () => {

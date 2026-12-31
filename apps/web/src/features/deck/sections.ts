@@ -8,19 +8,18 @@ export type VisitIssue = (issue: { id: string; number: number }) => void;
 export interface ScopeProps {
   scope: string | null;
 }
-/** The lists beside a Coordinator's work page: in a column 280px wide, with one of them open. */
-export interface NarrowList {
-  /** The open Coordinator: marked, and pressing its row does nothing. */
-  current: string;
-  link: (id: string, target?: DeckCoordinatorTarget) => Pick<LinkProps, 'to' | 'state' | 'replace' | 'onAuxClick'>;
-}
-export interface ExecutionListProps extends ScopeProps {
-  narrow?: NarrowList;
-}
+/** Where a row that names a Coordinator, or something of it, leads. */
+export type CoordinatorLink = (
+  id: string,
+  target?: DeckCoordinatorTarget,
+) => Pick<LinkProps, 'to' | 'state' | 'replace' | 'onAuxClick'>;
 export interface IssueGroupsProps extends ScopeProps {
   selectedId: string | null;
   onOpen: (id: string) => void;
+  /** Into the composer, or out of it. */
   onTag: (issue: DeckTag) => void;
+  /** Those in the composer. */
+  tagged: readonly string[];
   createdId: string | null;
 }
 export interface IssueDrawerProps extends ScopeProps {
@@ -31,7 +30,10 @@ export interface IssueDrawerProps extends ScopeProps {
 }
 export interface StartComposerHandle {
   addIssue: (issue: DeckTag) => void;
-  focus: () => void;
+  /** In, or out where it is in already. */
+  toggleIssue: (issue: DeckTag) => void;
+  /** For that project, unless something is already written for another. */
+  focus: (projectId?: string) => void;
 }
 export interface StartComposerProps extends ScopeProps {
   ref?: Ref<StartComposerHandle>;

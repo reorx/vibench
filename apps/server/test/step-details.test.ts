@@ -1,5 +1,5 @@
 import type { ItemPage, ItemWithDetail } from '@vibench/http';
-import type { SessionEvent } from '@vibench/sessions';
+import { MAX_SUMMARY_CHARS, type SessionEvent } from '@vibench/sessions';
 import { expect, it } from '@vibench/test-kit';
 import { readAgentItems } from '../src/cli/session-inspect.ts';
 import { attributeCommits } from '../src/domain/work-report/commits.ts';
@@ -31,7 +31,8 @@ it('a Worker over for 7 days keeps the lines of its steps and its commits whole;
     dispatcher.emitMessage(worker, { type: role, message: { role, content } });
   const steps: [string, string, string][] = [
     ['t1', 'pnpm test test/search.test.ts', '12 pass'],
-    ['t2', 'git commit -m "feat: search"', '[main abcdef1] feat: search'],
+    // The commit is past the summary and starts on a new line in the original input.
+    ['t2', `echo ${'x'.repeat(MAX_SUMMARY_CHARS)}\ngit commit -m "feat: search"`, '[main abcdef1] feat: search'],
   ];
   for (const [toolId, command, output] of steps) {
     say('assistant', [{ type: 'tool_use', id: toolId, name: 'Bash', input: { command } }]);
@@ -58,13 +59,20 @@ it('a Worker over for 7 days keeps the lines of its steps and its commits whole;
   const history = [
     { commit: 'abcdef1234567', authoredAt: commit.createdAt, code: true, own: true, title: 'feat: search' },
   ];
-  const report = () => {
+  const report = async () => {
     const row = coordinators.workReport(id)!;
     const until = new Date(server.clock.now().getTime()).toISOString();
-    const records = commandRecords(server.runtime.db, id, coordinators.get(id)!.deviceId, row.createdAt, until);
+    const records = await commandRecords(
+      server.runtime.db,
+      id,
+      coordinators.get(id)!.deviceId,
+      row.createdAt,
+      until,
+      history,
+    );
     return attributeCommits(row, history, records);
   };
-  const attributed = report();
+  const attributed = await report();
   expect(attributed).toMatchObject({ state: 'ready', commits: [{ worker: 'builder', title: 'feat: search' }] });
 
   server.clock.advance(7 * DAY - 60_000);
@@ -82,7 +90,7 @@ it('a Worker over for 7 days keeps the lines of its steps and its commits whole;
     result: { text: '[main abcdef1] feat: search' },
   });
   expect(await items()).toEqual(before);
-  expect(report()).toEqual(attributed);
+  expect(await report()).toEqual(attributed);
   const inspected = readAgentItems(server.runtime.db, worker).filter((entry) => entry.type === 'tool_call');
   expect(inspected[0]!.parts[0]!.text).toBe(`${steps[0]![1]}（完整输入和输出已到期清理）`);
   expect(inspected[1]!.parts[0]!.text).toContain('git commit');

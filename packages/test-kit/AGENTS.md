@@ -1,8 +1,8 @@
 # Test kit
 
-`@vibench/test-kit`：后端各包测试的引入入口。测试照 Vitest 的写法写，从这里引入 `describe`、`it`、`expect`、`vi` 等，不直接 `from 'vitest'`。Vitest 下它原样转出 Vitest（`src/vitest.ts`）；`bun test` 下按 `bun` 导出条件换成 `src/bun.ts`，补上 Bun 1.4.2 缺的或行为不同的几样。为什么有它、各包怎么换运行命令，见 `kb/plans/2026-12-07-runtime-layering/server-on-bun.md` 的 B8、M10、M11。
+`@vibench/test-kit`：后端测试按 Vitest 写法从这里引入 `describe`、`it`、`expect`、`vi` 等，不直接 `from 'vitest'`。Vitest 用 `src/vitest.ts`，`bun test` 按 `bun` 导出条件用 `src/bun.ts` 补齐 Bun 1.4.2 的差异。背景与迁移见 `kb/plans/2026-12-07-runtime-layering/server-on-bun.md` 的 B8、M10、M11。
 
-用它的包：`protocol`、`home`、`http`、`prompts`、`work-report`、`sessions`、`coordinator`、`apps/server` 只跑 `bun test`；`connection`、`noise` 先 Vitest 再 `bun test`。Web、中转、e2e 留在 Vitest，不用它。
+用它的包：`protocol`、`home`、`http`、`prompts`、`work-report`、`perf`、`sessions`、`coordinator`、`apps/server` 只跑 `bun test`；`connection`、`noise` 先 Vitest 再 `bun test`。Web、中转、e2e 留在 Vitest，不用它。
 
 ## 规则
 
@@ -21,7 +21,7 @@
 - **每补一样先有测试**（`test/`），两边都跑：`pnpm test` 先 `vitest run`、再 `bun test --isolate`。Vitest 下的结果就是期望；只在 Bun 上有意义的断言用 `it.runIf(onBun)`。改了实现，按 `kb/docs/testing.md`「新测试要见过它失败」把 Bun 那一边改坏一处看测试变红（rl-p4-testkit 的总结里有四处改坏的记录）。
 - **在 Vitest 下也跑的包，`vi.mock` / `vi.hoisted` 的文件 `vi` 仍从 `vitest` 引入**（只跑 Bun 的包从本包引入即可，Bun 的 `vi.mock` 换掉已经加载的模块的导出，不用提前）：Vitest 只对从 `vitest` 引入的 `vi` 把这两种调用提到 import 之前，从别的模块引入会报 "There are some problems in resolving the mocks API"。其余名字照样从本包引入。本包自己的测试要用 `vi.hoisted` 时先把 `vi` 赋给别的名字再调。
 - **Bun 下必须按文件隔离**（`--isolate` 或 `--parallel`）：顶层的钩子和用例按 `Bun.main`（当前测试文件）分组，模块级的 harness 只在第一次引入时注册钩子。
-- 测试之间的清理不要靠钩子之间的顺序：资源在哪儿建，就在哪儿登记清理，按建的倒序清（Server 的 `test/support/harness.ts` 的 `removeAfter`）。
+- 清理不依赖钩子顺序。创建资源时就地登记，倒序清理（Server 的 `test/support/harness.ts` 的 `removeAfter`）。
 
 ## 接一个包到 `bun test`
 

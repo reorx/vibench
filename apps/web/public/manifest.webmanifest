@@ -3,10 +3,11 @@
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
+  "display_override": ["window-controls-overlay"],
   "name": "Vibench",
   "short_name": "Vibench",
   "lang": "zh-CN",
-  "theme_color": "#ffffff",
+  "theme_color": "#f2f2f1",
   "background_color": "#ffffff",
   "icons": [
     { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },

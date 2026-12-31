@@ -1,3 +1,77 @@
+/** API 231. Read accepts a result. */
+export const API_RESULT_READ = {
+  message:
+    'review verdict read alone without text, refs or attachments, only on the latest waiting result (409 review_not_open). Wrong kind, including LGTM or shelving on results, or mixed read: 400 invalid_message',
+  delivery:
+    'reply only when the result belongs to an unfinished Task and no other file from that request waits, otherwise info',
+  views:
+    'read in reviews.state, user.message and search review.verdict, and file_check dealt.state. Accepts that version for Task completion and settles page items.',
+} as const;
+
+/** API 230. Side questions never start a Router batch. */
+export const API_BTW = {
+  message:
+    'POST /api/coordinators/:id/messages: /btw (case insensitive) accepts model?: CoordinatorModelChoice, replies and attachments; 400 invalid_message for missing question, annotations, direct addressing, unavailable model or model outside /btw',
+  entries:
+    'user.message btw:true, worker.turn_end btw:{asked} (completed info, otherwise private), or private system.event btw_failed {worker, asked, reason, error?}',
+  search:
+    'POST /api/coordinators/:id/search hits: btw:true on a question and on its answer; questions, follow-ups too, are in scope mine',
+  pending: 'router.pending.count leaves out answers to side questions',
+  worker:
+    'btw is read-only, cannot be taken over, archives after ten idle minutes, and reactivates on follow-up without confirmation',
+} as const;
+
+/** API 229. */
+export const API_START_NAMES = {
+  title: 'DeckStartInput.title? like rename; MM-DD numbered per Project among open and last 30 days',
+  settings: 'GET, PUT /api/deck/start-settings {dateName: boolean}, default true',
+  push: 'deck.start_settings.updated {settings} to own connections; CoordinatorPushNotice.coordinator.project? is the project name',
+} as const;
+
+/** API 228. The sidebar groups and orders by these. */
+export const API_SIDEBAR = {
+  rows: 'GET /api/deck/coordinators rows: phase {kind: waiting|working|idle, since} | null once ended; unread for the user who reads; progress: at most 280 characters of the Status summary | null',
+  layout:
+    'GET, PUT /api/deck/layout {pinned, projects, updatedAt}; PUT {pinned?, projects?}, at least one, each replaces its list; 400 invalid_request on repeated IDs',
+  first:
+    'first open Coordinator moves its Project to the front, last end drops its place; pinned counts as open; unplaced Projects follow by creation',
+  push: {
+    type: 'deck.layout.updated',
+    fields: ['layout'],
+    onEverySave: true,
+    onProjectEnteringOrLeaving: true,
+    to: 'own connections',
+  },
+  read: 'PUT /coordinators/:id/read that reaches the last finished reply also sends deck.changed to own connections',
+} as const;
+
+/** API 225. Activity still drives timestamps and unread marks. */
+export const API_USER_ORDER = {
+  summary: 'lastUserAt: latest of creation, reopening and last user.message and user.answer by seq',
+  open: 'GET /coordinators and /deck/coordinators: open rows by lastUserAt descending then ID ascending',
+  projects: 'GET /deck/projects: latest Coordinator lastUserAt or Issue creation descending then ID ascending',
+} as const;
+
+/** API 223, 233. Apple Web Push when the host knows the Web origin. */
+export const API_DECLARATIVE_PUSH = {
+  endpoint: '*.push.apple.com',
+  web_push: 8030,
+  mutable: true,
+  notification: {
+    title: 'generic',
+    body: 'generic',
+    navigate: 'Web origin + /notification entry for this envelope, / if unknown',
+    data: 'unchanged PushNotice',
+  },
+  otherwise: 'PushNotice',
+} as const;
+
+/** API 220. All selected Questions must still be open. */
+export const API_CANCEL_QUESTIONS = {
+  post: 'POST /api/coordinators/:id/question-groups/:group/cancel {numbers: 1..6 distinct positive integers, reason?: string} returns {rev, questions, entry}; 400 invalid_request, 404 not_found, 409 question_not_open',
+  record: 'cancelledBy user; system.event user_cancelled_questions {questions, reason?} expects act',
+} as const;
+
 /** API 218. The decision wakes a single pending MCP request. */
 export const API_TOOL_CONFIRMATIONS = {
   post: 'POST /api/coordinators/:id/tool-confirmations/:key {decision: approve|reject} returns {ok:true}; 403 tool_confirmation_forbidden; 409 tool_confirmation_expired',
@@ -24,7 +98,8 @@ export const API_TASK_CHECK = {
     'system.event task_check { tasks: { id, status, since, count, workers: { name, state: idle|error|waiting }[], assigned, dependsOn }[] }, expects act, links the Tasks and Workers',
   mute: 'checkMute { until, reason } or null on tasks[] of the detail, the Task detail and flags[]; null once until has passed',
   tool: 'router.call mute_check { id: T<n>|F<n>, minutes, reason }',
-  preference: 'router.checks? { taskAfterMs, muteTaskMaxMs, muteFlagMaxMs } in ms, null the default; absent in older snapshots',
+  preference:
+    'router.checks? { taskAfterMs, muteTaskMaxMs, muteFlagMaxMs } in ms, null the default; absent in older snapshots',
 } as const;
 
 /** API 184 (the same plan). The open Flags are looked at in the working hours. */
@@ -46,7 +121,7 @@ export const API_UNOPENED_ARTIFACTS = {
   detail:
     'artifacts[].unopened: the latest version of a page or a file with forUser, not opened, its content not cleared',
   record:
-    'system.event file_check { everyMs, files: { id: A<n>-<version>, page: as artifacts[].page, task: { id, status } | null, submittedAt, dealt: { id, state: lgtm|comments } | null }[] }, expects act, links the files; each version once; none when a look finds nothing',
+    'system.event file_check { everyMs, files: { id: A<n>-<version>, page: as artifacts[].page, task: { id, status } | null, submittedAt, dealt: { id, state: lgtm|read|comments } | null }[] }, expects act, links the files; each version once; none when a look finds nothing',
   preference: 'router.checks.fileEveryMs? in ms, null the default; absent in older snapshots',
   meta: 'meta.checks.fileEveryMs: in force now, the file’s or the default; workHours govern this check too',
 } as const;
@@ -56,10 +131,12 @@ export const API_UNOPENED_ARTIFACTS = {
  * confirmation the Server takes nothing: whatever was asked did not happen, and the page may ask again.
  */
 export const API_UPDATING = {
-  answer: '503 updating, no-store, without the version headers: also of /api/version, /agent/v1, /mcp, /dispatcher, /cli',
+  answer:
+    '503 updating, no-store, without the version headers: also of /api/version, /agent/v1, /mcp, /dispatcher, /cli',
   except: {
     '/healthz': 'as always',
-    'GET /api/auth/me': '401 as always without a login cookie and an Authorization header; 503 with one, whether it is good or not',
+    'GET /api/auth/me':
+      '401 as always without a login cookie and an Authorization header; 503 with one, whether it is good or not',
   },
 } as const;
 
@@ -85,7 +162,8 @@ export const API_UPDATE = {
   },
   cancel:
     'the download, or the checks before the restart (ready stays): answered once it is over, with run cancelled; 200 with nothing under way; 409 update_not_cancellable once it restarts or when a terminal began it',
-  notStarted: '502 update_start_failed: the program that does it did not start, nothing changed; message names the command',
+  notStarted:
+    '502 update_start_failed: the program that does it did not start, nothing changed; message names the command',
   succeeded: 'run.state alone tells: written before the doors open. failed with outcome stuck runs the new version too',
   push: 'update.changed after each step and outcome, a new or gone latest or ready; at most once a second while it downloads',
 } as const;
@@ -101,31 +179,51 @@ export const API_UPDATE_NOTES = {
   again: 'while latest is held back it is looked up every hour, when daily; else once a day as before',
 } as const;
 
-/**
- * API 200 (kb/plans/2026-12-24-autopilot/deputy.md, review-due.md). With autopilot on, a deputy answers the Questions
- * it is sure of before they wait for the user, and work starts on files the user said nothing of in the time they set.
- */
+/** API 232. One day per host, temporary manual overrides per Coordinator. */
 export const API_AUTOPILOT = {
   patch:
-    'PATCH /api/coordinators/:id { autopilot?: { on?, reviewMinutes? } }: at least one of the two, the other stays; reviewMinutes 1..1440, null for ever. The same setting changes nothing. 409 deputy_unavailable: no model for the deputy, it stays off; 409 coordinator_ended',
-  meta: 'meta.autopilot { on, reviewMinutes }, off and 30 at first; the end turns it off and keeps reviewMinutes',
+    'PATCH /api/coordinators/:id { autopilot?: { level: off|low|mid|high, minutes?: 30|60|120 } | { follow: true } }. 409 deputy_unavailable or coordinator_ended',
+  meta: 'meta.autopilot { level, by: user|schedule, until, part: work|rest, next }. End clears the override.',
+  settings:
+    'GET /api/autopilot and its PUTs return { day, timeZone, always, preferences, preferencesBy, coordinators (manual), deputy: {ready, reason} }',
+  day: 'PUT /api/autopilot/day { day, was }: sorted distinct starts HH:MM, rest level or null for work. 409 autopilot_day_changed',
+  preferences:
+    'PUT /api/autopilot/preferences { text, was }: exact text up to 10000 code points. 409 deputy_preferences_changed',
+  prompt:
+    'GET /api/autopilot/prompt returns the template in force { text, builtin, fixed, changedAt, outdated }. PUT { text, was }: exact text, 1 to 20000 code points, not blank, else 400 invalid_deputy_prompt; the builtin text word for word goes back to it. 409 deputy_prompt_changed',
+  push: 'autopilot.updated after day, always, preferences or prompt change',
+  feedback:
+    'questions[].feedback holds needless, differs, why, deputy rating, preferences and at. Only needless and passage texts enter user.answer. PATCH feedback clears individual fields with false or null.',
+  look: 'POST look starts one comparison for the group. looking and left with look asked|always wait for the user. Before submission only state, look, shown, ready until POST shown returns the Question and records exposure. While a trial is blind, its session items and context return 404 and item pushes are withheld.',
+  accuracy:
+    'GET accuracy compares the latest 100 blind user answers to the deputy with the system prompt in force, by level. Each taken question has coordinatorId, n, question, title (nullable, including ended Coordinators), result same|excused|differs.',
+  passages:
+    'POST preferences/passages appends exact text with source and optional project, returns version. DELETE that version returns 409 deputy_preferences_changed after edits.',
   summary:
     'summary.autopilot; summary.deputySeenSeq and deputyUnseen (Questions the deputy took after it) for the user who reads, null on shared events; autopilot and deputyUnseen on rows of GET /deck/coordinators',
   question:
-    'questions[].deputy { state, why, sure, entry } | null. judging: with the deputy, open and in no attention yet. left: for the user, why and sure null when it came to nothing. decided: answered, answeredBy deputy, always the recommended option, entry the question_decided; the user can change it until the end',
+    'questions[].deputy { state, why, sure, entry, touches, missing, again? } | null. returned: cancelledBy deputy. judging: with the deputy, open and in no attention yet. left: for the user, why and sure null when it came to nothing. decided: answered, answeredBy deputy, always the recommended option, entry the question_decided; the user can change it until the end',
   answer:
     'POST /coordinators/:id/question-groups/:group/answer change?: true: only the Questions listed, the others of the group stay. Without it those the deputy still has are not skipped. A Question the deputy took is given the user’s answer either way; 409 question_not_open with nothing taken and none open',
   seen: 'PUT /api/coordinators/:id/deputy-seen { seq } returns { deputySeenSeq } without rev or event, by the rules of PUT read',
-  review:
-    'reviews[].due, started: ISO or null; attention of kind review: due, the earliest of its files not started. Only with autopilot on and reviewMinutes; never an acceptance page',
+  review: 'reviews[].started: ISO or null, deputy: { state, since, version, choices } or null. No due time.',
   records: [
-    'system.event autopilot_switched { on, by: user id }: expects act when on, info when off; none for reviewMinutes alone',
-    'system.event question_decided { group: askedEntry, decided: { n, option, why, sure }[], left: n[] }: expects act with any decided, else to and expects null',
-    'system.event review_due { minutes }, links the versions: to router, expects act, once a version asked for',
+    'autopilot_switched { level, by: user|schedule|system, until, reason? }',
+    'question_decided { group: askedEntry, decided: { n, option, why, sure }[], left: n[], returned?: { n, missing }[] }',
+    'file_reviewed { id, leave, failed?: true }, autopilot_report { unsure, live, started, taken }, deputy_preferences_changed { old, new }',
   ],
   entry: 'user.answer changed?: { n, from: the option the deputy had taken }[]',
   preference: 'deputy? { models }, absent in older snapshots',
   messageOrigin: 'coordinator_questions',
+} as const;
+
+/** API 224: the Flag's audience is independent of which Tasks it holds up. */
+export const API_FLAG_ATTENTION = {
+  message:
+    'shelve?: { flag: F<n>, on: boolean } with text and sendId alone, blank on undo. Mixed actions: 400 invalid_message. Missing: 404 not_found. Stale: 409 flag_not_waiting or flag_not_shelved',
+  entry: 'user.message and search hits: shelved?: { flag, title, on }. Blank text expects info, a note expects reply',
+  flag: 'canActSince: string | null, shelved: { entry, at } | null. Attention and notices: open with canActSince and neither report nor shelf, regardless of blocking',
+  clocks: 'quiet.flags?: { id, tasks, shelved }[], flag_check.flags[].attention?: waiting|later|shelved|reported',
 } as const;
 
 /** API 199 (kb/plans/2026-12-24-flag-handled/index.md). The user reports a Flag as handled: a message that says which. */
@@ -179,6 +277,22 @@ export const API_FILE_MARKS = {
     'refs {to:A<n>-<version>,spot,text,images?}. spot: {file?: path among files, picture?: {item,side: before|now|after} an image on that page, element?: {words: 0..120, selector: 0..300}, rect: {x,y,w,h} finite, w and h not negative, in shares of a picture or CSS px from the element, pageWidth?: over 0, shot: index of an image among attachments, in no other place, or null}. text may be blank only with images. Else 400 invalid_request',
   read: 'spot: null or as sent with shot: the file as in images, or null; on GET artifacts/:key/annotations and on said[] of GET artifacts/:key/page, where item is that of spot.picture',
   page: 'GET …/files/:fileId?view=mark, see API_MARK_VIEW',
+  srcdoc:
+    'API 221: element.selector may prefix a frame selector with >>> between levels. pageWidth is the width of the innermost page.',
+} as const;
+
+/** API 219. A usage-limit handoff keeps the batch and the configured choice. */
+export const API_QUOTA_SWITCH = {
+  preference: 'router.fileModels? before a manual override',
+  example: {
+    event: 'session_switched',
+    who: 'router',
+    reason: 'usage_limit',
+    from: 1,
+    to: 2,
+    fromModel: { agent: 'claude', model: 'claude-sonnet-5-6', effort: 'high' },
+    toModel: { agent: 'codex', model: 'gpt-6.3-astra', effort: 'medium' },
+  },
 } as const;
 
 /** API 192 (kb/plans/2026-12-23-router-interrupt/index.md). The user stops the block the Router is on. */
@@ -187,7 +301,8 @@ export const API_ROUTER_INTERRUPT = {
     'POST /api/coordinators/:id/router/interrupt { batch: the block the user saw }, answered as router/retry; that block over, or stopped already: 200, nothing changes; 409 coordinator_router_not_processing while the Router waits or has stopped',
   router:
     'interrupting: asked, the block not ended yet. holdUntil: stopped with nothing of the user waiting, the Router takes nothing else before then; null otherwise',
-  block: 'state interrupted, over and not retried; the attempt’s outcome interrupted; a reply that came first: done as ever',
+  block:
+    'state interrupted, over and not retried; the attempt’s outcome interrupted; a reply that came first: done as ever',
   record:
     'system.event router_interrupted { batch, words, calls, left }, entry numbers, to router; expects act when left has any, else info',
   switched: 'session_switched reason interrupted: the turn did not end within 15 s, or nobody saw it end',
@@ -202,7 +317,8 @@ export const API_GROUP_WAITING = {
 
 /** API 191 (kb/plans/2026-12-23-issue-default-model/index.md, #155). A model kept as a name without a version. */
 export const API_LATEST_MODEL = {
-  names: 'opus, sonnet: the newest model of that name on the device, chosen as a session opens; kept and returned as written',
+  names:
+    'opus, sonnet: the newest model of that name on the device, chosen as a session opens; kept and returned as written',
   directory:
     'AgentEntry.latest? { opus?, sonnet? }: the id each names in this entry’s models now; Claude only, absent with none',
   mayName: [
@@ -223,11 +339,11 @@ export const API_COORDINATOR_WORKTREES = {
     'worktree of a Worker registration { name, branch, target, state: active|missing|recycled, ahead, dirty, integrated, observedAt }, null when its session runs in none; ahead, dirty and integrated null when git could not say; integrated also null while nothing was committed on it',
   events: [
     'system.event worktree_recycled { name, path, branch, target, branchDeleted, preservedPath, since }, expects info',
-    'system.event worktree_idle { name, path, branch, target, seen { exists, branchExists, ahead, dirty, integrated }, since }, expects act, once until it is used again',
+    'system.event worktree_idle { madeBy?: { id, title } | null (API 226: original Coordinator if different), name, path, branch, target, seen { exists, branchExists, ahead, dirty, integrated }, since }, expects act, once until it is used again',
     'system.event worktree_restore_failed { name, path, workers, problem }, expects act, right after coordinator_reopened',
   ],
   preference: 'worktrees? { recycleAfterMs } in ms, null the default; absent in older snapshots',
-  meta: 'meta.checks.worktreeAfterMs: in force now, the file’s or the default',
+  meta: 'meta.checks.worktreeAfterMs: idle reminder and occupied/never-used limit, otherwise one hour after last use',
   storage: 'owner of a worktree part may be a coordinator, then with worktree { name, worker: string|null }',
   reactivate:
     'POST /coordinators/:id/messages with reactivate first brings back the recycled worktree the session runs in; 409 coordinator_worktree_unavailable with the reason when it cannot, and nothing is written',
@@ -241,7 +357,8 @@ export const API_QUOTA_ALERT = {
     'system.event quota_recovered { agent, window, below, alertSeq }, expects info: reset, or back at the line',
     'system.event quota_alerts_switched { on, by: user id, inForce: { agent, window, below, alertSeq }[] }: to router, expects info when turned off with some in force; else to null, expects null, inForce []',
   ],
-  preference: 'quotaAlerts? { agent, below, instructions }[] of the file used, [] none; absent in older snapshots; agent and below together are unique',
+  preference:
+    'quotaAlerts? { agent, below, instructions }[] of the file used, [] none; absent in older snapshots; agent and below together are unique',
   meta: 'meta.features.quota_alerts, default true, also without rules; kept when the preference changes',
   deck: 'quotaAlerts on|off of a row, ended ones too; null: no rules',
   patch:
@@ -301,7 +418,7 @@ export const API_RELAY_JOIN = {
   request:
     'RelayJoinRequest only, code matches ^ri_[A-Za-z0-9_-]{43}$ or ^vb_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$, JSON <= 1024 bytes, password cookie only, Origin matching this Web Host, same-origin Sec-Fetch-Site if present, 5 attempts/minute per host machine',
   response:
-    'HostRelayStatus, no-store. On join_unknown read status, never replay the code. relay_full, relay_waiting, relay_full_manual, invite_expired_linked, invite_expired and relay_checking never used the code; only relay_full, relay_waiting and invite_expired_linked have an application to look up.',
+    'HostRelayStatus, no-store. On join_unknown read status, never replay the code. relay_full, relay_waiting, relay_full_manual, invite_expired_linked, invite_expired and relay_checking never used the code; relay_full_manual applies to all codes. No place is reserved. Only invite_expired_linked offers renewal by email.',
   errors: {
     invalid_request: 400,
     invite_invalid: 400,
@@ -383,7 +500,8 @@ export const API_PROJECT_MANAGEMENT = {
   details: 'GET /api/projects/:projectId/details ProjectDetailsResponse; looks at a guarded folder too',
   rename: 'PATCH { name } not blank, saved as written; the folder keeps its name',
   move: {
-    request: 'API 207: PATCH { path } alone: where its folder is now; the whole repository the path is in, as adding does',
+    request:
+      'API 207: PATCH { path } alone: where its folder is now; the whole repository the path is in, as adding does',
     refused:
       '409 project_in_use with error.use while a Coordinator is open or the session of an Issue runs; 409 project_exists with error.projectId; 409 project_deleted_there; 400 path_too_broad; the codes of the device for a folder that cannot be read',
     does: 'the Project, its Coordinators, their Workers in the folder and its git worktrees go along; git worktree repair is run there. A session that ran in the old folder is switched for a new one at the next input, session_switched reason moved',
@@ -393,9 +511,11 @@ export const API_PROJECT_MANAGEMENT = {
     refused: '409 project_in_use with error.use, the ProjectUse now: nothing was done, ask again',
     does: 'ends the Coordinators, stops the sessions of the Issues and marks deletedAt in one transaction; the folder is not touched. restorable false: it had no Issue and no Coordinator and nothing is kept',
   },
-  restore: 'POST restore { project }; what was ended stays ended; the same answer when it is not deleted; 409 device_removed',
+  restore:
+    'POST restore { project }; what was ended stays ended; the same answer when it is not deleted; 409 device_removed',
   deleted: {
-    lists: 'no list, count or push has it. Lists asked for by its projectId: 404 project_deleted. GET /api/storage has （已删除） after its name',
+    lists:
+      'no list, count or push has it. Lists asked for by its projectId: 404 project_deleted. GET /api/storage has （已删除） after its name',
     reads: 'GET /api/projects/:projectId (deletedAt), its Issues and Coordinators by their address as before',
     writes: '409 project_deleted for whatever starts, sends, reopens or changes one of them',
   },
@@ -409,10 +529,12 @@ export const API_DEVICE_FOLDERS = {
   places:
     'GET /api/devices/:id/folders/places FolderPlacesResponse: parent first, at most two; recent without what is a Project already and what is too broad, [] when it cannot be read. Never makes macOS ask',
   list: 'GET /api/devices/:id/folders?path=&hidden=1 FoldersResponse; path is absolute, ~ or ~/…; at most 2000',
-  check: 'GET /api/devices/:id/folders/check?path= FolderCheckResponse: nothing is refused, tooBroad and project say it',
+  check:
+    'GET /api/devices/:id/folders/check?path= FolderCheckResponse: nothing is refused, tooBroad and project say it',
   create: 'POST /api/devices/:id/folders { parent, name } 201; 422 file_exists',
   dialog: {
-    offered: 'systemDialog of places: the page was opened at a local address of the Server, whose own device this is, a Mac',
+    offered:
+      'systemDialog of places: the page was opened at a local address of the Server, whose own device this is, a Mac',
     open: 'POST /api/devices/:id/folders/dialog 202 { id }, one still open there is closed first; 403 system_dialog_unavailable',
     read: 'GET …/dialog/:dialogId once a second; a page that stops for 90 seconds has it closed, and so has DELETE 204; then 404',
   },
@@ -474,13 +596,13 @@ export const API_COORDINATOR_REVIEWS = {
   detail: {
     artifacts: 'forUser: string | null, about: { task: T<n> | null, text } | null',
     reviews:
-      'by file number, only files asked for or commented on: {n,state: waiting|lgtm|comments|shelved|withdrawn,version,request: {entry,at,note} | null,entry,at,comments,reason}',
+      'by file number, only files asked for or commented on: {n,state: waiting|lgtm|read|comments|shelved|withdrawn,version,request: {entry,at,note} | null,entry,at,comments,reason}',
   },
   attention:
     'one item a request: {kind: review,entry,artifacts: {id: latest version,title,forUser}[] still waiting,note,since}, sorted with Questions by since between the Router and Flags. Shelved files never count.',
   message: {
     review:
-      '{artifact: A<n>-<version>,verdict: lgtm|shelved}[], one a file, Router only, blank body allowed. LGTM needs a request not withdrawn, shelving one still waiting, else 409 review_not_open. Only shelving with nothing said expects info.',
+      '{artifact: A<n>-<version>,verdict: lgtm|read|shelved}[], one a file, Router only, blank body allowed. LGTM needs a request not withdrawn, shelving one still waiting, else 409 review_not_open. Shelving with nothing said expects info. Read: see API_RESULT_READ.',
     refs: 'a ref {to: A<n>-<version>,text} without quote is a comment on the whole file, for any file',
     cancel: 'cancelling the message restores the states from before it',
   },
@@ -500,7 +622,8 @@ export const API_COORDINATOR_PAGES = {
   detail: {
     artifacts:
       'page: {kind: acceptance|plan (API 187),done,not_done,not_checked,needs_user,planned,unsure,left_out} item counts | null for another file. forUser of a page: the titles of its needs_user items.',
-    tasks: 'page: A<n>-<latest version> of the page some version of which was submitted for the Task, whoever submitted it since | null. An acceptance page before a plan page (API 187).',
+    tasks:
+      'page: A<n>-<latest version> of the page some version of which was submitted for the Task, whoever submitted it since | null. An acceptance page before a plan page (API 187).',
   },
   read: 'GET /api/coordinators/:id/artifacts/:key/page exact version, 404 when it is no page: {page: {kind: acceptance|plan,format: 1,plan?: member path of the plan, only on a plan page,summary,items: {id: C<n>,title,result,note?,before?,now?,after? (a plan page, in place of now)}[]}, said, checked}. before, now and after: {image: member path} | {text}. Whole after the files were cleared.',
   said: '{entry,at,artifact,item: {id,title as on that version} | null (whole page),missing: this version has no such item,quote: the passage it is on | null (API 188),file: member path the quote is from | null (main file, or no quote; API 188),text}[] of earlier versions, oldest first, until the user writes on a later one before this or gives LGTM without comments',
@@ -513,8 +636,7 @@ export const API_COORDINATOR_PAGES = {
     'on the page read: {item: C<n>,side: before|now|after,kind: image|text}[], only images of a plan page. image: not opened since it last changed; text: in nothing a tool put out. Settled when the turn that submitted the version ends, [] before and whenever it cannot be told.',
   annotations: 'item: C<n> | null',
   /** API 187. */
-  files:
-    'the plan of a plan page and what it references are among files as plan/<path from the directory of the plan>',
+  files: 'the plan of a plan page and what it references are among files as plan/<path from the directory of the plan>',
   thread:
     'worker.turn_end artifacts page?: {plan?: absolute path of the plan on the device,summary,items: {id,title,result,note?,before?: image|text,now?: image|text,after?: image|text}[]}',
 } as const;
@@ -566,6 +688,10 @@ export const API_RELEASED_QUESTIONS = {
 
 /** API 111, 144: a Coordinator's notices in Web Push (Questions, replies, blocking Flags, a Router stop) and where a click goes. */
 export const API_COORDINATOR_PUSH = {
+  onReturn: {
+    notices: 'sent to this account and endpoint in the last 24 hours, latest 100 oldest first, key/event/entry only',
+    opened: 'record a recovered delivery by endpoint and key without notice text',
+  },
   notice: 'coordinator',
   fields: [
     'noticeId',
@@ -581,23 +707,23 @@ export const API_COORDINATOR_PUSH = {
   ],
   events: {
     question:
-      'ref Q<first n of the group>; question {forWorker,count in group,files 0,askedEntry,waitedMinutes null}; occurrence 1 (legacy repeats 2+ carry minutes)',
+      'ref Q<first n of the group>; question {forWorker,count in group,files 0,askedEntry,waitedMinutes null,across null}; occurrence 1 (legacy repeats 2+ carry minutes)',
     review:
       'API 178: ref E:<seq of request_review>; text the first file’s title; review {count of files,artifact: first version,forUser: at most 200 code points | null}; occurrence 1',
     question_reminder:
-      'ref Q<first n of oldest open group>; text first open question; question {forWorker,count across Coordinator,files waiting for review,askedEntry,waitedMinutes of oldest group}; occurrence per Coordinator. API 178: a file waiting the longest makes ref E:<its request>, text its title, forWorker who submitted it, count maybe 0',
+      'ref Q<first n of oldest open group>; text first open question; question {forWorker,count and files across unmuted open Coordinators,filesKind,askedEntry,waitedMinutes of oldest,across null or {coordinators,top two [{title,project?,things}]}}; occurrence per host. API 178: a file waiting the longest makes ref E:<its request>, text its title, forWorker who submitted it, count maybe 0',
     reply: 'ref E:<reply seq>; reply {why: answer|settled|worker, worker}',
     flag: 'ref F<n>; text the title; occurrence the entry that made it blocking',
     router_stopped: 'ref E:<seq of the stop>; text the first line of the error; router {code,waiting}',
   },
   noticeId: '<coordinator id>:<notice id>, the same on every send of it',
-  topic: 'crd:<coordinator id>:<event>[:<ref>] (omit ref only for question_reminder, hashed with the scope and host)',
-  tag: 'vibench:<scope>:crd:<coordinator id>:<event>[:<ref>] (omit ref only for question_reminder), renotify',
+  topic: 'crd:<coordinator id>:<event>:<ref> or crd:question_reminder (hashed with the scope and host)',
+  tag: 'vibench:<scope>:crd:<coordinator id>:<event>:<ref> or vibench:<scope>:crd:question_reminder, renotify',
   limit:
     'hosted envelope <= PUSH_PAYLOAD_LIMIT: title to 80 code points, then text cut to whole code points; IDs never cut',
   delivery: 'at least once per subscription while it still holds; maybe twice after a crash between send and booking',
   click:
-    '/notification?host&version&coordinator=<id>&(question|flag|reply=<n>|focus=router|worker=<name>) -> /coordinators/:id with the same focus',
+    '/notification?host&version&coordinator=<id>&(question|flag|reply=<n>|focus=router|worker=<name>) -> /coordinators/:id with the same focus; across Coordinators: page=waits -> /?list=waits',
 } as const;
 /** API 110: distinguish project activity even when the latest time does not advance. */
 export const API_DECK_PROJECT_ACTIVITY = {
@@ -1347,7 +1473,8 @@ export const API_COORDINATOR_FILES = {
     taskEvidence: 'evidence: string[]',
   },
   file: 'GET /api/coordinators/:id/files/:fileId',
-  annotations: 'exact version or 404, visible annotations: {entry,at,quote: string | null (whole file or item),item: string | null,file: string | null (main file),spot (API 195),text,images (API 193)}[] in Thread and message order',
+  annotations:
+    'exact version or 404, visible annotations: {entry,at,quote: string | null (whole file or item),item: string | null,file: string | null (main file),spot (API 195),text,images (API 193)}[] in Thread and message order',
   tree: 'GET /api/coordinators/:id/artifacts/:key/tree/:path{.+} exact version, main name or member relative path',
   replyFile: 'GET /api/coordinators/:id/reply-files/:n',
   replyFileState: {
@@ -1442,6 +1569,10 @@ export const API_ROUTES = [
     statuses: ['200'],
   },
   { method: 'GET', path: '/api/deck/project-list', requests: [], statuses: ['200'] },
+  { method: 'GET', path: '/api/deck/layout', requests: [], statuses: ['200'] },
+  { method: 'PUT', path: '/api/deck/layout', requests: ['readBody(c, saveDeckLayoutBody)'], statuses: ['200'] },
+  { method: 'GET', path: '/api/deck/start-settings', requests: [], statuses: ['200'] },
+  { method: 'PUT', path: '/api/deck/start-settings', requests: ['readBody(c, startSettingsBody)'], statuses: ['200'] },
   {
     method: 'POST',
     path: '/api/deck/start',
@@ -1519,7 +1650,11 @@ export const API_ROUTES = [
   {
     method: 'GET',
     path: '/api/coordinators/:id/question-groups/:group',
-    requests: ["parse(coordinatorQuestionGroupParam, c.req.param('group'))", "c.req.param('group')", "c.req.param('id')"],
+    requests: [
+      "parse(coordinatorQuestionGroupParam, c.req.param('group'))",
+      "c.req.param('group')",
+      "c.req.param('id')",
+    ],
     statuses: ['200'],
   },
   {
@@ -1574,6 +1709,44 @@ export const API_ROUTES = [
     method: 'POST',
     path: '/api/coordinators/:id/reopen',
     requests: ['readBody(c, coordinatorLifecycleBody)', "c.req.param('id')"],
+    statuses: ['200'],
+  },
+  {
+    method: 'POST',
+    path: '/api/coordinators/:id/question-groups/:group/cancel',
+    requests: [
+      "parse(coordinatorQuestionGroupParam, c.req.param('group'))",
+      "c.req.param('group')",
+      'readBody(c, coordinatorGroupCancelBody)',
+      "c.req.param('id')",
+    ],
+    statuses: ['200'],
+  },
+  {
+    method: 'POST',
+    path: '/api/coordinators/:id/questions/:group/look',
+    requests: [
+      "parse(coordinatorQuestionGroupParam, c.req.param('group'))",
+      "c.req.param('group')",
+      "c.req.param('id')",
+    ],
+    statuses: ['200'],
+  },
+  {
+    method: 'POST',
+    path: '/api/coordinators/:id/questions/:n/shown',
+    requests: ["parse(coordinatorQuestionGroupParam, c.req.param('n'))", "c.req.param('n')", "c.req.param('id')"],
+    statuses: ['200'],
+  },
+  {
+    method: 'PATCH',
+    path: '/api/coordinators/:id/questions/:n/feedback',
+    requests: [
+      "parse(coordinatorQuestionGroupParam, c.req.param('n'))",
+      "c.req.param('n')",
+      'readBody(c, coordinatorQuestionFeedbackBody)',
+      "c.req.param('id')",
+    ],
     statuses: ['200'],
   },
   {
@@ -1859,6 +2032,30 @@ export const API_ROUTES = [
   },
   { method: 'POST', path: '/api/auth/passkey/verify', requests: ['readBody(c, webAuthnBody)'], statuses: ['200'] },
   { method: 'POST', path: '/api/auth/passkey/verify/options', requests: [], statuses: ['200'] },
+  { method: 'GET', path: '/api/autopilot', requests: [], statuses: ['200'] },
+  { method: 'GET', path: '/api/autopilot/accuracy', requests: [], statuses: ['200'] },
+  { method: 'PUT', path: '/api/autopilot/always', requests: ['readBody(c, deputyAlwaysBody)'], statuses: ['200'] },
+  {
+    method: 'POST',
+    path: '/api/autopilot/preferences/passages',
+    requests: ['readBody(c, deputyPassageBody)'],
+    statuses: ['200'],
+  },
+  {
+    method: 'DELETE',
+    path: '/api/autopilot/preferences/passages/:version',
+    requests: ["parse(coordinatorQuestionGroupParam, c.req.param('version'))", "c.req.param('version')"],
+    statuses: ['204'],
+  },
+  { method: 'PUT', path: '/api/autopilot/day', requests: ['readBody(c, autopilotDayBody)'], statuses: ['200'] },
+  {
+    method: 'PUT',
+    path: '/api/autopilot/preferences',
+    requests: ['readBody(c, deputyPreferencesBody)'],
+    statuses: ['200'],
+  },
+  { method: 'GET', path: '/api/autopilot/prompt', requests: [], statuses: ['200'] },
+  { method: 'PUT', path: '/api/autopilot/prompt', requests: ['readBody(c, deputyPromptBody)'], statuses: ['200'] },
   { method: 'GET', path: '/api/claude-api-credentials', requests: [], statuses: ['200'] },
   {
     method: 'PUT',
@@ -1975,7 +2172,7 @@ export const API_ROUTES = [
   {
     method: 'PATCH',
     path: '/api/devices/:id',
-    requests: ['readBody(c, z.object({ sshTarget: z.string().max(300).nullable() }))', "c.req.param('id')"],
+    requests: ['readBody(c, patchDeviceBody)', "c.req.param('id')"],
     statuses: ['200'],
   },
   {
@@ -2342,6 +2539,13 @@ export const API_ROUTES = [
     statuses: ['200'],
   },
   { method: 'GET', path: '/api/push', requests: [], statuses: ['200'] },
+  { method: 'POST', path: '/api/push/notices', requests: ['readBody(c, pushNoticesBody)'], statuses: ['200'] },
+  {
+    method: 'POST',
+    path: '/api/push/notices/opened',
+    requests: ['readBody(c, pushNoticeOpenedBody)'],
+    statuses: ['204'],
+  },
   { method: 'POST', path: '/api/push/subscriptions', requests: ['readBody(c, pushSubscribeBody)'], statuses: ['200'] },
   { method: 'DELETE', path: '/api/push/subscriptions/:id', requests: ["c.req.param('id')"], statuses: ['204'] },
   {
@@ -2735,6 +2939,7 @@ export const API_MARK_VIEW = {
   limit: 10485760,
   document: { status: 200, acceptRanges: 'none', cacheControl: 'private, no-cache', range: 'ignored' },
   tooLarge: 'as view=page',
+  script: 'before page scripts, after the doctype if present, also in script-enabled srcdoc frames',
   messages: { viewer: 'vibenchMarks', page: 'vibenchMark' },
 } as const;
 
@@ -3245,8 +3450,11 @@ export const API_PI_AGENT = {
     'POST /api/agent-presets: agent',
   ],
   refuses: 'every request of an Issue, the follow-up settings and the prompts page: 400 invalid_request',
-  without: 'GET …/coordinator-preference: agents has the three; Pi is waited for only where the files name it, catalog_unknown when it does not answer',
-  problem: { ambiguous_provider: 'several providers of Pi have the model and the entry names none: passed over, choice null' },
+  without:
+    'GET …/coordinator-preference: agents has the three; Pi is waited for only where the files name it, catalog_unknown when it does not answer',
+  problem: {
+    ambiguous_provider: 'several providers of Pi have the model and the entry names none: passed over, choice null',
+  },
 } as const;
 
 /**

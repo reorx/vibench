@@ -61,7 +61,7 @@ for (const [screen, size] of [
   const phone = size === PHONE;
 
   test(`${screen}：下载、以后再说，提示、卡片和菜单都能再打开，重启后自己刷新一次，草稿还在`, async () => {
-    await open(paths.deck(), { latest: release }, size);
+    await open(phone ? paths.phoneHome() : paths.deck(), { latest: release }, size);
     await userEvent.click(await button('下载更新'));
     await downloads();
     await canvas().findByText('正在下载 1.4.0 · 12 / 62 MB', undefined, LONG);
@@ -171,6 +171,7 @@ test('每一页同时只有一处在问，换状态时顶部一条一样高', as
     for (const url of [
       paths.deck(),
       paths.deck('p-vibench'),
+      ...(width < 768 ? [paths.phoneHome()] : []),
       WORK,
       paths.storage(),
       paths.devices(),
@@ -180,8 +181,8 @@ test('每一页同时只有一处在问，换状态时顶部一条一样高', as
       const old = url === v1.home();
       await open(url, {}, [width, height]);
       await waitFor(() => expect(document.querySelector('main, .crd, .dk')).not.toBeNull(), LONG);
-      // On a phone a project's address opens the one list there is.
-      const home = url === paths.deck() || (width < 768 && url === paths.deck('p-vibench'));
+      // On a phone `/` is the lists, which have the menu's dot; the card is on the pages with an input.
+      const home = width < 768 ? url === paths.phoneHome() : url === paths.deck();
       for (const [name, changes] of states) {
         tellUpdate(server, { latest: null, ready: null, run: null, ...changes });
         const wanted = spoken(home, old)[name as keyof ReturnType<typeof spoken>];
@@ -335,7 +336,7 @@ test('登录页不问也不提示，只在重启期间说一句', async () => {
 });
 
 test('最窄的手机：等重启和下载时页头都放得下', async () => {
-  for (const url of [paths.deck(), paths.deck('p-vibench'), WORK, paths.storage()]) {
+  for (const url of [paths.deck(), paths.phoneHome(), paths.deck('p-vibench'), WORK, paths.storage()]) {
     await open(url, { latest: release, ready }, [320, 640]);
     localStorage.setItem('vibench.update.v1', JSON.stringify({ asked: `1.4.0@${ready.downloadedAt}` }));
     updateMarks.follow({ key: 'vibench.update.v1' });
@@ -352,8 +353,8 @@ test('面板开着时窗口跨过手机的宽度，还是同一个面板，再�
   for (const [width, height] of [PHONE, DESKTOP]) {
     await page.viewport(width, height);
     // The page behind it has changed over to the other layout.
-    const first = () => canvas().queryByRole('button', { name: /从第一件开始/, hidden: true });
-    await waitFor(() => expect(first() !== null).toBe(width === PHONE[0]), LONG);
+    const bar = () => document.querySelector('.ph-bot');
+    await waitFor(() => expect(bar() !== null).toBe(width === PHONE[0]), LONG);
     expect(place.panel()).toBe(panel);
   }
 });

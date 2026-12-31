@@ -16,8 +16,8 @@ import { useCoordinatorPrefetch } from '@/app/coordinator-prefetch.ts';
 import { paths } from '@/app/paths.ts';
 import { useDeckAttention, useDeckCoordinators, useDeckProjects } from '@/app/queries.ts';
 import { mac, useShortcut } from '@/app/shortcuts.tsx';
-import type { NarrowList } from '@/features/deck/sections.ts';
-import { ProjectCounts, RowIcon } from '@/features/deck/DeckList.tsx';
+import type { CoordinatorLink } from '@/features/deck/sections.ts';
+import { ProjectCounts, RowIcon } from './row-parts.tsx';
 import { MutedLine, MuteMark, MuteWords } from '@/features/coordinator/NoticeMute.tsx';
 import { useNow } from '@/features/workbench/use-now.ts';
 import type { DeckCounts } from '@/lib/api/types.ts';
@@ -61,7 +61,7 @@ interface Opened {
   go: (link: BarLink) => void;
   /** Closes the bar only: the page chosen is the one open. */
   stay: (link: BarLink) => void;
-  /** 新建 Coordinator is open under the bar. */
+  /** 新开一个 Coordinator is open under the bar. */
   starting: boolean;
 }
 
@@ -85,7 +85,7 @@ function Coordinators(opened: Opened) {
       name="Coordinator"
       shortcut="l"
       hint="找 Coordinator：名字或 #编号"
-      keys="Enter 打开 · Tab 换 Project"
+      keys="Enter 打开 · Tab 换项目"
       leftOn={() => readBarView(window).project}
       onTab={(project) => keepBarView(window, { project })}
       query={query}
@@ -213,9 +213,9 @@ function Projects(opened: Opened) {
     <Bar
       {...opened}
       mode="projects"
-      name="Project"
+      name="项目"
       shortcut="p"
-      hint="找 Project：名字或目录"
+      hint="找项目：名字或目录"
       keys="Enter 打开"
       query={query}
       list={({ text }) => projectBar(query.data?.rows ?? [], { text, deck })}
@@ -232,10 +232,10 @@ function Projects(opened: Opened) {
             </span>
             <span className="m">
               <span className="a">
-                <span className="nm">{of ? of.name : '全部'}</span>
+                <span className="nm">{of ? of.name : '首页'}</span>
                 {row.current && <Here />}
               </span>
-              <span className="b">{of ? `${of.deviceName} · ${of.path}` : '回到首页，看所有 Project'}</span>
+              <span className="b">{of ? `${of.deviceName} · ${of.path}` : '回到首页，看所有项目'}</span>
             </span>
             <span className="r">
               <span className="cnt">{counts && <ProjectCounts counts={counts} />}</span>
@@ -265,7 +265,7 @@ interface BarProps extends Opened {
   /** How the rows are ordered: another order begins at the top again. */
   order?: string;
   options?: ReactNode;
-  link: (row: BarRow) => BarLink & Pick<ReturnType<NarrowList['link']>, 'onAuxClick'>;
+  link: (row: BarRow) => BarLink & Pick<ReturnType<CoordinatorLink>, 'onAuxClick'>;
   /** The Coordinator a row opens, read ahead while the row is chosen. */
   coordinatorOf?: (row: BarRow) => string | null;
   /** What a row shows, in the tab shown. */
@@ -280,7 +280,7 @@ function useUnder({ close, starting }: Opened) {
   };
   // On a work page the search opens in its place; elsewhere the key is the browser's.
   useShortcut('f', closed(false));
-  // 新建 Coordinator is there already.
+  // 新开一个 Coordinator is there already.
   useShortcut('o', closed(starting));
 }
 

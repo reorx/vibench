@@ -6,6 +6,7 @@ The system recycled worktree export-page: nobody had used it for 2 hours, and ev
 
 ### worktree_idle
 Nobody has used worktree export-page for 7 days, and the system did not recycle it: 3 commits not in master, 2 uncommitted files.
+It was made by Coordinator other "First", which has ended.
 It is /vb/worktrees/app/export-page, on branch vibench/export-page. Have its work merged, ask the user what should become of it, or remove it with remove_worktree. You are told once; read_status lists it until then.
 
 ### worktree_idle

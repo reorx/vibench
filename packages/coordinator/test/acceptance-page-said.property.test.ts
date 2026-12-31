@@ -58,7 +58,7 @@ interface Written {
 }
 interface Message {
   seq: number;
-  verdict: 'lgtm' | 'shelved' | null;
+  verdict: 'read' | 'lgtm' | 'shelved' | null;
   /** The version the verdict is on. */
   version: number;
   written: Written[];
@@ -125,79 +125,88 @@ describe('what the user said last time (property, fixed seed)', () => {
       shelved: 0,
     };
     await fc.assert(
-      fc.asyncProperty(fc.array(step, { minLength: 12, maxLength: 24 }), fc.boolean(), async (steps, plan) => {
-        const t = await reviewWorld();
-        const { w, id } = t;
-        const pages: AcceptancePage[] = [];
-        let messages: Message[] = [];
-        let words = 0;
-        await submit(t, pages, IDS, plan);
-        t.say({}, 'Go on.');
-        for (const each of steps) {
-          if (each.op === 'batch') await t.answer();
-          else if (each.op === 'submit') {
-            if (each.other) await t.submit('notes.md');
-            const text = await submit(t, pages, each.items, plan);
-            const gone = standing(messages, pages, pages.length).filter((said) => said.missing);
-            const told = new Set(
-              gone.map(
-                ({ item, artifact }) =>
-                  `The user commented on ${item!.id} in ${artifact}. A1-${pages.length} has no ${item!.id}.`,
-              ),
-            );
-            expect(text.split('\n').filter((line) => line.startsWith('The user commented on '))).toEqual([...told]);
-          } else if (each.op === 'cancel') {
-            const last = messages.at(-1);
-            if (last && quietly(() => (w.coordinators.cancelMessage(id, last.seq), true))) {
-              messages = messages.slice(0, -1);
-              seen.cancelled++;
+      fc.asyncProperty(fc.array(step, { minLength: 12, maxLength: 24 }), async (steps) => {
+        for (const plan of [true, false]) {
+          const t = await reviewWorld();
+          const { w, id } = t;
+          const pages: AcceptancePage[] = [];
+          let messages: Message[] = [];
+          let words = 0;
+          await submit(t, pages, IDS, plan);
+          t.say({}, 'Go on.');
+          for (const each of steps) {
+            if (each.op === 'batch') await t.answer();
+            else if (each.op === 'submit') {
+              if (each.other) await t.submit('notes.md');
+              const text = await submit(t, pages, each.items, plan);
+              const gone = standing(messages, pages, pages.length).filter((said) => said.missing);
+              const told = new Set(
+                gone.map(
+                  ({ item, artifact }) =>
+                    `The user commented on ${item!.id} in ${artifact}. A1-${pages.length} has no ${item!.id}.`,
+                ),
+              );
+              expect(text.split('\n').filter((line) => line.startsWith('The user commented on '))).toEqual([...told]);
+            } else if (each.op === 'cancel') {
+              const last = messages.at(-1);
+              if (last && quietly(() => (w.coordinators.cancelMessage(id, last.seq), true))) {
+                messages = messages.slice(0, -1);
+                seen.cancelled++;
+              }
+            } else {
+              const at = (back: number) => Math.max(1, pages.length - back);
+              const read = !plan && each.op === 'lgtm';
+              const version = read ? pages.length : at(each.back);
+              const written = (read ? [] : each.on).map((which, i): Written => {
+                // Now and then the second of them is on another version than the first.
+                const on = i === 1 && each.also !== null ? at(each.also) : version;
+                const { items } = pages[on - 1]!;
+                const quoted = which === 'main' || which === 'plan';
+                return {
+                  version: on,
+                  item: typeof which === 'number' ? items[which % items.length]!.id : null,
+                  quote: quoted ? `第 ${words} 段\n $& {{x}} ` : null,
+                  file: which === 'plan' && plan ? PLAN : null,
+                  text: '',
+                };
+              });
+              for (const one of written) one.text = `意见 ${++words}\n $& {{x}} `;
+              const refs = written.map(({ version, item, quote, file, text }) => ({
+                to: `A1-${version}`,
+                ...(item !== null && { item }),
+                ...(quote !== null && { quote }),
+                ...(file !== null && { file }),
+                text,
+              })) as SayOptions['refs'];
+              const verdict = read
+                ? 'read'
+                : each.op === 'comment' || !plan
+                  ? null
+                  : each.op === 'lgtm'
+                    ? 'lgtm'
+                    : 'shelved';
+              if (verdict) t.request([`A1-${version}`]);
+              const review = verdict ? [{ artifact: `A1-${version}`, verdict } as const] : undefined;
+              const seq = quietly(() => t.say({ refs, ...(review && { review }) }));
+              if (read || each.op === 'comment') expect(seq).toBeDefined();
+              if (seq !== undefined) messages.push({ seq, verdict, version, written });
+              if (seq !== undefined && verdict === 'shelved') seen.shelved++;
             }
-          } else {
-            const at = (back: number) => Math.max(1, pages.length - back);
-            const version = at(each.back);
-            const written = each.on.map((which, i): Written => {
-              // Now and then the second of them is on another version than the first.
-              const on = i === 1 && each.also !== null ? at(each.also) : version;
-              const { items } = pages[on - 1]!;
-              const quoted = which === 'main' || which === 'plan';
-              return {
-                version: on,
-                item: typeof which === 'number' ? items[which % items.length]!.id : null,
-                quote: quoted ? `第 ${words} 段\n $& {{x}} ` : null,
-                file: which === 'plan' && plan ? PLAN : null,
-                text: '',
-              };
-            });
-            for (const one of written) one.text = `意见 ${++words}\n $& {{x}} `;
-            const refs = written.map(({ version, item, quote, file, text }) => ({
-              to: `A1-${version}`,
-              ...(item !== null && { item }),
-              ...(quote !== null && { quote }),
-              ...(file !== null && { file }),
-              text,
-            })) as SayOptions['refs'];
-            const verdict = each.op === 'comment' ? null : each.op === 'lgtm' ? 'lgtm' : 'shelved';
-            if (verdict) t.request([`A1-${version}`]);
-            const review = verdict ? [{ artifact: `A1-${version}`, verdict } as const] : undefined;
-            const seq = quietly(() => t.say({ refs, ...(review && { review }) }));
-            if (each.op === 'comment') expect(seq).toBeDefined();
-            if (seq !== undefined) messages.push({ seq, verdict, version, written });
-            if (seq !== undefined && verdict === 'shelved') seen.shelved++;
-          }
-          for (let version = 1; version <= pages.length; version++) {
-            const said = w.coordinators.artifactPage(id, `A1-${version}`)!.said;
-            const expected = standing(messages, pages, version);
-            expect(said.map(({ at: _, images: __, spot: ___, ...rest }) => rest)).toEqual(expected);
-            seen.shown += expected.length;
-            seen.missing += expected.filter((each) => each.missing).length;
-            seen.onMain += expected.filter((each) => each.quote !== null && each.file === null).length;
-            seen.onPlan += expected.filter((each) => each.file !== null).length;
-            const before = messages.flatMap((message) =>
-              message.written.filter((each) => each.version < version && message.verdict !== 'shelved'),
-            );
-            if (before.length > expected.length) {
-              const lgtm = messages.some((each) => each.verdict === 'lgtm' && !each.written.length);
-              seen[lgtm ? 'settledByLgtm' : 'settledByWords']++;
+            for (let version = 1; version <= pages.length; version++) {
+              const said = w.coordinators.artifactPage(id, `A1-${version}`)!.said;
+              const expected = standing(messages, pages, version);
+              expect(said.map(({ at: _, images: __, spot: ___, ...rest }) => rest)).toEqual(expected);
+              seen.shown += expected.length;
+              seen.missing += expected.filter((each) => each.missing).length;
+              seen.onMain += expected.filter((each) => each.quote !== null && each.file === null).length;
+              seen.onPlan += expected.filter((each) => each.file !== null).length;
+              const before = messages.flatMap((message) =>
+                message.written.filter((each) => each.version < version && message.verdict !== 'shelved'),
+              );
+              if (before.length > expected.length) {
+                const lgtm = messages.some((each) => each.verdict === 'lgtm' && !each.written.length);
+                seen[lgtm ? 'settledByLgtm' : 'settledByWords']++;
+              }
             }
           }
         }

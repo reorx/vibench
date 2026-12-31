@@ -2,7 +2,7 @@ import { describe, expect, it } from '@vibench/test-kit';
 import { submitArtifactText } from '@vibench/prompts';
 import type { AcceptancePage } from '../src/index.ts';
 import { NAME } from './support/direct.ts';
-import { item, pageOf, png, submitPage } from './support/pages.ts';
+import { item, pageOf, planPageOf, png, submitPage } from './support/pages.ts';
 import { CWD, reviewWorld, type ReviewWorld } from './support/reviews.ts';
 
 // Acceptance pages (kb/plans/2026-12-21-worker-questions-and-artifact-loop/verification-evidence.md), criteria 6
@@ -174,18 +174,18 @@ describe('what the user writes on a page', () => {
     expect(t.router.unplayed()[0]!.text).not.toContain('Not mentioned');
   });
 
-  it('LGTM names what the page lists as not done, and mentions no item', async () => {
-    const t = await reviewWorld();
+  it('Read names what the page lists as not done, and mentions no item', async () => {
+    const t = await reviewWorld({ task: true });
     const left = item('C8', 'not_done', { title: '手机上的样子' });
     const { key } = await submitted(t, pageOf(WORDING, left, UNCHECKED));
     t.asked([key]);
-    t.lgtm(key);
+    t.markRead(key);
     await t.w.settle();
     const text = t.router.unplayed()[0]!.text;
     expect(text).toContain(`[System: Listed as not done on ${key}: C8 “手机上的样子”.]`);
     expect(text).not.toContain('Not mentioned');
     expect(t.waiting()).toEqual([]);
-    // Words after the LGTM leave nothing open either.
+    // Words after Read leave nothing open either.
     await t.answer();
     t.say({ refs: [onItem(key, 'C1', '顺便换个颜色')] });
     await t.w.settle();
@@ -194,7 +194,7 @@ describe('what the user writes on a page', () => {
 
   it('shelving says neither', async () => {
     const t = await reviewWorld();
-    const { key } = await submitted(t, pageOf(WORDING, item('C8', 'not_done')));
+    const { key } = await submitted(t, planPageOf(item('C5', 'needs_user'), item('C8', 'left_out', { note: '以后' })));
     t.asked([key]);
     t.shelve(key, '过两天再看');
     await t.w.settle();
@@ -305,35 +305,36 @@ describe('the version after', () => {
     expect(back.text).not.toContain('to judge in');
   });
 
-  it('after an LGTM without words says nothing; with words, those', async () => {
+  it('Read settles earlier comments until the user writes again', async () => {
     const t = await reviewWorld();
     const { key } = await submitted(t, PAGE);
     t.say({ refs: [onItem(key, 'C5', '短一点')] });
     const second = await submitted(t, pageOf(PAIR, WORDING, UNCHECKED));
     t.asked([second.key]);
-    t.lgtm(second.key);
+    t.markRead(second.key);
     const third = await submitted(t, PAGE);
     expect(read(t, third.key).said).toEqual([]);
+    expect(third.text).not.toContain('to judge in');
     // The version they gave it to still shows what they had said before.
     expect(read(t, second.key).said).toMatchObject([{ text: '短一点' }]);
     t.asked([third.key]);
-    t.lgtm(third.key, [onItem(third.key, 'C2', '图再大些')]);
+    t.say({ refs: [onItem(third.key, 'C2', '图再大些')] });
     const fourth = await submitted(t, pageOf(PAIR));
     expect(read(t, fourth.key).said).toMatchObject([{ text: '图再大些', item: { id: 'C2' } }]);
   });
 
   it('shelving settles nothing, with words or without: all they said is still there', async () => {
     const t = await reviewWorld();
-    const { key } = await submitted(t, PAGE);
+    const { key } = await submitted(t, planPageOf(ORDER, item('C5', 'needs_user')));
     t.say({ refs: [onItem(key, 'C5', '短一点')] });
-    const second = await submitted(t, pageOf(PAIR, WORDING, UNCHECKED));
+    const second = await submitted(t, planPageOf(item('C5', 'needs_user')));
     t.asked([second.key]);
     t.shelve(second.key, '过两天再看');
-    const third = await submitted(t, PAGE);
+    const third = await submitted(t, planPageOf(ORDER, item('C5', 'needs_user')));
     expect(read(t, third.key).said).toMatchObject([{ text: '短一点' }, { text: '过两天再看', item: null }]);
     t.asked([third.key]);
     t.shelve(third.key);
-    const fourth = await submitted(t, pageOf(PAIR));
+    const fourth = await submitted(t, planPageOf(ORDER));
     expect(read(t, fourth.key).said).toMatchObject([{ text: '短一点' }, { text: '过两天再看' }]);
   });
 });
@@ -368,9 +369,9 @@ it('the words around a page, as the Worker and the Router get them', async () =>
   await t.reply('改好了。', { inputs: [] });
   await answerAll();
   t.asked(['A1-2']);
-  t.lgtm('A1-2');
+  t.markRead('A1-2');
   await t.w.settle();
-  words.push(batch('[System: LGTM'));
+  words.push(batch('[System: the user read'));
   await expect(words.join('\n\n---\n\n') + '\n').toMatchFileSnapshot('./messages/acceptance-page.txt');
 });
 
@@ -439,7 +440,7 @@ describe('whose page it is, and who checked it', () => {
     expect(read(t, 'A1-1').checked).toMatchObject(SELF);
   });
 
-  it('checked independently before the user was asked, also once their LGTM made it done', async () => {
+  it('checked independently before the user was asked, also once their Read made it done', async () => {
     const t = await reviewWorld({ task: true });
     const { key } = await submitted(t, pageOf(WORDING));
     await t.reply('Done.', { inputs: [] });
@@ -449,7 +450,7 @@ describe('whose page it is, and who checked it', () => {
     await t.answer();
     t.asked([key]);
     expect(read(t, key).checked).toEqual({ ...INDEPENDENT, entry: turn });
-    const seq = t.lgtm(key);
+    const seq = t.markRead(key);
     await t.answer();
     const done = { id: 'T1', status: 'done', approval_entry: 'E:' + seq };
     expect(t.w.call(t.id, 'set_task_status', done)).toMatchObject({ ok: true });

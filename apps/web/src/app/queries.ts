@@ -1,4 +1,10 @@
-import type { DeckIssueGroup, NotificationPreferences, Session, RequestItem } from '@/lib/api/types.ts';
+import type {
+  DeckAttentionResponse,
+  DeckIssueGroup,
+  NotificationPreferences,
+  Session,
+  RequestItem,
+} from '@/lib/api/types.ts';
 import type { DeckHandover, DraftKind } from '@/lib/deck-draft.ts';
 import type { DeckScope } from '@/lib/deck-queries.ts';
 import { useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query';
@@ -7,6 +13,10 @@ import { TEXT_LIMIT } from '@/lib/files.ts';
 import { findVersion } from '@/lib/plan-versions.ts';
 import { firstMessageOf } from '@/lib/session-card.ts';
 import { appearanceSaveOptions } from '@/lib/appearance-save.ts';
+import { deckLayoutQuery, deckLayoutSaveOptions } from '@/lib/deck-layout.ts';
+import { startSettingsQuery } from '@/lib/start-settings.ts';
+import { wholeSaveOptions } from '@/lib/whole-save.ts';
+import { mutationKeys } from '@/lib/mutation-keys.ts';
 import { notificationSettingsQuery, notificationSettingsSaveOptions } from '@/lib/notification-settings.ts';
 import { encodeWav } from '@vibench/connection/notification-sounds';
 import type { Take } from '@/lib/sound-edit.ts';
@@ -23,6 +33,7 @@ import {
 import type {
   Appearance,
   ClaudeProvider,
+  DayPart,
   DevicePermissionReport,
   DevicePermissionRequestMode,
   FileRef,
@@ -41,7 +52,13 @@ export const useProjectList = () => useQuery(sync.deck.read.projectList());
 export const useProjectDetails = (id: string) => useQuery(sync.deck.read.projectDetails(id));
 export const useDeckStats = (scope: DeckScope) => useQuery(sync.deck.read.stats(scope));
 export const useDeckCoordinators = (scope: DeckScope) => useQuery(sync.deck.read.coordinators(scope));
-export const useDeckAttention = (scope: DeckScope) => useQuery(sync.deck.read.attention(scope));
+/** Not `active`: neither read nor followed. What others on the page read of it does not draw this one again. */
+export const useDeckAttention = (scope: DeckScope, active = true) => useDeckAttentionSelection(scope, active);
+export const useDeckAttentionSelection = <T = DeckAttentionResponse>(
+  scope: DeckScope,
+  active: boolean,
+  select?: (list: DeckAttentionResponse) => T,
+) => useQuery({ ...sync.deck.read.attention(scope), enabled: active, subscribed: active, select });
 export const useDeckIssues = (scope: DeckScope, group: DeckIssueGroup, options?: { enabled?: boolean; q?: string }) =>
   useInfiniteQuery(sync.deck.read.issues(scope, group, options));
 export const useDeckIssue = (id: string | null) => useInfiniteQuery(sync.deck.read.issue(id));
@@ -457,6 +474,88 @@ function usableAppearance(appearance: Appearance): Appearance {
  */
 export function useSaveAppearance() {
   return useMutation(appearanceSaveOptions(api.saveAppearance, sync.appearance));
+}
+
+/** Which Coordinators are pinned, and the order of the projects. Pushed after every save, from any device. */
+export function useDeckLayout() {
+  return useQuery(deckLayoutQuery(api.getDeckLayout, sync.deckLayout));
+}
+
+export function useStartSettings() {
+  return useQuery(startSettingsQuery(api.getStartSettings, sync.startSettings)).data;
+}
+
+export function useSaveStartSettings() {
+  return useMutation(
+    wholeSaveOptions(mutationKeys.startSettings, api.saveStartSettings, (value) => value, sync.startSettings),
+  );
+}
+
+/**
+ * autopilot 和工作时段: the day, what the user wrote for the deputy, and who was changed by hand. Read each time a page
+ * or a card shows it: a level changed by hand is pushed with its Coordinator alone.
+ */
+export function useAutopilot() {
+  return useQuery({
+    queryKey: queryKeys.autopilot,
+    queryFn: async () => sync.autopilot.heard(await api.getAutopilot()),
+    staleTime: 0,
+  });
+}
+
+/** `mutate(day)` with all of its parts; refused when it changed elsewhere since the page read it. */
+export function useSaveAutopilotDay() {
+  return useMutation(
+    wholeSaveOptions(
+      mutationKeys.autopilot,
+      (day: DayPart[]) => api.saveAutopilotDay({ day, was: sync.autopilot.settled?.day ?? day }),
+      (day, held) => ({ ...held!, day }),
+      sync.autopilot,
+    ),
+  );
+}
+
+/** Not shown before it is saved: the window it is written in stays open until then. */
+export function useSaveDeputyPreferences() {
+  return useMutation(
+    wholeSaveOptions(mutationKeys.autopilot, api.saveDeputyPreferences, (_input, held) => held!, sync.autopilot),
+  );
+}
+
+/** deputy 的系统提示词, read apart: the cards that read the rest have no use for so long a text. */
+export function useDeputyPrompt() {
+  return useQuery({
+    queryKey: queryKeys.deputyPrompt,
+    queryFn: async () => sync.deputyPrompt.heard(await api.getDeputyPrompt()),
+    staleTime: 0,
+  });
+}
+
+/** Not shown before it is saved, as the preferences. */
+export function useSaveDeputyPrompt() {
+  return useMutation(
+    wholeSaveOptions(mutationKeys.deputyPrompt, api.saveDeputyPrompt, (_input, held) => held!, sync.deputyPrompt),
+  );
+}
+
+/** 每道题都让 deputy 试答. */
+export function useSaveDeputyAlways() {
+  return useMutation(
+    wholeSaveOptions(
+      mutationKeys.autopilot,
+      (on: boolean) => api.saveDeputyAlways({ on }),
+      (on, held) => ({ ...held!, always: on }),
+      sync.autopilot,
+    ),
+  );
+}
+
+export function useDeputyAccuracy() {
+  return useQuery({ queryKey: queryKeys.deputyAccuracy, queryFn: api.getDeputyAccuracy, staleTime: 0 });
+}
+
+export function useSaveDeckLayout() {
+  return useMutation(deckLayoutSaveOptions(api.saveDeckLayout, sync.deckLayout));
 }
 
 /** Which of a Coordinator's notices the account wants, and with what sound (通知类型). Pushed after every save. */

@@ -2,7 +2,7 @@ import { kept } from '../kept.ts';
 import { questionRow } from './questions.ts';
 import { resolveArtifact } from './artifacts.ts';
 import { refuse } from '../refusal.ts';
-import { and, eq, gt, isNotNull, max, sql } from 'drizzle-orm';
+import { and, eq, gt, isNotNull, isNull, max, sql } from 'drizzle-orm';
 import type { Tx } from '../host.ts';
 import { crdEntries, crdFlags, type FlagRow } from '../schema.ts';
 import { insertFlag, NOT_MUTED, noticeText, patchFlag, recordNotice } from '../store.ts';
@@ -13,6 +13,32 @@ import { taskRow, withCheckMute } from './tasks.ts';
 // the report, closes the Flag or updates it without saying it is being verified; when it passes the report over in two
 // turns; and when the user cancels the message.
 
+const NOT_SHELVED = { shelvedEntry: null, shelvedAt: null };
+
+export const waitsForUser = () =>
+  and(
+    eq(crdFlags.status, 'open'),
+    isNotNull(crdFlags.canActSince),
+    isNull(crdFlags.shelvedEntry),
+    isNull(crdFlags.reportedEntry),
+  );
+
+export function waitingFlag(tx: Tx, id: string, n: number) {
+  return tx
+    .select({ n: crdFlags.n })
+    .from(crdFlags)
+    .where(and(eq(crdFlags.coordinatorId, id), eq(crdFlags.n, n), waitsForUser()))
+    .get();
+}
+
+export function forgetShelf(tx: Tx, id: string, n: number, entry: number) {
+  if (flagRow(tx, id, n)?.shelvedEntry === entry) patchFlag(tx, id, n, NOT_SHELVED);
+}
+
+export function shelveFlag(tx: Tx, id: string, n: number, entry: number, at: string, on: boolean) {
+  patchFlag(tx, id, n, on ? { shelvedEntry: entry, shelvedAt: at } : NOT_SHELVED);
+}
+
 const NOT_REPORTED = { reportedEntry: null, reportedAt: null, reportChecking: null };
 
 /** An open Flag that holds work up until somebody else is done: not one being verified, which is the Router's to follow. */
@@ -21,16 +47,17 @@ export const holdsUp = () =>
 
 /** A Flag for its readers: the mute of its check and the user's report as one thing each. */
 export function flagView(row: FlagRow, now: string) {
-  const { reportedEntry, reportedAt, reportChecking, ...rest } = withCheckMute(row, now);
+  const { reportedEntry, reportedAt, reportChecking, shelvedEntry, shelvedAt, ...rest } = withCheckMute(row, now);
   return {
     ...rest,
+    shelved: shelvedEntry === null ? null : { entry: shelvedEntry, at: shelvedAt! },
     reported:
       reportedEntry === null ? null : { entry: reportedEntry, at: reportedAt!, checking: reportChecking === true },
   };
 }
 
 /** Whether the Router was given the user's message that reported it: only then is what it does an answer to it. */
-function reportRead(tx: Tx, id: string, seq: number): boolean {
+function messageRead(tx: Tx, id: string, seq: number): boolean {
   return !!tx
     .select({ seq: crdEntries.seq })
     .from(crdEntries)
@@ -41,13 +68,15 @@ function reportRead(tx: Tx, id: string, seq: number): boolean {
 /** As an Agent reads it: a report still waiting for the Router's next batch is not there. */
 export function flagForAgent(tx: Tx, row: FlagRow, now: string) {
   const view = flagView(row, now);
-  return view.reported && !reportRead(tx, row.coordinatorId, view.reported.entry) ? { ...view, reported: null } : view;
+  if (view.reported && !messageRead(tx, row.coordinatorId, view.reported.entry)) view.reported = null;
+  if (view.shelved && !messageRead(tx, row.coordinatorId, view.shelved.entry)) view.shelved = null;
+  return view;
 }
 
 /** The user's message reports it: the last one counts, from the start. A closed Flag is not marked. */
 export function reportFlag(tx: Tx, id: string, n: number, { entry, at }: { entry: number; at: string }): void {
   if (flagRow(tx, id, n)?.status !== 'open') return;
-  patchFlag(tx, id, n, { reportedEntry: entry, reportedAt: at, reportChecking: false });
+  patchFlag(tx, id, n, { ...NOT_SHELVED, reportedEntry: entry, reportedAt: at, reportChecking: false });
 }
 
 /** That message came to nothing: as if it was never reported. */
@@ -69,12 +98,15 @@ export function settleReports(tx: Tx, id: string, entry: number, at: string): nu
     .orderBy(f.n)
     .all();
   return reported.flatMap((flag) => {
-    if (!reportRead(tx, id, flag.reportedEntry!)) return [];
+    if (!messageRead(tx, id, flag.reportedEntry!)) return [];
     const reminder = reminderSince(tx, id, 'F' + flag.n, flag.reportedEntry!);
     if (!reminder) return [flag.n];
     if (reminder.inBatch === null) return [];
     patchFlag(tx, id, flag.n, NOT_REPORTED);
-    if (flag.blocking) recordFlagNotice(tx, flag, entry, at);
+    if (flag.canActSince) {
+      patchFlag(tx, id, flag.n, { canActSince: at });
+      recordFlagNotice(tx, flag, entry, at);
+    }
     return [];
   });
 }
@@ -114,6 +146,22 @@ export function allFlags(tx: Tx, id: string): FlagRow[] {
 function readFlags(tx: Tx, id: string): FlagRow[] {
   return tx.select().from(crdFlags).where(eq(crdFlags.coordinatorId, id)).orderBy(crdFlags.n).all();
 }
+/** Read once for the board. Never expose a user's still cancellable message to an Agent. */
+export function taskBlockers(tx: Tx, id: string) {
+  const byTask = new Map<string, { id: string; shelved: boolean }[]>();
+  for (const f of allFlags(tx, id)) {
+    if (f.status !== 'open' || !f.blocking) continue;
+    const shelved = f.shelvedEntry !== null && messageRead(tx, id, f.shelvedEntry);
+    for (const ref of new Set(f.links)) {
+      if (!/^T[1-9]\d*$/.test(ref)) continue;
+      const flags = byTask.get(ref) ?? [];
+      flags.push({ id: 'F' + f.n, shelved });
+      byTask.set(ref, flags);
+    }
+  }
+  return byTask;
+}
+
 export function openFlag(
   tx: Tx,
   id: string,
@@ -121,6 +169,7 @@ export function openFlag(
     title: string;
     impact: string;
     blocking: boolean;
+    can_act_now?: boolean;
     state?: string;
     links?: string[];
     at: string;
@@ -148,6 +197,8 @@ export function openFlag(
     impact,
     blocking,
     blockingSince: blocking ? at : null,
+    canActSince: (input.can_act_now ?? blocking) ? at : null,
+    ...NOT_SHELVED,
     state: state ?? null,
     status: 'open',
     statusSince: at,
@@ -159,7 +210,7 @@ export function openFlag(
     ...NOT_REPORTED,
   };
   insertFlag(tx, row);
-  if (blocking) recordFlagNotice(tx, row, entry, at);
+  if (row.canActSince) recordFlagNotice(tx, row, entry, at);
   return row;
 }
 
@@ -181,7 +232,12 @@ export function updateFlag(
   tx: Tx,
   id: string,
   n: number,
-  { checking, ...patch }: {
+  {
+    checking,
+    can_act_now,
+    ...patch
+  }: {
+    can_act_now?: boolean;
     impact?: string;
     blocking?: boolean;
     state?: string;
@@ -197,22 +253,36 @@ export function updateFlag(
   if (!old || old.status === 'closed') refuse({ kind: 'closed_flag' });
   const closed = patch.status === 'closed';
   if (checking && !closed && old.reportedEntry === null) refuse({ kind: 'flag_not_reported' });
-  const read = old.reportedEntry !== null && reportRead(tx, id, old.reportedEntry);
-  if (!checking && !(checking === false && read) && Object.values(patch).every((v) => v === undefined))
+  const read = old.reportedEntry !== null && messageRead(tx, id, old.reportedEntry);
+  if (
+    can_act_now === undefined &&
+    !checking &&
+    !(checking === false && read) &&
+    Object.values(patch).every((v) => v === undefined)
+  )
     refuse({ kind: 'empty_flag_update' });
   const blocking = closed ? false : (patch.blocking ?? old.blocking);
   // Before it has read the report, what it says of the Flag is no answer to it.
   const answered = closed || (read && !checking);
   const report = answered ? NOT_REPORTED : read ? { reportChecking: true } : {};
+  const asks = closed ? false : (can_act_now ?? patch.blocking);
+  const returns =
+    !closed &&
+    (asks ?? !!old.canActSince) &&
+    (old.reportedEntry === null || answered) &&
+    (old.canActSince === null || (old.shelvedEntry !== null && asks === true) || (read && answered));
+  const canActSince = asks === false ? null : returns || (asks && !old.canActSince) ? at : old.canActSince;
   if (blocking && !old.blocking) requireTask(tx, id, old.links);
   patchFlag(tx, id, n, {
     ...NOT_MUTED,
     ...patch,
     ...report,
+    ...(asks !== undefined && NOT_SHELVED),
+    canActSince,
     blocking,
     blockingSince: blocking ? (old.blockingSince ?? at) : null,
     statusSince: patch.status ? at : old.statusSince,
     updatedAt: at,
   });
-  if (blocking && (!old.blocking || (read && answered))) recordFlagNotice(tx, old, entry, at);
+  if (returns) recordFlagNotice(tx, old, entry, at);
 }

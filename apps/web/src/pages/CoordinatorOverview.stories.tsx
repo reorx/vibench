@@ -6,7 +6,7 @@ import { playCoordinator } from '@/storybook/fake-server/coordinators.ts';
 import { storyRouter } from '@/storybook/route.ts';
 import { server } from '@/storybook/runtime.ts';
 import { broadcastWorld, OVERVIEW_ID, overviewWorld } from '@/storybook/scenes/coordinator-overview.ts';
-import { CoordinatorsPage } from './CoordinatorsPage.tsx';
+import { CoordinatorPage } from './CoordinatorPage.tsx';
 
 // Overview（kb/plans/2026-12-17-overview-command/index.md「界面」）：三个入口（`/` 提示、输入框下的按钮打开的面板、最新一张的
 // 「重新整理」）和手机的「命令」菜单；卡片的各种样子，32 个和 111 个 Task 两种规模。数据是定稿 A36-3 用的两份记录。
@@ -14,10 +14,10 @@ import { CoordinatorsPage } from './CoordinatorsPage.tsx';
 const meta = {
   title: 'Coordinator/Overview',
   id: 'coordinator-overview',
-  component: CoordinatorsPage,
+  component: CoordinatorPage,
   parameters: { url: paths.coordinator(OVERVIEW_ID), world: overviewWorld() },
   globals: { viewport: { value: 'wide', isRotated: false } },
-} satisfies Meta<typeof CoordinatorsPage>;
+} satisfies Meta<typeof CoordinatorPage>;
 
 export default meta;
 type Story = StoryObj<typeof meta>;
@@ -31,7 +31,7 @@ const latest = async () => (await cards()).at(-1)!;
 const sends = () => server.coordinatorWrites.filter(({ call }) => call === 'send');
 const sent = (text: string) => ({ call: 'send', id: OVERVIEW_ID, text });
 const fits = () => {
-  for (const element of document.querySelectorAll('.crd, .crd .scroll, .crd .center, .recap'))
+  for (const element of document.querySelectorAll('.crd:not(.sb), .crd .scroll, .crd .center, .recap'))
     expect(element.scrollWidth).toBeLessThanOrEqual(element.clientWidth + 1);
 };
 const phone = (theme = 'light') => ({ viewport: { value: 'phone', isRotated: false }, theme });
@@ -181,7 +181,7 @@ export const Unsent: Story = {
 };
 
 export const Slash: Story = {
-  name: '在最开头打 /：三个命令都列出来，和按钮是同一份',
+  name: '在最开头打 /：四个命令都列出来，和按钮是同一份',
   play: async () => {
     const field = await input();
     await userEvent.type(field, '/');
@@ -189,6 +189,7 @@ export const Slash: Story = {
     expect(options.map((option) => option.textContent)).toEqual([
       '/recap总结你上次发消息之后的事。后面可以写从什么时候开始',
       '/overview看所有工作现在各到哪了、在等谁。后面可以写侧重看什么',
+      '/btw顺便问一句，不打断 Coordinator。后面写要问的问题',
       '/broadcast_model调整所有开着的 Coordinator 的模型。后面写改动要求，确认后才广播',
     ]);
     await userEvent.type(field, 'ov{Enter}');
@@ -341,15 +342,15 @@ export const Raw: Story = {
 };
 
 export const Narrow: Story = {
-  name: '窄桌面：输入框下面一行放不下，换成「命令」菜单；卡片没有横向滚动',
-  parameters: { world: overviewWorld('changed') },
+  name: '窄桌面，Workers 展开着：输入框下面一行放不下，换成「命令」菜单；卡片没有横向滚动',
+  parameters: { world: overviewWorld('changed'), rails: ['workers'] },
   globals: { viewport: { value: 'small', isRotated: false } },
   play: async () => {
     await latest();
     fits();
     await click('命令');
     const items = within(await menu()).getAllByRole('menuitem');
-    expect(items.map((item) => item.querySelector('b')!.textContent)).toEqual(['Recap', 'Overview', '广播模型']);
+    expect(items.map((item) => item.querySelector('b')!.textContent)).toEqual(['Recap', 'Overview', '顺便问', '广播模型']);
     await userEvent.click(items[1]!);
     await asking();
     expect(body().queryByRole('menu')).toBeNull();
@@ -373,8 +374,10 @@ export const Phone: Story = {
     await click('命令');
     const items = within(await menu()).getAllByRole('menuitem');
     expect(items.map((item) => item.textContent)).toEqual([
+      'Autopilot关',
       'Recap总结你上次发消息之后的事',
       'Overview看所有工作现在各到哪了、在等谁',
+      '顺便问另开一个 Worker 回答，不打断 Coordinator',
       '广播模型调整所有开着的 Coordinator 的模型，确认后才广播',
     ]);
     await storyRouter.current!.navigate(-1);

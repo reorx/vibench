@@ -1,5 +1,5 @@
 import { CORE_SCHEMA, load, YAMLException, type State } from 'js-yaml';
-import { fields, MAX_BYTES, preferenceSchema, type Config } from './schema.ts';
+import { fields, MAX_BYTES, movedHours, preferenceSchema, type Config } from './schema.ts';
 
 interface Problem {
   line: number;
@@ -112,7 +112,7 @@ function inspect(root: Mapping, report: (path: Path, message: string, warning?: 
   }
 }
 
-export function parsePreference(text: string): Parsed {
+export function parsePreference(text: string, installed = false): Parsed {
   const fail = (line: number, message: string): Parsed => ({ data: null, problems: [{ line, message }] });
   try {
     if (new TextEncoder().encode(text).length > MAX_BYTES) return fail(1, '文件超过 64 KiB');
@@ -132,6 +132,9 @@ export function parsePreference(text: string): Parsed {
     }
     if (mapping(root)) inspect(root, report);
     const renamed = mapping(root) && Object.hasOwn(root, 'coordinator');
+    const key = renamed ? 'coordinator' : 'router';
+    if (installed && mapping(root) && mapping(root[key]) && Object.hasOwn(root[key], 'work_hours'))
+      report([key, 'work_hours'], movedHours);
     const parsed = preferenceSchema.safeParse(renamed ? { ...root, router: root.coordinator } : root);
     if (!parsed.success)
       for (const { path, message } of parsed.error.issues)

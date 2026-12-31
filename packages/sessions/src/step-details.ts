@@ -24,8 +24,7 @@ interface Cursor {
 }
 
 /**
- * Whether a command, or a text with it, makes commits. The work report tells whose a commit is by when these ran and
- * what they put out: they are kept whole, and the report looks at no others.
+ * The work report checks the command itself. Clearing also checks the old report text to keep the same steps as before.
  */
 export const makesCommit = (text: string): boolean =>
   /\bgit\b.*\b(commit|merge|cherry-pick|rebase|revert|am|pull)\b/s.test(text);
@@ -33,16 +32,20 @@ export const makesCommit = (text: string): boolean =>
 /** A step's columns, of whichever table. */
 type StepColumns = Record<'data' | 'detail', AnySQLiteColumn>;
 
-/** A step's command alone; null: it ran none. */
-const commandOf = (items: StepColumns) =>
+/** The decoded command for the work report, with real line breaks. Null if the step ran no command. */
+export const commandText = (items: StepColumns) =>
   sql<
     string | null
   >`CASE 'text' WHEN json_type(${items.detail}, '$.input.command') THEN json_extract(${items.detail}, '$.input.command')
     WHEN json_type(${items.detail}, '$.input.CommandLine') THEN json_extract(${items.detail}, '$.input.CommandLine') END`;
 
-/** What the work report reads of a step that ran a command: its line and its whole input; null: it ran none. */
-export const commandText = (items: StepColumns) =>
-  sql<string | null>`CASE WHEN ${commandOf(items)} IS NOT NULL
+// Match the replica's partial index exactly. Binding the LIKE pattern as a parameter causes a full scan.
+export const mentionsGit = (items: StepColumns & { kind: AnySQLiteColumn }) =>
+  sql`${items.kind} = 'tool_call' AND ${commandText(items)} LIKE '%git%'`;
+
+/** Keep the original retention rule even when only the summary or description suggested a commit. */
+export const legacyCommandText = (items: StepColumns) =>
+  sql<string | null>`CASE WHEN ${commandText(items)} IS NOT NULL
     THEN coalesce(json_extract(${items.data}, '$.summary'), '') || ' ' || json_extract(${items.detail}, '$.input') END`;
 
 export interface StepClearingOptions {
@@ -96,7 +99,7 @@ export function createStepClearing(options: StepClearingOptions): (now: Date, da
         WHERE session_id = ${sessionId} AND kind = 'tool_call' AND id > ${after} ORDER BY id LIMIT ${steps}
       ), sized AS (SELECT id, bytes, sum(bytes) OVER (ORDER BY id) - bytes AS prior FROM batch)
       SELECT ${columns(kept)}, sized.bytes, coalesce(${t.items.detail} <> ${CLEARED}, 0) AS full,
-        ${commandOf(t.items)} AS command, ${commandText(t.items)} AS text
+        ${commandText(t.items)} AS command, ${legacyCommandText(t.items)} AS text
       FROM sized JOIN ${t.items} ON ${t.items.sessionId} = ${sessionId} AND ${t.items.id} = sized.id
       WHERE sized.prior < ${bytes} ORDER BY sized.id`);
 

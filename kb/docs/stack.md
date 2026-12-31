@@ -1,6 +1,6 @@
 ---
 created: 2026-10-03
-updated: 2026-12-23
+updated: 2026-12-28
 tags:
   - e2e
   - verification
@@ -98,7 +98,7 @@ userdel --remove vibench-test                          # 连同家目录；还�
 
 ## Coordinator 试验台
 
-stack 首次启动在隔离目录 `agent-home/.agents/coordinator.yaml` 写入九个内置 role，所有模型列表改为 `[sonnet]`。用 `pnpm stack up --no-coordinator-config` 验证首次使用。Claude 自己的 HOME 可能不同，要求 Worker 写配置时使用 `initial_instructions` 返回的绝对路径。
+stack 首次启动在隔离目录 `agent-home/.agents/coordinator.yaml` 写入八个内置 role 和独立的 deputy 配置，所有模型列表改为 `[sonnet]`。核对产品默认模型时，在替身项目配置里省略 `deputy`，让它用内置的 `opus:high`。用 `pnpm stack up --no-coordinator-config` 验证首次使用。Claude 自己的 HOME 可能不同，要求 Worker 写配置时使用 `initial_instructions` 返回的绝对路径。
 
 在 `apps/e2e` 运行 `pnpm coordinator-bench`。它从运行中的 stack 读取地址和登录信息。用了 `VIBENCH_STACK_STATE` 时，`stack` 和试验台命令都用同一个值。
 
@@ -117,11 +117,12 @@ stack 首次启动在隔离目录 `agent-home/.agents/coordinator.yaml` 写入�
 | `export <ID>` | 按 `seq` 打印全文 entry 的 JSON 数组。分页预览过长时会再读该条全文。 |
 | `watch <ID>` | 持续按 `seq` 打印新 entry、batch 的每次尝试和 Router 的状态变化。同一块重试时，即使没有新 entry，也会打印新尝试和输入范围。Ctrl-C 退出。 |
 | `answer <ID> --q <题号> [--option <选项名>] [--text <原文>] [--q …]` | 首个题号用于定位组。一次提交各题的选项、文字或两者，没给内容的开放题算跳过。只给一个 `--q <题号>` 可跳过全组。输出该组全部题、一条 Thread entry 和修订号。 |
+| `cancel-questions <ID> --q <题号> [--q <题号> …] [--reason <原文>]` | 仅取消列出的开放题，必须在同一组。输出整组题目、取消记录和修订号。 |
 | `show <ID>` | 打印全貌及最近十个块，每块带全部尝试。全貌的 `reminders` 是待触发的提醒，`workerStates[].stalled` 是 Worker 当前的停滞观测。Router 有设置 `meta.routerMode` 和当前会话的 `router.session.mode`，以及 `needsUser`、`reason.final`、`autoRetries`、`switchRequested`。Worker 的登记和观测包括 `switchRequested`、历史会话的 `endedReason`、`failStreak`、`failing` 和 `nextInputSwitch`。`workerStates` 还含 `directTalk`、`interruptible`、`waitingFor`。查块时读到的 `router_stopped`、`session_switched`、`reminder_due`、`worker_stalled`、`worker_idle`、`quiet`、`questions_cancelled`、`handed_back`、`worker_reactivated`、`interrupt_requested`、`router_interrupted` 和 Router 内置工具调用按 `seq` 放入 `recentThreadEntries`。完整 Thread 用 `export`。 |
 | `worker <ID> <名字>` | 打印 Worker 登记与观测，按打开时的会话登记序号和实际 ID 一直翻到末尾。 |
 | `retry <ID>` | 重试 Router，打印新的状态或 Server 拒绝的原因。 |
 | `switch-router <ID>` | 要求换 Router 会话，打印回执。`switched` 为 `none` 时首条会话尚未开，`next` 时等待下一批输入，`now` 时已开新会话接着处理停下的这一批。 |
-| `switch-worker <ID> <名字>` | 给活跃的 `advisor` 登记换会话请求。空闲时收到下一条输入才换。打印修订号或 Server 拒绝的原因。 |
+| `switch-worker <ID> <名字>` | 给已开启 `full_context` 的活跃 Worker 登记换会话请求。空闲时收到下一条输入才换。打印修订号或 Server 拒绝的原因。 |
 | `reload <ID>` | 重新读取文件，打印新配置与丢弃的临时改动。 |
 | `end <ID>` / `reopen <ID>` | 结束时停止活跃会话并保留历史，重开后恢复处理。两个命令都打印回执。 |
 

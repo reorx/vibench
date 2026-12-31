@@ -5,13 +5,14 @@ import { entryId } from '../entry-id.ts';
 import { pageRecord } from '../files/acceptance-page.ts';
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import type { SessionState, SessionsEvent, TurnEndedEvent } from '@vibench/sessions';
+import { isBtw, questionsForBtw } from '../components/btw.ts';
 import { isDeputy } from '../components/deputy.ts';
 import type { Tx } from '../host.ts';
 import { crdArtifacts, crdEntries, type WorkerSessionRow } from '../schema.ts';
 import { resetFailStreak, type NewEntry } from '../store.ts';
 import { countWorkerDeath, countWorkerExit, uncountedExit, workerRow } from './sessions.ts';
 import type { Expects } from '../types.ts';
-import { privateSpeech, saidInSession, visibleToRouter } from '../entries.ts';
+import { matchedSeq, privateSpeech, saidInSession, visibleToRouter } from '../entries.ts';
 
 /** An entry an input of the session stands for: its seq, the input, whether the user said it in the session. */
 interface InputEntry {
@@ -26,7 +27,7 @@ interface InputEntry {
  * (coordinator-interactions.md「Worker 会话的系统记录」): what is written for the Router takes them without
  * the words said in the session (refs); whether something happened at all is judged on all of them.
  */
-function inputEntries(tx: Tx, session: WorkerSessionRow, inputs: string[]): InputEntry[] {
+export function inputEntries(tx: Tx, session: WorkerSessionRow, inputs: string[]): InputEntry[] {
   if (!inputs.length) return [];
   return tx
     .select({
@@ -40,12 +41,13 @@ function inputEntries(tx: Tx, session: WorkerSessionRow, inputs: string[]): Inpu
     .from(crdEntries)
     .where(
       and(
-        eq(crdEntries.coordinatorId, session.coordinatorId),
+        // Unary + keeps SQLite from walking the whole Coordinator or session in seq order.
+        eq(sql`+${crdEntries.coordinatorId}`, session.coordinatorId),
         eq(crdEntries.inputSession, session.sessionId),
         inArray(crdEntries.inputId, inputs),
       ),
     )
-    .orderBy(crdEntries.seq)
+    .orderBy(matchedSeq)
     .all()
     .map((e) => ({
       from: e.kind === 'worker.message' ? e.from : undefined,
@@ -86,8 +88,11 @@ function turnRecord(tx: Tx, s: WorkerSessionRow, event: TurnEndedEvent) {
     : followsHiddenTurn(tx, s);
   // The deputy's are never the Router's: what it took comes as question_decided, the rest waits for the user.
   const deputy = isDeputy(worker);
+  // A trial has no input entry. Its free-form recap may give away the answer, even after answer_questions.
+  if (deputy && candidates.some((input) => !listed.some((e) => e.inputId === input))) return null;
+  const btw = isBtw(worker);
   const talked = !!worker.takenOverAt && (outcome === 'completed' || outcome === 'interrupted') && onlySpeech;
-  const hidden = deputy || talked;
+  const hidden = btw || deputy || talked;
   // Candidates decide privacy but do not establish a public attribution.
   const inputs = hidden ? listed.map((e) => e.ref) : unattributed ? [] : refs(listed);
   const listedInferred = listed.filter((e) => event.inferred.includes(e.inputId));
@@ -150,18 +155,22 @@ function turnRecord(tx: Tx, s: WorkerSessionRow, event: TurnEndedEvent) {
     ...(a.page && { page: pageRecord(a.page, followsOf(a, approved)) }),
     ...(a.bundleSha256 && { files: artifactMembers(tx, s.coordinatorId, a).length }),
   }));
-  const expects: Expects | null = hidden
-    ? null
-    : outcome === 'completed'
-      ? 'reply'
-      : outcome === 'error' || (outcome === 'usage_limit' && limit?.manual)
-        ? 'act'
-        : 'info';
+  const answered = btw && !(outcome === 'usage_limit' && !limit?.manual);
+  const expects: Expects | null =
+    btw && outcome === 'completed'
+      ? 'info'
+      : hidden
+        ? null
+        : outcome === 'completed'
+          ? 'reply'
+          : outcome === 'error' || (outcome === 'usage_limit' && limit?.manual)
+            ? 'act'
+            : 'info';
   return {
-    sessionReply: listed.some((e) => e.said),
-    to: deputy ? null : 'router',
+    sessionReply: btw || listed.some((e) => e.said),
+    to: deputy || (btw && !expects) ? null : 'router',
     expects,
-    links: [...inputs, ...tasks.flatMap((t) => t.ids), ...artifacts.map((a) => a.id), ...proposed],
+    links: [...(btw ? [] : inputs), ...tasks.flatMap((t) => t.ids), ...artifacts.map((a) => a.id), ...proposed],
     content: {
       reply,
       outcome,
@@ -178,8 +187,11 @@ function turnRecord(tx: Tx, s: WorkerSessionRow, event: TurnEndedEvent) {
       cwd: worker.cwd,
       sessionNumber: s.n,
       turn,
-      inferred,
+      inferred: btw ? [] : inferred,
       unattributed,
+      ...(answered
+        ? { btw: { asked: inputs.length ? inputs : questionsForBtw(tx, s.coordinatorId, s.name).answered } }
+        : {}),
       ...(userTalked ? { userTalked: true } : {}),
       ...(deputy ? { deputy: true } : {}),
     },

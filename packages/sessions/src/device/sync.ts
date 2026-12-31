@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, inArray, isNotNull, lte, max, or, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, isNotNull, lte, max, sql } from 'drizzle-orm';
 import { storedEvent } from '../stored-event.ts';
 import type {
   AgentId,
@@ -706,16 +706,18 @@ export function createDeviceSync(options: DeviceSyncOptions): DeviceSync {
   // ---- the clean-up (question 4) ----
 
   /** The recovery queue is not empty yet: a session waits in it, or its start has no outcome (recovery.ts). */
+  // Separate probes let SQLite use the queue and status indexes independently.
   const comingBack = (): boolean =>
+    db
+      .select({ deviceId: asSessions.deviceId })
+      .from(asSessions)
+      .where(isNotNull(asSessions.recovering))
+      .limit(1)
+      .get() !== undefined ||
     db
       .select({ id: asSessions.id })
       .from(asSessions)
-      .where(
-        or(
-          isNotNull(asSessions.recovering),
-          and(eq(asSessions.status, 'starting'), isNotNull(asSessions.recover)),
-        ),
-      )
+      .where(and(eq(asSessions.status, 'starting'), isNotNull(asSessions.recover)))
       .limit(1)
       .get() !== undefined;
 
@@ -783,7 +785,11 @@ export function createDeviceSync(options: DeviceSyncOptions): DeviceSync {
       .where(
         inArray(
           asSecrets.sessionId,
-          db.select({ id: asSessions.id }).from(asSessions).where(eq(asSessions.dead, true)),
+          // Match the partial index predicate literally, including when the statement is prepared.
+          db
+            .select({ id: asSessions.id })
+            .from(asSessions)
+            .where(sql`${asSessions.dead} = 1`),
         ),
       )
       .run();

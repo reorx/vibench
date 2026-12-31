@@ -1,15 +1,25 @@
 import { answerLost, errorWords } from './coordinator-error.ts';
-import type { DeletedProject, Device, ManagedProject, ProjectDetailsResponse, ProjectUse } from './api/types.ts';
+import type {
+  DeckCoordinatorRow,
+  DeletedProject,
+  Device,
+  ManagedProject,
+  ProjectDetailsResponse,
+  ProjectUse,
+} from './api/types.ts';
 import { dayLabel } from './format.ts';
-import { changedWhen } from './prompts.ts';
+import { rowLook } from './sidebar-words.ts';
 
-// What Project 管理 says (kb/docs/web/home-and-projects.md「Project 管理」): a row, the settings of one, what
+// What 项目 says (kb/docs/web/home-and-projects.md「项目列表」): a row, the settings of one, what
 // deleting it stops, and the deleted ones. The parts only draw it.
 
 /** The home folder as ~: which user's it is says nothing here. The whole path is the tooltip's. */
 export function shortPath(path: string): string {
   return path.replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, '~');
 }
+
+/** The state of a link to a project's settings: closing them goes back to the page the link is on, as it was left. */
+export const FROM_LIST = { fromProjects: true };
 
 export const NOT_GIT = '不是 git 仓库';
 
@@ -23,6 +33,11 @@ function deviceWords({ deviceId, deviceName }: Place, devices: Devices): string 
   return devices?.length === 1 ? null : deviceName;
 }
 
+/** Where a project is, on one line. */
+export function projectPlace(project: Place & Pick<ManagedProject, 'path'>, devices: Devices): string {
+  return [deviceWords(project, devices), shortPath(project.path)].filter(Boolean).join(' · ');
+}
+
 /** The second line of a row. `missing`: 找不到文件夹 stands before it, and the branch says nothing any more. */
 export function projectFacts(project: ManagedProject, devices: Devices): { missing: boolean; words: string } {
   const missing = project.folder === 'missing';
@@ -33,13 +48,28 @@ export function projectFacts(project: ManagedProject, devices: Devices): { missi
   };
 }
 
-/** The latest activity first, as the Server has them; one without any goes by when it was added. */
-export function byActivity(projects: readonly ManagedProject[]): ManagedProject[] {
-  return projects.toSorted((a, b) => activeAt(b).localeCompare(activeAt(a)));
+export const activeAt = ({ lastActivityAt, createdAt }: ManagedProject) => lastActivityAt ?? createdAt;
+
+/** As they stand in the sidebar (DeckLayout.projects); one that is not there yet comes last. */
+export function inOrder<Row extends { id: string }>(rows: readonly Row[], order: readonly string[]): Row[] {
+  const place = new Map(order.map((id, at) => [id, at]));
+  const at = ({ id }: Row) => place.get(id) ?? order.length;
+  return rows.toSorted((a, b) => at(a) - at(b));
 }
 
-export const activeAt = ({ lastActivityAt, createdAt }: ManagedProject) => lastActivityAt ?? createdAt;
-export const activeWhen = (project: ManagedProject, now: Date) => changedWhen(activeAt(project), now);
+type CountedRow = Parameters<typeof rowLook>[0] & Pick<DeckCoordinatorRow, 'projectId'>;
+
+/** Of each project's open Coordinators, those the sidebar shows at work, and the others. */
+export function coordinatorCounts(rows: readonly CountedRow[]): Map<string, { working: number; rest: number }> {
+  const counts = new Map<string, { working: number; rest: number }>();
+  for (const row of rows) {
+    if (row.state !== 'open') continue;
+    const count = counts.get(row.projectId) ?? { working: 0, rest: 0 };
+    count[rowLook(row).icon === 'working' ? 'working' : 'rest'] += 1;
+    counts.set(row.projectId, count);
+  }
+  return counts;
+}
 
 /** By the name or the path, as either is shown or whole. */
 export function matchesProject({ name, path }: Pick<ManagedProject, 'name' | 'path'>, words: string): boolean {

@@ -69,7 +69,9 @@ test('推送连不上：工作页和首页都说页面可能不是最新的，�
   expect(main.getBoundingClientRect().bottom).toBe(bottom);
   expect(getComputedStyle(document.querySelector('[data-slot="connection-line"]')!).display).not.toBe('none');
   // The notice lies over the page, under the columns' headers: their buttons are still hit.
-  for (const button of document.querySelectorAll('.crd .head button, .crd .head a')) {
+  for (const button of document.querySelectorAll(
+    '.crd:not([data-kept-hidden] *) .head button, .crd:not([data-kept-hidden] *) .head a',
+  )) {
     const box = button.getBoundingClientRect();
     if (!box.width) continue;
     const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
@@ -88,9 +90,8 @@ test('推送连不上：工作页和首页都说页面可能不是最新的，�
   await recover();
   expect(view.scrollTop).toBe(200);
 
-  const left = canvas.getByRole('complementary', { name: 'Coordinator 的 component' });
-  await userEvent.click(within(left).getByRole('button', { name: 'Home' }));
-  await canvas.findByRole('region', { name: '进行中的 Coordinator' }, LONG);
+  await userEvent.click(canvas.getByRole('link', { name: '首页' }));
+  await canvas.findByRole('heading', { name: '首页' }, LONG);
   await waitFor(() => expect(stream.state).toBe('open'), LONG);
   await lose();
   await recover();

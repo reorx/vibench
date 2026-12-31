@@ -19,5 +19,12 @@ export const workerInput: WorkerComposer = {
  * and log, with no look registered (the package's own looks run on its own events).
  */
 export function testCtx(w: { host: CoordinatorsHost }): Ctx {
-  return { ...makeCtx(w.host), kick: () => {}, changed: () => {}, router: undefined as never, clocks: [] } as Ctx;
+  return {
+    ...makeCtx(w.host),
+    kick: () => {},
+    changed: () => {},
+    router: undefined as never,
+    clocks: [],
+    hostClocks: [],
+  };
 }

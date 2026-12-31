@@ -86,10 +86,30 @@ export function changeable({ status, answeredBy }: CoordinatorQuestion): boolean
   return status === 'answered' && answeredBy === 'deputy';
 }
 
+/** Under this the deputy is not sure of what it chose: said wherever its choice is, and listed first. */
+export const SURE = 70;
+export const isUnsure = (question: CoordinatorQuestion): boolean =>
+  changeable(question) && (question.deputy?.sure ?? 100) < SURE;
+
+/** The deputy sent it back to be asked again: it said nothing of a backup, a rehearsal or a way back. */
+export const isReturned = ({ status, deputy }: CoordinatorQuestion): boolean =>
+  status === 'cancelled' && deputy?.state === 'returned';
+
+/** What a Question sent back lacked, and the number it was asked again under, among `questions`. */
+export function returnedWords(question: CoordinatorQuestion, questions: readonly CoordinatorQuestion[] = []): string {
+  const missing = (question.deputy?.missing ?? question.cancelReason ?? '').replace(/。$/, '');
+  const again = questions.find(({ deputy }) => deputy?.again === question.n);
+  return [missing, again && `补上后重新问了 Q${again.n}`].filter(Boolean).join('。');
+}
+
+/** It only looked, for the user or by itself: it decided nothing, and the Question was the user's all along. */
+const onTrial = (deputy: CoordinatorQuestion['deputy']): boolean => !!deputy?.look && deputy.state !== 'judging';
+
 /** What the deputy made of a Question that is still open; null when it never had it. */
 export function deputyWords(question: CoordinatorQuestion): string | null {
   const { status, deputy } = question;
-  if (status !== 'open' || !deputy || deputy.state === 'decided') return null;
+  if (status !== 'open' || !deputy || deputy.state === 'decided' || deputy.state === 'returned') return null;
+  if (onTrial(deputy)) return null;
   if (deputy.state === 'judging') return 'deputy 在看';
   return deputy.why ? `留给你定：${deputy.why}` : 'deputy 没看成，等你定';
 }
@@ -101,18 +121,22 @@ function overruled({ status, answeredBy, answer, deputy, recommend }: Coordinato
 }
 
 /** What the deputy made of a Question, on its detail: it stays there once the user answered. */
-export function deputyNote(question: CoordinatorQuestion): { words: string; why: string | null } | null {
+export function deputyNote(
+  question: CoordinatorQuestion,
+  questions: readonly CoordinatorQuestion[] = [],
+): { words: string; why: string | null } | null {
   const { status, deputy, recommend } = question;
+  if (isReturned(question)) return { words: 'deputy 退回', why: returnedWords(question, questions) };
   if (deputy?.state === 'decided') {
     const words = `deputy ${changeable(question) ? '选了' : '原来选了'} ${optionWords(question, recommend)}`;
-    return { words, why: deputy.why };
+    return { words, why: deputy.why ?? null };
   }
   if (status === 'open') return isJudging(question) ? { words: 'deputy 在看', why: null } : leftNote(deputy);
   return deputy?.state === 'left' ? leftNote(deputy) : null;
 }
 
 function leftNote(deputy: CoordinatorQuestion['deputy']) {
-  if (!deputy) return null;
+  if (!deputy || onTrial(deputy)) return null;
   return deputy.why ? { words: 'deputy 留给你定', why: deputy.why } : { words: 'deputy 没看成', why: null };
 }
 
@@ -136,11 +160,16 @@ type DecidedEvent = Extract<
   { event: 'question_decided' }
 >;
 
-/** What the deputy did with a group, after its name: 「替你选了 Q1；Q2、Q3 留给你」. */
-export function decidedLine({ decided, left }: Pick<DecidedEvent, 'decided' | 'left'>): string {
+/** What the deputy did with a group, after its name: 「替你选了 Q1；Q2、Q3 留给你」, 「退回 Q4：没写怎么退回」. */
+export function decidedLine({ decided, left, returned = [] }: Omit<DecidedEvent, 'event' | 'group'>): string {
   const ids = (numbers: number[]) => numbers.map((n) => `Q${n}`).join('、');
-  const rest = left.length > 0 ? `；${ids(left)} 留给你` : '';
-  return `替你选了 ${ids(decided.map(({ n }) => n))}${rest}`;
+  return [
+    decided.length > 0 && `替你选了 ${ids(decided.map(({ n }) => n))}`,
+    ...returned.map(({ n, missing }) => `退回 Q${n}：${missing.replace(/。$/, '')}`),
+    left.length > 0 && `${ids(left)} 留给你`,
+  ]
+    .filter(Boolean)
+    .join('；');
 }
 
 /** Some of it can still be answered: those the deputy has count too. */
@@ -251,7 +280,7 @@ export function proposalOf(
 
 /** Where one proposed Question stands, on the read-only list. */
 export function proposedState(question: CoordinatorQuestion): string {
-  if (question.status === 'cancelled') return '已取消';
+  if (question.status === 'cancelled') return closedWords(question, false)!;
   return question.status === 'proposed' ? '还没发给你' : '已发给你';
 }
 
@@ -305,9 +334,18 @@ export function answerRange(links: readonly string[]): string {
   return refs.length > 1 && runsOn ? `${refs[0]}–${refs.at(-1)}` : refs.join('、');
 }
 
+/** What the Questions of `links` ask, the first line of each, one after another; empty while none of them is read. */
+export function questionsAsked(links: readonly string[], questions: readonly CoordinatorQuestion[]): string {
+  return links
+    .flatMap((link) => questions.find(({ n }) => n === questionNumber(link)) ?? [])
+    .map(({ question }) => firstLine(question))
+    .join(' ');
+}
+
 /** What the group card writes after a Question that can no longer be answered; null while it can. */
 export function closedWords(question: CoordinatorQuestion, ended: boolean): string | null {
-  if (question.status === 'cancelled') return '已取消';
+  if (isReturned(question)) return 'deputy 退回';
+  if (question.status === 'cancelled') return question.cancelledBy === 'user' ? '你已取消' : '已取消';
   if (question.status === 'skipped') return '没回答';
   if (question.status !== 'answered') return ended ? 'end 时还没回答' : null;
   const { option, text } = question.answer ?? {};
@@ -326,6 +364,7 @@ export function closedWords(question: CoordinatorQuestion, ended: boolean): stri
  */
 export function cancelWords(question: CoordinatorQuestion): string | null {
   if (question.status !== 'cancelled') return null;
+  if (isReturned(question)) return returnedWords(question);
   if (question.cancelledBy === 'system')
     return question.forWorker ? `你直接对 ${question.forWorker} 说了话，程序取消了这个问题` : '程序取消了这个问题';
   return question.cancelReason;
@@ -336,10 +375,10 @@ export function cancelWords(question: CoordinatorQuestion): string | null {
 // at one time; Questions a Worker proposed and the Coordinator has not sent are a group too.
 
 /**
- * Where a Question stands; `judging`, `decided`: the deputy has it, or took it; `left`, `unsent`: it was still
- * open, or not sent, when the Coordinator ended.
+ * Where a Question stands; `judging`, `decided`, `returned`: the deputy has it, took it, or sent it back; `left`,
+ * `unsent`: it was still open, or not sent, when the Coordinator ended.
  */
-export type QuestionState = CoordinatorQuestion['status'] | 'judging' | 'decided' | 'left' | 'unsent';
+export type QuestionState = CoordinatorQuestion['status'] | 'judging' | 'decided' | 'returned' | 'left' | 'unsent';
 
 export const STATE_WORDS: Record<QuestionState, string> = {
   open: '等你回答',
@@ -347,6 +386,7 @@ export const STATE_WORDS: Record<QuestionState, string> = {
   proposed: '还没发给你',
   answered: '已答',
   decided: 'deputy 选的',
+  returned: 'deputy 退回的',
   left: 'end 时还没回答',
   unsent: 'end 时还没发给你',
   skipped: '没回答',
@@ -359,6 +399,7 @@ const PRESSING = Object.keys(STATE_WORDS) as QuestionState[];
 export function questionState(question: CoordinatorQuestion, ended: boolean): QuestionState {
   const { status } = question;
   if (changeable(question)) return 'decided';
+  if (isReturned(question)) return 'returned';
   if (!ended) return isJudging(question) ? 'judging' : status;
   return status === 'open' ? 'left' : status === 'proposed' ? 'unsent' : status;
 }
@@ -470,7 +511,8 @@ function resultWords(question: CoordinatorQuestion, ended: boolean): string {
   if (state === 'open' || state === 'judging')
     return [deputyWords(question) ?? STATE_WORDS.open, forWorker && `来自 ${forWorker}`].filter(Boolean).join(' · ');
   if (state === 'proposed') return forWorker ? `${STATE_WORDS.proposed} · ${forWorker} 提的` : STATE_WORDS.proposed;
-  if (state === 'cancelled') return [STATE_WORDS.cancelled, cancelWords(question)].filter(Boolean).join(' · ');
+  if (state === 'cancelled' || state === 'returned')
+    return [closedWords(question, ended), cancelWords(question)].filter(Boolean).join(' · ');
   return state === 'unsent' ? STATE_WORDS.unsent : closedWords(question, ended)!;
 }
 
@@ -526,6 +568,8 @@ export function groupPreview(
   };
 }
 
+const CANCELLED_BY: Record<string, string> = { user: '你已取消', system: '程序取消', deputy: 'deputy 退回' };
+
 export interface QuestionStep {
   words: string;
   /** Null while the time is not known. */
@@ -580,9 +624,10 @@ export function questionSteps(
     });
   }
   const cancelled = questions.filter(({ status }) => status === 'cancelled');
-  for (const [by, off] of Map.groupBy(cancelled, ({ cancelledBy }) => cancelledBy)) {
+  for (const off of Map.groupBy(cancelled, (q) => q.cancelledBy + '/' + q.statusSince).values()) {
+    const by = off[0]!.cancelledBy;
     over.push({
-      words: `${by === 'system' ? '程序取消' : 'Coordinator 取消'}${which(off)}`,
+      words: `${CANCELLED_BY[by ?? ''] ?? 'Coordinator 取消'}${which(off)}`,
       at: latest(off),
       why: null,
       go: null,

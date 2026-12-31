@@ -8,7 +8,7 @@ The page was not submitted. Change these and submit again:
 A1-1. Refer to it by this ID in your reply.
 The page has 2 done, 1 not done (C8), 1 not checked (C6), 2 for the user to judge (C5, C7).
 Not opened since they last changed: c1-now.png, b.png, n.png. Open them, and submit again if anything is off.
-The page tells the user what is still so when your turn ends.
+The page tells the user which pictures are still unopened when your turn ends.
 
 ---
 
@@ -40,10 +40,10 @@ The user commented on C5 in A1-1. A1-2 has no C5.
 If the item is still there under another id, give it back the old one and submit again.
 C7 was for the user to judge in A1-1, and nothing they wrote on that page mentions it. Unless it no longer applies, keep it for them to judge under the same id and submit again.
 Not opened since they last changed: c1-now.png, b.png, n.png. Open them, and submit again if anything is off.
-The page tells the user what is still so when your turn ends.
+The page tells the user which pictures are still unopened when your turn ends.
 
 ---
 
-[System: LGTM on A1-2]
+[System: the user read A1-2 and had no comments]
 
 [System: Listed as not done on A1-2: C8 “手机上的样子”.]

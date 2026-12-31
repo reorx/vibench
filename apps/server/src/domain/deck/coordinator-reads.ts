@@ -1,22 +1,27 @@
 import {
   crdCoordinators as c,
-  crdEntries,
+  crdEntries as e,
+  crdReadMarks,
   crdWorkerSessions as registrations,
   crdWorkers,
   DEFAULTS,
   deputyUnseenOf,
   featureOn,
-  notDeputy,
+  notProgramWorker,
   routerRowNeedsUser,
   workerIsWorking,
+  workerState,
 } from '@vibench/coordinator';
-import type { DeckAttentionRow, DeckCoordinatorRef, DeckCoordinatorRow, DeckIssueRef } from '@vibench/http';
-import { and, desc, eq, exists, gt, inArray, lte, or, sql, type SQL } from 'drizzle-orm';
+import type { DeckAttentionRow, DeckCoordinatorRef, DeckCoordinatorRow, DeckIssueRef, DeckPhase } from '@vibench/http';
+import { asReplicaSessions } from '@vibench/sessions';
+import { and, desc, eq, gt, inArray, lte, or, sql, type SQL } from 'drizzle-orm';
 import type { Tx } from '../../db/client.ts';
 import { coordinatorIssues as links, issues, projects } from '../../db/schema.ts';
-import { attentionByCoordinator, routerSummary } from '../coordinator-views.ts';
+import { attentionByCoordinator, routerSummary, threadActivity } from '../coordinator-views.ts';
 import { runnableSessionFacts } from '../issue-sessions/replica-work.ts';
 import { liveProjects } from '../live-projects.ts';
+
+const PROGRESS_LENGTH = 280;
 
 function sources(tx: Tx, where?: SQL) {
   return tx
@@ -32,8 +37,10 @@ function sources(tx: Tx, where?: SQL) {
       createdAt: c.createdAt,
       endedAt: c.endedAt,
       features: c.features,
-      autopilotSince: c.autopilotSince,
+      autopilotLevel: c.autopilotLevel,
       noticeMute: c.noticeMute,
+      settledReply: c.settledReply,
+      progress: sql<string | null>`substr(${c.summary}, 1, ${PROGRESS_LENGTH})`,
       // Not the snapshot itself, which is long.
       quotaRules: sql<number | null>`json_array_length(${c.preference}, '$.quotaAlerts')`,
     })
@@ -103,6 +110,7 @@ function workers(tx: Tx, ids: string[], failureCap: number) {
         id: w.coordinatorId,
         streak: w.failStreak,
         registration: registrations,
+        stoppedAt: sql<string | null>`coalesce(${asReplicaSessions.quietSince}, ${asReplicaSessions.endedAt})`,
       })
       .from(w)
       .leftJoin(
@@ -116,31 +124,81 @@ function workers(tx: Tx, ids: string[], failureCap: number) {
           ),
         ),
       )
-      .where(and(inArray(w.coordinatorId, batch), eq(w.status, 'active'), notDeputy()))
+      .leftJoin(asReplicaSessions, eq(asReplicaSessions.id, registrations.sessionId))
+      .where(and(inArray(w.coordinatorId, batch), eq(w.status, 'active'), notProgramWorker()))
       .all(),
   );
   const facts = runnableSessionFacts(
     tx,
     active.flatMap((row) => (row.registration ? [row.registration.sessionId] : [])),
   );
-  const counts = new Map<string, { activeWorkerCount: number; workingWorkerCount: number }>();
-  for (const { id, registration, streak } of active) {
-    const count = counts.get(id) ?? { activeWorkerCount: 0, workingWorkerCount: 0 };
+  const counts = new Map<string, WorkerCounts>();
+  for (const { id, registration, streak, stoppedAt } of active) {
+    const count = counts.get(id) ?? noWorkers();
     count.activeWorkerCount++;
     const state = registration && facts.get(registration.sessionId);
-    if (registration && state && workerIsWorking(registration, state, streak, failureCap)) count.workingWorkerCount++;
+    if (registration && state && workerIsWorking(registration, state, streak, failureCap)) {
+      count.workingWorkerCount++;
+      const { since } = workerState(state, registration.startedAt);
+      if (count.workingSince === null || since < count.workingSince) count.workingSince = since;
+    } else count.stoppedAt = later(count.stoppedAt, stoppedAt);
     counts.set(id, count);
   }
   return counts;
 }
 
-function references(tx: Tx, rows: Source[], failureCap: number = DEFAULTS.workerFailureCap) {
-  const events = attention(tx, rows);
-  const counts = workers(
-    tx,
-    rows.map((r) => r.id),
-    failureCap,
-  );
+interface WorkerCounts {
+  activeWorkerCount: number;
+  workingWorkerCount: number;
+  /** The earliest start of those at work. */
+  workingSince: string | null;
+  /** The latest stop of the others, those that died included. */
+  stoppedAt: string | null;
+}
+
+const noWorkers = (): WorkerCounts => ({
+  activeWorkerCount: 0,
+  workingWorkerCount: 0,
+  workingSince: null,
+  stoppedAt: null,
+});
+
+/**
+ * When a Worker's turn last ended, by the Thread: one is often archived soon after its work is done. Not by the
+ * sessions of all that ever were, which a long Coordinator has hundreds of.
+ */
+function lastTurnEnds(tx: Tx, ids: string[]) {
+  const last = tx
+    .select({ at: e.at })
+    .from(e)
+    .where(and(eq(e.coordinatorId, c.id), eq(e.kind, 'worker.turn_end')))
+    .orderBy(desc(e.seq))
+    .limit(1);
+  const rows = tx.select({ id: c.id, at: sql<string | null>`${last}` }).from(c).where(inArray(c.id, ids)).all();
+  return new Map(rows.map(({ id, at }) => [id, at]));
+}
+
+const later = (a: string | null, b: string | null) => (a === null || (b !== null && b > a) ? b : a);
+
+interface PhaseFacts {
+  attention: readonly { since: string }[];
+  workingSince: string | null;
+  lastUserAt: string;
+  stoppedAt: string | null;
+}
+
+/** The first that holds. What waits for the user goes before work: a Worker can be at work beside it. */
+export function coordinatorPhase({ attention, workingSince, lastUserAt, stoppedAt }: PhaseFacts): DeckPhase {
+  if (attention.length) return { kind: 'waiting', since: attention.map((event) => event.since).sort()[0]! };
+  if (workingSince !== null) return { kind: 'working', since: workingSince };
+  return { kind: 'idle', since: later(lastUserAt, stoppedAt)! };
+}
+
+function references(
+  rows: Source[],
+  events: ReturnType<typeof attention>,
+  counts: ReturnType<typeof workers>,
+) {
   return new Map(
     rows.map((row) => [
       row.id,
@@ -156,6 +214,13 @@ function references(tx: Tx, rows: Source[], failureCap: number = DEFAULTS.worker
       } satisfies DeckCoordinatorRef,
     ]),
   );
+}
+
+function facts(tx: Tx, rows: Source[], failureCap: number = DEFAULTS.workerFailureCap) {
+  const ids = rows.map((r) => r.id);
+  const events = attention(tx, rows);
+  const counts = workers(tx, ids, failureCap);
+  return { events, counts, refs: references(rows, events, counts) };
 }
 
 /** At most a page of Issues, or one drawer. Check project equality even for imported data. */
@@ -174,7 +239,7 @@ export function linkedCoordinators(tx: Tx, ids: string[], includeEnded: boolean,
     .all()
     .filter((link) => includeEnded || link.status === 'open');
   const rows = batches([...new Set(pairs.map((p) => p.id))], (batch) => sources(tx, inArray(c.id, batch)));
-  const refs = references(tx, rows, failureCap);
+  const { refs } = facts(tx, rows, failureCap);
   for (const [issueId, group] of Map.groupBy(pairs, (p) => p.issueId))
     byIssue.set(
       issueId,
@@ -208,28 +273,14 @@ function linkedIssues(tx: Tx, ids: string[]) {
   return byCoordinator;
 }
 
-function threadSummaries(tx: Tx, ids: string[]) {
-  // Two index lookups for each Coordinator, however long its Thread is. Activity on Home follows seq, even when the
-  // clock moved backwards. The project watermark instead uses max(at).
-  const e = crdEntries;
-  const own = eq(e.coordinatorId, c.id);
-  const rows = batches(ids, (batch) =>
-    tx
-      .select({
-        id: c.id,
-        at: sql<string | null>`${tx.select({ at: e.at }).from(e).where(own).orderBy(desc(e.seq)).limit(1)}`,
-        started: sql<number>`${exists(
-          tx
-            .select({ seq: e.seq })
-            .from(e)
-            .where(and(own, eq(e.kind, 'user.message'))),
-        )}`,
-      })
-      .from(c)
-      .where(inArray(c.id, batch))
-      .all(),
-  );
-  return new Map(rows.map((row) => [row.id, row]));
+function readSeqs(tx: Tx, ids: string[], user: string) {
+  const { coordinatorId: id, seq } = crdReadMarks;
+  const rows = tx
+    .select({ id, seq })
+    .from(crdReadMarks)
+    .where(and(inArray(id, ids), eq(crdReadMarks.user, user)))
+    .all();
+  return new Map(rows.map((row) => [row.id, row.seq]));
 }
 
 /** user: whose marks count; without one, nothing of a user is in it. */
@@ -256,10 +307,12 @@ export function coordinatorRows(
       ),
     ),
   );
-  const refs = references(tx, selected, failureCap);
+  const { refs, events, counts } = facts(tx, selected, failureCap);
   const ids = selected.map((r) => r.id);
   const issuesById = linkedIssues(tx, ids);
-  const threads = threadSummaries(tx, ids);
+  const threads = new Map(batches(ids, (batch) => [...threadActivity(tx, batch)]));
+  const ended = new Map(batches(ids, (batch) => [...lastTurnEnds(tx, batch)]));
+  const read = user === undefined ? null : new Map(batches(ids, (batch) => [...readSeqs(tx, batch, user)]));
   const unseen = user === undefined ? null : new Map(batches(ids, (batch) => [...deputyUnseenOf(tx, batch, user)]));
   const rows: DeckCoordinatorRow[] = selected.map((row) => ({
     ...refs.get(row.id)!,
@@ -268,14 +321,26 @@ export function coordinatorRows(
     createdAt: row.createdAt,
     endedAt: row.endedAt,
     issues: issuesById.get(row.id) ?? [],
-    started: !!threads.get(row.id)?.started,
-    lastActivityAt: threads.get(row.id)?.at ?? null,
+    started: threads.get(row.id)!.started,
+    lastActivityAt: threads.get(row.id)!.at,
+    lastUserAt: threads.get(row.id)!.lastUserAt,
     quotaAlerts: row.quotaRules ? (featureOn(row, 'quota_alerts') ? 'on' : 'off') : null,
-    autopilot: row.autopilotSince !== null,
+    autopilot: row.autopilotLevel !== 'off',
     noticeMute: row.noticeMute,
     deputyUnseen: unseen && (unseen.get(row.id) ?? 0),
+    phase:
+      row.status === 'ended'
+        ? null
+        : coordinatorPhase({
+            attention: events.get(row.id) ?? [],
+            workingSince: counts.get(row.id)?.workingSince ?? null,
+            lastUserAt: threads.get(row.id)!.lastUserAt,
+            stoppedAt: later(counts.get(row.id)?.stoppedAt ?? null, ended.get(row.id) ?? null),
+          }),
+    unread: read !== null && row.settledReply !== null && (read.get(row.id) ?? 0) < row.settledReply.seq,
+    progress: row.progress,
   }));
-  const time = (r: DeckCoordinatorRow) => r.endedAt ?? r.lastActivityAt ?? r.createdAt;
+  const time = (r: DeckCoordinatorRow) => r.endedAt ?? r.lastUserAt;
   rows.sort(
     (a, b) =>
       Number(a.state === 'ended') - Number(b.state === 'ended') ||

@@ -7,7 +7,7 @@ import { storyRouter } from '@/storybook/route.ts';
 import { server } from '@/storybook/runtime.ts';
 import { PANEL_ID, panelWorld } from '@/storybook/scenes/coordinator-panel.ts';
 import { AGY, RECAP_ID, recapWorld } from '@/storybook/scenes/coordinator-recap.ts';
-import { CoordinatorsPage } from './CoordinatorsPage.tsx';
+import { CoordinatorPage } from './CoordinatorPage.tsx';
 
 // Recap（kb/docs/coordinator/ui/02-work.md「Recap」）：点按钮先确认从哪里开始、以前的那几张、在输入框打 `/`、消息线上的
 // 卡片。场景照 kb/plans/2026-12-16-recap.html「界面」里的那段记录。
@@ -15,10 +15,10 @@ import { CoordinatorsPage } from './CoordinatorsPage.tsx';
 const meta = {
   title: 'Coordinator/Recap',
   id: 'coordinator-recap',
-  component: CoordinatorsPage,
+  component: CoordinatorPage,
   parameters: { url: paths.coordinator(RECAP_ID), world: recapWorld() },
   globals: { viewport: { value: 'wide', isRotated: false } },
-} satisfies Meta<typeof CoordinatorsPage>;
+} satisfies Meta<typeof CoordinatorPage>;
 
 export default meta;
 type Story = StoryObj<typeof meta>;
@@ -35,7 +35,7 @@ const cards = () => body().findAllByRole('region', { name: 'Recap' });
 const sends = () => server.coordinatorWrites.filter(({ call }) => call === 'send');
 const sent = (text: string) => ({ call: 'send', id: RECAP_ID, text });
 const fits = () => {
-  for (const element of document.querySelectorAll('.crd, .crd .scroll, .crd .center, .recap, .rc-pop'))
+  for (const element of document.querySelectorAll('.crd:not(.sb), .crd .scroll, .crd .center, .recap, .rc-pop'))
     expect(element.scrollWidth).toBeLessThanOrEqual(element.clientWidth + 1);
 };
 /** Every line is a bullet; only a lead in 「还在做的」 is bold; a time is pressed without being underlined. */

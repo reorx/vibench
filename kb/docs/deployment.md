@@ -1,6 +1,6 @@
 ---
 created: 2026-09-29
-updated: 2026-12-26
+updated: 2026-12-29
 tags:
   - deploy
   - live
@@ -89,6 +89,8 @@ live 是安装版，根目录是 `~/.vibench`，代码在 `versions/<版本>/`�
 
 做完的删掉，整节做完就删整节。
 
+- **首次装含一小时回收的版本前**，先按[装机前的只读名单](../plans/2026-12-29-worktree-recycle/index.md#装机前的只读名单)生成名单给用户看。名单按装机后一小时预计到期的范围生成。启动时已经到期的记录会留约一小时再自动清理。装机后按 `kb/next-up.md` 核对。
+
 升级由后台更新程序做、升级前复制设备库，这两样 2026-12-25 升到 1.4.0 时第一次在 live 上走，都正常。
 
 - **在测试机的长期安装上还有四步没走。** 1.4.0 公开之前不走（2026-12-24 定的），以后补做时照这里。 开发时的走查（2026-12-24）在沙箱里做，后台服务和 Agent 都是替身，这四样看不到。测试机上要先装着带这套流程的版本，再往上升一版；走之前先问用户，并确认没有远程测试在跑。
@@ -139,6 +141,8 @@ live 是安装版，根目录是 `~/.vibench`，代码在 `versions/<版本>/`�
 备份盘上的旧归档树保持原位；它是明文 exFAT，包含敏感业务数据。主机的 relay 身份文件没有自动离机副本，数据库恢复不能代替身份恢复。搬动根目录或恢复归档时不要跟随所有符号链接复制，以免把整盘归档拷回来。
 
 ## 命令
+
+在主机会话外运行 `vibench worktree scan [--json]`，立即检查各设备登记的 Coordinator worktree。默认只读。`vibench worktree scan --apply [--json]` 重新检查全部并删除符合自动回收条件的目录和分支，先保存 `tmp/`，其他被忽略的文件会丢失。两种命令遇到无法检查的记录都会列出原因，退出码非零。只走本机运行中的 Server 的 owner socket。
 
 本机管理统一用 `~/.vibench/bin/vibench`；下文的 `vibench` 都指这份已安装的程序。以下命令默认在会话外使用，会话内的例外见「入口与配置」。
 
@@ -625,6 +629,7 @@ CLI 把整个升级交给后台更新程序，先打印安装目录下的 `logs/
 - 没有配对凭据时，`start`、`enable`、`restart` 指明 `dispatcher` 会在确认和停服务前退出（退出码 1），提示运行 `vibench setup`。不写服务时只启动 Server，退出码 0，`restart` 仍先停两个服务。指定 `server`、停止和禁用不受影响。
 - **退避**：（连续短命时 5、10、20…封顶 300 秒），记录在 `run/restart/<服务>`；主动停止、重启、注销不算自动重启。每次启动的结果在 `run/boot/<服务>.json`。Dispatcher 启动前等 Server 的 `/healthz`（最多 `service.health_seconds`）和配了的 Claude 代理端口（最多 `service.proxy_wait_seconds`），超时都照常启动。
 - **环境是白名单**：Server 只有 `HOME USER LOGNAME PATH TMPDIR LANG LC_*` 和 `config.toml` 翻出的变量；Dispatcher 再加 `SHELL SSH_AUTH_SOCK`、`agent_env.*`、非默认根目录时的 `VIBENCH_HOME`。终端里的 `VIBENCH_*`、`CLAUDE*`、`NODE_*` 进不去。
+  - Dispatcher 自己启动后还会给子进程补上终端里的路径和语言设置，见[会话里的终端变量](dispatcher-internals.md#会话里的终端变量)。已运行的会话恢复为新进程时也会用到。
 - **隐私权限（实测）**：`vibench status` 显示本机 Dispatcher 上报的授权主体和建议检查的项目，`status --json` 的 `permissionHolder` 给出 name、path、bundleId，没查到时为 null。旧安装可能记在 `~/.vibench/bin/vibench` 名下。Agent 配置（`~/.claude`、`~/.codex`）或项目里有指向 iCloud 云盘、外接盘的路径时，Agent 会一直卡住等授权；要先给 `vibench` 授权（系统设置 → 隐私与安全性）。同团队签名的包升级后授权还在（P3a 在 Orbit 上实测；2026-11-15 Atlas 的第一次日常发布也实测：升级后 Dispatcher 起来时 `bin/vibench` 申请 iCloud 云盘，按已有授权直接放行，没有弹窗；同日第二次发布 6a5dbed2 之后连授权请求都没有，Agent 检查照常通过），换团队的包 `vibench upgrade` 会拒绝。
 
 ### 无人值守
@@ -700,7 +705,7 @@ LaunchAgent 只在图形登录后加载，所以开机自启要靠自动登录�
 pnpm release prepare [--ref <提交>] [--notes <文件>] [--minor]
 ```
 
-它只读线上，检查约 20 秒。问题一次列全。有一处没解决就不留下版本提交和标签，改好重跑同一条命令。代码在 `deploy/release/prepare.ts`。
+先检查这台 Mac 上托管检查要用的浏览器。缺了就停下，按提示补装。通过后只读线上，检查约 20 秒，问题一次列全。有一处没解决就不留下版本提交和标签，改好重跑同一条命令。代码在 `deploy/release/prepare.ts`。
 
 **性能对比**在版本提交就位后再跑一次。约 2.5 GiB 的 live 库实测用时约 27 秒，其中放大和复测约 8 秒，机器忙时可能要几分钟。只读 live，在去掉凭据的临时副本上量，结束就删。没有 live 库、CI、`VIBENCH_RELEASE_REPO` 试运行或工作区的 Server 和依赖代码与版本提交不同时会说明跳过。跳过、量测失败、超过 5 分钟或变慢都不拦发布。
 
@@ -765,8 +770,8 @@ pnpm release public X.Y.Z --confirm <树前 12 位>
 | `X.Y.Z 已公开，手机网页已经切换，还没有从外面装成功过` | 用户已经能更新到这一版 | 马上查安装为什么不通，修好后重跑。修不好就「撤回」 |
 | `X.Y.Z 已公开，…，还有一步没做完` | 用户不受影响 | 重跑它打印的命令 |
 
-- **停在「建 GitHub 草稿」，上面写着 `EOF`**：连 GitHub 断线。建草稿不自动重试，先看 `gh release list` 里没有这一版的草稿，再运行它打印的命令。又断就看是不是环境变量里的代理端口不稳：`curl --noproxy '*' https://api.github.com/zen` 连着十次都通的话，在这一条命令前去掉 `HTTPS_PROXY`、`HTTP_PROXY` 和小写的两个。2026-12-25 公开 1.4.0 时这样停过两次。
-- **停在「托管检查」，失败的都是 `hosted-push.test.ts`，写着 `Executable doesn't exist at …/ms-playwright/chromium-…`**：这台 Mac 上测试用的完整 Chromium 没了，多半是清过浏览器缓存，别的会话只装回自己要的几种。在主 checkout 的 `apps/e2e` 里运行 `PLAYWRIGHT_SKIP_BROWSER_GC=1 pnpm exec playwright install chromium`（182 MB，十几秒），单跑 `pnpm test:hosted test/hosted-push.test.ts`（约 1 分钟）过了，再重跑原来的发布命令。检查会整个重来。2026-12-25 公开 1.5.0 时这样停过一次。问用户什么时候发布之前，先看 `ls ~/Library/Caches/ms-playwright` 里有没有 `chromium-<数字>`。
+- **建 GitHub 草稿时断线（如 `EOF`）**。脚本会先查这一版的草稿和公开版本。查到就核对后接着做。列表可能有延迟，等半分钟仍查不到才再建，连第一次最多建 3 次。读不到列表就停下。停下后等网络恢复，核对 `gh release list`，再运行脚本打印的命令。反复断线时检查代理。2026-12-25 公开 1.4.0 时，去掉命令环境里的 `HTTPS_PROXY`、`HTTP_PROXY` 和小写的两个后恢复。
+- **托管检查缺少可执行的 Playwright 浏览器**。`pnpm release prepare` 和 `deploy_all.sh`（含 `--dry-run`）按目标提交锁定的版本，检查完整 Chromium、无头 shell 和 WebKit。只升级本机时按计划检查，跳过的测试不要求装浏览器。同一提交通过全部检查后接着发布时也不用补装。缺了就从仓库根目录运行提示里的命令，例如 `PLAYWRIGHT_SKIP_BROWSER_GC=1 pnpm --dir apps/e2e exec playwright install chromium webkit`，再重跑原命令。
 - 没做完也可以不管它，直接准备下一版：上一版按 app 站正在提供的那一版算。
 - live 比要公开的版本新、或者同一个版本号的提交不同时，`deploy_all.sh` 拒绝，重新 `prepare`。
 - 公开后发现有问题：改好再发下一版。等不及就「撤回」。
@@ -962,7 +967,7 @@ pnpm release step <步骤> 1.3.0 [--dir <候选目录>]
 - **附件**是主安装包、`release.json`、`install.sh`、`SHA256SUMS` 四个。`release.yml` 打的另带六个设备程序，共十个，不带 Intel Mac 的程序时是八个。`SHA256SUMS` 列出除它自己以外的全部。公开前少一个、多一个或摘要不对都会拒绝。公开后只会多出 GitHub 附加的设备程序和它们的 JSON（见「设备程序」），这些不算多余，别的仍然拒绝。
 - 步骤之间只靠候选目录（默认 `tmp/release/<版本>/`），里面不写本机路径，可以整个搬到另一台机器接着做。文件被改过就拒绝。同一个目录里换另一个包也拒绝，要换目录或先删掉旧的。
 - 标签要是轻量标签，直接指向提交。
-- **连不上 GitHub 或 app 站**时只报「连不上」，不再往下比较。只读的请求先自动重试 3 次。上传断了自动重试 4 次，共等不到 4 分钟，每次从断的那个文件重新传。建草稿、推送和公开不自动重试，因为断线时可能已经做成了，网络恢复后重跑同一条命令，它会先看做到了哪里。
+- **连不上 GitHub 或 app 站**时只报「连不上」，不再往下比较。只读的请求先自动重试 3 次。上传断了自动重试 4 次，共等不到 4 分钟，每次从断的那个文件重新传。建草稿断线先查再试，见「停在一半时」。推送和公开不自动重试，网络恢复后重跑同一条命令，它会先看做到了哪里。
 - `draft`、`upload`、`public` 做完后，会等到 GitHub 上读得到这次的改动才算完成，最多半分钟：它的列表可能晚几秒。
 - 出错退出 1，原因在标准错误。`verify` 的输出另有 `compatibility`（给人看的一行）和 `rollbackNeedsSnapshot`：Server 的库或设备的会话库有一个迁移数变了，退回就要换回升级前的数据。上一版没记录会话库的迁移数时（1.3.1 及更早）按要换算。
 - `VIBENCH_RELEASE_REPO=<owner/name>` 把 GitHub 换成另一个仓库，只用来试跑到公开为止，见「在测试仓库上试跑」。设了它 `deploy` 会拒绝，`tag`、`stable` 和 `withdraw` 也不能用，`switch-app` 只能加 `--dry-run`。
@@ -1016,7 +1021,9 @@ pnpm release switch-app 1.3.0
 
 ### Discord 公告
 
-**每一个正式版公开后都自动发一条**，用户 2026-12-25 定的，不再把几版合成一条。`release public` 和 `switch-app` 发官网时带上版本号，公布前核对通过后，`site-deploy.yml` 接着调用 `release-announce.yml`，任务名「Discord 公告」：再核对一次，从公开仓库的标签 `v<版本>` 取 `CHANGELOG.md`，渲染成公告，由 Vibench Release Bot 发到 `#announcements`，再推送给关注了这个频道的服务器。`deploy_all.sh --local-only` 不公开，也不发公告。`#general` 的通知仍然手动发。
+**每个正式版公开后，在 `#announcements` 和 `#general` 各发一份相同的公告。** 只有 `#announcements` 会推送给关注它的服务器。两个频道都不提及任何人，不需要另跑 `notify`。`deploy_all.sh --local-only` 不公开，也不发公告。
+
+`release public` 和 `switch-app` 发官网时带上版本号。公布前核对通过后，`site-deploy.yml` 接着调用 `release-announce.yml`，任务名「Discord 公告」。它再核对一次，从公开仓库的标签 `v<版本>` 取 `CHANGELOG.md`，由 Vibench Release Bot 发到两个频道。
 
 **文字在准备时给用户确认**：公告就是这一版的更新说明，`pnpm release prepare` 打印全文，和版本号一起给用户看。同意公开就包括原样发出，不再问第二次。要改字就在公开之前改更新说明，重新准备。单独看一版的全文：`mise exec -- node scripts/discord/cli.ts announce --version 1.3.0 --target public --dry-run`。
 
@@ -1024,7 +1031,7 @@ pnpm release switch-app 1.3.0
 
 **专用 Bot 还没启用时**，也就是私有仓库没有密钥 `DISCORD_RELEASE_BOT_TOKEN`，每一版都会这样，用下面第 3 种办法补。
 
-**怎么补**：先看运行页面上的报错，再选一种。哪一种都不会重复发，只差推送的只补推送：
+**补发前先看运行页面上的报错**，再选下面一种办法。脚本按频道查版本，只补缺少的消息或推送。只有一个频道发过且正文与这次不同，先核对更新记录。不要批量重跑旧版，原来只发过公告频道的版本会补到 `#general`。
 
 1. 在那次运行的页面点 **Re-run failed jobs**。它用的还是那次运行的代码，改过代码就用第 2 种。
 2. 单独触发，先只核对，变绿后把 `check` 改成 `false` 真的发。改过公告脚本时，`--ref` 换成推送了新代码的分支：
@@ -1033,10 +1040,10 @@ pnpm release switch-app 1.3.0
    gh workflow run release-announce.yml --repo reorx/vibench-full --ref source/v<版本> -f version=<版本> -f check=true
    ```
 
-3. GitHub 用不了时，在开发主机上用原来的 Vibench Bot 发，先加 `--check` 看一遍：
+3. 专用 Bot 启用前或 GitHub 用不了时，在开发主机上用原来的 Vibench Bot 发。把版本号换成刚公开的版本，确认输出列出两个频道、正文与批准的一致后，去掉 `--check` 再运行一次。
 
    ```sh
-   mise exec -- node scripts/discord/cli.ts announce --version 1.3.0 --target public --crosspost
+   mise exec -- node scripts/discord/cli.ts announce --version 1.7.1 --target public --crosspost --check
    ```
 
    它读所在检出的 `CHANGELOG.md`，那里没有这一版时用 `--changelog <文件>` 指定从公开标签取来的那份。
@@ -1294,7 +1301,7 @@ pnpm test:publish                                      # 发布事务、真实 C
 **上线条件**（都满足才能给官方服务加参数，缺一不开）：
 
 1. 外部 deploy 仓库给 `vibench-relay` unit 的启动参数加 `--host-limit 300`，仅首次启动写入数据库，之后以库里的值为准，去掉参数也不会放开。数据库没有这一行就是自建模式，**没有上限**，所以官方 unit 必须带它。
-2. 调查站已部署 `POST /access/admit`、`POST /access/capacity`（样例 `apps/relay/test/fixtures/admission-sync.json`，调查站侧测试读同一份）。没有这两个接口时，有关联的码一律回「暂时无法核对名额」，不消耗码，也不会入队。
+2. 调查站已部署 `POST /access/admit`、`POST /access/capacity`（样例 `apps/relay/test/fixtures/admission-sync.json`，调查站侧测试读同一份）。没有这两个接口时，有关联的码一律回「暂时无法核对名额」，不消耗码。
 3. 已按本节跑过隔离环境的 299 台并发、重启和备份恢复检查（见 `apps/relay/test/capacity.test.ts`）。
 
 **数据库**：上限和改动记录在 `capacity`、`capacity_changes` 两张表，迁移在启动事务里原地完成，**`user_version` 仍是 2**，快照读取器、发布冒烟和 6 小时备份都不用改。触发器让上限只能升不能降、行不能删。回退到没有这段代码的旧中转程序会丢掉上限，**不允许**；只回退到同样带上限的包。
@@ -1306,11 +1313,11 @@ relay-admin capacity show                          # {"enforced":true,"limit":30
 relay-admin capacity raise --from 300 --to 400     # 核对现值是 300，只增到 400
 ```
 
-`raise` 写的是目标值：重复执行同一条命令（现值已是 400）返回 `changed:false`，不会再加；现值既不是 `--from` 也不是 `--to` 时报 `capacity_conflict`，重新 `show` 再确认。没有减额、踢人和批量撤销命令。离线时用 `relay-admin --offline --db <库> capacity …`，在线进程占锁时会被拒绝。中转每次同步（约 10 秒）把上限和已用数告诉调查站，调查站据此通知排队的人。
+`raise` 写的是目标值：重复执行同一条命令（现值已是 400）返回 `changed:false`，不会再加；现值既不是 `--from` 也不是 `--to` 时报 `capacity_conflict`，重新 `show` 再确认。没有减额、踢人和批量撤销命令。离线时用 `relay-admin --offline --db <库> capacity …`，在线进程占锁时会被拒绝。中转每次同步（约 10 秒）把上限和已用数告诉调查站，调查站据此决定是否暂停新申请。问卷 v8 切换前后，按 `landing-design/publish/README.md`「切换与回退」核对 D1 历史排位、保留和在途通知，有未兑现承诺先暂停切换。先发兼容中转，再发客户端，最后以同版 action=all 切整站。
 
-**首次兑换的流程**：中转先在本地处理已用码，筛掉无效、已撤销、已过期的码（不联网），有关联的码再一次一个、最多等 8 秒向调查站核对本人能用空位还是入队，没有关联的手工码不问调查站，满了回「请联系维护者」。核对期间不开数据库事务，真正建主机时在 `redeem` 的立即事务里再查一次上限，所以无论哪个入口都绕不过。核对失败、超时、答复不合格一律回「暂时无法核对名额」，码不消耗，也不会谎称已入队；已有主机重连不经调查站。
+**首次兑换的流程**：中转先在本地处理已用码，筛掉无效、已撤销、已过期的码（不联网），有关联的码再一次一个、最多等 8 秒向调查站核对资格和空位（仅 admit 放行，full 或旧 queued 均拒绝），没有关联的手工码不问调查站，满了回「请联系维护者」。核对期间不开数据库事务，真正建主机时在 `redeem` 的立即事务里再查一次上限，所以无论哪个入口都绕不过。核对失败、超时、答复不合格一律回「暂时无法核对名额」，码不消耗；已有主机重连不经调查站。
 
-**恢复**：上限在备份里，随快照恢复。恢复旧快照后先 `capacity show`：如果快照比最近一次确认旧，现值会偏低，**偏低只是暂停新增**，核对后用 `raise` 重新确认到目标值；调查站可能已按更高的上限通知过一些人，他们暂时会遇到「已满」。库里没有这一行时（例如恢复的是加入本功能前的快照）要带 `--host-limit` 重新启动，否则按自建处理、不设上限，所以官方 unit 的参数不能去掉。存量主机多于上限时只暂停新增，不删除也不驱逐。
+**恢复**：上限在备份里，随快照恢复。恢复旧快照后先 `capacity show`：如果快照比最近一次确认旧，现值会偏低，**偏低只是暂停新增**，核对后用 `raise` 重新确认到目标值。库里没有这一行时（例如恢复的是加入本功能前的快照）要带 `--host-limit` 重新启动，否则按自建处理、不设上限，所以官方 unit 的参数不能去掉。存量主机多于上限时只暂停新增，不删除也不驱逐。
 
 ### 中转的备份与身份恢复
 

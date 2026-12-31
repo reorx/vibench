@@ -15,8 +15,8 @@
   opacity: 0.32;
 }
 /* The viewer lies outside the page, so the page's `inert` does not reach it. */
-body:has([data-leaving]) .rv-viewer { pointer-events: none; }
-body:has([data-leaving]) .rv-viewer > * { opacity: 0.32; }
+body:has([data-leaving]) :is(.rv-viewer, .mn-viewer > *) { pointer-events: none; }
+body:has([data-leaving]) :is(.rv-viewer, .mn-viewer > *) > * { opacity: 0.32; }
 
 /* Where content comes: quiet bars, the last at the foot, as the Thread opens at its end. */
 .wt { --wt: #e8e8e8; --wt-large: #eeeeee; }
@@ -49,6 +49,7 @@ body:has([data-leaving]) .rv-viewer > * { opacity: 0.32; }
 
 /* A file: the viewer's head, its number and name, and no more. */
 .rv-head.wt-file .f { margin-left: 0; padding-left: 0; border: 0; }
+.rv-head.wt-file .f::before { display: none; }
 .wt.wt-doc { width: 776px; max-width: 100%; margin: 26px auto; padding: 0 20px; box-sizing: border-box; }
 .wt-doc i { height: 12px; margin-bottom: 16px; }
 .wt-doc .wt-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 6px 0 26px; }
@@ -63,7 +64,7 @@ body:has([data-leaving]) .rv-viewer > * { opacity: 0.32; }
     .right > :not(.head),
     .right > .head > .bc
   ),
-  body:has([data-leaving]) .rv-viewer > * {
+  body:has([data-leaving]) :is(.rv-viewer, .mn-viewer > *) > * {
     transition: opacity 160ms ease-out;
   }
   .wt > :not(.wt-words) { animation: wt-breathe 1.8s ease-in-out 350ms infinite; }

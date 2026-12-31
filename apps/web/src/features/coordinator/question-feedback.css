@@ -1,0 +1,126 @@
+/* 标注这道题 (QuestionFeedback.tsx)，原型在 kb/plans/2026-12-30-deputy-data/mockups。题目和按钮之间固定一行，每页一样高；
+   展开的内容接在它下面。 */
+.crd .lb { flex: none; display: flex; flex-direction: column; min-height: 41px; border-top: 1px solid var(--line); font-size: 13px; line-height: 20px; color: var(--text-2); }
+.crd .lb-row { flex: none; display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 0 10px 0 18px; }
+.crd .lb-what { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; white-space: nowrap; overflow: hidden; }
+.crd .lb-what b { flex: none; font-weight: 500; color: var(--text-1); }
+.crd .lb-for, .crd .lb-ask { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 13px; line-height: 20px; color: var(--text-2); }
+.crd button.lb-for:hover { color: var(--text-1); }
+.crd .lb-ask { color: var(--blue); }
+.crd .lb-ask:hover { text-decoration: underline; text-underline-offset: 3px; }
+.crd .lb-acts { flex: none; display: flex; align-items: center; gap: 2px; }
+.crd .lb-b { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 8px; border-radius: 7px; font-size: 13px; line-height: 20px; color: var(--text-2); white-space: nowrap; }
+.crd .lb-b:hover { background: var(--row-hover); color: var(--text-1); }
+.crd .lb-b:is([aria-expanded='true'], [aria-pressed='true']) { color: var(--text-1); font-weight: 500; }
+.crd .lb-b[aria-expanded='true'] { background: var(--fill); }
+.crd .lb-b.off { opacity: 0.5; }
+.crd .lb-b .ic { width: 14px; height: 14px; -webkit-mask-size: 14px 14px; mask-size: 14px 14px; color: var(--green); }
+.crd .lb-o { width: 12px; height: 12px; margin: 0 1px; border: 1.5px solid var(--text-3); border-radius: 50%; }
+.crd .lb .si.lb-ring { flex: none; width: 14px; height: 14px; }
+.crd :is(.lb, .g-try) button:focus-visible { outline: 2px solid var(--text-1); outline-offset: -1px; }
+
+/* 展开的内容不占题目的地方：先让卡片长高，再让题目变矮、能滚动，题目剩 120px（标题和一个选项）以后，展开的内容自己滚动。
+   标题、Tab、标注行和底部按钮的高度都不变。 */
+.crd .lb-box { min-height: 0; overflow-y: auto; overscroll-behavior: contain; margin: 0 12px 10px; padding: 9px 12px 10px; border-radius: 10px; background: var(--fill); }
+.crd:not(.mobile) .apn[data-marking]:not([data-max]) { max-height: min(720px, var(--room, 100cqh)); }
+.crd .apn[data-marking] .qp-pages { flex: 0 1000 auto; min-height: 120px; }
+.crd .apn[data-marking] .lb { flex: 0 1 auto; }
+.crd .apn[data-max][data-marking] .qp-pages { flex-grow: 1; }
+.crd .apn .qp-pages { position: relative; }
+.crd .qp-pages[data-more]::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 14px; background: linear-gradient(transparent, var(--pop)); pointer-events: none; }
+.crd .apn[data-max] .qp-pages[data-more]::after { background: linear-gradient(transparent, var(--bg)); }
+.crd .apn[data-max] .lb-row { padding: 0; }
+.crd .apn[data-max] .lb-box { margin-inline: 0; }
+.crd.mobile[data-surface='answer']:has(.apn[data-marking]:not([data-max])) { grid-template-rows: minmax(0, 1fr) fit-content(max(100% - 56px, min(96%, 460px))); }
+/* 键盘弹出以后放不下 Tab 和底部按钮 */
+@container (max-height: 560px) {
+  .crd.mobile .apn[data-marking] :is(.qp-tabs, .qp-foot) { display: none; }
+}
+
+.crd .lb-note { margin: 0; font-size: 12.5px; line-height: 19px; color: var(--text-2); }
+.crd .lb-looking { display: flex; align-items: center; gap: 7px; }
+.crd .lb-link { font-size: 13px; line-height: 20px; color: var(--blue); }
+.crd .lb-note > .lb-link { margin-left: 6px; }
+.crd .lb-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+.crd .lb-fault { flex: none; margin: 0 18px 8px; font-size: 13px; line-height: 19px; color: var(--red); overflow-wrap: anywhere; }
+.crd .lb-fault a { margin-left: 8px; color: var(--blue); }
+.crd .g-try .lb-fault { margin: 2px 0 6px; }
+
+/* 写字的地方：这次为什么，或以后都这样 */
+.crd .lb-lead { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 8px; color: var(--text-1); }
+.crd .lb-lead > span { margin-right: 4px; }
+.crd .lb-chip { display: inline-flex; align-items: center; justify-content: center; height: 27px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--conn); background: var(--bg); font-size: 13px; line-height: 20px; color: var(--text-1); white-space: nowrap; }
+.crd .lb-chip:hover { background: var(--row-hover); }
+.crd .lb-chip[aria-pressed='true'] { border-color: var(--text-1); background: var(--text-1); color: var(--bg); }
+.crd .lb-write { display: flex; align-items: flex-end; gap: 8px; }
+.crd .lb-form .qp-words { flex: 1; width: auto; min-width: 0; margin: 0; }
+.crd .lb-end { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; margin-top: 6px; }
+.crd .lb-use { display: inline-flex; align-items: center; gap: 2px; min-width: 0; padding: 2px 0; white-space: nowrap; }
+.crd .lb-use > span { flex: none; margin-right: 6px; }
+.crd .lb-use button { flex: 0 1 auto; min-width: 0; height: 26px; padding: 0 9px; overflow: hidden; text-overflow: ellipsis; border-radius: 7px; font-size: 13px; line-height: 20px; color: var(--text-2); }
+.crd .lb-use button:hover { color: var(--text-1); }
+.crd .lb-use button[aria-pressed='true'] { background: var(--bg); color: var(--text-1); font-weight: 500; box-shadow: 0 1px 2px rgb(0 0 0 / 14%); }
+[data-theme='dark'] .crd .lb-use button[aria-pressed='true'] { background: var(--raise); }
+.crd .lb-save { flex: none; height: 39px; padding: 0 14px; font-size: 13px; }
+.crd .lb-pref { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 8px; }
+.crd .lb-pref p { flex: 1; min-width: 0; margin: 0; color: var(--text-1); font-size: 13.5px; line-height: 20px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.crd .lb-pref small { display: block; font-size: 12.5px; color: var(--text-2); }
+
+/* deputy 会怎么选 */
+.crd .lb-said { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 27px; }
+.crd .lb-said b { font-size: 14px; font-weight: 600; color: var(--text-1); }
+.crd .lb-try > p, .crd .g-try > p { margin: 2px 0 0; font-size: 13px; line-height: 20px; overflow-wrap: anywhere; }
+.crd .lb-try > p:not(.lb-note), .crd .g-try > p:not(.lb-note) { color: var(--text-1); }
+.crd .lb-verdict { flex: none; display: inline-flex; gap: 6px; }
+.crd :is(.lb-try, .g-try) > .lb-form { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--conn); }
+.crd .qp-review :is(.lb-marks, .lb-advice) { margin-top: 2px; }
+
+/* Thread 里，答案下面 */
+.crd .g-try { margin: 0 6px 6px 58px; font-size: 13px; line-height: 20px; color: var(--text-2); }
+.crd .g-try > .lb-advice { display: block; font-size: 13px; line-height: 20px; }
+.crd .g-try-row { display: flex; align-items: center; gap: 10px; min-height: 28px; }
+.crd .g-try-t { display: inline-flex; align-items: center; gap: 3px; min-width: 0; margin-right: auto; text-align: left; font-size: 13px; line-height: 20px; color: var(--text-2); }
+.crd .other .g-try-t { color: var(--text-1); }
+.crd .g-try-t:hover { color: var(--text-1); }
+.crd .g-try-t svg { flex: none; transition: transform 0.12s; }
+.crd .g-try-t[aria-expanded='true'] svg { transform: rotate(180deg); }
+.crd .gcard .g-why { color: var(--text-2); }
+
+/* 题目详情里，固定在下面。题目区至少留 120px，展开的内容自己滚动 */
+.crd.qd.lb-detail { container-type: inline-size; display: block; padding: 0; overflow: visible; }
+.crd.lb-detail .lb { border-top: 0; }
+.crd.lb-detail .lb-box { max-height: clamp(96px, min(88dvh, 100dvh - var(--keyboard, 0px) - 2rem) - 240px, 340px); }
+
+/* 窄卡片：标注行的左边排成两小行，这一行的高度还是固定的 */
+@container (max-width: 520px) {
+  .crd .lb-row { gap: 8px; padding: 0 8px 0 16px; min-height: 48px; }
+  .crd .lb-what { flex-direction: column; gap: 0; }
+  .crd .lb-what b { font-size: 13px; line-height: 18px; }
+  .crd .lb-for, .crd .lb-ask { max-width: 100%; font-size: 12px; line-height: 16px; }
+  .crd .lb-b { padding: 0 6px; }
+}
+/* 最小的桌面窗口里，中间一栏可能只有 238px：按钮另起一行 */
+@container (max-width: 330px) {
+  .crd .lb-row { flex-wrap: wrap; gap: 0; padding: 4px 6px 2px 12px; }
+  .crd .lb-what { flex: 1 0 100%; }
+  .crd .lb-acts { margin-left: -6px; }
+  .crd:not(.mobile) .lb-b { padding: 0 5px; font-size: 12px; }
+}
+.crd.mobile .lb-b { height: 40px; }
+.crd.mobile :is(.lb-chip, .lb-use button) { height: 34px; }
+.crd.mobile .lb-save { height: 42px; }
+/* Safari 不按提示文字撑高：它在手机上有两行 */
+.crd.mobile .lb-form .qp-words { min-height: 62px; }
+.crd.mobile .g-try { margin-left: 30px; }
+.crd.mobile .lb-lead > span { flex-basis: 100%; }
+.crd.mobile .g-try > .lb-form { margin-left: -28px; }
+.crd.mobile .g-try .lb-use > span { margin-right: 2px; }
+.crd.mobile .g-try .lb-use button { padding: 0 7px; }
+.crd.mobile .g-try .lb-save { padding: 0 11px; }
+/* 详情在工作页外面，没有 .mobile */
+@media (max-width: 767px) {
+  .crd.lb-detail .lb-b { height: 40px; }
+  .crd.lb-detail :is(.lb-chip, .lb-use button) { height: 34px; }
+  .crd.lb-detail .qp-words { font-size: 16px; line-height: 22px; min-height: 62px; }
+  .crd.lb-detail .lb-save { height: 42px; }
+}

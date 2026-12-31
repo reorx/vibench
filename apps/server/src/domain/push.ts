@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { and, asc, eq, inArray, lt, ne } from 'drizzle-orm';
 import webPush from 'web-push';
 import type { RequestOptions, PushSubscription } from 'web-push';
-import { PUSH_PAYLOAD_LIMIT } from '@vibench/connection/push';
+import { declarativePush, PUSH_PAYLOAD_LIMIT } from '@vibench/connection/push';
 import { API_VERSION } from '@vibench/connection/version';
 import type {
   Issue,
@@ -14,6 +14,7 @@ import type {
   PushSubscribeInput,
   PushSubscriptionView,
 } from '@vibench/http';
+import { rpOf } from '../auth/ingress.ts';
 import type { PasskeyScope } from '../auth/service.ts';
 import type { WebEventBus } from '../bus.ts';
 import type { Config } from '../config.ts';
@@ -225,9 +226,24 @@ const COORDINATOR_TITLE = 80;
 export function fitCoordinatorNotice(input: CoordinatorNotice): CoordinatorNotice {
   const title = input.coordinator.title === null ? null : short(input.coordinator.title, COORDINATOR_TITLE);
   const notice: CoordinatorNotice = { ...input, coordinator: { ...input.coordinator, title } };
+  const across = input.question?.across;
+  if (input.question && across) {
+    const top = across.top.map((row) => ({
+      ...row,
+      title: row.title === null ? null : short(row.title, COORDINATOR_TITLE),
+      ...(row.project && { project: short(row.project, COORDINATOR_TITLE) }),
+    }));
+    notice.question = { ...input.question, across: { ...across, top } };
+  }
   if (fits(notice)) return notice;
+  if (notice.coordinator.project) notice.coordinator.project = short(notice.coordinator.project, COORDINATOR_TITLE);
   const chars = [...input.text];
   const cut = (n: number): CoordinatorNotice => ({ ...notice, text: chars.slice(0, n).join('') });
+  // Six long strings with JSON escapes can exceed the budget even before adding text.
+  if (notice.question?.across && !fits(cut(0))) {
+    delete notice.coordinator.project;
+    for (const row of notice.question.across.top) delete row.project;
+  }
   if (!fits(cut(0))) throw new Error('coordinator notification identifiers exceed budget');
   // The longest that fits: fits(cut(low)) holds, fits(cut(high)) does not.
   let low = 0;
@@ -552,12 +568,12 @@ export class PushService {
     const row = this.closed ? undefined : this.find(target.id);
     if (!row || row.authorizationRevision !== target.revision || !this.current(row))
       return { ok: false, gone: true, message: '订阅已移除' };
-    const payload = JSON.stringify(envelope(row, notice));
-    if (Buffer.byteLength(payload) > PUSH_PAYLOAD_LIMIT) {
+    const payload = envelope(row, notice);
+    if (Buffer.byteLength(JSON.stringify(payload)) > PUSH_PAYLOAD_LIMIT) {
       this.logger.warn('push payload over budget', { subscriptionId: row.id, kind: notice.kind });
       return { ok: false, gone: false, message: '通知内容过长' };
     }
-    const posted = await this.post(row, notice, payload);
+    const posted = await this.post(row, payload);
     if (posted.ok) return { ok: true };
     const { status } = posted;
     const gone = status === 404 || status === 410;
@@ -569,7 +585,7 @@ export class PushService {
     const row = this.find(target.id);
     if (!row || row.authorizationRevision !== target.revision || !this.current(row)) return { result: 'skipped', status: null };
     const notice = fitCoordinatorNotice(input);
-    const posted = await this.post(row, notice, JSON.stringify(envelope(row, notice)));
+    const posted = await this.post(row, envelope(row, notice));
     if (posted.ok) return { result: 'sent', status: null };
     const status = posted.status ?? null;
     if (status === 404 || status === 410) return { result: 'skipped', status };
@@ -581,10 +597,13 @@ export class PushService {
    * failure; one the push service says does not exist (404, 410) stays as gone, and is sent nothing more.
    * TTL 0: only a device connected now gets it; the push service keeps nothing for later.
    */
-  private async post(row: Subscription, notice: PushNoticeContent, payload: string): Promise<Posted> {
+  private async post(row: Subscription, message: PushNotice): Promise<Posted> {
     let deadline: ReturnType<typeof setTimeout> | undefined;
     try {
       const keys = this.keys();
+      const origin = row.deliveryScope === 'hosted' ? rpOf(this.config)?.origin : this.config.webOrigin;
+      const apple = origin && new URL(row.endpoint).hostname.endsWith('.push.apple.com');
+      const payload = JSON.stringify(apple ? declarativePush(message, origin) : message);
       const sending = this.sender({ endpoint: row.endpoint, keys: { p256dh: row.p256dh, auth: row.auth } }, payload, {
         vapidDetails: {
           publicKey: keys.publicKey,
@@ -593,7 +612,7 @@ export class PushService {
         },
         TTL: 0,
         urgency: 'high',
-        topic: topicOf(row, notice),
+        topic: topicOf(row, message.notice),
         timeout: 10_000,
         proxy: this.config.pushProxy,
         contentEncoding: 'aes128gcm',
@@ -628,7 +647,13 @@ export class PushService {
           .set({ lastFailureAt: this.now().toISOString(), lastFailure: message })
           .where(sameRevision(row))
           .run();
-      this.logger.warn('push delivery failed', { host: new URL(row.endpoint).hostname, reason: message });
+      this.logger.warn('push delivery failed', {
+        host: new URL(row.endpoint).hostname,
+        reason: message,
+        ...(status === 404 || status === 410
+          ? { subscriptionId: row.id, createdAt: row.createdAt, lastSuccessAt: row.lastSuccessAt }
+          : {}),
+      });
       return { ok: false, status };
     } finally {
       if (deadline) clearTimeout(deadline);
@@ -658,8 +683,11 @@ function topicOf(row: Subscription, notice: PushNoticeContent): string | undefin
   if (notice.kind === 'attention') return pushTopic(row.deliveryScope, row.hostId, notice.issue.id);
   if (notice.kind === 'herdr') return pushTopic(row.deliveryScope, row.hostId, `herdr:${notice.device.id}:${notice.agent.paneId}`);
   if (notice.kind === 'coordinator') {
-    const suffix = notice.event === 'question_reminder' ? '' : ':' + notice.ref;
-    return pushTopic(row.deliveryScope, row.hostId, `crd:${notice.coordinator.id}:${notice.event}${suffix}`);
+    const key =
+      notice.event === 'question_reminder'
+        ? 'crd:question_reminder'
+        : `crd:${notice.coordinator.id}:${notice.event}:${notice.ref}`;
+    return pushTopic(row.deliveryScope, row.hostId, key);
   }
   return undefined;
 }

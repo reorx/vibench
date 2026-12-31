@@ -2,6 +2,8 @@ import { eq } from 'drizzle-orm';
 import type { Ctx } from '../context.ts';
 import type { Tx } from '../host.ts';
 import { crdCoordinators } from '../schema.ts';
+import { autopilotClock } from './autopilot.ts';
+import { btwArchiveClock } from './btw-archive.ts';
 import { deputyClock } from './deputy.ts';
 import { fileCheckClock } from './file-check.ts';
 import { flagCheckClock } from './flag-check.ts';
@@ -30,16 +32,18 @@ export type ClockName =
   | 'stall'
   | 'wait'
   | 'idle'
+  | 'autopilot'
   | 'deputy'
-  | 'questions'
   | 'quiet'
   | 'taskCheck'
   | 'flagCheck'
   | 'fileCheck'
-  | 'quotaAlert';
+  | 'quotaAlert'
+  | 'btwArchive';
 
 export interface Clock {
   name: ClockName;
+  prepare?(ctx: Ctx, reads: RoundReads): void;
   /**
    * One coordinator's turn of the clock, in the round's transaction for it; now: the round's time (ISO); reads:
    * what the clocks of this round share.
@@ -47,19 +51,27 @@ export interface Clock {
   run(ctx: Ctx, tx: Tx, coordinatorId: string, now: string, reads: RoundReads): void;
 }
 
+export interface HostClock {
+  name: 'questions';
+  run(ctx: Ctx, tx: Tx, now: string): void;
+}
+
+export const HOST_CLOCKS: readonly HostClock[] = [{ name: 'questions', run: questionClock }];
+
 export const CLOCKS: readonly Clock[] = [
   { name: 'reminders', run: reminderClock },
   { name: 'stall', run: stallClock },
   { name: 'wait', run: waitClock },
-  { name: 'idle', run: idleClock },
+  { name: 'idle', prepare: (ctx, reads) => reads.idle(ctx.db), run: idleClock },
+  { name: 'autopilot', run: autopilotClock },
   // Before the Questions: what it leaves waits for the user from this round.
   { name: 'deputy', run: deputyClock },
-  { name: 'questions', run: questionClock },
   { name: 'quiet', run: quietClock },
-  { name: 'taskCheck', run: taskCheckClock },
+  { name: 'taskCheck', prepare: (ctx, reads) => reads.tasks(ctx.db), run: taskCheckClock },
   { name: 'flagCheck', run: flagCheckClock },
   { name: 'fileCheck', run: fileCheckClock },
   { name: 'quotaAlert', run: quotaAlertClock },
+  { name: 'btwArchive', run: btwArchiveClock },
 ];
 
 /**
@@ -82,6 +94,7 @@ export function runClocks(ctx: Ctx, now: string): void {
     for (const clock of ctx.clocks) {
       if (ctx.closed) return;
       try {
+        clock.prepare?.(ctx, reads);
         ctx.db.transaction((tx) => clock.run(ctx, tx, id, now, reads));
       } catch (error) {
         ctx.log.error('a clock of a coordinator failed', {
@@ -90,6 +103,15 @@ export function runClocks(ctx: Ctx, now: string): void {
           error: String(error),
         });
       }
+    }
+  }
+  // Include everything the deputies handed back in this round.
+  for (const clock of ctx.hostClocks) {
+    if (ctx.closed) return;
+    try {
+      ctx.db.transaction((tx) => clock.run(ctx, tx, now));
+    } catch (error) {
+      ctx.log.error('a host clock failed', { clock: clock.name, error: String(error) });
     }
   }
 }

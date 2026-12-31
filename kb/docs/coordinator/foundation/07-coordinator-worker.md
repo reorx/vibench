@@ -32,7 +32,9 @@ tags:
 
 Worker 在分工里干哪类活，普通的 Worker 不带。它决定方法、要交什么、默认用什么模型、有哪组工具。
 
-**role 的名单由 coordinator.yaml 定，不写死在程序里**（2026-12-16）。文件里写了 `roles` 就整份替换内置的名单。每个 role 有名字、说明（`description`，Router 据此选人）、工作方法（`instructions`，发给 Worker）、模型列表，和四项行为，默认都关：
+用户发 `/btw` 时由程序新开只读 Worker，角色和首个名字是 `btw`，名字已占用就从 `btw-2` 开始递增。沿用 Worker 默认模型，也可单独指定一次。和 `deputy` 一样，程序用角色名和空的 `roleDescription` 一起认，避开老会话的同名自定义角色。两者均为保留角色，排除在 Router 的 Worker 清单、调度、计数和工作报告之外。用户可以打断、归档顺便问，在原会话追问会自动重新启用，无需接管、交回。
+
+**供 Router 选择的 role 名单由 coordinator.yaml 定**（2026-12-16）。文件里写了 `roles` 就整份替换内置的名单。每个 role 有名字、说明（`description`，Router 据此选人）、工作方法（`instructions`，发给 Worker）、模型列表，和四项行为，默认都关：
 
 | 字段 | 打开时 |
 |---|---|
@@ -41,19 +43,19 @@ Worker 在分工里干哪类活，普通的 Worker 不带。它决定方法、�
 | `independent_check` | 独立检查的人。带着 Task 也不算做它的人，它的认可可以让 Task `done` |
 | `full_context` | 能读 entry 全文。回复全文送给 Router（`08-thread.md`）。按用量或缓存过期换 session，简报带全部 Task、Decisions 和 `open` 的 Flag（`12-sessions-clock-faults.md`） |
 
-程序只认这四个字段，不认 role 的名字。内置的九个是 `plan`（`can_write_tasks`）、`design`、`advisor`（`read_only`、`full_context`）、`develop`、`ui-develop`、`core-develop`、`review` 和 `verify`（`independent_check`）、`chore`，原文见 `packages/prompts/src/coordinator/builtin-preference.ts`。
+配置里的 role 按这四个字段决定行为。内置的八个是 `plan`（`can_write_tasks`）、`design`、`develop`、`ui-develop`、`core-develop`、`review` 和 `verify`（`independent_check`）、`chore`，原文见 `packages/prompts/src/coordinator/builtin-preference.ts`。
 
 - 说明、工作方法和四项行为在开 Worker 时存成快照，之后改配置不影响已有的 Worker。
-- 有配置之前建的 Coordinator 沿用原来的六个 role（`advisor`、`design`、`plan`、`execute`、`review`、`verify`），重新读取配置之后换成新的名单。
-- `foundation/` 别处写到 `advisor`、`plan`、`verify`、`review` 时，说的是内置配置里的这几个。和别的 role 不同的程序行为，都来自上面的字段。`execute` 是原来的名字，内置配置里由三个 `develop` 类的 role 接手。
+- 有配置之前建的 Coordinator 沿用原来的五个 role（`design`、`plan`、`execute`、`review`、`verify`），重新读取配置之后换成新的名单。
+- `foundation/` 别处写到 `plan`、`verify`、`review` 时，说的是内置配置里的这几个。和别的 role 不同的程序行为，都来自上面的字段。`execute` 是原来的名字，内置配置里由三个 `develop` 类的 role 接手。
 
 Router 在 `read_status` 和 `open_worker` 的 `role` 参数里看到各 role 的职责。Worker 收到相同的职责和自己的工作方法。旧协议 `session.start` 的 `role` 是另一回事，指权限预设。
 
-**`advisor` 给 Router 答疑。** 只读项目，Bash 只用来查看。有专用目录时可以在那里写长答复。默认不能建 Task。
+**deputy 由 autopilot 调度。** 只在顶层 `deputy.models` 选模型，不列在可分派的 `roles` 里。旧配置里自己写的 `advisor` 继续按那份配置运行，既有 Worker 的角色和权限快照不变。
 
-- 不自动开。可以没有，可以同时有几个，不设上限。
-- Router 需要项目背景或遇到疑难时，把问题写在给它的话里。工作做完就归档，出建议的可以多留一阵。
-- 回复全文送给 Router、换 session 的条件和简报、缓存过期自动换 session，这三处和别的 role 不同，都来自 `full_context`，Router 不为它们做决定。
+每个 Coordinator 同时最多用一个 deputy。有题要判断或有方案要看时才启动，关掉 autopilot 时归档。内置只选 `opus:high`，没有可用模型就不开启。显式配置多个模型时仍依次选择。
+
+自定义 role 可独立打开 `full_context`。回复全文送给 Router、换 session 的条件和简报、缓存过期自动换 session 这三处都依赖该字段。
 
 **`plan` 调查需求、bug 和可能要改东西的问题，交方案，不实现。** 方案要拆成多个 Task 时，Router 让它按项目实际建好，自己负责分派。只有一个 Task 时 Router 自己建。同时开几个 `plan` 时由 Router 划清范围。`plan` 沿用普通 Worker 的工具权限、回复长度和换 session 规则。
 
@@ -146,8 +148,8 @@ Router 在 `read_status` 和 `open_worker` 的 `role` 参数里看到各 role �
 - **手动归档**（用户）在 Worker 信息卡中确认。用户也能归档自己正在接管的 Worker，沿用下面的 D287。成功时同一事务写入 `worker_archived`（`expects: act`），立即唤醒 Router。Router 在忙就等到下一批。保留开放的 Question，附上它们和未结束 Task 的短 ID。接管期间的私聊仍不转发。Router 自己归档时只保留工具记录。
 - **什么时候可以归档**（D287，2026-12-03）：
   - **程序拦的一条**：一个 `doing` 或 `submitted` 的 Task，不能因为归档失去最后一个做它的 Worker（`independent_check` 的 Worker 是验证者，不算）。被拒绝时回执写明下一步：先把这个 Task 交给另一个 Worker，或者 `dropped` 它。这条没有判断成分，所以归程序（纲领 4）；它挡的是「Task 还开着却没人做」这个谁都不想要的状态，不是防绕过。
-  - **换人和转向**：换人是先开新的 Worker 并带上这个 Task（或者交给一个已有的），再归档旧的，同一回合里两个调用；转向是先 `dropped` 这个 Task、按 `09-task.md` 重建，再归档。依据照 `01-overview.md`：「这个 Worker 做歪了」来自验证者、`advisor` 的结论或用户；转向会改变后面工作的前提的，是重大决策。
-  - **其余靠 Router 判断**：手上的 Task 都 `done` 或 `dropped` 后，和不带 Task 的 Worker 一样，结果符合预期才归档。常规开发只要测试通过、Router 判断结果符合预期即可。用户要求开的 Worker 要留到用户认可结果。做规划或出建议的可以多留一阵。`done` 之后的改动是新 Task。还有后台任务在跑的不归档：这一条写在提示词里，不拦，有时停掉一个跑偏的后台任务正是目的。`advisor` 照上面「role」一节。
+  - **换人和转向**：换人是先开新的 Worker 并带上这个 Task（或者交给一个已有的），再归档旧的，同一回合里两个调用；转向是先 `dropped` 这个 Task、按 `09-task.md` 重建，再归档。依据照 `01-overview.md`：「这个 Worker 做歪了」来自验证者的结论或用户；转向会改变后面工作的前提的，是重大决策。
+  - **其余靠 Router 判断**：手上的 Task 都 `done` 或 `dropped` 后，和不带 Task 的 Worker 一样，结果符合预期才归档。常规开发只要测试通过、Router 判断结果符合预期即可。用户要求开的 Worker 要留到用户认可结果。做规划或出建议的可以多留一阵。`done` 之后的改动是新 Task。还有后台任务在跑的不归档：这一条写在提示词里，不拦，有时停掉一个跑偏的后台任务正是目的。
   - 程序在 Worker 回合结束送给 Router 的那一段里，手上的 Task 带着各自的状态，Router 决定归不归档时看得到。
   - 一个连着失败到了上限的 Worker（`12-sessions-clock-faults.md`「故障」，D281）正好是某个 Task 最后的 Worker 时，不用归档它：留着、告诉用户。
 - **重新启用**（只由用户，D244）：用户对一个归档的 Worker 说话，确认之后程序把它改回 `active`，接着用它原来的 session，再把话送进去。它的会话开在 worktree 里、而目录已经不在时，先在原处接回来；接不回来就不送，写明原因。Thread 上记一条，Router 在下一批里知道，不因此被叫醒。归档时从它手上拿走的 Task 不自动回来。

@@ -146,7 +146,7 @@ it('creates with the expected defaults, picks the reported home, and keeps Codex
   await dispatcher.waitForCommand('agent.inspect', 1);
   await waitFor(() => !!host.agentCatalog(deviceId).claude, 'Claude catalog');
   expect(host.agentCatalog(deviceId)).toEqual({
-    claude: { 'claude-sonnet-5-5': ['high'], 'claude-opus-5-5': ['low', 'xhigh', 'max'] },
+    claude: { 'claude-sonnet-5-5': ['high'], 'claude-opus-5-5': ['low', 'high', 'xhigh', 'max'] },
   });
   replyToCodex();
   const id = await creation;

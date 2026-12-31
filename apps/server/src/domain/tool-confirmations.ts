@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { CoordinatorsHost } from '@vibench/coordinator';
-import type { CoordinatorToolConfirmation, CoordinatorToolDecisionInput } from '@vibench/http';
+import type { CoordinatorToolConfirmation, CoordinatorToolDecisionInput, DeckCoordinatorRow } from '@vibench/http';
 
 type Request = Parameters<NonNullable<CoordinatorsHost['confirmGlobal']>>[0];
 type Decision = CoordinatorToolDecisionInput['decision'];
@@ -8,6 +8,7 @@ type Decision = CoordinatorToolDecisionInput['decision'];
 interface Waiting {
   request: Request;
   phase: CoordinatorToolConfirmation['phase'];
+  since: string;
   resolve: (decision: Decision) => void;
 }
 
@@ -29,7 +30,7 @@ export class ToolConfirmations {
     if (signal.aborted || this.shutdown.signal.aborted || deadline <= this.clock()) return Promise.resolve('reject');
     const key = randomUUID();
     const { promise, resolve } = Promise.withResolvers<Decision>();
-    this.waiting.set(key, { request, phase: 'pending', resolve });
+    this.waiting.set(key, { request, phase: 'pending', since: new Date().toISOString(), resolve });
     signal.addEventListener(
       'abort',
       () => {
@@ -86,5 +87,16 @@ export class ToolConfirmations {
     if (!this.waiting.size) return row;
     const count = this.list(row.id).filter((card) => card.phase === 'pending').length;
     return count ? { ...row, pendingToolConfirmations: count } : row;
+  }
+
+  /** A confirmation waits for the user too, which coordinatorRows cannot know: it is in memory only. */
+  onDeck(row: DeckCoordinatorRow): DeckCoordinatorRow {
+    const counted = this.withCount(row);
+    if (!counted.pendingToolConfirmations) return counted;
+    const since = [...this.waiting.values()]
+      .filter((item) => item.request.coordinatorId === row.id && item.phase === 'pending')
+      .map((item) => item.since);
+    if (row.phase?.kind === 'waiting') since.push(row.phase.since);
+    return { ...counted, phase: { kind: 'waiting', since: since.sort()[0]! } };
   }
 }

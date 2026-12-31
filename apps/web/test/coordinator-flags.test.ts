@@ -25,9 +25,14 @@ it('标题旁的状态：报告过的不再写「挡着工作」或「未关闭�
   expect(flagStatus(flag(1, '试一次', { blocking: true, status: 'closed' }))).toBe('已关闭');
 });
 
-it('等用户的只有开着、挡着工作、没有报告过的', () => {
+it('等用户的只有开着、现在能做、没有搁置或报告过的', () => {
   expect(flagWaits(flag(1, '试一次', { blocking: true }))).toBe(true);
   expect(flagWaits(flag(1, '试一次'))).toBe(false);
+  expect(flagWaits(flag(1, '试一次', { blocking: false, canActSince: at }))).toBe(true);
+  expect(flagWaits(flag(1, '试一次', { blocking: true, canActSince: null }))).toBe(false);
+  const later = flag(1, '试一次', { blocking: true, shelved: { entry: 9, at } });
+  expect(flagWaits(later)).toBe(false);
+  expect(flagStatus(later)).toBe('挡着工作');
   expect(flagWaits(flag(1, '试一次', { blocking: true, status: 'closed' }))).toBe(false);
   expect(flagWaits(flag(1, '试一次', { blocking: true, reported: sent }))).toBe(false);
   expect(flagWaits(flag(1, '试一次', { blocking: true, reported: checking }))).toBe(false);

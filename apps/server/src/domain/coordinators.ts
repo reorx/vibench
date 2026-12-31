@@ -2,6 +2,7 @@ import { currentQuotas } from './agent-quota.ts';
 import { ToolConfirmations } from './tool-confirmations.ts';
 import { observeProjectGit, projectChanged } from './project-git.ts';
 import type { WebEventBus } from '../bus.ts';
+import type { ListLayoutService } from './list-layout.ts';
 import type { CliLocator } from './agent-access.ts';
 import { deckCoordinatorBackground, modelText } from '@vibench/prompts';
 import type { AdmissionCheck } from './issues/core.ts';
@@ -9,9 +10,10 @@ import { isBlank } from './text.ts';
 import { coordinatorTransaction, startDeck } from './deck/start.ts';
 import { recordDeckLifecycle } from './deck/relations.ts';
 import { coordinatorIssueTools } from './coordinator-issues.ts';
-import { contextReader } from './coordinator-context.ts';
+import { blindSession, contextReader } from './coordinator-context.ts';
 import { join } from 'node:path';
 import {
+  btwQuestion,
   PreferenceError,
   ROUTER_AGENTS,
   previewModels,
@@ -44,6 +46,8 @@ import type {
   CreateCoordinatorInput,
   CoordinatorQuestionGroupAnswerInput,
   CoordinatorQuestionGroupAnswerResponse,
+  CoordinatorQuestionGroupCancelInput,
+  CoordinatorQuestionGroupCancelResponse,
   CoordinatorQuestionGroupDetail,
   CoordinatorCardKind,
   CoordinatorCardsResponse,
@@ -51,6 +55,18 @@ import type {
   CoordinatorReadResponse,
   CoordinatorGuidelinesInput,
   CoordinatorRenameResponse,
+  AutopilotSettings,
+  UpdateAutopilotDayInput,
+  UpdateDeputyPreferencesInput,
+  CoordinatorQuestion,
+  CoordinatorQuestionFeedbackInput,
+  CoordinatorQuestionLookResponse,
+  DeputyAccuracy,
+  DeputyPrompt,
+  UpdateDeputyPromptInput,
+  DeputyPassageInput,
+  DeputyPassageResponse,
+  UpdateDeputyAlwaysInput,
   CoordinatorRetryResponseVNext,
   CoordinatorRouterModelInput,
   CoordinatorRouterThresholdInput,
@@ -65,6 +81,7 @@ import type {
   CoordinatorWorkerItemsQuery,
   CoordinatorWorkerItemsResponseVNext,
   CoordinatorWorkerSwitchResponse,
+  CoordinatorWorkReport,
   WorkerDisplayInput,
   WorkerDisplayResponse,
   DeckPreferenceResponse,
@@ -89,7 +106,7 @@ import type { DispatcherGateway } from '../gateway/gateway.ts';
 import { newId } from '../ids.ts';
 import type { Logger } from '../logger.ts';
 import { canGoBy, type AgentCheck, type AgentDirectory } from './agent-directory.ts';
-import { assertClaudeAllowed } from './claude-guard.ts';
+import { assertClaudeAllowed, claudeIsBlocked } from './claude-guard.ts';
 import { accountClaudeRuntime } from './claude-runtime.ts';
 import { vibenchHomeOf } from './devices.ts';
 import type { MonitorDirectory } from './monitor.ts';
@@ -134,6 +151,7 @@ interface Options {
   writes?: import('@vibench/sessions').WriteWatch;
   checkKept?: boolean;
   bus: WebEventBus;
+  listLayout: ListLayoutService;
   gateway: DispatcherGateway;
   agentDirectory: AgentDirectory;
   sessions: SessionsApi;
@@ -145,6 +163,7 @@ interface Options {
   coordinatorLimits?: Config['coordinatorLimits'];
   sessionProcess: MonitorDirectory['processOf'];
   configReady: () => Promise<void>;
+  installed: boolean;
 }
 
 export class CoordinatorService {
@@ -198,9 +217,13 @@ export class CoordinatorService {
           db.select({ home: devices.home }).from(devices).where(eq(devices.id, deviceId)).get()?.home ?? undefined,
         deviceBoot: (deviceId) =>
           db.select({ boot: devices.boot }).from(devices).where(eq(devices.id, deviceId)).get()?.boot ?? undefined,
+        canStartRouter: (deviceId, agent) =>
+          options.gateway.isOnline(deviceId) && !claudeIsBlocked(db, deviceId, agent),
         agentQuota: (deviceId) => currentQuotas(db, deviceId, now()),
         localDeviceId: () => options.gateway.localDeviceId(),
         configReady: options.configReady,
+        installed: options.installed,
+        autopilotUpdated: () => options.bus.publish([{ type: 'autopilot.updated' }]),
         sessionProcess: options.sessionProcess,
         inspectCatalog: (deviceId, userId, provider, check, only) => {
           this.assertDevice(db, deviceId);
@@ -307,7 +330,9 @@ export class CoordinatorService {
     const id = coordinatorCommand(() =>
       coordinatorTransaction(this.options.db, (scope) => {
         this.checkPrepared(scope.tx, prepared);
-        return this.coordinators.create(prepared, scope);
+        const id = this.coordinators.create(prepared, scope);
+        this.options.listLayout.coordinatorChanged(scope, id);
+        return id;
       }),
     );
     this.publishChange(id, projectId);
@@ -322,7 +347,9 @@ export class CoordinatorService {
     const { id, firstSeq, events } = coordinatorCommand(() =>
       coordinatorTransaction(db, (scope) => {
         this.checkPrepared(scope.tx, prepared);
-        return startDeck(this.coordinators, scope, prepared, input, now());
+        const started = startDeck(this.coordinators, scope, prepared, input, now());
+        this.options.listLayout.coordinatorChanged(scope, started.id);
+        return started;
       }),
     );
     bus.publish(events);
@@ -417,10 +444,12 @@ export class CoordinatorService {
     const gone = new Set(deleted.map(({ id }) => id));
     const rows = api.list().filter(({ hostTag }) => !gone.has(hostTag));
     const coordinators = coordinatorSummaries(db, api, rows, { user, marks: api.readMarks(user) });
+    const time = (row: (typeof coordinators)[number]) =>
+      row.state === 'ended' ? (row.lastActivityAt ?? row.createdAt) : row.lastUserAt;
     coordinators.sort(
       (a, b) =>
         Number(a.state === 'ended') - Number(b.state === 'ended') ||
-        (b.lastActivityAt ?? b.createdAt).localeCompare(a.lastActivityAt ?? a.createdAt) ||
+        time(b).localeCompare(time(a)) ||
         a.id.localeCompare(b.id),
     );
     return { rev: ++revision, coordinators };
@@ -437,8 +466,8 @@ export class CoordinatorService {
     );
   }
 
-  workReportCommits(id: string) {
-    return readCommits(this.options.db, this.options.gateway, this.coordinators, id);
+  workReportCommits(id: string, report?: CoordinatorWorkReport) {
+    return readCommits(this.options.db, this.options.gateway, this.coordinators, id, report);
   }
 
   overview(id: string, user: string, have?: Record<string, string>, human = false) {
@@ -482,9 +511,13 @@ export class CoordinatorService {
   }
 
   markRead(id: string, user: string, seq: number): CoordinatorReadResponse {
-    this.require(id);
+    const { settledReply, hostTag } = this.require(id);
+    const before = this.coordinators.readMarks(user, id).get(id)?.seq ?? 0;
     const readSeq = this.coordinators.markRead(id, user, seq);
     if (readSeq === null) throw invalidRequest('已读位置必须在第一条和最后一条消息之间。');
+    // The unread mark of the row goes, on this account's other pages too.
+    if (settledReply && before < settledReply.seq && readSeq >= settledReply.seq)
+      this.options.bus.publish([{ type: 'deck.changed', projectId: hostTag, coordinatorId: id }], user);
     return { readSeq };
   }
 
@@ -500,6 +533,30 @@ export class CoordinatorService {
     return { deputySeenSeq };
   }
 
+  lookAtQuestions(id: string, group: number): CoordinatorQuestionLookResponse {
+    const api = this.coordinators;
+    coordinatorCommand(() => api.lookAtQuestions(id, group));
+    const refs = api.questionReferences(id);
+    return {
+      questions: api
+        .questions(id)
+        .filter((q) => q.askedEntry === group)
+        .map((q) => questionView(q, refs)),
+    };
+  }
+
+  showQuestion(id: string, n: number): CoordinatorQuestion {
+    const api = this.coordinators;
+    coordinatorCommand(() => api.showQuestion(id, n));
+    return questionView(api.question(id, n)!, api.questionReferences(id));
+  }
+
+  setQuestionFeedback(id: string, n: number, input: CoordinatorQuestionFeedbackInput): CoordinatorQuestion {
+    const api = this.coordinators;
+    coordinatorCommand(() => api.setQuestionFeedback(id, n, input));
+    return questionView(api.question(id, n)!, api.questionReferences(id));
+  }
+
   answerGroup(
     id: string,
     group: number,
@@ -509,6 +566,20 @@ export class CoordinatorService {
     const api = this.coordinators;
     const { answers, note, change } = input;
     const seq = coordinatorCommand(() => api.answerGroup(id, group, answers, by, note, change));
+    return this.groupResult(id, group, seq);
+  }
+
+  cancelQuestions(
+    id: string,
+    group: number,
+    input: CoordinatorQuestionGroupCancelInput,
+  ): CoordinatorQuestionGroupCancelResponse {
+    const seq = coordinatorCommand(() => this.coordinators.cancelQuestions(id, group, input.numbers, input.reason));
+    return this.groupResult(id, group, seq);
+  }
+
+  private groupResult(id: string, group: number, seq: number) {
+    const api = this.coordinators;
     const entry = api.entry(id, seq);
     const references = api.questionReferences(id);
     const questions = api
@@ -576,24 +647,32 @@ export class CoordinatorService {
    * uploads used up, the Coordinator ended, a takeover).
    */
   say(id: string, input: CoordinatorMessageInput, ownerId: string): CoordinatorMessageResponseVNext {
+    if (
+      input.shelve &&
+      ((!input.shelve.on && !isBlank(input.text)) ||
+        Object.keys(input).some((k) => !['text', 'shelve', 'sendId'].includes(k)))
+    )
+      throw new AppError(400, 'invalid_message', '搁置 Flag 时只能写附言。');
     const { text, attachments = [], ...options } = input;
     const { db, now } = this.options;
     const { hostTag } = this.require(id);
-    const seq = coordinatorCommand(() =>
-      coordinatorTransaction(db, (scope) => {
-        const sent = options.sendId ? this.coordinators.sentEntry(id, options.sendId, scope.tx) : null;
-        if (sent !== null) return sent;
-        const taken = takeAttachments(scope.tx, id, ownerId, attachments, now());
-        return this.coordinators.say(id, text, { ...options, attachments: taken, ...scope });
-      }),
+    const seq = coordinatorCommand(
+      () =>
+        coordinatorTransaction(db, (scope) => {
+          const sent = options.sendId ? this.coordinators.sentEntry(id, options.sendId, scope.tx) : null;
+          if (sent !== null) return sent;
+          const taken = takeAttachments(scope.tx, id, ownerId, attachments, now());
+          return this.coordinators.say(id, text, { ...options, attachments: taken, ...scope });
+        }),
+      options.model !== undefined || btwQuestion(text) !== null,
     );
     this.publishChange(id, hostTag);
     return this.entryCommandResponse(id, seq);
   }
 
   /** Before say: the directory of an archived Worker that the words bring back, when its worktree was recycled. */
-  async prepareSay(id: string, { to, reactivate, sendId }: CoordinatorMessageInput): Promise<void> {
-    if (!reactivate || to === undefined) return;
+  async prepareSay(id: string, { to, reactivate, sendId, shelve }: CoordinatorMessageInput): Promise<void> {
+    if (shelve || !reactivate || to === undefined) return;
     this.require(id);
     // Sent again, it brings nobody back.
     if (sendId && this.coordinators.sentEntry(id, sendId) !== null) return;
@@ -672,11 +751,11 @@ export class CoordinatorService {
    * The user's own reading: nothing is left out of it as it is for the Router, what the Workers wrote in their
    * sessions is in it, and it counts no revision.
    */
-  search(id: string, input: CoordinatorSearchInput): CoordinatorSearchResponse {
+  async search(id: string, input: CoordinatorSearchInput): Promise<CoordinatorSearchResponse> {
     this.require(id);
     const deck = deckStartMetadata(this.options.db, id);
     const start = deck && { seq: deck.firstSeq, userTextStart: deck.userTextStart };
-    const { hits, totals, before } = searchRequest(() => this.coordinators.search(id, input, 'user', start));
+    const { hits, totals, before } = await searchRequest(() => this.coordinators.search(id, input, 'user', start));
     return { hits: hits.map(searchHitView), totals, before };
   }
 
@@ -705,13 +784,17 @@ export class CoordinatorService {
     return { sessionId, ...this.readItems(sessionId, page) };
   }
 
+  blindSession(sessionId: string) {
+    return blindSession(this.options.db, sessionId);
+  }
+
   sessionItems(sessionId: string, page: CoordinatorThreadQuery): ItemPage {
     if (!this.sessionOwner(sessionId)) throw notFound('会话');
     return this.readItems(sessionId, page);
   }
 
   sessionItem(sessionId: string, itemId: number): ItemWithDetail {
-    if (!this.sessionOwner(sessionId)) throw notFound('会话');
+    if (!this.sessionOwner(sessionId) || this.blindSession(sessionId)) throw notFound('会话');
     const item = this.options.sessions.item(sessionId, itemId);
     if (!item) throw notFound('会话条目');
     return item as ItemWithDetail;
@@ -802,11 +885,55 @@ export class CoordinatorService {
       coordinatorTransaction(this.options.db, (scope) => {
         if (title !== undefined) this.coordinators.rename(id, title, scope);
         if (quotaAlerts !== undefined) this.coordinators.setQuotaAlerts(id, quotaAlerts, by, scope);
-        if (autopilot !== undefined) this.coordinators.setAutopilot(id, autopilot, by, scope);
+        if (autopilot !== undefined) this.coordinators.setAutopilot(id, autopilot, scope);
         if (noticeMute !== undefined) this.coordinators.setNoticeMute(id, noticeMute, scope);
       }),
     );
     return this.settingsChanged(id, by);
+  }
+
+  autopilot(): AutopilotSettings {
+    return this.coordinators.autopilotSettings();
+  }
+
+  setAutopilotDay({ day, was }: UpdateAutopilotDayInput): AutopilotSettings {
+    coordinatorCommand(() => this.coordinators.setAutopilotDay(day, was));
+    return this.autopilot();
+  }
+
+  setDeputyAlways({ on }: UpdateDeputyAlwaysInput): AutopilotSettings {
+    coordinatorCommand(() => this.coordinators.setDeputyAlways(on));
+    return this.autopilot();
+  }
+
+  deputyAccuracy(): DeputyAccuracy {
+    return this.coordinators.deputyAccuracy();
+  }
+
+  addDeputyPassage({ text, coordinatorId, question, projectOnly }: DeputyPassageInput): DeputyPassageResponse {
+    const row = this.require(coordinatorId);
+    const project = projectOnly ? requireProject(this.options.db, row.hostTag).name : null;
+    return {
+      version: coordinatorCommand(() => this.coordinators.addDeputyPassage(coordinatorId, question, text, project)),
+    };
+  }
+
+  removeDeputyPassage(version: number) {
+    coordinatorCommand(() => this.coordinators.removeDeputyPassage(version));
+  }
+
+  setDeputyPreferences({ text, was }: UpdateDeputyPreferencesInput): AutopilotSettings {
+    coordinatorCommand(() => this.coordinators.setDeputyPreferences(text, was));
+    return this.autopilot();
+  }
+
+  deputyPrompt(): DeputyPrompt {
+    return this.coordinators.deputyPrompt();
+  }
+
+  setDeputyPrompt({ text, was }: UpdateDeputyPromptInput): DeputyPrompt {
+    coordinatorCommand(() => this.coordinators.setDeputyPrompt(text, was));
+    return this.deputyPrompt();
   }
 
   setGuidelines(id: string, { lines, was }: CoordinatorGuidelinesInput, by: string): CoordinatorRenameResponse {
@@ -819,7 +946,6 @@ export class CoordinatorService {
     this.publishChange(id, row.hostTag);
     return { rev: ++revision, summary: this.summary(row, by), meta: coordinatorMeta(this.coordinators, row) };
   }
-
   /**
    * At start, before the Coordinators are looked at: ends each open one whose Router's current session, or an
    * active Worker's current session, is from before the sessions ran on the devices (sessions-on-device.md
@@ -879,15 +1005,23 @@ export class CoordinatorService {
         if (action === 'end') return this.endIn(scope, id, cause);
         requireLiveProject(scope.tx, this.require(id).hostTag);
         const { at } = this.coordinators.reopen(id, scope);
+        this.options.listLayout.coordinatorChanged(scope, id);
         return recordDeckLifecycle(scope.tx, id, action, at);
       }),
     );
     this.options.bus.publish(events);
   }
 
+
+
   /** Within the caller's transaction, which publishes what this answers once it is committed. */
-  private endIn(scope: Parameters<Parameters<typeof coordinatorTransaction>[1]>[0], id: string, cause?: 'system_upgrade') {
+  private endIn(
+    scope: Parameters<Parameters<typeof coordinatorTransaction>[1]>[0],
+    id: string,
+    cause?: 'system_upgrade',
+  ) {
     const { at } = this.coordinators.end(id, cause, scope);
+    this.options.listLayout.coordinatorChanged(scope, id);
     return recordDeckLifecycle(scope.tx, id, 'end', at);
   }
 
@@ -931,6 +1065,7 @@ export class CoordinatorService {
   }
 
   private readItems(sessionId: string, page: CoordinatorThreadQuery): ItemPage {
+    if (this.blindSession(sessionId)) throw notFound('会话');
     // Sessions returns the shared ItemPage shape with item JSON typed as records.
     return this.options.sessions.items(sessionId, page) as ItemPage;
   }
@@ -952,12 +1087,12 @@ export class CoordinatorService {
   }
 }
 
-
-function coordinatorCommand<T>(run: () => T): T {
+function coordinatorCommand<T>(run: () => T, sideQuestion = false): T {
   try {
     return run();
   } catch (error) {
     if (!(error instanceof CoordinatorsError)) throw error;
+    if (sideQuestion && error.code === 'invalid_message') throw new AppError(400, 'invalid_message', error.message);
     switch (error.refusal) {
       case 'coordinator_ended':
         throw new AppError(409, 'coordinator_ended', error.message);
@@ -967,11 +1102,20 @@ function coordinatorCommand<T>(run: () => T): T {
         throw new AppError(404, 'entry_not_found', '没有这条消息');
       case 'flag_not_found':
         throw notFound('Flag');
+      case 'flag_not_waiting':
+      case 'flag_not_shelved':
+        throw new AppError(409, error.refusal, error.message);
+      case 'invalid_review':
+        throw new AppError(400, 'invalid_message', error.message);
       case 'review_not_open':
         throw new AppError(409, error.refusal, '这个文件已经不在等你审阅');
       case 'switch_refused':
         throw new AppError(409, 'coordinator_switch_refused', error.message);
       case 'router_threshold_changed':
+        throw new AppError(409, error.refusal, error.message);
+      case 'autopilot_day_changed':
+      case 'deputy_preferences_changed':
+      case 'deputy_prompt_changed':
         throw new AppError(409, error.refusal, error.message);
       case 'guidelines_changed':
         throw new AppError(409, error.refusal, '这些 Guidelines 刚在别处改过');
@@ -1009,9 +1153,12 @@ function coordinatorCommand<T>(run: () => T): T {
       case 'invalid_worker_display':
       case 'invalid_router_threshold':
       case 'invalid_title':
+      case 'invalid_deputy_preferences':
       case 'invalid_guidelines':
       case 'invalid_message':
         throw invalidRequest(error.message);
+      case 'invalid_deputy_prompt':
+        throw new AppError(400, error.code, error.message);
       // The page works the time out by its own clock.
       case 'invalid_notice_mute':
         throw invalidRequest('选的时间已经过了，请核对这台设备的时间');
@@ -1025,9 +1172,9 @@ function coordinatorCommand<T>(run: () => T): T {
   }
 }
 
-function searchRequest<T>(run: () => T): T {
+async function searchRequest<T>(run: () => Promise<T>): Promise<T> {
   try {
-    return run();
+    return await run();
   } catch (error) {
     if (error instanceof RangeError) throw invalidRequest('搜索的条件或位置无效，请重新搜索');
     throw error;

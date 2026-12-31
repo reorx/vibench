@@ -34,9 +34,18 @@
             window.location.pathname,
           );
           document.documentElement.dataset.palette = box ? 'signal-box' : 'coordinator';
+          // The grey around the main pages on a desktop: theme.ts greyAt. A window opened for one Coordinator
+          // has none: features/coordinator/window.ts isOwnWindow.
+          var grey =
+            !box &&
+            /^\/($|deck\/?$|projects(\/|$)|coordinators\/[^/]+\/?$)/i.test(window.location.pathname) &&
+            !/^(coordinator|artifact)-/.test(window.name) &&
+            window.matchMedia('(min-width: 768px)').matches;
           document.querySelector('meta[name="theme-color"]').content = box
             ? (dark ? '#121a1e' : '#dce8e3')
-            : (dark ? '#1b1b1b' : '#ffffff');
+            : grey
+              ? (dark ? '#151515' : '#f2f2f1')
+              : (dark ? '#1b1b1b' : '#ffffff');
         }
         // The CSS the page last made of the account's colours; none or unreadable: the default ones.
         // Already on the page: the hosted entry put it there (WebKit can run this file after the entry).

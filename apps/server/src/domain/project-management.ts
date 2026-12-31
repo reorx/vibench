@@ -114,6 +114,8 @@ export class ProjectManagement {
   list(): ProjectListResponse {
     const { db, now } = this.options;
     const { rows } = deckProjects(db, now());
+    // Project management follows its activity column, independently of the home grid.
+    rows.sort((a, b) => (b.lastActivityAt ?? '').localeCompare(a.lastActivityAt ?? '') || a.id.localeCompare(b.id));
     void this.look(false);
     return { projects: rows.map((row) => ({ ...row, folder: this.folderOf(row) })), deleted: this.deleted() };
   }
@@ -192,7 +194,7 @@ export class ProjectManagement {
         throw new AppError(
           409,
           'project_deleted_there',
-          `这个文件夹是删除过的 Project「${other.name}」的，先在「已删除的」里恢复它`,
+          `这个文件夹是删除过的项目「${other.name}」的，先在「已删除的」里恢复它`,
         );
       const gitCheckedAt = now().toISOString();
       tx.update(projects).set({ path: to, git, gitCheckedAt, currentBranch }).where(eq(projects.id, projectId)).run();

@@ -1,3 +1,4 @@
+import { onScreen } from './coordinator-id.ts';
 import { cn } from 'cn';
 import { ChevronDown } from 'lucide-react';
 import {
@@ -6,6 +7,7 @@ import {
   type RefObject,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -14,6 +16,7 @@ import { flushSync } from 'react-dom';
 import { ApiFault } from '@/components/panel.tsx';
 import { Button } from '@/components/ui/button';
 import { useOpenBrought } from '@/features/files/FileViewer.tsx';
+import { FileShown } from '@/features/files/KeptFiles.tsx';
 import { isPicture, Markable } from '@/features/files/markable.ts';
 import { coordinatorSource } from '@/features/files/source.ts';
 import type { useAcceptancePage } from '@/app/coordinator-queries.ts';
@@ -69,8 +72,6 @@ interface PageProps {
   annotating: Annotating | undefined;
   wide: boolean;
   now: Date;
-  /** Kept out of sight while a file that came with it is read: it comes back as it was left. */
-  away: boolean;
   /** Over the page, scrolling with it: the phone's. */
   lead: ReactNode;
   /** Set while the page is there: whether Esc is for something in it. */
@@ -82,7 +83,7 @@ interface PageProps {
 
 export function AcceptancePage({ lead, read, ...props }: PageProps) {
   return (
-    <div className={cn('an ap', !props.wide && 'phone')} hidden={props.away} data-acceptance-page>
+    <div className={cn('an ap', !props.wide && 'phone')} data-acceptance-page>
       {lead}
       {read.data ? (
         <Page {...props} data={read.data} />
@@ -107,7 +108,6 @@ function Page({
   annotating,
   wide,
   now,
-  away,
   data: { page, said, checked, unmatched },
   escape,
   onText,
@@ -118,6 +118,11 @@ function Page({
   /** The item a comment in the list led to. */
   const [lit, setLit] = useState<string | null>(null);
   const [large, setLarge] = useState<Large | null>(null);
+  const shown = useContext(FileShown);
+  // It lies over whatever is shown.
+  useLayoutEffect(() => {
+    if (!shown) setLarge(null);
+  }, [shown]);
 
   const jump = useStable((comment: string) => {
     const comments = [...(annotating?.draft.items ?? []), ...(annotating?.sent ?? []).flatMap(({ items }) => items)];
@@ -129,18 +134,18 @@ function Page({
     return () => clearTimeout(timer);
   }, [lit]);
   useEffect(() => {
-    if (away) return;
+    if (!shown) return;
     onText({ file: undefined, unplaced: new Set(), jump });
     return () => onText(null);
-  }, [away, jump, onText]);
+  }, [shown, jump, onText]);
   useEffect(() => {
-    if (away) return;
+    if (!shown) return;
     // The box takes its own Esc.
     escape.current = () => document.activeElement?.closest('.an-editor') != null;
     return () => {
       escape.current = null;
     };
-  }, [away, escape]);
+  }, [shown, escape]);
 
   const pictures = useMemo(() => {
     const { bundle } = coordinatorSource(coordinatorId, artifact);
@@ -375,10 +380,10 @@ function Label({ result }: { result: CoordinatorPageResult }) {
   );
 }
 
-/** The mark the list led to, if it is on a picture of the item. */
+/** The mark the list led to, if it is on a picture of the item. Another page kept out of sight may have one so called. */
 function useLedTo(item: string) {
   const lit = useContext(MarkingNow)?.lit;
-  return lit?.spot.picture?.item === item ? lit : null;
+  return useContext(FileShown) && lit?.spot.picture?.item === item ? lit : null;
 }
 
 /** What stands where a picture was. */
@@ -527,6 +532,13 @@ function useComments({
   /** The one written: an ID of the drafts, or a new one. */
   const [writing, setWriting] = useState<string | 'new' | null>(null);
   const unsaved = useRef<CommentBody | null>(null);
+  const shown = useContext(FileShown);
+  // What was written is saved by then (CoordinatorFileViewer.tsx), and the phone's sheet lies over whatever is shown.
+  useLayoutEffect(() => {
+    if (shown) return;
+    unsaved.current = null;
+    setWriting(null);
+  }, [shown]);
   if (!annotating) return { comments: null, button: null };
   const { draft, sent, ended } = annotating;
   const drafts = draft.items.filter(({ item }) => item === id);
@@ -538,7 +550,7 @@ function useComments({
     unsaved.current = null;
     // iOS opens the keyboard only for a field focused within the tap itself, so the box is there before it ends.
     flushSync(() => setWriting(which));
-    const field = document.querySelector<HTMLElement>('.an-editor textarea[data-new]');
+    const field = onScreen('.an-editor textarea[data-new]');
     field?.focus();
     // At the foot of the page its buttons would stay under the edge.
     if (wide) field?.closest('.an-editor')?.scrollIntoView({ block: 'nearest' });

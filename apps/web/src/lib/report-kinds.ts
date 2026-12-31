@@ -8,21 +8,7 @@ import type { CoordinatorReportKind } from './api/types.ts';
 export type ReportKind = CoordinatorReportKind;
 
 /** In the order the kinds are listed. */
-export const REPORT_KINDS: Record<
-  ReportKind,
-  {
-    name: string;
-    /** Whether what it says is done, and while it waits what for. */
-    stands: string;
-    waits: string;
-    /** What the user is asked to do with it. */
-    request: string;
-    /** What LGTM says of it: on the button's tip; to a page with nothing to judge; to a file nothing is said of. */
-    lgtm: string;
-    page: string;
-    file: string;
-  }
-> = {
+export const REPORT_KINDS = {
   plan: {
     name: '方案',
     stands: '还没开始做',
@@ -37,14 +23,12 @@ export const REPORT_KINDS: Record<
     stands: '已经做完',
     waits: '等你看',
     request: '看',
-    lgtm: '认可这个结果',
-    page: '，看过点 LGTM 就行',
-    file: '看过点 LGTM 就行',
+    page: '，看完点已读就行',
+    file: '看完点已读就行',
   },
 };
 
-export const isReportKind = (value: unknown): value is ReportKind | null =>
-  value === null || value === 'plan' || value === 'result';
+export { isReportKind } from '@vibench/connection/notice-entry';
 
 /** Files said together. `kind`: what they all are; null when they differ, or one has none. */
 export interface Bunch {

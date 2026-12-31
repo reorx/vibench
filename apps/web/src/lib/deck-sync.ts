@@ -343,6 +343,14 @@ export class DeckSync {
       () => this.refresh(projectId),
     );
   }
+  /** From the card over its input, and from the page that lists those changed by hand. */
+  setAutopilot(id: string, projectId: string | null, change: NonNullable<UpdateCoordinatorInput['autopilot']>) {
+    return this.once(
+      'autopilot:' + id,
+      () => this.coordinators.setAutopilot(id, change),
+      () => this.refresh(projectId ?? undefined),
+    );
+  }
   /** From every place that shows whether it is muted: the rows of all of them say so. */
   setNoticeMute(id: string, projectId: string, mute: UpdateCoordinatorInput['noticeMute']) {
     return this.once(

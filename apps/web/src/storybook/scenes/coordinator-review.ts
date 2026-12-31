@@ -18,7 +18,7 @@ import { coordinatorWorld } from './coordinators.ts';
 // The plans say they are plans, and what was made of the first that it is a result; the rest has no kind.
 
 export const REVIEW_ID = 'crd_review';
-export type ReviewScene = 'one' | 'group' | 'dealt' | 'past' | 'many';
+export type ReviewScene = 'one' | 'group' | 'dealt' | 'past' | 'many' | 'result' | 'finished' | 'mixed';
 
 export const SHOTS = 'A5-1';
 export const PLAN = 'A3-2';
@@ -243,7 +243,8 @@ function reviewCoordinator(scene: ReviewScene) {
     asks(19, [DESIGN]);
     replies(19, '结果页的设计稿（A7-1）请你看。');
   }
-  if (scene === 'one' || scene === 'many') {
+  const read = scene === 'result' || scene === 'finished' || scene === 'mixed';
+  if (scene === 'one' || scene === 'many' || read) {
     submits(12, '窄屏的样子截好了，两张图在报告里。', [
       [
         5,
@@ -254,13 +255,34 @@ function reviewCoordinator(scene: ReviewScene) {
           title: '窄屏搜索框的截图',
           name: 'narrow.md',
           text: SHOTS_TEXT,
+          ...(read ? { kind: 'result' as const, unopened: true } : {}),
           forUser: '按钮的文字，和没有结果时的样子',
           files: [shot('results.png'), shot('empty.png')],
         },
       ],
     ]);
-    asks(11, [SHOTS]);
-    replies(11, '窄屏搜索框的截图（A5-1）请你看。');
+    if (scene === 'mixed') {
+      submits(11, '二期的规划写好了。', [
+        [
+          10,
+          1,
+          {
+            worker: 'search-plan',
+            task: 'T6',
+            title: '搜索二期方案',
+            name: 'index.md',
+            text: TOTAL_TEXT,
+            kind: 'plan',
+            forUser: '请确认分期和范围',
+          },
+        ],
+      ]);
+      asks(10, [SHOTS, 'A10-1']);
+      replies(10, '先看窄屏上的搜索框，再看二期方案。');
+    } else {
+      asks(11, [SHOTS], scene === 'result' ? '看完没有要改的就合入。' : undefined);
+      replies(11, '窄屏搜索框的截图（A5-1）请你看。');
+    }
   }
   const grouped = scene === 'group' || scene === 'dealt' || scene === 'many';
   const of = { worker: 'search-plan', task: 'T6' as const };
@@ -272,7 +294,8 @@ function reviewCoordinator(scene: ReviewScene) {
     ]);
     asks(7, GROUP, '三份一起看。总 plan 定了，另外两份才好开工。');
   }
-  const questioned = scene === 'many' ? add((seq) => routerCall(seq, ago(6), thread.batch(), 'ask_user', {}, ['Q1', 'Q2', 'Q3'])) : 0;
+  const questioned =
+    scene === 'many' ? add((seq) => routerCall(seq, ago(6), thread.batch(), 'ask_user', {}, ['Q1', 'Q2', 'Q3'])) : 0;
   if (grouped) replies(6, '二期的规划（A10 到 A12）请你看。');
   if (scene === 'dealt') {
     says(
@@ -310,7 +333,15 @@ function reviewCoordinator(scene: ReviewScene) {
         title: 'Issue 全文搜索',
         workers: [...new Set(list.map((each) => each.worker))].map((name) => worker(name, idle(ago(12)))),
         tasks: Object.entries(TASKS).map(([key, title]) =>
-          task(Number(key.slice(1)), title, { createdAt: ago(399), updatedAt: ago(12), statusSince: ago(399), status: key === 'T3' && (scene === 'past' || scene === 'many') ? 'done' : 'doing' }),
+          task(Number(key.slice(1)), title, {
+            createdAt: ago(399),
+            updatedAt: ago(12),
+            statusSince: ago(399),
+            status:
+              (key === 'T2' && scene === 'finished') || (key === 'T3' && (scene === 'past' || scene === 'many'))
+                ? 'done'
+                : 'doing',
+          }),
         ),
         artifacts: list,
         questions: questioned

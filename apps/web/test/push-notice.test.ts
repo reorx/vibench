@@ -1,10 +1,14 @@
 import {
   coordinatorNotices,
+  digest,
   PUSH_FIXTURE_HOST_ID,
   pushEnvelopes,
   pushMalformed,
   pushOtherVersions,
 } from '@vibench/connection/fixtures/push';
+import { entryOf } from '@vibench/connection/notice-entry';
+import oldPushes from './fixtures/old-pushes.json' with { type: 'json' };
+import { clickEntry } from '../src/lib/notice-intent.ts';
 import { API_VERSION } from '@vibench/connection/version';
 import { describe, expect, it } from 'vitest';
 import type { PushNoticeContent } from '../src/lib/api/types.ts';
@@ -43,6 +47,14 @@ const HOSTED: NoticeOwner = {
 };
 
 const text = (value: unknown) => JSON.stringify(value);
+
+it('每份信封在 Server 和 Web 生成相同的点击入口', () => {
+  for (const envelope of [...Object.values(pushEnvelopes), ...oldPushes.pushes]) {
+    const owner = envelope.hostId ? HOSTED : LOCAL;
+    const display = pushDisplay(text(envelope), owner, NOW, envelope.apiVersion);
+    expect(entryOf(envelope)).toBe(clickEntry(display.data, owner, envelope.apiVersion));
+  }
+});
 
 function attention(parts: {
   reason: string;
@@ -404,6 +416,15 @@ describe('请用户审阅文件', () => {
     pushDisplay(text({ apiVersion: API_VERSION, hostId: PUSH_FIXTURE_HOST_ID, notice }), HOSTED, NOW);
   const opens = { path: paths.coordinator(id, { target: { kind: 'request', n: 70 } }) };
 
+  it('只有日期名加上项目，旧通知没有项目名仍能看', () => {
+    const display = (title: string, project?: string) =>
+      show({ ...review, coordinator: { id, title, project } })?.title;
+    expect(display('12-30', 'vibench')).toBe('请你审阅 2 个文件 · vibench 12-30');
+    expect(display('12-30-1', 'vibench')).toBe('请你审阅 2 个文件 · vibench 12-30-1');
+    expect(display('修登录', 'vibench')).toBe('请你审阅 2 个文件 · 修登录');
+    expect(display('12-30')).toBe('请你审阅 2 个文件 · 12-30');
+  });
+
   it('写几个文件、第一个是什么、要看什么；点开是那次请看的文件', () => {
     expect(show(review)).toMatchObject({
       title: '请你审阅 2 个文件 · 结账页改版',
@@ -433,21 +454,21 @@ describe('请用户审阅文件', () => {
   it('和没答的问题合成一次提醒，写最久的是哪一个、等了多久', () => {
     expect(show(reminder)).toMatchObject({
       title: '2 个文件和 3 个问题还在等你 · 结账页改版',
-      body: '最久的已经等了 60 分钟：窄屏结账页的截图',
-      tag: `vibench:${PUSH_FIXTURE_HOST_ID}:crd:${id}:question_reminder`,
+      body: '最久的已经等了 1 小时：窄屏结账页的截图',
+      tag: `vibench:${PUSH_FIXTURE_HOST_ID}:crd:question_reminder`,
       data: opens,
     });
     expect(show({ ...reminder, question: { ...reminder.question, count: 0, files: 1 } })).toMatchObject({
       title: '1 个文件还在等你审阅 · 结账页改版',
-      body: '窄屏结账页的截图\n已经等了 60 分钟',
+      body: '窄屏结账页的截图\n已经等了 1 小时',
       data: opens,
     });
     expect(show({ ...reminder, question: { ...reminder.question, count: 0 } })).toMatchObject({
       title: '2 个文件还在等你审阅 · 结账页改版',
-      body: '最久的已经等了 60 分钟：窄屏结账页的截图',
+      body: '最久的已经等了 1 小时：窄屏结账页的截图',
     });
     expect(show({ ...reminder, ref: 'Q6', text: '何时发？' })).toMatchObject({
-      body: '最久的已经等了 60 分钟：checkout 问：何时发？',
+      body: '最久的已经等了 1 小时：checkout 问：何时发？',
       data: { path: paths.coordinator(id, { target: { kind: 'question', n: 6 } }) },
     });
   });
@@ -464,7 +485,15 @@ describe('Question 的再通知', () => {
   const initial = {
     ...coordinatorNotices.question,
     occurrence: 1,
-    question: { forWorker: 'checkout', count: 2, files: 0, filesKind: null, askedEntry: 41, waitedMinutes: null },
+    question: {
+      across: null,
+      forWorker: 'checkout',
+      count: 2,
+      files: 0,
+      filesKind: null,
+      askedEntry: 41,
+      waitedMinutes: null,
+    },
   };
   const reminder = {
     ...initial,
@@ -485,8 +514,8 @@ describe('Question 的再通知', () => {
     });
     expect(show(reminder)).toMatchObject({
       title: '5 个问题等你回答 · 结账页改版',
-      body: 'checkout 问：' + initial.text + '\n最久的已经等了 70 分钟',
-      tag: tag + ':question_reminder',
+      body: 'checkout 问：' + initial.text + '\n最久的已经等了 1 小时 10 分',
+      tag: `vibench:${PUSH_FIXTURE_HOST_ID}:crd:question_reminder`,
       renotify: true,
       data: { path: paths.coordinator(id, { target: { kind: 'question', n: 2 } }) },
     });
@@ -495,18 +524,26 @@ describe('Question 的再通知', () => {
         ...reminder,
         ref: 'Q6',
         text: '何时发？',
-        question: { forWorker: null, count: 1, files: 0, filesKind: null, askedEntry: 55, waitedMinutes: 32 },
+        question: {
+          across: null,
+          forWorker: null,
+          count: 1,
+          files: 0,
+          filesKind: null,
+          askedEntry: 55,
+          waitedMinutes: 32,
+        },
       }),
     ).toMatchObject({
       title: '有问题等你回答 · 结账页改版',
       body: '何时发？\n已经等了 32 分钟',
-      tag: tag + ':question_reminder',
+      tag: `vibench:${PUSH_FIXTURE_HOST_ID}:crd:question_reminder`,
       data: { path: paths.coordinator(id, { target: { kind: 'question', n: 6 } }) },
     });
   });
 
   it('读不懂的再通知只显示通用文字', () => {
-    expect(show(reminder).tag).toBe(tag + ':question_reminder');
+    expect(show(reminder).tag).toBe(`vibench:${PUSH_FIXTURE_HOST_ID}:crd:question_reminder`);
     for (const question of [
       null,
       undefined,
@@ -553,4 +590,34 @@ describe('页面自己弹的', () => {
     const enabled = pushDisplay(text(pushEnvelopes.localEnabled), LOCAL, NOW);
     expect(notificationOptions({ ...enabled, renotify: true })).not.toHaveProperty('renotify');
   });
+});
+
+it('合并提醒在页面和系统里共用名字、件数、等待时间和同一个替换标记', () => {
+  const expected = {
+    title: '7 个文件和 2 个问题还在等你',
+    body: '文档站 4 件 · 结账页改版 2 件 · 另外 2 个共 3 件\n最久的等了 1 天 15 小时',
+    tag: 'vibench:local:crd:question_reminder',
+    renotify: true,
+    data: { path: '/?list=waits' },
+  };
+  expect(pageNotice(digest, null, NOW)).toMatchObject(expected);
+  expect(pushDisplay(text({ ...pushEnvelopes.localCoordinatorReminder, notice: digest }), LOCAL, NOW)).toMatchObject(
+    expected,
+  );
+  const across = {
+    coordinators: 2,
+    top: [
+      { title: '文档站', things: 3 },
+      { title: '结账页改版', things: 2 },
+    ],
+  };
+  const question = { ...digest.question, count: 5, files: 0, across, waitedMinutes: 185 };
+  expect(contentDisplay({ ...digest, question, ref: 'Q1' }, 'local', NOW)).toMatchObject({
+    title: '5 个问题还在等你回答',
+    body: '文档站 3 件 · 结账页改版 2 件\n最久的等了 3 小时 5 分',
+  });
+  expect(
+    contentDisplay({ ...digest, question: { ...question, count: 0, files: 5, filesKind: 'plan' } }, 'local', NOW)
+      ?.title,
+  ).toBe('5 份方案还在等你批准');
 });

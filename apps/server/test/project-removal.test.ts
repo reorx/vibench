@@ -132,8 +132,10 @@ describe('删除过的 Project 不在任何列表里', () => {
 
     expect(await removal(server, gone.id)).toMatchObject({ status: 200, body: { restorable: true } });
 
-    // Only 已删除的 has it.
-    expect((await about()).found).toEqual(['/api/deck/project-list']);
+    // Only 已删除的 has it, and the user's own order, by its ID alone: put back, it is where it was.
+    expect((await about()).found).toEqual(['/api/deck/project-list', '/api/deck/layout']);
+    const layout = JSON.stringify((await server.api.get('/api/deck/layout')).body);
+    for (const mark of marks.slice(1)) expect(layout).not.toContain(mark);
     const list = await listed(server);
     expect(list.projects.map((p) => p.id)).toEqual([kept.id]);
     expect(list.deleted).toMatchObject([{ id: gone.id, name: names.gone, issueCount: 3, coordinatorCount: 2 }]);

@@ -55,7 +55,8 @@
 .rv-did.shelved { color: var(--rv-hold); }
 
 /* ── The viewer, and what opens over it: the Coordinator's font ── */
-.rv-viewer { --rv-x: 20px; font-size: 14px; line-height: 20px; }
+/* What gives way for want of room goes by the viewer's own width: the sidebar may stand beside it. */
+.rv-viewer { --rv-x: 18px; container: viewer / inline-size; font-size: 14px; line-height: 20px; }
 .rv-viewer, .rv-pop, .an-sheet { font-family: var(--crd-font); }
 .rv-pop, .an-sheet, .rv-leave { --on: var(--card); background: var(--card); color: var(--foreground); }
 .rv-pop { display: block; width: auto; max-width: calc(100vw - 16px); padding: 0; border: 1px solid var(--rule); border-radius: 12px; font-size: 14px; line-height: 20px; box-shadow: var(--rv-shadow); animation: rv-drop 0.12s ease-out; }
@@ -88,11 +89,13 @@
 :is(.rv-b, .rv-q, .rv-x, .rv-tab, .rv-pick):focus-visible, :is(.rv-dec .d, .rv-rev .r, .rv-ask .go, .rkbar .go, .rv-facts .go):focus-visible { outline: 2px solid var(--rv-link); outline-offset: 2px; }
 
 /* ── First row: what these are for · the file shown · sending. As high whatever it says, so that nothing under it moves ── */
-.rv-head { position: relative; display: flex; flex: none; align-items: center; height: 64px; padding: 0 13px 0 var(--rv-x); }
+/* As high as the page's own heads and the sidebar's first row: 44, buttons of 28, two lines of 20. */
+.rv-head { --vw-end: 12px; position: relative; display: flex; flex: none; align-items: center; height: 44px; padding: 0 var(--vw-end) 0 var(--rv-x); }
 .rv-head .g { flex: 0 1 auto; min-width: 0; max-width: 40%; }
 .rv-head .g > span { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: 16px; font-weight: 600; line-height: 22px; overflow-wrap: anywhere; }
 .rv-head .g b { margin-right: 7px; font-weight: 400; color: var(--muted-foreground); }
-.rv-head .f { flex: 1 1 0; min-width: 0; margin-left: 18px; padding-left: 18px; border-left: 1px solid var(--rule); }
+.rv-head .f { position: relative; flex: 1 1 0; min-width: 0; margin-left: 18px; padding-left: 19px; }
+.rv-head .f::before { content: ''; position: absolute; inset: 6px auto 6px 0; width: 1px; background: var(--rule); }
 .rv-head :is(.f1, .f2) { display: flex; align-items: center; }
 .rv-head .f1 { gap: 8px; height: 20px; }
 .rv-head .f1 h3 { min-width: 0; overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
@@ -100,10 +103,13 @@
 .rv-head .f1:has(.rv-q) { gap: 4px; }
 .rv-head .rv-q.ver { margin-right: 0; }
 .rv-head .rv-q.old { background: var(--rv-said-ground); color: var(--rv-said); }
-.rv-head .f2 { gap: 14px; height: 22px; margin-top: 2px; font-size: 12.5px; }
+.rv-head .f2 { gap: 14px; height: 20px; font-size: 12.5px; }
 .rv-head .worker { flex: 0 1 auto; min-width: 0; }
 .rv-head .worker span { overflow: hidden; text-overflow: ellipsis; }
-.rv-head .do { display: flex; flex: none; align-items: center; gap: 8px; margin: 0 8px 0 20px; }
+.rv-head .do { display: flex; flex: none; align-items: center; gap: 6px; margin: 0 6px 0 20px; }
+.rv-head .do .rv-b { height: 28px; }
+.rv-head .rv-x { width: 28px; height: 28px; border-radius: 7px; }
+.rv-head .rv-x svg { width: 16px; height: 16px; }
 .rv-tipped { display: inline-flex; }
 .rv-head .do .review { min-width: 74px; }
 .rv-head .do .send { min-width: 98px; }
@@ -111,7 +117,7 @@
 
 /* ── Second row: a tab a file, each a block of its own, as wide as each other and the one shown no bolder, so that nothing
       moves. More than fit run off the viewer's edge and fade there ── */
-.rv-strip { flex: none; padding-bottom: 12px; }
+.rv-strip { flex: none; padding: 4px 0 12px; }
 .rv-tabs { display: flex; gap: 6px; margin: -4px 0; padding: 4px var(--rv-x); overflow-x: auto; scrollbar-width: none; scroll-padding-inline: 56px; mask-image: linear-gradient(to right, transparent, #000 var(--before, 0px), #000 calc(100% - var(--after, 0px)), transparent); }
 .rv-tab { --on: var(--rv-tab); display: flex; flex: 1 1 0; align-items: center; gap: 7px; min-width: 180px; max-width: 553px; height: 36px; padding: 0 12px 0 10px; border-radius: 9px; background: var(--rv-tab); font-size: 13px; color: var(--muted-foreground); text-align: left; white-space: nowrap; cursor: pointer; transition: background-color 0.12s; }
 @media (hover: hover) {
@@ -158,8 +164,8 @@
    what stands after it starts at one place. */
 .rk { display: flex; flex: none; align-self: center; align-items: center; gap: 12px; min-width: 206px; height: 42px; padding-right: 20px; border-right: 1px solid color-mix(in srgb, var(--foreground) 14%, transparent); color: var(--foreground); }
 .rk .kd { width: 34px; height: 34px; margin-left: -5px; }
-.rk .kd :is(.doc, .solid) { stroke-width: 1.5; }
-.rk .kd .tick { stroke-width: 2; }
+.rk .kd :is(.line, .solid) { stroke-width: 1.5; }
+.rk .kd .edge { stroke-width: 1.7; }
 .rk b { display: block; font-size: 18px; font-weight: 600; line-height: 22px; }
 .rk .is { display: block; font-size: 13px; line-height: 18px; white-space: nowrap; }
 .rk + .words { margin-left: -8px; }
@@ -213,6 +219,20 @@
 @media (min-width: 640px) {
   [data-palette='coordinator'] .md[data-text-as] { padding-top: 36px; }
 }
+/* The scripts of the page shown failed: over its foot, below what is written on it. */
+.pg-err { position: absolute; z-index: 7; bottom: 14px; left: 14px; display: grid; grid-template-columns: 18px minmax(0, 1fr) auto auto; align-items: start; column-gap: 10px; width: min(620px, calc(100% - 28px)); padding: 10px 10px 10px 14px; border: 1px solid var(--rv-said-line); border-radius: 12px; background: var(--card); box-shadow: 0 10px 30px rgb(0 0 0 / 18%); }
+.pg-err > svg { width: 18px; height: 18px; margin-top: 2px; color: var(--rv-said); }
+.pg-err p { padding-block: 1px; font-weight: 600; }
+.pg-err ul { grid-column: 2 / -1; max-height: 96px; margin-top: 3px; overflow-y: auto; overscroll-behavior: contain; font: 12.5px/18px var(--font-mono, ui-monospace, Menlo, monospace); color: var(--muted-foreground); overflow-wrap: anywhere; white-space: pre-wrap; user-select: text; -webkit-user-select: text; }
+.pg-err li + li { margin-top: 4px; }
+.pg-err .ours { font-family: var(--crd-font); }
+.pg-err > .rv-q { margin: 0; }
+.pg-err > .rv-x { grid-column: 4; width: 26px; height: 26px; margin-top: -2px; }
+.pg-err > .rv-x svg { width: 16px; height: 16px; }
+@media (max-width: 639px) {
+  .pg-err p span { display: none; }
+}
+
 .rv-back { flex: none; padding: 8px var(--rv-x) 0; }
 .rv-back .rv-q { height: 28px; font-size: 13px; }
 
@@ -335,18 +355,20 @@
 /* ── The phone: at the top only what one reads, at the bottom only what one presses ── */
 @media (max-width: 639px) {
   .rv-viewer { --rv-x: 16px; font-size: 15px; line-height: 21px; }
-  .rv-head { display: grid; grid-template: 44px 32px / minmax(0, 1fr) 40px; align-content: center; height: 84px; padding: 0 5px 0 var(--rv-x); }
+  .rv-head { --vw-end: 5px; display: grid; grid-template: 44px 32px / minmax(0, 1fr) 40px; align-content: center; height: 84px; }
   .rv-head .g { max-width: none; }
   .rv-head .g > span { font-size: 15px; line-height: 20px; }
-  .rv-head .f { display: flex; grid-area: 2 / 1 / 3 / -1; align-items: center; gap: 14px; margin: 0; padding: 0 11px 0 0; border: 0; }
+  .rv-head .f { display: flex; grid-area: 2 / 1 / 3 / -1; align-items: center; gap: 14px; margin: 0; padding: 0 11px 0 0; }
+  .rv-head .f::before { display: none; }
   .rv-head .f1 { flex: 1; min-width: 0; gap: 7px; font-size: 13.5px; }
   .rv-head .f1 h3 { font-weight: 400; }
-  .rv-head .f2 { margin: 0; font-size: 13.5px; }
-  .rv-head .x { grid-area: 1 / 2; width: 40px; height: 40px; }
+  .rv-head .f2 { height: 22px; font-size: 13.5px; }
+  .rv-head .x { grid-area: 1 / 2; width: 40px; height: 40px; border-radius: 9px; }
+  .rv-head .x svg { width: 18px; height: 18px; }
   /* Larger to a finger than to the eye */
   :is(.rv-viewer, .an-sheet) :is(.rv-q, .go) { position: relative; }
   :is(.rv-viewer, .an-sheet) :is(.rv-q, .go)::after { content: ''; position: absolute; inset: -9px -4px; }
-  .rv-strip { padding-bottom: 10px; }
+  .rv-strip { padding: 0 0 10px; }
   .rv-tab { flex: 1 0 0; min-width: max-content; max-width: none; height: 42px; padding: 0 10px 0 12px; border-radius: 11px; gap: 6px; font-size: 14px; }
   .rv-tell { font-size: 14px; }
 
@@ -390,7 +412,6 @@
 }
 
 /* ── The phone's sheets: the title and the button stand still, what is between them scrolls (PhoneSheet.tsx) ── */
-.an-sheet { border-radius: 18px 18px 0 0; }
 .an-sheet .rv-b { flex: 1; height: 46px; padding: 0 6px; border-radius: 12px; font-size: 15px; }
 .an-sheet .rv-tipped { display: flex; }
 .an-sheet-foot > .rv-b { flex: none; }
@@ -411,24 +432,26 @@
 .rv-along button svg { flex: none; width: 16px; height: 16px; }
 
 /* ── Short of room: the Worker's name goes to 文件信息, then the words beside the icons ── */
-@media (min-width: 640px) and (max-width: 939px) {
-  .rv-head .g { max-width: 34%; }
-  .rv-head .f2 :is(.worker, .lb) { display: none; }
-  .rk { gap: 8px; min-width: 0; padding-right: 14px; }
-  .rk .kd { width: 28px; height: 28px; }
-  .rk .is { max-width: 130px; line-height: 16px; white-space: normal; }
-}
-@media (min-width: 640px) and (max-width: 759px) {
-  .rv-head .g { max-width: 30%; }
-  .rv-head .f { margin-left: 12px; padding-left: 12px; }
-  .rv-head .f2 .many { display: none; }
-  .rv-head .do { gap: 6px; margin-left: 10px; }
-  .rv-head .do .rv-b { min-width: 0; padding: 0 11px; }
-  .rv-ask { gap: 18px; }
-  .rv-dec .d, .rv-dec .d:is(.shelve, .write) { min-width: 74px; padding: 0 9px; }
-  .rv-dec .rv-ic { display: none; }
-  .rk .kd { display: none; }
-  .rk .is { max-width: 92px; }
+@media (min-width: 640px) {
+  @container viewer (max-width: 939px) {
+    .rv-head .g { max-width: 34%; }
+    .rv-head .f2 :is(.worker, .lb) { display: none; }
+    .rk { gap: 8px; min-width: 0; padding-right: 14px; }
+    .rk .kd { width: 28px; height: 28px; }
+    .rk .is { max-width: 130px; line-height: 16px; white-space: normal; }
+  }
+  @container viewer (max-width: 759px) {
+    .rv-head .g { max-width: 30%; }
+    .rv-head .f { margin-left: 12px; padding-left: 13px; }
+    .rv-head .f2 .many { display: none; }
+    .rv-head .do { margin-left: 10px; }
+    .rv-head .do .rv-b { min-width: 0; padding: 0 11px; }
+    .rv-ask { gap: 18px; }
+    .rv-dec .d, .rv-dec .d:is(.shelve, .write) { min-width: 74px; padding: 0 9px; }
+    .rv-dec .rv-ic { display: none; }
+    .rk .kd { display: none; }
+    .rk .is { max-width: 92px; }
+  }
 }
 @media (max-width: 359px) {
   .rv-bar .rv-ic { display: none; }
@@ -466,13 +489,6 @@
 .crd button.ask-more { text-align: left; }
 .crd button.ask-more:hover { color: var(--text-1); }
 .crd .asks + .asks { margin-top: 0; }
-
-/* In the answer panel, over its buttons */
-.crd .rv-cross { display: flex; align-items: center; gap: 8px; width: 100%; margin-bottom: 8px; padding: 6px 10px; border-radius: 9px; background: var(--fill); font-size: 13px; line-height: 20px; text-align: left; }
-.crd .rv-cross > span:nth-child(2) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.crd .rv-cross > svg { flex: none; width: 14px; height: 14px; }
-.crd .rv-cross:hover { background: var(--fill-hover); }
-.crd.mobile .rv-cross { min-height: 44px; font-size: 14px; }
 
 /* ── The left column: the state first, as a Question's row says it ── */
 .crd .rvs { white-space: nowrap; color: var(--text-1); }

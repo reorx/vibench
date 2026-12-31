@@ -6,6 +6,16 @@ import { RULES, matchChecklist, parseAddedLines, formatChecklist } from '../reli
 const ids = (paths: string[], addedLines: Record<string, string[]> = {}, untracked: string[] = []) =>
   matchChecklist({ paths, addedLines, untracked }).map((r) => r.id);
 
+test('R15 covers online components, leaving their tests and docs alone', () => {
+  for (const file of [
+    'apps/relay/src/admin.ts',
+    'landing-design/publish/worker/migrations/next.sql',
+    'deploy/hosted/cli.ts',
+  ])
+    assert.ok(ids([file]).includes('R15'));
+  assert.deepEqual(ids(['apps/relay/test/example.ts', 'landing-design/publish/worker/README.md']), []);
+});
+
 test('the machine rules have exactly the documented IDs and titles, in order', () => {
   const doc = readFileSync(new URL('../../kb/docs/reliability-checklist.md', import.meta.url), 'utf8');
   assert.deepEqual(RULES.map(({ id, title }) => [id, title]), [...doc.matchAll(/^### (R\d+) · (.+)$/gm)].map((m) => [m[1], m[2]]));

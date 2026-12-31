@@ -1,3 +1,4 @@
+import { visiblePageMark } from '@vibench/prompts';
 import type {
   CoordinatorAcceptancePage,
   CoordinatorAcceptancePageResponse,
@@ -164,24 +165,14 @@ export function cueOf({ note, before, now, after }: PageItem): string | null {
   return note ? '看说明' : null;
 }
 
-/**
- * What no Worker looked at of an item, a line for its pictures and one for its texts. It says what is known and no
- * more: the result stands, and the picture may well be right.
- */
+/** Unopened pictures, naming the side when only one of a pair is marked. */
 export function markLines(item: PageItem, marks: readonly CoordinatorPageMark[]): string[] {
-  const its = marks.filter((mark) => mark.item === item.id);
+  const pictures = marks.filter((mark) => mark.item === item.id && visiblePageMark(mark));
+  if (!pictures.length) return [];
+  if (pictures.length === 2) return ['Worker 没有打开看过这两张图'];
   const names = sidesOf(item);
-  const line = (kind: CoordinatorPageMark['kind'], what: string, words: (which: string) => string) => {
-    const sides = its.filter((mark) => mark.kind === kind).map(({ side }) => side);
-    if (!sides.length) return [];
-    if (sides.length === 2) return [words(`这两${what}`)];
-    const { name } = names.find(({ side }) => side === sides[0]) ?? names[0]!;
-    return [words(names.length > 1 ? `「${name}」这${what}` : `这${what}`)];
-  };
-  return [
-    ...line('image', '张图', (which) => `Worker 没有打开看过${which}`),
-    ...line('text', '段文字', (which) => `Worker 运行过的命令和读过的文件里，都没有找到${which}`),
-  ];
+  const { name } = names.find(({ side }) => side === pictures[0]!.side) ?? names[0]!;
+  return [`Worker 没有打开看过${names.length > 1 ? `「${name}」` : ''}这张图`];
 }
 
 // ---- what an item shows ----
@@ -253,11 +244,16 @@ export function pageAsk(
   const dealt = review !== null && review.state !== 'waiting' && review.version >= artifact.version;
   const old = newerThan(artifact, list) !== null;
   if (count === 0) {
-    if (old || (dealt && review.state === 'lgtm')) return { label: null, words: '', on: false };
+    if (old || (dealt && (review.state === 'lgtm' || review.state === 'read')))
+      return { label: null, words: '', on: false };
     const waits = review?.state === 'waiting';
     const had = versionsOf(artifact, list).some((each) => each.version < artifact.version && !!each.page?.needs_user);
     const words = had ? '这一版没有要你判断的了' : '没有要你判断的';
-    return { label: null, words: waits ? words + REPORT_KINDS[artifact.kind ?? 'result'].page : '没有要你判断的', on: false };
+    return {
+      label: null,
+      words: waits ? words + REPORT_KINDS[artifact.kind ?? 'result'].page : '没有要你判断的',
+      on: false,
+    };
   }
   return {
     label: `要你看 ${count} 项`,

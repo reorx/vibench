@@ -12,7 +12,17 @@ import { fc } from './support/property.ts';
 const stamp = (ms: number) => new Date(Date.parse(at) + ms).toISOString();
 const PROJECTS = ['p1', 'p2'];
 
-const entry = fc.record({ ms: fc.integer({ min: 0, max: 5 }), kind: fc.constantFrom('user.message', 'router.call') });
+const entry = fc.record({
+  ms: fc.integer({ min: 0, max: 5 }),
+  kind: fc.constantFrom(
+    'user.message',
+    'user.answer',
+    'router.call',
+    'worker.turn_end',
+    'worker.message',
+    'system.event',
+  ),
+});
 const threads = fc.array(
   fc.record({ project: fc.constantFrom(...PROJECTS), entries: fc.array(entry, { maxLength: 6 }) }),
   {
@@ -49,7 +59,23 @@ it('项目水位和 Coordinator 的最近活动，与逐条看过整条 Thread �
       }
       const now = new Date(stamp(10));
 
+      // The latest seq per kind counts, even if the system clock went backwards.
+      const expected = coordinators.map(({ id, project, entries }) => ({
+        id,
+        project,
+        user: Math.max(
+          0,
+          ...['user.message', 'user.answer'].map((kind) => entries.findLast((e) => e.kind === kind)?.ms ?? 0),
+        ),
+      }));
+      const byUser = (a: { id: string; user: number }, b: { id: string; user: number }) =>
+        b.user - a.user || a.id.localeCompare(b.id);
       const watermarks = new Map(deckProjects(db, now).rows.map((row) => [row.id, row.watermark]));
+      const projectsByUser = PROJECTS.map((id) => ({
+        id,
+        user: Math.max(-1, ...expected.filter((c) => c.project === id).map((c) => c.user)),
+      }));
+      expect([...watermarks.keys()]).toEqual(projectsByUser.sort(byUser).map((p) => p.id));
       for (const project of PROJECTS) {
         const own = coordinators.filter((c) => c.project === project);
         const all = own.flatMap(({ id, entries }) => entries.map(({ ms }, i) => ({ key: `${id}:${i + 1}`, ms })));
@@ -68,6 +94,9 @@ it('项目水位和 Coordinator 的最近活动，与逐条看过整条 Thread �
       }
 
       const rows = new Map(deckCoordinators(db, {}, now).rows.map((row) => [row.id, row]));
+      expect([...rows.values()].map(({ id, lastUserAt }) => [id, lastUserAt])).toEqual(
+        expected.sort(byUser).map(({ id, user }) => [id, stamp(user)]),
+      );
       for (const { id, entries } of coordinators)
         expect(rows.get(id)).toMatchObject({
           started: entries.some(({ kind }) => kind === 'user.message'),

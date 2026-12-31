@@ -1,3 +1,4 @@
+import { preferencesWords, reportWords, reviewedWords, switchedWords } from './autopilot.ts';
 import { broadcastChanges } from './coordinator-broadcast.ts';
 import type { CoordinatorEntryVNext, CoordinatorRouterReason, CoordinatorSessionSwitchReason } from './api/types.ts';
 import { storedId } from './coordinator-artifacts.ts';
@@ -147,7 +148,19 @@ export interface ThreadCancelled {
   entries: ThreadEntry[];
 }
 
-export type ThreadItem = ThreadBlock | ThreadBetween | ThreadTalk | ThreadQueued | ThreadCancelled;
+/** The answer to a question asked on the side, or the record that there is none (lib/coordinator-btw.ts). */
+export type AsideEntry = ThreadEntry &
+  ({ kind: 'worker.turn_end' } | { kind: 'system.event'; content: { event: 'btw_failed' } });
+
+/** A question asked on the side with its answer, where the answer came. */
+export interface ThreadAside {
+  kind: 'aside';
+  entry: AsideEntry;
+  /** The questions it answers, those that are read. */
+  asked: ThreadEntry[];
+}
+
+export type ThreadItem = ThreadBlock | ThreadBetween | ThreadTalk | ThreadQueued | ThreadCancelled | ThreadAside;
 
 const SHORT_ID = /^(?:[TFDQ][1-9]\d*|A[1-9]\d*(?:-[1-9]\d*)?)$/;
 
@@ -256,6 +269,21 @@ function tookNone(entry: ThreadEntry): boolean {
 /** A Worker's calls without a row of their own: the reply of their turn has them as tags. */
 export const TAGGED_CALLS = new Set(['submit_artifact', 'propose_questions']);
 
+/** Same eligibility in the renderer and when deciding how far back a pending input pins the cache. */
+export function isQueuedInput(entry: ThreadEntry): boolean {
+  return (
+    entry.placement.inBatch === null &&
+    entry.expects !== null &&
+    entry.placement.held !== 'dropped' &&
+    !isCancelled(entry) &&
+    !talkedInSession(entry) &&
+    !isInterruption(entry) &&
+    !silentReview(entry) &&
+    !(entry.kind === 'worker.call' && TAGGED_CALLS.has(entry.content.tool)) &&
+    !(entry.placement.byBatch !== null && (entry.kind === 'router.call' || entry.kind === 'router.turn_end'))
+  );
+}
+
 export function threadView(
   source: readonly ThreadEntry[],
   blocks: readonly BlockRef[],
@@ -268,6 +296,9 @@ export function threadView(
   const open = new Map<number, ThreadBlock & { calls: ThreadEntry[] }>();
   const queued: ThreadInput[] = [];
   const cancelled: ThreadEntry[] = [];
+  // By block, the answers to side questions its batch took along: drawn where they came, not in it.
+  const asides = new Map<number, number>();
+  const bySeq = new Map(entries.map((entry) => [entry.seq, entry]));
   // Workers whose talk began with words that were cancelled: the next ones open it.
   const unopened = new Set<string>();
   const interruptions = new Map<number, Interruption>();
@@ -300,6 +331,17 @@ export function threadView(
     // A Worker submitting an Artifact or proposing Questions has no row of its own (D271): its reply shows what
     // the turn submitted and proposed.
     if (entry.kind === 'worker.call' && TAGGED_CALLS.has(entry.content.tool)) continue;
+    if (isAside(entry)) {
+      items.push({ kind: 'aside', entry, asked: askedOf(entry).flatMap((seq) => bySeq.get(seq) ?? []) });
+      const { inBatch } = entry.placement;
+      if (inBatch !== null) asides.set(inBatch, (asides.get(inBatch) ?? 0) + 1);
+      continue;
+    }
+    // A question on the side stands over the input until it is answered, then with its answer.
+    if (entry.kind === 'user.message' && entry.content.btw) {
+      if (isCancelled(entry)) cancelled.push(entry);
+      continue;
+    }
     // The user's talk with a Worker in its session and the turns only it caused: the first words stand for it all.
     if (talkedInSession(entry)) {
       if (entry.kind !== 'user.message' || entry.to === null) continue;
@@ -328,7 +370,7 @@ export function threadView(
     // What waits for the Router: not in a block yet and expecting something of it. `to` only names a receiver.
     // Words dropped because their attachments could not be put on the device never go: not queued (API 92).
     // A file shelved without a word asks nothing of it: the line stands by itself, and goes along with the next.
-    else if (entry.expects !== null && entry.placement.held !== 'dropped' && !onlyShelved(entry)) queued.push(entry);
+    else if (isQueuedInput(entry)) queued.push(entry);
     else items.push({ kind: 'between', entry });
   }
 
@@ -340,7 +382,10 @@ export function threadView(
     const cards = block.calls.filter((call) => recapCall(call) || overviewCall(call));
     if (cards.length) block.cardCalls = cards;
     block.actions = actionRows(block.calls.filter((call) => !recapCall(call) && !overviewCall(call)));
-    block.caption = blockCaption(block.inputs, summaries.get(block.n)?.inputs?.count ?? 0);
+    block.caption = blockCaption(
+      block.inputs,
+      (summaries.get(block.n)?.inputs?.count ?? 0) - (asides.get(block.n) ?? 0),
+    );
     const interruption = interruptions.get(block.n);
     if (interruption || summaries.get(block.n)?.state === 'interrupted')
       block.interrupted = { workers: toldWorkers(block.actions), left: interruption?.content.left.length ?? 0 };
@@ -494,6 +539,7 @@ function switchAnchor(entry: ThreadEntry, spans: readonly BlockSpan[]): ThreadBl
 export interface ThreadGap {
   kind: 'gap';
   after: number;
+  before?: number;
 }
 
 /**
@@ -518,7 +564,7 @@ function blockCaption(taken: readonly ThreadEntry[], all: number): string | null
  */
 function startsAt(item: ThreadItem): number {
   if (item.kind === 'between') return item.anchor?.after ?? item.entry.seq;
-  if (item.kind === 'talk') return item.entry.seq;
+  if (item.kind === 'talk' || item.kind === 'aside') return item.entry.seq;
   if (item.kind === 'queued' || item.kind === 'cancelled') return item.entries[0]!.seq;
   return item.after;
 }
@@ -553,7 +599,14 @@ interface ThreadBlockRows extends ThreadBlock {
   rows: (ThreadInput | ThreadCancelled | ThreadRestart)[];
 }
 
-export type DrawnPiece = ThreadBlockRows | ThreadBetween | ThreadTalk | ThreadQueuedRows | ThreadGap | ThreadCancelled;
+export type DrawnPiece =
+  | ThreadBlockRows
+  | ThreadBetween
+  | ThreadTalk
+  | ThreadQueuedRows
+  | ThreadGap
+  | ThreadCancelled
+  | ThreadAside;
 
 /** Adds a row; a cancelled line right after another joins it. */
 function pushRow<Row extends { kind: string }>(rows: (Row | ThreadCancelled)[], row: Row | ThreadCancelled): void {
@@ -582,15 +635,18 @@ const inOrder = ({ entries, cancelled = [] }: { entries: ThreadInput[]; cancelle
  * that stands past it, else (it falls inside a block nothing follows) at the end: one among a block's
  * inputs goes above the block, since they were written before it was taken; one among its outputs below.
  */
-export function withGaps(items: readonly ThreadItem[], gaps: readonly number[]): DrawnPiece[] {
+export function withGaps(
+  items: readonly ThreadItem[],
+  gaps: readonly (number | Omit<ThreadGap, 'kind'>)[],
+): DrawnPiece[] {
   const queued = items.flatMap((item) => (item.kind === 'queued' ? inOrder(item) : []));
   const amongQueued = (gap: number) => queued.length > 0 && gap >= queued[0]!.seq && gap < queued.at(-1)!.seq;
-  const sorted = [...gaps].sort((a, b) => a - b);
-  const left = sorted.filter((gap) => !amongQueued(gap));
-  const among = sorted.filter(amongQueued);
+  const sorted = gaps.map((gap) => (typeof gap === 'number' ? { after: gap } : gap)).sort((a, b) => a.after - b.after);
+  const left = sorted.filter((gap) => !amongQueued(gap.after));
+  const among = sorted.filter((gap) => amongQueued(gap.after));
   const out: DrawnPiece[] = [];
-  const before = <Row>(into: (Row | ThreadGap)[], from: number[], seq: number) => {
-    while (from.length > 0 && seq > from[0]!) into.push({ kind: 'gap', after: from.shift()! });
+  const before = <Row>(into: (Row | ThreadGap)[], from: typeof sorted, seq: number) => {
+    while (from.length > 0 && seq > from[0]!.after) into.push({ kind: 'gap', ...from.shift()! });
   };
   for (const item of items) {
     before(out, left, startsAt(item));
@@ -639,9 +695,28 @@ export function talkedInSession(entry: ThreadEntry): boolean {
   return entry.expects === null && (entry.kind === 'user.message' || entry.kind === 'worker.turn_end');
 }
 
+/** What ends a question asked on the side: its answer, or the record that there is none. */
+export function isAside(entry: ThreadEntry): entry is AsideEntry {
+  return entry.kind === 'system.event'
+    ? entry.content.event === 'btw_failed'
+    : entry.kind === 'worker.turn_end' && entry.content.btw !== undefined;
+}
+
+/** The entries of the questions it is of. */
+export function askedOf(entry: AsideEntry): number[] {
+  const asked = entry.kind === 'system.event' ? entry.content.asked : (entry.content.btw?.asked ?? []);
+  return asked.map((id) => Number(id.slice(2)));
+}
+
 /** Words the user cancelled before the Router or the Worker was given them: they were never said to anyone. */
 export function isCancelled(entry: ThreadEntry): boolean {
   return entry.kind === 'user.message' && entry.placement.heldDetail?.kind === 'cancelled';
+}
+
+/** Words of the user that nobody has yet: they wait for the Router's next batch, or for a Worker's session or files. */
+export function isWaiting(entry: ThreadEntry): boolean {
+  const { held } = entry.placement;
+  return entry.kind === 'user.message' && held !== 'dropped' && (held !== null || canCancel(entry));
 }
 
 /**
@@ -657,14 +732,29 @@ export function canCancel(entry: ThreadEntry): boolean {
 
 /** `back`: what of theirs is among what is not sent again (lib/coordinator-annotations.ts backWords). */
 export function cancelledLine(entries: readonly ThreadEntry[], back: string | null = null): string {
-  if (!back && entries.every(onlyShelved)) return '已取消搁置，文件回到「需要你审阅」';
+  if (!back && entries.length && entries.every((e) => e.kind === 'user.message' && e.content.shelved?.on)) {
+    const flags = entries.flatMap((e) => (e.kind === 'user.message' ? [e.content.shelved!.flag] : []));
+    return '已取消搁置，' + flags.join('、') + ' 回到「等你处理」';
+  }
+  if (!back && entries.length && entries.every(onlyRead)) return '已取消已读，文件回到「需要你审阅」';
+  if (!back && entries.every((e) => onlyShelved(e) && e.kind === 'user.message' && !e.content.shelved))
+    return '已取消搁置，文件回到「需要你审阅」';
   return `已取消 ${entries.length} 条消息${back ? `，${back}放回「没发」` : ''}`;
+}
+
+export function onlyRead(entry: ThreadEntry): boolean {
+  return entry.kind === 'user.message' && entry.content.review?.[0]?.verdict === 'read';
+}
+
+export function silentReview(entry: ThreadEntry): boolean {
+  return onlyShelved(entry) || (onlyRead(entry) && entry.expects === 'info');
 }
 
 /** Only shelves files, with nothing said: a line of the Thread, not a bubble. */
 export function onlyShelved(entry: ThreadEntry): boolean {
   if (entry.kind !== 'user.message') return false;
   const { review = [], refs = [], text } = entry.content;
+  if (entry.content.shelved) return text.trim() === '';
   return (
     review.length > 0 &&
     review.every(({ verdict }) => verdict === 'shelved') &&
@@ -837,9 +927,18 @@ const SWITCH_WORDS: Record<CoordinatorSessionSwitchReason, string> = {
   tokens: '上下文用得多了',
   cache_expired: '隔得久了，缓存已过期',
   dead: '原来那条会话不能用了',
-  moved: 'Project 换了文件夹',
+  moved: '项目换了文件夹',
   interrupted: '你打断的那一轮没能停下',
 };
+
+// Records outlive the device's catalog. Preserve unfamiliar IDs verbatim.
+function quotaModelName(model: string) {
+  const claude = /^claude-(sonnet|opus|haiku|fable)-(\d+)-(\d+)$/.exec(model);
+  if (claude) return `Claude ${claude[1]![0]!.toUpperCase()}${claude[1]!.slice(1)} ${claude[2]}.${claude[3]}`;
+  const gpt = /^gpt-([\d.]+)-(astra|sol)$/.exec(model);
+  if (gpt) return `GPT‑${gpt[1]} ${gpt[2] === 'astra' ? 'Astra' : 'Sol'}`;
+  return model === 'gemini-helium' ? 'Gemini Helium' : model;
+}
 
 /** Why a session was switched for a new one (`session_switched`, a Worker session's `endedReason`). */
 export function switchWords(reason: string): string {
@@ -1009,6 +1108,11 @@ export function systemWords(entry: ThreadEntry, retried = false, switchPending: 
   if (entry.kind !== 'system.event') return entry.kind;
   const content = entry.content;
   if (content.event === 'session_switched') {
+    if (content.reason === 'usage_limit') {
+      const { fromModel, toModel } = content;
+      const effort = toModel.effort ? `（${toModel.effort}）` : '';
+      return `${quotaModelName(fromModel.model)} 额度用完，Coordinator 已切换到 ${quotaModelName(toModel.model)}${effort}，继续处理原请求。`;
+    }
     const command = content.reason === 'recap' || content.reason === 'overview';
     if (content.who === 'router' && (content.usedTokens != null || command)) {
       const usage = content.usedTokens == null ? '' : `已用 ${content.usedTokens.toLocaleString('en-US')} token`;
@@ -1158,12 +1262,16 @@ export function systemWords(entry: ThreadEntry, retried = false, switchPending: 
     }
     case 'quota_recovered':
       return `${quotaName(content.agent, content.window)}已重置，已告诉 Coordinator 可以恢复原来的模型`;
+    case 'btw_failed':
+      return `${content.worker} 没有答成你顺便问的问题`;
     case 'worktree_recycled': {
       const kept = content.preservedPath === null ? '' : `。里面的 tmp/ 存到了 ${shortPath(content.preservedPath)}`;
       return `worktree ${content.name} 有 ${unusedSpan(content.since, entry.at)}没人用，已合入 ${content.target}，系统回收了它${kept}`;
     }
-    case 'worktree_idle':
-      return `worktree ${content.name} 有 ${unusedSpan(content.since, entry.at)}没人用，${leftIn(content)}，系统没有回收，已让 Coordinator 处理`;
+    case 'worktree_idle': {
+      const maker = content.madeBy ? `（「${content.madeBy.title ?? content.madeBy.id}」建的）` : ' ';
+      return `worktree ${content.name}${maker}有 ${unusedSpan(content.since, entry.at)}没人用，${leftIn(content)}，系统没有回收，已让 Coordinator 处理`;
+    }
     case 'worktree_restore_failed':
       return `worktree ${content.name} 没能在原处（${shortPath(content.path)}）接回来，${content.workers.join('、')} 的会话开不了，已让 Coordinator 处理：${content.problem}`;
     case 'quota_alerts_switched':
@@ -1171,8 +1279,13 @@ export function systemWords(entry: ThreadEntry, retried = false, switchPending: 
     case 'guidelines_changed':
       return guidelineChangesWords(content.changes ?? []);
     case 'autopilot_switched':
-      if (content.by === 'system') return 'Coordinator end 了，autopilot 一起关掉';
-      return content.on ? '你打开了 autopilot' : '你关掉了 autopilot';
+      return `Autopilot：${switchedWords(content)}`;
+    case 'deputy_preferences_changed':
+      return preferencesWords(content);
+    case 'autopilot_report':
+      return reportWords(content);
+    case 'file_reviewed':
+      return `deputy ${reviewedWords(content)}`;
     case 'question_decided':
       return `deputy ${decidedLine(content)}`;
     case 'taken_over':
@@ -1187,6 +1300,8 @@ export function systemWords(entry: ThreadEntry, retried = false, switchPending: 
       // The request, not the outcome: the turn may end on its own before the interrupt reaches it. How it
       // ended is said where it ended, in the Worker's session.
       return `你请求打断 ${content.worker}`;
+    case 'user_cancelled_questions':
+      return '你已取消 ' + content.questions.join('、') + (content.reason ? ' · ' + content.reason : '');
     case 'questions_cancelled':
       return `你直接对 ${content.worker} 说了话，替它问的 ${content.questions.join('、')} 已取消`;
     case 'proposal_reminder':
@@ -1237,6 +1352,10 @@ function resetDay(iso: string): string {
 export function systemDetail(entry: ThreadEntry): string[] {
   if (entry.kind !== 'system.event') return [];
   if (entry.content.event === 'quota_alert') return [entry.content.instructions];
+  if (entry.content.event === 'deputy_preferences_changed') {
+    const { old, new: now } = entry.content;
+    return [old && `原来是：${old}`, now].filter(Boolean);
+  }
   if (entry.content.event === 'guidelines_changed')
     return (entry.content.changes ?? []).flatMap(({ from }) => (from ? [`原来是：${from}`] : []));
   if (entry.content.event !== 'reminder_due') return [];
@@ -1257,6 +1376,7 @@ export function systemWraps(entry: ThreadEntry): boolean {
   const wrapping = [
     ...['reminder_due', 'ended', 'recovered', 'models_changed', 'quota_alert', 'guidelines_changed'],
     ...['worktree_recycled', 'worktree_idle', 'worktree_restore_failed', 'file_check'],
+    ...['autopilot_switched', 'autopilot_report', 'deputy_preferences_changed', 'file_reviewed'],
   ];
   return entry.kind === 'system.event' && wrapping.includes(entry.content.event);
 }

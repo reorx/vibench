@@ -1,17 +1,22 @@
 import { ArrowUp, PanelsTopLeft, Plus, Search, X } from 'lucide-react';
 import { createContext, type RefObject, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useProjects } from '@/app/queries.ts';
 import { coordinatorDrafts } from '@/app/runtime.ts';
 import { AttachmentPicker } from '@/features/attachments/AttachmentStrip.tsx';
-import { VIEWER_FRAME } from '@/features/files/FileViewer.tsx';
+import { useViewerPlace } from '@/features/files/viewer-place.tsx';
+import { AutopilotStill } from '@/features/autopilot/Autopilot.tsx';
+import { Wheel } from '@/features/autopilot/AutopilotIcon.tsx';
 import type { CoordinatorSummary } from '@/lib/api/types.ts';
 import { COMMANDS } from '@/lib/coordinator-mention.ts';
 import { wordsIn } from '@/lib/coordinator-switch.ts';
+import type { Rails } from '@/lib/work-rails.ts';
 import { usePhone } from './CoordinatorFrame.tsx';
 import { Ic } from './parts.tsx';
 import { PhoneHome } from './PhoneHome.tsx';
 import { useViewSettings } from './ViewSettings.tsx';
-import { type ListToggle, WorkHead } from './WorkHead.tsx';
+import { useWorkRails } from './use-work-rails.ts';
+import { StillRail } from './WorkRails.tsx';
 import './coordinator.css';
 import './mobile.css';
 import './recap.css';
@@ -24,7 +29,7 @@ import './waiting.css';
 // own frame, by the work page's own class names, so that nothing moves as the content comes; and what brings that up.
 
 /** What a list says of a Coordinator before it is read. `projectName`: where the list has it. */
-export type Listed = Partial<Pick<CoordinatorSummary, 'state' | 'projectId'>> &
+export type Listed = Partial<Pick<CoordinatorSummary, 'state' | 'projectId' | 'autopilot'>> &
   Pick<CoordinatorSummary, 'title'> & { projectName?: string };
 
 /** Since when the user waits, and whether the grey stands at once: something was waited for before it. */
@@ -83,14 +88,16 @@ export function ThreadWaiting({ title }: { title: string | null | undefined }) {
 export function CoordinatorWaiting({
   id,
   listed,
-  list,
+  linked,
   onHome,
   error,
   onReadAgain,
 }: {
   id: string;
   listed: Listed | undefined;
-  list: ListToggle | undefined;
+  /** The columns the address leads to: open as they will be. */
+  linked: Partial<Rails>;
+  /** On the phone. */
   onHome: () => void;
   /** Why it could not be read. */
   error: string | null;
@@ -100,16 +107,22 @@ export function CoordinatorWaiting({
   const projects = useProjects().data;
   const now = useNowMark();
   const { display } = useViewSettings();
+  const { shown, page } = useWorkRails(linked);
   const title = listed?.title;
   const project = projects?.find((each) => each.id === listed?.projectId)?.name ?? listed?.projectName;
   const name = title === undefined ? 'Coordinator' : called(title);
   return (
-    <div className={phone ? 'crd mobile' : 'crd'} data-slot="coordinator-waiting">
-      {phone ? null : (
-        <>
-          <aside className="col left" inert={list?.open}>
-            <WorkHead title={title} onHome={onHome} list={list} />
-            <div className="scroll lbody" aria-hidden="true">
+    <div
+      className={phone ? 'crd mobile' : 'crd'}
+      {...(phone ? undefined : page)}
+      data-slot="coordinator-waiting"
+    >
+      {phone ? null : !shown.components ? (
+        <StillRail side="components" />
+      ) : (
+          <aside className="col left" aria-hidden="true">
+            <header className="head" />
+            <div className="scroll lbody">
               {error ? null : (
                 <div className="wt" data-now={now}>
                   <Bars widths={['30%', '92%', '84%', '58%', '', '24%']} />
@@ -118,8 +131,6 @@ export function CoordinatorWaiting({
               )}
             </div>
           </aside>
-          <div className="split" />
-        </>
       )}
       <main className="col center" aria-label={name} aria-busy={error === null}>
         <header className="head">
@@ -169,11 +180,16 @@ export function CoordinatorWaiting({
             </div>
           )}
         </div>
-        <StillDock phone={phone} ended={listed?.state === 'ended'} draft={coordinatorDrafts.get(id).text} />
+        <StillDock
+          phone={phone}
+          ended={listed?.state === 'ended'}
+          draft={coordinatorDrafts.get(id).text}
+          autopilot={listed?.autopilot === true}
+        />
       </main>
-      {phone ? null : (
-        <>
-          <div className="split" />
+      {phone ? null : !shown.workers ? (
+        <StillRail side="workers" />
+      ) : (
           <aside className="col right" aria-hidden="true">
             <header className="head">
               <span className="rh-t">Workers</span>
@@ -187,14 +203,23 @@ export function CoordinatorWaiting({
               )}
             </div>
           </aside>
-        </>
       )}
     </div>
   );
 }
 
 /** The input where it will be, with what was written there before: to look at, not to write in yet. */
-function StillDock({ phone, ended, draft }: { phone: boolean; ended: boolean; draft: string }) {
+function StillDock({
+  phone,
+  ended,
+  draft,
+  autopilot,
+}: {
+  phone: boolean;
+  ended: boolean;
+  draft: string;
+  autopilot: boolean;
+}) {
   if (ended)
     return (
       <div className="dock">
@@ -214,7 +239,12 @@ function StillDock({ phone, ended, draft }: { phone: boolean; ended: boolean; dr
             <span className="mob-icon mob-attach">
               <Plus size={20} />
             </span>
-            {draft === '' && <span className="rc-ph">命令</span>}
+            {draft === '' && (
+              <span className="rc-ph">
+                {autopilot ? <Wheel on /> : null}
+                命令
+              </span>
+            )}
             {field('对 Coordinator 说…')}
             <button type="button" className="mob-send" disabled>
               <ArrowUp size={20} />
@@ -226,12 +256,9 @@ function StillDock({ phone, ended, draft }: { phone: boolean; ended: boolean; dr
   return (
     <div className="dock wt-still" aria-hidden="true">
       <div className="dock-in">
-        <div className="composer">{field('说要做的事，或者问进展')}</div>
-        <div className="under three">
-          <span className="autopilot">
-            <span className="tr" />
-            Autopilot
-          </span>
+        <div className="composer">{field('给 Coordinator 发消息')}</div>
+        <div className="under four">
+          <AutopilotStill />
           {COMMANDS.map(({ key, icon, label }) => (
             <span key={key} className="rc-btn">
               <Ic name={icon} />
@@ -261,9 +288,12 @@ export function FileWaiting({
   title: string | undefined;
   onClose: () => void;
 }) {
-  return (
-    <main className={`${VIEWER_FRAME} rv-viewer`} aria-label={title ?? version ?? '文件'} aria-busy="true">
-      <header className="rv-head wt-file">
+  const now = useNowMark();
+  const { element, className } = useViewerPlace('page', version ?? undefined);
+  if (element === null) return null;
+  const drawn = (
+    <main className={`${className} rv-viewer`} aria-label={title ?? version ?? '文件'} aria-busy="true">
+      <header className="rv-head vw-head wt-file">
         <div className="f">
           <div className="f1">
             {version && <span className="ver num">{version}</span>}
@@ -274,7 +304,7 @@ export function FileWaiting({
           <X aria-hidden />
         </button>
       </header>
-      <div className="wt wt-doc" data-now={useNowMark()}>
+      <div className="wt wt-doc" data-now={now}>
         <Bars widths={['92%', '64%', '', '44%', '78%']} />
         <div className="wt-pair">
           <div />
@@ -285,6 +315,7 @@ export function FileWaiting({
       </div>
     </main>
   );
+  return element ? createPortal(drawn, element) : drawn;
 }
 
 /** What comes up: the parts that fade as a page is left (waiting.css). */
@@ -303,8 +334,7 @@ function comeUp(parts: Iterable<Element>): void {
 
 /**
  * Brings the content up from where the page before faded to, or from the grey, as it is there (`here`). `held`: a page
- * before it was held, whose name fades into this one's. What was in the cache is simply there. Looked for in the
- * document, which has one such page: as the first of them mounts, no ref around it is set yet.
+ * before it was held, whose name fades into this one's. What was in the cache is simply there. Looked for in the visible page: as the first of them mounts, no ref around it is set yet.
  */
 export function useContentComesUp(here: boolean, held: boolean): void {
   const from = useRef<'page' | 'grey' | null>(held ? 'page' : null);
@@ -314,7 +344,13 @@ export function useContentComesUp(here: boolean, held: boolean): void {
       return;
     }
     if (from.current)
-      comeUp(document.querySelectorAll([...COMES, ...(from.current === 'page' ? NAMED : [])].join()));
+      comeUp(
+        document.querySelectorAll(
+          [...COMES, ...(from.current === 'page' ? NAMED : [])]
+            .map((part) => part + ':not([data-kept-hidden] *)')
+            .join(),
+        ),
+      );
     from.current = null;
   }, [here]);
 }

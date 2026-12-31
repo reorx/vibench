@@ -6,7 +6,7 @@ import type { DeviceContext } from '@/storybook/fake-server/world.ts';
 import { storyRouter } from '@/storybook/route.ts';
 import { server } from '@/storybook/runtime.ts';
 import { AGY, DETAIL_ID, detailUrl, detailWorld, TOTAL_ONLY, usageOf, WORKER } from '@/storybook/scenes/session-detail.ts';
-import { CoordinatorsPage } from './CoordinatorsPage.tsx';
+import { CoordinatorPage } from './CoordinatorPage.tsx';
 
 // 「会话详情」, from the title menu and the Worker's card: nothing is read before its button is pressed, and what is
 // shown when there is something to count, only a total, or nothing (kb/plans/2026-12-26-session-inspect/index.md).
@@ -18,10 +18,10 @@ const NAME = 'worktree-removal';
 const meta = {
   title: 'Coordinator/会话详情',
   id: 'coordinator-session-detail',
-  component: CoordinatorsPage,
+  component: CoordinatorPage,
   parameters: { url: detailUrl(NAME), world: detailWorld() },
   globals: WIDE,
-} satisfies Meta<typeof CoordinatorsPage>;
+} satisfies Meta<typeof CoordinatorPage>;
 export default meta;
 type Story = StoryObj<typeof meta>;
 
@@ -35,7 +35,8 @@ async function openWorkerCard(name = NAME) {
 }
 
 async function openTitleMenu() {
-  await userEvent.click(await page().findByRole('button', { expanded: false, name: /全文搜索/ }, LONG));
+  // Not the menu of its row in the sidebar, 「…」的操作.
+  await userEvent.click(await page().findByRole('button', { expanded: false, name: /全文搜索(?!」)/ }, LONG));
   return page().findByRole('dialog', { name: 'Coordinator 的菜单' });
 }
 

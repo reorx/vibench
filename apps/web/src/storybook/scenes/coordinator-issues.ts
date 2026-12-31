@@ -56,7 +56,7 @@ export function issuesCoordinator(): DemoCoordinator {
       work: {
         ...record.demo.work,
         title: '在 #123 上工作',
-        workers: [worker('guide', idle(AT(9)), { role: 'advisor', fullContext: true })],
+        workers: [worker('guide', idle(AT(9)), { role: 'reader', fullContext: true })],
         entries: [
           userSays(1, AT(1), '在 #123 上工作：先读它的 plan，做完在上面留评论；手机版的通知记成一个新 Issue', 1),
           routerCall(2, AT(2), 1, 'list_issues', {}, [], { read: true }),

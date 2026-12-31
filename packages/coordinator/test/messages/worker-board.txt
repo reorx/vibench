@@ -8,14 +8,14 @@ Next: None.
 D1 use SQLite
 
 ## tasks
-T1 doing · Build · guide, maker
+T1 doing · held up by F1 · Build · guide, maker
 
 ## workers
 guide advisor · T1 · /work/app · claude · custom · active · working
 maker T1 · /work/app · claude · custom · active · working
 
 ## flags
-F1 open · blocking · Review
+F1 open · blocking · waits for the user · Review
 
 ## questions
 None.

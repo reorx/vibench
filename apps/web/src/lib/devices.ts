@@ -71,6 +71,28 @@ export function upgradeAdvice(device: Device): 'reinstall' | 'manual' {
   return device.autoUpdate ? 'reinstall' : 'manual';
 }
 
+export function canBorrowProxy(device: Device): boolean {
+  return (
+    device.autoUpdate &&
+    !!device.claudeProxy &&
+    device.claudeProxy !== 'none' &&
+    (device.os === 'linux' || (isMac(device) && device.arch === 'x64'))
+  );
+}
+
+export function upgradeMessage(device: Device) {
+  const { upgrade } = device;
+  if (!upgrade) return null;
+  if (upgrade.state === 'upgrading')
+    return { kind: upgrade.downloadFailed ? 'borrowing' : 'normal', title: '升级中', line: '升级中' };
+  if (!upgrade.downloadFailed) return { kind: 'normal', title: '升级未完成', line: '升级未完成' };
+  const line = '升级未完成 · 连不上 GitHub';
+  const title = '连不上 GitHub，没下载到新程序';
+  if (!canBorrowProxy(device)) return { kind: 'unconfigured', title, line };
+  if (upgrade.downloadFailed === 'proxy') return { kind: 'failed', title: '直连和借用代理都没下载到新程序', line };
+  return { kind: device.updateProxyAllowed ? 'timeout' : 'ask', title, line };
+}
+
 /** After this long without a compatible hello, the server reads an upgrade as incomplete. */
 export const UPGRADE_DEADLINE_MS = 10 * 60_000;
 

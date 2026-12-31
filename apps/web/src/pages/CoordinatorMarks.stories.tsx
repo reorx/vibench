@@ -4,8 +4,17 @@ import { expect, fireEvent, userEvent, waitFor, within } from 'storybook/test';
 import { paths } from '@/app/paths.ts';
 import { storyRouter } from '@/storybook/route.ts';
 import { annotationDrafts, server } from '@/storybook/runtime.ts';
-import { ITEMS, MARKS_ID, marksWorld, PAGE, PICTURE, saying, TEXT } from '@/storybook/scenes/coordinator-marks.ts';
-import { CoordinatorsPage } from './CoordinatorsPage.tsx';
+import {
+  brokenPageWorld,
+  ITEMS,
+  MARKS_ID,
+  marksWorld,
+  PAGE,
+  PICTURE,
+  saying,
+  TEXT,
+} from '@/storybook/scenes/coordinator-marks.ts';
+import { CoordinatorPage } from './CoordinatorPage.tsx';
 
 // Marking places of the files shown (kb/docs/coordinator/ui/02-work.md「标注」), through the app's routes and data layer. In
 // a web page the marking script is the real one, but for the press itself (scenes/coordinator-marks.ts); presses and what
@@ -17,10 +26,10 @@ const phone = { viewport: { value: 'phone', isRotated: false } };
 const meta = {
   title: 'Coordinator/在文件上标注',
   id: 'coordinator-marks',
-  component: CoordinatorsPage,
-  parameters: { url: paths.coordinator(MARKS_ID), world: marksWorld() },
+  component: CoordinatorPage,
+  parameters: { url: paths.coordinator(MARKS_ID), world: marksWorld(), rails: ['components'] },
   globals: wide,
-} satisfies Meta<typeof CoordinatorsPage>;
+} satisfies Meta<typeof CoordinatorPage>;
 export default meta;
 type Story = StoryObj<typeof meta>;
 
@@ -45,7 +54,7 @@ const review = async () => {
   await press('去审阅');
   await waitFor(() => expect(tab(PAGE)).toHaveAttribute('aria-current', 'true'), LONG);
 };
-const frame = () => document.querySelector<HTMLIFrameElement>('.file iframe')!;
+const frame = () => document.querySelector<HTMLIFrameElement>('.file iframe:not([hidden] *)')!;
 const field = () => body.findByRole('textbox', { name: '对这一处的意见' }, LONG);
 const marks = () => [...document.querySelectorAll<HTMLElement>('[aria-label="没发的标注"] li')];
 /** Of the picture taken of the mark: it is there to be seen. */
@@ -240,4 +249,43 @@ export const Phone: Story = {
     await waitFor(() => expect(marks()[0]).toHaveTextContent('写了一半'), LONG);
     await taken(() => marks()[0]);
   },
+};
+
+export const ScriptErrors: Story = {
+  name: '网页的脚本出错：底部写出报错，只当文字；标注时让开，关掉后同一句不再出来，新的一句单独出来，换个文件就没有了',
+  parameters: { world: brokenPageWorld() },
+  play: async () => {
+    await review();
+    const note = () => document.querySelector<HTMLElement>('.pg-err');
+    // The real one, of the real script in the page.
+    await waitFor(() => expect(note()).toHaveTextContent('SecurityError'), LONG);
+    expect(note()).toHaveTextContent('网页的脚本出错了，有些功能可能用不了');
+    saying(frame(), { type: 'failed', text: '<img src=x onerror=alert(1)>' });
+    await waitFor(() => expect(note()!.querySelectorAll('li')).toHaveLength(2), LONG);
+    expect(note()).toHaveTextContent('<img src=x onerror=alert(1)>');
+    expect(note()!.querySelector('img')).toBeNull();
+
+    await press('标注');
+    await waitFor(() => expect(note()).toBeNull());
+    await press('完成');
+    await waitFor(() => expect(note()).not.toBeNull());
+
+    await press('关闭提示');
+    await waitFor(() => expect(note()).toBeNull());
+    saying(frame(), { type: 'failed', text: '<img src=x onerror=alert(1)>' });
+    saying(frame(), { type: 'failed', text: 'ReferenceError: saveSettings is not defined' });
+    await waitFor(() => expect(note()!.querySelectorAll('li')).toHaveLength(1), LONG);
+    expect(note()).toHaveTextContent('ReferenceError: saveSettings is not defined');
+
+    await userEvent.click(tab(PICTURE));
+    await waitFor(() => expect(note()).toBeNull(), LONG);
+  },
+};
+
+export const PhoneScriptErrors: Story = {
+  ...ScriptErrors,
+  tags: ['!test'],
+  name: '手机，网页的脚本出错',
+  globals: phone,
+  play: undefined,
 };

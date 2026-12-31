@@ -203,6 +203,7 @@ function serverStats(rows: Row[]) {
     stallMs = 0,
     stalls = 0,
     minutes = 0,
+    sampled = false,
     memory: number | undefined,
     first = Infinity,
     last = -Infinity;
@@ -214,11 +215,13 @@ function serverStats(rows: Row[]) {
       if (!r.name) continue;
       requests++;
       if (r.web && r.name === refresh) reads.push(r.ms);
-    } else if (r.kind === 'stall') {
+    } else if (r.kind === 'stall' || r.kind === 'stallHit') {
+      if (r.kind === 'stall' && r.v !== '旧日志' && !r.clock) sampled = true;
       if (r.ms >= 400) stalls++;
-      if (r.v === '旧日志') stallMs += r.ms;
+      if (r.kind === 'stall' && r.v === '旧日志') stallMs += r.ms;
     } else if (r.kind === 'minute') {
       minutes++;
+      if (r.allStalls400 !== true) sampled = true;
       stallMs += r.stall[1];
       memory = r.memMb ?? memory;
       for (const [n] of Object.values(r.req)) requests += n;
@@ -227,7 +230,9 @@ function serverStats(rows: Row[]) {
   }
   const approx = buckets.some(Boolean);
   const values: Readings = {};
-  const hours = minutes / 60 + Math.max(0, last - first) / hour;
+  const legacyHours = Math.max(0, last - first) / hour;
+  const hours = minutes / 60 + legacyHours;
+  const coverage = { stalls, minutes, legacyHours, hours, sampled };
   if (hours) values.stalls = { value: stalls / hours, n: stalls };
   if (memory != null) values.memory = { value: memory, n: 1 };
   if (approx) {
@@ -241,7 +246,7 @@ function serverStats(rows: Row[]) {
     values.refresh = { value: BUCKETS_MS[bin] ?? 2501, n, approx: true };
   } else if (reads.length)
     values.refresh = { value: reads.sort((a, b) => a - b)[Math.floor(reads.length / 2)]!, n: reads.length };
-  return { values, hours, requests, stallMs, stallPer1000: requests ? stallMs / requests : null };
+  return { values, coverage, hours, requests, stallMs, stallPer1000: requests ? stallMs / requests : null };
 }
 
 function pause(r: StallRecord) {
@@ -276,7 +281,8 @@ function slowest(rows: Row[]) {
   const stalls = rows.filter((r): r is StallRecord => r.kind === 'stall' && r.v === '旧日志');
   const sampled = rows.filter((r): r is StallRecord => r.kind === 'stall' && r.ms >= 1000 && r.v !== '旧日志');
   const timed = rows.filter(
-    (r): r is SlowRecord | StallRecord | Legacy => 'ms' in r && r.ms >= 0 && (r.kind !== 'legacy' || r.ms >= 300),
+    (r): r is SlowRecord | StallRecord | Legacy =>
+      'ms' in r && r.kind !== 'stallHit' && r.ms >= 0 && (r.kind !== 'legacy' || r.ms >= 300),
   );
   return timed
     .sort((a, b) => b.ms - a.ms)
@@ -292,7 +298,12 @@ function slowest(rows: Row[]) {
             r.kind !== 'legacy' &&
             s.source === r.source &&
             s.v === r.v &&
-            r.blocked.some(([offset, ms]) => r.at + offset < s.at && r.at + offset + ms > s.at - s.ms)
+            s.clock === r.clock &&
+            r.blocked.some(([offset, ms]) => {
+              const start = (r.mono ?? r.at) + offset;
+              const end = s.mono ?? s.at;
+              return start < end && start + ms > end - s.ms;
+            })
           );
         })
         .map(({ at, ms, stack }) => ({
@@ -387,10 +398,8 @@ export function summary(all: Row[], from: number, to: number, agent: Readings = 
       memory: values.memory?.value,
     };
   });
-  const targets = evaluate(
-    { ...serverStats(rows).values, ...agent },
-    versions.at(-2)?.v === '旧日志' ? {} : versions.at(-2)?.values,
-  );
+  const { values, coverage } = serverStats(rows);
+  const targets = evaluate({ ...values, ...agent }, versions.at(-2)?.v === '旧日志' ? {} : versions.at(-2)?.values);
   const worst = targets.filter((t) => t.missed).sort((a, b) => b.value! / b.limit - a.value! / a.limit);
   const title = worst.length
     ? worst.length + ' 项没有达到目标，偏差最大的是' + worst[0]!.name
@@ -401,6 +410,7 @@ export function summary(all: Row[], from: number, to: number, agent: Readings = 
     from,
     to,
     title,
+    coverage,
     targets,
     versions,
     hours,

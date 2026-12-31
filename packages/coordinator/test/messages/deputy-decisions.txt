@@ -1,0 +1,62 @@
+This brief is the Coordinator's data as it is now: its Status, then its Thread, in which you are not. Your tools only read. Use Bash only to look at the project, and change nothing with it.
+
+## Status of this Coordinator
+Title: None.
+Goal: None.
+Summary: None.
+Next: None.
+
+## Recent Decisions
+D1 Choice 1. · User chose it.
+D2 Choice 2. · User chose it.
+D3 Choice 3. · User chose it.
+D4 Choice 4. · User chose it.
+D5 Choice 5. · User chose it.
+D6 Choice 6. · User chose it.
+D7 Choice 7. · User chose it.
+D8 Choice 8. · User chose it.
+D9 Choice 9. · User chose it.
+D10 Choice 10. · User chose it.
+D11 Choice 11. · User chose it.
+D12 Choice 12. · User chose it.
+D13 Choice 13. · User chose it.
+D14 Choice 14. · User chose it.
+D15 Choice 15. · User chose it.
+D16 Choice 16. · User chose it.
+D17 Choice 17. · User chose it.
+D18 Choice 18. · User chose it.
+D19 Choice 19. · User chose it.
+D20 Choice 20. · User chose it.
+D21 Choice 21. · User chose it.
+D22 Choice 22. · User chose it.
+D23 Choice 23. · User chose it.
+D24 Choice 24. · User chose it.
+D25 Choice 25. · User chose it.
+
+## tasks
+None.
+
+## workers
+None.
+
+## flags
+None.
+
+## questions
+None.
+
+## artifacts
+None.
+
+## Role defaults
+- router: claude/claude-opus-5-5:high
+- default: claude
+- design: claude
+- plan: claude
+- execute: claude
+- review: claude
+- verify: claude
+
+## The Thread before this, oldest first
+ROUTER is the Router; unnamed tool calls are its calls. In tools write entry 12 as E:12. Indented lines belong to the entry above. Use read for text ending in " …" or marked "chars omitted". Calls to set_task_status, read, read_status, list, search and initial_instructions are omitted:
+None.

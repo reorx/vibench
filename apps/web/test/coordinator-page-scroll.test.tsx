@@ -3,6 +3,7 @@ import { expect, test, vi } from 'vitest';
 import { page } from 'vitest/browser';
 import { userEvent, waitFor, within } from 'storybook/test';
 import { paths } from '@/app/paths.ts';
+import { forgetRedraws, redraws } from '@/lib/redraws.ts';
 import meta, { OlderKeepsPlace, RouterRotation } from '@/pages/CoordinatorPages.stories.tsx';
 import messageMeta, { Folded } from '@/pages/CoordinatorMessages.stories.tsx';
 import { routerCall, routerReply, userSays, workerTaskOp } from '@/storybook/coordinator/build.ts';
@@ -141,7 +142,12 @@ test('贴底的读者看着的是末尾：长补读先读这一段', async () =>
   await opened();
   await waitFor(() => expect(below(thread())).toBeLessThanOrEqual(2));
   // Of 120 entries, the first one in view at the end is near it.
-  await waitFor(() => expect(viewport.mock.lastCall?.[1]).toBeGreaterThan(80));
+  await waitFor(() => {
+    const view = viewport.mock.lastCall?.[1];
+    expect(view?.from).toBeGreaterThan(80);
+    expect(view?.to).toBeGreaterThanOrEqual(view!.from);
+    expect(view?.atEnd).toBe(true);
+  });
   viewport.mockRestore();
 });
 
@@ -191,8 +197,11 @@ test('更早的调用并进正看着的工具行：那一行还在原处', async
   const before = offset();
   expect(before).toBeGreaterThan(0);
   // From script, so that the click does not scroll the reader up to the button.
+  forgetRedraws();
   canvas.getByRole('button', { name: '更早的', hidden: true }).click();
   await waitFor(() => expect(words()).toBe('read · read · read · read'), LONG);
   await frames();
   await waitFor(() => expect(Math.abs(offset() - before)).toBeLessThanOrEqual(2));
+  // Block 1 arrived, block 2 was completed, and the other 23 blocks just moved down the array.
+  expect(redraws('ThreadPiece').filter((key) => key.startsWith('b'))).toEqual(['b1', 'b2']);
 });

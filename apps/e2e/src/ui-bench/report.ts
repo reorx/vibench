@@ -1,6 +1,8 @@
 // What a bench found, as JSON and as text. No title, no words of the user's and no id is in it.
 import { type Opened, type Typed, type Visited, median } from './measure.ts';
+import type { Switches } from './visits.ts';
 import type { Request } from './page.ts';
+import type { RenderRow } from './renders.ts';
 
 export type GroupName = 'desk' | 'phone' | 'relay';
 /** `new` is this checkout, or the only side; `old` is what it is compared with. */
@@ -22,10 +24,18 @@ export interface OpenedPage {
   requests: Request[];
 }
 
+export interface RenderScene {
+  scene: string;
+  rows: RenderRow[];
+  memory: { step: number; elements: number; listeners: number; heapBytes: number }[];
+}
+
 export interface SideReport {
   opened: OpenedPage[];
   visited: Visited[];
+  switches?: Switches[];
   typed: Typed[];
+  renders?: RenderScene[];
 }
 
 export interface GroupReport {
@@ -145,6 +155,32 @@ export function linesOf({ sides }: GroupReport): Line[] {
         line('  接口请求', 'count', (side) => side.visited.map((run) => run[step].requests)),
       ]),
     );
+  if (first.switches?.length) {
+    const add = (name: string, unit: Line['unit'], read: (run: Switches) => number | undefined) => {
+      const row = line(name, unit, (side) => (side.switches ?? []).flatMap((run) => read(run) ?? []));
+      if (
+        both.every(
+          ([side, report]) => row.values[side]!.length === report.switches?.length && report.switches.length > 0,
+        )
+      )
+        lines.push(row);
+    };
+    add('侧栏直切', 'ms', (run) => run.direct);
+    add('读到约 500 条后从侧栏切回来', 'ms', (run) => run.history);
+    for (const [key, name] of [
+      ['five', '看过另外 5 个再回来'],
+      ['afterGrowth', '收到 1000 条后'],
+    ] as const) {
+      add(name + '打字，按键到出字', 'ms', (run) => run[key]?.keyMs);
+      add('  每个字的主线程 CPU', 'ms', (run) => run[key]?.cpuPerKeyMs);
+    }
+    for (const step of [0, 500, 1000]) {
+      const point = (run: Switches) => run.growth?.find((sample) => sample.step === step);
+      add((step ? '收到 ' + step + ' 条' : '接收前') + '的网页元素', 'count', (run) => point(run)?.elements);
+      add('  事件监听器', 'count', (run) => point(run)?.listeners);
+      add('  回收后的 JS 堆', 'kb', (run) => point(run)?.heapBytes);
+    }
+  }
   if (first.typed.length)
     lines.push(
       line('大的 Coordinator 里打字：按键到出字', 'ms', (side) => side.typed.map((run) => run.keyMs)),
@@ -161,12 +197,32 @@ export function printReport(report: BenchReport): string {
   });
   return [
     sizes.join('；'),
-    `每个数是几次里的中位数${report.compare ? `；新旧交替跑，旧 = ${report.compare}` : ''}`,
+    report.groups[0]?.sides.new?.renders
+      ? '组件按自身累计用时排序。探针会影响用时，请用普通测速比较快慢。'
+      : `每个数是几次里的中位数${report.compare ? `；新旧交替跑，旧 = ${report.compare}` : ''}`,
     ...report.groups.map((group) => printGroup(group, report)),
   ].join('\n');
 }
 
+function printScene({ scene, rows, memory }: RenderScene): string {
+  return [
+    '### ' + scene,
+    rows.length
+      ? table([
+          ['组件', '次数', '自身 ms', '原因'],
+          ...rows.map(({ name, count, selfMs, reason }) => [name, String(count), selfMs.toFixed(1), reason]),
+        ])
+      : '没有重画',
+    ...memory.map(
+      ({ step, elements, listeners, heapBytes }) =>
+        `第 ${step} 步 · ${elements} 个元素 · ${listeners} 个监听 · 回收后 ${(heapBytes / 1024 ** 2).toFixed(1)} MiB`,
+    ),
+  ].join('\n');
+}
+
 function printGroup(group: GroupReport, { delayMs }: BenchReport): string {
+  if (group.sides.new?.renders)
+    return ['## ' + GROUP_WORDS[group.group], ...group.sides.new.renders.map(printScene)].join('\n\n');
   const lines = linesOf(group);
   const compared = group.sides.old !== undefined;
   const rows = lines.map(({ name, unit, values }) => {

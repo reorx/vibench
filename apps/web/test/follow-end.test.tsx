@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { Activity, useRef } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, test } from 'vitest';
@@ -41,7 +41,14 @@ async function open() {
     root.unmount();
     host.remove();
   };
-  const show = (last: number, height: number) => flushSync(() => root.render(<Pane last={last} height={height} />));
+  const show = (last: number, height: number, hidden = false) =>
+    flushSync(() =>
+      root.render(
+        <Activity mode={hidden ? 'hidden' : 'visible'}>
+          <Pane last={last} height={height} />
+        </Activity>,
+      ),
+    );
   show(1, 1000);
   await frames();
   const pane = host.querySelector<HTMLElement>('[data-testid="pane"]')!;
@@ -106,4 +113,17 @@ test('用户往上滚开：内容再长也不拉回；滚回末尾又跟着', as
   show(4, 1300);
   await frames();
   expect(below()).toBe(0);
+});
+
+test('读到中间藏起来，回来后内容长高、变短都留在原处', async () => {
+  const { show, pane } = await open();
+  pane.scrollTop = 160;
+  await frames();
+  show(1, 1000, true);
+  expect(pane.checkVisibility()).toBe(false);
+  for (const h of [1000, 1300, 900]) {
+    show(2, h);
+    await frames();
+    expect(pane.scrollTop).toBe(160);
+  }
 });

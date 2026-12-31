@@ -18,8 +18,16 @@ import { startTestServer, type TestServer, waitFor } from './support/harness.ts'
 const workerName = 'builder';
 const error = (status: number, code: string) => ({ status, body: { error: { code } } });
 
-async function setup(testServer?: TestServer) {
+async function setup(testServer?: TestServer, advisor = false) {
   const { server, dispatcher, project, host, coordinators, user } = await coordinatorProject(testServer);
+  if (advisor) {
+    dispatcher.files.set(project.path + '/.agents/coordinator.yaml', {
+      modifiedAt: new Date().toISOString(),
+      bytes: new TextEncoder().encode(
+        'roles: [{name: advisor, description: Advice, read_only: true, full_context: true}]',
+      ),
+    });
+  }
   const id = await host.create(project.id, user);
   const path = `/api/coordinators/${id}`;
   const api = server.api;
@@ -354,7 +362,9 @@ it('validates message options, keeps refused uploads, and reactivates only an ex
       },
     },
   });
-  expect((await detail()).workers).toMatchObject([{ status: 'active', archivedAt: null, currentSession: { id: worker } }]);
+  expect((await detail()).workers).toMatchObject([
+    { status: 'active', archivedAt: null, currentSession: { id: worker } },
+  ]);
   expect(await thread()).toContainEqual(
     expect.objectContaining({
       kind: 'system.event',
@@ -430,7 +440,7 @@ it('refuses speech and hand-back while the Worker has exited and its last turn i
 });
 
 it('two sessions of one Worker: each read on its own by its number, the current one without a number', async () => {
-  const { server, dispatcher, path, call, say } = await setup();
+  const { server, dispatcher, path, call, say } = await setup(undefined, true);
   const api = server.api;
   expect(
     call('open_worker', {

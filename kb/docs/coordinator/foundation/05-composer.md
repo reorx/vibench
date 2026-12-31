@@ -20,6 +20,12 @@ Coordinator 包里负责「拼」的一块：所有由程序送进 session 的�
 | 之后的输入 | Router 发的话、用户的话原样送。Router 明确分派时，话后附一行编号、标题和按需 `read` 的提示。普通跟进只送原话 |
 | batch | 每次送给 Router 的一批 entry，见 `11-main-loop.md` |
 
+## 顺便问的输入
+
+`btwLaunch` 追加 `btwInstructions` 和项目背景。Claude 保留查询命令和用户自己的 MCP，移除 Edit、Write、NotebookEdit 等工具。只读要求也写进说明，运行命令仍可能改文件。Coordinator 的工具只给查询和提交 Artifact，见[工具实测](../../session-context/index.md)。
+
+`btwFirstInput` 把问题放在标题下面，正文开头即使有斜杠也能作为原文送达。附件及引用和普通消息共用拼法。成功后的 `btwForRouter` 标明问答只供参考。长回答按普通长度截断，带上回答编号，Router 用 `read` 可取全文。
+
 ## 从 Deck 开工
 
 Server 把第一条消息交给 Coordinator，Composer 照常把它编进 Router 的 batch。没带 Issue 时只发用户原文。带了 Issue 时，Server 按标签顺序加一句 `Work on #12, #34.`。有用户文字就接两个换行和完整原文，只有标签就只发这句。标题、描述和评论不拼进去。手写的 `#12` 不产生关联。Thread 按开工时记下的文字边界区分「系统附加」和用户原话。

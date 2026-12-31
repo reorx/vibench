@@ -1,0 +1,43 @@
+/* Installed as an app, its title bar can be put away (the little arrow Chrome has in it): the page then goes up to the
+   top of the window, and the window's three lights and Chrome's buttons stand on it. The room they take, from what the
+   browser says; with the title bar there, in full screen and in a tab all three are 0. `--win-l` has the 12px after the
+   lights in it. */
+:root {
+  --win-l: env(titlebar-area-x, 0px);
+  --win-r: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw));
+  --win-h: env(titlebar-area-height, 0px);
+  /* The same for what covers the window from a place that has no room to keep for them (main-layout.css). */
+  --all-l: var(--win-l);
+  --all-r: var(--win-r);
+  --all-h: var(--win-h);
+}
+
+/* That room, kept free across the top (WindowStrip.tsx): of the colour Chrome puts behind the lights and its buttons
+   (theme.tsx --chrome). */
+.win-strip { position: relative; height: var(--win-h); background: var(--chrome, var(--background)); }
+/* The main pages have the lights on their sidebar and the buttons on their heads instead (features/sidebar/main-layout.css),
+   but for a phone's, a window too narrow for the sheet, and what a notice stands above. */
+@media (min-width: 1016px) {
+  :root:is([data-ground='grey'], [data-ground='sheet'], [data-ground='viewer']):not([data-notices]) .win-strip { display: none; }
+}
+
+/* The app's name, beside the lights. */
+.win-name { position: absolute; inset: 0 auto auto 0; display: flex; align-items: center; gap: 6px; width: 100%; height: var(--win-h); padding-left: var(--win-l); overflow: hidden; color: #1d1d1d; font: 600 13px/1 var(--crd-font); white-space: nowrap; user-select: none; }
+[data-theme='dark'] .win-name { color: #ececec; }
+.win-name img { flex: none; width: 16px; height: 16px; border-radius: 3px; }
+[data-theme='dark'] .win-name img { box-shadow: 0 0 0 1px rgb(255 255 255 / 18%); }
+/* On the strip it stands for the one on the sidebar. */
+:root:not([data-ground='grey']) .win-strip .win-name { display: none; }
+
+/* The window is moved by what would be its title bar, but not by what is pressed there or lies over it. Chrome takes the
+   whole box of what is `drag`, also where it is scrolled out of sight, and over whatever lies there: nothing that scrolls
+   may be `drag` (test/window-drag.test.tsx). */
+@media (display-mode: window-controls-overlay) {
+  /* The last is the head of a file over the page, where the page's was. */
+  :is(.win-strip, .win-name, .mn .col > .head, .mn .dk-head, .mn .pm-head, .mn-viewer .vw-head) { -webkit-app-region: drag; app-region: drag; }
+  /* It is inherited: of what lies over the page only its own box counts, not all that is in it, which scrolls. */
+  [role='dialog'] > * { -webkit-app-region: initial; app-region: initial; }
+  :is(.win-strip, .win-name, .mn .col > .head, .mn .dk-head, .mn .pm-head) :is(a, button, input, label, [role='status']),
+  .mn-viewer .vw-head :is(a, button, h2, h3, p, .ver),
+  :is([role='dialog'], [data-radix-popper-content-wrapper], .menu, .menu-back, .wr-card, .grip, .sw-layer, .cb-shade) { -webkit-app-region: no-drag; app-region: no-drag; }
+}

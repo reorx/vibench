@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 import type { ClaudeProvider } from '@vibench/http';
 import { itemColumns, readTables, sessionColumns, type SessionPolicy } from '../schema.ts';
+import { mentionsGit } from '../step-details.ts';
 import type { AutoInput, OutboxKind, OutboxState } from '../types.ts';
 
 // The server's tables of the sessions that run on the devices (kb/plans/2026-12-07-runtime-layering/
@@ -10,6 +11,9 @@ import type { AutoInput, OutboxKind, OutboxState } from '../types.ts';
 // waiting for the device, and which store each device had. The server's migrations make them (step 11).
 
 export const asReplicaSessions = sqliteTable('as_replica_sessions', sessionColumns(), (table) => [
+  index('as_replica_sessions_open')
+    .on(table.deviceId, table.id)
+    .where(sql`${table.status} <> 'ended' OR ${table.recovering} IS NOT NULL OR ${table.usage} IS NOT NULL`),
   index('as_replica_sessions_owner').on(table.owner),
   index('as_replica_sessions_device').on(table.deviceId, table.status),
 ]);
@@ -24,6 +28,9 @@ export const asReplicaItems = sqliteTable(
   (table) => [
     primaryKey({ columns: [table.sessionId, table.id] }),
     index('as_replica_items_kind').on(table.sessionId, table.id, table.kind),
+    index('as_replica_items_git')
+      .on(table.updatedAt, table.createdAt, table.sessionId, table.id)
+      .where(mentionsGit(table)),
     index('as_replica_items_turn').on(table.sessionId, table.turn),
     index('as_replica_items_request').on(table.sessionId, table.requestId),
     index('as_replica_items_tool_use').on(table.sessionId, table.toolUseId),
@@ -144,6 +151,9 @@ export const asCommands = sqliteTable(
   },
   (table) => [
     uniqueIndex('as_commands_key').on(table.sessionId, table.key),
+    index('as_commands_unconfirmed')
+      .on(table.deviceId, table.sessionId)
+      .where(sql`${table.state} = 'done' AND ${table.confirmed} = 0`),
     index('as_commands_open').on(table.state, table.sessionId, table.id),
     index('as_commands_word').on(table.sessionId, table.kind, table.state, table.key, table.createdAt),
   ],

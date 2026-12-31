@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { fc } from '../../../packages/connection/test/support/property.ts';
 import { createDraftStore, createKeptDraftStore, sendButton } from '../src/lib/coordinator-draft.ts';
 import {
-  mentionedAtStart,
   quotedMessages,
   replyHold,
   replyLabel,
@@ -10,12 +9,20 @@ import {
   replyTarget,
   replyTo,
 } from '../src/lib/coordinator-refs.ts';
-import type { ThreadEntry } from '../src/lib/coordinator-thread.ts';
+import { isWaiting, onlyShelved, type ThreadEntry } from '../src/lib/coordinator-thread.ts';
 import { mineNote, myMessages } from '../src/lib/coordinator-my-messages.ts';
 import {
+  question,
   routerReply,
   systemEvent,
+  userAnswers,
+  userGroupAnswers,
+  userHandled,
+  userOverview,
+  userPoints,
+  userRecap,
   userReplies,
+  userReviews,
   userSays,
   userTalks,
   workerMessage,
@@ -25,6 +32,12 @@ import {
 const AT = '2026-12-22T06:00:00.000Z';
 const CLI: ReplyTarget = { seq: 25, who: 'search-cli', words: '--json 要不要' };
 const API: ReplyTarget = { seq: 40, who: 'search-api', words: 'plan 改好了' };
+const OWN: ReplyTarget = { seq: 12, who: 'user', words: '先按时间排' };
+const FILE = { fileId: 'f', mime: 'image/png', size: 1, width: null, height: null, delivered: true };
+const cancelled = (entry: ThreadEntry): ThreadEntry => ({
+  ...entry,
+  placement: { ...entry.placement, held: 'dropped', heldDetail: { kind: 'cancelled', at: AT } },
+});
 const session = { n: 1, id: 'as_1', who: 'search-cli' };
 
 describe('哪些消息能回复，写成什么', () => {
@@ -46,10 +59,84 @@ describe('哪些消息能回复，写成什么', () => {
     });
   });
 
-  it('自己的话、系统记录、Worker 之间的消息、只有你谈出来的回合：没有', () => {
+  it('自己的话：写开头一行；@名字 直接发的也能；附件写文件名；只处理了文件或 Flag 的写做了什么', () => {
+    const words = (entry: ThreadEntry) => {
+      const target = replyTarget(entry);
+      expect(target).toMatchObject({ seq: entry.seq, who: 'user' });
+      return target!.words;
+    };
+    expect(words(userSays(1, AT, '\n先搜 `标题`\n再搜正文', 1))).toBe('先搜 标题');
+    expect(words({ ...userSays(3, AT, '@search-cli 加 --json', 1), to: 'search-cli' })).toBe('@search-cli 加 --json');
+    const attachments = ['截图.png', 'a.md'].map((name) => ({ ...FILE, name }));
+    expect(words({ ...userSays(4, AT, '', 1), attachments })).toBe('截图.png、a.md');
+    expect(words({ ...userSays(5, AT, '看 ![[截图.png]] 这里', 1), attachments })).toBe('看 截图.png 这里');
+    expect(words(userReviews(userSays(6, AT, '', 1), [{ artifact: 'A3-2', verdict: 'lgtm' }]))).toBe('LGTM A3-2');
+    expect(words(userReviews(userSays(7, AT, '照这样做', 1), [{ artifact: 'A3-2', verdict: 'lgtm' }]))).toBe('照这样做');
+    expect(words(userPoints(userSays(8, AT, '', 1), [{ to: 'A3-2', quote: '索引', text: '改' }]))).toBe(
+      '给 A3-2 提了 1 条意见',
+    );
+    expect(words(userHandled(9, AT, { flag: 'F13', title: '证书过期' }, '换好了', 1))).toBe('已处理 F13 证书过期');
+  });
+
+  it('自己的回答：写第一题的那一行，带选项的字母', () => {
+    const questions = [question(3, '搜什么？', { options: [{ name: '按标题和正文搜' }, { name: '评论也搜' }] })];
+    const group = userGroupAnswers(5, AT, [{ n: 3, option: '按标题和正文搜' }, { n: 4, text: '两个字起' }]);
+    expect(replyTarget(group, questions)).toEqual({ seq: 5, who: 'user', words: 'Q3 A：按标题和正文搜' });
+    expect(replyTarget(userAnswers(6, AT, 3, { text: '都搜' }), questions)?.words).toBe('都搜');
+  });
+
+  it('自己的话里不能回复的：还在等的、取消了的、命令、只搁置了文件的', () => {
+    const held = (what: 'attachments' | 'worker'): ThreadEntry => {
+      const said = { ...userSays(5, AT, '@search-cli 看图'), to: 'search-cli' };
+      return { ...said, placement: { ...said.placement, held: what } };
+    };
+    for (const entry of [
+      userSays(6, AT, '还排着'),
+      held('attachments'),
+      held('worker'),
+      cancelled(userSays(1, AT, '算了')),
+      userRecap(2, AT, '/recap'),
+      userOverview(3, AT, '/overview'),
+      userReviews(userSays(4, AT, ''), [{ artifact: 'A8-1', verdict: 'shelved' }]),
+    ])
+      expect(replyTarget(entry)).toBeNull();
+  });
+
+  it('能回复的自己的话就是「我的消息」列出的那些，只少搁置的和还在等的', () => {
+    const shelves = [{ artifact: 'A8-1', verdict: 'shelved' as const }];
+    const entry = fc
+      .record({
+        text: fc.constantFrom('', '话', '/recap', '两行\n话'),
+        make: fc.constantFrom('says', 'talks', 'answers', 'recap', 'overview', 'shelves', 'lgtm', 'handled', 'router'),
+        gone: fc.boolean(),
+        given: fc.boolean(),
+      })
+      .map(({ text, make, gone, given }) => {
+        const said = {
+          says: () => userSays(1, AT, text),
+          talks: () => userTalks(1, AT, 'search-cli', text),
+          answers: () => userAnswers(1, AT, 1, { text: '好' }),
+          recap: () => userRecap(1, AT, text),
+          overview: () => userOverview(1, AT, text),
+          shelves: () => userReviews(userSays(1, AT, text), shelves),
+          lgtm: () => userReviews(userSays(1, AT, text), [{ artifact: 'A3-2', verdict: 'lgtm' }]),
+          handled: () => userHandled(1, AT, { flag: 'F1', title: 't' }, text),
+          router: () => routerReply(1, AT, 1, text),
+        }[make]();
+        const placed = given ? { ...said, placement: { ...said.placement, inBatch: 1 } } : said;
+        return gone && placed.kind === 'user.message' ? cancelled(placed) : placed;
+      });
+    fc.assert(
+      fc.property(entry, (said) => {
+        const own = replyTarget(said)?.who === 'user';
+        expect(own).toBe(myMessages([said]).length === 1 && !onlyShelved(said) && !isWaiting(said));
+      }),
+    );
+  });
+
+  it('系统记录、Worker 之间的消息、只有你谈出来的回合：没有', () => {
     const hidden = { ...workerReply(6, AT, 'search-cli', '私下说的'), expects: null } as ThreadEntry;
     for (const entry of [
-      userSays(1, AT, '话'),
       userTalks(2, AT, 'search-cli', '私下'),
       systemEvent(3, AT, { event: 'started' } as never),
       workerMessage(5, AT, session, 1, '给同伴', { n: 1, id: 'as_2', who: 'search-api' }),
@@ -58,7 +145,8 @@ describe('哪些消息能回复，写成什么', () => {
       expect(replyTarget(entry)).toBeNull();
   });
 
-  it('称呼：Router 写 Coordinator', () => {
+  it('称呼：Router 写 Coordinator，自己写自己', () => {
+    expect(replyLabel({ who: 'user' })).toBe('回复自己');
     expect(replyLabel({ who: null })).toBe('回复 Coordinator');
     expect(replyLabel(CLI)).toBe('回复 search-cli');
   });
@@ -135,12 +223,14 @@ describe('回复的目标跟着输入框的草稿', () => {
     store.edit('a', '写了一半');
     store.reply('a', CLI);
     store.reply('b', API);
+    store.reply('d', OWN);
     store.edit('c', '没有目标');
     const written = JSON.parse(JSON.stringify(current!()));
     expect(written.c).toBe('没有目标');
     const next = createKeptDraftStore(shelf(written));
     expect(next.get('a')).toMatchObject({ text: '写了一半', reply: CLI });
     expect(next.get('b')).toMatchObject({ text: '', reply: API });
+    expect(next.get('d').reply).toEqual(OWN);
     const bad = createKeptDraftStore(shelf({ a: { text: '字还在', attachments: [], reply: { seq: 'x' } } }));
     expect(bad.get('a').text).toBe('字还在');
     expect(bad.get('a').reply).toBeUndefined();
@@ -159,6 +249,14 @@ describe('发出后指着谁', () => {
     expect(quotedMessages(entries)).toEqual({ 4: { seq: 4, who: 'search-cli', words: '做完了' } });
   });
 
+  it('回复自己的话；那句后来取消了，只说取消了', () => {
+    const said = userSays(4, AT, '先按时间排');
+    const reply = userReplies(7, AT, '倒序', 4);
+    expect(quotedMessages([said, reply])).toEqual({ 4: { seq: 4, who: 'user', words: '先按时间排' } });
+    expect(quotedMessages([cancelled(said), reply])).toEqual({ 4: { seq: 4, who: 'user', words: '这条已取消' } });
+    expect(myMessages([said, reply]).map(mineNote)).toEqual(['', '回复自己']);
+  });
+
   it('「我的消息」的附注写回复了谁；原消息没读到时不编名字', () => {
     const list = myMessages([
       workerReply(4, AT, 'search-cli', '做完了'),
@@ -170,24 +268,4 @@ describe('发出后指着谁', () => {
     ]);
     expect(list.map(mineNote)).toEqual(['回复 search-cli', '回复 Coordinator', '回复较早的一条消息', '']);
   });
-});
-
-it('开头的 @名字：和真实的 Coordinator 读得一样', async () => {
-  const modulePath = new URL('../../../packages/coordinator/src/control/address.ts', import.meta.url).pathname;
-  const { mentionedName } = await import(modulePath);
-  const text = fc
-    .tuple(
-      fc.constantFrom('@', '@@', ' @', ''),
-      fc.oneof(
-        fc.constantFrom('search-api', 'a1', 'user', 'router', 'Search', 'x-', '9a', 'a'.repeat(33), 'b2b', '名字', ''),
-        fc.string({ maxLength: 6 }),
-      ),
-      fc.constantFrom('', ' ', '\n', '：', ' 看看', ',', '\u00a0x'),
-    )
-    .map((parts) => parts.join(''));
-  fc.assert(
-    fc.property(text, (words) => {
-      expect(mentionedAtStart(words)).toBe(mentionedName(words));
-    }),
-  );
 });

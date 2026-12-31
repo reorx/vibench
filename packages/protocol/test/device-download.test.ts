@@ -3,7 +3,7 @@
 import { createServer, type RequestListener, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it, vi } from '@vibench/test-kit';
-import { fetchDeviceProgram } from '../src/device-download.ts';
+import { fetchDeviceProgram, PublishedDownloadError } from '../src/device-download.ts';
 
 const servers: Server[] = [];
 afterEach(() => {
@@ -126,6 +126,50 @@ describe('fetchDeviceProgram', () => {
       },
     });
     expect(hops).toEqual(['in', 'out']);
+  });
+
+  it.each([
+    ['refused', true],
+    ['tunnel', true],
+    ['stall', true],
+    ['interrupted', true],
+    ['404', false],
+    ['unsafe redirect', false],
+    ['loop', false],
+    ['host', false],
+    ['before host', false],
+  ] as const)('only publication network errors qualify: %s', async (kind, qualifies) => {
+    vi.useFakeTimers();
+    const fetcher = (async (url: URL, init: RequestInit) => {
+      if (kind === 'host') throw new Error('host offline');
+      if (url.hostname === 'host' || kind === 'loop') {
+        const headers = new Headers({ Location: 'https://published/file' });
+        if (kind !== 'before host') headers.set('X-Vibench-Sha256', 'abc');
+        return new Response(null, { status: 302, headers });
+      }
+      if (kind === '404') return new Response(null, { status: 404 });
+      if (kind === 'unsafe redirect') return Response.redirect('http://example.com');
+      if (kind === 'stall')
+        return new Promise((_, reject) => init.signal!.addEventListener('abort', () => reject(new Error('aborted'))));
+      if (kind === 'interrupted')
+        return new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue(new Uint8Array(1));
+              controller.error(new Error('broken'));
+            },
+          }),
+        );
+      throw new Error(kind === 'tunnel' ? 'ERR_PROXY_TUNNEL' : 'refused');
+    }) as unknown as typeof fetch;
+    const result = fetchDeviceProgram(new URL('https://host'), { fetch: fetcher, stallMs: 30000 }).catch(
+      (error: Error) => error,
+    );
+    await vi.advanceTimersByTimeAsync(30001);
+    const error = await result;
+    expect(error).toBeInstanceOf(Error);
+    expect(error instanceof PublishedDownloadError).toBe(qualifies);
+    if (kind === 'stall') expect((error as Error).message).toContain('no data for 30 seconds');
   });
 
   /** A host whose body the test hands out, on a fake clock. */

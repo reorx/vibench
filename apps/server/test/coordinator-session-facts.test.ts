@@ -1,3 +1,4 @@
+import limit from './fixtures/usage-limit-hit.json';
 import { fullOverview } from './support/overview.ts';
 import { startTestServer } from './support/harness.ts';
 import { openStream } from './support/stream.ts';
@@ -18,6 +19,47 @@ async function play(dispatcher: FakeDispatcher, sessionId: string, events: Nativ
     await dispatcher.waitForAck(sessionId, sent.seq);
   }
 }
+
+it('hands the original request to the next configured model on a real proxy usage-limit event', async () => {
+  const { server, project, dispatcher, host, user } = await coordinatorProject();
+  dispatcher.files.set(project.path + '/.agents/coordinator.yaml', {
+    bytes: new TextEncoder().encode('coordinator: {models: [opus, sonnet, sol:high]}\nworker: {models: [sonnet]}'),
+    modifiedAt: new Date().toISOString(),
+  });
+  const fromModel = { agent: 'claude', model: 'claude-sonnet-5-5', effort: 'high' } as const;
+  const toModel = { agent: 'codex', model: 'gpt-6.1-sol', effort: 'high' } as const;
+  const id = await host.create(project.id, user, 'subscription', { routerModel: fromModel });
+  const path = `/api/coordinators/${id}`;
+  expect((await server.api.post(path + '/messages', { text: '整理未完成的工作' })).status).toBe(201);
+  const { sessionId } = (await dispatcher.waitForCommand('session.start')).payload;
+  await started(dispatcher, sessionId);
+  const { inputId } = (await dispatcher.waitForCommand('session.send')).payload;
+  await play(dispatcher, sessionId, [
+    ...claude.taken(inputId!),
+    { name: 'session.message', payload: { message: limit['94'] } },
+    {
+      name: 'session.message',
+      payload: { message: { ...limit['95'], user_message_uuid: inputId, user_message_uuids: [inputId] } },
+    },
+  ]);
+  const next = (await dispatcher.waitForCommand('session.start', 1)).payload;
+  expect(next).toMatchObject(toModel);
+  await started(dispatcher, next.sessionId);
+  const sent = (await dispatcher.waitForCommand('session.send', 1)).payload;
+  expect(sent.text.split('整理未完成的工作')).toHaveLength(2);
+  const { body } = await fullOverview(server.api, path);
+  expect(body).toMatchObject({
+    router: { state: 'processing', needsUser: false, session: { choice: toModel } },
+    meta: {
+      defaults: { router: fromModel },
+      preference: { router: { fileModels: [{ text: 'opus' }, { text: 'sonnet' }, { text: 'sol:high' }] } },
+    },
+    summary: { attention: [] },
+  });
+  expect(host.coordinators.thread(id).filter((e) => e.content.event === 'session_switched')).toMatchObject([
+    { expects: null, content: { who: 'router', reason: 'usage_limit', from: 1, to: 2, fromModel, toModel } },
+  ]);
+});
 
 /** A turn that answers the input, with the context it used and the model's window. */
 function answered(inputId: string, usedTokens: number, contextWindow: number): NativeEvent[] {

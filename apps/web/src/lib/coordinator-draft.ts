@@ -128,13 +128,13 @@ export function workerDraftKey(id: string, name: string): string {
 const COORDINATOR_DRAFTS = 'coordinators';
 
 interface Handover {
-  keep(key: string, current: () => unknown): () => void;
+  keep(key: string, current: () => unknown, lifetime: 'app'): () => void;
   take<T>(key: string, recognise: (kept: unknown) => T | undefined): T | undefined;
 }
 
 /**
- * The app's draft store: every Coordinator's draft is written down just before a reload the versions
- * ask for, whichever page is open, and put back after it, with the files uploaded by then.
+ * The app's draft store: every Coordinator's draft is written down just before a reload or navigation,
+ * whichever page is open, and put back after it, with the files uploaded by then.
  */
 export function createKeptDraftStore(handover: Handover): DraftStore {
   const store = createDraftStore();
@@ -155,7 +155,7 @@ export function createKeptDraftStore(handover: Handover): DraftStore {
     const target = keptTarget(reply);
     if (target) store.reply(id, target);
   }
-  handover.keep(COORDINATOR_DRAFTS, () => store.unsent());
+  handover.keep(COORDINATOR_DRAFTS, () => store.unsent(), 'app');
   return store;
 }
 

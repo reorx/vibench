@@ -110,12 +110,6 @@ export async function ack(env: Env, body: Receipt, settings: Settings) {
       revision,
       revision,
     ).run();
-    // Once a member has joined or been suspended there is nothing left to wait for.
-    await query(
-      env,
-      `DELETE FROM queue WHERE member_id=? AND EXISTS(SELECT 1 FROM members WHERE id=queue.member_id AND relay_state IN ('redeemed','suspended'))`,
-      memberId,
-    ).run();
     return status(204);
   }
   if (

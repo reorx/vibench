@@ -8,15 +8,12 @@ export function Workload({ query }: { query: ReturnType<typeof useDeckStats> }) 
   const totals = data?.totals;
   return (
     <>
-      <ReadNotice query={query} name="工作量" />
+      <ReadNotice query={query} name="统计" />
       {data && totals && (
         <>
-          <h2 className="dk-h">
-            工作量<span className="dk-stat-scope">{data.scope?.name ?? '全部'}</span>
-          </h2>
           <dl className="dk-nums">
             <div>
-              <dt>open 的 Issue</dt>
+              <dt>没关的 Issue</dt>
               <dd>{totals.openIssueCount}</dd>
             </div>
             <div>
@@ -35,13 +32,13 @@ export function Workload({ query }: { query: ReturnType<typeof useDeckStats> }) 
           {data.scope === null && (
             <div className="dk-table">
               <div>
-                <span>Project</span>
+                <span>项目</span>
                 <span>等你</span>
-                <span>open</span>
+                <span>Issue</span>
                 <span>进行中</span>
               </div>
               {data.rows.map((row) => (
-                <Link key={row.projectId} to={paths.deck(row.projectId)} title={'选中 ' + row.projectName}>
+                <Link key={row.projectId} to={paths.deck(row.projectId)} title={'打开 ' + row.projectName}>
                   <span>{row.projectName}</span>
                   <span className={row.waitingCount ? 'amber' : undefined}>{row.waitingCount || '–'}</span>
                   <span>{row.openIssueCount || '–'}</span>

@@ -29,7 +29,7 @@ function stoppedWorld() {
   return coordinatorWorld({ coordinators: [record] });
 }
 
-const Stopped = composeStory({ parameters: { url: paths.coordinator(ASKING_ID), world: stoppedWorld() } }, meta);
+const Stopped = composeStory({ parameters: { url: paths.coordinator(ASKING_ID), world: stoppedWorld(), rails: ['workers'] } }, meta);
 
 const frames = () =>
   new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
@@ -51,7 +51,8 @@ test('窄和矮的桌面窗口：重试、「等你回答」、输入框和面�
   const canvas = within(document.body);
   const main = await canvas.findByRole('main', { name: 'Thread' }, LONG);
   const bar = await within(main).findByRole('group', { name: '等你回答' }, LONG);
-  const sideways = document.querySelector('.crd')!.closest<HTMLElement>('.overflow-x-auto')!;
+  const sideways = document.querySelector<HTMLElement>('.mn-sheet .overflow-x-auto')!;
+  const ground = document.querySelector<HTMLElement>('.mn')!;
   const input = within(main).getByRole('textbox', { name: '对 Coordinator 说，或用 @名字 对某个 Worker 说' });
   const scroll = main.querySelector<HTMLElement>('.scroll')!;
 
@@ -66,6 +67,8 @@ test('窄和矮的桌面窗口：重试、「等你回答」、输入框和面�
     await page.viewport(width, height);
     main.scrollLeft = 0;
     sideways.scrollLeft = 0;
+    // At the narrowest widths the window scrolls the sidebar away.
+    ground.scrollLeft = ground.scrollWidth;
     await frames();
     const at = `${width}×${height}`;
     const rows = within(bar).getAllByRole('button');

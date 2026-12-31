@@ -5,6 +5,7 @@ import type {
   CoordinatorModelChoice,
   CoordinatorPreferredModel,
 } from './api/types.ts';
+import { beingChecked } from './agent-directory.ts';
 
 export const MISSING_WORDS = '这台设备上没有';
 
@@ -28,10 +29,11 @@ export function problemWords(problem: Problem, text: string): string {
   return provider ? `Pi 没有登录 ${provider}，或者 ${provider} 没有这个型号` : PROBLEM_WORDS[problem];
 }
 
-/** The device is known not to have the choice. An Agent not read, not answered or not logged in is unknown. */
+/** The device is known not to have the choice. An Agent not read, not answered, being checked again or not logged in is unknown. */
 export function missing(choice: CoordinatorModelChoice, directory: AgentEntry[] | undefined): boolean {
-  const inspection = directory?.find((entry) => entry.agent === choice.agent)?.inspection;
-  if (!inspection || inspection.error) return false;
+  const entry = directory?.find((entry) => entry.agent === choice.agent);
+  const inspection = entry?.inspection;
+  if (!inspection || inspection.error || beingChecked(entry)) return false;
   if (!inspection.installed) return true;
   if (!inspection.authenticated) return false;
   const model = inspection.models.find(({ id }) => id === choice.model);

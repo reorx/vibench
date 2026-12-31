@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { pickStoryFiles } from './story-filter.ts';
+import { fc } from '../../../packages/connection/test/support/property.ts';
+import { pickStoryFiles, storyPage } from './story-filter.ts';
 
 // Which story files test/stories.test.tsx loads, from STORIES (kb/docs/storybook.md「跑」).
 // Only the picked files are imported, so a run for a few stories doesn't build every page.
@@ -12,6 +13,29 @@ const FILES = [
   '../src/pages/ProjectPage.stories.tsx',
   '../src/pages/WorkbenchPage.stories.tsx',
 ];
+
+const pages = (files: string[]) => ([1, 2, 3] as const).map((page) => storyPage(files, page));
+
+it('按完整路径排序后轮流分给三页，同名文件和全人工的故事文件也占一个位置', () => {
+  const a = '../src/a/HomePage.stories.tsx';
+  const manual = '../src/pages/CoordinatorLongThread.stories.tsx';
+  const [home, form] = FILES;
+  expect(pages([form!, manual, home!, a])).toEqual([[a, form], [manual], [home]]);
+  expect(pages(pickStoryFiles(FILES, 'Issue,IssuePage'))).toEqual([[form], [FILES[2]], []]);
+});
+
+it('任意文件集合与单页清单相同，每条只到一页，换输入顺序不换页', () => {
+  fc.assert(
+    fc.property(fc.uniqueArray(fc.string()), (paths) => {
+      const files = paths.map((path) => `../src/${path}/Story.stories.tsx`);
+      const single = pickStoryFiles(files, undefined).toSorted();
+      const split = pages(files);
+      expect(split.flat().sort()).toEqual(single);
+      expect(pages(files.toReversed())).toEqual(split);
+    }),
+    { seed: 20261227 },
+  );
+});
 
 describe('STORIES 选出要加载的故事文件', () => {
   it.each([undefined, '', '  ', ' , '])('没有写（%j）：每个故事文件都加载', (filter) => {

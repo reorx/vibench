@@ -12,11 +12,11 @@ import { REPORT_KINDS, type ReportKind } from './report-kinds.ts';
 type FileFormat = 'page' | 'doc' | 'image' | 'diff' | 'text' | 'other';
 export type ArtifactKind = ReportKind | FileFormat;
 
-/** The headings of the groups by type, in the order they are listed. */
+/** What each is called: beside its icon, in the head of its record. */
 export const KIND_WORDS: Record<ArtifactKind, string> = {
   plan: REPORT_KINDS.plan.name,
   result: REPORT_KINDS.result.name,
-  page: '页面',
+  page: '网页',
   doc: '文档',
   image: '图片',
   diff: 'diff',
@@ -24,9 +24,7 @@ export const KIND_WORDS: Record<ArtifactKind, string> = {
   other: '其他',
 };
 
-const KINDS = Object.keys(KIND_WORDS) as ArtifactKind[];
-
-/** What an Artifact is, by its type: a page, a document (Markdown), an image, a diff, a text, or anything else. */
+/** What an Artifact is, by its MIME: a page, a document (Markdown), an image, a diff, a text, or anything else. */
 export function artifactKind(mime: string): FileFormat {
   const type = mime.split(';')[0]!.trim();
   if (type === 'text/markdown') return 'doc';
@@ -38,6 +36,41 @@ export function artifactKind(mime: string): FileFormat {
 /** What one is in a list: a plan or a result, else its format. */
 export const listedKind = ({ mime, kind }: Pick<CoordinatorArtifact, 'mime' | 'kind'>): ArtifactKind =>
   kind ?? artifactKind(mime);
+
+// A list is narrowed by two things (kb/plans/2026-12-29-artifact-seen/index.md): the type, what a file is to the user,
+// and the format, what it is made of. A plan page and a result page are of one format, whichever type they are.
+
+/** 类型. `none`: it says neither, such as a picture, a log, and what was submitted before files had a type. */
+export type ArtifactType = ReportKind | 'none';
+/** 格式. `items`: a plan page or a result page. */
+export type ArtifactFormat = 'items' | FileFormat;
+
+interface Choice {
+  name: string;
+  /** What it means: a type's on its hint, a format's beside its name. */
+  means: string;
+}
+
+/** In the order they are listed. */
+export const TYPES: Record<ArtifactType, Choice> = {
+  plan: { name: REPORT_KINDS.plan.name, means: '还没做，要你点头的：方案页、设计稿、待发的稿' },
+  result: { name: REPORT_KINDS.result.name, means: '做完或查到的：结果页、调查报告' },
+  none: { name: '其他', means: '没写是方案还是结果的：截图、日志、以前交的文件' },
+};
+export const FORMATS: Record<ArtifactFormat, Choice> = {
+  items: { name: '逐项页', means: '方案页、结果页' },
+  page: { name: KIND_WORDS.page, means: 'HTML' },
+  doc: { name: KIND_WORDS.doc, means: 'Markdown' },
+  image: { name: KIND_WORDS.image, means: '' },
+  diff: { name: KIND_WORDS.diff, means: '' },
+  text: { name: KIND_WORDS.text, means: '' },
+  other: { name: KIND_WORDS.other, means: 'zip、PDF 等' },
+};
+
+export const artifactType = ({ kind }: Pick<CoordinatorArtifact, 'kind'>): ArtifactType => kind ?? 'none';
+
+export const artifactFormat = ({ mime, page }: Pick<CoordinatorArtifact, 'mime' | 'page'>): ArtifactFormat =>
+  page ? 'items' : artifactKind(mime);
 
 type ArtifactKey = Pick<CoordinatorArtifact, 'n' | 'version'>;
 
@@ -104,25 +137,60 @@ export function artifactFiles(list: readonly CoordinatorArtifact[]): ArtifactFil
   return [...files.values()];
 }
 
+/** What the list is narrowed to; null for any. */
+export interface ArtifactFilter {
+  type: ArtifactType | null;
+  format: ArtifactFormat | null;
+}
+
+/** The files whose latest version is of this type and this format, in the order they were in. */
+export function filterFiles(files: readonly ArtifactFile[], { type, format }: ArtifactFilter): ArtifactFile[] {
+  return files.filter(({ versions }) => {
+    const latest = versions[0]!;
+    return (type === null || artifactType(latest) === type) && (format === null || artifactFormat(latest) === format);
+  });
+}
+
+/** The types and formats these files have, in their order; `count`: how many of a format are of the type chosen. */
+export function filterChoices(files: readonly ArtifactFile[], type: ArtifactType | null) {
+  const having = <T extends string>(all: Record<T, Choice>, of: (latest: CoordinatorArtifact) => T) => {
+    const had = new Set(files.map(({ versions }) => of(versions[0]!)));
+    return (Object.keys(all) as T[]).filter((each) => had.has(each));
+  };
+  return {
+    types: having(TYPES, artifactType),
+    formats: having(FORMATS, artifactFormat).map((format) => ({
+      format,
+      count: filterFiles(files, { type, format }).length,
+    })),
+  };
+}
+
+/** 「没有「类型：方案」又是「格式：文档」的文件。」 */
+export function nothingWords({ type, format }: ArtifactFilter): string {
+  const chosen = [type && `「类型：${TYPES[type].name}」`, format && `「格式：${FORMATS[format].name}」`];
+  return `没有${chosen.filter(Boolean).join('又是')}的文件。`;
+}
+
 /** A Coordinator's contents are cleared together: until a new one is submitted, nothing of any file is left. */
 export function allCleared(list: readonly CoordinatorArtifact[]): boolean {
   return list.length > 0 && list.every(({ clearedAt }) => clearedAt !== null);
 }
 
 export interface ArtifactGroup {
-  /** The day, type or latest submitting Worker; null when there is one group by time, which needs no heading. */
+  /** The day or the latest submitting Worker; null when there is one group by time, which needs no heading. */
   label: string | null;
   rows: ArtifactFile[];
 }
 
-/** What waits for the user, what they shelved, what they have not opened, the others. */
-export type ArtifactRank = 0 | 1 | 2 | 3;
+/** What waits for the user, what they shelved, the others. */
+export type ArtifactRank = 0 | 1 | 2;
 
 /**
  * What the left column draws. By time: the first `limit` rows (null for all), under their days when
- * they span more than one. By type: every row, under its type; a limit would hide whole types.
- * `rank`: the first three kinds come before the others. By time they stand over the days and none of them is held
- * back; by type or Worker they come first in their own group.
+ * they span more than one. By Worker: every row, under its latest Worker.
+ * `rank`: the first two kinds come before the others. By time they stand over the days and none of them is held
+ * back; by Worker they come first in their own group.
  * `rest`: how many files are not shown.
  */
 export function artifactGroups(
@@ -131,9 +199,9 @@ export function artifactGroups(
     by,
     now,
     limit,
-    rank = () => 3,
+    rank = () => 2,
   }: {
-    by: 'time' | 'type' | 'worker';
+    by: 'time' | 'worker';
     now: Date;
     limit: number | null;
     rank?: (latest: CoordinatorArtifact) => ArtifactRank;
@@ -149,14 +217,7 @@ export function artifactGroups(
     );
     return { groups: Array.from(grouped, ([label, rows]) => ({ label, rows })), rest: 0 };
   }
-  if (by === 'type') {
-    const groups = KINDS.map((kind) => ({
-      label: KIND_WORDS[kind],
-      rows: rows.filter((row) => listedKind(row.versions[0]!) === kind),
-    }));
-    return { groups: groups.filter((group) => group.rows.length > 0), rest: 0 };
-  }
-  const first = rows.filter((row) => place(row) < 3).length;
+  const first = rows.filter((row) => place(row) < 2).length;
   const shown = limit === null ? rows : rows.slice(0, Math.max(limit, first));
   const groups: ArtifactGroup[] = [];
   for (const row of shown.slice(first)) {

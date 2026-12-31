@@ -1,0 +1,62 @@
+/* A question asked on the side (kb/plans/2026-12-30-btw/index.md): its window (BtwStart.tsx, on the frame of
+   broadcast.css), the lines over the input while it waits (BtwWaiting.tsx, on `.asks`), and its card in the Thread
+   (BtwCard.tsx, folded as a Recap is). No colour of its own. */
+
+/* The window */
+.crd .bm-head:has(+ .btw-form) code { padding: 1px 6px; border-radius: 5px; background: var(--fill); }
+.crd .bm-form.btw-form { padding-top: 0; font-size: 13.5px; }
+.crd .btw-form textarea { margin-top: 10px; font-size: 14.5px; line-height: 22px; color: var(--text-1); field-sizing: content; min-height: 74px; max-height: 40dvh; overflow-y: auto; resize: none; }
+.crd .btw-form textarea::placeholder { color: var(--text-3); opacity: 1; }
+.crd .btw-form textarea:focus { border-color: var(--text-1); outline: none; }
+.crd .btw-form .cmd-err { margin: 8px 0 0; }
+.crd .btw-foot { display: flex; align-items: center; gap: 10px; margin: 14px 0 6px; }
+.crd .btw-model { display: flex; flex: 1; flex-wrap: wrap; align-items: center; gap: 4px 9px; min-width: 0; color: var(--text-2); }
+.crd .btw-model .lnk { margin-left: 8px; }
+.crd .btw-go { flex: none; margin-left: auto; padding: 5px 16px; border-radius: 9px; background: var(--text-1); color: var(--bg); font-size: 14px; line-height: 23px; font-weight: 600; }
+.crd .btw-go:hover:not(:disabled) { opacity: 0.86; }
+.crd .btw-go:disabled { background: var(--fill); color: var(--text-2); font-weight: 400; cursor: default; }
+.crd .btw-go:focus-visible { outline: 2px solid var(--text-1); outline-offset: 2px; }
+.crd.sheet .btw-form { font-size: 14px; }
+.crd.sheet .btw-form textarea { line-height: 24px; }
+.crd.sheet .btw-form .model-pick { min-height: 40px; }
+.crd.sheet .btw-form .lnk { min-height: 40px; }
+.crd.sheet .btw-go { min-height: 44px; padding: 0 22px; font-size: 16px; }
+
+/* The lines over the input. Nothing here waits for the user: no amber. */
+.crd .btw-asks { flex: none; }
+.crd .btw-asks .ask-tm { color: var(--text-2); }
+.crd .btw-asks [data-failed] { grid-template-columns: 16px minmax(0, 1fr); }
+.crd .btw-asks [data-failed] .ask-tm { grid-column: 2; color: var(--red); }
+.crd .btw-asks .ask-tm .lnk { margin-left: 10px; font-size: inherit; }
+.crd .btw-asks div.ask:hover { background: none; }
+.crd .btw-asks button.ask-more { padding-block: 5px; border-radius: 10px; color: var(--text-2); text-align: left; }
+.crd .btw-asks button.ask-more:hover { background: var(--fill-hover); }
+.crd.mobile .btw-asks :is(.ask, button.ask-more) { min-height: 40px; }
+.crd.mobile .btw-asks .ask-tm .lnk { min-height: 32px; }
+
+/* The card */
+.crd .btw:not(.old) { overflow: hidden; border: 1px solid var(--conn); border-radius: 14px; background: var(--bg); color: var(--text-1); overflow-wrap: anywhere; }
+.crd .btw-bar { display: flex; align-items: center; gap: 9px; width: 100%; padding: 9px 16px; background: var(--fill); font-size: 13.5px; line-height: 20px; text-align: left; }
+.crd .btw-bar:hover { background: var(--fill-hover); }
+.crd .btw-bar b { font-weight: 600; }
+.crd .btw-bar .ic { flex: none; }
+.crd .btw-when { margin-left: auto; font-size: 12.5px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.crd .btw-bar .ic-down { transform: rotate(180deg); color: var(--text-2); }
+.crd .btw-bar:focus-visible { outline: 2px solid var(--text-1); outline-offset: -2px; border-radius: 14px 14px 0 0; }
+.crd .btw-body { padding: 14px 16px 12px; }
+.crd .btw-ask { margin-bottom: 8px; }
+.crd .btw-ask ul { justify-content: flex-start; }
+.crd .btw-q { font-size: 15px; line-height: 24px; font-weight: 600; white-space: pre-wrap; }
+.crd .btw-why { font-size: 14.5px; line-height: 24px; color: var(--text-2); }
+.crd .btw-end { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 30px; margin-top: 12px; }
+.crd .btw-end > span { font-size: 12.5px; color: var(--text-2); }
+.crd .btw-end .halt-b { border-color: var(--conn); font-weight: 550; }
+.crd .btw.old .old-row b { margin-right: -9px; }
+.crd.mobile .btw-end .halt-b { min-height: 38px; padding-inline: 14px; font-size: 14.5px; }
+.crd.mobile .btw :is(.btw-bar, .old-row) { min-height: 44px; }
+
+/* Four commands need more room than three (broadcast.css): 581px, and as much to spare. */
+@container (max-width: 600px) {
+  .crd .under.four > .rc-btn:not(.cmd-btn) { display: none; }
+  .crd .under.four > .cmd-btn { display: inline-flex; padding: 0 10px; }
+}

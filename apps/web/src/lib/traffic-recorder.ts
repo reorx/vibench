@@ -59,8 +59,10 @@ export const ROUTE_WORDS: ReadonlySet<string> = new Set([
   'makeup',
   'opened',
   'cards',
-  ...['alerts', 'claim', 'notifications', 'notification-settings', 'notification-sounds'],
+  ...['alerts', 'claim', 'notices', 'notifications', 'notification-settings', 'notification-sounds'],
   ...['api', 'version', 'accept', 'access', 'activities', 'agent-presets', 'agents', 'answer', 'appearance'],
+  ...['autopilot', 'day', 'preferences', 'prompt', 'always', 'accuracy', 'passages'],
+  ...['questions', 'look', 'shown', 'feedback'],
   ...['approve', 'attachments', 'auth', 'authorizations', 'auto-continue', 'blocks', 'cancel', 'categories'],
   ...['check', 'claude-api-credentials', 'claude-runtime-settings', 'cli', 'clients', 'comments', 'compact'],
   ...['compaction', 'continue', 'coordinators', 'decide', 'deny', 'devices', 'end', 'execute', 'fast-forward'],
@@ -109,7 +111,8 @@ export const ROUTE_WORDS: ReadonlySet<string> = new Set([
     'restore',
   ],
   ...['resume', 'retry', 'review', 'revise', 'router', 'session-templates', 'sessions', 'shelve'],
-  ...['side-agent-settings', 'start', 'state', 'status', 'stream', 'submissions', 'subscriptions', 'tasks', 'terminal'],
+  ...['side-agent-settings', 'start', 'start-settings', 'state', 'status', 'stream', 'submissions', 'subscriptions'],
+  ...['tasks', 'terminal'],
   ...['test', 'thread', 'use', 'verify', 'versions', 'workbench', 'workers', 'worktree', 'input', 'mouse'],
   ...[
     'scroll',
@@ -130,7 +133,7 @@ export const ROUTE_WORDS: ReadonlySet<string> = new Set([
     'archive',
   ],
   'setup-guide',
-  ...['deck', 'attention', 'issue-events', 'stats', 'planned', 'storage', 'measure'],
+  ...['deck', 'attention', 'issue-events', 'stats', 'planned', 'layout', 'storage', 'measure'],
   ...['work-report', 'commits', 'rewrite', 'labels', 'confirmed'],
   // The page's own addresses.
   ...[

@@ -6,19 +6,36 @@ import { FakeDispatcher } from './support/fake-dispatcher.ts';
 
 it('prechecks legacy hello, preserves first mismatch time and clears upgrade on compatible hello', async () => {
   const s = await startTestServer();
-  const d = await s.connectDispatcher({hello:{dispatcher:{...loadFixture<Hello>('hello').dispatcher,autoUpdate:true}}});
+  const d = await s.connectDispatcher({
+    hello: { dispatcher: { ...loadFixture<Hello>('hello').dispatcher, autoUpdate: true } },
+  });
   const id = (await s.api.get('/api/devices')).body.devices[0].id;
-  await d.close(); s.clock.freeze();
+  await d.close();
+  s.clock.freeze();
   const mismatch = async () => {
     const old = await FakeDispatcher.open({ url: s.wsUrl, secret: s.runtime.config.dispatcherSecret! });
     old.send({ kind: 'hello', protocolVersion: 1, dispatcher: { id, version: 'legacy' } });
-    expect(await old.waitForClose()).toEqual({ code: 4426, reason: `server speaks protocol version ${PROTOCOL_VERSION}` });
+    expect(await old.waitForClose()).toEqual({
+      code: 4426,
+      reason: `server speaks protocol version ${PROTOCOL_VERSION}`,
+    });
   };
   await mismatch();
-  expect((await s.api.get(`/api/devices/${id}`)).body.device.upgrade).toEqual({ state: 'upgrading', from: 'legacy', since: s.clock.now().toISOString() });
+  expect((await s.api.get(`/api/devices/${id}`)).body.device.upgrade).toEqual({
+    state: 'upgrading',
+    from: 'legacy',
+    downloadFailed: null,
+    since: s.clock.now().toISOString(),
+  });
   const since = s.clock.now().toISOString();
-  s.clock.advance(600_000); await mismatch();
-  expect((await s.api.get(`/api/devices/${id}`)).body.device.upgrade).toEqual({ state: 'incomplete', from: 'legacy', since });
+  s.clock.advance(600_000);
+  await mismatch();
+  expect((await s.api.get(`/api/devices/${id}`)).body.device.upgrade).toEqual({
+    state: 'incomplete',
+    from: 'legacy',
+    downloadFailed: null,
+    since,
+  });
   await s.connectDispatcher();
   expect((await s.api.get(`/api/devices/${id}`)).body.device.upgrade).toBeNull();
 });

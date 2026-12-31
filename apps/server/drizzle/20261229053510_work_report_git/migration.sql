@@ -1,0 +1,2 @@
+CREATE INDEX `as_replica_items_git` ON `as_replica_items` (`updated_at`,`created_at`,`session_id`,`id`) WHERE "as_replica_items"."kind" = 'tool_call' AND CASE 'text' WHEN json_type("as_replica_items"."detail", '$.input.command') THEN json_extract("as_replica_items"."detail", '$.input.command')
+    WHEN json_type("as_replica_items"."detail", '$.input.CommandLine') THEN json_extract("as_replica_items"."detail", '$.input.CommandLine') END LIKE '%git%';

@@ -22,6 +22,9 @@ import {
 // a repository, whichever Coordinators work there (kb/plans/2026-12-25-coordinator-worktrees.md).
 
 const KEYS: Record<string, string[]> = {
+  crd_settings: ['id'],
+  crd_deputy_preferences: ['n'],
+  crd_deputy_prompts: ['n'],
   crd_coordinators: ['id'],
   crd_read_marks: ['coordinator_id', 'user'],
   crd_router_sessions: ['coordinator_id', 'n'],

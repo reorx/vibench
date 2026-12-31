@@ -262,7 +262,7 @@ function Window({ purpose, deviceId: fixed, silentDevice = false, onClose, onDon
   }, [open.length, leaf === null]);
 
   const moving = purpose.kind === 'move';
-  const heading = moving ? `「${purpose.project.name}」现在在哪个文件夹` : phone ? '添加 Project' : '添加 Project：选一个文件夹';
+  const heading = moving ? `「${purpose.project.name}」现在在哪个文件夹` : phone ? '添加项目' : '添加项目：选一个文件夹';
 
   const middle = (): ReactNode => {
     if (!device) {

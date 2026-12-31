@@ -59,7 +59,7 @@ export function useMobileReading(
   );
   useLayoutEffect(() => {
     if (!id || !seq || !mobile || !entries.length || !scroll.current || seq < 1 || !Number.isSafeInteger(seq)) return;
-    if (mobile.unavailable && reply) return;
+    if (placed.current === seq || (mobile.unavailable && reply)) return;
     const root = scroll.current;
     const held = entries.find((entry) => entry.seq === seq);
     if (!held) {
@@ -76,7 +76,6 @@ export function useMobileReading(
       mobile.setReadFailure('这里没有可读的 Coordinator 回复');
       return;
     }
-    if (placed.current === seq) return;
     // A mark can be inside a row now hidden from the Thread (e.g. a direct talk).
     // Keep the latest page usable even if the exact old boundary is no longer drawn.
     placed.current = seq;

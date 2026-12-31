@@ -1,7 +1,7 @@
 import { useContext, useEffect, useState } from 'react';
 import type { CoordinatorArtifact, CoordinatorReview } from '@/lib/api/types.ts';
 import { artifactId, versionsOf } from '@/lib/coordinator-artifacts.ts';
-import { type ReviewFile, waitingFiles } from '@/lib/coordinator-reviews.ts';
+import { deputyOnFile, type ReviewFile, waitingFiles } from '@/lib/coordinator-reviews.ts';
 import { askWords } from '@/lib/review-words.ts';
 import { shortSpan } from '@/lib/coordinator-work.ts';
 import { formatSpan } from '@/lib/format.ts';
@@ -21,12 +21,12 @@ import './review.css';
 /** How many the desktop lists before 「还有 N 个」. */
 const LISTED = 3;
 
-type Shelve = CoordinatorActions['onShelve'];
+type QuickReview = CoordinatorActions['onQuickReview'];
 
-/** The files that wait, without those just shelved: until that is read again they still wait. */
-function useWaiting(shelve: Shelve) {
+/** The files that wait, without those just handled: until that is read again they still wait. */
+function useWaiting(submit: QuickReview) {
   const { list, reviews } = useContext(Artifacts);
-  /** By file, where each stood as it was shelved. */
+  /** By file, where each stood as it was handled. */
   const [gone, setGone] = useState<ReadonlyMap<number, { was: CoordinatorReview; sent: boolean }>>(new Map());
   const held = ({ artifact: { n }, review }: ReviewFile) => (gone.get(n)?.was === review ? gone.get(n)! : null);
   const files = waitingFiles(reviews, list).filter((file) => !held(file)?.sent);
@@ -40,16 +40,45 @@ function useWaiting(shelve: Shelve) {
   return {
     files,
     going: (file: ReviewFile) => held(file) !== null,
-    shelve:
-      shelve &&
+    submit:
+      submit &&
       ((file: ReviewFile) => {
         const { artifact, review: was } = file;
         put(artifact.n, { was, sent: false });
-        void shelve(artifactId(artifact)).then((went) =>
+        void submit(artifactId(artifact), artifact.kind === 'result' ? 'read' : 'shelved').then((went) =>
           went ? put(artifact.n, { was, sent: true }) : put(artifact.n),
         );
       }),
   };
+}
+
+function QuickAction({
+  file,
+  submit,
+  going,
+}: {
+  file: ReviewFile;
+  submit: ((file: ReviewFile) => void) | undefined;
+  going: boolean;
+}) {
+  const { artifact } = file;
+  const unsent = useUnsent([artifact]);
+  const read = artifact.kind === 'result';
+  if (!submit || (read && artifact.unopened)) return null;
+  const words = read ? '标为已读' : '搁置';
+  return (
+    <HoverTip tip={read ? (unsent ?? '看完了，没有意见') : '先不看，不算同意。等它的事先不做，别的照常'}>
+      <button
+        type="button"
+        className="rv-off"
+        aria-label={`${words} ${artifactId(artifact)}`}
+        disabled={going || (read && !!unsent)}
+        onClick={() => submit(file)}
+      >
+        {words}
+      </button>
+    </HoverTip>
+  );
 }
 
 /** Opens a file, with what is written on it and not sent beside it. */
@@ -64,8 +93,8 @@ function Unsent({ artifact }: { artifact: CoordinatorArtifact }) {
   return words ? <span className="un">{words}</span> : null;
 }
 
-export function ReviewAsks({ now, onShelve }: { now: Date; onShelve?: Shelve }) {
-  const { files, going, shelve } = useWaiting(onShelve);
+export function ReviewAsks({ now, onQuickReview }: { now: Date; onQuickReview?: QuickReview }) {
+  const { files, going, submit } = useWaiting(onQuickReview);
   const open = useOpenFile();
   const [all, setAll] = useState(false);
   if (files.length === 0) return null;
@@ -88,22 +117,10 @@ export function ReviewAsks({ now, onShelve }: { now: Date; onShelve?: Shelve }) 
                   <span className="w">{artifact.worker}</span>
                   <Unsent artifact={artifact} />
                 </span>
-                <span className="ask-tm">{shortSpan(review.request!.at, now)}</span>
+                <span className="ask-tm">{deputyOnFile(review, now) ?? shortSpan(review.request!.at, now)}</span>
               </button>
             </HoverTip>
-            {shelve ? (
-              <HoverTip tip="先不看，不算同意。等它的事先不做，别的照常">
-                <button
-                  type="button"
-                  className="rv-off"
-                  aria-label={`搁置 ${id}`}
-                  disabled={going(file)}
-                  onClick={() => shelve(file)}
-                >
-                  搁置
-                </button>
-              </HoverTip>
-            ) : null}
+            <QuickAction file={file} submit={submit} going={going(file)} />
           </div>
         );
       })}
@@ -116,8 +133,16 @@ export function ReviewAsks({ now, onShelve }: { now: Date; onShelve?: Shelve }) 
   );
 }
 
-export function MobileReviews({ mobile, now, onShelve }: { mobile: MobileWork; now: Date; onShelve?: Shelve }) {
-  const { files, going, shelve } = useWaiting(onShelve);
+export function MobileReviews({
+  mobile,
+  now,
+  onQuickReview,
+}: {
+  mobile: MobileWork;
+  now: Date;
+  onQuickReview?: QuickReview;
+}) {
+  const { files, going, submit } = useWaiting(onQuickReview);
   const open = useOpenFile();
   const listing = mobile.layer === 'reviews';
   const none = files.length === 0;
@@ -125,18 +150,8 @@ export function MobileReviews({ mobile, now, onShelve }: { mobile: MobileWork; n
     if (listing && none) mobile.close();
   }, [listing, none]);
   const [first] = files;
-  const off = (file: ReviewFile) =>
-    shelve ? (
-      <button
-        type="button"
-        className="rv-off"
-        aria-label={`搁置 ${artifactId(file.artifact)}`}
-        disabled={going(file)}
-        onClick={() => shelve(file)}
-      >
-        搁置
-      </button>
-    ) : null;
+  const off = (file: ReviewFile) => <QuickAction file={file} submit={submit} going={going(file)} />;
+  const action = first?.artifact.kind === 'result' ? '看' : '审阅';
   const name = ({ artifact }: ReviewFile) => (
     <strong>
       <span className="id">{artifactId(artifact)}</span> {artifact.title}
@@ -149,17 +164,18 @@ export function MobileReviews({ mobile, now, onShelve }: { mobile: MobileWork; n
           <button type="button" className="mob-copy" onClick={() => open?.(first.artifact)}>
             {name(first)}
             <small>
-              {first.artifact.kind ? waitWords(bunchOf([first.artifact])) : first.artifact.worker} · 已等 {formatSpan(+now - Date.parse(first.review.request!.at))}
+              {first.artifact.kind ? waitWords(bunchOf([first.artifact])) : first.artifact.worker} ·{' '}
+              {deputyOnFile(first.review, now) ?? `已等 ${formatSpan(+now - Date.parse(first.review.request!.at))}`}
               <Unsent artifact={first.artifact} />
             </small>
           </button>
           {off(first)}
           <button
             type="button"
-            aria-label={`审阅 ${artifactId(first.artifact)}`}
+            aria-label={`${action} ${artifactId(first.artifact)}`}
             onClick={() => open?.(first.artifact)}
           >
-            <b>审阅</b>
+            <b>{action}</b>
           </button>
         </div>
       ) : null}
@@ -174,8 +190,7 @@ export function MobileReviews({ mobile, now, onShelve }: { mobile: MobileWork; n
             <button type="button" className="copy" onClick={() => open?.(file.artifact)}>
               {name(file)}
               <small>
-                {file.artifact.worker}
-                {file.artifact.forUser ? ` · ${file.artifact.forUser}` : ''}
+                {[file.artifact.worker, deputyOnFile(file.review, now), file.artifact.forUser].filter(Boolean).join(' · ')}
               </small>
             </button>
             {off(file)}

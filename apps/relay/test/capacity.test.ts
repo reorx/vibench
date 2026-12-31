@@ -56,9 +56,9 @@ function linked(store: Store, i: number, expiresAt = inDays(3)) {
   return code(i);
 }
 
-/** The survey site's queue rule, as the real one decides it: free seats go to the head of the queue first. */
-function survey(mode: 'rule' | 'down' | 'hang' | 'wrong' | 'always' = 'rule') {
-  const state = { mode, queue: [] as string[], calls: [] as any[], reports: [] as any[], inflight: 0, peak: 0 };
+/** Current capacity rule plus the old site's queued refusal. */
+function survey(mode: 'rule' | 'down' | 'hang' | 'wrong' | 'always' | 'legacy' = 'rule') {
+  const state = { mode, calls: [] as any[], reports: [] as any[], inflight: 0, peak: 0 };
   const fetcher = async (req: Request) => {
     const path = new URL(req.url).pathname;
     if (state.mode === 'down') throw new TypeError('network');
@@ -79,17 +79,11 @@ function survey(mode: 'rule' | 'down' | 'hang' | 'wrong' | 'always' = 'rule') {
         return Response.json({ version: 1, memberId: body.memberId, grantId: body.grantId, decision: 'maybe' });
       if (state.mode === 'always')
         return Response.json({ version: 1, memberId: body.memberId, grantId: body.grantId, decision: 'admit' });
-      await new Promise((resolve) => setTimeout(resolve, 2));
-      const free = body.limit - body.used;
-      const place = state.queue.indexOf(body.memberId);
-      const admit = free > 0 && (place === -1 ? state.queue.length === 0 : place < free);
-      if (admit) state.queue = state.queue.filter((id) => id !== body.memberId);
-      else if (place === -1) state.queue.push(body.memberId);
       return Response.json({
         version: 1,
         memberId: body.memberId,
         grantId: body.grantId,
-        decision: admit ? 'admit' : 'queued',
+        decision: state.mode === 'legacy' ? 'queued' : body.used < body.limit ? 'admit' : 'full',
       });
     } finally {
       state.inflight--;
@@ -360,28 +354,20 @@ it('only valid, unused codes reach the survey site, so it cannot be flooded with
   }
   expect(e.fetcher.state.calls).toHaveLength(0);
 });
-it('a full relay queues the member and says so, repeating does not queue twice, and free seats held for people ahead say waiting', async () => {
-  const f = survey();
+it.each(['rule', 'legacy'] as const)('rejects %s without promising a place or spending the code', async (mode) => {
+  const f = survey(mode);
   const e = engine(2, f, 2);
   const a = e.grant(1);
-  const b = e.grant(2);
-  const first = e.join(a);
-  await settled(first);
-  expect(first.last()).toMatchObject({ kind: 'error', code: 'relay_full' });
+  for (let i = 0; i < 2; i++) {
+    const peer = e.join(a);
+    await settled(peer);
+    expect(peer.last().code).toBe('relay_full_manual');
+  }
+  e.store.revokeHost('seed0');
+  f.state.mode = 'rule';
   const again = e.join(a);
   await settled(again);
-  expect(again.last().code).toBe('relay_full');
-  expect(f.state.queue).toEqual([uuid('m', 1)]);
-  expect(e.store.listInvites()).toHaveLength(2);
-  expect(e.store.capacity()).toEqual({ limit: 2, used: 2 });
-  e.store.revokeHost('seed0');
-  const behind = e.join(b);
-  await settled(behind);
-  expect(behind.last()).toMatchObject({ code: 'relay_waiting' });
-  expect(e.store.listInvites()).toHaveLength(2);
-  const ahead = e.join(a);
-  await expect.poll(() => ahead.messages.some((m) => m.kind === 'joined')).toBe(true);
-  expect(e.store.capacity()).toEqual({ limit: 2, used: 2 });
+  expect(again.last().kind).toBe('joined');
 });
 it('an older client that does not offer the join outcomes gets the generic refusal it already understood', async () => {
   const e = engine(2, survey(), 2);
@@ -509,20 +495,18 @@ async function joiner(url: string, invite: string, outcomes = true) {
   return { message: messages[0], closeCode };
 }
 
-it('with 299 hosts, twelve joins at once for the last seat admit exactly one; the rest are queued once, even when they retry', async () => {
+it('with 299 hosts, twelve joins at once for the last seat admit exactly one; the rest keep their codes, even when they retry', async () => {
   const f = survey();
   const s = await service(tempDir(), f, 300);
   seedHosts(s.runtime.store, 299);
   const invites = Array.from({ length: 12 }, (_, i) => linked(s.runtime.store, i + 1));
   const results = await Promise.all(invites.map((invite) => joiner(s.url, invite)));
   expect(results.filter((r) => r.message.kind === 'joined')).toHaveLength(1);
-  expect(results.filter((r) => r.message.code === 'relay_full')).toHaveLength(11);
+  expect(results.filter((r) => r.message.code === 'relay_full_manual')).toHaveLength(11);
   expect(s.runtime.store.capacity()).toEqual({ limit: 300, used: 300 });
   expect(f.state.peak).toBe(1);
   const retry = await Promise.all(invites.map((invite) => joiner(s.url, invite)));
   expect(retry.filter((r) => r.message.kind === 'joined')).toHaveLength(0);
-  expect(new Set(f.state.queue).size).toBe(f.state.queue.length);
-  expect(f.state.queue).toHaveLength(11);
   // The admin sees the same numbers and nothing else moves.
   expect(await s.admin('capacity.show')).toEqual({ enforced: true, limit: 300, used: 300, free: 0 });
   const manual = await joiner(s.url, ((await s.admin('invite.create', { note: 'later' })) as any).invite);
@@ -533,7 +517,7 @@ it('raising the limit through the private socket lets the next person in; repeat
   const s = await service(tempDir(), f, 2);
   seedHosts(s.runtime.store, 2);
   const invite = linked(s.runtime.store, 1);
-  expect((await joiner(s.url, invite)).message.code).toBe('relay_full');
+  expect((await joiner(s.url, invite)).message.code).toBe('relay_full_manual');
   expect(await s.admin('capacity.raise', { from: 2, to: 3 })).toEqual({ limit: 3, changed: true });
   expect(await s.admin('capacity.raise', { from: 2, to: 3 })).toEqual({ limit: 3, changed: false });
   await expect(s.admin('capacity.raise', { from: 2, to: 9 })).rejects.toThrow('capacity_conflict');
@@ -626,15 +610,16 @@ it('the join rate limits still come first: a flood from one address is refused b
   });
   await expect.poll(() => peers.every((p) => p.messages.length > 0)).toBe(true);
   expect(peers.filter((p) => p.last().code === 'rate_limited')).toHaveLength(4);
-  expect(peers.filter((p) => p.last().code === 'relay_full')).toHaveLength(5);
+  expect(peers.filter((p) => p.last().code === 'relay_full_manual')).toHaveLength(5);
   expect(f.state.calls).toHaveLength(5);
-  expect(f.state.queue).toEqual([uuid('m', 1)]);
 });
 it('a relay killed with SIGKILL comes back with the raised limit and the roster, whatever the start flag says', async () => {
   const dir = tempDir();
   const socketPath = join(dir, 'admin.sock');
   const db = join(dir, 'relay.sqlite');
-  const child = spawn(process.execPath, ['test/fixtures/service.ts', db, socketPath, '2'], { cwd: new URL('..', import.meta.url) });
+  const child = spawn(process.execPath, ['test/fixtures/service.ts', db, socketPath, '2'], {
+    cwd: new URL('..', import.meta.url),
+  });
   cleanups.push(async () => {
     if (child.exitCode === null && child.signalCode === null) {
       const done = once(child, 'exit');
@@ -643,10 +628,13 @@ it('a relay killed with SIGKILL comes back with the raised limit and the roster,
     }
   });
   let out = '';
-  child.stdout.on('data', (chunk) => { out += chunk; });
+  child.stdout.on('data', (chunk) => {
+    out += chunk;
+  });
   await expect.poll(() => out.includes('ready'), { timeout: 10000 }).toBe(true);
   const url = `ws://127.0.0.1:${JSON.parse(out.trim()).port}/ws`;
-  const manual = async (note: string) => ((await adminRequest(socketPath, { command: 'invite.create', note })) as any).invite;
+  const manual = async (note: string) =>
+    ((await adminRequest(socketPath, { command: 'invite.create', note })) as any).invite;
   expect((await joiner(url, await manual('one'))).message.kind).toBe('joined');
   expect((await joiner(url, await manual('two'))).message.kind).toBe('joined');
   expect((await joiner(url, await manual('three'))).message.code).toBe('relay_full_manual');
@@ -668,14 +656,24 @@ it('the private command line shows and confirms the limit, online and offline, w
       const child = spawn(process.execPath, ['src/cli.ts', ...args], { cwd: new URL('..', import.meta.url) });
       let stdout = '';
       let stderr = '';
-      child.stdout.on('data', (chunk) => { stdout += chunk; });
-      child.stderr.on('data', (chunk) => { stderr += chunk; });
+      child.stdout.on('data', (chunk) => {
+        stdout += chunk;
+      });
+      child.stderr.on('data', (chunk) => {
+        stderr += chunk;
+      });
       child.on('close', (status) => resolve({ status, stdout, stderr }));
     });
   const online = (...args: string[]) => run('--socket', s.socketPath, ...args);
   expect(JSON.parse((await online('capacity', 'show')).stdout)).toEqual({ enforced: true, limit: 4, used: 0, free: 4 });
-  expect(JSON.parse((await online('capacity', 'raise', '--from', '4', '--to', '6')).stdout)).toEqual({ limit: 6, changed: true });
-  expect(JSON.parse((await online('capacity', 'raise', '--from', '4', '--to', '6')).stdout)).toEqual({ limit: 6, changed: false });
+  expect(JSON.parse((await online('capacity', 'raise', '--from', '4', '--to', '6')).stdout)).toEqual({
+    limit: 6,
+    changed: true,
+  });
+  expect(JSON.parse((await online('capacity', 'raise', '--from', '4', '--to', '6')).stdout)).toEqual({
+    limit: 6,
+    changed: false,
+  });
   for (const [args, code] of [
     [['capacity', 'raise', '--from', '4', '--to', '9'], 'capacity_conflict'],
     [['capacity', 'raise', '--from', '6', '--to', '5'], 'capacity_invalid'],
@@ -690,7 +688,11 @@ it('the private command line shows and confirms the limit, online and offline, w
   expect(JSON.parse(offline.stdout)).toEqual({ enforced: true, limit: 6, used: 0, free: 6 });
   const none = await run('--offline', '--db', join(tempDir(), 'relay.sqlite'), 'capacity', 'show');
   expect(JSON.parse(none.stdout)).toEqual({ enforced: false });
-  expect((await run('--offline', '--db', join(tempDir(), 'relay.sqlite'), 'capacity', 'raise', '--from', '1', '--to', '2')).stderr.trim()).toBe('capacity_not_enforced');
+  expect(
+    (
+      await run('--offline', '--db', join(tempDir(), 'relay.sqlite'), 'capacity', 'raise', '--from', '1', '--to', '2')
+    ).stderr.trim(),
+  ).toBe('capacity_not_enforced');
 });
 
 it('even a survey site that wrongly admits everyone cannot take the relay past its limit, and nobody is told they are queued', async () => {
@@ -700,10 +702,9 @@ it('even a survey site that wrongly admits everyone cannot take the relay past i
   const invites = Array.from({ length: 5 }, (_, i) => linked(s.runtime.store, i + 1));
   const results = await Promise.all(invites.map((invite) => joiner(s.url, invite)));
   expect(results.filter((r) => r.message.kind === 'joined')).toHaveLength(1);
-  expect(results.filter((r) => r.message.code === 'relay_checking')).toHaveLength(4);
+  expect(results.filter((r) => r.message.code === 'relay_full_manual')).toHaveLength(4);
   expect(s.runtime.store.capacity()).toEqual({ limit: 300, used: 300 });
   expect(s.runtime.store.listInvites()).toHaveLength(4);
-  expect(f.state.queue).toEqual([]);
 });
 
 it('rejoins immediately at the hard limit without checking or queuing, but pauses if capacity is unreadable', () => {
@@ -722,4 +723,26 @@ it('rejoins immediately at the hard limit without checking or queuing, but pause
   expect(e.join(invite, true, machine).last().code).toBe('relay_checking');
   expect(e.store.authenticate(joined.hostId, joined.credential).id).toBe(joined.hostId);
   expect(e.fetcher.state.calls).toHaveLength(0);
+});
+
+it('seed 417: first joins and same-machine rejoins never exceed the limit', async () => {
+  const e = engine(4, survey(), 0);
+  const invites = Array.from({ length: 10 }, (_, i) => e.grant(i + 1));
+  const joined = new Set<number>();
+  let seed = 417;
+  for (let i = 0; i < 40; i++) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    const id = seed % invites.length;
+    const { limit } = e.store.capacity()!;
+    if (i === 20) e.store.raiseLimit(limit, limit + 2);
+    const peer = e.join(invites[id]!, true, String(id).repeat(43));
+    await settled(peer);
+    const current = e.store.capacity()!;
+    if (joined.has(id) || joined.size < current.limit) {
+      expect(peer.last().kind).toBe('joined');
+      joined.add(id);
+    } else expect(peer.last().code).toBe('relay_full_manual');
+    expect(current.used).toBe(joined.size);
+    expect(current.used).toBeLessThanOrEqual(current.limit);
+  }
 });

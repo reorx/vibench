@@ -1,4 +1,4 @@
-import { ChevronRight, X } from 'lucide-react';
+import { Check, ChevronRight, X } from 'lucide-react';
 import { AlertDialog } from 'radix-ui';
 import { type ReactNode, useState } from 'react';
 import { useAcceptancePage } from '@/app/coordinator-queries.ts';
@@ -30,10 +30,9 @@ import './review.css';
 // message. Review lists what goes and what does not; with one file there is no Review, only Send. At the end of the head
 // on the desktop, at the bottom of a phone. Closed with something not sent, the viewer asks.
 
-
 /** Grey with nothing to send, outlined in black with something, black with all of it. `last`: it stands in a box. */
 function SendButton({
-  reviewing: { pile, actions, sending, send },
+  reviewing: { pile, actions, step, sending, send, read },
   last = false,
   className = '',
   onSend,
@@ -43,9 +42,11 @@ function SendButton({
   className?: string;
   onSend?: () => void;
 }) {
-  const off = pile.going.length === 0 || pile.hold !== null || sending;
-  const look = off ? '' : last || pile.done ? ' solid' : ' some';
-  const tip = sending ? '' : sendTip(pile, actions.lgtm);
+  // The Review list and the leave dialog always send exactly what they list.
+  const mark = !last && step.button === 'read';
+  const off = sending || (last ? !pile.going.length || !!pile.hold : !step.act);
+  const look = off ? '' : last || mark || pile.done ? ' solid' : ' some';
+  const tip = sending ? '' : last ? sendTip(pile, actions.lgtm) : step.tip;
   return (
     <HoverTip tip={tip} align="end">
       {/* A button that cannot be pressed is told nothing of the mouse. */}
@@ -56,10 +57,12 @@ function SendButton({
           disabled={off}
           onClick={() => {
             onSend?.();
-            send();
+            if (mark) read();
+            else send();
           }}
         >
-          {sending ? '正在发送' : sendWords(pile)}
+          {mark && <Check aria-hidden />}
+          {sending ? '正在发送' : last ? sendWords(pile) : step.words}
         </button>
       </span>
     </HoverTip>
@@ -135,7 +138,7 @@ export function ReviewBar({
   return (
     <footer className="rv-bar">
       {children || <span className="rv-dec none" />}
-      {pile.solo ? (
+      {pile.solo || reviewing.result ? (
         <SendButton reviewing={reviewing} className=" end" />
       ) : (
         <button

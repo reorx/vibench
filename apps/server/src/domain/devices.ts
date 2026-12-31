@@ -69,51 +69,92 @@ export class DeviceService {
     return !row?.removedAt && !(shared && row?.tokenHash);
   }
 
-  async setSshTarget(deviceId: string, sshTarget: string | null): Promise<DeviceView> {
-    this.pick(deviceId);
-    if (
-      sshTarget !== null &&
-      !/^[a-zA-Z0-9_][a-zA-Z0-9_.-]*@[a-zA-Z0-9][a-zA-Z0-9.-]*(?::[0-9]{1,5})?$/.test(sshTarget)
-    )
+  async patch(
+    deviceId: string,
+    { sshTarget, updateProxyAllowed }: Partial<Pick<DeviceView, 'sshTarget' | 'updateProxyAllowed'>>,
+  ): Promise<DeviceView> {
+    const row = this.pick(deviceId);
+    if (sshTarget != null && !/^[a-zA-Z0-9_][a-zA-Z0-9_.-]*@[a-zA-Z0-9][a-zA-Z0-9.-]*(?::[0-9]{1,5})?$/.test(sshTarget))
       throw new AppError(400, 'invalid_ssh_target', 'SSH 地址应为 user@host[:port]');
     const port = sshTarget?.split(':')[1];
     if (port && (Number(port) < 1 || Number(port) > 65535))
       throw new AppError(400, 'invalid_ssh_target', 'SSH 端口应为 1–65535');
-    this.db.update(devices).set({ sshTarget }).where(eq(devices.id, deviceId)).run();
-    await this.accessTargetChanged?.(deviceId);
+    const permissionChanged = updateProxyAllowed !== undefined && updateProxyAllowed !== !!row.updateProxyAllowedAt;
+    if (sshTarget === undefined && !permissionChanged) return this.view(row);
+    this.db
+      .update(devices)
+      .set({
+        sshTarget,
+        ...(permissionChanged && {
+          updateProxyAllowedAt: updateProxyAllowed ? this.now().toISOString() : null,
+          ...(!updateProxyAllowed && row.upgradeFailed === 'proxy' && { upgradeFailed: 'direct' as const }),
+        }),
+      })
+      .where(eq(devices.id, deviceId))
+      .run();
+    if (sshTarget !== undefined) await this.accessTargetChanged?.(deviceId);
     this.publish(deviceId);
     return this.view(this.require(deviceId));
   }
 
   remove(deviceId: string): void | Promise<void> {
     this.pick(deviceId);
-    if (this.db.select().from(projects).where(and(liveProjects, eq(projects.deviceId, deviceId))).get())
+    if (
+      this.db
+        .select()
+        .from(projects)
+        .where(and(liveProjects, eq(projects.deviceId, deviceId)))
+        .get()
+    )
       throw new AppError(409, 'device_is_master', '此设备仍是项目的主设备，不能移除');
     const finish = () => {
-    this.db
-      .update(devices)
-      .set({ tokenHash: null, removedAt: this.now().toISOString() })
-      .where(eq(devices.id, deviceId))
-      .run();
-    this.removed?.(deviceId);
-    this.gateway.disconnect?.(deviceId, 4401);
-    this.publish(deviceId);
+      this.db
+        .update(devices)
+        .set({ tokenHash: null, updateProxyAllowedAt: null, removedAt: this.now().toISOString() })
+        .where(eq(devices.id, deviceId))
+        .run();
+      this.removed?.(deviceId);
+      this.gateway.disconnect?.(deviceId, 4401);
+      this.publish(deviceId);
     };
     return this.accessRemove ? this.accessRemove(deviceId, finish) : finish();
   }
 
-  recordVersionMismatch(deviceId: string, version: string): void {
+  recordVersionMismatch(
+    deviceId: string,
+    version: string,
+    report: Pick<Hello['dispatcher'], 'downloadFailed' | 'claudeProxy'>,
+  ): boolean {
     const row = this.db.select().from(devices).where(eq(devices.id, deviceId)).get();
-    if (!row || row.removedAt || row.upgradeSince) return;
-    this.db.update(devices).set({ upgradeFrom: version, upgradeSince: this.now().toISOString() }).where(eq(devices.id, deviceId)).run();
-    this.publish(deviceId);
+    if (!row || row.removedAt) return false;
+    const allowed = !!row.updateProxyAllowedAt;
+    const claudeProxy = report.claudeProxy ?? row.claudeProxy;
+    // The same marker is sent on every restart, even after permission was withdrawn.
+    let upgradeFailed = row.upgradeFailed;
+    if (report.downloadFailed && upgradeFailed !== 'proxy') upgradeFailed = allowed ? report.downloadFailed : 'direct';
+    if (!row.upgradeSince || upgradeFailed !== row.upgradeFailed || claudeProxy !== row.claudeProxy) {
+      this.db
+        .update(devices)
+        .set({
+          upgradeFrom: row.upgradeFrom ?? version,
+          upgradeSince: row.upgradeSince ?? this.now().toISOString(),
+          upgradeFailed,
+          claudeProxy,
+        })
+        .where(eq(devices.id, deviceId))
+        .run();
+      this.publish(deviceId);
+    }
+    return allowed;
   }
 
   recordHello(hello: Hello): void {
     const timestamp = this.now().toISOString();
     const { id, name, version, os, arch } = hello.dispatcher;
     const fields = {
-      upgradeFrom: null, upgradeSince: null,
+      upgradeFrom: null,
+      upgradeSince: null,
+      upgradeFailed: null,
       home: hello.dispatcher.home ?? null,
       vibenchHome: hello.dispatcher.vibenchHome ?? null,
       boot: hello.dispatcher.boot ?? null,
@@ -193,13 +234,20 @@ export class DeviceService {
     this.bus.publish([{ type: 'device.updated', device: this.view(this.require(deviceId)) }], userId);
   }
 
+  private upgrade(row: DeviceRow): DeviceView['upgrade'] {
+    const { upgradeSince: since, upgradeFailed: downloadFailed, updateProxyAllowedAt, claudeProxy } = row;
+    if (!since) return null;
+    const borrowing = downloadFailed === 'direct' && updateProxyAllowedAt && claudeProxy && claudeProxy !== 'none';
+    const start = borrowing && updateProxyAllowedAt > since ? updateProxyAllowedAt : since;
+    const pending =
+      row.autoUpdate && (!downloadFailed || borrowing) && this.now().getTime() - Date.parse(start) < 600_000;
+    return { state: pending ? 'upgrading' : 'incomplete', from: row.upgradeFrom ?? row.version, since, downloadFailed };
+  }
+
   private view(row: DeviceRow): DeviceView {
     return {
       ...toDeviceView(row, this.gateway.isOnline(row.id)),
-      upgrade: row.upgradeSince ? {
-        state: !row.autoUpdate || this.now().getTime() - Date.parse(row.upgradeSince) >= 600_000 ? 'incomplete' : 'upgrading',
-        from: row.upgradeFrom ?? row.version, since: row.upgradeSince,
-      } : null,
+      upgrade: this.upgrade(row),
       readiness: row.removedAt
         ? { state: 'blocked', reasons: [{ id: 'removed', message: '设备已移除' }] }
         : (this.readiness?.(row.id) ?? { state: 'pending', reasons: [] }),

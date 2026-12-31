@@ -1,5 +1,5 @@
 import { followsText, type PageRecord } from './acceptance-page.ts';
-import { reportedText } from './flags.ts';
+import { reportedText, flagAttention, heldBy, type Blocker } from './flags.ts';
 import { backgroundText, processText, waitingText, type BackgroundInput, type ProcessInput } from './background.ts';
 import { deputyNote, type DeputyStanding } from './deputy.ts';
 import { DIRECT_TALK_TEXT } from './direct.ts';
@@ -18,6 +18,7 @@ type BoardList =
         n: number;
         status: string;
         ready: boolean;
+        blockers?: Blocker[];
         title: string;
         workers: string[];
         note?: string | null;
@@ -40,11 +41,20 @@ type BoardList =
         /** What the deputy made of it, told until the user answers. */
         deputy?: DeputyStanding | null;
         answeredBy?: string | null;
+        cancelledBy?: string | null;
       }[];
     }
   | {
       kind: 'flags';
-      rows: { n: number; status: string; blocking: boolean; title: string; reported: { checking: boolean } | null }[];
+      rows: {
+        n: number;
+        status: string;
+        blocking: boolean;
+        canActSince: string | null;
+        shelved: unknown;
+        title: string;
+        reported: { checking: boolean } | null;
+      }[];
     }
   /** Newest first; total: how many there are, when more than the rows. */
   | {
@@ -133,7 +143,7 @@ function lines(list: BoardList): [string, string][] {
         'T' + t.n,
         details([
           t.status,
-          t.ready ? 'ready' : '',
+          t.blockers?.length ? heldBy(t.blockers) : t.ready ? 'ready' : '',
           t.title,
           t.workers.join(', '),
           t.note == null ? undefined : JSON.stringify(t.note),
@@ -146,7 +156,7 @@ function lines(list: BoardList): [string, string][] {
         return [
           'Q' + q.n,
           details([
-            q.status,
+            q.cancelledBy === 'user' ? 'cancelled by user' : q.status,
             q.forWorker,
             q.question,
             q.deputy && (q.status === 'open' || q.answeredBy === 'deputy') ? deputyNote(q.deputy) : '',
@@ -159,7 +169,20 @@ function lines(list: BoardList): [string, string][] {
     case 'flags':
       return list.rows.map((f) => [
         'F' + f.n,
-        details([f.status, f.blocking ? 'blocking' : '', f.reported ? reportedText(f.reported) : '', f.title]),
+        details([
+          f.status,
+          f.blocking ? 'blocking' : '',
+          f.reported
+            ? reportedText(f.reported)
+            : f.status !== 'open'
+              ? ''
+              : f.shelved
+                ? flagAttention.shelved
+                : f.canActSince
+                  ? flagAttention.waiting
+                  : flagAttention.later,
+          f.title,
+        ]),
       ]);
     case 'artifacts':
       return list.rows.map((a) => [

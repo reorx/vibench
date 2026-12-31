@@ -1,3 +1,4 @@
+import { configureAdvisor } from './support/advisor.ts';
 import { and, asc, eq } from 'drizzle-orm';
 import fc from 'fast-check';
 import { describe, expect, it } from '@vibench/test-kit';
@@ -19,6 +20,7 @@ async function world(role?: 'advisor', background?: import('../src/host.ts').Coo
   const router = new ScriptedRouter();
   const w = await seam({ background }, router);
   const id = w.create();
+  if (role) configureAdvisor(w, id);
   w.say(id, 'Start.');
   await w.settle();
   const name = role ? 'guide' : 'builder';
@@ -444,9 +446,14 @@ describe('a dead session is switched', () => {
     const first = await t.firstInput(t.current());
     expect(carried(first.text)).toEqual(texts);
     for (const text of texts) expect(count(first.text, text.trim())).toBe(1);
-    expect(t.switches()).toMatchObject([{ expects: 'info', content: { reason: 'dead', error: { code: 'device_store_lost' } } }]);
+    expect(t.switches()).toMatchObject([
+      { expects: 'info', content: { reason: 'dead', error: { code: 'device_store_lost' } } },
+    ]);
     await w.turn(id, { sessionId: t.current(), reply: 'Built.' });
-    const reply = w.thread(id).filter((e) => e.kind === 'worker.turn_end').at(-1)!;
+    const reply = w
+      .thread(id)
+      .filter((e) => e.kind === 'worker.turn_end')
+      .at(-1)!;
     expect(reply.links).toEqual(expect.arrayContaining(['E:' + withTask, 'E:' + command]));
   });
 
@@ -643,8 +650,10 @@ for (const role of [undefined, 'advisor'] as const) {
     const t = await world(role, (_, who) => '@' + who + ++calls);
     const { w, id } = t;
     const sid = t.current();
-    const prompts = (session: string) => w.runner.of('start', session).map(({ payload }) =>
-      (payload as { systemAppend: string }).systemAppend.match(/@worker\d/g));
+    const prompts = (session: string) =>
+      w.runner
+        .of('start', session)
+        .map(({ payload }) => (payload as { systemAppend: string }).systemAppend.match(/@worker\d/g));
     expect(prompts(sid)).toEqual([['@worker1']]);
     w.device.emitAll(sid, [...claude.taken(w.inputs(id, sid)[0]!.inputId), claude.text('working')]);
     await w.settle();

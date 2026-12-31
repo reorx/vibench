@@ -1,6 +1,6 @@
 import { Check, ChevronDown, ExternalLink, X } from 'lucide-react';
 import { Dialog } from 'radix-ui';
-import { type MouseEvent, type ReactNode, useState } from 'react';
+import { type MouseEvent, type PointerEvent, type ReactNode, useState } from 'react';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -8,8 +8,8 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu.tsx';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover.tsx';
-import { useMediaQuery } from '@/components/use-media-query.ts';
 import type { HeadParts } from '@/features/files/FileViewer.tsx';
+import { SizeIcon, sizeWords, type ViewerSize } from '@/features/files/viewer-place.tsx';
 import type { CoordinatorArtifact, CoordinatorDetail, CoordinatorReview } from '@/lib/api/types.ts';
 import type { BundleFile } from '@/lib/artifact-bundle.ts';
 import { artifactId, newerThan } from '@/lib/coordinator-artifacts.ts';
@@ -61,7 +61,7 @@ export function ViewerHead(props: ViewerHeadProps) {
   const info = <FileInfo {...props} />;
   const whole = [title.task, title.text].filter(Boolean).join(' ');
   return (
-    <header className="rv-head" data-viewer-head>
+    <header className="rv-head vw-head" data-viewer-head>
       <HoverTip tip={whole} named>
         <Dialog.Title className="g">
           <span>
@@ -89,6 +89,7 @@ export function ViewerHead(props: ViewerHeadProps) {
           {info}
           {wide ? parts.bundle : null}
           {wide && address ? <PopOut {...props} address={address} /> : null}
+          {wide && parts.size ? <Size size={parts.size} /> : null}
         </div>
       </div>
       <Dialog.Description className="sr-only">
@@ -122,6 +123,30 @@ function Submitter({ coordinator, shown }: Pick<ViewerHeadProps, 'coordinator' |
   );
 }
 
+/** The name of a button whose words give way to its icon where the head is short of room (review.css), as a hint then. */
+function useIconTip(name: string) {
+  const [alone, setAlone] = useState(false);
+  const onPointerEnter = ({ currentTarget }: PointerEvent<HTMLElement>) => {
+    const words = currentTarget.querySelector<HTMLElement>('.lb');
+    setAlone(!!words && words.offsetWidth === 0);
+  };
+  return { tip: alone ? name : '', onPointerEnter };
+}
+
+/** 「最大化」: over the whole window, and back beside the sidebar. */
+function Size({ size }: { size: ViewerSize }) {
+  const words = sizeWords(size);
+  const { tip, onPointerEnter } = useIconTip(words);
+  return (
+    <HoverTip tip={tip} named>
+      <button type="button" className="rv-q" aria-label={words} onPointerEnter={onPointerEnter} onClick={size.toggle}>
+        <span className="lb">{words}</span>
+        <SizeIcon size={size} />
+      </button>
+    </HoverTip>
+  );
+}
+
 /** 「在新窗口打开」: a window of the viewer alone, or the tab the link opens by itself where that is refused or ⌘ is held. */
 function PopOut({
   address,
@@ -129,8 +154,7 @@ function PopOut({
   onPopOut,
   onPoppedOut,
 }: Pick<ViewerHeadProps, 'wide' | 'onPopOut' | 'onPoppedOut'> & { address: string }) {
-  // Below it the icon stands alone (review.css).
-  const named = useMediaQuery('(min-width: 940px)') || !wide;
+  const { tip, onPointerEnter } = useIconTip('在新窗口打开');
   const press = (event: MouseEvent) => {
     if (!onPopOut()) return event.preventDefault();
     if (!wide || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -139,13 +163,14 @@ function PopOut({
     onPoppedOut();
   };
   return (
-    <HoverTip tip={named ? '' : '在新窗口打开'} named>
+    <HoverTip tip={tip} named>
       <a
         className={wide ? 'rv-q' : 'rv-b'}
         href={address}
         target="_blank"
         rel="noopener noreferrer"
         aria-label="在新窗口打开"
+        onPointerEnter={onPointerEnter}
         onClick={press}
       >
         {wide ? null : <ExternalLink aria-hidden />}

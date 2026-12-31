@@ -3,25 +3,70 @@ import type { ResultPayload } from '@vibench/protocol';
 import { makesCommit } from '@vibench/sessions';
 
 type Commit = ResultPayload<'repo.commits'>['commits'][number];
+export const COMMAND_MARGIN_MS = 1000;
 export interface CommandRecord {
   session: string;
   worker: string | null;
   command: string;
+  /** Matched by the original report and therefore protected by the old retention rule. */
+  retained: boolean;
   output: string;
   start: number;
   end: number;
 }
 
-function owner(copies: Commit[], at: number, calls: CommandRecord[]) {
+interface Candidate extends CommandRecord {
+  direct: boolean;
+  wrapper: boolean;
+}
+
+function candidates(records: CommandRecord[]): Candidate[] {
+  const calls: Candidate[] = [];
+  for (const call of records) {
+    if (!call.retained && !makesCommit(call.command)) continue;
+    // Keep continued lines together, but don't join "git diff" and a later test named "worktree-merge".
+    const direct = call.command
+      .replace(/\\\r?\n/g, '')
+      .split(/[;&|\n]/)
+      .some(makesCommit);
+    // An indirect commit must survive clearing and have matching output. A description alone cannot claim it.
+    const wrapper = call.retained && /\b(?:commit|release)\w*/.test(call.command);
+    calls.push({ ...call, direct, wrapper });
+  }
+  return calls;
+}
+
+function describesOtherWork(command: string, title: string) {
+  if (title && command.includes(title)) return false;
+  return (
+    /\bgit\s+commit\b[^;&|\n]*\s(?:-\w*m|--message)[ =]+['"]/.test(command) ||
+    (/\bgit\s+merge\s+--ff-only\b/.test(command) && !/\bgit\s+commit\b/.test(command))
+  );
+}
+
+function owner(copies: Commit[], at: number, calls: Candidate[]) {
+  const prior = new Set<string>();
   const hit = new Map<string, CommandRecord>();
   const named = new Map<string, CommandRecord>();
+  const possible = new Set<string>();
   for (const call of calls) {
-    if (call.start - 1000 > at || call.end + 1000 < at) continue;
-    hit.set(call.session, call);
+    if (call.start - COMMAND_MARGIN_MS > at || call.end + COMMAND_MARGIN_MS < at) continue;
+    if (call.retained) prior.add(call.session);
+    if (!call.direct && !call.wrapper) continue;
     if (copies.some((c) => call.output.includes(c.commit.slice(0, 7)))) named.set(call.session, call);
+    if (!call.direct) continue;
+    hit.set(call.session, call);
+    if (call.retained || !describesOtherWork(call.command, copies[0]!.title)) possible.add(call.session);
   }
-  const candidates = hit.size === 1 && copies.every((c) => c.own) ? hit : named;
-  return candidates.size === 1 ? candidates.values().next().value : undefined;
+  if (named.size) return named.size === 1 ? named.values().next().value : undefined;
+  // Removing a false hit is not proof the other session made this commit.
+  if (prior.size > 1 || !copies.every((c) => c.own)) return undefined;
+  if (hit.size === 1) return hit.values().next().value;
+  // Only preserve a previously unique owner here. A newly recognized command can keep running tests for
+  // minutes after committing something else. Never resolve a tie by the absence of a title alone.
+  const previous = prior.values().next().value;
+  if (previous && possible.size === 1 && possible.has(previous)) return hit.get(previous);
+  return undefined;
 }
 
 function work(report: CoordinatorWorkReport) {
@@ -60,7 +105,7 @@ export function attributeCommits(
   history: Commit[],
   records: CommandRecord[],
 ): CoordinatorWorkReportCommits {
-  const calls = records.filter((r) => makesCommit(r.command));
+  const calls = candidates(records);
   const spans = work(report);
   const groups = new Map<string, Commit[]>();
   for (const item of history) {

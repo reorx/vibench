@@ -1,3 +1,4 @@
+import { configureAdvisor } from './support/advisor.ts';
 import { expect, it } from '@vibench/test-kit';
 import { seam } from './support/world.ts';
 import { ScriptedRouter } from './support/scripted-router.ts';
@@ -105,6 +106,7 @@ it.each(['new', 'old ids', 'legacy'])(
     const w = await seam({}, router);
     w.host.random = () => 0.5;
     const id = w.create();
+    configureAdvisor(w, id);
     w.say(id, 'start');
     await w.settle();
     const initial = router.unplayed()[0]!;
@@ -189,6 +191,7 @@ it.each(['helper', 'guide'])(
     const router = new ScriptedRouter();
     const w = await seam({ truncateLimit: 30 }, router);
     const id = w.create();
+    configureAdvisor(w, id);
     w.say(id, 'start');
     await w.settle();
     const caller = router.unplayed()[0]!;

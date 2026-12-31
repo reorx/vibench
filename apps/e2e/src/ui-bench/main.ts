@@ -10,8 +10,10 @@ import type { Run } from '../run.ts';
 import { sleep } from '../wait.ts';
 import { type Chosen, chooseCoordinators, copyDatabase, waitForTurn } from './data.ts';
 import { answerToFront, isTheJob, runAsJob } from './interactive.ts';
+import { switches } from './visits.ts';
 import { type Place, open, type, visit } from './measure.ts';
 import { CONDITIONS, type Conditions, SHOWN } from './page.ts';
+import { renderScenes } from './scenes.ts';
 import {
   type BenchReport,
   ENOUGH_CORE_PERCENT,
@@ -31,6 +33,7 @@ const USAGE = `用法（在 apps/e2e 运行）
   pnpm ui-bench --compare <提交或目录>   和另一份代码新旧交替跑，这个目录是「新」
 
   --steps open,visit,type   只量打开、站内切换（含离开 6 分钟）、打字里的几样
+  --steps renders           单独数重画、查原因和内存，桌面、手机各一遍
   --pages home,big,small    打开哪些页面，默认 home,big
   --runs 5                  每样量几次；默认是一分钟里能量几次就几次，2 到 5 次
   --delay 150               手机和经中转时的单程延迟，毫秒
@@ -39,7 +42,7 @@ const USAGE = `用法（在 apps/e2e 运行）
   --out <文件>              另存一份 JSON`;
 
 const GROUPS = ['desk', 'phone', 'relay'] as const satisfies GroupName[];
-const STEPS = ['open', 'visit', 'type'] as const;
+const STEPS = ['open', 'visit', 'type', 'renders'] as const;
 const PAGES = ['home', 'big', 'small'] as const;
 
 interface Options {
@@ -55,13 +58,13 @@ interface Options {
   out?: string;
 }
 
-function readOptions(args: string[]): Options {
+export function readOptions(args: string[]): Options {
   const { values } = parseArgs({
     args,
     options: {
-      only: { type: 'string', default: GROUPS.join() },
-      steps: { type: 'string', default: STEPS.join() },
-      pages: { type: 'string', default: 'home,big' },
+      only: { type: 'string' },
+      steps: { type: 'string', default: 'open,visit,type' },
+      pages: { type: 'string' },
       runs: { type: 'string' },
       delay: { type: 'string', default: String(CONDITIONS.phone.link.delayMs) },
       compare: { type: 'string' },
@@ -70,10 +73,22 @@ function readOptions(args: string[]): Options {
       out: { type: 'string' },
     },
   });
+  const steps = listed('--steps', values.steps, STEPS);
+  const renders = steps.includes('renders');
+  const groups = listed('--only', values.only ?? (renders ? 'desk,phone' : GROUPS.join()), GROUPS);
+  if (
+    renders &&
+    (steps.length > 1 ||
+      groups.includes('relay') ||
+      values.compare !== undefined ||
+      values.runs !== undefined ||
+      values.pages !== undefined)
+  )
+    throw new Error('--steps renders 单独跑，只支持 desk 和 phone，不能和 --compare、--runs、--pages 一起用');
   return {
-    groups: listed('--only', values.only, GROUPS),
-    steps: listed('--steps', values.steps, STEPS),
-    pages: listed('--pages', values.pages, PAGES),
+    groups,
+    steps,
+    pages: listed('--pages', values.pages ?? 'home,big', PAGES),
     ...(values.runs !== undefined && { runs: whole('--runs', values.runs, 1) }),
     delayMs: whole('--delay', values.delay, 0),
     compare: values.compare ?? null,
@@ -159,7 +174,20 @@ async function bench(options: Options, closing: Closing): Promise<BenchReport> {
         group === 'desk' ? desk : { ...phone, link: { ...phone.link, delayMs: options.delayMs } };
       const places = new Map<SideName, Place>();
       for (const [name, side] of sides) places.set(name, await side.place(conditions));
-      groups.push(await measureGroup(group, places, coordinators, options));
+      if (options.steps.includes('renders')) {
+        const started = performance.now();
+        const corePercent = await calmEnough();
+        const renders = await renderScenes(places.get('new')!, coordinators, data, (scene) =>
+          say(GROUP_WORDS[group] + ' · ' + scene),
+        );
+        groups.push({
+          group,
+          runs: 1,
+          corePercent,
+          tookMs: performance.now() - started,
+          sides: { new: { opened: [], visited: [], typed: [], renders } },
+        });
+      } else groups.push(await measureGroup(group, places, coordinators, options));
     }
     await close();
   }
@@ -190,7 +218,7 @@ interface Checkout {
   dist?: string;
 }
 
-async function prepareCheckouts(run: Run, { compare, groups }: Options): Promise<Map<SideName, Checkout>> {
+async function prepareCheckouts(run: Run, { compare, groups, steps }: Options): Promise<Map<SideName, Checkout>> {
   const roots: [SideName, string][] = [];
   if (compare !== null) {
     say(`取出 ${compare}……`);
@@ -202,7 +230,7 @@ async function prepareCheckouts(run: Run, { compare, groups }: Options): Promise
   const built = roots.map(
     async ([name, checkout]): Promise<[SideName, Checkout]> => [
       name,
-      { checkout, ...(local && { dist: await buildWeb(run, checkout, `dist-${name}`) }) },
+      { checkout, ...(local && { dist: await buildWeb(run, checkout, `dist-${name}`, steps.includes('renders')) }) },
     ],
   );
   return new Map(await Promise.all(built));
@@ -319,6 +347,8 @@ async function measureOnce(
     if (goesOn && page === 'big') report.typed.push(await type(found.tab));
     await found.tab.page.close();
   }
+  if (steps.includes('visit') && !place.tunnel)
+    (report.switches ??= []).push(await switches(place, context, big!, coordinators[1]));
 }
 
 async function main(): Promise<void> {
@@ -343,10 +373,11 @@ async function main(): Promise<void> {
   console.log(options.json ? JSON.stringify(report) : printReport(report));
 }
 
-main().then(
-  () => process.exit(0),
-  (error: unknown) => {
-    console.error(error instanceof Error ? error.message : error);
-    process.exit(1);
-  },
-);
+if (import.meta.main)
+  main().then(
+    () => process.exit(0),
+    (error: unknown) => {
+      console.error(error instanceof Error ? error.message : error);
+      process.exit(1);
+    },
+  );

@@ -4,9 +4,11 @@ import { questionNextAt } from '../src/clocks/questions.ts';
 import { MAX_SPAN_MS } from '../src/context.ts';
 import { crdNotices, crdQuestions } from '../src/schema.ts';
 import { recordNotice } from '../src/store.ts';
+import { dayFromHours } from '../src/autopilot/day.ts';
+import { fc, runs } from './support/property.ts';
 import { scripted } from './support/world.ts';
 
-// Initial notices belong to groups. The reminder clock and backoff belong to the Coordinator.
+// Initial notices belong to groups. The reminder clock and backoff belong to the host.
 const MIN = 60_000;
 const REMIND = 10 * MIN;
 const CAP = 24 * 60 * MIN;
@@ -55,19 +57,40 @@ async function asked(size = 2, options: { backoffCapMs?: number; questionRemindM
 describe('when the next notice is due', () => {
   const limits = { questionRemindMs: REMIND, backoffCapMs: CAP };
   it('after k reminders: the time limit times two to the k, from the base; never past the cap', () => {
-    expect(questionNextAt(T0, 0, null, limits)).toBe(at(REMIND));
-    expect(questionNextAt(T0, 1, null, limits)).toBe(at(2 * REMIND));
-    expect(questionNextAt(T0, 2, null, limits)).toBe(at(4 * REMIND));
-    expect(questionNextAt(T0, 11, null, limits)).toBe(at(CAP));
-  });
-
-  it('not before a time limit after a reopen', () => {
-    expect(questionNextAt(T0, 2, at(60 * MIN), limits)).toBe(at(70 * MIN));
-    expect(questionNextAt(T0, 2, at(10 * MIN), limits)).toBe(at(4 * REMIND));
+    expect(questionNextAt(T0, 0, limits)).toBe(at(REMIND));
+    expect(questionNextAt(T0, 1, limits)).toBe(at(2 * REMIND));
+    expect(questionNextAt(T0, 2, limits)).toBe(at(4 * REMIND));
+    expect(questionNextAt(T0, 11, limits)).toBe(at(CAP));
   });
 });
 
 describe('the Question clock', () => {
+  it('user cancellation wakes once, queues once while busy and stops reminders after the final cancellation', async () => {
+    const { w, id, notices } = await asked(3);
+    const group = w.coordinators.questions(id)[0]!.askedEntry;
+    w.coordinators.cancelQuestions(id, group, [2, 1], 'first reason');
+    await w.settle();
+    expect(w.router.unplayed()).toHaveLength(1);
+    expect(w.batches(id).at(-1)!.text.split('first reason')).toHaveLength(2);
+    await w.tick(REMIND);
+    // The reminder keeps the group's original ref, but only the open Question supplies its text and count.
+    expect(notices().at(-1)).toMatchObject({
+      event: 'question_reminder',
+      ref: 'Q1',
+      payload: { count: 1, question: 'Question 3?' },
+    });
+    w.coordinators.cancelQuestions(id, group, [3], 'last reason');
+    await w.settle();
+    expect(w.router.unplayed()).toHaveLength(1);
+    w.router.play({}, w.router.unplayed()[0]!);
+    await w.settle();
+    expect(w.router.unplayed()).toHaveLength(1);
+    expect(w.batches(id).at(-1)!.text.split('last reason')).toHaveLength(2);
+    const count = notices().length;
+    await w.tick(3 * REMIND);
+    expect(notices()).toHaveLength(count);
+  });
+
   it('a group of two open past the time limit: one notice more, its first Question, how long, how many; nothing else', async () => {
     const { w, notices, quiet } = await asked();
     expect(notices()).toMatchObject([{ event: 'question', ref: 'Q1', occurrence: 1 }]);
@@ -347,4 +370,228 @@ describe('the Question clock', () => {
         .map((q) => q.status),
     ).toEqual(['cancelled', 'cancelled']);
   });
+});
+
+async function host(size = 3, timeZone = 'UTC') {
+  const w = await scripted({ clockEveryMs: 0, questionRemindMs: REMIND, quietMs: 1000 * CAP, timeZone });
+  const ids = Array.from({ length: size }, () => w.create());
+  for (const id of ids) w.say(id, 'Start');
+  await w.settle();
+  const turns = w.router.unplayed();
+  for (const turn of turns) w.router.play({}, turn);
+  await w.settle();
+  let n = 0;
+  const ask = (i: number, count = 1) => {
+    const questions = Array.from({ length: count }, () => question(++n));
+    expect(w.call(turns[i]!, 'ask_user', { questions })).toMatchObject({ ok: true });
+  };
+  const reminders = () => w.coordinators.notices.open().filter((n) => n.event === 'question_reminder');
+  const hours = (spans: string[]) =>
+    w.coordinators.setAutopilotDay(dayFromHours(spans), w.coordinators.autopilotSettings().day);
+  return { w, ids, ask, reminders, hours };
+}
+
+describe('one reminder per host', () => {
+  it('counts all three, newest first on ties, without a Thread entry or a turn. A new group resets only the interval', async () => {
+    const { w, ids, ask, reminders } = await host();
+    for (const i of [0, 1, 2]) {
+      await w.tick(MIN);
+      ask(i);
+    }
+    const snapshot = () => [ids.map((id) => w.thread(id).length), w.router.sent.length];
+    const before = snapshot();
+    for (const [i, minute] of [10, 30, 70].entries()) {
+      await w.tick(REMIND * 2 ** i - 1);
+      expect(reminders()).toHaveLength(i);
+      await w.tick(1);
+      expect(reminders()).toHaveLength(i + 1);
+      expect(reminders()[i]).toMatchObject({
+        coordinatorId: ids[0],
+        occurrence: i + 1,
+        createdAt: at((minute + 3) * MIN),
+        payload: {
+          count: 3,
+          waitedMs: (minute + 2) * MIN,
+          across: { coordinators: 3, top: [2, 1].map((n) => ({ coordinatorId: ids[n], things: 1 })) },
+        },
+      });
+    }
+    expect(snapshot()).toEqual(before);
+    await w.tick(MIN);
+    ask(1, 2);
+    expect(w.coordinators.notices.open().at(-1)).toMatchObject({ event: 'question', createdAt: at(74 * MIN) });
+    await w.tick(REMIND);
+    expect(reminders()[3]).toMatchObject({ occurrence: 4, payload: { count: 5 } });
+  });
+
+  it.each(['say', 'answer', 'read', 'active', 'reopen'])(
+    '%s anywhere postpones all by the current interval',
+    async (action) => {
+      const { w, ids, ask, reminders } = await host();
+      const id = ids[0]!;
+      if (action === 'answer') ask(0);
+      if (action === 'active') w.coordinators.markRead(id, 'alice', 1);
+      ask(1);
+      ask(2);
+      await w.tick(REMIND);
+      await w.tick(MIN);
+      if (action === 'say') w.say(id, 'Later');
+      if (action === 'answer')
+        w.coordinators.answerGroup(id, w.coordinators.questions(id)[0]!.askedEntry, [{ n: 1, option: 'a' }], 'alice');
+      if (action === 'read') w.coordinators.markRead(id, 'alice', 1);
+      if (action === 'active') w.coordinators.markActive(id, 'alice', w.clock.now().toISOString());
+      if (action === 'reopen') {
+        w.coordinators.end(id);
+        w.coordinators.reopen(id);
+      }
+      await w.settle();
+      await w.tick(2 * REMIND - 1);
+      expect(reminders()).toHaveLength(1);
+      await w.tick(1);
+      expect(reminders()[1]).toMatchObject({ createdAt: at(31 * MIN), payload: { count: 2 } });
+    },
+  );
+
+  it.each([
+    ['UTC', '2026-12-01T12:55Z', '2026-12-01T15:00Z'],
+    ['UTC', '2026-12-01T22:55Z', '2026-12-02T09:00Z'],
+    ['America/New_York', '2027-03-14T03:55Z', '2027-03-14T13:00Z'],
+  ])('defers through rest in %s from %s to %s', async (zone, start, end) => {
+    const { w, ask, reminders, hours } = await host(1, zone);
+    w.clock.at = Date.parse(start);
+    ask(0);
+    await w.tick(REMIND);
+    await w.tick(Date.parse(end) - w.clock.at - 1);
+    expect(reminders()).toEqual([]);
+    await w.tick(1);
+    expect(reminders()).toHaveLength(1);
+    hours([]);
+    await w.tick(CAP);
+    expect(reminders()).toHaveLength(1);
+    hours(['00:00-24:00']);
+    await w.tick();
+    expect(reminders()).toHaveLength(2);
+  });
+
+  it('ignores a muted group and its clock, checks the whole host again at delivery', async () => {
+    const { w, ids, ask, reminders } = await host(2);
+    const mute = (i: number, on: boolean) => w.coordinators.setNoticeMute(ids[i]!, on ? { until: null } : null);
+    mute(1, true);
+    ask(0);
+    await w.tick(REMIND);
+    await w.tick(5 * MIN);
+    ask(1);
+    await w.tick(REMIND);
+    expect(reminders()).toHaveLength(1);
+    await w.tick(5 * MIN);
+    expect(reminders()[1]).toMatchObject({ payload: { count: 1 } });
+    mute(1, false);
+    await w.tick(2 * REMIND);
+    const latest = reminders()[2]!;
+    expect(latest).toMatchObject({ payload: { count: 2 } });
+    const check = () => w.coordinators.notices.check(latest.coordinatorId, latest.id, w.clock.now());
+    mute(0, true);
+    expect(check()).toBe('live');
+    mute(1, true);
+    expect(check()).toBe('obsolete');
+    await w.tick(CAP);
+    expect(reminders()).toHaveLength(3);
+  });
+
+  it('upgrades two independent sequences, even with colliding numbers, without a burst', async () => {
+    const { w, ids, ask, reminders } = await host(2);
+    for (const i of [0, 1]) {
+      ask(i);
+      recordNotice(w.db, {
+        coordinatorId: ids[i]!,
+        event: 'question_reminder',
+        ref: 'Q1',
+        occurrence: 7,
+        payload: { question: 'Which?', askedEntry: 1, forWorker: null },
+        at: at((10 + i) * MIN),
+      });
+    }
+    w.reopen();
+    await w.tick(51 * MIN - 1);
+    expect(reminders().map((n) => w.coordinators.notices.check(n.coordinatorId, n.id, w.clock.now()))).toEqual([
+      'obsolete',
+      'live',
+    ]);
+    await w.tick(1);
+    expect(reminders().map((n) => n.occurrence)).toEqual([7, 7, 8]);
+    expect(reminders().map((n) => w.coordinators.notices.check(n.coordinatorId, n.id, w.clock.now()))).toEqual([
+      'obsolete',
+      'obsolete',
+      'live',
+    ]);
+  });
+});
+
+const steps = fc.array(
+  fc.record({
+    index: fc.nat(2),
+    minutes: fc.integer({ min: 1, max: 65 }),
+    action: fc.constantFrom('ask', 'answer', 'active', 'mute', 'hours', 'idle'),
+  }),
+  { minLength: 10, maxLength: 16 },
+);
+
+it.each([1, 3])('matches the old single clock or the joint schedule for %s Coordinator(s)', async (size) => {
+  await fc.assert(
+    fc.asyncProperty(steps, async (events) => {
+      const { w, ids, ask, hours, reminders } = await host(size);
+      hours(['00:00-24:00']);
+      let working = true;
+      const states = ids.map((_, i) => {
+        ask(i);
+        w.coordinators.markRead(ids[i]!, 'alice', 1);
+        return { asked: 0, muted: false, count: 1 };
+      });
+      let activity = 0;
+      const expected: number[] = [];
+      for (const { index, minutes, action } of events) {
+        const i = index % size;
+        const id = ids[i]!;
+        const state = states[i]!;
+        const now = w.clock.at - Date.parse(T0);
+        if (action === 'ask') {
+          ask(i);
+          state.count++;
+          state.asked = now;
+        } else if (action === 'answer' && state.count) {
+          const q = w.coordinators.questions(id).find((q) => q.status === 'open')!;
+          w.coordinators.answerGroup(id, q.askedEntry, [{ n: q.n, option: 'a' }], 'alice');
+          state.count--;
+          activity = now;
+        } else if (action === 'active') {
+          w.coordinators.markActive(id, 'alice', w.clock.now().toISOString());
+          activity = now;
+        } else if (size > 1 && action === 'mute') {
+          state.muted = !state.muted;
+          w.coordinators.setNoticeMute(id, state.muted ? { until: null } : null);
+        } else if (size > 1 && action === 'hours') {
+          working = !working;
+          hours(working ? ['00:00-24:00'] : []);
+        }
+        await w.settle();
+        for (const turn of w.router.unplayed()) w.router.play({}, turn);
+        await w.settle();
+        await w.tick(minutes * MIN);
+        const visible = states.filter((s) => !s.muted);
+        const count = visible.reduce((n, s) => n + s.count, 0);
+        const askedAt = Math.max(...visible.map((s) => s.asked));
+        const k = expected.filter((t) => t > askedAt).length;
+        const last = expected.at(-1) ?? 0;
+        const due = Math.max(askedAt, activity, last) + Math.min(CAP, REMIND * 2 ** k);
+        const elapsed = w.clock.at - Date.parse(T0);
+        if (working && count && elapsed >= due) {
+          expect(elapsed - last).toBeGreaterThanOrEqual(REMIND);
+          expected.push(elapsed);
+          expect(reminders().at(-1)?.payload).toMatchObject({ count });
+        }
+        expect(reminders().map((n) => Date.parse(n.createdAt) - Date.parse(T0))).toEqual(expected);
+      }
+    }),
+    { numRuns: runs(6), endOnFailure: true },
+  );
 });

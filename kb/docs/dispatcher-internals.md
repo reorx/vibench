@@ -1,6 +1,6 @@
 ---
 created: 2026-11-15
-updated: 2026-12-26
+updated: 2026-12-29
 tags:
   - dispatcher
   - implementation
@@ -11,6 +11,31 @@ tags:
 写给要改 Dispatcher 某一块的人：每一块的实现规则、测试怎么写、真实检查怎么跑。两边的约定（命令、事件、错误码）在 [Dispatcher 协议](dispatcher-protocol.md)，设备库的保证在 [RELIABILITY.md](../../apps/dispatcher/RELIABILITY.md)，本文不重复。任何改动都要守的硬规则在 `apps/dispatcher/AGENTS.md`；改哪一块，再读这里对应的一节。
 
 文中的路径没写前缀的都相对 `apps/dispatcher/`。
+
+## 文件索引
+
+| 文件 | 作用 |
+|---|---|
+| `src/main.ts`、`signals.ts` | 入口、守卫、信号和 `shutdown` 见下一节 |
+| `src/home.ts`、`config.ts`、`version.ts` | `@vibench/home` 布局与守卫、环境变量优先于 TOML（`dispatcher.example.toml`）、`.version` 优先于编译值 |
+| `src/dispatcher.ts` | hello、命令分发、设备会话与停机。旧 `sessions/*.jsonl` 处理见下一节 |
+| `src/performance.ts` | 启动各段、命令和按需录制见「设备性能记录」 |
+| `src/connection.ts` | WebSocket 握手、保活、重连、致命错误。关闭码见协议文档「建立连接」 |
+| `src/event-log.ts` | 给事件编 seq 和时间，立即交本地 runner 接会话包，不存、不重发、不上连接 |
+| `src/orphans.ts`、`monitor.ts` | Agent 进程组的登记（`<state_dir>/agent-processes/<pid>.json`）、对账和按组结束，启动时清理上一个进程留下的；`ProcessMonitor` 定时采样登记过的进程组和整机资源，发 `monitor.state`。 |
+| `src/session-manager.ts` | 本地 runner 的会话调用（`session.start` 等，名字是设备内部的，定义在 `@vibench/sessions`），把驱动的事件翻译成会话事件。只依赖 `src/agents/interface.ts` 的接口。 |
+| `src/session-store.ts`、`local-runner.ts`、`device-sessions.ts` | 设备自己运行的会话（`sessions.*`）：设备库 `<state_dir>/sessions.sqlite` 的打开、迁移、坏库挪开；本地 runner（唯一的 `SessionManager`，`as_runs`）；会话包和设备侧同步接到连接上。启动顺序和写库失败（D22）见「设备自己运行的会话（v27）」。 |
+| `src/process-table.ts` | 进程表：macOS 用 `ps`，Linux 读 `/proc`；进程的身份怎么比（`sameProcess`）。 |
+| `src/privacy.ts` | macOS 隐私授权（TCC）的探测和打开 Agent 的期限。 |
+| `src/agents/` | `interface.ts`（Driver 接口）、`registry.ts`（按 Agent ID 选 Driver；会话快照由 Server 传入，不从进程环境替代用户选择）、`environment.ts`（Agent 和 git 进程的环境）、`priority.ts`（Agent 跑的命令、codex 和 agy 降一档优先级，见「进程的优先级」）、`kill-guard.ts` 和 `kill-guard.sh`（会话里的 `pkill`、`killall`）、`own-program.ts`（往 `state_dir` 写给 Agent 用的小程序）、`mcp.ts`（会话的 MCP 服务：允许的主机、NO_PROXY 的主机、凭据变量的检查）、`mcp-relay.ts`（MCP 中继：Server 连不上时扣住会话的 MCP 调用）、`stdio-process.ts`（Codex、agy 和 Pi 共用的进程起停与分帧）、`stdio-rpc.ts`（它上面 Codex 和 agy 共用的 JSON-RPC）、`maintenance.ts` 和 `releases.ts`（四家共用的版本检查与更新）、`run-command.ts`（跑一条命令到结束）、`process-group.ts`（按组结束进程）。 |
+| `src/agents/claude/` | `sdk-driver.ts` 是唯一引用 Agent SDK 的模块；`process.ts`、`guard.ts`、`proxy.ts` 管进程组、halt 门禁和代理；`runtime.ts` 翻译 `claudeRuntime`；`inspect.ts` 是 `agent.inspect`；`transcript.ts` 算会话记录的位置。 |
+| `src/agents/codex/` | `driver.ts`、`inspect.ts`、`handshake.ts`、`contracts.ts`、`transport.ts`，见「Codex」。 |
+| `src/agents/agy/` | `driver.ts`、`handshake.ts`、`process.ts`、`turns.ts`、`updates.ts`、`models.ts`、`inspect.ts`，见「agy」。 |
+| `src/agents/pi/` | `driver.ts`、`process.ts`、`rpc.ts`、`turns.ts`、`updates.ts`、`extension.ts`、`vibench.ts`（在 Pi 里运行的扩展）、`models.ts`、`inspect.ts`，见「Pi」。 |
+| `src/commands/` | `repo.*`、`fs.*`（列文件夹的在 `folders.ts`）、`dialog.*`、`attachment.*`、`worktree.*`、`access.*`、`device.check`、`process.end`。运行 git 一律经 `src/git.ts`。 |
+| `src/pair.ts`、`identity.ts`、`service.ts`、`systemd.ts`、`self-update.ts`、`download.ts`、`ssh-gate.ts` | 配对、设备身份（SSH 密钥）、`service install`（launchd，Linux 上是 `systemd.ts`）、自动升级、下载校验、SSH 访问闸门。 |
+| `src/herdr/` | herdr 桥（`socket.ts`、`normalize.ts`、`bridge.ts`）和 control 终端（`terminal.ts`、`pane-size.ts`）。 |
+| `test/support/` | 假 Server（读协议的示例消息）、假驱动、假 SDK、假 codex、假 agy、假 Pi、假 herdr；`pi-stubs.ts` 是给真实的 Pi 用的替身模型、替身工具和临时的 HOME。 |
 
 ## 启动、信号与版本号
 
@@ -317,12 +342,22 @@ macOS 的隐私授权框没人点时，在 iCloud 云盘、桌面、文稿、下
 - **断线不结束更新**（`Dispatcher.updates`），只结束检查（`inspections`）。停机时两样都结束并等完，更新回 `shutting_down` 并带上已有的输出。
 - **测试只用替身**：`test/support/fake-cli.sh` 一个可执行文件扮三家，步骤由环境变量给，发布地址是本机假 Server。不对真实的命令行运行 `update`：同一台 Mac 上 dev、live 和用户的终端用的是同一份，要做先问用户。`test/agent-update.test.ts` 测驱动，`test/agent-update-commands.test.ts` 测命令层，`outputTail` 有固定种子的 property test。
 
+## 会话里的终端变量
+
+工具报没登录，先看它从哪里读配置。例如 `cf` 按 `XDG_CONFIG_HOME` 找登录文件，少一个变量就会换目录。旧目录里的文件不会被搬走或删除。
+
+- `main.ts` 启动 `TerminalEnvironment`，和开设备库并行。它在用户的家目录运行 `$SHELL -lic`，支持 zsh、bash、fish。读的是交互式登录 shell，只有登录模式读不到 `.zshrc`。标准输入关闭，去掉 Dispatcher 的 `VIBENCH_*`，加上 `VIBENCH_READING_ENVIRONMENT=1`，启动文件可以据此跳过慢操作。
+- `readTerminal` 只读随机标记后的 `/usr/bin/env -0`，换行和等号都可以在值里。读 shell 和异步检查路径共用 10 秒。读不到就照常开会话，之后再试。读取结果只放在内存里，日志只记个数、耗时和固定的失败原因。
+- `sortVariables` 带上以 `/` 开头、不含冒号且能用 `stat` 确认存在的单个路径，以及 `LANG`、`LC_*`。编辑器、分页器、浏览器和代理只给名字。shell 自己的变量（包括 `PATH`）、Vibench 和 Agent 的设置两边都不放。会话自己的环境优先，其次是 Dispatcher 的（包括 `agent_env`），最后补终端变量。只有 `SSH_AUTH_SOCK` 可以用终端里改过的有效路径替换 Dispatcher 的。
+- `agentEnvironment` 给 Agent、探测和 git 等子进程补变量。另由 `sessionEnvironment` 把其余名字用空格分隔放进 `VIBENCH_TERMINAL_ONLY`，没有就省略。Codex 的命令自己读 export，省略名单。缺少某个变量时，Worker 可以只让这一条命令经 `"$SHELL" -lic` 执行，这时登录 shell 可能重排路径，见「会话里按名字结束进程的守卫」。
+- 启动或恢复会话、探测登录时等正在进行的读取。每次成功打开会话就在后台重读，同时只跑一次，下次打开用新结果。刷新失败保留上一次结果。测试默认不读用户的 shell，替身和固定种子用例见 `test/terminal-environment.test.ts`，四家进程见 `test/session-env.test.ts`。
+
 ## 会话的环境变量与 Claude 运行方式
 
 改 `src/agents/environment.ts`、`src/agents/claude/{auth,runtime,proxy}.ts`，或新加启动 Agent 进程、运行 git 的地方之前读。选项见 [Dispatcher 协议](dispatcher-protocol.md)，真实 Claude 的探针见 [Claude 行为](claude-code-behavior.md)。
 
 - **env 的合并**：`session.start` 的 `env` 经 `OpenOptions.env` 加在 Dispatcher 自己的环境上。Claude 先合并再交给 `claudeEnvironment`，代理变量最后设，env 盖不掉；Codex 在 app-server 的 `spawn` 时合并（`TransportFactory` 的第三个参数；第四个参数是 v23 的 MCP 服务，见「会话的启动选项（v23）」）。
-- **`VIBENCH_DEVICE_HOME`** 是唯一由 Dispatcher 加进会话的变量（`environment.ts` 的 `sessionEnvironment`，在 `local-runner.ts` 的 `start` 里加，caller 的 env 里有同名的也以它为准）：本 Dispatcher 的根目录，命令行只在自己就是 `<这个目录>/bin/vibench` 时才自我替换（`apps/cli/AGENTS.md`「自我升级」）。名字两边各写一份，改名要两边一起改。
+- **`VIBENCH_DEVICE_HOME`** 由 Dispatcher 加进会话（`environment.ts` 的 `sessionEnvironment`，在 `local-runner.ts` 的 `start` 里加，caller 的 env 里有同名的也以它为准）：本 Dispatcher 的根目录，命令行只在自己就是 `<这个目录>/bin/vibench` 时才自我替换（`apps/cli/AGENTS.md`「自我升级」）。名字两边各写一份，改名要两边一起改。
 - Dispatcher 配置变量都以 `VIBENCH_` 开头，由 `agentEnvironment()` 从子进程环境去掉。`test/session-env.test.ts` 按 `loadConfig` 实际读取的名字核对，并检查常规用户环境和 v25 的认证覆盖。
 - **测这类环境**：`Bun.spawn` 不传 `env` 时用的是进程启动时的环境，测试里改 `process.env` 对它不生效，改动前的代码也会照样通过。所以 `test/git-env.test.ts` 把命令放到一个带着这些变量启动的子进程里运行（`test/support/git-command.ts`）。
 - **运行方式的翻译**（`runtime.ts` 的 `claudeRuntimeOptions`，只做机械翻译，Codex 驱动不读 `claudeRuntime`）：
@@ -394,6 +429,7 @@ Claude 认证的临时目录由本次启动持有。会话停止时拒绝未确�
 - **`pair --replace`**（给主设备的 Dispatcher 领养用）：已有配置文件（新位置或旧位置，在哪就写回哪）时照样兑换配对码，只替换 `server_url`、`token`、`dispatcher_id`、`dispatcher_name` 这四行，缺的加在文件末尾，其余每一行原样保留（注释、`state_dir`、`worktree_root`、`claude_proxy`、`claude_path`、`auto_update` 等）；权限仍是 0600，原子替换。兑换之前先演练一次替换：带引号的键、跨行的值、表里的键这类没法逐行替换的写法，以及读不出来的文件，报「未覆盖原文件」退出，配对码不消耗。演练和写入后都用 `Bun.TOML.parse` 核对结果「只差这四个值」。没有配置文件时和不带 `--replace` 一样。测试在 `test/pair-replace.test.ts`。
 - **设备身份**：启动时在 `<根目录>/ssh/id_ed25519` 生成独立 Ed25519 密钥（不存在才生成）；hello 报告 `os.hostname()` 得到的主机名（独立于显示名）、HOME、根目录（`vibenchHome`）、公钥、脱敏的 Claude 代理、autoUpdate，以及这次开机的编号和时间（`boot`，`src/boot.ts` 用 `sysctl` 读，读不到就不报）。私钥不离开本机。
 - **自动升级**：`auto_update` 是 TOML 布尔值，默认 false；环境变量 `VIBENCH_AUTO_UPDATE` 只接受 true/false。pair 写 true。编译后的 Dispatcher 收到带期望协议版本的 4426 时自动校验下载、原子替换并非零退出；失败持久退避 10 分钟，源码模式拒绝自替换。更新前停止持有的 Agent，事件已经在设备库里，新二进制连上后接着推。下载校验由 `src/download.ts` 供访问闸门和自升级共享。
+- **借用 Claude 代理**：每次启动只试一条路。`self-update-backoff.json` 先记 `attemptedAt`，连接发布站失败、停顿或中途断开才追加 `failed`（`direct` 或 `proxy`），下次 hello 带 `downloadFailed`，收到 welcome 就删记录。只有上次直连失败还在 10 分钟内、4426 带许可且 `claudeProxy` 有地址时可以跳过退避，走一次代理。只给取得主机校验值后的请求指定代理，不代理问主机的请求。日志只记路线。闸门、命令行和 Agent 不用这个许可。
 - **下载**：规则（按平台拼地址、只认 Server 自己回答的头、跳转、30 秒没数据就放弃）在 `@vibench/protocol/device-download` 的 `fetchDeviceProgram`，Dispatcher 和命令行共用；安装脚本用 curl 的选项做同样的事。这台机器没有对应的程序时在请求之前就报错。测试在 `packages/protocol/test/device-download.test.ts` 和 `test/download.test.ts`。
 - **版本文件**：换好二进制之后再按下载响应头 `X-Vibench-Version` 写 `<可执行文件>.version`（先二进制后版本文件：中途崩溃只会让版本文件偏旧）；Server 没给这个头或给的不是版本号时删掉旧的版本文件，新二进制报它编译时的版本。访问闸门装 `bin/vibench-dispatcher` 时同样带上版本文件（下载的按响应头，复制的按原二进制的）。
 

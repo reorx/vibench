@@ -1,89 +1,76 @@
-.dk .dk-issue-filter {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  height: 30px;
-  margin: 2px -8px 8px;
-  padding-left: 8px;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  background: var(--fill);
-  color: var(--dk-muted);
-}
-.dk .dk-issue-filter:focus-within { border-color: var(--conn); }
+.dk .dk-issues { width: min(100% - 48px, 700px); margin: 0 auto; padding-bottom: 30px; outline: none; }
+.dk .dk-issue-top { display: flex; align-items: center; gap: 8px; padding-left: 10px; }
+.dk .dk-issue-top h2 { flex: 1; font-size: 14px; font-weight: 600; }
+.dk .dk-issue-filter { display: flex; align-items: center; gap: 7px; height: 28px; padding-left: 8px; border-radius: 7px; color: var(--dk-muted); }
+.dk .dk-issue-filter:focus-within { background: var(--fill); }
 .dk .dk-issue-filter svg { flex: none; }
 .dk .dk-issue-filter input {
-  flex: 1;
-  min-width: 0;
+  width: 90px;
   border: 0;
   outline: 0;
   padding: 0;
   background: transparent;
   color: var(--text-1);
   font: 400 13px/20px var(--font);
+  transition: width 0.15s;
 }
+.dk .dk-issue-filter input:is(:focus, :not(:placeholder-shown)) { width: 180px; }
 .dk .dk-issue-filter input::placeholder { color: var(--dk-muted); opacity: 1; }
 .dk .dk-issue-filter button { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 7px; }
 .dk .dk-issue-filter button:hover { color: var(--text-1); }
-.dk .dk-issue-fold {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  width: 100%;
-  font-size: 12.5px;
-  font-weight: 600;
-  line-height: 18px;
-  padding: 14px 0 4px;
-}
-.dk .dk-issue-filter + .dk-issue-group .dk-issue-fold { padding-top: 4px; }
-.dk .dk-issue-fold svg { color: var(--dk-muted); }
+.dk .dk-issues :is(.dk-empty, .dk-read) { padding: 14px 10px; }
+
+.dk .dk-issue-fold { display: flex; align-items: center; gap: 4px; width: 100%; height: 26px; margin-top: 12px; padding: 0 10px; font-size: 12px; color: var(--dk-muted); }
+.dk .dk-issue-top + .dk-issue-group .dk-issue-fold { margin-top: 4px; }
+.dk .dk-issue-fold:hover { color: var(--text-1); }
+.dk .dk-issue-fold svg { opacity: 0; }
+.dk .dk-issue-fold:is(:hover, :focus-visible, [aria-expanded=false]) svg { opacity: 1; }
 .dk .dk-issue-fold[aria-expanded=true] svg { transform: rotate(90deg); }
-.dk .dk-issue-history .dk-issue-fold { padding-block: 6px; font-size: 13px; font-weight: 400; color: var(--dk-muted); }
-.dk .dk-issue-history:not(.dk-issue-history + .dk-issue-history) { margin-top: 14px; }
-.dk .dk-issue-row { position: relative; margin-inline: -8px; border-radius: 8px; }
-.dk .dk-issue-hit {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) fit-content(48%);
-  column-gap: 10px;
-  align-items: baseline;
-  width: 100%;
-  padding: 6px 8px;
-  border-radius: inherit;
-  color: var(--dk-item);
-  font: 400 14px/20px var(--font);
+.dk .dk-issue-history .dk-issue-fold { margin-top: 0; font-size: 12.5px; }
+.dk .dk-issue-history:not(.dk-issue-history + .dk-issue-history) { margin-top: 20px; }
+
+/* An Issue, one line high: all of it opens it, + lies over its end. */
+.dk .dk-issue-row { position: relative; border-radius: 8px; }
+.dk .dk-issue-hit { display: flex; align-items: center; gap: 9px; width: 100%; height: 32px; padding: 0 40px 0 10px; border-radius: inherit; font-size: 13.5px; color: var(--text-1); }
+.dk .dk-issue-hit .mk { display: grid; flex: none; place-items: center; width: 16px; color: var(--dk-muted); }
+.dk .dk-issue-hit .mk .si { vertical-align: 0; }
+.dk .dk-issue-hit .id { flex: none; min-width: 34px; font-variant-numeric: tabular-nums; color: var(--dk-muted); }
+.dk .dk-issue-hit .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dk .dk-issue-hit small { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--dk-muted); }
+.dk .dk-issue-history .dk-issue-hit { padding-right: 10px; color: var(--text-2); }
+.dk .dk-issue-row:is(:hover, :focus-within, [data-tagged]) .dk-issue-hit, .dk .dk-issue-hit[aria-current=true] { background: var(--fill); }
+.dk .dk-issue-put { position: absolute; top: 3px; right: 6px; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 7px; color: var(--dk-faint); }
+.dk .dk-issue-row:is(:hover, :focus-within) .dk-issue-put { color: var(--text-2); }
+.dk .dk-issue-put:hover { background: var(--fill-hover); color: var(--text-1); }
+.dk .dk-issue-row .dk-issue-put[aria-pressed=true] { color: var(--blue); }
+.dk .dk-issue-reopen { position: absolute; top: 3px; right: 6px; height: 26px; padding: 0 9px; border-radius: 7px; background: var(--fill); font-size: 12.5px; color: var(--text-2); opacity: 0; }
+.dk .dk-issue-reopen:hover { background: var(--fill-hover); color: var(--text-1); }
+.dk .dk-issue-row:is(:hover, :focus-within) .dk-issue-reopen { opacity: 1; }
+.dk .dk-issue-row:is(:hover, :focus-within):has(.dk-issue-reopen) small { visibility: hidden; }
+@media (hover: none) {
+  .dk .dk-issue-reopen { opacity: 1; }
 }
-.dk .dk-issue-hit > * { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.dk .dk-issue-hit small { font-size: 12px; font-variant-numeric: tabular-nums; }
-.dk .dk-issue-history .dk-issue-hit, .dk .dk-issue-hit small { color: var(--dk-muted); }
-.dk .dk-issue-row:is(:hover, :focus-within) .dk-issue-hit { color: var(--text-1); background: var(--row-hover); }
-.dk .dk-issue-row .dk-issue-hit[aria-current=true] { color: var(--text-1); background: var(--fill); }
-.dk .dk-issue-tools {
-  position: absolute;
-  inset: 3px 4px auto auto;
-  display: flex;
-  gap: 2px;
-  opacity: 0;
-  pointer-events: none;
-}
-.dk .dk-issue-row:is(:hover, :focus-within) .dk-issue-tools { opacity: 1; pointer-events: auto; }
-.dk .dk-issue-row:is(:hover, :focus-within):has(.dk-issue-tools) .dk-issue-hit { grid-template-columns: minmax(0,1fr) 80px; }
-.dk .dk-issue-row:is(:hover, :focus-within):has(.dk-issue-tools) small { visibility: hidden; }
-.dk .dk-issue-tools button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 26px;
-  height: 26px;
-  padding-inline: 9px;
-  border-radius: 7px;
-  font-size: 12.5px;
-  color: var(--dk-muted);
-  background: var(--bg);
-  border: 1px solid var(--line);
-}
-.dk .dk-issue-tools button:has(svg) { padding: 0; }
-.dk .dk-issue-tools button:hover { color: var(--text-1); border-color: var(--conn); }
 .dk .dk-issue-more, .dk .dk-issue-error button { font-size: 12.5px; color: var(--blue); padding-block: 5px; }
+.dk .dk-issues .dk-issue-more { margin-left: 10px; }
 .dk .dk-issue-error { font-size: 13px; line-height: 20px; color: var(--red); overflow-wrap: anywhere; }
+.dk .dk-issues .dk-issue-error { padding: 0 10px; }
 .dk :is(.dk-issues, .dk-issue-sheet) button:disabled { cursor: default; opacity: .55; }
 .dk :is(.dk-issues, .dk-issue-sheet) :is(button, a):focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+
+@media (width < 768px) {
+  .dk .dk-issue-top { padding-left: 4px; }
+  .dk .dk-issue-top h2 { font-size: 16px; }
+  .dk .dk-issue-filter { height: 40px; padding: 0 8px; }
+  .dk .dk-issue-filter input { width: 80px; font-size: 16px; }
+  .dk .dk-issue-filter input:is(:focus, :not(:placeholder-shown)) { width: 150px; }
+  .dk .dk-issue-fold { height: 36px; margin-top: 6px; padding: 0 4px; font-size: 13px; }
+  .dk .dk-issue-history .dk-issue-fold { font-size: 13.5px; }
+  .dk .dk-issue-fold svg { opacity: 1; }
+  .dk .dk-issue-hit { height: 44px; padding: 0 42px 0 4px; font-size: 15px; }
+  .dk .dk-issue-history .dk-issue-hit { padding-right: 4px; }
+  .dk .dk-issue-hit small { font-size: 13px; }
+  .dk .dk-issue-put { top: 2px; right: 0; width: 40px; height: 40px; }
+  .dk .dk-issue-reopen { top: 6px; right: 0; height: 32px; font-size: 13.5px; }
+  .dk .dk-issue-row:has(.dk-issue-reopen) small { visibility: hidden; }
+  .dk .dk-issues :is(.dk-empty, .dk-read) { padding: 12px 4px; font-size: 14.5px; line-height: 22px; }
+}

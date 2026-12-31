@@ -23,5 +23,5 @@ export function scopeOf(tx: Tx, id?: string) {
   if (scope) return scope;
   requireProject(tx, id);
   // Its Issues and Coordinators can still be read, each by its address; it has no lists.
-  throw new AppError(404, 'project_deleted', '这个 Project 已经删除');
+  throw new AppError(404, 'project_deleted', '这个项目已经删除');
 }

@@ -67,6 +67,8 @@ export interface Metrics {
 }
 export interface MinuteRecord extends Base, Metrics {
   kind: 'minute';
+  /** Older Server files sampled sub-second stalls. */
+  allStalls400?: true;
   /** Key is via + space + route. Other maps use registered names. */
   req: Record<string, Requests>;
   work: Record<string, Timing>;
@@ -79,7 +81,12 @@ export interface SqlRecord extends Base {
   kind: 'sql';
   text: Record<string, string>;
 }
-export interface SlowRecord extends Base {
+interface Timed extends Base {
+  /** Compare blocked intervals only on the same recorder's monotonic clock. */
+  clock?: string;
+  mono?: number;
+}
+export interface SlowRecord extends Timed {
   kind: OperationKind;
   name: string;
   via?: Via;
@@ -90,10 +97,15 @@ export interface SlowRecord extends Base {
   bytes?: number;
   cut?: boolean;
 }
-export interface StallRecord extends Base, StallLine {
+export interface StallRecord extends Timed, StallLine {
   kind: 'stall';
   sql: SlowQuery[];
   /** null when sampling is unavailable. */
   stack: Frame[] | null;
 }
-export type PerfRecord = MinuteRecord | SqlRecord | SlowRecord | StallRecord;
+export interface StallHit extends Base {
+  source: 'server';
+  kind: 'stallHit';
+  ms: number;
+}
+export type PerfRecord = StallHit | MinuteRecord | SqlRecord | SlowRecord | StallRecord;

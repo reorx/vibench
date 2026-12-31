@@ -1,8 +1,43 @@
 import { deckExample } from '../../../../packages/http/test/fixtures/deck.ts';
 import type { ApiClient } from '../../src/lib/api/client.ts';
+import type { SaveDeckLayoutInput } from '../../src/lib/api/types.ts';
+
+// Project names stand in for generated IDs. Both entry points, even with the same clock.
+export const expectedProjectOrder = ['BA', 'BA', 'BA', 'AB', 'AB', 'BA', 'AB', 'BA'];
+
+export async function projectOrderContract(api: ApiClient, a: string, b: string) {
+  const orders: string[] = [];
+  const read = async () => {
+    const { projects } = await api.getDeckLayout();
+    orders.push(projects.map((id) => (id === a ? 'A' : id === b ? 'B' : '?')).join(''));
+  };
+  await api.saveDeckLayout({ projects: [a, b] });
+  const first = (await api.createCoordinator(a)).summary.id;
+  const other = (await api.startDeck({ projectId: b, text: 'test', issueIds: [] })).coordinator.summary.id;
+  await read();
+  const second = (await api.createCoordinator(a)).summary.id;
+  await read();
+  await api.endCoordinator(first);
+  await read();
+  await api.saveDeckLayout({ projects: [a, b], pinned: [other] });
+  await read();
+  const pinnedSibling = (await api.createCoordinator(b)).summary.id;
+  await api.endCoordinator(pinnedSibling);
+  await read();
+  await api.endCoordinator(second);
+  await read();
+  await api.reopenCoordinator(first);
+  await read();
+  await api.endCoordinator(other);
+  await api.createCoordinator(b);
+  await read();
+  return orders;
+}
 
 // Both the real HTTP client and FakeServer must match this normalized result.
 export const expectedDeckContract = {
+  names: ['12-30', '12-30-1', '修登录', '修登录'],
+  startSettings: [true, false, false],
   activity: { empty: '0', first: true },
   renamed: { preview: '新题', full: '新题', metadata: true, content: true },
   conflict: { status: 409, code: 'issue_edit_conflict' },
@@ -14,6 +49,9 @@ export const expectedDeckContract = {
   original: true,
   metadata: true,
   linked: true,
+  userTime: true,
+  row: { phase: 'idle', atUserTime: true, unread: false, progress: null },
+  layout: { empty: [], pinned: true, projects: true, half: true, duplicate: 400, nothing: 400 },
   closed: 'done',
   description: deckExample().edit.description,
   recent: true,
@@ -47,6 +85,26 @@ export const expectedDeckContract = {
     ],
   },
 };
+
+async function layoutContract(api: ApiClient, projectId: string, coordinatorId: string) {
+  const before = await api.getDeckLayout();
+  const pinned = await api.saveDeckLayout({ pinned: [coordinatorId] });
+  const projects = pinned.projects.toReversed();
+  const both = await api.saveDeckLayout({ projects });
+  const refused = (input: object) =>
+    api.saveDeckLayout(input as SaveDeckLayoutInput).then(
+      () => null,
+      ({ status }) => status,
+    );
+  return {
+    empty: before.pinned,
+    pinned: pinned.pinned.join() === coordinatorId,
+    projects: before.projects.includes(projectId) && both.projects.join() === projects.join(),
+    half: both.pinned.join() === coordinatorId && pinned.projects.join() === before.projects.join(),
+    duplicate: await refused({ pinned: ['a', 'a'] }),
+    nothing: await refused({}),
+  };
+}
 
 async function filteringContract(api: ApiClient, projectId: string) {
   const create = (title: string) => api.createDeckIssue({ projectId, title, description: '' });
@@ -104,7 +162,19 @@ export async function deckContract(api: ApiClient, projectId: string) {
   const current = (await api.getCoordinatorEntry(cid, started.firstSeq)).entry;
   const page = (await api.getCoordinatorThread(cid, { after: 0, limit: 1 })).entries[0]!;
   const metadata = { ...first.deckStart, issues: [{ ...first.deckStart!.issues[0]!, title: '新题' }] };
+  const names = [];
+  for (const title of [' 12-30 ', '12-30', '修登录', '修登录']) {
+    const result = await api.startDeck({ projectId, text: 'go', issueIds: [id], title });
+    names.push(result.coordinator.summary.title);
+    await api.endCoordinator(result.coordinator.summary.id);
+  }
   return {
+    names,
+    startSettings: [
+      (await api.getStartSettings()).dateName,
+      (await api.saveStartSettings({ dateName: false })).dateName,
+      (await api.getStartSettings()).dateName,
+    ],
     activity,
     renamed: {
       preview: page.deckStart?.issues[0]?.title,
@@ -123,6 +193,18 @@ export async function deckContract(api: ApiClient, projectId: string) {
       first.kind === 'user.message' && first.content.text.slice(first.deckStart!.userTextStart) === sample.start.text,
     metadata:
       first.deckStart?.issues[0]?.id === id && JSON.stringify(first.deckStart) === JSON.stringify(preview.deckStart),
+    userTime: [
+      started.coordinator.summary,
+      coordinator,
+      (await api.listCoordinators()).coordinators.find((c) => c.id === cid)!,
+    ].every((row) => row.lastUserAt === first.at),
+    row: {
+      phase: coordinator.phase?.kind,
+      atUserTime: coordinator.phase?.since === coordinator.lastUserAt,
+      unread: coordinator.unread,
+      progress: coordinator.progress,
+    },
+    layout: await layoutContract(api, projectId, cid),
     linked: linked.rows[0]?.openCoordinators[0]?.id === cid && coordinator.issues[0]?.id === id,
     closed: closed.state,
     description: detail.issue.description,

@@ -152,6 +152,14 @@ fi
 NODE=(node)
 if command -v mise >/dev/null 2>&1; then NODE=(mise exec -- node); fi
 [ "$DRY" = 1 ] || "${NODE[@]}" deploy/release/lock.ts check
+public_checks=0
+if [ "$PUBLIC" = 1 ]; then
+  checks_file="tmp/release/$VERSION/checks.json"
+  if [ "$(jq -r .build "$checks_file" 2>/dev/null)" != "$TARGET" ]; then
+    "${NODE[@]}" deploy/release/browsers.ts "$TARGET"
+    public_checks=1
+  fi
+fi
 if [ "$DETACH" = 1 ] && [ "${deploy_child:-}" != "$$" ]; then
   mkdir -p tmp/deploy-all
   log=$(mktemp "$PWD/tmp/deploy-all/${TARGET:0:9}.log.XXXXXX")
@@ -308,6 +316,10 @@ fi
 consider hosted "$hosted_sha" paths_changed "${WEB_PATHS[@]}"
 
 has() { [[ " ${plan[*]-} " == *" $1 "* ]]; }
+# 只升级本机时，先看发布计划，只有要跑托管检查才需要浏览器。
+if [ "$PUBLIC" != 1 ] && { has relay || has hosted; }; then
+  "${NODE[@]}" deploy/release/browsers.ts "$TARGET" ${skip_checks[@]+"${skip_checks[@]}"}
+fi
 # mark <部分>：发布就写目标提交（和原因），否则写不发布的原因。
 mark() {
   local note="note_$1" why="why_$1"
@@ -394,8 +406,7 @@ cli_binary=""
 ! git grep -q "'cli-binary'" "$TARGET" -- scripts/test-run.ts || cli_binary=cli-binary
 if [ "$PUBLIC" = 1 ]; then
   # 这个提交通过一次就够了：公开做到一半重来时不再等一遍。
-  checks_file="tmp/release/$VERSION/checks.json"
-  if [ "$(jq -r .build "$checks_file" 2>/dev/null)" != "$TARGET" ]; then
+  if [ "$public_checks" = 1 ]; then
     check_command=(pnpm test:hosted)
     check="pnpm test:hosted 和 pnpm typecheck（全部，约 10 分钟），在 $(short "$TARGET") 的临时 worktree 里跑（tmp/deploy-all/ 下，先装依赖，跑完删掉）"
   fi

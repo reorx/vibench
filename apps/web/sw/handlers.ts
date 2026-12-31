@@ -1,6 +1,13 @@
+import { FIRST_NOTICE_VERSION, NOTICE_PATH, noticeEntryUrl, readNoticeEntry } from '@vibench/connection/notice-entry';
 import { API_VERSION } from '@vibench/connection/version';
 import { clickEntry, type NoticeMessage } from '../src/lib/notice-intent.ts';
-import { type NoticeDisplay, type NoticeOwner, notificationOptions, pushDisplay } from '../src/lib/push-notice.ts';
+import {
+  type NoticeDisplay,
+  type NoticeOwner,
+  noticeBelongs,
+  notificationOptions,
+  pushDisplay,
+} from '../src/lib/push-notice.ts';
 
 // The service worker's work, apart from the events (sw.ts wires them; the tests call these directly):
 // turning a push into a notification, and a click on one into the page it is about
@@ -15,6 +22,23 @@ import { type NoticeDisplay, type NoticeOwner, notificationOptions, pushDisplay 
 /** What a push brought (PushMessageData), or null for a push without data. */
 export interface PushData {
   text(): string;
+  /** Present only for an event with a proposed notification, never read from the payload. */
+  navigateOrigin?: string;
+  navigate?: string;
+}
+
+/** Safari supplies notification.data in place of PushMessageData for declarative pushes. */
+export function pushData(
+  event: { data: PushData | null; notification?: { data: unknown; navigate?: string } | null },
+  origin: string,
+): PushData | null {
+  const { data, notification } = event;
+  if (!notification) return data;
+  return {
+    text: () => (data ? data.text() : JSON.stringify(notification.data)),
+    navigateOrigin: origin,
+    navigate: notification.navigate,
+  };
 }
 
 /** Where the notification is shown (the service worker's registration). */
@@ -29,6 +53,7 @@ export type OwnerReader = () => Promise<NoticeOwner | null>;
 export type ServedApi = () => Promise<number>;
 
 const OWN_API: ServedApi = async () => API_VERSION;
+const PUSH_READ_MS = 5000;
 
 /** Shows the push as a notification. Every push shows one, even one that cannot be read. */
 export async function onPush(
@@ -37,10 +62,48 @@ export async function onPush(
   owner: OwnerReader,
   now: number = Date.now(),
   servedApi: ServedApi = OWN_API,
+  readTimeoutMs = PUSH_READ_MS,
 ): Promise<void> {
-  const [current, apiVersion] = await Promise.all([owner().catch(() => null), servedApi()]);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), readTimeoutMs);
+  });
+  const context = await Promise.race([Promise.all([owner(), servedApi()]), deadline])
+    .catch(() => null)
+    .finally(() => clearTimeout(timer));
+  const [current, apiVersion] = context ?? [null, API_VERSION];
   const shown = inWords(readText(data), current, now, apiVersion);
-  await registration.showNotification(shown.title, notificationOptions(shown));
+  const options: NotificationOptions & { navigate?: string } = notificationOptions(shown);
+  if (data?.navigateOrigin) {
+    const entry =
+      shown.data.apiVersion === apiVersion
+        ? clickEntry(shown.data, current, apiVersion)
+        : proposedEntry(data.navigateOrigin, data.navigate, shown.data, current);
+    options.navigate = new URL(entry, data.navigateOrigin).href;
+  }
+  await registration.showNotification(shown.title, options);
+}
+
+/** Across versions only trust a recognised entry matching the envelope and the current pairing. */
+function proposedEntry(
+  origin: string,
+  navigate: string | undefined,
+  data: NoticeDisplay['data'],
+  owner: NoticeOwner | null,
+): string {
+  if (
+    !owner ||
+    !data.apiVersion ||
+    data.apiVersion < FIRST_NOTICE_VERSION ||
+    noticeBelongs(data.hostId, owner) !== 'current'
+  )
+    return '/';
+  const url = navigate && URL.parse(navigate);
+  if (!url || url.origin !== origin || url.pathname !== NOTICE_PATH || url.hash || url.username || url.password)
+    return '/';
+  const entry = readNoticeEntry(url.search);
+  if (!entry?.target || entry.host !== (data.hostId ?? 'local') || entry.version !== data.apiVersion) return '/';
+  return noticeEntryUrl(entry);
 }
 
 /** What an older Mac sent may lack what the words are made of: it is said without them, never not at all. */

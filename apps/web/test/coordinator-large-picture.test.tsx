@@ -10,6 +10,7 @@ import { paths } from '@/app/paths.ts';
 import { routes } from '@/app/routes.tsx';
 import { ThemeProvider } from '@/app/theme.tsx';
 import { type LargePicture, PictureLayer } from '@/features/coordinator/PagePicture.tsx';
+import { keepOpen } from '@/storybook/rails.ts';
 import { openVersions, queryClient, server, stream, sync } from '@/storybook/runtime.ts';
 import { MODELS, PAGES_ID, pagesWorld } from '@/storybook/scenes/coordinator-acceptance-page.ts';
 import '@/index.css';
@@ -26,6 +27,7 @@ beforeEach(async () => {
   // Narrower than the picture, which is 1156 wide: it is made smaller to fit.
   await page.viewport(1100, 860);
   server.reset(pagesWorld('all'));
+  keepOpen('components');
   openVersions();
   stream.start();
   const router = createMemoryRouter(routes, { initialEntries: [paths.coordinator(PAGES_ID)] });
@@ -49,6 +51,7 @@ afterEach(() => {
   stream.stop();
   sync.dispose();
   queryClient.clear();
+  keepOpen();
 });
 
 const viewer = () => document.querySelector<HTMLElement>('[role="dialog"]:has([data-acceptance-page])');

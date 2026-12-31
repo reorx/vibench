@@ -7,6 +7,7 @@ import {
   forgetUnknownPasskey,
   guessDeviceName,
   passkeyFailure,
+  passkeySiteMismatch,
   type WebAuthn,
 } from '../src/lib/passkey.ts';
 
@@ -21,6 +22,15 @@ function webAuthnError(name: string, code?: string, message = 'The operation eit
 }
 
 describe('系统面板的失败归类', () => {
+  it('登录只在浏览器库确认 RP ID 不匹配时提示重新配对，不从英文原文猜测', () => {
+    expect(passkeySiteMismatch(webAuthnError('SecurityError', 'ERROR_INVALID_RP_ID', '域名不匹配'))).toBe(true);
+    expect(passkeySiteMismatch(webAuthnError('SecurityError', 'ERROR_INVALID_DOMAIN'))).toBe(false);
+    expect(passkeySiteMismatch(new DOMException('The RP ID "x" is invalid for this domain', 'SecurityError'))).toBe(
+      false,
+    );
+    expect(passkeySiteMismatch(new ApiError(401, 'passkey_other_host', '另一台主机'))).toBe(false);
+  });
+
   it('用户在系统面板里取消（NotAllowedError，库原样转出）是取消，不显示错误', () => {
     expect(passkeyFailure(webAuthnError('NotAllowedError', 'ERROR_PASSTHROUGH_SEE_CAUSE_PROPERTY'))).toBe('cancelled');
     // A bare DOMException, as a browser throws it without the library.

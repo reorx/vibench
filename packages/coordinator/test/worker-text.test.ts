@@ -1,6 +1,8 @@
+import { configureAdvisor } from './support/advisor.ts';
 import { it, expect } from '@vibench/test-kit';
 import { claude } from '@vibench/sessions/testing';
-import { crdAssignments } from '../src/schema.ts';
+import { crdAssignments, crdWorkers } from '../src/schema.ts';
+import { workerComposer } from '../src/composer/first-input.ts';
 import { directWorld, NAME } from './support/direct.ts';
 import {
   workerRoleDefinition,
@@ -19,6 +21,7 @@ import { currentSession } from '../src/workers/sessions.ts';
 it('sends the name, role method, current workers, whole task and verbatim instruction', async () => {
   const w = await seam();
   const id = w.create();
+  configureAdvisor(w, id);
   w.say(id, 'start');
   await w.settle();
   await w.started(id);
@@ -149,6 +152,7 @@ it('gives an advisor Write and its answer directory only when the host has one',
   for (const noPlanDir of [false, true]) {
     const w = await seam({ noPlanDir });
     const id = w.create();
+    configureAdvisor(w, id);
     w.say(id, 'start');
     await w.settle();
     await w.started(id);
@@ -163,16 +167,37 @@ it('gives an advisor Write and its answer directory only when the host has one',
     expect(w.inputs(id, sessionId)[0]!.text.includes(dir)).toBe(!noPlanDir);
   }
 });
+it('only Workers with a session CLI get the terminal fallback instructions', async () => {
+  const w = await seam();
+  const id = w.create();
+  w.say(id, 'start');
+  await w.settle();
+  await w.started(id);
+  expect(w.call(id, 'open_worker', { name: 'helper', message: 'go' }).ok).toBe(true);
+  const worker = w.db.select().from(crdWorkers).get()!;
+  for (const available of [true, false]) {
+    const { launch } = workerComposer(w.db, id, { cliAvailable: () => available }).launch(worker);
+    expect(launch.systemAppend.includes('VIBENCH_TERMINAL_ONLY')).toBe(available);
+    expect(launch.cliEnv).toBe(available);
+  }
+});
 it('locks down the appended role methods, automatic inputs, attached task and turn and event wording', async () => {
-  const blocks = ['advisor', 'design', 'plan', 'execute', 'review', 'verify', null].map((role) =>
+  const blocks = ['design', 'plan', 'execute', 'review', 'verify', null].map((role) =>
     workerAppend({ name: 'helper', role, ...workerRoleDefinition(role) }),
   );
   blocks.push(
-    workerAppend({ name: 'helper', role: 'advisor', readOnly: true, canWriteTasks: true, planDir: '/vb/coordinators/crd_1/plans' }),
+    workerAppend({
+      name: 'helper',
+      role: 'advisor',
+      readOnly: true,
+      canWriteTasks: true,
+      planDir: '/vb/coordinators/crd_1/plans',
+    }),
     // A role the project named itself, with its own instructions.
     workerAppend({
       name: 'helper',
       role: 'my-coder',
+      cliEnv: true,
       roleDescription: 'General code writing.',
       roleInstructions: 'Look at the page once.',
       canWriteTasks: false,
@@ -287,7 +312,9 @@ it('locks down the fault records and refusal when the Worker reaches its failure
   blocks.push(workRefusalText({ kind: 'worker_input_pending' }));
   // KI-158: the first record for the Router after such refusals names them.
   blocks.push(
-    workerEventText({ event: 'ended', reason: 'failed', returnsOnMessage: true, settlingRefused: ['E:7', 'E:9'] }, ['helper']),
+    workerEventText({ event: 'ended', reason: 'failed', returnsOnMessage: true, settlingRefused: ['E:7', 'E:9'] }, [
+      'helper',
+    ]),
     sessionSwitchedText({ who: 'helper', reason: 'dead', from: 1, to: 2, settlingRefused: ['E:7'] }, ['helper']),
     workerTurnText('Done.', { outcome: 'completed', sessionNumber: 1, turn: 2, settlingRefused: ['E:7'] }, ['E:5']),
   );

@@ -125,7 +125,7 @@ async function onWorkPage(canvas: Canvas) {
   await waitFor(() => {
     expect(canvas.queryByRole('dialog', { name: '答题' })).toBeNull();
     expect(canvas.queryByRole('button', { name: '关闭Worker' })).toBeNull();
-    expect(canvas.getByRole('button', { name: '回待办首页' })).toBeVisible();
+    expect(canvas.getByRole('button', { name: '返回' })).toBeVisible();
   }, LONG);
   expect(at()).toBe(WORK);
 }
@@ -238,14 +238,14 @@ for (const [name, strict] of [
       expect(await behind()).toEqual([HOME]);
     });
 
-    test.runIf(strict)('从待办首页点进答题层，马上点「回待办首页」：回到首页', async () => {
+    test.runIf(strict)('从待处理点进答题层，马上点「返回」：回到列表', async () => {
       const canvas = await openApp(strict, HOME);
-      const inbox = await canvas.findByRole('region', { name: '等你处理' }, LONG);
-      await userEvent.click(await within(inbox).findByRole('button', { name: /高亮/ }, LONG));
+      await userEvent.click(await canvas.findByRole('tab', { name: /待处理/ }, LONG));
+      await userEvent.click(await canvas.findByRole('link', { name: /高亮/ }, LONG));
       await canvas.findByRole('dialog', { name: '答题' }, LONG);
-      await userEvent.click(canvas.getByRole('button', { name: '回待办首页' }));
+      await userEvent.click(canvas.getByRole('button', { name: '返回' }));
       drawing.release();
-      await canvas.findByRole('region', { name: '等你处理' }, LONG);
+      await canvas.findByRole('tab', { name: /待处理/, selected: true }, LONG);
       expect(at()).toBe(HOME);
       expect(await behind()).toEqual([]);
     });

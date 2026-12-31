@@ -2,7 +2,16 @@ import { isBlank } from '@vibench/prompts';
 import { refuse } from '../refusal.ts';
 import { and, desc, eq, gt, inArray, isNull, lte, or, sql } from 'drizzle-orm';
 import type { Tx } from '../host.ts';
-import { crdBatches, crdTaskNotes, crdTasks, crdEntries, crdAssignments, crdWorkers, type TaskRow } from '../schema.ts';
+import {
+  crdBatches,
+  crdTaskNotes,
+  crdTasks,
+  crdEntries,
+  crdAssignments,
+  crdWorkers,
+  unfinished,
+  type TaskRow,
+} from '../schema.ts';
 import { insertTask, insertTaskNote, NOT_MUTED, updateTask } from '../store.ts';
 import { visibleToRouter } from '../entries.ts';
 import { kept } from '../kept.ts';
@@ -33,7 +42,7 @@ export function unfinishedTasks(tx: Tx, id: string) {
   return tx
     .select({ n: crdTasks.n, status: crdTasks.status, checkMutedUntil: crdTasks.checkMutedUntil })
     .from(crdTasks)
-    .where(and(eq(crdTasks.coordinatorId, id), inArray(crdTasks.status, ['todo', 'doing', 'submitted'])))
+    .where(and(eq(crdTasks.coordinatorId, id), unfinished))
     .orderBy(crdTasks.n)
     .all();
 }

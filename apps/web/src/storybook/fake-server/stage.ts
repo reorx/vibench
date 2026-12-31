@@ -4,9 +4,13 @@ import type { SaveAgentPresetInput } from '@/lib/api/types.ts';
 import { type ApiClient, ApiError, type ItemsQuery, OutcomeUnknownError } from '@/lib/api/client.ts';
 import type {
   CoordinatorGuidelinesInput,
+  CoordinatorQuestionFeedbackInput,
+  CoordinatorQuestionGroupAnswerInput,
+  DeputyPassageInput,
   AgentSelection,
   Category,
   CoordinatorMessageReview,
+  CoordinatorModelChoice,
   CoordinatorRef,
   CreateSessionInput,
   Device,
@@ -28,7 +32,9 @@ import type {
   SaveSessionTemplateInput,
   SaveFollowUpAgentSettingsInput,
   SaveClaudeRuntimeSettingsInput,
+  DayPart,
   SaveAppearanceInput,
+  SaveDeckLayoutInput,
   SaveSideAgentSettingsInput,
   Session,
   StartIssueInput,
@@ -81,6 +87,8 @@ export class Stage {
   /** Every text sent to claude, exactly as received: first messages, messages, texts sent with a resume. */
   readonly received: string[] = [];
   readonly deckStarts: DeckStartInput[] = [];
+  /** Every save of the pins or of the projects' order, exactly as received, failed ones included. */
+  readonly layoutWrites: SaveDeckLayoutInput[] = [];
   /** Every decision on a permission request, exactly as received, failed ones included. */
   readonly receivedDecisions: ReceivedDecision[] = [];
   /** Every draft of a version's review saved (PUT …/review), exactly as received, failed ones included. */
@@ -137,6 +145,15 @@ export class Stage {
   readonly claudeRuntimeWrites: SaveClaudeRuntimeSettingsInput[] = [];
   /** Every save of the account's appearance (外观) with its body exactly as received, refused and failed ones included. */
   readonly appearanceWrites: SaveAppearanceInput[] = [];
+  /** Every save of the working hours, of what the user wrote for the deputy, and of whether it looks at each Question. */
+  readonly autopilotWrites: (
+    | { day: DayPart[] }
+    | { text: string }
+    | { prompt: string }
+    | { passage: DeputyPassageInput }
+    | { removed: number }
+    | { always: boolean }
+  )[] = [];
   /** The issue of every cancelled request for a follow-up (DELETE …/follow-up-request), refused and failed ones included. */
   readonly followUpCancels: string[] = [];
   /** The file of every read of the start of a text file (…/files/:fileId), refused and failed ones included. */
@@ -163,6 +180,8 @@ export class Stage {
   /** Add-project bodies at API entry, including failed attempts, for device-routing stories. */
   readonly receivedProjects: Array<Parameters<ApiClient['addProject']>[0]> = [];
   deviceReads = 0;
+  /** The reads of a device's agents and models, those that ask the device itself (`refresh`) told apart. */
+  readonly agentReads: { refresh: boolean }[] = [];
   /** Every decision on 设置向导 at API entry, failed ones included. */
   readonly setupDecisions: SetupGuideAction[] = [];
   /** Every write to a device at API entry (SSH address, check, removal, access, pairing), failed ones included. */
@@ -201,7 +220,8 @@ export class Stage {
     seq?: number;
     batch?: number;
     note?: string;
-    answers?: { n: number; option?: string; text?: string }[];
+    answers?: CoordinatorQuestionGroupAnswerInput['answers'];
+    feedback?: CoordinatorQuestionFeedbackInput;
     provider?: string;
     routerMode?: string;
     name?: string;
@@ -219,6 +239,9 @@ export class Stage {
     review?: CoordinatorMessageReview[];
     /** The Flag they report as handled. */
     handled?: string;
+    /** What a question on the side is to be answered by, when not by the usual one. */
+    model?: CoordinatorModelChoice;
+    shelve?: { flag: string; on: boolean };
   }> = [];
   private readonly heldResponses = new Map<keyof ApiClient, Array<(failure?: Failure) => void>>();
   private readonly sources = new Set<FakeEventSource>();
@@ -285,15 +308,18 @@ export class Stage {
     this.followUpAgentWrites.length = 0;
     this.claudeRuntimeWrites.length = 0;
     this.appearanceWrites.length = 0;
+    this.autopilotWrites.length = 0;
     this.followUpCancels.length = 0;
     this.fileReads.length = 0;
     this.fileStateReads.length = 0;
     this.summaryReads.clear();
     this.receivedIssueWrites.length = 0;
     this.deckStarts.length = 0;
+    this.layoutWrites.length = 0;
     this.receivedUploads.length = 0;
     this.receivedProjects.length = 0;
     this.deviceReads = 0;
+    this.agentReads.length = 0;
     this.deviceWrites.length = 0;
     this.setupDecisions.length = 0;
     this.heldResponses.clear();

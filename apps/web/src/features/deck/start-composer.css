@@ -2,15 +2,14 @@
 .dk .dk-start, .dk .dk-start-box { min-width: 0; }
 .dk .dk-start-box {
   margin: 0;
-  border: 1px solid var(--line);
-  border-radius: 16px;
-  padding: 12px 12px 10px;
+  border: 0;
+  border-radius: 14px;
+  padding: 12px 10px 8px 15px;
   display: flex;
   flex-direction: column;
   gap: 10px;
   background: var(--fill);
 }
-.dk .dk-start-box:focus-within { border-color: var(--conn); }
 .dk .dk-start-box textarea {
   width: 100%;
   min-height: 48px;
@@ -25,6 +24,83 @@
   line-height: 24px;
 }
 .dk .dk-start-box textarea::placeholder { color: var(--text-3); }
+.dk .dk-start-name {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 34px;
+  margin: -6px -10px 0 -15px;
+  padding: 0 7px 0 15px;
+  border-bottom: 1px solid var(--name-line);
+}
+.dk .dk-start-box { --name-line: #e2e2e2; }
+[data-theme='dark'] .dk .dk-start-box { --name-line: #3d3d3d; }
+[data-theme='dark'] .dk.start-dialog .dk-start-box { --name-line: #454545; }
+.dk .dk-start-name label { flex: none; margin-right: 8px; font-size: 13px; color: var(--text-3); }
+.dk .dk-start-name input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-1);
+}
+.dk .dk-start-name input::placeholder { font-weight: 400; color: var(--text-3); opacity: 1; }
+.dk .dk-start-name button {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 26px;
+  border-radius: 7px;
+  color: var(--text-3);
+}
+.dk .dk-start-name button:is(:hover, [aria-expanded='true']) { background: var(--fill-hover); color: var(--text-1); }
+
+.dk .dk-name-menu {
+  z-index: 60;
+  width: 268px;
+  padding: 6px;
+  border-radius: 12px;
+  background: var(--pop);
+  box-shadow: var(--shadow);
+  font-size: 13.5px;
+  color: var(--text-1);
+}
+.dk .dk-name-menu [role='menuitemcheckbox'] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 35px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  cursor: pointer;
+  outline: none;
+  text-align: left;
+}
+.dk .dk-name-menu [role='menuitemcheckbox'][data-highlighted] { background: var(--fill); }
+.dk .dk-name-menu p { padding: 4px 10px 6px; white-space: pre-line; font-size: 12.5px; line-height: 19px; color: var(--text-3); }
+.dk .dk-name-menu i { flex: none; position: relative; width: 30px; height: 18px; border-radius: 9px; background: var(--conn); transition: background 0.12s; }
+.dk .dk-name-menu i::after { content: ''; position: absolute; left: 2px; top: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; transition: translate 0.12s; }
+.dk .dk-name-menu [aria-checked='true'] i { background: var(--blue); }
+.dk .dk-name-menu [aria-checked='true'] i::after { translate: 12px 0; }
+
+@media (width < 768px) {
+  /* 16px, or iOS zooms into the input. */
+  .dk .dk-start-name { height: 42px; margin-top: -10px; }
+  .dk .dk-start-name label { font-size: 14px; }
+  .dk .dk-start-name input { font-size: 16px; }
+  .dk .dk-start-name button { width: 38px; height: 36px; border-radius: 10px; }
+  .dk .dk-name-menu { width: min(300px, calc(100vw - 24px)); padding: 7px; border-radius: 15px; font-size: 15px; }
+  .dk .dk-name-menu [role='menuitemcheckbox'] { min-height: 46px; }
+  .dk .dk-name-menu p { font-size: 13.5px; line-height: 20px; }
+}
 .dk .dk-start-tags, .dk .dk-start-tools {
   display: flex;
   align-items: center;
@@ -166,3 +242,25 @@
   box-shadow: none;
 }
 .dk .dk-so-switch input:focus-visible + span { outline: 2px solid var(--text-2); }
+
+@media (width < 768px) {
+  /* 16px, or iOS zooms into the input. */
+  .dk .dk-start-box textarea { font-size: 16px; }
+  .dk .dk-start-tools { gap: 2px; }
+  .dk .dk-start-tools > button { height: 36px; padding: 0 6px; border-radius: 10px; font-size: 14px; }
+  .dk .dk-start-tools > button[aria-label='加附件'] { width: 36px; }
+  .dk .dk-start-tools > .dk-start-go { margin-left: auto; padding: 0 14px; }
+  .dk .dk-start-tools kbd { display: none; }
+  .dk .dk-start-tag { height: 32px; font-size: 14px; }
+  .dk .dk-start-tag button { width: 28px; height: 28px; }
+  .dk .dk-start-hint { font-size: 13.5px; line-height: 20px; }
+  .dk .dk-target-menu { min-width: min(280px, calc(100vw - 20px)); border-radius: 15px; }
+  .dk .dk-target-menu [role=menuitem] { min-height: 46px; align-items: center; font-size: 15px; }
+}
+
+/* One line, of which the project's name gives way; a narrower phone has no room for that. */
+@media (375px <= width < 768px) {
+  .dk .dk-start-tools { flex-wrap: nowrap; }
+  .dk .dk-start-tools > button { flex: none; }
+  .dk .dk-start-tools > .dk-target { flex: 0 1 auto; min-width: 0; }
+}

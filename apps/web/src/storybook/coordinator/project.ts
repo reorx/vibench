@@ -8,6 +8,7 @@ import type {
   CoordinatorCard,
   CoordinatorCardKind,
   CoordinatorEntryVNext,
+  CoordinatorQuestion,
   CoordinatorQuestionGroupDetail,
   CoordinatorSummary,
   CoordinatorThreadPage,
@@ -20,10 +21,12 @@ import {
   storedArtifact,
   storedId,
 } from '../../lib/coordinator-artifacts.ts';
+import { autopilotNow, DEFAULT_DAY } from '../../../../../packages/coordinator/src/autopilot/day.ts';
 import { flagWaits } from '../../lib/coordinator-flags.ts';
 import { deputyDecided, groupWaiting, openGroups, replySeq } from '../../lib/coordinator-question.ts';
 import type { CoordinatorWork } from '../../features/coordinator/CoordinatorWorkPage.tsx';
-import { isCancelled, talkedInSession } from '../../lib/coordinator-thread.ts';
+import { isAside, isCancelled, talkedInSession } from '../../lib/coordinator-thread.ts';
+import { isBtw } from '../../lib/coordinator-view.ts';
 import { writtenOverview } from '../../lib/coordinator-overview-card.ts';
 import { writtenRecap } from '../../lib/coordinator-recap.ts';
 import { linked, taskPages } from './acceptance-pages.ts';
@@ -72,11 +75,18 @@ function routerNeedsUser({ life, router: { state, reason } }: DemoCoordinator['d
   return state === 'waiting' && reason?.code === 'usage_limit' && reason.manual === true;
 }
 
+export function userTime(createdAt: string, entries: DemoCoordinator['demo']['work']['entries']) {
+  const message = entries.findLast((e) => e.kind === 'user.message');
+  const answer = entries.findLast((e) => e.kind === 'user.answer');
+  const reopened = entries.findLast((e) => e.kind === 'system.event' && e.content.event === 'coordinator_reopened');
+  return [createdAt, message?.at ?? '', answer?.at ?? '', reopened?.at ?? ''].sort().at(-1)!;
+}
+
 export function summaryView(record: DemoCoordinator, full = false): CoordinatorSummary {
   const { work } = record.demo;
   const state = work.life.state;
   const router = { state: work.router.state, reason: work.router.reason, since: work.router.since };
-  const active = work.workers.filter((worker) => worker.status === 'active');
+  const active = work.workers.filter((worker) => worker.status === 'active' && !isBtw(worker));
   const flags = work.flags
     .filter(flagWaits)
     .map((flag) => ({
@@ -84,7 +94,7 @@ export function summaryView(record: DemoCoordinator, full = false): CoordinatorS
       n: flag.n,
       title: flag.title,
       impact: flag.impact,
-      since: flag.blockingSince ?? flag.statusSince,
+      since: flag.canActSince!,
     }))
     .sort((a, b) => a.since.localeCompare(b.since) || a.n - b.n);
   // One per group still waiting: those of it the user is asked, the first one's number and words.
@@ -103,7 +113,6 @@ export function summaryView(record: DemoCoordinator, full = false): CoordinatorS
     })),
     note,
     since: at,
-    due: null,
   }));
   const asked = [...questions, ...reviews].sort((a, b) => a.since.localeCompare(b.since));
   const attention: CoordinatorSummary['attention'] =
@@ -124,13 +133,14 @@ export function summaryView(record: DemoCoordinator, full = false): CoordinatorS
     createdAt: record.createdAt,
     endedAt: work.life.endedAt,
     lastActivityAt: entries.at(-1)?.at ?? null,
+    lastUserAt: userTime(record.createdAt, entries),
     started: entries.some((entry) => entry.kind === 'user.message'),
     router,
     activeWorkerCount: active.length,
     workingWorkerCount: active.filter((worker) => worker.state?.state === 'working').length,
     attention: full ? attention : attention.slice(0, 20),
     attentionCount: attention.length,
-    autopilot: record.autopilot?.on ?? false,
+    autopilot: (record.autopilot?.level ?? 'off') !== 'off',
     noticeMute: record.noticeMute ?? null,
     deputySeenSeq: record.deputySeenSeq ?? null,
     deputyUnseen: deputyDecided(work.questions, record.deputySeenSeq ?? null).questions.length,
@@ -167,7 +177,7 @@ export function metaView(record: DemoCoordinator): CoordinatorDetail['meta'] {
     },
     defaults: structuredClone(defaultsHeld(record)),
     checks: checksInForce(record.preference),
-    autopilot: record.autopilot ?? { on: false, reviewMinutes: 30 },
+    autopilot: record.autopilot ?? autopilotNow(DEFAULT_DAY, null, Date.now(), Intl.DateTimeFormat().resolvedOptions().timeZone),
   };
 }
 
@@ -226,7 +236,7 @@ export function routerView(record: DemoCoordinator): CoordinatorDetail['router']
       startedAt: record.createdAt,
     }, record.preference?.router.contextLimit),
     currentBlock: block,
-    pending: { count: entries.filter((entry) => waiting(entry) && !isInterruption(entry)).length },
+    pending: { count: entries.filter((entry) => waiting(entry) && !isInterruption(entry) && !isAside(entry)).length },
   };
 }
 
@@ -332,6 +342,15 @@ function taskInHand(record: DemoCoordinator) {
 }
 
 /** Mirror questionReferences, including replies outside the page of Thread entries. */
+/** A blind look is only revealed by the user, or after their submission (deputyView in the server's coordinator-views.ts). */
+function deputyView({ deputy, status }: CoordinatorQuestion): CoordinatorQuestion['deputy'] {
+  if (!deputy?.look) return deputy;
+  const look = { look: deputy.look, shown: !!deputy.shown, ready: !!deputy.why };
+  if (deputy.state === 'looking' || (!look.shown && status !== 'answered' && status !== 'skipped'))
+    return { state: deputy.state, ...look };
+  return { touches: null, missing: null, why: null, sure: null, entry: null, ...deputy, ...look };
+}
+
 export function questionViews(record: DemoCoordinator) {
   const entries = sorted(record);
   const { questions } = record.demo.work;
@@ -372,6 +391,7 @@ export function questionViews(record: DemoCoordinator) {
         const task = worker === null ? undefined : inHand(worker, q.proposedEntry ?? q.askedEntry, q.createdAt);
         return {
           ...q,
+          deputy: deputyView(q),
           sources,
           materials: questionMaterials(artifacts, submitted, text, q.askedEntry),
           about: { worker, task: task ? `T${task.n}` : null },
@@ -466,7 +486,7 @@ export function detailView(record: DemoCoordinator, rev: number): CoordinatorDet
     })),
     decisions: work.decisions as CoordinatorDetail['decisions'],
     flags: work.flags as CoordinatorDetail['flags'],
-    reviews: reviewsOf(work.entries),
+    reviews: reviewsOf(work.entries).map((review) => ({ ...review, ...record.deputyFiles?.[review.n] })),
     workers: work.workers.map(
       ({
         state,

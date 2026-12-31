@@ -27,6 +27,12 @@
         "grantId": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
         "decision": "admit"
       },
+      "full": {
+        "version": 1,
+        "memberId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "grantId": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        "decision": "full"
+      },
       "queued": {
         "version": 1,
         "memberId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",

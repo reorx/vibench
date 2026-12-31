@@ -14,8 +14,7 @@
     "@types/node": "^26.6.3",
     "@vibench/test-kit": "workspace:*",
     "fast-check": "^4.10.2",
-    "typescript": "^7.0.2",
-    "vitest": "^5.0.2"
+    "typescript": "^7.0.2"
   },
   "dependencies": {
     "@vibench/connection": "workspace:*",

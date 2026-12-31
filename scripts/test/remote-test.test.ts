@@ -120,6 +120,7 @@ trap 'echo "end $1" >> "$HOME/order"' EXIT
 git status --porcelain
 echo "other lane $VIBENCH_TEST_OTHER_LANE"
 echo "local $VIBENCH_TEST_LOCAL"
+echo "shards <$VIBENCH_STORY_SHARDS>"
 echo "fresh <$VIBENCH_TEST_FRESH> passed $VIBENCH_TEST_PASSED_DIR"
 test "$(git rev-list --count HEAD)" = 1 || exit 19
 git cat-file -e "$(git cat-file -p HEAD | awk '/^parent / {print $2;exit}')" 2>/dev/null && exit 20
@@ -147,6 +148,21 @@ exit 37`,
 }
 
 const HOST = 'tester@local.invalid';
+
+test('story shards: opt in only on the test machine for stories alone', async (t) => {
+  const { cwd } = transport(t, '2359');
+  const env = { VIBENCH_STORY_SHARDS: '3' };
+  for (const [group, switches, expected] of [
+    ['stories', {}, ''],
+    ['stories', env, '3'],
+    ['all', env, ''],
+  ] as const) {
+    const job = run(cwd, '', [group], switches);
+    assert.equal(await job.done, 37, job.output());
+    assert.match(job.output(), new RegExp('^shards <' + expected + '>$', 'm'));
+    if (!expected) assert.doesNotMatch(job.output(), /shards <3>/);
+  }
+});
 const NO_RESULT = /没有测试结果。等测试机恢复后重跑；急用先问用户，同意后加 --local/;
 
 describe('which machine a root command uses', { concurrency: true, timeout: 30000 }, () => {

@@ -33,13 +33,6 @@ const fakeTemplate = {
     text: code + '\n' + expiresAt,
   }),
 };
-const fakeNotices = {
-  proof: {
-    version: 1,
-    render: ({ code }: { code?: string }) => ({ subject: 'proof', text: 'proof ' + code }),
-  },
-  offer: { version: 1, render: () => ({ subject: 'offer', text: 'offer' }) },
-};
 const origin = 'https://survey.invalid';
 export const digest = (code: string) =>
   createHash('sha256')
@@ -106,7 +99,6 @@ export function setup(
   const settings = {
     version,
     template: { ...fakeTemplate },
-    notices: fakeNotices,
     ceiling: 2000,
     now: () => now,
     send: async (url: string, init: RequestInit) => {

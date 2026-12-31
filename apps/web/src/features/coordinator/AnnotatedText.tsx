@@ -1,7 +1,19 @@
+import { onScreen } from './coordinator-id.ts';
 import { MessageSquarePlus } from 'lucide-react';
 import { flushSync } from 'react-dom';
-import { type ReactNode, type RefObject, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
+import {
+  type ReactNode,
+  type RefObject,
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useMediaQuery, WIDE_SCREEN } from '@/components/use-media-query.ts';
+import { FileShown } from '@/features/files/KeptFiles.tsx';
 import { useNow } from '@/features/workbench/use-now.ts';
 import type { CoordinatorAttachment } from '@/lib/api/types.ts';
 import {
@@ -25,7 +37,8 @@ import './annotations.css';
 // The text of a Markdown Artifact in the viewer, or of a Markdown file that came along with one, with what the user
 // says of it (kb/docs/coordinator/ui/02-work.md「写意见」). A passage selected gets a button under it, never the box at once: the viewer is for reading and copying
 // too. On the desktop the box opens at the passage, on the phone it is a sheet. The list of them all is the viewer's
-// (AnnotationPanel.tsx), which goes to a passage through `onText`.
+// (AnnotationPanel.tsx), which goes to a passage through `onText`. Kept out of sight (features/files/KeptFiles.tsx) it
+// hears and says nothing.
 
 /** What is open: a passage being written on, or an annotation that was pressed. */
 type Opened = { kind: 'new'; passage: Placed; spot: Spot } | { kind: 'held'; id: string; spot: Spot };
@@ -79,6 +92,17 @@ export function AnnotatedText({
     setSelected(null);
   };
 
+  const shown = useContext(FileShown);
+  // What was written is saved by then, and the phone's sheet lies over whatever is shown.
+  const putAway = useEffectEvent(() => {
+    open(null);
+    letGo();
+  });
+  useLayoutEffect(() => {
+    if (shown) library.current?.measure();
+    else putAway();
+  }, [shown]);
+
   const onSelect = useEffectEvent((passage: Placed | undefined) => {
     if (passage && opened) {
       if (unsaved.current !== null || !wide) return library.current?.release();
@@ -124,7 +148,8 @@ export function AnnotatedText({
     [text, sent, placed, annotations, file],
   );
   const writing = opened?.kind === 'new' ? opened.passage : undefined;
-  useEffect(() => {
+  // There before the list is given the way to them (`onText`).
+  useLayoutEffect(() => {
     library.current?.show(writing ? [...marks, { ...writing, id: NEW, kind: 'new' }] : marks);
   }, [marks, writing]);
   const forward = opened?.kind === 'held' ? opened.id : lit;
@@ -160,6 +185,7 @@ export function AnnotatedText({
     else if (wide) letGo();
   });
   useEffect(() => {
+    if (!shown) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const press = (event: PointerEvent) => event.target instanceof Element && onPress(event.target);
     const selection = () => {
@@ -173,9 +199,10 @@ export function AnnotatedText({
       document.removeEventListener('pointerdown', press, true);
       document.removeEventListener('selectionchange', selection);
     };
-  }, []);
+  }, [shown]);
 
   useEffect(() => {
+    if (!shown) return;
     escape.current = () => {
       // The box takes its own Esc.
       if (document.activeElement?.closest('.an-editor')) return true;
@@ -197,7 +224,7 @@ export function AnnotatedText({
       letGo();
       if (passage && spot) open({ kind: 'new', passage, spot });
     });
-    document.querySelector<HTMLElement>('.an-editor textarea[data-new]')?.focus();
+    onScreen('.an-editor textarea[data-new]')?.focus();
   };
   const jump = (id: string) => {
     if (unsaved.current === null) open(null);
@@ -205,11 +232,12 @@ export function AnnotatedText({
     setLit(id);
   };
   const toPassage = useStable(jump);
-  useEffect(() => {
-    if (text === undefined) return;
+  // Before it is drawn: on a phone what to check stands over the file while there is no text to stand in.
+  useLayoutEffect(() => {
+    if (!shown || text === undefined) return;
     onText({ file, unplaced, jump: toPassage });
     return () => onText(null);
-  }, [text, file, unplaced, toPassage, onText]);
+  }, [shown, text, file, unplaced, toPassage, onText]);
 
   const boxed = opened && content(opened, annotating, now);
   const editor = boxed && (

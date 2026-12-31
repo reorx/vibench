@@ -16,7 +16,7 @@ import {
 import { spawnClaude } from './agents/claude/process.ts';
 import { claudeEnvironment } from './agents/claude/proxy.ts';
 import { agentEnvironment } from './agents/environment.ts';
-import { accessSync, constants as fsConstants, mkdirSync, statSync } from 'node:fs';
+import { accessSync, constants as fsConstants, mkdirSync, rmSync, statSync } from 'node:fs';
 
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -50,7 +50,7 @@ import {
   worktreeStatus,
 } from './commands/worktree.ts';
 import { resolveClaudePath, type Config } from './config.ts';
-import { selfUpdate } from './self-update.ts';
+import { lastDownloadFailure, selfUpdate, updateMarker } from './self-update.ts';
 import { Connection, DEFAULT_TIMING, type Timing } from './connection.ts';
 import { CommandError } from './errors.ts';
 import type { Logger } from './log.ts';
@@ -71,12 +71,14 @@ import {
   type PrivacyOptions,
 } from './privacy.ts';
 import { HerdrBridge } from './herdr/bridge.ts';
+import type { TerminalEnvironment } from './agents/terminal-environment.ts';
 
 export { FatalError, type Timing } from './connection.ts';
 
 export { VERSION };
 
 export interface DispatcherDeps {
+  terminal?: TerminalEnvironment;
   perf?: DevicePerformance;
   driver: AgentDriver;
   guard?: ClaudeGuard;
@@ -122,6 +124,7 @@ export class Dispatcher {
   private readonly mac: boolean;
   private claudeAuthReapFailed = false;
   private readonly drivers: DriverRegistry;
+  private readonly terminal?: TerminalEnvironment;
   /** The checks of the Agents (agent.inspect, agent.version): ended too when the connection they answer on is lost. */
   private readonly inspections = new Map<AbortController, Promise<unknown>>();
   /** One at a time for each Agent. A lost connection leaves them running: half an update is worse than no answer. */
@@ -141,6 +144,7 @@ export class Dispatcher {
     deps: DispatcherDeps,
   ) {
     this.log = deps.log;
+    this.terminal = deps.terminal;
     this.perf = deps.perf;
     // A state_dir that cannot be used is a failed start (决定 31), as the event store's load made it before B10: the
     // device store, the process records and the auth files all live there.
@@ -194,6 +198,9 @@ export class Dispatcher {
                 serverUrl: config.serverUrl,
                 reason,
                 executable: process.execPath,
+                claudeProxy: config.claudeProxy,
+                onAttempt: (route) =>
+                  this.log.info('self-update download', { route: route === 'proxy' ? 'claude_proxy' : route }),
                 stateDir: config.stateDir,
               });
               this.log.info('self-update', { outcome });
@@ -205,6 +212,11 @@ export class Dispatcher {
           return this.hello();
         },
         ready: (welcome) => {
+          try {
+            rmSync(updateMarker(config.stateDir), { force: true });
+          } catch {
+            this.log.warn('could not clear self-update backoff');
+          }
           this.perf?.startup.step('align');
           this.connection.send({ kind: 'claude.guard', guard: this.guard.snapshot });
           if (this.herdr) this.connection.send(this.herdr.latest);
@@ -213,7 +225,7 @@ export class Dispatcher {
           this.device?.welcome(welcome);
           if (!this.device?.available) this.perf?.startup.finish();
         },
-        message: (message, received) => this.onMessage(message, received),
+        message: (message, received, started) => this.onMessage(message, received, started),
         invalid: (frame, problem) => this.onInvalid(frame, problem),
         lost: () => {
           void this.herdr
@@ -277,6 +289,7 @@ export class Dispatcher {
       await this.connection.run();
     } finally {
       this.guard.close();
+      this.terminal?.cancel();
       await this.probes.stop();
       await this.monitor.stop();
       await this.stopHerdr();
@@ -287,6 +300,7 @@ export class Dispatcher {
       // Also when run ends with a fatal error, which does not go through shutdown: no port left listening.
       await this.mcpRelay.stop();
       await this.perf?.close();
+      await this.terminal?.close();
     }
   }
 
@@ -296,6 +310,7 @@ export class Dispatcher {
    */
   async shutdown(): Promise<void> {
     this.stopping = true;
+    this.terminal?.cancel();
     this.folders.stop();
     this.dialog.stop();
     await this.probes.stop();
@@ -359,6 +374,7 @@ export class Dispatcher {
       },
       log,
       runner: {
+        terminal: this.terminal,
         drivers: this.drivers,
         guard: this.guard,
         log,
@@ -412,29 +428,40 @@ export class Dispatcher {
         return undefined;
       }),
     ]);
+    let downloadFailed;
+    try {
+      downloadFailed = lastDownloadFailure(this.config.stateDir);
+    } catch {
+      this.log.warn('could not read self-update backoff');
+    }
     if (!claude) this.log.warn('claude not found; set claude_path in the config');
     return {
       kind: 'hello',
       protocolVersion: PROTOCOL_VERSION,
       claudeGuard: this.guard.snapshot,
       ...(this.herdr && { herdr: this.herdr.status }),
-      dispatcher: { ...dispatcherIdentity(this.config, this.sshPublicKey), version: VERSION, ...(boot && { boot }) },
+      dispatcher: {
+        ...dispatcherIdentity(this.config, this.sshPublicKey),
+        version: VERSION,
+        downloadFailed,
+        ...(boot && { boot }),
+      },
       ...(claude && { claude }),
       ...(this.device?.hello() ?? { sessionsStore: { state: 'unavailable', reason: 'not_started' }, sync: [] }),
     };
   }
 
-  private onMessage(message: Command | SessionsDownMessage, received: number) {
-    if (message.kind === 'command') return void this.answer(message, received);
+  private onMessage(message: Command | SessionsDownMessage, received: number, started: number) {
+    if (message.kind === 'command') return void this.answer(message, received, started);
     if (this.perf) this.perf.sessions(() => this.device?.receive(message));
     else this.device?.receive(message);
   }
 
-  private async answer(command: Command, received: number) {
+  private async answer(command: Command, received: number, started: number) {
     const auth = command.name === 'agent.inspect' ? command.payload.claudeAuth : undefined;
     const redact = credentialsRedactor(command.payload);
     this.log.debug('command', { id: redact(command.id), name: command.name, ...(auth && { authMode: auth.mode }) });
-    const finish = this.perf?.begin(command, received);
+    const finish = this.perf?.begin(command, received, started);
     const start = performance.now();
     const result: Result = await this.execute(command).then(
       (payload) => ({ kind: 'result', id: command.id, name: command.name, ok: true, payload }) as Result,
@@ -516,13 +543,16 @@ export class Dispatcher {
       case 'permission.request':
         return this.probes.request(command.payload);
       case 'device.check':
+        if (this.terminal) await this.terminal.ready;
         return deviceCheck(command.payload, this.config);
       case 'agent.inspect': {
         const { agent, claudeAuth } = command.payload;
         const driver = this.drivers.get(agent);
-        return this.checkAgent(agent, 'inspection', this.deadlines.inspectMs, (signal) =>
-          driver.inspect(signal, claudeAuth && { claudeAuth }),
-        );
+        return this.checkAgent(agent, 'inspection', this.deadlines.inspectMs, async (signal) => {
+          if (this.terminal) await this.terminal.ready;
+          signal.throwIfAborted();
+          return driver.inspect(signal, claudeAuth && { claudeAuth });
+        });
       }
       case 'agent.version': {
         const driver = this.drivers.get(command.payload.agent);

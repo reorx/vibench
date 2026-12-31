@@ -33,15 +33,20 @@ const SETTLE_LIMIT_MS = 5000;
 
 /** What a page shows once it has its content, not a stand-in. In the page: `document` is its own. */
 export const SHOWN = {
-  home: `location.pathname === '/' && document.querySelector('.home .rows .row, .dk-execution .rows a.row') !== null`,
+  // The phone's list, and the one before 2026-12-29; the desktop's sidebar with the page's own numbers beside it; and the desktop's list before the
+  // sidebar (2026-12-29), for `--compare`.
+  home: `location.pathname === '/' && (document.querySelector('.ph-list .sb-hit, .home .rows .row, .dk-execution .rows a.row') !== null
+    || document.querySelector('.sb-list .sb-hit') !== null && document.querySelector('.dk-panel .dk-scroll a') !== null)`,
   work: (id: string) =>
-    `location.pathname.endsWith(${JSON.stringify(id)}) && document.querySelector('[data-block]') !== null`,
+    `location.pathname.endsWith(${JSON.stringify(id)}) && !window.bench.leaving?.getClientRects().length
+      && [...document.querySelectorAll('[data-block]')].some(block => block.getClientRects().length)`,
 };
 
 interface Instruments {
   long: number[];
   keys: number[];
   pressed: number;
+  leaving?: Element;
   until(shown: string, from: number): Promise<{ ms: number; elements: number }>;
   pass(ms: number): void;
 }
@@ -202,10 +207,25 @@ export class BenchPage {
     }
   }
 
+  /** The address can change while the previous Thread is still the only visible one. */
+  async sidebar(id: string): Promise<number> {
+    await this.page.locator('.th-scroll:visible').evaluate((thread) => {
+      window.bench.leaving = thread;
+    });
+    try {
+      await this.page.locator('a.sb-hit[href="/coordinators/' + id + '"]').click();
+      return (await this.until(SHOWN.work(id), await this.page.evaluate(() => window.bench.pressed))).ms;
+    } finally {
+      await this.page.evaluate(() => {
+        delete window.bench.leaving;
+      });
+    }
+  }
+
   /** Presses what the pointer is on or the finger touches, and waits from that press until `shown`. */
   async press(find: { id: string; title: string }, touch: boolean, shown: string): Promise<number> {
     const named = this.page.locator('button.row').filter({ has: this.page.getByText(find.title, { exact: true }) });
-    const row = this.page.locator(`a.row[href*="${find.id}"]`).or(named).first();
+    const row = this.page.locator(`a:is(.row, .sb-hit)[href*="${find.id}"]`).or(named).first();
     if (touch) await row.tap();
     else {
       // A hand gets there before it presses.

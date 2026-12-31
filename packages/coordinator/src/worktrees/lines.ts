@@ -1,4 +1,5 @@
 import type { WorktreeGit, WorktreeLine, WorktreeParty } from '@vibench/prompts';
+import { coordinatorRow } from '../context.ts';
 import type { Tx } from '../host.ts';
 import type { WorktreeRow } from '../schema.ts';
 import { relatedUses, worktreeId } from './records.ts';
@@ -20,6 +21,7 @@ export const partyOf = ({ worker, coordinatorId, coordinator }: RelatedUse, read
 });
 
 export function worktreeLines(tx: Tx, reader: string, rows: readonly WorktreeRow[]): WorktreeLine[] {
+  const project = coordinatorRow(tx, reader)?.cwd;
   const related = relatedUses(tx, rows);
   return rows.map((row) => {
     const uses = related.get(worktreeId(row))!;
@@ -31,9 +33,13 @@ export function worktreeLines(tx: Tx, reader: string, rows: readonly WorktreeRow
     return {
       ...row,
       ...gitOf(row),
+      repo: row.repoPath === project ? undefined : row.repoPath,
       madeBy: { ...partyOf(madeBy, reader), who: row.createdBy },
       usedBy: [...users.values()].map((use) => partyOf(use, reader)),
-      recycled: row.recycledAt === null ? null : { at: row.recycledAt, branchDeleted: !!row.branchDeleted, preservedPath: row.preservedPath },
+      recycled:
+        row.recycledAt === null
+          ? null
+          : { at: row.recycledAt, branchDeleted: !!row.branchDeleted, preservedPath: row.preservedPath },
     };
   });
 }
@@ -55,7 +61,8 @@ export interface WorkerWorktree {
 /** cwd: where the session runs. The name can be of another directory by now (existing): that of the session is gone. */
 export function workerWorktree(row: WorktreeRow, cwd: string): WorkerWorktree {
   const { name, branch, target, observation: seen, observedAt } = row;
-  const state = row.recycledAt !== null || row.path !== cwd ? 'recycled' : seen?.exists === false ? 'missing' : 'active';
+  const state =
+    row.recycledAt !== null || row.path !== cwd ? 'recycled' : seen?.exists === false ? 'missing' : 'active';
   // To git a branch nobody committed on is merged; what was on one taken on is not known.
   const untouched = !row.adopted && seen?.ahead === 0 && seen.head?.commit === row.baseCommit;
   const { ahead = null, dirty = null, integrated = null } = seen ?? {};

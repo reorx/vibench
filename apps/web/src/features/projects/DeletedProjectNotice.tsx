@@ -12,7 +12,7 @@ export function DeletedProjectNotice({ projectId }: { projectId: string | undefi
       // The class: a row of its own under the head of the Thread (setup-guide.css).
       className="deleted-project shrink-0 border-b border-[#ecdcb8] bg-[#fdf6e4] px-4 py-2 text-[13px] leading-5 text-[#6b4a00] dark:border-[#4a3d20] dark:bg-[#2c2618] dark:text-[#e6cf9a]"
     >
-      这个 Project 已经删除，这里只能看。
+      这个项目已经删除，这里只能看。
       <Link to={paths.projects({ deleted: project.id })} className="ml-1 underline underline-offset-4">
         去恢复
       </Link>

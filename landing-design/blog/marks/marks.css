@@ -17,20 +17,6 @@
 .pane.cut-right { -webkit-mask-image: linear-gradient(var(--a), #000 18px, #000 calc(100% - 18px), var(--b)), linear-gradient(90deg, #000 calc(100% - 22px), transparent); mask-image: linear-gradient(var(--a), #000 18px, #000 calc(100% - 18px), var(--b)), linear-gradient(90deg, #000 calc(100% - 22px), transparent); -webkit-mask-composite: source-in; mask-composite: intersect; }
 .marks { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 .marks text { font-family: Yozai, 'Kaiti SC', cursive; letter-spacing: 0.01em; }
-.watch, .hit { fill: transparent; }
-.hit { pointer-events: all; }
-/* 指着一句话，图上只留它说的那一块 */
-.veil { fill: var(--paper); opacity: 0; transition: opacity 0.18s; }
-.say { transition: opacity 0.18s; }
-@media (hover: hover) {
-  .say:hover .veil { opacity: 0.74; }
-  .marks:has(.hit:hover) .say:not(:hover) { opacity: 0.16; }
-}
-/* 等着题目送过来的那一张 */
-.pane.waits { transition: opacity 0.5s; }
-.pane.waits.empty { opacity: 0.12; }
-.flyer { position: absolute; overflow: hidden; border-radius: 8px; background: #f1f1f1; box-shadow: 0 10px 34px oklch(0.23 0.022 215 / 0.3); z-index: 1; }
-.flyer img { position: absolute; max-width: none; height: auto; }
 /* 话已经写在图上，图注留给读屏 */
 .marked figcaption { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .film { cursor: pointer; }
@@ -43,9 +29,5 @@
   .lp .prose > figure.marked { --w: 100%; margin-left: 0; }
   .on-wide { display: none; }
   .on-phone { display: grid; gap: 26px; }
-  .film .play { height: 48px; font-size: 16px; top: 34%; }
-}
-@media print {
-  .draw { stroke-dashoffset: 0 !important; }
-  .pane.waits.empty { opacity: 1; }
+  .film .play { height: 48px; font-size: 16px; top: 47%; }
 }

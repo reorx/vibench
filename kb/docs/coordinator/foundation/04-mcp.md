@@ -21,7 +21,7 @@ Agent 找 Coordinator 的唯一入口。一个 MCP 服务，管所有的 Coordin
 ```
 
 - 地址在启动会话时交给 Agent。它的每次调用因此都落在这一个 Coordinator 里。
-- **Router 和每个 Worker 都连。** `advisor` 是 Worker 的一种，走 worker 的地址。
+- **Router 和每个 Worker 都连。**
 - **请求头里带一个凭据**（`tech-design-1.md` D211）：由这条 session 的 ID 推出，启动会话时和地址一起交给 Agent，Server 不用存。
 - **是谁在调，按凭据里的 session ID 查登记**（D220）：它是这个 Coordinator 的 Router 现在的那条 session，还是哪个 `active` 的 Worker 现在的那条。给它哪些工具按登记的 role 和开关派发。
 - 地址说的是「哪个 Coordinator、Router 还是哪个 Worker」，用来把请求送到地方，也和查到的身份核对：对不上（Router 的地址配了一个 Worker 的 session、名字不同、不是这个 Coordinator 的 session）就拒绝，写明原因。地址里的 `role` 只是给人看的，和登记的不一致时以登记为准，不拒绝。
@@ -34,10 +34,11 @@ Agent 找 Coordinator 的唯一入口。一个 MCP 服务，管所有的 Coordin
 | 给谁 | 工具 |
 |---|---|
 | Router | 开 Worker、给 Worker 发话、打断、归档；`ask_user`（一次放行或新写 1 到 6 题，成一组，D301）和按题取消；`request_review`（请用户审阅 1 到 10 个文件）和 `withdraw_review`；写 Status、Decisions、Flags；建 Task、标 `dropped`、改 Task 的 `status`、加 note；留提醒（`set_reminder`、`cancel_reminder`，D295）；静音一个 Task 或 Flag 的检查（`mute_check`）；建和删 worktree（`create_worktree`、`remove_worktree`，`open_worker` 的 `new_worktree`、`worktree`，见 `06-workspace.md`「worktree」）；看和改这次的配置（`initial_instructions`、`set_preference`），确认后广播全局副本（`broadcast_models`）；读各个 component、Worker 和更早的 entry；按字找 entry（`search`） |
-| 每个 Worker | 读 Status、Tasks、Decisions、Flags、Questions、Artifacts；`propose_questions`（一次 1 到 6 题，接管中拒绝）；`submit_artifact`（`for_user` 写要用户看什么，可省）；`add_task_note`（只能加在交给过它、还没结束的 Task 上，调用时程序检查，D293）；`create_worktree`、`use_worktree`（没有删除的，删是 Router 的事） |
+| deputy | 只用 `answer_questions`、`review_file` 交判断，用 `read_status`、`list`、`read`、`search` 查本 Coordinator 的记录 |
+| 普通 Worker | 读 Status、Tasks、Decisions、Flags、Questions、Artifacts；`propose_questions`（一次 1 到 6 题，接管中拒绝）；`submit_artifact`（`for_user` 写要用户看什么，可省）；`add_task_note`（只能加在交给过它、还没结束的 Task 上，调用时程序检查，D293）；`create_worktree`、`use_worktree`（没有删除的，删是 Router 的事） |
 | 开了 Task 开关的 Worker | 另加：建 Task、标 `dropped`。默认看 role 的 `can_write_tasks`，内置配置里只有 `plan` 开，Router 创建 Worker 时可以覆写 |
-| `full_context` 为真的 Worker | 另加读 entry：`search`、`list` 的 `entries`、读一条的全文。提醒是 Router 自己的，它读不到。内置配置里只有 `advisor` 开 |
-| 每个 Worker（含 `advisor`），`notify_router` 开着时 | `notify_router({message})` 在回合中叫醒 Router，和 Task 开关无关 |
+| `full_context` 为真的 Worker | 另加读 entry：`search`、`list` 的 `entries`、读一条的全文。提醒是 Router 自己的，它读不到。供自定义 role 使用 |
+| 普通 Worker，`notify_router` 开着时 | `notify_router({message})` 在回合中叫醒 Router，和 Task 开关无关 |
 
 - **发话和打断是两个工具。** 要打断之后改派，就调两次；程序保证话在打断之后送到。
 - 给一个正在工作的 Worker 发话，话在回合中送达，它不停（`03-sessions.md`）。
@@ -52,7 +53,7 @@ Agent 找 Coordinator 的唯一入口。一个 MCP 服务，管所有的 Coordin
 
 ## host 提供的 Issue 工具
 
-Server 给 Router 和所有 Worker（含 `advisor`）同一组工具。编号 `#N` 只在当前 Project 里找，范围包括开工时没带的 Issue。建、评论、关掉或重新打开都无需用户确认。
+Server 给 Router 和所有 Worker同一组工具。编号 `#N` 只在当前 Project 里找，范围包括开工时没带的 Issue。建、评论、关掉或重新打开都无需用户确认。
 
 | 工具 | 用途 |
 |---|---|
@@ -71,7 +72,7 @@ Server 给 Router 和所有 Worker（含 `advisor`）同一组工具。编号 `#
 - **在事务外准备文件。** 交 Artifact、读 Issue 材料、生成大段内容的快照、带文件建 Issue 或建、删 worktree 时，可能要等设备。准备好后在写事务里复核调用者。工具拒绝请求时，已做的 Issue 改动会回滚。应记入 Thread 的调用仍会标明被拒绝。
 - **调用在入口处记进 Thread**，各个工具不用自己记：
   - Router 的每次调用记成 `router.call`：工具、参数、返回。
-  - Worker 的写操作（建 Task、标 `dropped`、交 Artifact、建 Issue、评论、改 Issue 状态、建和登记使用 worktree）记成 `worker.call`。它不送给 Router，简报、Status 和 `list entries` 也不列。Router 和 `advisor` 要找时能用 `search` 搜到、按编号读到（2026-12-22 用户同意，Q52；之前只给用户看）：它写下的 Task、Artifact、Issue 评论，Router 本来就读得到。接管期间的也一样。被拒绝的那次没有写下东西，对它们不存在。`add_task_note` 不记，见 [Task 的 notes](09-task.md)。
+  - Worker 的写操作（建 Task、标 `dropped`、交 Artifact、建 Issue、评论、改 Issue 状态、建和登记使用 worktree）记成 `worker.call`。它不送给 Router，简报、Status 和 `list entries` 也不列。Router 和有完整上下文的 Worker 要找时能用 `search` 搜到、按编号读到（2026-12-22 用户同意，Q52；之前只给用户看）：它写下的 Task、Artifact、Issue 评论，Router 本来就读得到。接管期间的也一样。被拒绝的那次没有写下东西，对它们不存在。`add_task_note` 不记，见 [Task 的 notes](09-task.md)。
   - `notify_router` 成功记 `worker.message`（`act`）。Worker 的 `message_worker` 只接受 `name` 和 `message`，成功记 `worker.message`（`info`），拒绝不留消息。两者不另记 `worker.call`。
   - Worker 的读取不记。
 

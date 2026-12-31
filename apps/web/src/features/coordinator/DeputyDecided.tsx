@@ -3,8 +3,10 @@ import { Popover } from 'radix-ui';
 import { type RefObject, useContext, useEffect, useRef, useState } from 'react';
 import type { CoordinatorQuestion } from '../../lib/api/types.ts';
 import { answerWords, changeable, closedWords, deputyDecided } from '../../lib/coordinator-question.ts';
-import { ChangeQuestion } from './parts.tsx';
+import type { WorkerView } from '../../lib/coordinator-view.ts';
+import { ChangeQuestion, Inline } from './parts.tsx';
 import { PhoneSheet } from './PhoneSheet.tsx';
+import { Unsure } from './QuestionCard.tsx';
 import type { MobileWork } from './use-mobile-work.ts';
 import './deputy.css';
 
@@ -42,6 +44,7 @@ function useDecided({ questions, seen }: Props) {
 
 const title = (count: number) => `deputy 替你定了 ${count} 题`;
 const ORDER = '最没把握的在前';
+const NO_WORKERS: readonly WorkerView[] = [];
 
 export function DeputyDecided({ box, ...props }: Props & { box: RefObject<HTMLElement | null> }) {
   const { listed, opened, open, close } = useDecided(props);
@@ -144,8 +147,13 @@ function Rows({ questions, onChange }: { questions: readonly CoordinatorQuestion
             <span className="dd-q">{question.question}</span>
             <span className="dd-a">
               {changeable(question) ? answerWords(question, question.answer!) : closedWords(question, false)}
+              <Unsure question={question} />
             </span>
-            {question.deputy?.why ? <span className="dd-why">{question.deputy.why}</span> : null}
+            {question.deputy?.why ? (
+              <span className="dd-why">
+                <Inline text={question.deputy.why} workers={NO_WORKERS} />
+              </span>
+            ) : null}
           </span>
           {change && changeable(question) ? (
             <button

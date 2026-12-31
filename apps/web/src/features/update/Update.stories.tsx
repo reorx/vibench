@@ -1,9 +1,10 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { expect, waitFor, within } from 'storybook/test';
 import { AppLayout } from '@/app/AppLayout.tsx';
+import { paths } from '@/app/paths.ts';
 import { tellUpdate } from '@/storybook/fake-server/update.ts';
 import { server } from '@/storybook/runtime.ts';
-import { ENDS, UPDATE_SCENES, type UpdateScene } from '@/storybook/scenes/update.ts';
+import { ENDS, HOME, UPDATE_SCENES, type UpdateScene } from '@/storybook/scenes/update.ts';
 import { arrange, fits, place, says } from '@/storybook/update-page.ts';
 
 // The update of Vibench in each shape a page gives it (kb/plans/2026-12-23-in-app-update/pages.md; what each shows is in
@@ -29,7 +30,8 @@ const on = (screen: 'desktop' | 'phone', scene: UpdateScene): Story => ({
   },
 });
 const desktop = (scene: UpdateScene) => on('desktop', scene);
-const phone = (scene: UpdateScene) => on('phone', scene);
+/** The card is on the home page, which has an address of its own on a phone. */
+const phone = (scene: UpdateScene) => on('phone', scene.url === HOME ? { ...scene, url: paths.phoneHome() } : scene);
 const S = UPDATE_SCENES;
 
 export const NewVersion: Story = { name: '有新版：首页的卡片', ...desktop(S.newVersion) };

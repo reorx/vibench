@@ -1,23 +1,25 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
-import { useCoordinatorList } from '@/app/coordinator-queries.ts';
 import { paths } from '@/app/paths.ts';
 import { operations } from '@/lib/page-operations.ts';
-import { useStreamState } from '@/app/queries.ts';
+import { useDeckAttentionSelection, useStreamState } from '@/app/queries.ts';
 import type { CoordinatorDetail } from '@/lib/api/types.ts';
 import {
   advanceRound,
-  fullAttention,
-  mobileInbox,
+  heldRound,
+  localItems,
   type MobileRound,
   type MobileTarget,
+  startRound,
+  waitItem,
 } from '@/lib/coordinator-mobile.ts';
-import type { CommandKey } from '@/lib/coordinator-mention.ts';
+import { type CommandKey, COMMANDS } from '@/lib/coordinator-mention.ts';
 import { changeable } from '@/lib/coordinator-question.ts';
-import { workSearch } from '@/lib/deck-work.ts';
+import { attentionKey, workSearch } from '@/lib/deck-work.ts';
 import type { BlockRef, ThreadEntry } from '@/lib/coordinator-thread.ts';
-import { useMobileInbox } from './MobileInbox.tsx';
+import { openWait, readSidebarView, waitOrder } from '@/lib/sidebar-list.ts';
 import { useStable } from './stable.ts';
+import { useStepBack } from './use-step-back.ts';
 
 type Surface =
   | 'global'
@@ -42,59 +44,49 @@ type Surface =
   | 'history'
   /** The 「命令」 menu over the input. */
   | 'commands'
+  /** The card of Autopilot, opened from that menu. */
+  | 'autopilot'
   /** 「搜索消息」, from the title menu or the tag back to its results. */
   | 'search'
   /** 「会话详情」, over the title menu or the Worker's card. */
   | 'makeup'
   | 'issue';
 interface EntryState {
+  /** Whether the entry before is the page it was come to from. */
   fromHome?: boolean;
   deck?: { projectId: string | null };
   round?: MobileRound;
   layers?: Surface[];
 }
 
-/** How many entries back the home page is; null: the page was come to by its address alone. */
+/** How many entries back the page is that it was come to from; null: it was come to by its address alone. */
 export function stepsHome(state: unknown): number | null {
-  const { round, fromHome, layers = [] } = (state ?? {}) as EntryState;
-  return round || fromHome ? layers.length + 1 : null;
+  const { round, fromHome = !!round, layers = [] } = (state ?? {}) as EntryState;
+  return fromHome ? layers.length + 1 : null;
 }
 
 /** The command whose window is open: on top, or under its history. */
 export function commandLayer(layers: readonly Surface[]): CommandKey | null {
   const layer = layers.at(-1) === 'history' ? layers.at(-2) : layers.at(-1);
-  return layer === 'recap' || layer === 'overview' || layer === 'broadcast_model' ? layer : null;
+  return COMMANDS.find(({ key }) => key === layer)?.key ?? null;
 }
 
 /** One browser entry per surface, one work entry for the entire round. No draft or message in history. */
 export function useMobileWork(
   phone: boolean,
   detail: CoordinatorDetail,
-  names: Map<string, string>,
-  now: Date,
+  projectName: string,
   blocks: readonly BlockRef[],
 ) {
   const location = useLocation();
   const navigate = useNavigate();
   const params = new URLSearchParams(location.search);
-  const { round, fromHome, deck, layers = [] } = (location.state ?? {}) as EntryState;
+  const { fromHome, deck, layers = [] } = (location.state ?? {}) as EntryState;
+  const round = heldRound(location.state);
   const top = layers.at(-1);
   const summary = detail.summary;
   const id = summary.id;
   const base = paths.coordinator(id);
-  // Read only on the phone's round; elsewhere every push of a Coordinator would draw the work page again.
-  const list = useCoordinatorList(phone && !!round, false, phone && !!round);
-  const inbox = useMobileInbox(phone && round ? list.data : undefined, names, now);
-  // Re-entering a round (or a push replacing a clipped row) must reconcile all its keys.
-  // Only the home page requires an explicit expansion. A failed refresh waits for a tap.
-  const expansion = JSON.stringify(inbox.missing.map((key) => [key, list.data?.stamps[key]]));
-  const requested = useRef('');
-  useEffect(() => {
-    if (!inbox.missing.length) requested.current = '';
-    if (!inbox.missing.length || inbox.loading || inbox.error || requested.current === expansion) return;
-    requested.current = expansion;
-    inbox.expand();
-  }, [expansion, inbox]);
   const connected = useStreamState() === 'open';
   const [boundary, setBoundary] = useState(detail.readSeq);
   const [readFailure, setReadFailure] = useState('');
@@ -147,17 +139,8 @@ export function useMobileWork(
     if (seeding) early.current = { at: here, run };
     return !!seeding;
   };
-  // The entry already being left. It stays drawn until the browser has gone back, and a second press on it must
-  // not take the entry below away too.
-  const left = useRef<string | null>(null);
-  const back = (steps: number) => {
-    if (left.current === location.key) return false;
-    left.current = location.key;
-    void navigate(-steps);
-    return true;
-  };
+  const back = useStepBack();
   useLayoutEffect(() => {
-    if (left.current !== location.key) left.current = null;
     if (top && early.current) {
       const { at, run } = early.current;
       early.current = null;
@@ -250,6 +233,7 @@ export function useMobileWork(
       name ? 'worker' : 'workers',
       (next) => {
         next.delete('issue');
+        next.delete('turn');
         if (name) next.set('worker', name);
         else next.delete('worker');
         if (name && session) next.set('workerSession', String(session));
@@ -258,7 +242,7 @@ export function useMobileWork(
       replace || !name || layer === 'worker',
     );
   };
-  const local = mobileInbox([{ ...summary, attention: fullAttention(detail) }], names, now).items;
+  const local = localItems(detail, projectName);
   // needsUser goes away as soon as a retry starts. Only the original batch can settle this stop.
   const { currentBlock, needsUser } = detail.router;
   const [stopped, setStopped] = useState<number | null>(null);
@@ -266,15 +250,31 @@ export function useMobileWork(
   const recovered = stopped !== null && blocks.some((b) => b.n === stopped && b.state === 'done');
   const recovering = stopped !== null && !recovered && summary.state === 'open';
   const blocked = needsUser || recovering;
-  // The list hears of an answer later than this page does.
-  const listed = inbox.items.filter((item) => item.coordinator !== id || local.some(({ key }) => key === item.key));
-  const next = round && advanceRound(round, listed);
-  const following = next && listed.find((item) => item.key === next.current);
+  // Not come to from 「待处理」 (a notification, the other list): what is dealt with here leads on to the rest all the
+  // same, in the order that list has.
+  const [begun, setBegun] = useState<MobileRound | null>(null);
+  const way = round ?? begun;
+  // Only the next item's details are shown. Changes elsewhere in the list need not draw this page.
+  const list = useDeckAttentionSelection(null, phone, ({ rows }) => {
+    const begins = !way && phone && local.some(({ kind }) => kind !== 'reply') ? rows : undefined;
+    // The list hears of an answer later than this page does.
+    const own = new Set(local.map(({ key }) => key));
+    const listed = way ? rows.filter((row) => row.coordinatorId !== id || own.has(attentionKey(row))) : [];
+    const next = way && advanceRound(way, listed);
+    const nextRow = next && listed.find((row) => attentionKey(row) === next.current);
+    const following = nextRow && waitItem(nextRow);
+    const skipped = way ? listed.filter((row) => way.skipped.includes(attentionKey(row))).length : 0;
+    return { begins, next, following, skipped };
+  });
+  const { begins, next, following, skipped = 0 } = list.data ?? {};
+  const first = begins && openWait(begins, id, params);
+  if (first) setBegun(startRound(waitOrder(begins, readSidebarView(window).waits), attentionKey(first)));
   const proceed = () => {
     if (following)
       void navigate(paths.coordinator(following.coordinator, { target: following.target }), {
         replace: true,
-        state: { round: next },
+        // Said outright: a round of its own says nothing of the entry before.
+        state: { round: next, fromHome: fromHome ?? !!round, deck },
       });
     else home();
   };
@@ -328,9 +328,11 @@ export function useMobileWork(
               item !== 'record' &&
               item !== 'recap' &&
               item !== 'overview' &&
+              item !== 'btw' &&
               item !== 'broadcast_model' &&
               item !== 'history' &&
               item !== 'commands' &&
+              item !== 'autopilot' &&
               item !== 'decided' &&
               item !== 'search' &&
               item !== 'makeup' &&
@@ -359,7 +361,9 @@ export function useMobileWork(
         q,
         local,
         round,
-        inbox,
+        /** There is somewhere to go from here once nothing here waits. */
+        onWay: way !== null,
+        skipped,
         recovering,
         recovered,
         blocked,

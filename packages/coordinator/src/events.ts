@@ -6,9 +6,11 @@ import { crdWorkerSessions } from './schema.ts';
 import { markTurnSeen, type NewEntry, noticeText, recordNotice, takeSettlingRefused } from './store.ts';
 import { deputyStopped } from './workers/deputy.ts';
 import { isCurrent } from './workers/registry.ts';
-import { recordWorkerFailure, workerEventEntry } from './workers/events.ts';
+import { inputEntries, recordWorkerFailure, workerEventEntry } from './workers/events.ts';
 import { workerRow } from './workers/sessions.ts';
 import { switchWorkerSession } from './workers/switch.ts';
+import { isBtw } from './components/btw.ts';
+import { failBtw } from './control/btw.ts';
 import { isDeputy } from './components/deputy.ts';
 import { appendEntry } from './control/thread.ts';
 import type { Tx } from './host.ts';
@@ -37,9 +39,24 @@ export function onSessionEvent(
       if (event.kind === 'turn_ended') markTurnSeen(tx, event.sessionId, event.turn);
       if (!isCurrent(tx, coordinatorId, name, event.sessionId)) return;
       // Counted while the Coordinator is ended too: the input path counts from the facts only what no event did.
-      const failStreak = recordWorkerFailure(tx, worker, event, sessions.get(event.sessionId, tx));
+      const row = workerRow(tx, coordinatorId, name)!;
+      const btw = isBtw(row);
+      const failStreak = btw ? null : recordWorkerFailure(tx, worker, event, sessions.get(event.sessionId, tx));
       const coordinator = coordinatorRow(tx, coordinatorId);
       if (coordinator?.status !== 'open') return;
+      if (btw && event.kind !== 'turn_ended') {
+        if (event.kind === 'start_failed') failBtw(ctx, tx, coordinatorId, name, 'start_failed', event.error?.message);
+        else if (event.kind === 'input_failed') {
+          const refs = inputEntries(tx, worker, [event.input]).map(({ ref }) => ref);
+          failBtw(ctx, tx, coordinatorId, name, 'dead', event.error.message, refs);
+        } else if (
+          (event.kind === 'recovery_failed' && !event.retryable) ||
+          (event.kind === 'ended' && event.reason === 'failed' && !event.lastEnd.stopRequested)
+        )
+          failBtw(ctx, tx, coordinatorId, name, 'dead', event.error?.message);
+        ctx.changed(coordinatorId);
+        return;
+      }
       if (event.kind === 'turn_ended') lookAfterTurn(ctx, coordinator, name);
       const failing = failStreak !== null && failStreak >= ctx.limits.workerFailureCap;
       // Below the cap, a new session takes the words the dead session did not get (and names its refusals).
@@ -47,7 +64,7 @@ export function onSessionEvent(
         switchWorkerSession(ctx, tx, coordinatorId, name, { from: event.sessionId, reason: 'dead' });
         return;
       }
-      const deputy = isDeputy(workerRow(tx, coordinatorId, name)!);
+      const deputy = isDeputy(row);
       // Of the deputy only its turns are kept, for the user to read. Whatever goes wrong with it, the Router has nothing
       // to do: the Questions it had are the user's then.
       const entry =

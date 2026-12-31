@@ -8,7 +8,7 @@ import { validate } from '../worker/validate.ts';
 const { chromium }: typeof import('playwright') = createRequire(
   new URL('../../../apps/e2e/package.json', import.meta.url),
 )('playwright');
-const { notices: _notices, mail: _mail, ...withoutNotices } = form as any;
+const { mail: _mail, ...publicForm } = form as any;
 const source = (name: string) => readFileSync(new URL('../../survey/src/' + name, import.meta.url), 'utf8');
 
 test('the published survey entry loads the application and resend form', () => {
@@ -16,6 +16,8 @@ test('the published survey entry loads the application and resend form', () => {
   assert.ok(html.includes('src="./survey.js?v=VERSION"'));
   assert.ok(html.includes('action="/survey/submit"'));
   assert.ok(html.includes('id="resend"'));
+  assert.match(html, /href="#code"/);
+  assert.doesNotMatch(html, /查看申请|验证码/);
   assert.ok(html.includes('href="/#install"'));
 });
 
@@ -30,7 +32,7 @@ test('the full statement fits a phone screen and its close button stays reachabl
     if (pathname === '/survey.js')
       return route.fulfill({
         contentType: 'text/javascript',
-        body: 'const form = ' + JSON.stringify(withoutNotices) + ';\n' + source('page.js') + '\n' + source('status.js'),
+        body: 'const form = ' + JSON.stringify(publicForm) + ';\n' + source('page.js'),
       });
     if (pathname === '/survey.css') return route.fulfill({ contentType: 'text/css', body: source('page.css') });
     return route.fulfill({ json: { state: 'open' } });
@@ -64,7 +66,7 @@ test('survey requires consent, preserves corrections and never reports delivery 
     if (pathname === '/survey.js')
       return route.fulfill({
         contentType: 'text/javascript',
-        body: 'const form = ' + JSON.stringify(withoutNotices) + ';\n' + source('page.js') + '\n' + source('status.js'),
+        body: 'const form = ' + JSON.stringify(publicForm) + ';\n' + source('page.js'),
       });
     if (request.method() !== 'POST') return route.abort();
     if (pathname === '/survey/capacity') return route.fulfill({ json: { state: 'open' } });
@@ -72,7 +74,7 @@ test('survey requires consent, preserves corrections and never reports delivery 
     const status = replies.shift();
     return route.fulfill({ status, ...(status === 400 ? { json: { fields: ['form'] } } : {}) });
   });
-  page.on('pageerror', (error) => console.error('PAGE ERROR', error.message));
+  page.on('pageerror', (error) => assert.fail(error.message));
   await page.goto('https://survey.invalid/survey');
   const consent = page.locator('[name=consent]');
   assert.equal(await consent.count(), 1);
@@ -85,7 +87,7 @@ test('survey requires consent, preserves corrections and never reports delivery 
   );
   assert.equal(
     await page.textContent('#consent span'),
-    '我同意按以上说明使用我的答卷和邮箱，接收验证码、准入码、排队通知、重要的服务通知和维护者的回复。',
+    '我同意按以上说明使用我的答卷和邮箱，接收准入码、重要的服务通知和维护者的回复。',
   );
   assert.ok(form.copy.privacySummary.text.length <= 80, 'summary stays short');
   assert.doesNotMatch(shown, /Resend/);
@@ -97,7 +99,7 @@ test('survey requires consent, preserves corrections and never reports delivery 
   const privacy = await dialog.innerText();
   assert.equal(
     await page.textContent('#storage'),
-    '答卷和邮箱由 Vibench 维护者保管，只有维护者能看到。答卷用来了解大家怎么用 Agent。邮箱只用来处理你的申请和与你联系：发验证码和准入码、安排排队、发送重要的服务通知，以及在需要时就你的留言回复你。邮箱不会公开，不会提供给他人，也不会用来发推广邮件。每个邮箱限一台 Mac。',
+    '答卷和邮箱由 Vibench 维护者保管，只有维护者能看到。答卷用来了解大家怎么用 Agent。邮箱只用来处理你的申请和与你联系：发准入码、发送重要的服务通知，以及在需要时就你的留言回复你。邮箱不会公开，不会提供给他人，也不会用来发推广邮件。每个邮箱限一台 Mac。',
   );
   assert.equal(
     await page.textContent('#delivery'),
@@ -129,10 +131,10 @@ test('survey requires consent, preserves corrections and never reports delivery 
   assert.equal(await page.isVisible('#warning'), true);
   await page.locator('[name=mac][value="1"]').check();
   assert.equal(await page.isVisible('#warning'), false);
-  const email = page.locator('[type=email]');
-  assert.equal(await email.getAttribute('placeholder'), '用于接收邀请码');
+  const email = page.locator('[type=email]:visible');
+  assert.equal(await email.getAttribute('placeholder'), '用于接收准入码');
   await email.fill('first@example.org');
-  const submit = page.locator('button[type=submit]');
+  const submit = page.locator('button[type=submit]:visible');
   await submit.click();
   assert.equal(await page.locator(':focus').getAttribute('name'), 'personal_agents');
   const choice = (name: string, value: string) => page.locator('input[name=' + name + '][value="' + value + '"]');
@@ -185,12 +187,13 @@ test('survey requires consent, preserves corrections and never reports delivery 
   const resend = page.locator('#resend');
   await click(resend, /太频繁/);
   await click(resend, /暂停/);
-  await click(resend, /已收到重发请求/);
+  await click(resend, /已收到请求/);
   assert.match(form.copy.requested.text, /vb_.*升级到最新版/);
   for (const request of requests.slice(3))
     assert.deepEqual(request, { path: '/survey/resend', body: { email: 'first@example.org' } });
   assert.doesNotMatch(await page.innerText('main'), /已发送|已投递|已登记|已兑换|已停用/);
   await page.locator('#retry').click();
+  assert.equal(await email.evaluate(el => el === document.activeElement), true);
   assert.equal(await consent.isChecked(), false);
   await email.fill('second@example.org');
   await consent.check();

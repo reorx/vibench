@@ -11,14 +11,16 @@ import { ARTIFACTS_ID, artifactsWorld } from '@/storybook/scenes/coordinator-art
 import { ASKING_ID, askingWorld } from '@/storybook/scenes/coordinator-questions.ts';
 import { DEPUTY_ID, deputyWorld, judged, overnight } from '@/storybook/scenes/coordinator-deputy.ts';
 import { mobileWorld } from '@/storybook/scenes/coordinator-mobile.ts';
-import { CoordinatorsPage } from './CoordinatorsPage.tsx';
+import { phoneParts } from '@/storybook/phone-parts.ts';
+import { openWaits } from '@/storybook/sidebar-parts.ts';
+import { CoordinatorPage } from './CoordinatorPage.tsx';
 
 const meta = {
   title: 'Coordinator/手机处理',
   id: 'coordinator-mobile-flow',
-  component: CoordinatorsPage,
+  component: CoordinatorPage,
   parameters: { url: paths.coordinators(), world: mobileWorld() },
-} satisfies Meta<typeof CoordinatorsPage>;
+} satisfies Meta<typeof CoordinatorPage>;
 export default meta;
 type Story = StoryObj<typeof meta>;
 
@@ -30,7 +32,7 @@ const back = () => storyRouter.current!.navigate(-1);
 /** Nothing of another Coordinator is offered while something here waits. */
 const noNext = () =>
   expect(
-    within(document.querySelector<HTMLElement>('.mob-actions')!).queryByRole('button', { name: /下一件|回待办/ }),
+    within(document.querySelector<HTMLElement>('.mob-actions')!).queryByRole('button', { name: /下一件|回到列表/ }),
   ).toBeNull();
 const closeFlags = () =>
   playCoordinator(server, 'search', (demo) => ({
@@ -43,9 +45,10 @@ const release = paths.coordinator('release', { target: { kind: 'router' } });
 const site = paths.coordinator('search') + '?worker=fts5-check';
 
 export const Journey: Story = {
-  name: '01–13、15 · 交两题，跟进 F2 到解除，等原批次恢复，读完回待办',
+  name: '01–13、15 · 交两题，跟进 F2 到解除，等原批次恢复，回到列表',
+  beforeEach: openWaits,
   play: async () => {
-    await click(/从第一件开始.*4 件/);
+    await userEvent.click(await phoneParts().wait('中文分词'));
     const panel = await tray();
     const thread = document.querySelector('.th-scroll')!;
     expect(panel.clientHeight).toBeLessThan(window.innerHeight);
@@ -120,10 +123,8 @@ export const Journey: Story = {
     noNext();
     playCoordinator(server, 'release', (demo) => replyAdvance(demo, () => '发布说明已生成。'));
     await body().findByText(/Coordinator 已恢复/);
-    await click(/^前往下一件：.*托管直连/);
-    await body().findByText(/✓ 已读/);
-    await click(/本轮已看完.*回待办/);
-    await body().findByText('没有在等你的事');
+    await click(/本轮已看完.*回到列表/);
+    await body().findByText('没有等你处理的事');
     const entries = coordinatorOf(server, 'search').demo.work.entries;
     expect(entries.filter((e) => e.kind === 'user.answer')).toHaveLength(1);
     expect(entries.find((e) => e.kind === 'user.message' && e.to === 'fts5-check')).toMatchObject({
@@ -146,10 +147,11 @@ function remainingWorld() {
 
 export const Remaining: Story = {
   name: '答完一组，剩下的一组和 Flag 依次直接显示，全部处理完才出现下一件',
+  beforeEach: openWaits,
   parameters: { world: remainingWorld() },
   play: async () => {
     const closed = () => waitFor(() => expect(body().queryByRole('dialog', { name: '答题' })).toBeNull());
-    await click(/从第一件开始/);
+    await userEvent.click(await phoneParts().wait('中文分词'));
     await click('核对答案');
     await click('提交');
     await closed();
@@ -278,6 +280,30 @@ export const Review: Story = {
   },
 };
 
+export const CancelFromReview: Story = {
+  name: '最大化核对时取消一题，最后一题免勾选',
+  parameters: { url: questions },
+  play: async () => {
+    await tray();
+    await click('最大化');
+    await click('核对答案');
+    await userEvent.type(await field('整组补充'), '等演示');
+    await click('取消问题');
+    await userEvent.click(body().getByRole('checkbox', { name: /Q2/ }));
+    await click('确认取消 Q2');
+    await body().findByText('Q2 你已取消');
+    await click('取消问题');
+    await body().findByText('取消 Q3？');
+    expect(body().queryByRole('checkbox')).toBeNull();
+    await body().findByText('整组补充也会删除。');
+    await userEvent.type(await field('取消原因（可选）'), '演示结束');
+    await click('确认取消 Q3');
+    await body().findByText('这组问题已经取消');
+    panelClock.fire();
+    await waitFor(() => expect(body().queryByRole('dialog', { name: '答题' })).toBeNull());
+  },
+};
+
 export const Cancel: Story = {
   name: '首题取消仍能继续，全组取消解释后收起',
   parameters: { url: questions },
@@ -366,7 +392,7 @@ function smallWindowWorld() {
   const demo = world.coordinators!.find((row) => row.id === 'search')!.demo;
   const helper = demo.work.workers.find((row) => row.name === 'fts5-check')!;
   helper.fullContext = true;
-  helper.role = 'advisor';
+  helper.role = 'reader';
   helper.agent = 'codex';
   helper.provider = null;
   helper.model = 'gpt-6.3-astra';
@@ -670,38 +696,38 @@ export const InvalidSession: Story = {
 };
 
 export const EndFromInbox: Story = {
-  name: '在标题菜单确认 End 后回到原来的待办首页',
+  name: '在标题菜单确认 End 后回到原来的列表',
   play: async () => {
-    await button(/从第一件开始/);
+    const row = await phoneParts().row('Issue 全文搜索');
     const key = storyRouter.current!.state.location.key;
-    await click(/^Issue 全文搜索/);
+    await userEvent.click(row);
     await click('Issue 全文搜索 vibench');
     await userEvent.click(await body().findByRole('button', { name: 'End' }));
     await click('End');
-    await button(/从第一件开始/);
+    await phoneParts().tab('Coordinators');
     expect(storyRouter.current!.state.location.key).toBe(key);
   },
 };
 
 export const RetryList: Story = {
-  name: '加载失败后重新读取，点名称再回首页只退一层',
+  name: '列表读不到，说原因，重试；进去再返回只退一层',
   parameters: {
     world: {
       ...mobileWorld(),
-      answers: { listCoordinators: { fail: { status: 500, code: 'internal_error', message: '列表读取失败' } } },
+      answers: { listDeckCoordinators: { fail: { status: 500, code: 'internal_error', message: '列表读取失败' } } },
     },
   },
   play: async () => {
-    await button('再读一次');
-    delete server.world.answers.listCoordinators;
-    await click('再读一次');
-    await button(/从第一件开始/);
+    await body().findByText(/^读不到Coordinator 列表。/);
+    delete server.world.answers.listDeckCoordinators;
+    await click('重试');
+    const row = await phoneParts().row('Issue 全文搜索');
     const key = storyRouter.current!.state.location.key;
-    await click(/^Issue 全文搜索/);
+    await userEvent.click(row);
     // The way back is there before the content, on another button than the page's own.
     await body().findByRole('main', { name: 'Thread' });
-    await click('回待办首页');
-    await button(/从第一件开始/);
+    await click('返回');
+    await phoneParts().row('Issue 全文搜索');
     expect(storyRouter.current!.state.location.key).toBe(key);
   },
 };

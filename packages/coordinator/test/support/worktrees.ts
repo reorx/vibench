@@ -50,6 +50,10 @@ export class FakeWorktrees implements CoordinatorWorktrees {
   }
 
   usable = () => this.git;
+  projectBranch = () => this.current;
+  async validate(_deviceId: string, path: string): Promise<WorktreeAnswer<'repo.validate'>> {
+    return { ok: true, payload: { dir: path, gitRoot: path === '/plain' ? null : path, currentBranch: this.current } };
+  }
 
   /** The next call of a kind answers this instead. */
   fail(kind: Kind, code: string, message = code): void {
@@ -132,6 +136,7 @@ export class FakeWorktrees implements CoordinatorWorktrees {
       mergeBase: known ? 'c0ffee' : null,
       dirty: exists ? directory.dirty : null,
       wouldConflict: known ? false : null,
+      ...(payload.checkOccupancy ? { occupied: null } : {}),
       integrated: known ? branch.ahead === 0 : null,
     };
     return { ok: true, payload: seen };

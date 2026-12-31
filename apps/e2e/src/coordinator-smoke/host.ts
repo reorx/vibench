@@ -172,7 +172,10 @@ export class SmokeHost {
       const spec = modelText(this.choice);
       writeFileSync(
         join(state.root, 'agent-home', '.agents', 'coordinator.yaml'),
-        BUILTIN_PREFERENCE_YAML.replace(/models: \[[^\n]*?\]/g, 'models: [' + spec + ']'),
+        BUILTIN_PREFERENCE_YAML.replace(
+          'roles:\n',
+          'roles:\n  - { name: reader, description: Read project notes, read_only: true, full_context: true, models: [sonnet] }\n',
+        ).replace(/models: \[[^\n]*?\]/g, 'models: [' + spec + ']'),
       );
       const { stdout } = await exec(process.execPath, [stackScript, 'new-repo', 'coordinator-smoke'], {
         cwd: packageDir,

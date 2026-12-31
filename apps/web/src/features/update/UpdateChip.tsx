@@ -7,9 +7,9 @@ import './update.css';
 
 /**
  * How far a download is, and then that it waits for the restart, beside the menu button of every page and beside the way
- * home of a Coordinator's: in words, and not to be put away. Opens the panel. `narrow`: a Coordinator's left column.
+ * home of a Coordinator's on the phone: in words, and not to be put away. Opens the panel.
  */
-export function UpdateChip({ narrow = false }: { narrow?: boolean }) {
+export function UpdateChip() {
   const { view, act } = useUpdateScope();
   const phone = usePhone();
   const { chip } = view;
@@ -25,7 +25,7 @@ export function UpdateChip({ narrow = false }: { narrow?: boolean }) {
         onClick={() => act({ do: 'open' })}
       >
         <Icon aria-hidden className={cn('u-i', chip.busy && 'u-spin')} />
-        {narrow || phone ? (
+        {phone ? (
           <>
             <span className="u-short">{chip.short}</span>
             <span className="u-shortest">{chip.shortest}</span>

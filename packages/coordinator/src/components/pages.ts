@@ -18,7 +18,7 @@ import { artifactId, parseArtifactId } from './artifacts.ts';
 import { kept } from '../kept.ts';
 import { attachmentRows, picturesOf, shotOf } from './attachments.ts';
 import { itemOf, type MessageRef, type Spot } from './message-refs.ts';
-import { commentRefs, doneCalls, entriesAbout, verdictOn } from './reviews.ts';
+import { accepts, commentRefs, doneCalls, entriesAbout, verdictOn } from './reviews.ts';
 
 // Acceptance pages read back (kb/plans/2026-12-21-worker-questions-and-artifact-loop/verification-evidence.md), and
 // plan pages (kb/plans/2026-12-22-plan-page/index.md) in the same way but for who checked one and whose Task's it is.
@@ -81,7 +81,7 @@ export function lastSaid(tx: Tx, id: string, { row, page }: PageVersion): PageSa
     return pages.get(key);
   };
   let standing: (PageSaid & { version: number })[] = [];
-  for (const { seq, at, kind, content } of entriesAbout(tx, id, row.n)) {
+  for (const { seq, at, kind, content } of entriesAbout(tx, id, row.n, true)) {
     if (kind !== 'user.message') continue;
     const verdict = verdictOn(content, row.n);
     const said = commentRefs(content, row.n).filter(({ version }) => version < row.version);
@@ -124,10 +124,10 @@ export function unjudged(tx: Tx, id: string, { row, page }: PageVersion, upTo = 
   const flagged = itemsOf(page, 'needs_user');
   if (!flagged.length) return [];
   const version = artifactId(row.n, row.version);
-  const said = entriesAbout(tx, id, row.n).filter(({ kind, seq }) => kind === 'user.message' && seq <= upTo);
+  const said = entriesAbout(tx, id, row.n, true).filter(({ kind, seq }) => kind === 'user.message' && seq <= upTo);
   const covered = said.some(({ content }) => {
     const verdict = verdictOn(content, row.n);
-    return verdict?.verdict === 'lgtm' && verdict.artifact === version;
+    return verdict?.artifact === version && accepts(verdict.verdict);
   });
   if (covered) return [];
   const mentioned = new Set(
@@ -167,7 +167,7 @@ export function pageFacts(
       items(version, (page) => (verdictOn(content, page.row.n) ? [] : unjudged(tx, id, page, seq))),
     ),
     notDone: review.flatMap(({ artifact, verdict }) =>
-      verdict === 'lgtm' ? items(artifact, ({ page }) => itemsOf(page, 'not_done')) : [],
+      accepts(verdict) ? items(artifact, ({ page }) => itemsOf(page, 'not_done')) : [],
     ),
   };
 }
@@ -312,7 +312,7 @@ function independentTurn(tx: Tx, id: string, row: ArtifactRow, independent: Read
   if (approving) return approving;
   const done = doneCalls(tx, id);
   const wentOn = [
-    ...entriesAbout(tx, id, row.n)
+    ...entriesAbout(tx, id, row.n, true)
       .filter(({ kind, content }) => kind === 'router.call' && content.tool === 'request_review')
       .map(({ seq }) => seq),
     ...tasks.flatMap((task) => done.get(task) ?? []),

@@ -56,6 +56,8 @@ export const helloSchema = z.object({
     boot: z.object({ id: z.string().min(1), at: timestampSchema }).optional(),
     sshPublicKey: z.string().min(1).optional(),
     claudeProxy: z.string().min(1).optional(),
+    /** Read before version negotiation. Keep this wire format stable. */
+    downloadFailed: z.enum(['direct', 'proxy']).optional(),
     autoUpdate: z.boolean().optional(),
     /** Stable identity of this device, set in the dispatcher's config. */
     id: idSchema,

@@ -78,6 +78,7 @@ export function device(overrides: Partial<Device> = {}): Device {
     sshTarget: null,
     sshTargetSuggestion: null,
     autoUpdate: false,
+    updateProxyAllowed: false,
     upgrade: null,
     claudeGuard: null,
     // The fake server sends a device's agents from World.deviceDetails (Stage.deviceView), not these.

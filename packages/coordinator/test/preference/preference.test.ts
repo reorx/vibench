@@ -99,9 +99,17 @@ it('reads an effort with a space before it, and says where a model is written wr
   ]);
 });
 it('passes over an entry with the effort after a slash, and goes on with the others', async () => {
-  const p = effectivePreference(await files('worker: {models: [opus/high, opus:high:low, opus/high:low, sonnet: high]}'), options);
+  const p = effectivePreference(
+    await files('worker: {models: [opus/high, opus:high:low, opus/high:low, sonnet: high]}'),
+    options,
+  );
   expect(p.files[0]?.state).toBe('ok');
-  expect(p.worker.models.map(({ problem }) => problem)).toEqual(['slash_effort', 'unknown_model', 'unknown_model', null]);
+  expect(p.worker.models.map(({ problem }) => problem)).toEqual([
+    'slash_effort',
+    'unknown_model',
+    'unknown_model',
+    null,
+  ]);
   expect(firstChoice(p.worker.models)).toMatchObject({ model: 'claude-sonnet-5-5', effort: 'high' });
 });
 it('rejects syntax, cycles, invalid names, types and all size violations', () => {
@@ -154,7 +162,7 @@ it('never fills project omissions from global', async () => {
       const { files: _, ...a } = effectivePreference(await files(p, g), options);
       const { files: __, ...b } = effectivePreference(await files(p), options);
       expect(a).toEqual(b);
-      expect(a.roles.length).toBe(9);
+      expect(a.roles.length).toBe(8);
       expect(a.router.notify).toBe(notify);
     }),
   );
@@ -163,7 +171,10 @@ it('reads the models of the deputy; its name is no role of the user, and without
   const base = effectivePreference(await files(undefined, 'deputy: {models: [fable, opus:high]}'), options, {});
   expect(base.deputy?.models.map((m) => m.choice?.model)).toEqual(['claude-fable-5-2', 'claude-opus-5-5']);
   expect(effectivePreference(await files(undefined, 'worker: {models: [opus]}'), options, {}).deputy).toBeUndefined();
-  expect(effectivePreference(await files(), options, {}).deputy).toBeUndefined();
+  const builtin = effectivePreference(await files(), options, {});
+  expect(builtin.deputy?.models.map((m) => m.text)).toEqual(['opus:high']);
+  expect(builtin.roles.map((r) => r.name)).not.toContain('advisor');
+  expect(builtin.roles.map((r) => r.name)).not.toContain('deputy');
 
   const reserved = parsePreference('worker: {models: [opus]}\nroles:\n  - {name: deputy, description: Mine}');
   expect(reserved.data).toBeNull();
@@ -369,7 +380,11 @@ it('reads the spans of the checks as a number and m, h or d', () => {
         return;
       }
       expect(problems).toEqual([]);
-      const made = effectivePreference([], { catalog, builtin: `coordinator: {checks: {${name}: ${count}${unit}}}`, appliedAt: 'x' });
+      const made = effectivePreference([], {
+        catalog,
+        builtin: `coordinator: {checks: {${name}: ${count}${unit}}}`,
+        appliedAt: 'x',
+      });
       const key = {
         task_after: 'taskAfterMs',
         flag_every: 'flagEveryMs',
@@ -389,11 +404,14 @@ it('reads the spans of the checks as a number and m, h or d', () => {
   );
 });
 
-it.each(['20', '"20 m"', '20s', '1.5h', '-5m', '4m', '25h', '[20m]', 'true'])('rejects task_after %s on its line', (value) => {
-  const result = checks('task_after: ' + value);
-  expect(result.data).toBeNull();
-  expect(result.problems[0]?.line).toBe(3);
-});
+it.each(['20', '"20 m"', '20s', '1.5h', '-5m', '4m', '25h', '[20m]', 'true'])(
+  'rejects task_after %s on its line',
+  (value) => {
+    const result = checks('task_after: ' + value);
+    expect(result.data).toBeNull();
+    expect(result.problems[0]?.line).toBe(3);
+  },
+);
 
 it('reads the working hours as they are written; none written, the default is left to the host', () => {
   const made = (router: string) =>

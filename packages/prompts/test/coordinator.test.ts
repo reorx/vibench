@@ -142,8 +142,9 @@ describe('composeRouterStatus', () => {
       { router: choice('r'), default: choice('d'), review: choice('v') },
       { claude: false },
     );
-    for (const role of ['advisor', 'design', 'plan', 'execute', 'verify'])
+    for (const role of ['design', 'plan', 'execute', 'verify'])
       expect(sections[0]!.text).toContain(role + ': claude/d');
+    expect(sections[0]!.text).not.toContain('advisor:');
     expect(sections[0]!.text).toContain('review: claude/v');
     expect(sections[1]!.text).toBe('- claude: unavailable\n- codex: unknown\n- agy: unknown');
   });
@@ -235,11 +236,12 @@ describe('the tools', () => {
 
   it('list: one line each, the way to earlier entries only when there are more', () => {
     const line = { seq: 4, kind: 'user.message', from: 'user', text: 'hi' };
-    expect(composeRouterList({ what: 'entries', of: { reader: 'router' }, lines: [line], earlier: null }).split('\n')).toEqual([
-      expect.stringContaining('E:12'),
-      '4 USER: hi',
-    ]);
-    expect(composeRouterList({ what: 'entries', of: { reader: 'router' }, lines: [line], earlier: 'E:4' }).split('\n')).toHaveLength(3);
+    expect(
+      composeRouterList({ what: 'entries', of: { reader: 'router' }, lines: [line], earlier: null }).split('\n'),
+    ).toEqual([expect.stringContaining('E:12'), '4 USER: hi']);
+    expect(
+      composeRouterList({ what: 'entries', of: { reader: 'router' }, lines: [line], earlier: 'E:4' }).split('\n'),
+    ).toHaveLength(3);
     expect(composeRouterList({ what: 'entries', of: { reader: 'router' }, lines: [], earlier: null })).not.toBe('');
     expect(
       composeRouterList({
@@ -325,7 +327,7 @@ it('mentions notify_router only for enabled Workers, independently of the Task p
 
 it('shows the Router each role’s actual assignment without the Worker-only instructions', () => {
   const lines = workParam.role!.split('\n');
-  for (const role of ['advisor', 'design', 'plan', 'execute', 'review', 'verify']) {
+  for (const role of ['design', 'plan', 'execute', 'review', 'verify']) {
     const line = lines.find((s) => s.startsWith(role + ': '));
     expect(line).toBeDefined();
     const worker = { name: 'helper', role, ...workerRoleDefinition(role) };
@@ -334,11 +336,11 @@ it('shows the Router each role’s actual assignment without the Worker-only ins
     expect(workerAppend(worker)).toContain('Role: ' + role + ' — ' + assignment);
     expect(workerFirst(worker, [], 'go')).toContain('Role: ' + role + ' — ' + assignment);
   }
-  expect(workParam.role).not.toMatch(/Bash|plan-writing skill|screenshot|Inspect the diff/);
+  expect(workParam.role).not.toMatch(/advisor|Bash|plan-writing skill|screenshot|Inspect the diff/);
 });
 
 it('reserves planning for plan Workers and decomposition for those with Task writes', () => {
-  for (const role of ['advisor', 'design', 'plan', 'execute', 'review', 'verify', null]) {
+  for (const role of ['design', 'plan', 'execute', 'review', 'verify', null]) {
     for (const canWriteTasks of [true, false]) {
       const worker = { name: 'helper', role, ...workerRoleDefinition(role), canWriteTasks, planDir: '/answers' };
       for (const text of [workerAppend(worker), workerFirst(worker, [], 'go')]) {
@@ -346,7 +348,7 @@ it('reserves planning for plan Workers and decomposition for those with Task wri
         expect(text.includes('completion criteria') && text.includes('shared paths')).toBe(
           role === 'plan' && canWriteTasks,
         );
-        expect(text.includes('/answers')).toBe(role === 'advisor');
+        expect(text.includes('/answers')).toBe(false);
       }
     }
   }
@@ -459,7 +461,8 @@ describe('routerSystemPrompt', () => {
       return sections[sections.findIndex((s) => s.startsWith('Create a Task')) - 1];
     });
     expect(rules[0]).toMatch(/small change.*execute.*bug report.*plan Worker/i);
-    expect(rules[0]).toMatch(/design Worker.*approval.*choice.*advisor/i);
+    expect(rules[0]).toMatch(/design Worker.*approval.*choice/i);
+    expect(routerSystemPrompt('isolated')).not.toMatch(/advisor/i);
     expect(rules[1]).toBe(rules[0]);
   });
 
@@ -493,12 +496,24 @@ describe('routerSystemPrompt', () => {
     }
   });
 
+  it('puts implementation after approval and before assignment with preferences', () => {
+    const preference = { source: 'global', files: [], roles: [], guidelines: '' };
+    for (const mode of ['isolated', 'in-project'] as const) {
+      const section = routerSystemPrompt(mode, preference)
+        .split('\n\n')
+        .find((s) => s.includes('request_review'));
+      expect(section).toMatch(
+        /LGTM.*ask even though.*approved plan or design.*implementation in the same turn.*stop there.*whether to do it.*For multiple Tasks/,
+      );
+    }
+  });
+
   it('is one text, with nothing left to fill in', () => {
     expect(routerSystemPrompt()).toEqual(expect.any(String));
     expect(routerSystemPrompt()).not.toMatch(/\{\{/);
   });
 
-  it('ends in the user\'s own guidelines, after those of the file, with or without a config file; none adds nothing', () => {
+  it("ends in the user's own guidelines, after those of the file, with or without a config file; none adds nothing", () => {
     const file = { source: 'global', files: [], roles: [], guidelines: 'FILE' };
     for (const preference of [file, { ...file, guidelines: '' }, null]) {
       const plain = routerSystemPrompt('isolated', preference);
@@ -561,7 +576,9 @@ describe('routerSystemPrompt', () => {
       expect(checks[0]).toMatch(/Question.*review.*blocking Flag.*reminder.*Task’s ID.*mute_check/);
       expect(checks[0]).toMatch(/not ask the user again/i);
       // A blocking Flag names its Tasks wherever one is called for.
-      expect(sections.find((section) => section.includes('open a blocking Flag with the exact steps'))).toMatch(/Tasks.*links/);
+      expect(sections.find((section) => section.includes('open a Flag with the exact steps'))).toMatch(
+        /can_act_now.*urgent.*Tasks.*blocking.*links/,
+      );
     }
   });
 

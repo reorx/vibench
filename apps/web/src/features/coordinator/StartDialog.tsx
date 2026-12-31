@@ -1,19 +1,20 @@
 import { HoverTip } from './HoverTip.tsx';
 import { X } from 'lucide-react';
 import { Dialog } from 'radix-ui';
-import type { RefObject } from 'react';
+import type { CSSProperties, RefObject } from 'react';
 import { useDeckProjects } from '@/app/queries.ts';
+import { useVisibleArea } from '@/components/use-keyboard-inset.ts';
 import { ReadNotice } from '@/features/deck/ReadNotice.tsx';
 import { StartComposer } from '@/features/deck/StartComposer.tsx';
 import { drawerEscape } from '@/lib/deck-issues.ts';
 import './coordinator.css';
 import '@/features/deck/deck.css';
-import './coordinator-list.css';
+import './start-dialog.css';
 
 /**
  * A new Coordinator without leaving the one open: the home page's composer, on the same draft. The shade
  * scrolls, not the dialog, which clips nothing: the project menu reaches out of it, and 选项 grows down
- * without moving the input.
+ * without moving the input. On a phone it lies at the bottom, over the keyboard.
  */
 export function StartDialog({
   projectId,
@@ -28,10 +29,15 @@ export function StartDialog({
   onStarted: (id: string) => void;
 }) {
   const projects = useDeckProjects();
+  const seen = useVisibleArea();
+  const aboveKeyboard = {
+    bottom: seen?.below ?? 0,
+    '--seen-height': seen && `${seen.bottom - seen.top}px`,
+  } as CSSProperties;
   return (
     <Dialog.Root open onOpenChange={(open) => !open && onClose()}>
       <Dialog.Portal>
-        <Dialog.Overlay className="start-shade">
+        <Dialog.Overlay className="start-shade" style={aboveKeyboard}>
           <Dialog.Content
             className="crd dk start-dialog"
             aria-describedby={undefined}
@@ -56,7 +62,7 @@ export function StartDialog({
             }}
           >
             <header>
-              <Dialog.Title>新建 Coordinator</Dialog.Title>
+              <Dialog.Title>新开一个 Coordinator</Dialog.Title>
               <HoverTip tip="关闭，写的内容留着">
                 <Dialog.Close className="start-dialog-x" aria-label="关闭">
                   <X size={17} aria-hidden />
@@ -69,7 +75,7 @@ export function StartDialog({
               initialProjectId={projectId}
               onStarted={onStarted}
             />
-            {(projects.error || projects.isPaused) && <ReadNotice query={projects} name=" Project 列表" />}
+            {(projects.error || projects.isPaused) && <ReadNotice query={projects} name="项目列表" />}
           </Dialog.Content>
         </Dialog.Overlay>
       </Dialog.Portal>

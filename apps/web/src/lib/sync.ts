@@ -8,8 +8,12 @@ import type {
   AgentVersion,
   AgentId,
   Appearance,
+  AutopilotSettings,
+  DeputyPrompt,
   NotificationPreferences,
   HostRelayStatus,
+  DeckLayout,
+  StartSettings,
   Device,
   DeviceDetail,
   HerdrDeviceView,
@@ -125,12 +129,20 @@ export class ServerSync {
   private readonly deletedNumbers = new Set<string>();
   readonly appearance: WholeSetting<Appearance>;
   readonly notificationSettings: WholeSetting<NotificationPreferences>;
+  readonly deckLayout: WholeSetting<DeckLayout>;
+  readonly startSettings: WholeSetting<StartSettings>;
+  readonly autopilot: WholeSetting<AutopilotSettings>;
+  readonly deputyPrompt: WholeSetting<DeputyPrompt>;
 
   constructor(queryClient: QueryClient, api: ItemsReader & Partial<CoordinatorApi>) {
     this.queryClient = queryClient;
     this.api = api;
     this.appearance = new WholeSetting(queryClient, queryKeys.appearance);
     this.notificationSettings = new WholeSetting(queryClient, queryKeys.notificationSettings);
+    this.deckLayout = new WholeSetting(queryClient, queryKeys.deckLayout);
+    this.startSettings = new WholeSetting(queryClient, queryKeys.startSettings);
+    this.autopilot = new WholeSetting(queryClient, queryKeys.autopilot);
+    this.deputyPrompt = new WholeSetting(queryClient, queryKeys.deputyPrompt);
     // Only the Coordinator pages call these; a test of the rest may give the item reads alone.
     this.coordinators = new CoordinatorSync(queryClient, api as CoordinatorApi, (sessionId) =>
       this.refreshTimeline(sessionId),
@@ -213,13 +225,30 @@ export class ServerSync {
       case 'appearance.updated':
         if (hasSettings(event.appearance)) this.appearance.store(event.appearance);
         return;
+      case 'autopilot.updated':
+        this.refreshAutopilot();
+        return;
       case 'notification_settings.updated':
         if (hasSettings(event.preferences)) this.storeNotificationPreferences(event.preferences);
+        return;
+      case 'deck.layout.updated':
+        if (hasPinned(event.layout)) this.deckLayout.store(event.layout);
+        return;
+      case 'deck.start_settings.updated':
+        if (typeof event.settings?.dateName === 'boolean') this.startSettings.store(event.settings);
         return;
       case 'update.changed':
         void this.queryClient.invalidateQueries({ queryKey: queryKeys.update });
         return;
     }
+  }
+
+  /**
+   * The day, what the user wrote for the deputy, its system prompt or who was changed by hand is another: read again
+   * where it shows, with how well the deputy does, which counts one prompt only.
+   */
+  refreshAutopilot(): void {
+    void this.queryClient.invalidateQueries({ queryKey: queryKeys.autopilot });
   }
 
   /**
@@ -359,6 +388,16 @@ export class ServerSync {
   }
 
   /**
+   * A picker's own refresh: what the device has just said. A read on its way holds what was before it. The device's
+   * other directories are read again as its agents are pushed (`storeListedDevice`).
+   */
+  async storeAgentDirectory(deviceId: string, projectId: string | undefined, entries: AgentEntry[]): Promise<void> {
+    const queryKey = queryKeys.agentDirectory(deviceId, projectId);
+    await this.queryClient.cancelQueries({ queryKey, exact: true });
+    this.queryClient.setQueryData<AgentEntry[]>(queryKey, entries);
+  }
+
+  /**
    * An agent checked again on the model page. A read on its way holds what was before the check. The pickers'
    * directories of the device are read again; the other agents were not looked at.
    */
@@ -439,13 +478,31 @@ export class ServerSync {
     if (previous?.claudeGuard?.state !== device.claudeGuard?.state) {
       void this.queryClient.invalidateQueries({ queryKey: ['agents', device.id] });
     }
-    // The Server answers the model page with what it knows and checks the agent behind it: here is the check.
-    // Only that page: the pickers ask the device themselves, which would be the next check.
-    for (const { agent, checkedAt } of device.agents) {
+    // The Server answers with what it knows and checks the agents behind it: here is a check. It asks none again
+    // within a minute, so reading for each check does not bring the next one.
+    const checked = device.agents.filter(({ agent, checkedAt }) => {
       const held = previous?.agents.find((each) => each.agent === agent);
-      if (held && held.checkedAt !== checkedAt)
-        void this.queryClient.invalidateQueries({ queryKey: queryKeys.deviceAgent(device.id, agent), exact: true });
-    }
+      return held && held.checkedAt !== checkedAt;
+    });
+    for (const { agent } of checked)
+      void this.queryClient.invalidateQueries({ queryKey: queryKeys.deviceAgent(device.id, agent), exact: true });
+    if (checked.length > 0) this.rereadDirectories(device.id);
+  }
+
+  /** The directories of the device that the pickers show, once for the agents that answer about together. */
+  private rereadDirectories(deviceId: string): void {
+    const id = `agents:${deviceId}`;
+    if (this.invalidations.has(id)) return;
+    const timer = setTimeout(() => {
+      this.invalidations.delete(id);
+      void this.queryClient.invalidateQueries({
+        queryKey: ['agents', deviceId],
+        predicate: ({ queryKey }) =>
+          queryKey.length === queryKeys.agentDirectory(deviceId, undefined).length && queryKey[2] !== 'versions',
+      });
+    }, 500);
+    timer.unref?.();
+    this.invalidations.set(id, timer);
   }
 
   /**
@@ -864,6 +921,10 @@ export class ServerSync {
     this.removedHerdrDevices.clear();
     this.appearance.forget();
     this.notificationSettings.forget();
+    this.deckLayout.forget();
+    this.startSettings.forget();
+    this.autopilot.forget();
+    this.deputyPrompt.forget();
   }
 
   /** A project's issues that were just read, each merged with the one in the cached list. */
@@ -1387,6 +1448,10 @@ function withVersion(list: IssueItem[], version: IssueItemVersion): IssueItem[] 
 function hasSettings(value: unknown): boolean {
   const settings = typeof value === 'object' && value !== null ? (value as { settings?: unknown }).settings : undefined;
   return typeof settings === 'object' && settings !== null;
+}
+
+function hasPinned(value: unknown): boolean {
+  return typeof value === 'object' && value !== null && Array.isArray((value as { pinned?: unknown }).pinned);
 }
 
 function hasStringId<T>(value: T | undefined): value is T & { id: string } {

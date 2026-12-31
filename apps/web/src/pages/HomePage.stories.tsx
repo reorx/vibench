@@ -45,7 +45,7 @@ export const DesktopOldHome: Story = {
   globals: { viewport: { value: 'desktop', isRotated: false } },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await canvas.findByRole('navigation', { name: 'Project' });
+    await canvas.findByRole('heading', { name: '首页' });
     // By keyboard: Enter on the menu button, the arrow keys down to the item, Enter on it.
     const deckMenu = canvas.getByRole('button', { name: '导航与账号' });
     deckMenu.focus();
@@ -83,6 +83,6 @@ export const DesktopOldHome: Story = {
     await expect(await canvas.findByRole('region', { name: '设备与额度' })).toBeVisible();
     await userEvent.click(canvas.getByRole('button', { name: '导航与账号' }));
     await userEvent.click(await within(document.body).findByRole('menuitem', { name: /Coordinator.*新版/ }));
-    await expect(await canvas.findByRole('navigation', { name: 'Project' })).toBeVisible();
+    await expect(await canvas.findByRole('heading', { name: '首页' })).toBeVisible();
   },
 };

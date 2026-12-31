@@ -6,6 +6,9 @@
 const MAX_REDIRECTS = 5;
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]']);
 
+/** The host answered, but the connection to the published file failed. */
+export class PublishedDownloadError extends Error {}
+
 export interface DeviceDownloadOptions {
   /** Given up when nothing arrives for this long, however long the whole takes (KI-150). Absent: no such limit. */
   stallMs?: number;
@@ -14,6 +17,8 @@ export interface DeviceDownloadOptions {
   /** Runs what goes on after the host's redirect, for a caller that must reach the internet another way than its host. */
   published?: <T>(run: () => Promise<T>) => Promise<T>;
   fetch?: typeof fetch;
+  /** Only after the host has given the checksum. Earlier redirects still reach the host. */
+  fetchPublished?: typeof fetch;
 }
 
 /**
@@ -28,18 +33,26 @@ export async function fetchDeviceProgram(
 ): Promise<{ headers: Headers; bytes: Uint8Array }> {
   const stall = stallLimit(options.stallMs);
   const signals = [stall.signal, options.signal].filter((signal) => signal !== undefined);
-  const get = (target: URL) =>
-    (options.fetch ?? fetch)(target, { redirect: 'manual', signal: AbortSignal.any(signals) });
+  const failed = (error: unknown): never => {
+    if (options.signal?.aborted) throw error;
+    const cause = stall.signal?.aborted ? stall.signal.reason : error;
+    throw new PublishedDownloadError(cause instanceof Error ? cause.message : String(cause));
+  };
+  const get = (target: URL, external = false) => {
+    const request = external && options.fetchPublished ? options.fetchPublished : (options.fetch ?? fetch);
+    return request(target, { redirect: 'manual', signal: AbortSignal.any(signals) });
+  };
   const published = options.published ?? ((run) => run());
   try {
     const host = await get(url);
     const target = redirectOf(host, url);
     const { response, bytes } = target
-      ? await published(() => follow(target, host, get, stall.touch))
+      ? await published(() => follow(target, host, get, stall.touch, failed))
       : { response: host, bytes: await read(host, stall.touch) };
     return { headers: response.headers, bytes };
   } catch (error) {
     // The stall aborts the request, which rejects with the runtime's own words for it.
+    if (error instanceof PublishedDownloadError) throw error;
     throw stall.signal?.aborted ? stall.signal.reason : error;
   } finally {
     stall.stop();
@@ -49,15 +62,25 @@ export async function fetchDeviceProgram(
 const vouches = (response: Response) => response.headers.has('X-Vibench-Sha256');
 
 /** The bytes at the end of the redirects from `first`, and the answer on the way that vouches for them. */
-async function follow(first: URL, host: Response, get: (url: URL) => Promise<Response>, touch: () => void) {
+async function follow(
+  first: URL,
+  host: Response,
+  get: (url: URL, external: boolean) => Promise<Response>,
+  touch: () => void,
+  failed: (error: unknown) => never,
+) {
   let url = first;
   let vouching = host;
   for (let hop = 0; hop < MAX_REDIRECTS; hop++) {
     touch();
-    const response = await get(url);
+    const external = vouches(vouching);
+    const response = await get(url, external).catch(external ? failed : undefined);
     if (!vouches(vouching) && vouches(response)) vouching = response;
     const next = redirectOf(response, url);
-    if (!next) return { response: vouching, bytes: await read(response, touch) };
+    if (!next) {
+      const bytes = await read(response, touch).catch(external && response.ok ? failed : undefined);
+      return { response: vouching, bytes };
+    }
     url = next;
   }
   throw new Error('Too many redirects');

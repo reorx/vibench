@@ -45,7 +45,15 @@ export const coordinatorNotices = {
     ref: 'Q2',
     occurrence: 2,
     text: '支付先接 Stripe 还是 Adyen？',
-    question: { forWorker: 'checkout', count: 2, files: 0, filesKind: null, askedEntry: 41, waitedMinutes: 35 },
+    question: {
+      across: null,
+      forWorker: 'checkout',
+      count: 2,
+      files: 0,
+      filesKind: null,
+      askedEntry: 41,
+      waitedMinutes: 35,
+    },
   },
   reply: {
     kind: 'coordinator',
@@ -94,9 +102,34 @@ export const coordinatorNotices = {
     ref: 'E:70',
     occurrence: 1,
     text: '窄屏结账页的截图',
-    question: { forWorker: 'checkout', count: 3, files: 2, filesKind: null, askedEntry: 70, waitedMinutes: 60 },
+    question: {
+      across: null,
+      forWorker: 'checkout',
+      count: 3,
+      files: 2,
+      filesKind: null,
+      askedEntry: 70,
+      waitedMinutes: 60,
+    },
   },
 } satisfies Record<string, CoordinatorNotice>;
+
+export const digest = {
+  ...coordinatorNotices.reminder,
+  question: {
+    ...coordinatorNotices.reminder.question,
+    count: 2,
+    files: 7,
+    waitedMinutes: 2365,
+    across: {
+      coordinators: 4,
+      top: [
+        { title: '文档站', things: 4 },
+        { title: '结账页改版', things: 2 },
+      ],
+    },
+  },
+} satisfies CoordinatorNotice;
 
 /** Bytes of a hosted envelope, the longest shell (its host ID is fixed length). */
 const hostedBytes = (notice: CoordinatorNotice) =>
@@ -149,6 +182,18 @@ export const pushOtherVersions = [
   { apiVersion: API_VERSION - 1, hostId: null, notice: { kind: 'enabled' } },
   { apiVersion: Number.MAX_SAFE_INTEGER, hostId: null, notice: 'anything' },
 ];
+
+/** The Apple wire format, independent of the encoder under test. */
+export const applePush = {
+  web_push: 8030,
+  mutable: true,
+  notification: {
+    title: 'Vibench',
+    body: 'Vibench 有新的待处理事项。',
+    navigate: `https://app.vibench.dev/notification?host=${PUSH_FIXTURE_HOST_ID}&version=${API_VERSION}&issue=${attention.issue.id}`,
+    data: pushEnvelopes.hostedAttention,
+  },
+};
 
 const valid = JSON.stringify(pushEnvelopes.hostedEnabled);
 /** Texts that are not an envelope at all: a receiver shows only the generic notification. */

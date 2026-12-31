@@ -18,11 +18,12 @@ import {
   outboxNote,
   type Outgoing,
   putBackHold,
+  type SendingWords,
   sendingWords,
 } from '../../lib/coordinator-outbox.ts';
 import type { DraftAttachment } from '../attachments/use-attachment-draft.ts';
 import { FileLinks, OpenFiles, Pictures } from './MessageFiles.tsx';
-import { ReplyBox } from './Reply.tsx';
+import { OwnFoot, ReplyBox } from './Reply.tsx';
 import { SentMessage } from './SentMessage.tsx';
 
 // The user's words on their way (kb/plans/2026-12-22-instant-send/index.md): at the end of the conversation from the
@@ -91,45 +92,39 @@ interface Drawing {
   field: RefObject<HTMLTextAreaElement | null>;
   /** Whether the user has the Worker taken over, as the page has it now. */
   takenOver?: boolean;
-  /** Left of the bubble, as the Thread has the time. */
-  side?: (at: string) => ReactNode;
+  /** In the Thread: the line under the bubble as it is once they are there. In a Worker's session what is said alone. */
+  foot?: boolean;
+  /** In the Thread: what is said over the bubble. */
+  over?: (text: string) => ReactNode;
   renderText?: (text: string) => ReactNode;
 }
 
-/** The messages of `rows`, in the order pressed. */
-export function PendingSaid({ rows, sendKey, ...drawing }: { rows: readonly Outgoing[]; sendKey: string } & Drawing) {
+/** The messages of `rows`, in the order pressed. `head`: which of the list goes first, when `rows` is not all of it. */
+export function PendingSaid({
+  rows,
+  head = first(rows),
+  sendKey,
+  ...drawing
+}: { rows: readonly Outgoing[]; head?: Outgoing; sendKey: string } & Drawing) {
   const sending = useContext(Sending);
   if (!sending) return null;
-  const head = first(rows);
   return rows.map((row) => (
     <PendingWords key={row.sendId} row={row} head={row === head} sendKey={sendKey} sending={sending} {...drawing} />
   ));
 }
 
-function PendingWords({
-  row,
-  head,
-  sendKey,
-  sending: { outbox, drafts, ended },
-  field,
-  takenOver,
-  side,
-  renderText,
-}: {
-  row: Outgoing;
-  head: boolean;
-  sendKey: string;
-  sending: NonNullable<React.ContextType<typeof Sending>>;
-} & Drawing) {
-  const { sendId, attachments } = row;
+/** How one on its way stands, and the way back into the input. */
+export function usePending(
+  row: Outgoing,
+  { head, sendKey, sending, field }: PendingOne & Pick<Drawing, 'field'>,
+): { words: SendingWords; held?: string; retry: (takenOver?: boolean) => void; putBack: () => void } {
+  const { outbox, drafts, ended } = sending;
+  const { sendId } = row;
   useMessageShown(sendId);
   const downSince = useSyncExternalStore(outbox.subscribe, outbox.downSince);
   const words = sendingWords(row, { head, downSince, ended, now: Date.now() });
   useAgainAt(words.changesAt);
   const [held, setHeld] = useState<string>();
-  const files = useMemo(() => attachments.map(fileOf), [attachments]);
-  const picture = useMemo(() => (name: string) => outbox.picture(sendId, name), [outbox, sendId]);
-  const at = new Date(row.at).toISOString();
   const putBack = () => {
     const hold = putBackHold(row, drafts.get(sendKey));
     if (hold) return setHeld(hold);
@@ -139,47 +134,99 @@ function PendingWords({
     drafts.putBack(sendKey, content);
     field.current?.focus({ preventScroll: true });
   };
+  return { words, held, retry: (takenOver) => outbox.retry(sendKey, sendId, takenOver), putBack };
+}
+
+interface PendingOne {
+  head: boolean;
+  sendKey: string;
+  sending: NonNullable<React.ContextType<typeof Sending>>;
+}
+
+function PendingWords({
+  row,
+  head,
+  sendKey,
+  sending,
+  field,
+  takenOver,
+  foot,
+  over,
+  renderText,
+}: {
+  row: Outgoing;
+} & PendingOne &
+  Drawing) {
+  const { sendId, attachments } = row;
+  const { outbox } = sending;
+  const { words, held, retry, putBack } = usePending(row, { head, sendKey, sending, field });
+  const files = useMemo(() => attachments.map(fileOf), [attachments]);
+  const picture = useMemo(() => (name: string) => outbox.picture(sendId, name), [outbox, sendId]);
+  const at = new Date(row.at).toISOString();
+  // Not the host's yet: nothing of it can be opened there.
+  const said = (
+    <FileLinks.Provider value={undefined}>
+      <OpenFiles.Provider value={null}>
+        <Pictures.Provider value={picture}>
+          <SentMessage text={row.text} at={at} files={files} renderText={renderText} unsent />
+        </Pictures.Provider>
+      </OpenFiles.Provider>
+    </FileLinks.Provider>
+  );
+  const stands = words.text ? (
+    <>
+      <span className="w" role={words.failed ? 'alert' : 'status'}>
+        {words.busy ? <Dots /> : null}
+        {words.text}
+      </span>
+      {words.retry ? (
+        <button type="button" onClick={() => retry(takenOver)}>
+          重试
+        </button>
+      ) : null}
+      {words.back ? (
+        <button type="button" onClick={putBack}>
+          放回输入框
+        </button>
+      ) : null}
+    </>
+  ) : null;
   return (
     <div
       className="ub-wrap ub-out"
       data-send={sendId}
       data-state={row.state === 'failed' || row.state === 'received' ? row.state : 'sending'}
     >
-      {/* Not the host's yet: nothing of it can be opened there. */}
-      <FileLinks.Provider value={undefined}>
-        <OpenFiles.Provider value={null}>
-          <Pictures.Provider value={picture}>
-            <SentMessage text={row.text} at={at} files={files} side={side?.(at)} renderText={renderText} unsent />
-          </Pictures.Provider>
-        </OpenFiles.Provider>
-      </FileLinks.Provider>
-      {row.reply ? <ReplyBox seq={row.reply.seq} /> : null}
-      {/* Its line is there before the words are, and after: the bubble stays where it is. */}
-      {words.text ? (
-        <div className="ub-say">
-          <span className="w" role={words.failed ? 'alert' : 'status'}>
-            {words.busy ? <Dots /> : null}
-            {words.text}
-          </span>
-          {words.retry ? (
-            <button type="button" onClick={() => outbox.retry(sendKey, sendId, takenOver)}>
-              重试
-            </button>
-          ) : null}
-          {words.back ? (
-            <button type="button" onClick={putBack}>
-              放回输入框
-            </button>
-          ) : null}
+      {/* The boxes and the line are there before the words are, and after: the bubble stays where it is. */}
+      {foot ? (
+        <div className="ub-main">
+          <div className="ub-top">
+            {row.reply ? <ReplyBox seq={row.reply.seq} /> : null}
+            {over?.(row.text)}
+            {said}
+          </div>
+          <OwnFoot>
+            {stands}
+            {held ? (
+              <span className="w" role="alert">
+                {held}
+              </span>
+            ) : null}
+          </OwnFoot>
         </div>
       ) : (
-        <div className="ub-say" aria-hidden="true" />
+        <>
+          {said}
+          <div className="ub-say" aria-hidden={stands ? undefined : true}>
+            {stands}
+          </div>
+          {held ? (
+            <div className="ub-say" role="alert">
+              {held}
+            </div>
+          ) : null}
+        </>
       )}
-      {held ? (
-        <div className="ub-say" role="alert">
-          {held}
-        </div>
-      ) : null}
     </div>
   );
 }

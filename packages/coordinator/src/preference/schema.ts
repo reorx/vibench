@@ -39,6 +39,7 @@ const checks = z.object({
   mute_task_max: span('1m', '30d'),
   mute_flag_max: span('1m', '30d'),
 });
+export const movedHours = '请在「autopilot 和工作时段」页面设置工作时段，并从配置文件删除 work_hours';
 const hoursForm = '写成时段的列表，例如 ["09:00-13:00", "15:00-23:00"]。跨午夜写 "22:00-02:00"，全天写 "00:00-24:00"';
 const workHours = z
   .array(
@@ -61,7 +62,7 @@ export const role = z.object({
   name: z
     .string()
     .regex(/^[a-z][a-z0-9-]{0,31}$/)
-    .refine((s) => !['router', 'default', 'user', 'system', 'deputy'].includes(s), '保留名称'),
+    .refine((s) => !['router', 'default', 'user', 'system', 'deputy', 'btw'].includes(s), '保留名称'),
   description: limited(500).refine((s) => s.trim().length > 0, '说明不能为空'),
   instructions: limited(2000).optional(),
   models,
@@ -176,6 +177,7 @@ export interface Preference {
   appliedAt: string;
   overrides: { path: string; by: 'start' | 'session' | 'user' }[];
   router: {
+    fileModels?: PreferredModel[];
     models: PreferredModel[];
     readProject: boolean;
     notify: boolean;

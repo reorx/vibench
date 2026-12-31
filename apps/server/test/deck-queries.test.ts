@@ -118,6 +118,12 @@ function measure(db: Db, label: string) {
       const links = sql.findIndex((query) => query.includes('from "coordinator_issues"') && !query.includes('exists'));
       expect(JSON.stringify(plans[links])).toContain('coordinator_issues_issue');
     }
+    if (label !== 'empty' && (name === 'projects' || name === 'coordinators')) {
+      const lookups = plans
+        .flat()
+        .filter((step) => String(step).includes('crd_entries_kind (coordinator_id=? AND kind=?)'));
+      expect(lookups.length).toBeGreaterThanOrEqual(2);
+    }
     if (name === 'detail') expect(JSON.stringify(plans)).toContain('coordinator_issues');
   }
   process.stdout.write('DECK_SQL ' + JSON.stringify({ label, results }) + '\n');
@@ -145,6 +151,6 @@ it('空库、单项目、多项目和超过一屏的查询计划，读次数不�
     projects: large.projects! + 3,
     stats: large.stats! + 3,
     attention: large.attention! + 3,
-    coordinators: large.coordinators! + 8,
+    coordinators: large.coordinators! + 9,
   });
 });

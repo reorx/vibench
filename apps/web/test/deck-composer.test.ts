@@ -15,6 +15,8 @@ import {
   inProgress,
   openIn,
   restoreComposer,
+  shownName,
+  toggleDateName,
   startDraft,
   submitComposer,
   tagIssue,
@@ -25,11 +27,41 @@ const a = deckExample('p', 'i');
 const b = deckExample('q', 'j');
 const issue = a.issues.rows[0]!;
 const projects = [...a.projects.rows, ...b.projects.rows];
-const target = { projects, scope: null };
+const target = { projects, scope: null, settings: { dateName: false } };
 const upload = { id: 'upl_1', name: '图.png', mime: 'image/png', size: 45, width: 2, height: 3 };
 const tile = { ...upload, key: 'tmp', status: 'done' as const, upload, uploadedAt: 10 };
 const words = { ...startDraft('p'), text: '  一句 #12 🐈 \n\n 下一句\n ' };
 const sonnet = a.start.routerModel!;
+
+it('按浏览器日期补零、跨天，自己改的、已清空的保留，记事不用名称', () => {
+  const now = new Date(2026, 0, 5, 23, 59).getTime();
+  const on = { dateName: true };
+  const off = { dateName: false };
+  expect(shownName(words, on, now)).toBe('01-05');
+  expect(shownName(words, on, now + 60_000)).toBe('01-06');
+  expect(shownName(words, off, now)).toBe('');
+  const held = toggleDateName(words, false, now);
+  expect(shownName(held, off, now)).toBe('01-05');
+  expect(shownName(toggleDateName({ ...words, name: '' }, true, now), on, now)).toBe('01-05');
+  const custom = { ...words, name: '修登录' };
+  expect(shownName(toggleDateName(custom, true, now), on, now)).toBe('修登录');
+  for (const name of ['', '01-05']) {
+    expect(openIn({ ...words, name }, 'p').name).toBe(name);
+    expect(openIn({ ...startDraft('p'), name }, 'p').name).toBeUndefined();
+  }
+  expect(openIn({ ...startDraft('p'), name: '修登录' }, 'p').name).toBe('修登录');
+  const settings = { ...target, settings: on, now };
+  expect(composerRequest(tagIssue(words, issue), 'start', settings)).toMatchObject({ input: { title: '01-05' } });
+  expect(composerRequest(custom, 'start', settings)).toMatchObject({ input: { title: '修登录' } });
+  expect(composerRequest(custom, 'note', settings)).toEqual(composerRequest(words, 'note', target));
+  for (const name of ['', '  ']) {
+    const result = composerRequest({ ...words, name }, 'start', settings);
+    expect(result.kind).toBe('start');
+    expect(result).not.toHaveProperty('input.title');
+  }
+  for (const name of ['🚀'.repeat(81), 'a\u2028b'])
+    expect(composerRequest({ ...words, name }, 'start', settings)).toMatchObject({ kind: 'error', reason: /名字/ });
+});
 
 it('全部页的第一个标签定目标，按 ID 去重保序，不跨项目，不丢标签记事', () => {
   const first = tagIssue(startDraft(null), issue);
@@ -128,7 +160,7 @@ it('无目标、目录未到和目标已消失均不发，空白不算正文，�
 it('项目页按同范围的确认结果开工和记事，目录失败、旧空目录和缺行不阻断，设备跟着确认结果', async () => {
   const confirmedProject = { ...a.projects.rows[0]!, deviceId: 'current-device' };
   for (const rows of [undefined, [], b.projects.rows, projects]) {
-    const page = { scope: 'p', projects: rows, confirmedProject };
+    const page = { scope: 'p', projects: rows, confirmedProject, settings: target.settings };
     const deck = setup();
     await submitComposer(deck.slot, 'start', page, deck);
     expect(deck.start).toHaveBeenCalledWith({ projectId: 'p', text: words.text, issueIds: [] });

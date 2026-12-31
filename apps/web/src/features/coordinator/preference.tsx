@@ -251,16 +251,21 @@ export function QuotaAlertRules({
  */
 export function WorkerGroup({
   preference: { worker, roles },
+  deputy,
   entries,
   note,
   mark = () => undefined,
 }: {
   preference: Pick<CoordinatorPreference, 'worker' | 'roles'>;
+  /** Only the running Coordinator shows the deputy. null means the built-in list. */
+  deputy?: CoordinatorPreference['deputy'] | null;
   entries: AgentEntry[] | undefined;
   note: ReactNode;
   mark?: (path: string) => string | undefined;
 }) {
   const [open, setOpen] = useState(false);
+  const names = roles.map((r) => r.name);
+  if (deputy !== undefined) names.push('deputy');
   const base = modelRow(worker.models);
   const own = mark('worker.models');
   return (
@@ -269,13 +274,13 @@ export function WorkerGroup({
         <ReadModel row={base} entries={entries} own={!!own} />
         <Hint words={[own, spareWords(base, entries)]} />
       </Row>
-      {roles.length ? (
+      {names.length ? (
         <FoldedRow
           name="Roles"
-          line={roles.map((role) => role.name).join('、')}
+          line={names.join('、')}
           open={open}
           onToggle={() => setOpen(!open)}
-          expand={`展开 ${roles.length} 个`}
+          expand={`展开 ${names.length} 个`}
         />
       ) : (
         <Row name="Roles">
@@ -287,6 +292,22 @@ export function WorkerGroup({
           {roles.map((role) => (
             <Role key={role.name} role={role} base={base} entries={entries} mark={mark('roles.' + role.name)} />
           ))}
+          {deputy !== undefined && (
+            <li>
+              <b className="font-mono">deputy</b>
+              {deputy ? (
+                <ReadModel row={modelRow(deputy.models)} entries={entries} own={!!mark('deputy.models')} />
+              ) : (
+                <span>内置模型</span>
+              )}
+              <span>
+                Autopilot 开着时替你判断问题和方案。只可更换模型，告诉 Coordinator 就能改。
+                <Hint
+                  words={[mark('deputy.models'), deputy ? spareWords(modelRow(deputy.models), entries) : undefined]}
+                />
+              </span>
+            </li>
+          )}
         </ul>
       )}
     </Group>
@@ -308,9 +329,7 @@ function Role({
   const row = models.length ? modelRow(models) : base;
   const limited =
     row.kind === 'runs' &&
-    [row.choice, ...row.spares]
-      .filter(({ agent }) => agent !== 'claude')
-      .map(({ agent }) => agentShortName(agent));
+    [row.choice, ...row.spares].filter(({ agent }) => agent !== 'claude').map(({ agent }) => agentShortName(agent));
   const more = words([
     mark,
     models.length ? spareWords(row, entries) : '没写模型，和上面的 Worker 一样',

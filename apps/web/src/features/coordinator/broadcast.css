@@ -19,7 +19,7 @@
 .crd.mobile .bm-body { max-height: 34dvh; font-size: 14px; }
 .crd.mobile .bm-requests button { min-height: 44px; }
 .crd .under[hidden] { display: none; }
-@container (max-width: 548px) {
+@container (max-width: 512px) {
   .crd .under.three > .rc-btn:not(.cmd-btn) { display: none; }
   .crd .under.three > .cmd-btn { display: inline-flex; padding: 0 10px; }
 }

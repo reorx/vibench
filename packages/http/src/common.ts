@@ -50,10 +50,17 @@ export interface PairingStatus {
 export interface Device {
   /** False includes legacy dispatchers without this capability. */
   autoUpdate: boolean;
+  /** May borrow this device's Claude proxy after a failed direct download. */
+  updateProxyAllowed: boolean;
   /** Derived from reported HOME and hostname; null when either is unavailable or invalid. */
   sshTargetSuggestion: string | null;
   /** null after a compatible hello. */
-  upgrade: { state: 'upgrading' | 'incomplete'; from: string; since: string } | null;
+  upgrade: {
+    state: 'upgrading' | 'incomplete';
+    from: string;
+    since: string;
+    downloadFailed: 'direct' | 'proxy' | null;
+  } | null;
   readiness: DeviceReadiness;
   removed: boolean;
   sshTarget: string | null;

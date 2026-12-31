@@ -4,6 +4,7 @@ import { runGate } from './ssh-gate.ts';
 import { pair } from './pair.ts';
 // Entry point: vibench-dispatcher [--config <path>]
 import { ClaudeGuard } from './agents/claude/guard.ts';
+import { TerminalEnvironment } from './agents/terminal-environment.ts';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { vibenchPaths } from '@vibench/home';
@@ -129,6 +130,7 @@ async function main() {
     stateDir: config.stateDir,
   });
   const dispatcher = new Dispatcher(config, {
+    terminal: new TerminalEnvironment(log),
     perf,
     driver,
     guard,

@@ -26,6 +26,7 @@ import {
 import type { ClaudeGuard } from './agents/claude/guard.ts';
 import { CLAUDE_AUTH_UNAVAILABLE, claudeKeyRedactor } from './agents/claude/auth.ts';
 import { sessionEnvironment } from './agents/environment.ts';
+import type { TerminalEnvironment } from './agents/terminal-environment.ts';
 import type { DriverRegistry } from './agents/registry.ts';
 import { attachmentStat, attachmentWrite } from './commands/attachments.ts';
 import { fsReadBytes, fsStat } from './commands/fs.ts';
@@ -49,6 +50,7 @@ export interface LocalRunnerOptions {
   deviceId: string;
   db: SessionsDb;
   drivers: DriverRegistry;
+  terminal?: Pick<TerminalEnvironment, 'ready' | 'refresh'>;
   guard: ClaudeGuard;
   log: Logger;
   privacy: PrivacyOptions;
@@ -72,6 +74,7 @@ export class LocalRunner implements SessionRunner {
   readonly manager: SessionManager;
   private sessions?: Sessions;
   private failed = false;
+  private readonly awaitingTerminal = new Map<string, Promise<void>>();
 
   constructor(private readonly options: LocalRunnerOptions) {
     this.events = new EventLog(options.now);
@@ -139,6 +142,13 @@ export class LocalRunner implements SessionRunner {
       'session.start',
       payload,
       async (start) => {
+        const { terminal } = this.options;
+        if (terminal) {
+          const ready = terminal.ready;
+          this.awaitingTerminal.set(start.sessionId, ready);
+          await ready;
+          this.awaitingTerminal.delete(start.sessionId);
+        }
         if (this.options.stopping()) throw new CommandError('shutting_down', 'dispatcher is shutting down');
         if (start.agent === 'claude') {
           this.options.guard.assertAllowed();
@@ -149,8 +159,9 @@ export class LocalRunner implements SessionRunner {
         await this.manager.start({
           ...start,
           firstSeq: Math.max(start.firstSeq ?? 1, lastSeq + 1),
-          env: sessionEnvironment(start.env, this.options.place.vibenchHome),
+          env: sessionEnvironment(start.env, this.options.place.vibenchHome, start.agent),
         });
+        terminal?.refresh();
         return undefined;
       },
       redact,
@@ -174,6 +185,9 @@ export class LocalRunner implements SessionRunner {
 
   stop(_deviceId: string, sessionId: string): Promise<RunnerResult> {
     return this.run('session.stop', { sessionId }, async (stop) => {
+      // On the same promise start resumes first and registers with the manager, which handles a stop during open.
+      const ready = this.awaitingTerminal.get(stop.sessionId);
+      if (ready) await ready;
       await this.manager.stop(stop);
       return undefined;
     });

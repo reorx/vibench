@@ -186,7 +186,7 @@ describe('the check of the Flags', () => {
       },
     ]);
     const { text } = t.w.attempts(t.id).at(-1)!;
-    expect(text).toContain('- F1 · open for 5 hours');
+    expect(text).toContain('- F1 · the user cannot act yet · open for 5 hours');
     expect(text).toContain('call mute_check with the Flag, how long and why');
     await t.until(48);
     // At 15, 18 and 21, then at 10 with the last hour of the evening before, and from there as on the first day.
@@ -266,6 +266,9 @@ describe('the check of the Flags', () => {
     expect(t.told()).toEqual([]);
     await t.until(11);
     expect(t.told()).toEqual([[11, 'F2']]);
+    const { text } = t.w.attempts(t.id).at(-1)!;
+    expect(text).toContain('muted once · last reason: "The release is out by then."');
+    expect(text).toContain('Before muting again, verify');
   });
 
   it('no Flag: nothing written, and one opened later is not looked at at once', async () => {

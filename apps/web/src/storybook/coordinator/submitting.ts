@@ -11,6 +11,7 @@ import {
   artifact,
   routerCall,
   routerReply,
+  systemEvent,
   userPoints,
   userReviews,
   userSays,
@@ -115,6 +116,9 @@ export function submitting<TaskKey extends string>(tasks: Record<TaskKey, string
       for (const [n, version] of each) artifacts.find((a) => a.n === n && a.version === version)!.turnEndEntry = turn;
       return turn;
     },
+    /** What the system did, in one more batch: the Coordinator goes on from it. */
+    tells: (minutes: number, content: Parameters<typeof systemEvent>[2], links: string[] = []) =>
+      add((seq) => systemEvent(seq, ago(minutes), content, ++batch, links)),
     asks: (minutes: number, ids: string[], note = '') =>
       add((seq) => routerCall(seq, ago(minutes), batch, 'request_review', { artifacts: ids, note }, ids)),
     withdraws: (minutes: number, ids: string[], reason: string) =>

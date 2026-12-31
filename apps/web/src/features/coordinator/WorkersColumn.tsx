@@ -1,4 +1,6 @@
+import type { PeerMessage } from '../../lib/coordinator-fold.ts';
 import {
+  createContext,
   type ReactNode,
   useContext,
   useEffect,
@@ -22,6 +24,7 @@ import {
   type SessionTurn,
   workerStep,
   sessionTurns,
+  peerItem,
   shortSpan,
   stallNote,
   stateWords,
@@ -38,14 +41,14 @@ import {
   workerTasks,
 } from '../../lib/coordinator-work.ts';
 import { commandFailure } from '../../lib/coordinator-error.ts';
-import { inFlight, landing } from '../../lib/coordinator-outbox.ts';
+import { inFlight, landing, type Talk } from '../../lib/coordinator-outbox.ts';
 import { waitingFiles, workerReview } from '../../lib/coordinator-reviews.ts';
 import type { DraftStore } from '../../lib/coordinator-draft.ts';
 import {
   takeoverRow,
   HAND_BACK_LINE,
   handBackProgress,
-  INTERRUPT_TITLE,
+  interruptTitle,
   handBackOptions,
   PAST_SESSION_NOTE,
   pastSessionTarget,
@@ -99,7 +102,7 @@ export interface WorkerTalk {
   /** Files can go with the words to a Worker; without it its input takes words only. */
   attachments?: boolean;
   /** Sends that Worker's draft in its session, reactivating an archived one: from then on it is on its way (PendingSaid.tsx). */
-  onSend: (name: string, reactivate: boolean) => void;
+  onSend: (name: string, reactivate: boolean, after: Talk['after']) => void;
   offer: boolean;
   onDismiss: (name: string) => void;
   onTakeOver: (name: string) => Promise<unknown>;
@@ -114,7 +117,9 @@ export interface WorkerSessionView {
   items: readonly Item[] | null;
   /** Which session they are of: another one starts at its end. */
   sessionId?: string;
-  /** A question's source, consumed once the reply is in view. */
+  focusInput?: { entry: PeerMessage; done: () => void };
+  onSeek?: () => void;
+  /** A question's source or how a page was checked, consumed once the reply is in view. */
   focusReply?: { turn: number; done: () => void };
   hasOlder?: boolean;
   /** Turns before the first one held. */
@@ -128,8 +133,13 @@ export interface WorkerSessionView {
   renderCall?: (call: ToolCallItem) => ReactNode;
 }
 
+/** Only the session follows incoming items. The enclosing page owns the selection and focus requests. */
+export const WorkerTimeline = createContext<WorkerSessionView | null>(null);
+
 interface Props {
   phone?: boolean;
+  /** Makes the column a rail again; on the phone there is none. */
+  fold?: ReactNode;
   /** The phone's layers: 「会话详情」 is one of them. */
   mobile?: MobileWork;
   showTools: boolean;
@@ -151,6 +161,9 @@ interface Props {
   session: WorkerSessionView | null;
   now: Date;
   onOpen: (name: string | null) => void;
+  /** The Worker the user is about to ask further: its input takes the focus, and `onFollowed` says it has. */
+  following?: string | null;
+  onFollowed?: () => void;
   onSession?: (number: number) => void;
   onDisplay?: WorkerDisplayAction;
   onArchive?: (name: string) => Promise<void>;
@@ -166,6 +179,7 @@ interface Props {
 
 export function WorkersColumn({
   phone,
+  fold,
   mobile,
   showTools,
   renderThought,
@@ -182,6 +196,8 @@ export function WorkersColumn({
   session,
   now,
   onOpen,
+  following,
+  onFollowed,
   onSession,
   onSwitch,
   onDisplay,
@@ -239,6 +255,7 @@ export function WorkersColumn({
         ) : (
           <span className="rh-t">Workers</span>
         )}
+        {fold}
         {phone && current && (
           <>
             <button
@@ -293,6 +310,7 @@ export function WorkersColumn({
           now={now}
           workers={workers}
           onWorker={onOpen}
+          followed={following === current.name ? onFollowed : undefined}
           onSession={onSession}
           showing={showing}
           onInfo={() => setCardFor(current.name)}
@@ -325,6 +343,122 @@ function Wait({ wait }: { wait: BackgroundWait }) {
     <>
       {wait.words} · <span className={wait.long ? 'amber' : undefined}>{wait.span}</span>
     </>
+  );
+}
+
+/** One Worker of the list, with the Tasks in its hands; by itself on the card of its icon (WorkRails.tsx). */
+export function WorkerRow({
+  worker,
+  workers,
+  tasks,
+  questions,
+  review,
+  now,
+  onOpen,
+  onDisplay,
+  onTask,
+  showTools,
+  renderThought,
+}: Pick<Props, 'workers' | 'tasks' | 'questions' | 'now' | 'onDisplay' | 'showTools' | 'renderThought'> & {
+  worker: WorkerView;
+  /** What the files it waits with say. */
+  review: string | undefined;
+  onOpen: (name: string) => void;
+  /** Without it the Tasks only show. */
+  onTask?: (n: number) => void;
+}) {
+  const line = workerLine(worker, { tasks, questions, review, now });
+  const stalled = workerStalled(worker);
+  const mark = stalled ? <span className="amber stall">停滞</span> : null;
+  const hands = workerTasks(worker.name, tasks);
+  const { model, effort } = workerModel(worker);
+  const archived = worker.status === 'archived';
+  return (
+    <div className={archived ? 'wk-past' : undefined}>
+      <div className="wrow">
+        <button type="button" className="row w" onClick={() => onOpen(worker.name)}>
+          <span className="ico">
+            <WorkerIcon worker={worker} />
+          </span>
+          <span className="main">
+            <span className="t1">
+              <span className="who">
+                <WorkerName className="nm" name={worker.name} workers={workers} />
+                {worker.role ? <span className="role">{worker.role}</span> : null}
+                <span className="model">
+                  {worker.role ? '· ' : ''}
+                  {model}
+                </span>
+              </span>
+              <span className="tail">
+                <span className="eff"> · {effort}</span>
+                <span className={`tm${stalled ? ' amber' : ''}`}>
+                  {worker.state ? shortSpan(worker.state.since, now) : ''}
+                </span>
+              </span>
+            </span>
+            {typeof line === 'string' ? (
+              <span className="t2">
+                {mark}
+                {line}
+              </span>
+            ) : line && 'words' in line ? (
+              <span className="t2">
+                <Wait wait={line} />
+              </span>
+            ) : line && 'retrying' in line ? (
+              <span className="t2">
+                <RetryLine retry={line.retrying} agent={worker.agent} />
+              </span>
+            ) : workerKey(worker) === 'working' ? (
+              <span className="worker-progress">
+                {mark}
+                {renderThought && worker.currentSession && (
+                  <span className="t2 thought">{renderThought(worker.currentSession.id)}</span>
+                )}
+                {showTools && line && (
+                  <span className="t2 step-line">
+                    <span className="tool">{line.tool}</span> <span className="arg">{line.detail}</span>{' '}
+                    <span className="span">· {line.span}</span>
+                  </span>
+                )}
+              </span>
+            ) : null}
+          </span>
+        </button>
+        {onDisplay && !archived && <RowPin worker={worker} onDisplay={onDisplay} />}
+      </div>
+      {hands.length > 0 ? (
+        <div className="kids">
+          {hands.map((task) => {
+            const kid = (
+              <>
+                <TaskIcon task={task} />
+                <span className="id">T{task.n}</span>
+                <HoverTip tip={task.title} named>
+                  <span className="t">{task.title}</span>
+                </HoverTip>
+              </>
+            );
+            return onTask ? (
+              <button
+                key={task.n}
+                type="button"
+                className="kid"
+                aria-haspopup="dialog"
+                onClick={() => onTask(task.n)}
+              >
+                {kid}
+              </button>
+            ) : (
+              <span key={task.n} className="kid">
+                {kid}
+              </span>
+            );
+          })}
+        </div>
+      ) : null}
+    </div>
   );
 }
 
@@ -379,82 +513,14 @@ function WorkerList({
             )}
             {folded ? null : (
               <div className="rows">
-                {group.workers.map((worker) => {
-                  const review = workerReview(worker.name, files)?.words;
-                  const line = workerLine(worker, { tasks, questions, review, now });
-                  const stalled = workerStalled(worker);
-                  const mark = stalled ? <span className="amber stall">停滞</span> : null;
-                  const hands = workerTasks(worker.name, tasks);
-                  const { model, effort } = workerModel(worker);
-                  return (
-                    <div key={worker.name} className={group.key === 'archived' ? 'wk-past' : undefined}>
-                      <div className="wrow">
-                        <button type="button" className="row w" onClick={() => onOpen(worker.name)}>
-                          <span className="ico">
-                            <WorkerIcon worker={worker} />
-                          </span>
-                          <span className="main">
-                            <span className="t1">
-                              <WorkerName className="nm" name={worker.name} workers={workers} />
-                              {worker.role ? <span className="role">{worker.role}</span> : null}
-                              <span className="model">
-                                {worker.role ? '· ' : ''}
-                                {model}
-                                <span className="eff"> · {effort}</span>
-                              </span>
-                            </span>
-                            {typeof line === 'string' ? (
-                              <span className="t2">
-                                {mark}
-                                {line}
-                              </span>
-                            ) : line && 'words' in line ? (
-                              <span className="t2">
-                                <Wait wait={line} />
-                              </span>
-                            ) : line && 'retrying' in line ? (
-                              <span className="t2">
-                                <RetryLine retry={line.retrying} agent={worker.agent} />
-                              </span>
-                            ) : workerKey(worker) === 'working' ? (
-                              <span className="worker-progress">
-                                {mark}
-                                {renderThought && worker.currentSession && (
-                                  <span className="t2 thought">{renderThought(worker.currentSession.id)}</span>
-                                )}
-                                {showTools && line && (
-                                  <span className="t2 step-line">
-                                    <span className="tool">{line.tool}</span> <span className="arg">{line.detail}</span>{' '}
-                                    <span className="span">· {line.span}</span>
-                                  </span>
-                                )}
-                              </span>
-                            ) : null}
-                          </span>
-                          <span className={`tm${stalled ? ' amber' : ''}`}>
-                            {worker.state ? shortSpan(worker.state.since, now) : ''}
-                          </span>
-                        </button>
-                        {!phone && onDisplay && worker.status !== 'archived' && (
-                          <RowPin worker={worker} onDisplay={onDisplay} />
-                        )}
-                      </div>
-                      {hands.length > 0 ? (
-                        <div className="kids">
-                          {hands.map((task) => (
-                            <span key={task.n} className="kid">
-                              <TaskIcon task={task} />
-                              <span className="id">T{task.n}</span>
-                              <HoverTip tip={task.title} named>
-                                <span className="t">{task.title}</span>
-                              </HoverTip>
-                            </span>
-                          ))}
-                        </div>
-                      ) : null}
-                    </div>
-                  );
-                })}
+                {group.workers.map((worker) => (
+                  <WorkerRow
+                    key={worker.name}
+                    {...{ worker, workers, tasks, questions, now, onOpen, showTools, renderThought }}
+                    review={workerReview(worker.name, files)?.words}
+                    onDisplay={phone ? undefined : onDisplay}
+                  />
+                ))}
               </div>
             )}
           </section>
@@ -475,6 +541,7 @@ function WorkerQuestions({
   onWorker: (name: string) => void;
 }) {
   const { history, pending, count } = workerQuestionCards(asked, ended);
+  const all = useMemo(() => asked.flatMap(({ questions }) => questions), [asked]);
   // Don't expand newly closed rows over the conversation, e.g. when sending a direct message.
   const [expandedCount, setExpandedCount] = useState<number | null>(null);
   const expanded = expandedCount === count;
@@ -494,7 +561,14 @@ function WorkerQuestions({
           </button>
           {expanded &&
             history.map((group) => (
-              <GroupCard key={group.askedEntry} group={group} ended={ended} workers={workers} onWorker={onWorker} />
+              <GroupCard
+                key={group.askedEntry}
+                group={group}
+                all={all}
+                ended={ended}
+                workers={workers}
+                onWorker={onWorker}
+              />
             ))}
         </div>
       )}
@@ -502,6 +576,7 @@ function WorkerQuestions({
         <GroupCard
           key={group.askedEntry}
           group={card}
+          all={all}
           ended={ended}
           workers={workers}
           onWorker={onWorker}
@@ -521,10 +596,11 @@ function WorkerSession({
   ended,
   onGroup,
   paneled,
-  session,
+  session: selected,
   now,
   workers,
   onWorker,
+  followed,
   onSession,
   showing,
   onInfo,
@@ -545,6 +621,8 @@ function WorkerSession({
   now: Date;
   workers: readonly WorkerView[];
   onWorker: (name: string) => void;
+  /** Come to so as to ask further: the input takes the focus. Called once it has. */
+  followed?: () => void;
   onSession?: (number: number) => void;
   showing: boolean;
   onInfo: () => void;
@@ -553,6 +631,8 @@ function WorkerSession({
   questions: readonly CoordinatorQuestion[];
   entries: readonly ThreadEntry[];
 }) {
+  const timeline = useContext(WorkerTimeline);
+  const session = timeline && timeline.sessionId === selected.sessionId ? { ...selected, ...timeline } : selected;
   const hands = workerTasks(worker.name, tasks);
   // An earlier session is read only: what is said, handed back or interrupted goes to the Worker as it is now.
   const current = pastSessionTarget(worker, session.sessionId);
@@ -574,6 +654,14 @@ function WorkerSession({
   const { pending, landed, passed } = sent;
   useEffect(() => outbox?.drop(sendKey, landed, passed), [outbox, sendKey, landed, passed]);
   const field = useRef<HTMLTextAreaElement>(null);
+  const toFollow = followed !== undefined;
+  const takeFocus = useEffectEvent(() => {
+    field.current?.focus({ preventScroll: true });
+    followed?.();
+  });
+  useEffect(() => {
+    if (toFollow) takeFocus();
+  }, [toFollow]);
   const cancelFailure = useContext(CancelMessages)?.failure;
   const progress =
     phone && current === null && !worker.takeover && handBackProgress(worker.name, entries, blocks, session.items);
@@ -608,7 +696,8 @@ function WorkerSession({
   const edge = useRef<HTMLDivElement>(null);
   const older = useEffectEvent(() => session.onOlder?.());
   // A failure waits for the user to ask again.
-  const wantsOlder = items !== null && !!session.hasOlder && !session.loadingOlder && !session.error;
+  const wantsOlder =
+    !session.focusInput && items !== null && !!session.hasOlder && !session.loadingOlder && !session.error;
   const oldestId = items?.[0]?.id;
   // Observed anew after each page: one that left the top still near says so at once, until the column is full.
   useEffect(() => {
@@ -621,22 +710,62 @@ function WorkerSession({
     return () => observer.disconnect();
   }, [wantsOlder, oldestId]);
   const requestedBefore = useRef<number | undefined>(undefined);
+  const [missed, setMissed] = useState(false);
+  const seeking = session.focusInput;
+  const cancelSeek = () => {
+    if (!seeking && !missed) return;
+    requestedBefore.current = undefined;
+    seeking?.done();
+    setMissed(false);
+  };
   useLayoutEffect(() => {
-    const target = session.focusReply;
+    const target = session.focusInput ?? session.focusReply;
     const root = scroll.current;
     if (!target || !root?.clientHeight || !items || session.loadingOlder || session.error) return;
-    const turn = root.querySelector<HTMLElement>(`.sturn[data-turn="${target.turn}"]`);
-    const message = turn?.querySelector<HTMLElement>('.reply');
-    // A page can start partway through a turn. Ask for the preceding page at most once per boundary.
     const oldest = items[0];
-    if (!message && session.hasOlder && oldest && (oldest.turn == null || oldest.turn >= target.turn)) {
+    let message: HTMLElement | null | undefined;
+    let turn: HTMLElement | null | undefined;
+    let earlier = false;
+    if ('entry' in target) {
+      const { entry } = target;
+      const item = peerItem(entry, items);
+      const at = Date.parse(entry.at);
+      earlier = !!oldest && Date.parse(oldest.createdAt) >= at - 3600000;
+      if (item) message = root.querySelector<HTMLElement>(`[data-anchor="${item.id}"]`);
+      else if (!session.hasOlder || !earlier) {
+        const near = items.reduce<Item | undefined>(
+          (best, each) =>
+            !best || Math.abs(Date.parse(each.createdAt) - at) < Math.abs(Date.parse(best.createdAt) - at)
+              ? each
+              : best,
+          undefined,
+        );
+        if (near) {
+          turn =
+            root.querySelector<HTMLElement>(`[data-anchor="${near.id}"]`) ??
+            root.querySelector<HTMLElement>(`.sturn[data-turn="${near.turn}"]`);
+        }
+      }
+    } else {
+      turn = root.querySelector<HTMLElement>(`.sturn[data-turn="${target.turn}"]`);
+      message = turn?.querySelector<HTMLElement>('.reply');
+      earlier = !!oldest && (oldest.turn == null || oldest.turn >= target.turn);
+    }
+    if (!message && session.hasOlder && oldest && earlier) {
       if (requestedBefore.current !== oldest.id) {
         requestedBefore.current = oldest.id;
-        session.onOlder?.();
+        if ('entry' in target) session.onSeek?.();
+        else session.onOlder?.();
       }
       return;
     }
     requestedBefore.current = undefined;
+    setMissed('entry' in target && !message);
+    if (message) {
+      message.dataset.lit = '';
+      const lit = message;
+      lit.addEventListener('blur', () => delete lit.dataset.lit, { once: true });
+    }
     const node = message ?? turn;
     if (node) {
       root.scrollTop += node.getBoundingClientRect().top - root.getBoundingClientRect().top - 16;
@@ -680,7 +809,7 @@ function WorkerSession({
             </span>
           )}
           {talk && worker.interruptible && (
-            <HoverTip tip={INTERRUPT_TITLE}>
+            <HoverTip tip={interruptTitle(worker)}>
               <button
                 type="button"
                 className="wk-int"
@@ -714,7 +843,25 @@ function WorkerSession({
   return (
     <>
       {status}
-      <div className="scroll session-scroll" ref={scroll} aria-label={`${worker.name} 的 session`}>
+      {seeking && !session.error ? (
+        <p role="status" className="wnote">
+          正在往前找这条消息
+        </p>
+      ) : missed && !seeking ? (
+        <p role="status" className="wnote">
+          没找到这条消息，停在它的时间附近
+        </p>
+      ) : null}
+      <div
+        className="scroll session-scroll"
+        ref={scroll}
+        onWheel={cancelSeek}
+        onTouchMove={cancelSeek}
+        onKeyDown={(event) => {
+          if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) cancelSeek();
+        }}
+        aria-label={`${worker.name} 的 session`}
+      >
         <div className="session" ref={content}>
           {worker.agent === 'claude' && worker.authMismatch && (
             <ClaudeAuthObservation authSource={worker.authSource} authMismatch />
@@ -867,7 +1014,13 @@ function WorkerSession({
           onDraft={(text) => talk.onDraft(worker.name, text)}
           onCompose={() => talk.onCompose(worker.name)}
           attachments={talk.attachments}
-          onSend={(reactivate) => talk.onSend(worker.name, reactivate)}
+          onSend={(reactivate) =>
+            talk.onSend(
+              worker.name,
+              reactivate,
+              session.sessionId && items ? { session: session.sessionId, item: items.at(-1)?.id ?? 0 } : null,
+            )
+          }
           onInterrupt={phone ? undefined : () => talk.onInterrupt(worker.name)}
           questions={questions}
         />

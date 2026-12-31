@@ -9,8 +9,7 @@ import {
   submittable,
   write,
 } from '../src/lib/coordinator-answers.ts';
-import { homeRow } from '../src/lib/coordinator-home.ts';
-import { fullAttention } from '../src/lib/coordinator-mobile.ts';
+import { ownWaits } from '../src/lib/coordinator-mobile.ts';
 import {
   answerLines,
   askBar,
@@ -23,15 +22,17 @@ import {
   groupState,
   groupWaiting,
   groupWaits,
+  isReturned,
+  isUnsure,
   openGroups,
   questionBoard,
   questionGroups,
   questionPreview,
   questionSteps,
+  returnedWords,
 } from '../src/lib/coordinator-question.ts';
 import { systemWords, threadView } from '../src/lib/coordinator-thread.ts';
 import { takeoverRow } from '../src/lib/coordinator-talk.ts';
-import { coordinatorRow } from '../src/lib/coordinator-view.ts';
 import { focusState } from '../src/lib/deck-work.ts';
 import {
   decided,
@@ -68,7 +69,7 @@ describe('deputy 在看的题不算等你处理', () => {
     const all = [q(1, judging()), q(2, judging())];
     expect(askBar(all)).toEqual({ rows: [], more: 0 });
     const attention = (list: CoordinatorQuestion[]) =>
-      fullAttention(detailOf(summaryOf('crd_1'), { questions: list })).map((item) => item.kind);
+      ownWaits(detailOf(summaryOf('crd_1'), { questions: list }), 'vibench').map((item) => item.kind);
     expect(attention(all)).toEqual([]);
     expect(attention(questions)).toEqual(['question']);
     // The user may answer first all the same.
@@ -263,6 +264,24 @@ describe('答题面板里有哪几题，提交什么', () => {
   });
 });
 
+describe('没把握的和退回的', () => {
+  it('把握不到 70 的写明没把握，用户改过以后就不写了', () => {
+    expect([took(1, 69), took(2, 70), q(3)].map(isUnsure)).toEqual([true, false, false]);
+    expect(isUnsure({ ...took(1, 50), answeredBy: 'user_1' })).toBe(false);
+  });
+
+  it('退回的写明缺什么，补上后重新问的是哪一题；不算等用户', () => {
+    const deputy = { state: 'returned', touches: 'live', missing: '没写怎么退回。', why: null, sure: null, entry: 9 } as const;
+    const back = q(3, { status: 'cancelled', cancelledBy: 'deputy', cancelReason: '没写怎么退回。', deputy });
+    const again = q(4, { deputy: { ...took(4).deputy!, again: 3 } });
+    expect(isReturned(back)).toBe(true);
+    expect(returnedWords(back)).toBe('没写怎么退回');
+    expect(returnedWords(back, [back, again])).toBe('没写怎么退回。补上后重新问了 Q4');
+    expect(closedWords(back, false)).toBe('deputy 退回');
+    expect(openGroups([back])).toEqual([]);
+  });
+});
+
 describe('Thread 里的两行', () => {
   const event = (content: Parameters<typeof systemEvent>[2], expects: 'act' | null = 'act') => ({
     ...systemEvent(9, at(5), content),
@@ -277,23 +296,25 @@ describe('Thread 里的两行', () => {
     expect(threadView([event(line, null)], [])).toEqual([]);
   });
 
-  it('autopilot 是谁开关的：用户，或者随着 end 关掉', () => {
-    const words = (on: boolean, by: string) => systemWords(event({ event: 'autopilot_switched', on, by }));
-    expect(words(true, 'user_1')).toBe('你打开了 autopilot');
-    expect(words(false, 'user_1')).toBe('你关掉了 autopilot');
-    expect(words(false, 'system')).toBe('Coordinator end 了，autopilot 一起关掉');
+  it('退回的写明缺什么；没有要留给用户的文件也留一行', () => {
+    const missing = '没写怎么退回。';
+    expect(systemWords(event({ ...line, left: [], returned: [{ n: 3, missing }] }))).toBe(
+      'deputy 退回 Q3：没写怎么退回',
+    );
+    expect(systemWords(event({ event: 'file_reviewed', id: 'A3-1', leave: [] }))).toBe(
+      'deputy 看了 A3-1：没有要留给你的，先开工',
+    );
   });
-});
 
-it('Coordinator 的列表：开着 autopilot 有标记，deputy 定了没看过的写几题；关着和结束了什么都不多', () => {
-  const marks = (fields: Parameters<typeof summaryOf>[1]) =>
-    homeRow(coordinatorRow(summaryOf('c', fields), new Map()), NOW).marks;
-  expect(marks({ autopilot: true, deputyUnseen: 4 })).toEqual(['deputy 定了 4 题', 'autopilot']);
-  expect(marks({ autopilot: true, deputyUnseen: 0 })).toEqual(['autopilot']);
-  // Turned off with some not looked at.
-  expect(marks({ autopilot: false, deputyUnseen: 1 })).toEqual(['deputy 定了 1 题']);
-  expect(marks({ autopilot: false, deputyUnseen: null })).toEqual([]);
-  expect(marks({ state: 'ended', endedAt: at(20), autopilot: false, deputyUnseen: 2 })).toEqual([]);
+  it('autopilot 是谁开关的：用户，或者随着 end 关掉', () => {
+    const words = (on: boolean, by: 'user' | 'system') =>
+      systemWords(
+        event({ event: 'autopilot_switched', level: on ? 'low' : 'off', by, until: '2026-12-01T13:00:00.000Z' }),
+      );
+    expect(words(true, 'user')).toBe('Autopilot：你开到了「少问我」，到 21:00');
+    expect(words(false, 'user')).toBe('Autopilot：你关掉了，到 21:00');
+    expect(words(false, 'system')).toBe('Autopilot：Coordinator end 了，一起关掉');
+  });
 });
 
 it('deputy 的会话里没有接管，写明说的话只在这里算数', () => {

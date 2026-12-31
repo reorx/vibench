@@ -1,14 +1,17 @@
+import { failReviews, lookingAt } from '../autopilot/files.ts';
+import { currentPrompt } from '../autopilot/prompt.ts';
 import { entryId } from '../entry-id.ts';
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import { WORKER_HANDBACK, workerMessage, workerPeerMessage, workerSwitchInput } from '@vibench/prompts';
 import type { SessionState } from '@vibench/sessions';
-import { giveUp, isDeputy, judgingQuestions } from '../components/deputy.ts';
+import { giveUp, isDeputy, judgingQuestions, stampInput } from '../components/deputy.ts';
 import { taskRow } from '../components/tasks.ts';
 import { batchSuffix, userWords } from '../composer/batch.ts';
 import { workerBrief } from '../composer/brief.ts';
 import { deputyFirstInput } from '../composer/deputy.ts';
 import { workerComposer } from '../composer/first-input.ts';
-import { deputyLaunch } from '../composer/launch.ts';
+import { isBtw } from '../components/btw.ts';
+import { btwLaunch, deputyLaunch } from '../composer/launch.ts';
 import { coordinatorRow, type Ctx } from '../context.ts';
 import type { Tx } from '../host.ts';
 import { deputyChoice } from '../preference/runtime.ts';
@@ -146,7 +149,11 @@ function followed(ctx: Ctx, tx: Tx, id: string, seq: number): string | null {
 
 /** The entries the deputy's Questions come with (workers/deputy.ts askDeputy). */
 function asksDeputy({ kind, content }: EntryRow): boolean {
-  return kind === 'router.call' ? content.tool === 'ask_user' : content.event === 'autopilot_switched';
+  return kind === 'router.call'
+    ? content.tool === 'ask_user' || content.tool === 'request_review'
+    : kind === 'worker.call'
+      ? content.tool === 'submit_artifact'
+      : content.event === 'autopilot_switched';
 }
 
 /**
@@ -239,7 +246,10 @@ function openNext(
   const at = ctx.now();
   endWorkerSession(tx, id, name, old.n, at, how.reason);
   const sessionId = openWorkerSession(ctx.host, tx, coordinator, worker, start);
-  insertWorkerSession(tx, { coordinatorId: id, name, n: old.n + 1, sessionId, startedAt: at, endedAt: null });
+  insertWorkerSession(tx, {
+    ...{ coordinatorId: id, name, n: old.n + 1, sessionId, startedAt: at, endedAt: null },
+    ...(isDeputy(worker) && { prompt: currentPrompt(tx).n }),
+  });
   const inputId = workerSessions(ctx.host).send(tx, sessionId, input.text, { origin: input.origin });
   for (const seq of kept.relink) recordWorkerInput(tx, id, seq, sessionId, inputId);
   setWorkerSwitch(tx, id, name, false);
@@ -260,25 +270,32 @@ function switchDeputy(ctx: Ctx, tx: Tx, switching: Switching, how: SwitchHow) {
   const choice = deputyChoice(ctx, coordinator);
   if (!choice) {
     giveUp(tx, id, judgingQuestions(tx, id), ctx.now());
+    failReviews(ctx, tx, id);
     ctx.changed(id);
   }
   const judging = judgingQuestions(tx, id);
   // Without an entry it is Questions, which the brief has.
   const words = [...kept.carried.map(({ text }) => text), ...(how.send?.seq === undefined ? [] : [how.send.text])];
-  if (!judging.length && !words.length) return null;
+  if (!judging.length && !words.length && !lookingAt(tx, id).length) return null;
   stopOld(ctx, tx, switching);
   if (choice) setWorkerChoice(tx, id, name, choice);
-  return openNext(
+  const next = openNext(
     ctx,
     tx,
     { ...switching, worker: workerRow(tx, id, name)! },
     how,
     deputyLaunch(tx, coordinator, worker),
     {
-      text: deputyFirstInput(ctx, tx, coordinator, { judging, words }),
+      text: deputyFirstInput(ctx, tx, coordinator, {
+        judging,
+        words,
+        before: judging.length ? Math.min(...judging.map((q) => q.askedEntry)) : undefined,
+      }),
       origin: words.length ? 'coordinator_brief' : 'coordinator_questions',
     },
   );
+  stampInput(tx, id, judging, next.sessionId);
+  return next;
 }
 
 function switchWorker(ctx: Ctx, tx: Tx, switching: Switching, how: SwitchHow) {
@@ -295,10 +312,15 @@ function switchWorker(ctx: Ctx, tx: Tx, switching: Switching, how: SwitchHow) {
     undelivered: undelivered(ctx, tx, id, name),
   });
   const text = workerSwitchInput(brief, [...kept.carried.map((c) => c.text), ...(how.send ? [how.send.text] : [])]);
-  const opened = openNext(ctx, tx, switching, how, workerComposer(tx, id, ctx.host).launch(worker), {
+  const btw = isBtw(worker);
+  const launch = btw
+    ? btwLaunch(switching.coordinator, worker, ctx.host.background?.(switching.coordinator, 'worker'))
+    : workerComposer(tx, id, ctx.host).launch(worker);
+  const opened = openNext(ctx, tx, switching, how, launch, {
     text,
     origin: 'coordinator_brief',
   });
+  if (btw) return opened;
   const dead = how.reason === 'dead';
   const refused = takeSettlingRefused(tx, old.sessionId);
   const error = dead ? (facts?.recoveryFailed?.error ?? facts?.error ?? null) : null;

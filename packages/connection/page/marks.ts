@@ -8,16 +8,51 @@ import {
   PICK_MARGIN,
   readViewerSaid,
   type ViewerSays,
+  readPageSaid,
+  FRAME_LIMIT,
 } from '../src/page-marks.ts';
 import type { Point } from '../src/strokes.ts';
-import { shoot, type Shot } from './capture.ts';
+import { type HoldKey, onApple, switchOf } from '../src/switch-keys.ts';
+import { shoot, type Shot, whole } from './capture.ts';
+import { hearErrors, tellErrors, toldError } from './errors.ts';
+import { keepSteps } from './history.ts';
+import {
+  answer,
+  askIn,
+  deeper,
+  fillFrames,
+  frameAt,
+  frameOf,
+  frames,
+  holes,
+  outside,
+  outward,
+  reported,
+  tellIn,
+} from './frames.ts';
 import { type Drawn, LIT_FOR, type Overlay, overlay } from './overlay.ts';
-import { around, between, boxAt, boxOf, bring, elementAt, holds, pickable, placeOn, scrollerOf, strokesAt, under, visible } from './place.ts';
+import {
+  around,
+  between,
+  boxAt,
+  boxOf,
+  bring,
+  elementAt,
+  holds,
+  pickable,
+  placeOn,
+  scrollerOf,
+  strokesAt,
+  under,
+  visible,
+} from './place.ts';
+import { keepTextSize } from './text-size.ts';
 
 // The script in an HTML file shown by the viewer of a Coordinator (src/page-marks.ts). Until the viewer has it draw a mark
-// or begin marking it adds nothing to the page, and only tells of an Escape the page had no use for. While marking, the
-// page gets no pointer, touch or click: they are taken at the window, before any listener of the document, and what is
-// under them is looked up here.
+// or begin marking it adds nothing to the page but a rule on its text size (text-size.ts), keeps the page's own steps out
+// of the browser's history (history.ts), and only tells of an Escape the page had no use for, of the keys of the
+// switcher, and of the errors of the page's scripts (errors.ts). While marking, the page gets no pointer, touch or
+// click: they are taken at the window, before any listener of the document, and what is under them is looked up here.
 // Built into src/page-marks-script.gen.ts with `pnpm gen:page-marks`.
 
 /** Shorter than this it was a press. */
@@ -32,6 +67,8 @@ type Press =
   | { kind: 'tag'; pointer: number; id: string };
 
 let aim = { on: false, touch: false };
+/** Told by the page around it, which is one of these scripts too. */
+let isInner = false;
 let marks: readonly PageMark[] = [];
 let open: OpenPlace | null = null;
 let over: Overlay | null = null;
@@ -48,6 +85,7 @@ const say = (said: PageSays, give: Transferable[] = []) => window.parent.postMes
 /** While one is written on, marking or not, the page is not to be used. */
 const taken = () => aim.on || open !== null;
 const elementOf = (place: PagePlace) => {
+  if (place.anchor.frames) return null;
   if (!found.has(place)) found.set(place, elementAt(place.anchor));
   return found.get(place) ?? null;
 };
@@ -71,7 +109,8 @@ function draw(): void {
     add(place, { kind: 'mark', tag: { id, n }, sent, quiet: !taken(), ...(since !== undefined && { lit: since }) });
   }
   if (open) add(changed(open).place, { kind: 'open', corners: !aim.touch });
-  over.draw(all, taken());
+  const editingHere = open && !open.place.anchor.frames && (open.tool || !aim.on);
+  over.draw(all, taken(), taken() && !editingHere ? holes() : []);
 }
 
 /** The open place as the press going on changes it. */
@@ -94,8 +133,14 @@ function changed(now: OpenPlace): OpenPlace {
 /** Tells where the open place is, and which marks the page does not have now. */
 function tell(): void {
   const el = open && elementOf(open.place);
-  const box = el && open ? boxAt(el, open.place) : null;
-  const away = marks.flatMap(({ id, place }) => (elementOf(place) ? [] : [id]));
+  const holder = open?.place.anchor.frames && frameAt(open.place);
+  const inside = holder && reported.get(holder)?.box;
+  const box = holder && inside ? outward(holder, inside) : el && open ? boxAt(el, open.place) : null;
+  const away = marks.flatMap(({ id, place }) => {
+    if (!place.anchor.frames) return elementOf(place) ? [] : [id];
+    const frame = frameAt(place);
+    return frame && !reported.get(frame)?.away.includes(id) ? [] : [id];
+  });
   const said = JSON.stringify([box, away]);
   if (said === last) return;
   last = said;
@@ -120,6 +165,7 @@ function changedPage(): void {
     found = new Map();
     if (hover && !hover.isConnected) hover = null;
     over?.fit();
+    if (marks.length || open) tellFrames();
     soon();
   }, 120);
 }
@@ -181,7 +227,7 @@ function pressedTag(event: MouseEvent): void {
 }
 
 function opened(id: string): void {
-  const place = marks.find((mark) => mark.id === id)?.place;
+  const place = marks.find((mark) => mark.id === id && !mark.place.anchor.frames)?.place;
   const el = place && elementOf(place);
   if (el) say({ type: 'opened', id, box: boxAt(el, place) });
 }
@@ -231,15 +277,43 @@ function escaping(event: KeyboardEvent): void {
   });
 }
 
+const mac = onApple(navigator.platform);
+/** What is held for the switcher since it was pressed here. */
+let switching: HoldKey | null = null;
+
+/** The keys of the switcher are the viewer's, wherever in its window they are pressed: the page gets nothing of them. */
+function switchKeys(event: KeyboardEvent): void {
+  if (!event.isTrusted) return;
+  if (event.type === 'keyup') {
+    if (event.key !== switching) return;
+    say({ type: 'letGo', hold: switching });
+    switching = null;
+    return;
+  }
+  const press = switchOf(event, mac);
+  if (!press) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  if (event.repeat) return;
+  switching = press.hold;
+  say({ type: 'switch', ...press });
+}
+
 function wheel({ deltaX, deltaY, deltaMode, clientX, clientY, ctrlKey }: WheelEvent): void {
   if (ctrlKey) return;
   const by = deltaMode === 1 ? 16 : deltaMode === 2 ? window.innerHeight : 1;
-  scroll([clientX, clientY], deltaX * by, deltaY * by);
+  const at: Point = [clientX, clientY];
+  if (isInner) pan(at, [deltaX * by, deltaY * by]);
+  else scroll(at, deltaX * by, deltaY * by);
 }
 
 /** The page would scroll by itself but for what is laid over it. What is left of it. */
 function scroll([x, y]: Point, left: number, top: number): Point {
-  const scroller = scrollerOf(under(x, y, over?.host ?? null), left, top);
+  return scrollFrom(under(x, y, over?.host ?? null), left, top);
+}
+
+function scrollFrom(el: Element | null, left: number, top: number): Point {
+  const scroller = scrollerOf(el, left, top);
   const { scrollLeft, scrollTop } = scroller;
   scroller.scrollBy({ left, top, behavior: 'instant' });
   return [left - (scroller.scrollLeft - scrollLeft), top - (scroller.scrollTop - scrollTop)];
@@ -322,6 +396,13 @@ function up(event: PointerEvent): void {
 }
 
 function pick([x, y]: Point, drawn: Box | null): void {
+  // Drawn out of this page: it is about the page around it.
+  if (
+    drawn &&
+    isInner &&
+    (drawn.x < 0 || drawn.y < 0 || drawn.x + drawn.w > innerWidth || drawn.y + drawn.h > innerHeight)
+  )
+    return say({ type: 'spilled', box: drawn });
   if (drawn && (drawn.w > 7 || drawn.h > 7)) return pickAround(drawn);
   const el = pickable(x, y, over?.host ?? null);
   if (!el) return pickAround({ x: Math.max(0, x - SMALL.w / 2), y: Math.max(0, y - SMALL.h / 2), ...SMALL });
@@ -346,6 +427,11 @@ function picked(place: PagePlace, fresh: boolean): void {
 
 function show(id: string): void {
   const mark = marks.find((each) => each.id === id);
+  const frame = mark && frameAt(mark.place);
+  if (frame) {
+    frame.scrollIntoView({ block: 'nearest' });
+    return tellIn(frame, { type: 'show', id });
+  }
   const el = mark && elementOf(mark.place);
   if (!el) return;
   const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -358,30 +444,102 @@ function show(id: string): void {
   soon();
 }
 
-async function taking({ request, place }: Extract<ViewerSays, { type: 'shoot' }>): Promise<void> {
-  const el = elementAt(place.anchor);
-  let shot: Shot | null = null;
-  if (el) {
-    const box = boxAt(el, place);
-    const seen = visible(el, box);
-    // Scrolled out of sight in a part of the page.
-    if (seen.w * seen.h === 0) bring(el, place, 'instant');
-    shot = await shoot(el, place, over?.host ?? null).catch((error: unknown) => {
-      console.warn('Vibench could not draw this page', error);
-      return null;
-    });
-  }
+async function taking(said: Extract<ViewerSays, { type: 'shoot' | 'whole' }>): Promise<void> {
+  const shot = await capture(said.type === 'whole' ? undefined : said.place).catch((error: unknown) => {
+    console.warn('Vibench could not draw this page', error);
+    return null;
+  });
   const { png = null, width = 0, height = 0, partial = false } = shot ?? {};
-  say({ type: 'shot', request, png, width, height, partial }, png ? [png] : []);
+  say({ type: 'shot', request: said.request, png, width, height, partial }, png ? [png] : []);
 }
 
+async function capture(place?: PagePlace): Promise<Shot | null> {
+  const host = over?.host ?? null;
+  if (!place) return whole(host, askIn);
+  if (place.anchor.frames) {
+    const frame = frameAt(place);
+    return frame ? askIn(frame, place) : null;
+  }
+  const el = elementAt(place.anchor);
+  if (!el) return null;
+  const seen = visible(el, boxAt(el, place));
+  if (seen.w * seen.h === 0) bring(el, place, 'instant');
+  return shoot(el, place, host, askIn);
+}
+
+/** The frame is a viewer to its children. Each receives only the marks it owns. */
+function tellFrames(targets = frames()): void {
+  for (const frame of targets) {
+    const mine = marks.filter(({ place }) => frameAt(place) === frame);
+    const current = open && frameAt(open.place) === frame ? open : null;
+    tellIn(frame, { type: 'aim', on: taken(), touch: aim.touch, inner: true });
+    tellIn(frame, {
+      type: 'marks',
+      marks: mine.map((mark) => ({ ...mark, place: deeper(mark.place) })),
+      open: current && { ...current, place: deeper(current.place) },
+    });
+  }
+}
+
+function saidIn(frame: HTMLIFrameElement, said: PageSays): void {
+  if (said.type === 'ready') {
+    if (said.started || !reported.has(frame)) {
+      reported.set(frame, { away: [], box: null });
+      tellFrames([frame]);
+      soon();
+    }
+    return;
+  }
+  if (!reported.has(frame)) return;
+  switch (said.type) {
+    case 'picked':
+      if ((said.place.anchor.frames?.length ?? 0) >= FRAME_LIMIT) return;
+      return say({ ...said, place: outside(frame, said.place, said.fresh), box: outward(frame, said.box) });
+    case 'opened':
+      return say({ ...said, box: outward(frame, said.box) });
+    case 'spilled':
+      return pick([0, 0], outward(frame, said.box));
+    case 'moved':
+      reported.set(frame, { away: said.away, box: said.box });
+      return soon();
+    case 'shot':
+      return answer(frame, said);
+    case 'panned': {
+      const [left, top] = scrollFrom(frame, said.left, said.top);
+      if (left || top) say({ type: 'panned', left, top });
+      return;
+    }
+    case 'failed':
+      return toldError(said.text);
+    case 'escaped':
+    case 'switch':
+    case 'letGo':
+    case 'steppedBack':
+      return say(said);
+  }
+}
+
+hearErrors();
+// By itself in a window the page has the history for its own.
+if (window.parent !== window) keepSteps(() => say({ type: 'steppedBack' }));
+keepTextSize();
+fillFrames();
 window.addEventListener('message', (event) => {
-  const said = event.source === window.parent ? readViewerSaid(event.data) : undefined;
+  if (event.source !== window.parent) {
+    const said = readPageSaid(event.data);
+    const frame = said && frameOf(event.source);
+    if (!frame || !said) return;
+    event.stopImmediatePropagation();
+    return saidIn(frame, said);
+  }
+  const said = readViewerSaid(event.data);
   if (!said) return;
-  if (said.type === 'shoot') return void taking(said);
+  event.stopImmediatePropagation();
+  if (said.type === 'shoot' || said.type === 'whole') return void taking(said);
   if (said.type === 'show') return show(said.id);
   if (said.type === 'aim') {
     aim = { on: said.on, touch: said.touch };
+    isInner = !!said.inner;
     last = NOTHING;
     say({ type: 'ready' });
   } else {
@@ -391,8 +549,19 @@ window.addEventListener('message', (event) => {
     else press = said.open ? press : null;
     found = new Map();
   }
+  tellFrames();
   settle();
   soon();
 });
+window.addEventListener('keydown', switchKeys, true);
+window.addEventListener('keyup', switchKeys, true);
 window.addEventListener('keydown', escaping, true);
-if (window.parent !== window) say({ type: 'ready' });
+if (window.parent !== window)
+  document.addEventListener(
+    'DOMContentLoaded',
+    () => {
+      say({ type: 'ready', started: true });
+      tellErrors((text) => say({ type: 'failed', text }));
+    },
+    { once: true },
+  );

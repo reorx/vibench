@@ -1,3 +1,4 @@
+import { configureAdvisor } from './advisor.ts';
 import { artifactId } from '../../src/components/artifacts.ts';
 import { expect } from '@vibench/test-kit';
 import { routerBrief, workerBrief } from '../../src/composer/brief.ts';
@@ -13,7 +14,8 @@ import {
 } from '../../src/schema.ts';
 import { and, eq, gt } from 'drizzle-orm';
 import { claude } from '@vibench/sessions/testing';
-import type { DirectWorld } from './direct.ts';
+import { directWorld, type DirectOptions, type DirectWorld } from './direct.ts';
+import { FakeDeviceFiles, FakeFiles } from './files.ts';
 import type { ScriptedRouter } from './scripted-router.ts';
 import { testCtx } from './worker.ts';
 import type { Seam } from './world.ts';
@@ -22,6 +24,40 @@ import type { Seam } from './world.ts';
 // said in a Worker's session (kb/plans/coordinator/coordinator-interactions.md「对 Router 隐藏」, G1a). Each
 // later step adds its own story to direct-leak.test.ts and checks it with the same two functions, so that
 // a new read of the Thread is caught wherever it is made.
+
+export const USER = 'qzx-said-in-session';
+export const REPLY = 'qzx-replied-in-session';
+export const MARKERS = [USER, REPLY];
+
+/** A coordinator whose Worker notes (on T1) the user talks with, beside an advisor sage the Router opened. */
+export async function story(
+  stallSilentMs?: number,
+  { owl = true, ...options }: DirectOptions & { owl?: boolean } = {},
+) {
+  const device = new FakeDeviceFiles();
+  const files = new FakeFiles();
+  const t = await directWorld({
+    task: true,
+    deviceFiles: device,
+    files,
+    ...(stallSilentMs ? { stallSilentMs } : {}),
+    ...options,
+  });
+  configureAdvisor(t.w, t.id);
+  expect(t.w.call(t.id, 'open_worker', { name: 'sage', role: 'advisor', message: 'Stand by.' }).ok).toBe(true);
+  await t.answer();
+  const sage = t.w.coordinators.worker(t.id, 'sage')!.sessions[0]!.sessionId;
+  await t.w.started(t.id, { sessionId: sage });
+  t.w.device.emitAll(sage, claude.turn({ inputs: [t.w.inputs(t.id, sage)[0]!.inputId], reply: 'Standing by.' }));
+  await t.w.settle();
+  await t.answer();
+  // Its advisor sees no more than its Router does: the property goes without, for its time.
+  const other = await neighbour(t, owl ? 'owl' : undefined);
+  /** The entries hidden from the Router: each one's seq, as the story makes them. */
+  const hidden: number[] = [];
+  const lastTurn = () => t.turnEnds().at(-1)!.seq;
+  return { ...t, other, device, files, hidden, lastTurn };
+}
 
 export interface Seen {
   /** Where it was read, for the failure's message. */
@@ -81,8 +117,8 @@ const QUERIES = ['qzx', 'e', 'o'];
 function reader(w: Seam, who: string, caller: ToolCaller) {
   const seen: Seen[] = [];
   const last = w.thread(caller.coordinatorId).at(-1)?.seq ?? 0;
-  const call = (tool: string, args: Record<string, unknown>) => {
-    const result = w.coordinators.callTool(caller, tool, args);
+  const call = async (tool: string, args: Record<string, unknown>) => {
+    const result = await w.coordinators.callToolAsync(caller, tool, args);
     w.db
       .delete(crdEntries)
       .where(and(eq(crdEntries.coordinatorId, caller.coordinatorId), gt(crdEntries.seq, last)))
@@ -95,11 +131,11 @@ function reader(w: Seam, who: string, caller: ToolCaller) {
     return { ok: result.ok, text };
   };
   /** Each search to its end, page after page, with all that is around each hit. */
-  const search = (args: Record<string, unknown>) => {
+  const search = async (args: Record<string, unknown>) => {
     for (const query of QUERIES) {
-      call('search', { query, project: true });
+      await call('search', { query, project: true });
       for (let before: string | undefined, more = true; more; ) {
-        const { text } = call('search', { query, context: 5, limit: 30, ...args, ...(before ? { before } : {}) });
+        const { text } = await call('search', { query, context: 5, limit: 30, ...args, ...(before ? { before } : {}) });
         const next = /before "(E:\d+)"/.exec(text)?.[1];
         more = next !== undefined && next !== before;
         before = next;
@@ -110,32 +146,32 @@ function reader(w: Seam, who: string, caller: ToolCaller) {
    * Each id read, here or in another Coordinator; and lists around entries: every one that cannot be read, and
    * of the others enough for each to be in one.
    */
-  const records = (every: string[], where: Record<string, unknown>) => {
+  const records = async (every: string[], where: Record<string, unknown>) => {
     for (const [n, id] of every.entries()) {
-      const { ok } = call('read', { id, ...where });
+      const { ok } = await call('read', { id, ...where });
       if (id.startsWith('E:') && (!ok || n % 4 === 0))
-        call('list', { what: 'entries', around: id, limit: 9, ...where });
+        await call('list', { what: 'entries', around: id, limit: 9, ...where });
     }
   };
   return { seen, call, search, records };
 }
 
 /** What one reader's read tools return: read_status, each list, read of each id; the searches and what is around each entry. */
-function reads(w: Seam, who: string, caller: ToolCaller, lists: string[], every: string[]): Seen[] {
+async function reads(w: Seam, who: string, caller: ToolCaller, lists: string[], every: string[]): Promise<Seen[]> {
   const { seen, call, search, records } = reader(w, who, caller);
-  call('read_status', {});
-  for (const what of lists) call('list', what === 'entries' ? { what, limit: 100 } : { what });
-  records(every, {});
-  search({});
+  await call('read_status', {});
+  for (const what of lists) await call('list', what === 'entries' ? { what, limit: 100 } : { what });
+  await records(every, {});
+  await search({});
   return seen;
 }
 
 /** The same Coordinator, read from another of its project: its entries and records, by the three tools that can. */
-function readsFrom(w: Seam, who: string, caller: ToolCaller, id: string, every: string[]): Seen[] {
+async function readsFrom(w: Seam, who: string, caller: ToolCaller, id: string, every: string[]): Promise<Seen[]> {
   const { seen, call, search, records } = reader(w, who, caller);
-  call('list', { what: 'entries', limit: 100, coordinator: id });
-  records(every, { coordinator: id });
-  search({ coordinator: id });
+  await call('list', { what: 'entries', limit: 100, coordinator: id });
+  await records(every, { coordinator: id });
+  await search({ coordinator: id });
   return seen;
 }
 
@@ -147,6 +183,7 @@ export async function neighbour(t: DirectWorld, advisor?: string): Promise<strin
   await w.settle();
   await answer();
   if (!advisor) return id;
+  configureAdvisor(w, id);
   expect(w.call(id, 'open_worker', { name: advisor, role: 'advisor', message: 'Stand by.' }).ok).toBe(true);
   await w.settle();
   const { sessionId } = w.coordinators.worker(id, advisor)!.sessions[0]!;
@@ -176,28 +213,36 @@ function beside(w: Seam, id: string): string {
  * and what their read tools return; and what the Router and the advisors of another Coordinator of the
  * project read of this one.
  */
-export function routerSees(w: Seam, id: string, router: ScriptedRouter, advisors: string[] = []): Seen[] {
+export async function routerSees(
+  w: Seam,
+  id: string,
+  router: ScriptedRouter,
+  advisors: string[] = [],
+): Promise<Seen[]> {
   const ctx = testCtx(w);
   const every = ids(w, id);
   const other = beside(w, id);
-  return [
+  const seen = [
     ...router.sent.map((sent, n) => ({ where: `attempt ${n + 1}`, text: sent.text })),
     ...w.batches(id).map((batch) => ({ where: `batch ${batch.n}`, text: batch.text })),
     { where: 'the Router’s brief', text: routerBrief(ctx, w.db, w.coordinator(id)) },
-    ...advisors.flatMap((name) => {
-      const sessionId = w.coordinators.worker(id, name)!.sessions.at(-1)!.sessionId;
-      return [
-        { where: `${name}’s brief`, text: workerBrief(ctx, w.db, id, name, { suffix: 'leak00' }) },
-        ...reads(w, name, { coordinatorId: id, sessionId }, ADVISOR_LISTS, every),
-      ];
-    }),
-    ...reads(w, 'Router', { coordinatorId: id, sessionId: w.current(id) }, ROUTER_LISTS, every),
-    ...w.coordinators.workers(other).flatMap(({ name, sessions }) => {
-      const caller = { coordinatorId: other, sessionId: sessions.at(-1)!.sessionId };
-      return readsFrom(w, `${name} of ${other}`, caller, id, every);
-    }),
-    ...readsFrom(w, `Router of ${other}`, { coordinatorId: other, sessionId: w.current(other) }, id, every),
   ];
+  for (const name of advisors) {
+    const sessionId = w.coordinators.worker(id, name)!.sessions.at(-1)!.sessionId;
+    seen.push(
+      { where: `${name}’s brief`, text: workerBrief(ctx, w.db, id, name, { suffix: 'leak00' }) },
+      ...(await reads(w, name, { coordinatorId: id, sessionId }, ADVISOR_LISTS, every)),
+    );
+  }
+  seen.push(...(await reads(w, 'Router', { coordinatorId: id, sessionId: w.current(id) }, ROUTER_LISTS, every)));
+  for (const { name, sessions } of w.coordinators.workers(other)) {
+    const caller = { coordinatorId: other, sessionId: sessions.at(-1)!.sessionId };
+    seen.push(...(await readsFrom(w, `${name} of ${other}`, caller, id, every)));
+  }
+  seen.push(
+    ...(await readsFrom(w, `Router of ${other}`, { coordinatorId: other, sessionId: w.current(other) }, id, every)),
+  );
+  return seen;
 }
 
 /** Check references and compact Thread line numbers, excluding only the fixed example in the headers. */

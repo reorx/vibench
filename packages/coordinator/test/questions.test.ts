@@ -1,3 +1,4 @@
+import { configureAdvisor } from './support/advisor.ts';
 import { expect, it } from '@vibench/test-kit';
 import { currentSession } from '../src/workers/sessions.ts';
 import { ScriptedRouter } from './support/scripted-router.ts';
@@ -32,6 +33,7 @@ it('pins the most recent delivered Worker reply and only idle Workers wait for a
   const router = new ScriptedRouter();
   const w = await seam({}, router);
   const id = w.create();
+  configureAdvisor(w, id);
   w.say(id, 'go');
   await w.settle();
   const call = (tool: string, args: unknown) => w.call(id, tool, args, router.sent.at(-1)!.sessionId);
@@ -98,6 +100,7 @@ const ask = { questions: [question] };
 it('lets every Worker find and read the user’s choice and group note without exposing other groups', async () => {
   const w = await seam();
   const id = w.create();
+  configureAdvisor(w, id);
   w.say(id, 'go');
   await w.settle();
   await w.started(id);
@@ -221,7 +224,8 @@ it('lists what the user answered, whether with a group note, and the Decisions l
     if (!result.ok) throw new Error(result.reason);
     return result.text;
   };
-  const askAll = (...titles: string[]) => text('ask_user', { questions: titles.map((t) => ({ ...question, question: t })) });
+  const askAll = (...titles: string[]) =>
+    text('ask_user', { questions: titles.map((t) => ({ ...question, question: t })) });
   const answerGroup = (n: number, answers: { n: number; option?: string; text?: string }[], note?: string) =>
     'E:' + w.coordinators.answerGroup(id, w.coordinators.question(id, n)!.askedEntry, answers, 'alice', note);
   const long = 'x'.repeat(200);
@@ -269,6 +273,10 @@ it('lists what the user answered, whether with a group note, and the Decisions l
   text('open_worker', { name: 'maker', message: 'go' });
   const session = currentSession(w.db, id, 'maker')!.sessionId;
   expect(w.call(id, 'list', { what: 'questions' }, session)).toEqual({ ok: true, text: listed });
+  w.coordinators.cancelQuestions(id, w.coordinators.question(id, 8)!.askedEntry, [8], '  Resolved already.');
+  expect(text('list', { what: 'questions' })).toContain('Q8 cancelled by user · Open?');
+  expect(text('read', { id: 'Q8' })).toContain('cancelledBy: user');
+  expect(text('read', { id: 'Q8' })).toContain('Resolved already.');
 });
 it('rejects invalid questions and answers, preserves open cards through end and records cancellation once', async () => {
   const { w, id, call } = await start();

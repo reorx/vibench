@@ -1,4 +1,5 @@
 import type { InstallFacts } from '@/lib/app-install.ts';
+import { APP_WINDOW, inAppWindow } from '@/lib/app-window.ts';
 
 // The browser's side of installing the page as an App (kb/plans/2026-12-25-install-app/index.md I1): its
 // beforeinstallprompt can come before React draws, so both entries call `appInstall.listen()` first of all
@@ -98,9 +99,9 @@ function browserInstall(): InstallBrowser {
       origin: window.location.origin,
     }),
     standalone: (changed) => {
-      const own = window.matchMedia('(display-mode: standalone)');
+      const own = window.matchMedia(APP_WINDOW);
       own.addEventListener('change', () => own.matches && changed());
-      return own.matches || (navigator as Navigator & { standalone?: boolean }).standalone === true;
+      return inAppWindow();
     },
     after: (ms, run) => {
       const timer = setTimeout(run, ms);

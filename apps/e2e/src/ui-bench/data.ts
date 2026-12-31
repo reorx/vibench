@@ -65,6 +65,21 @@ export function chooseCoordinators(path: string): Chosen[] {
   }
 }
 
+/** The session, including old registrations, with the most timeline items in this Coordinator's replica. */
+export function longestWorkerSession(path: string, id: string) {
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    return db
+      .prepare(`
+      SELECT name, n, (SELECT count(*) FROM as_replica_items i WHERE i.session_id = s.session_id) AS items
+      FROM crd_worker_sessions s WHERE coordinator_id = ? ORDER BY items DESC, name, n LIMIT 1
+    `)
+      .get(id) as { name: string; n: number; items: number } | undefined;
+  } finally {
+    db.close();
+  }
+}
+
 /**
  * One measurement at a time on this Mac, perf:bench included (apps/server/src/cli/perf-bench.ts holds the same lock,
  * which goes with its process). Asked for again and again rather than waited for in SQLite, which would hold up

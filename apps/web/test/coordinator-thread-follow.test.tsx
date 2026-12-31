@@ -48,7 +48,7 @@ async function longThread() {
 test('贴底时窗口缩窄、变矮再还原：一直看得到最后一条', async () => {
   await longThread();
   for (const [width, height] of [
-    [1100, 900],
+    [900, 900],
     [1440, 900],
     [1440, 600],
     [1440, 900],
@@ -97,7 +97,7 @@ test('往上读的人：窗口变矮再还原不被拉回末尾，位置不动�
   await page.viewport(1440, 900);
   await frames();
   expect(Math.abs(scroller().scrollTop - before)).toBeLessThanOrEqual(2);
-  await page.viewport(1100, 900);
+  await page.viewport(900, 900);
   await frames();
   await frames();
   expect(below()).toBeGreaterThan(300);
@@ -108,7 +108,7 @@ test('没发出去的草稿：窗口缩窄、变矮再还原，原样留着、�
   const input = await longThread();
   await userEvent.type(input, '还没发的半句，窗口变了也要在');
   for (const [width, height] of [
-    [1100, 900],
+    [900, 900],
     [1440, 600],
     [1440, 900],
   ] as const) {

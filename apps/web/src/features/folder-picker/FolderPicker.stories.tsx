@@ -37,7 +37,7 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 const body = () => within(document.body);
-const opened = async () => within(await body().findByRole('dialog', { name: /^添加 Project/ }));
+const opened = async () => within(await body().findByRole('dialog', { name: /^添加项目/ }));
 type Picker = Awaited<ReturnType<typeof opened>>;
 const field = (picker: Picker) => picker.getByRole('textbox', { name: '筛选，或粘贴路径' });
 const row = (picker: Picker, column: string, name: string | RegExp) =>

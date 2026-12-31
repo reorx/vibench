@@ -55,10 +55,12 @@ describe('manifest', () => {
       start_url: '/',
       scope: '/',
       display: 'standalone',
+      // On a desktop the title bar can be put away (app/window-frame.css); a phone goes by `display`.
+      display_override: ['window-controls-overlay'],
       name: 'Vibench',
       short_name: 'Vibench',
       lang: 'zh-CN',
-      theme_color: '#ffffff',
+      theme_color: '#f2f2f1',
       background_color: '#ffffff',
     });
   });

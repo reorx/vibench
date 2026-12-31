@@ -39,6 +39,48 @@ def strip_css(text: str) -> str:
     return re.sub(r'\s*\n\s*', '\n', text).strip()
 
 
+def product_css() -> str:
+    """只带演示用到的产品样式。单页没有 Tailwind 主题和 Radix 的弹层定位脚本。"""
+    sheets = []
+    for name in PRODUCT_CSS:
+        path = WEB / 'src/features' / name
+        css = strip_css(path.read_text())
+        if name == 'coordinator/coordinator.css':
+            ring = strip_css(path.with_name('working-ring.css').read_text())
+            css = css.replace("@import './working-ring.css';", ring)
+        sheets.append(css)
+
+    theme = strip_css((WEB / 'src/index.css').read_text())
+    fonts = re.findall(r'(?m)^--crd-(?:font|mono)\s*:[^;{}]+;', theme)
+    # 共享控件用演示区的配色，弹层的可用范围以视口为限。
+    defaults = """
+.crd {
+  --color-input: var(--conn);
+  --color-card: var(--pop);
+  --color-secondary: var(--fill);
+  --color-danger-ink: var(--red);
+  --color-muted-foreground: var(--text-2);
+  --color-primary: var(--blue);
+  --radix-popover-content-available-width: 100vw;
+  --radix-popover-content-available-height: 100vh;
+  --radix-dropdown-menu-content-available-width: 100vw;
+  --radix-dropdown-menu-content-available-height: 100vh;
+}
+"""
+    return '\n'.join([':root {', *fonts, '}', defaults, *sheets])
+
+
+def check_css(css: str, script: str) -> None:
+    """在写文件前检查拼好的样式。var(--name, fallback) 可以不声明 --name。"""
+    if match := re.search(r'@import\b[^;]*', css, re.I):
+        raise SystemExit(f'单页还有没嵌入的样式：{match[0]}')
+    defined = set(re.findall(r'(?:^|[;{])\s*(--[\w-]+)\s*:', css))
+    defined.update(re.findall(r"""\.setProperty\(\s*['"](--[\w-]+)['"]""", script))
+    required = set(re.findall(r'\bvar\(\s*(--[\w-]+)\s*\)', css, re.I))
+    if missing := sorted(required - defined):
+        raise SystemExit(f'单页缺少 CSS 变量：{", ".join(missing)}')
+
+
 def icon(name: str) -> str:
     source = (WEB / 'node_modules/lucide-react/dist/esm/icons' / f'{name}.mjs').read_text()
     body = source[source.index('node:') :]
@@ -116,7 +158,7 @@ def place(page: str, copy: dict[str, dict[str, str]], values: dict[str, str], re
 
 
 def render(review: bool, copy: dict[str, dict[str, str]], facts: dict[str, str]) -> str:
-    product = '\n'.join(strip_css((WEB / 'src/features' / name).read_text()) for name in PRODUCT_CSS)
+    product = product_css()
     css = '\n'.join(
         [fonts_css(), product, *(strip_css((SRC / name).read_text()) for name in ('kit.css', 'page.css', 'hero.css'))]
     )
@@ -129,6 +171,7 @@ def render(review: bool, copy: dict[str, dict[str, str]], facts: dict[str, str])
     if review:
         css += '\n' + strip_css((SRC / 'review.css').read_text())
         script += (SRC / 'review.js').read_text()
+    check_css(css, script)
     page = place(page, copy, slots(facts, copy), review)
     for key, value in {
         'css': css,

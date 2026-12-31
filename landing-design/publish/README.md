@@ -8,7 +8,7 @@
 
 发布本版调查站及开启新格式均须另行批准。先确认兼容中转已部署，兼容稳定版及匹配的托管 Web 已公开，安装、升级均可用，双格式兼容矩阵已通过。1.1.1、1.1.2 或仅 live/nightly 都不满足条件。还要用原反馈的邮件客户端打开本地纯文本样信，分别双击前缀和后缀，复制粘贴均得到完整 29 字符才可切换。未验或选区截断时保持关闭。
 
-回退只移除 `ACCESS_CODE_FORMAT`，保留双格式接收、D1 和原密钥。排队、重试和重发仍使用原码与原七天期限。已有新码的收件人仍需兼容版本。切换前后只核对登记、投递、失败汇总，不记录明文码。
+回退只移除 `ACCESS_CODE_FORMAT`，保留双格式接收、D1 和原密钥。在途投递、重试和有效期内的重发仍使用原码与原七天期限。已有新码的收件人仍需兼容版本。切换前后只核对登记、投递、失败汇总，不记录明文码。
 
 ## 只在本地预览
 
@@ -186,18 +186,30 @@ RETURNING state;
 | `node answers.ts delete-answer 12` | 仅删除指定未标记答卷，不改变成员、邮件和主机。已人工发码的旧记录须先单独核对资格关联。 |
 | `node answers.ts erase` | 核实本人确实要求退出后，按成员编号先在中转停用。等 lookup 确认 suspended 再执行。删除同地址答卷、收件地址、资格副本和投递记录，保留不可用于发信的地址 SHA-256 摘要以防绕过停用。摘要仍属敏感数据。表格按 `sheets/README.md` 清理。另行处理邮件服务已有记录及备份保留期，不会关闭主机自己的直连。 |
 
-## 中转队列（迁移 0006，随队列版发布）
+## 获取准入码与容量
 
-一条队列，成员唯一：`queue` 表每个成员一行，状态 `unchecked`（容量未知，保留原顺序）、`waiting`、`offering`（通知已排队、未获受理）、`held`（名额保留，`hold_until` 到期不再占位）、`timeout`、`failed`（通知未能送出，等运维核对）。顺序全在 `worker/queue.ts` 的 `order()`：优先队列是 `apply_seq <= 300` 且 `now < first_expires_at` 的成员，按 `pkey`、入队时间；其余按普通排位时间，其中从优先转来的是 `first_expires_at`（从队尾开始），其余是入队时间。`first_expires_at` 只在首次建成员时写，之后换码、重填都不改。`reference()` 是按时间线重放的独立实现，测试用固定种子对照。
+问卷 v8 沿用准入码邮件 v2。打开 `/survey#code` 或旧链接 `/survey#status` 只读容量，不发信。回执和获取页共用 `POST /survey/resend`，只传申请邮箱。仍有效时重发原码，过期时仅对最后一次已确认登记、成员版本仍匹配、没有活动码的正式申请换发 7 天新码。先经中转登记确认，再投递到原收件地址。首次、重发、换发合计每邮箱 24 小时最多 3 封，至少间隔 5 分钟。
 
-- **入队**：提交时中转已满（容量报告 3 分钟内有效，且已用数达上限、没有未许诺空位，或已有人在等）就入队；报告过期则记 `unchecked`，之后报告到达时按原顺序转 `waiting` 或在未满时删除。有效码到中转遇满由 `POST /access/admit` 入队。同一成员只有一行，重复请求不多排。
-- **放行**：`POST /access/admit` 只回 `admit` 或 `queued`。有未过期保留的人、或没有人排在前面且有未被许诺的空位的新人可放行，其余入队。样例见中转仓库 `apps/relay/test/fixtures/admission-sync.json`（只读，两端共用）。`POST /access/capacity` 报告上限和已用数。
-- **递补**：每分钟 Cron 先结束到期保留，再按「上限 − 已用 − 已许诺」通知对应人数。通知经邮件服务受理才开始 48 小时；没受理不占时间。通知失败转 `failed`，名次保留，用 `node answers.ts queue` 看数量，核对后 `node answers.ts queue-retry <成员编号>`。
-- **查看申请**：`POST /survey/lookup`（始终 204，只有该邮箱的主人收到 6 位验证码，15 分钟，最多错 5 次，单次有效；同邮箱 2 分钟冷却、每小时 5 次）、`POST /survey/status`（邮箱 + 验证码，或票据；票据 15 分钟）、`POST /survey/act`（`resend`、`replace`、`resume`）。失败回应一律相同的空 403。`POST /survey/capacity` 只回 `full`/`open`/`checking`，提交的 204 在响应头 `X-Queue` 里带同一个值，旧页面不读它。
-- **邮件**：验证码和放行通知在 `notices` 表，用同一个 Cron、同一个 Resend 和 `Idempotency-Key`；模板在 `form.json` 的 `notices`，只含验证码或不含占位符，不含准入码。
-- **去掉固定任务门槛**：公开模式不再读 `MAIL_DAILY_LIMIT`（它只用于受限试发）。保留同邮箱 5 分钟冷却、24 小时 3 封、每 IP 每分钟 5 次、服务商退避和受限停发；另有全站 24 小时 2000 封的防洪上限（`Settings.ceiling`），只防刷，不是配额。
-- **迁移 0006** 为成员回填到达序号 `apply_seq`（按成员行先后，排除试发成员）和首枚码期限（该成员最早一枚码的到期时间）。不入队、不发信、不改答卷。重复执行会因列已存在而失败，不会重新编号。恢复旧备份后执行本迁移得到同样的编号。
-- **同步已使用与撤销**：中转的 `redeemed`、`suspended` 事件删除该成员的排位；`erase` 删除成员时排位、验证码、票据、通知随外键一起清除。
+- 中转经签名的 `POST /access/capacity` 和 `POST /access/admit` 报告上限与已用数。公开 `POST /survey/capacity` 只返回 open、full 或 checking。报告未满 3 分钟且已满时，提交问卷回空 409，不写库。没有新鲜报告仍可申请。满额不拦重发或换发。
+- 首次加入时核对成员、资格及期限，合格时据当次计数答 admit 或 full。以中转事务为准。样例见 `apps/relay/test/fixtures/admission-sync.json`。
+- 停用 `/survey/lookup`、`/survey/status`、`/survey/act` 和管理命令 queue、queue-retry。Cron 只处理准入码和维护。迁移 0006 和历史数据保留，旧通知在全站滚动限额内仍计数。
+
+### 切换与回退
+
+切换前后各在 D1 主库只读核对一次，保留汇总即可。
+
+```sql
+SELECT state, COUNT(*) AS total,
+       SUM(CASE WHEN hold_until > unixepoch('subsec')*1000 THEN 1 ELSE 0 END) AS active_holds
+FROM queue GROUP BY state;
+SELECT kind, state, COUNT(*) FROM notices WHERE state <> 'accepted' GROUP BY kind, state;
+```
+
+逐项看 unchecked、waiting、offering、held、failed 与未完成通知。有人在等、保留未到期、通知在途或有其他未兑现承诺时，暂停切换，交维护者处理，不清表、不补发。切后发现遗漏也先停下核对。
+
+先升级兼容 full 和旧 queued 的中转（远程连接可能短暂重连），再发布客户端。同一稳定版用 site-deploy.yml 的 action=all 一起切调查页、文档和 Worker，不能绕过 formProblems。切后回读容量、现有业务路由、旧接口停用及匿名投递汇总，不给真实申请人发测试信。
+
+回退前查旧票据、待发通知、保留与新成员空序号。旧 Worker 可能恢复通知或排位，有风险时维持查询和通知关闭，优先向前修复。确需回退时经批准先回整站，再回中转，保留已发准入码与投递历史。
 
 ## 答卷导出
 
@@ -224,7 +236,7 @@ RETURNING state;
 - 不做同源检查（调用方是脚本），也不用按 IP 的 `LIMIT`：令牌已经挡住外人，错令牌只花一次 SHA-256。
 - 只导出 `form_version >= 6`（常量 `MIN_EXPORT_VERSION`，6 是写明表格同步的那一版）；旧答卷不进表格，只能用本机命令看。可疑答卷也导出，靠「是否可疑」列区分。
 - 返回 `{"version":1,"generatedAt":"<ISO 时间>","tabs":[{"name":"答卷","rows":[…]},{"name":"选项","rows":[…]}]}`，`no-store`。只读：不写库、不发邮件、不加出站请求，不改提交、重发、查看申请、中转同步和每分钟任务的任何逻辑，无 D1 迁移。
-- 这是第 11 条业务优先路由（`wrangler.jsonc` 的 `run_worker_first`）。核对线上路由数应读这份清单，不写死数字。
+- 这是业务优先路由之一（`wrangler.jsonc` 的 `run_worker_first`）。核对线上路由数应读这份清单，不写死数字。
 
 **表格脚本**：`sheets/Code.gs` 和 `sheets/README.md`。用户在表格里要做的步骤：新建表格，贴脚本，在脚本属性填 `EXPORT_URL` 和 `EXPORT_TOKEN`，点菜单「立即同步」授权，再点「建立每小时同步」。脚本在本仓库里没法实跑，接通时和用户一起验。
 

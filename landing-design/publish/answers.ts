@@ -24,15 +24,6 @@ export function eraseSQL(memberId: string) {
   return `DELETE FROM members WHERE id='${memberId}' AND relay_state='suspended' RETURNING id`;
 }
 
-// Counts only: no address, no code. "failed" is a place whose notice could not be sent.
-export const queueSQL = `SELECT 'capacity' what, 'limit ' || hostlimit || ' used ' || used || ' reported ' || at detail FROM capacity_state
-  UNION ALL SELECT 'queue ' || state, COUNT(*) FROM queue GROUP BY state
-  UNION ALL SELECT 'notice ' || kind || ' ' || state, COUNT(*) FROM notices GROUP BY kind, state`;
-export function retrySQL(memberId: string) {
-  if (!/^[a-f0-9-]{36}$/.test(memberId)) throw Error('成员编号错误');
-  return `UPDATE queue SET state='waiting',offer_id=NULL,hold_until=NULL WHERE member_id='${memberId}' AND state='failed' RETURNING member_id`;
-}
-
 function emailKey(email: string) {
   if (!validEmail(email)) throw Error('请从标准输入提供一个邮箱');
   return createHash('sha256').update(email.trim().toLowerCase()).digest('hex');
@@ -120,15 +111,6 @@ function main(args: string[]) {
     );
     return;
   }
-  if (cmd === 'queue' && args.length === 1) {
-    console.table(run(queueSQL));
-    return;
-  }
-  if (cmd === 'queue-retry' && args.length === 2) {
-    if (!run(retrySQL(id)).length) throw Error('没有这个成员的未送出通知');
-    console.log('已让该成员回到等待，下一轮会按名次重新通知');
-    return;
-  }
   if ((cmd === 'lookup' || cmd === 'erase') && args.length === 1) {
     const email = readFileSync(0, 'utf8');
     const rows = run(lookupSQL(email));
@@ -155,7 +137,9 @@ function main(args: string[]) {
       return;
     }
   }
-  throw Error('node answers.ts list | done <id> | review | export > 答卷.csv | queue | queue-retry <成员编号> | lookup | delete-answer <id> | erase [--persist-to <目录>] [--remote]');
+  throw Error(
+    'node answers.ts list | done <id> | review | export > 答卷.csv | lookup | delete-answer <id> | erase [--persist-to <目录>] [--remote]',
+  );
 }
 if (import.meta.main) {
   try {

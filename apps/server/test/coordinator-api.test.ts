@@ -144,6 +144,7 @@ it('serves one Question group in attention and one atomic answer in the Thread',
     answeredBy: null,
     cancelReason: null,
     cancelledBy: null,
+    feedback: null,
     deputy: null,
     createdAt: expect.any(String),
     updatedAt: expect.any(String),
@@ -186,6 +187,16 @@ it('serves one Question group in attention and one atomic answer in the Thread',
     expect(await server.api.get(path)).toMatchObject(denied(code, status));
   expect(await server.anonymous().get(group)).toMatchObject(denied('unauthorized', 401));
   const answer = `${group}/answer`;
+  const cancel = `${group}/cancel`;
+  expect(await server.anonymous().post(cancel, { numbers: [1] })).toMatchObject(denied('unauthorized', 401));
+  for (const numbers of [[], [1, 1], [1, 4], [0], [1.5], [1, 2, 3, 4, 5, 6, 7]])
+    expect(await server.api.post(cancel, { numbers })).toMatchObject(denied('invalid_request', 400));
+  expect(await server.api.post(cancel, { numbers: [1], cancelledBy: 'router' })).toMatchObject(
+    denied('invalid_request', 400),
+  );
+  expect(await server.api.post(`${path}/question-groups/99/cancel`, { numbers: [1] })).toMatchObject(
+    denied('not_found', 404),
+  );
   const one = (text: string) => ({ answers: [{ n: 2, text }] });
   expect(await server.anonymous().post(answer, one('denied'))).toMatchObject(denied('unauthorized', 401));
   for (const group of ['0', '1e0', '1.5'])
@@ -215,6 +226,7 @@ it('serves one Question group in attention and one atomic answer in the Thread',
   await server.api.post(path + '/end', {});
   expect((await fullOverview(server.api, path)).body.summary.attention).toEqual([]);
   expect(await server.api.post(answer, one('x'))).toMatchObject(denied('coordinator_ended', 409));
+  expect(await server.api.post(cancel, { numbers: [2] })).toMatchObject(denied('coordinator_ended', 409));
   await server.api.post(path + '/reopen', {});
   const words = { option: 'b', text: '  保留\n 原文  ' };
   const note = '  整组\n 补充  ';
@@ -276,6 +288,23 @@ it('omits an all-whitespace group note from the receipt and the stored answer', 
   };
   expect(coordinators.callTool({ coordinatorId: id, sessionId }, 'ask_user', { questions: [question] }).ok).toBe(true);
   const group = coordinators.questions(id)[0]!.askedEntry;
+  expect(
+    coordinators.callTool({ coordinatorId: id, sessionId }, 'ask_user', { questions: [question, question] }).ok,
+  ).toBe(true);
+  const cancel = path + '/question-groups/' + coordinators.questions(id)[1]!.askedEntry + '/cancel';
+  const reason = '  超时\n了 ';
+  expect(await server.api.post(cancel, { numbers: [2], reason })).toMatchObject({
+    status: 200,
+    body: {
+      questions: [
+        { n: 2, cancelledBy: 'user', cancelReason: reason },
+        { n: 3, status: 'open' },
+      ],
+      entry: { links: ['Q2'], content: { event: 'user_cancelled_questions', questions: ['Q2'], reason } },
+    },
+  });
+  expect(await server.api.post(cancel, { numbers: [3, 2] })).toMatchObject(denied('question_not_open', 409));
+  expect(coordinators.question(id, 3)?.status).toBe('open');
   const result = await server.api.post(path + '/question-groups/' + group + '/answer', {
     answers: [],
     note: '  \n\t ',

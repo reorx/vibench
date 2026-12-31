@@ -22,7 +22,7 @@ tags:
 
 | 文件 | 写什么 |
 |---|---|
-| `00-layout.md` | 整页：三栏和宽度、各栏的头部、收起成窄条、窄条上的浮窗、栏之间的跳转 |
+| `00-layout.md` | 整页：电脑上现在的窄条、原画框的三栏和宽度、各栏的头部、收起成窄条、窄条上的浮窗、栏之间的跳转 |
 | `01-home.md` | Coordinator 首页 |
 | `02-work.md` | 工作页的左栏（五节，第五节 Artifacts 没有画布）、查看器和在里面审阅文件（没有画布，设计稿见那一节）、中间栏（Thread、组卡和答题面板、输入） |
 | `03-workers.md` | Workers 栏：列表、进到一个 Worker、放大 |
@@ -89,5 +89,5 @@ tags:
 
 brainstorm-9 之后的（2026-11-30 画完，留下的几处）：
 
-- **`advisor` 的缓存过期**：故事里原来是 search-split 的 session 顶部写着「缓存已过期」，brainstorm-10 让它在 15:38 换到了第 2 条 session（session 里那条分界就是换的地方），画布上没有缓存过期、还没换的例子了。
+- **有完整上下文的 Worker 的缓存过期**：故事里原来是 search-split 的 session 顶部写着「缓存已过期」，brainstorm-10 让它在 15:38 换到了第 2 条 session（session 里那条分界就是换的地方），画布上没有缓存过期、还没换的例子了。
 - **`Q2` 等久了再通知你一次**（Question 的时钟，Autopilot 关着时）：只是一条通知，不进 Thread、不叫醒 Router，画布上没有画它的地方。等了多久照常写在首页、「等你回答」条和 Workers 列表上。

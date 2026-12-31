@@ -13,7 +13,7 @@ import {
   threadEntries,
 } from '../src/lib/coordinator-thread-cache.ts';
 import type { CoordinatorThreadCache } from '../src/lib/coordinator-sync.ts';
-import { coordinatorRow, projectChoices, workerSessionId, workerViews } from '../src/lib/coordinator-view.ts';
+import { workerSessionId, workerViews } from '../src/lib/coordinator-view.ts';
 import { queryKeys } from '../src/lib/query-keys.ts';
 import { ServerSync } from '../src/lib/sync.ts';
 import { blockSummary, detailOf, routerCall, summaryOf, userSays, worker } from '../src/storybook/coordinator/build.ts';
@@ -275,29 +275,5 @@ describe('页面从全貌里拼出来的东西', () => {
         sessions: [{ n: 1, id: 'as_old', startedAt: AT, endedAt: AT, endedReason: null }],
       }),
     ).toBe('as_old');
-  });
-
-  it('首页的行带项目名；项目不可用时说原因', () => {
-    expect(coordinatorRow(summaryOf('c'), new Map([['p-vibench', 'vibench']])).project).toBe('vibench');
-    const devices = [device({ id: 'd1', name: 'Atlas' }), device({ id: 'd2', name: 'Orbit', online: false })];
-    const projects = [
-      project({ id: 'a', deviceId: 'd1', path: '~/a' }),
-      project({ id: 'b', deviceId: 'd2', path: '~/b' }),
-    ];
-    expect(projectChoices(projects, devices).map((choice) => [choice.note, choice.unavailable])).toEqual([
-      ['Atlas', null],
-      ['Orbit 离线', 'Orbit 离线'],
-    ]);
-  });
-
-  it('选项目只在项目分布在不止一台设备上时标设备名；路径不写在行上', () => {
-    const devices = [device({ id: 'd1', name: 'Atlas' }), device({ id: 'd2', name: 'Orbit' })];
-    const here = [project({ id: 'a', deviceId: 'd1', path: '~/a' }), project({ id: 'b', deviceId: 'd1', path: '~/b' })];
-    expect(projectChoices(here, devices)).toMatchObject([
-      { device: 'Atlas', path: '~/a', note: null },
-      { device: 'Atlas', path: '~/b', note: null },
-    ]);
-    const spread = [...here, project({ id: 'c', deviceId: 'd2', path: '~/c' })];
-    expect(projectChoices(spread, devices).map((choice) => choice.note)).toEqual(['Atlas', 'Atlas', 'Orbit']);
   });
 });

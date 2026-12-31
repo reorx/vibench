@@ -9,8 +9,8 @@ import { item, pageOf, submitPage } from './support/pages.ts';
 import { CWD, reviewWorld, type ReviewWorld } from './support/reviews.ts';
 
 // Point 11 of kb/plans/2026-12-21-worker-questions-and-artifact-loop/verification-evidence.md, criteria 16 to 18: a
-// picture nobody opened since it last changed and a text no tool put out. The Worker hears of them as it submits; what
-// is still so when its turn ends is marked on the page and told to the Router. That whatever is not sure gets no mark,
+// picture nobody opened since it last changed and a text no tool put out. The Worker hears of both as it submits.
+// Only unopened pictures are marked on the page and reported to the Router. That whatever is not sure gets no mark,
 // for any page and any record, is in page-checks.property.test.ts; what the sessions package finds, in its own tests.
 
 const T0 = '2026-12-01T10:00:00.000Z';
@@ -133,8 +133,8 @@ const PICTURE = { item: 'C1', side: 'now', kind: 'image' };
 const WORDS = { item: 'C5', side: 'now', kind: 'text' };
 const NUDGE = [
   'Not opened since it last changed: c1-now.png. Open it, and submit again if anything is off.',
-  'Not found in what your session printed or read: the text of C5. Print it from a run, and submit again if anything differs.',
-  'The page tells the user what is still so when your turn ends.',
+  'The page tells the user which pictures are still unopened when your turn ends.',
+  'Not found in what your session printed or read: the text of C5. Only you get this reminder. Your own explanations need no source. For quotes, check the original output and resubmit if it differs. Output from a command that mentions the page file name does not count.',
 ].join('\n');
 
 describe('a page whose picture was not opened and whose text was made up', () => {
@@ -161,14 +161,30 @@ describe('a page whose picture was not opened and whose text was made up', () =>
     expect(marks(t)).toEqual([]);
   });
 
-  it('left so: marked when the turn ends, and the Router is told, now and when it reads the page', async () => {
+  it('a missing quote alone is mentioned only to the submitting Worker, even when the page is read again', async () => {
+    const t = await world();
+    await opens(t);
+    const submitted = await submit(t);
+    expect(submitted).toContain('Not found in what your session printed or read: the text of C5');
+    expect(submitted).not.toContain('The page tells the user');
+    await t.reply('Done.');
+    expect(marks(t)).toEqual([WORDS]);
+    const read = t.w.call(t.id, 'read', { id: 'A1-1' });
+    expect(read.ok).toBe(true);
+    for (const text of [t.router.unplayed().at(-1)!.text, read.ok && read.text]) {
+      expect(text).toContain('C5 for the user to judge (text)');
+      expect(text).not.toContain('The page tells the user');
+      expect(text).not.toContain('the text of C5');
+    }
+  });
+
+  it('keeps both checks but tells the Router only about the picture, now and when it reads the page', async () => {
     const t = await world();
     await submit(t);
     expect(marks(t)).toEqual([]);
     await t.reply('Done.');
     expect(marks(t)).toEqual([PICTURE, WORDS]);
-    const told =
-      'The page tells the user that its Workers did not open the picture of C1 after it last changed and printed or read nothing with the text of C5.';
+    const told = 'The page tells the user that its Workers did not open the picture of C1 after it last changed.';
     expect(t.router.unplayed().at(-1)!.text).toContain(`  ${told}\n`);
     const read = t.w.call(t.id, 'read', { id: 'A1-1' });
     expect(read.ok && read.text).toContain(told);

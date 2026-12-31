@@ -501,7 +501,7 @@ export function AgentPicker({
       )}
       {directory.error ? (
         <ApiFault error={directory.error} title="无法读取模型目录">
-          <Button type="button" variant="secondary" onClick={() => void directory.refetch()}>
+          <Button type="button" variant="secondary" disabled={directory.refreshing} onClick={directory.recheck}>
             再试一次
           </Button>
         </ApiFault>
@@ -521,10 +521,10 @@ export function AgentPicker({
               type="button"
               variant="secondary"
               className="mt-2"
-              disabled={directory.isFetching}
-              onClick={() => void directory.refetch()}
+              disabled={directory.refreshing}
+              onClick={directory.recheck}
             >
-              {directory.isFetching ? '正在刷新…' : '刷新模型目录'}
+              {directory.refreshing ? '正在刷新…' : '刷新模型目录'}
             </Button>
           )}
         </CautionBox>

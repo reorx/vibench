@@ -3,10 +3,16 @@ import { paths } from '@/app/paths.ts';
 import { localId } from '@/lib/local-id.ts';
 import type { MobileTarget } from '@/lib/coordinator-mobile.ts';
 
+/**
+ * How a window opened for one Coordinator knows itself, also after a refresh: its work page has no sidebar beside it
+ * (features/sidebar/MainLayout.tsx).
+ */
+const WORK = 'coordinator-';
+
 // Only same-origin Coordinator routes. "noopener" would return null even on success.
 export function openCoordinatorWindow(
   path: string,
-  { name = '_blank', size }: { name?: string; size?: { width: number; height: number } } = {},
+  { name = WORK + localId(), size }: { name?: string; size?: { width: number; height: number } } = {},
 ) {
   const child = window.open(path, name, size ? `popup,width=${size.width},height=${size.height}` : 'popup');
   if (!child) return false;
@@ -26,9 +32,17 @@ export const openViewerWindow = (path: string) =>
 
 export const isViewerWindow = () => window.name.startsWith(VIEWER);
 
-/** It goes on as any window: what is opened in it next is not the viewer it was opened for. */
+/** It goes on as the window of its Coordinator: what is opened in it next is not the viewer it was opened for. */
 export const leaveViewerWindow = () => {
-  if (isViewerWindow()) window.name = '';
+  if (isViewerWindow()) window.name = WORK + localId();
+};
+
+/** Opened beside the window the user works in, for a Coordinator or a file of one. */
+export const isOwnWindow = () => window.name.startsWith(WORK) || isViewerWindow();
+
+/** Gone to the home page or the projects, it is a window like any other. */
+export const leaveOwnWindow = () => {
+  if (isOwnWindow()) window.name = '';
 };
 
 /** Closes the window the viewer was opened in alone; where that is not one, or the browser keeps it, `leave`. */

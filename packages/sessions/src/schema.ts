@@ -133,15 +133,19 @@ export const sessionColumns = () => ({
   retrying: text('retrying', { mode: 'json' }).$type<SessionRetry>(),
 });
 
-export const asSessions = sqliteTable(
-  'as_sessions',
-  sessionColumns(),
-  (table) => [
-    index('as_sessions_owner').on(table.owner),
-    index('as_sessions_device').on(table.deviceId, table.status),
-    index('as_sessions_recovering').on(table.deviceId, table.recovering),
-  ],
-);
+export const asSessions = sqliteTable('as_sessions', sessionColumns(), (table) => [
+  index('as_sessions_owner').on(table.owner),
+  index('as_sessions_device').on(table.deviceId, table.status),
+  // The device checks these sets every second. A full dead index competes with usage for continueDue.
+  index('as_sessions_status').on(table.status),
+  // Keep columns unqualified: SQLite cannot rename the table with qualified partial index predicates.
+  index('as_sessions_usage')
+    .on(table.id)
+    .where(sql`usage IS NOT NULL`),
+  index('as_sessions_dead').on(table.id).where(sql`dead = 1`),
+  index('as_sessions_offline').on(table.id).where(sql`offline IS NOT NULL`),
+  index('as_sessions_recovering').on(table.deviceId, table.recovering).where(sql`recovering IS NOT NULL`),
+]);
 
 /**
  * release: when the stop went out and for which run. cause: why; a mark written before the sixth period has none

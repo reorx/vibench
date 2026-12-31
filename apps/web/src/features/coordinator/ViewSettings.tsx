@@ -1,7 +1,8 @@
-import { ChevronRight, Settings, X } from 'lucide-react';
+import { ChevronRight, Settings, SlidersHorizontal, X } from 'lucide-react';
 import { Dialog } from 'radix-ui';
 import { useEffect, useState } from 'react';
 import { useClosedByJump } from '../cmd-bar/page-shell.ts';
+import { HoverTip } from './HoverTip.tsx';
 import type { MobileWork } from './use-mobile-work.ts';
 
 export const VIEW_SETTINGS_KEY = 'vibench.coordinator.view.v1';
@@ -71,7 +72,12 @@ export function ViewSettings({
   display,
   change,
   mobile,
-}: ReturnType<typeof useViewSettings> & { mobile?: MobileWork }) {
+  narrow,
+}: ReturnType<typeof useViewSettings> & {
+  mobile?: MobileWork;
+  /** At the foot of a rail: its icon alone. */
+  narrow?: boolean;
+}) {
   const [desktopOpen, setDesktopOpen] = useState(false);
   useClosedByJump(() => setDesktopOpen(false), !mobile && desktopOpen);
   const open = mobile ? mobile.layer === 'settings' : desktopOpen;
@@ -82,9 +88,17 @@ export function ViewSettings({
   };
   return (
     <Dialog.Root open={open} onOpenChange={toggle}>
-      <Dialog.Trigger className="view-settings">
-        <Settings size={16} /> 界面设置 <ChevronRight size={15} className="ml-auto" />
-      </Dialog.Trigger>
+      {narrow ? (
+        <HoverTip tip="界面设置" side="right" align="center" named>
+          <Dialog.Trigger className="wr-ic" aria-label="界面设置">
+            <SlidersHorizontal size={17} />
+          </Dialog.Trigger>
+        </HoverTip>
+      ) : (
+        <Dialog.Trigger className="view-settings">
+          <Settings size={16} /> 界面设置 <ChevronRight size={15} className="ml-auto" />
+        </Dialog.Trigger>
+      )}
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 bg-black/35" />
         <Dialog.Content

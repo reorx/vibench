@@ -5,6 +5,52 @@ import { breakdown, errors, summary, labels } from '../src/summary.ts';
 const rows = await readRecords(new URL('../fixtures', import.meta.url).pathname);
 const minute = rows.find((r): r is MinuteRecord => r.kind === 'minute')!;
 const end = minute.at + 60000;
+it('随机分钟和时窗按事件计次，精简行不贡献总时长或慢操作，旧分钟标明限制', () => {
+  let seed = 227;
+  const random = () => (seed = (1664525 * seed + 1013904223) >>> 0);
+  const hits = Array.from({ length: 200 }, () => ({
+    kind: 'stallHit' as const,
+    source: 'server' as const,
+    at: random() % 600000,
+    v: '2.0.0',
+    ms: 400 + (random() % 600),
+  }));
+  const old = { ...minute, source: 'server' as const, at: 0, stall: [1, 500, 500] as [number, number, number] };
+  for (const h of hits.slice(0, 30)) {
+    const from = h.at,
+      to = from + (random() % 180000);
+    const data = summary(hits, from, to);
+    expect(data.coverage.stalls).toBe(hits.filter((r) => r.at >= from && r.at < to).length);
+    expect(data.targets[0]!.value).toBeUndefined();
+    expect(data.targets[0]!.missed).toBeNull();
+    expect(data.slow).toEqual([]);
+  }
+  const data = summary([old, ...hits], 0, 600001);
+  expect(data.coverage).toMatchObject({ stalls: 200, minutes: 1, hours: 1 / 60, sampled: true });
+  expect(data.targets[0]!.value).toBe(12000);
+  expect(data.hours.reduce((sum, r) => sum + r.stall, 0)).toBe(0.5);
+});
+
+it('睡醒后仍匹配同进程重叠的停顿，校时和重启不会误配', () => {
+  const stall = rows.find((r) => r.kind === 'stall')!;
+  const request: SlowRecord = {
+    kind: 'request',
+    source: 'server',
+    name: 'read',
+    v: stall.v,
+    at: 1000,
+    ms: 2000,
+    clock: 'a',
+    mono: 100,
+    blocked: [[0, 1500, 'read']],
+    spans: [],
+    sql: [],
+  };
+  const hit = { ...stall, source: 'server' as const, clock: 'a', mono: 1500, at: 1802000, ms: 1200 };
+  const data = summary([request, hit, { ...hit, clock: 'b', at: 2100 }, { ...hit, mono: 5000, at: 2200 }], 0, 2000000);
+  expect(data.slow[0]!.samples.map((s) => s.at)).toEqual([1802000]);
+});
+
 it('函数保留代码名，HTTP 报错没有附加名称时只显示已知字段', () => {
   const row = rows.find((r) => r.kind === 'stall');
   if (!row || row.kind !== 'stall') throw Error('missing stall');

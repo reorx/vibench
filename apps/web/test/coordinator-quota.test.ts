@@ -1,3 +1,4 @@
+import { remaining } from '../../../packages/coordinator/src/preference/quota-switch.ts';
 import { describe, expect, it } from 'vitest';
 import type { CoordinatorDetail, Device, QuotaWindow } from '../src/lib/api/types.ts';
 import { coordinatorQuota, quotaAlertRules, quotaAlertsAct, quotaAlertsState } from '../src/lib/coordinator-quota.ts';
@@ -75,7 +76,28 @@ function scene({
   );
 }
 
-const codexWorker = (name = 'builder', fields = {}) => worker(name, idle(from(0)), { ...CODEX, provider: null, ...fields });
+it('单个接手模型参与比较的余额和界面相同', () => {
+  for (const [choice, windows] of [
+    [OPUS, [quota('five_hour', 53), quota('seven_day_sonnet', 0), quota('seven_day_opus', 22)]],
+    [FABLE, [quota('seven_day_overage_included', 0), quota('seven_day', 74)]],
+    [CODEX, [quota('codex:300', 96), quota('codex:10080', 80), quota('sol:300', 0)]],
+    [{ agent: 'agy', model: 'gemini-helium', effort: null }, [quota('gemini-5h', 99), quota('gemini-weekly', 45)]],
+    [OPUS, [quota('seven_day', 0, { resetsAt: from(-1) }), quota('five_hour', null)]],
+  ] as const) {
+    const agents = [plan(choice.agent, 'plan', [...windows])];
+    const shown = scene({ router: choice, agents })!.readings[0]!.left;
+    expect(
+      remaining(
+        choice,
+        windows.map((w) => ({ ...w, agent: choice.agent })),
+        NOW,
+      ),
+    ).toBe(shown);
+  }
+});
+
+const codexWorker = (name = 'builder', fields = {}) =>
+  worker(name, idle(from(0)), { ...CODEX, provider: null, ...fields });
 const claudeWorker = (name: string, fields = {}) => worker(name, idle(from(0)), fields);
 const readings = (options?: Scene) =>
   scene(options)!.readings.map(({ name, kind, left, faded }) => `${name} ${kind} ${left}${faded ? ' 淡' : ''}`);

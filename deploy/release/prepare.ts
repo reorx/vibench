@@ -12,6 +12,7 @@ import { git, rawGit, snapshotSource } from '../../scripts/public-snapshot/tree.
 import { relayChanges } from '../hosted/relay-changes.ts';
 import { checkPolicy } from './app-site.ts';
 import { missingPlatforms } from './attach-device.ts';
+import { checkBrowsers } from './browsers.ts';
 import { changes, notesFor, rollbackRestores, writeJson } from './candidate.ts';
 import { checkIdentity, compatibilityAt } from './hotfix.ts';
 import { liveCli, liveStatus } from './live.ts';
@@ -519,5 +520,6 @@ function notesOf(changelog: string, version: string, given: string | undefined):
 
 export async function prepare(options: PrepareOptions): Promise<void> {
   const base = commitOf(options.ref ?? 'HEAD');
+  checkBrowsers(base);
   await releaseLock().hold('pnpm release prepare', base, () => prepareRelease(base, options));
 }

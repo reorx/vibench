@@ -8,6 +8,8 @@
     "branch": "vibench/iss_01K8A1B2C3D4E5F6G7H8J9K0M1",
     "target": "main",
     "deleteMergedBranch": true,
+    "unlessOccupied": true,
+    "requireMerged": true,
     "preserveTmpTo": "/Users/me/Code/demo/tmp/2026-10-22-vibench-iss_01K8A1B2C3D4E5F6G7H8J9K0M1"
   }
 }

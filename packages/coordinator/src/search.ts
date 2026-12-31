@@ -1,6 +1,7 @@
 import { GROUP_NOTE, isBlank, NO_ANSWER } from '@vibench/prompts';
 import type { SaidText, SessionsApi } from '@vibench/sessions';
 import { and, desc, eq, gte, inArray, lt, ne, or, sql } from 'drizzle-orm';
+import { lastEntrySeq } from './store.ts';
 import { entryId, entrySeq } from './entry-id.ts';
 import { cancelled, notCancelled, saidInSession, type ThreadReader, visibleTo } from './entries.ts';
 import type { Tx } from './host.ts';
@@ -223,6 +224,7 @@ export const UNSEARCHED_CALLS: Record<'router' | 'worker', readonly string[]> = 
     'notify_router',
     'add_task_note',
     'answer_questions',
+    'review_file',
     'create_worktree',
     'use_worktree',
   ],
@@ -272,7 +274,8 @@ export function entryText(
   switch (kind) {
     case 'user.message': {
       if (cancelled(entry)) return null;
-      const toThread = entry.expects !== null && !content.recap && !content.overview;
+      // Asked on the side: the Router never gets it, the Thread shows it with its answer.
+      const toThread = (entry.expects !== null || !!content.btw) && !content.recap && !content.overview;
       return { scope: toThread ? 'mine' : 'all', text: String(content.text) };
     }
     case 'user.answer':
@@ -334,7 +337,8 @@ export function localSpan(text: string): { from: string; to: string } | undefine
 interface Narrowing extends Pick<NarrowedInput, 'from' | 'since' | 'until'> {
   viewer: SearchViewer;
   /** Only what is before this entry: the call that searches. */
-  beforeSeq?: number;
+  beforeSeq: number;
+  first: number;
 }
 
 function by(from: string) {
@@ -366,7 +370,8 @@ function candidates(db: Tx, coordinatorId: string, words: readonly string[], nar
         ne(crdEntries.kind, 'system.event'),
         eq(crdEntries.rejected, false),
         viewer === 'user' ? notCancelled() : visibleTo(viewer),
-        beforeSeq === undefined ? undefined : lt(crdEntries.seq, beforeSeq),
+        lt(crdEntries.seq, beforeSeq),
+        gte(crdEntries.seq, narrow.first),
         from === undefined ? undefined : by(from),
         since === undefined ? undefined : gte(crdEntries.at, since),
         until === undefined ? undefined : lt(crdEntries.at, until),
@@ -476,24 +481,49 @@ function asked({ query, before, limit = PAGE }: SearchInput) {
   return { words: terms(query), limit, after };
 }
 
-/** The entries that have the words, newest first. */
-function threadMatches(
+/** Shared by every Thread and session in a search. No live cursor or transaction crosses a pause. */
+export function searchSlices(
+  size = 200,
+  now = () => performance.now(),
+  pause = () => new Promise<void>((resolve) => setImmediate(resolve)),
+) {
+  let start = now();
+  return {
+    size,
+    async checkpoint() {
+      if (now() - start < 20) return;
+      await pause();
+      start = now();
+    },
+  };
+}
+type Slices = ReturnType<typeof searchSlices>;
+
+/** Bound the range scanned, even when not one row matches. */
+async function threadMatches(
   db: Tx,
   coordinatorId: string,
   words: readonly string[],
-  narrow: Narrowing,
+  narrow: Omit<Narrowing, 'first'>,
   start: SearchStart | undefined,
-): EntryMatch[] {
-  return candidates(db, coordinatorId, words, narrow).flatMap((entry) => {
-    const part = entryText(entry);
-    if (!part || (!words.length && entry.content.tool === FOUND_ONLY)) return [];
-    const text = start?.seq === entry.seq ? part.text.slice(start.userTextStart) : part.text;
-    if (words.length) {
-      const within = lower(text);
-      if (!words.every((word) => within.includes(word))) return [];
+  slices: Slices,
+): Promise<EntryMatch[]> {
+  const matches: EntryMatch[] = [];
+  for (let beforeSeq = narrow.beforeSeq; beforeSeq > 1; beforeSeq -= slices.size) {
+    const first = Math.max(1, beforeSeq - slices.size);
+    for (const entry of candidates(db, coordinatorId, words, { ...narrow, first, beforeSeq })) {
+      const part = entryText(entry);
+      if (!part || (!words.length && entry.content.tool === FOUND_ONLY)) continue;
+      const text = start?.seq === entry.seq ? part.text.slice(start.userTextStart) : part.text;
+      if (words.length) {
+        const within = lower(text);
+        if (!words.every((word) => within.includes(word))) continue;
+      }
+      matches.push({ seq: entry.seq, scope: part.scope, text, entry });
     }
-    return [{ seq: entry.seq, scope: part.scope, text, entry }];
-  });
+    await slices.checkpoint();
+  }
+  return matches;
 }
 
 /** The page of the matches, in order, that the scope and the cursor ask for; and the count of them all. */
@@ -515,7 +545,7 @@ const toldInSession = (entry: Pick<EntryRow, 'kind' | 'expects'>) =>
   entry.kind === 'worker.turn_end' && entry.expects === null;
 
 /** The entries of a Thread by their words. Throws a RangeError for a query, a cursor or a size that is none. */
-export function searchThread(
+export async function searchThread(
   db: Tx,
   search: {
     coordinatorId: string;
@@ -526,10 +556,18 @@ export function searchThread(
     /** Characters of each hit's text, and how many of them come before the first place. */
     text?: typeof TEXT;
   },
-): ThreadSearchResult {
+  slices = searchSlices(),
+): Promise<ThreadSearchResult> {
   const { coordinatorId, input, viewer, start, beforeSeq, text: size = TEXT } = search;
   const ask = asked(input);
-  const matches = threadMatches(db, coordinatorId, ask.words, { ...input, viewer, beforeSeq }, start);
+  const matches = await threadMatches(
+    db,
+    coordinatorId,
+    ask.words,
+    { ...input, viewer, beforeSeq: beforeSeq ?? lastEntrySeq(db, coordinatorId) + 1 },
+    start,
+    slices,
+  );
   const { page, ...rest } = pageOf(matches, input.scope, ask);
   const speakers: ThreadSearchResult['speakers'] = new Map();
   for (const { entry } of matches) speakers.set(speaker(entry), (speakers.get(speaker(entry)) ?? 0) + 1);
@@ -550,15 +588,18 @@ function entryHit({ entry, text }: EntryMatch, words: readonly string[], viewer:
  * (`E:12@40`): a reply that comes between two pages would take the passages of its turn along, past what is
  * listed. Throws as searchThread does.
  */
-export function searchHistory(
+export async function searchHistory(
   db: Tx,
   sessions: Pick<SessionsApi, 'said'> | undefined,
   search: { coordinatorId: string; input: SearchInput; start?: SearchStart },
-): SearchResult {
+  slices = searchSlices(),
+): Promise<SearchResult> {
   const { coordinatorId, input, start } = search;
   const { words, limit, after } = asked(input);
-  const found = threadMatches(db, coordinatorId, words, { viewer: 'user' }, start);
-  const passages = sessions && words.length ? passagesWith(db, sessions, coordinatorId, words) : [];
+  const beforeSeq = lastEntrySeq(db, coordinatorId) + 1;
+  const found = await threadMatches(db, coordinatorId, words, { viewer: 'user', beforeSeq }, start, slices);
+  const passages =
+    sessions && words.length ? await passagesWith(db, sessions, coordinatorId, words, beforeSeq, slices) : [];
   const ends = passages.flatMap(({ end }) => end ?? []);
   const last = after?.last ?? Math.max(0, ...[...found.slice(0, 1), ...ends].map(({ seq }) => seq));
 
@@ -590,12 +631,14 @@ export function searchHistory(
 }
 
 /** The passages with the words in the sessions of the Coordinator's Workers, each with the reply that ended its turn. */
-function passagesWith(
+async function passagesWith(
   db: Tx,
   sessions: Pick<SessionsApi, 'said'>,
   coordinatorId: string,
   words: readonly string[],
-): { said: SaidHit['said']; text: string; end: ReturnType<typeof turnEnds>[number] | undefined }[] {
+  beforeSeq: number,
+  slices: Slices,
+) {
   const { name, n, sessionId } = crdWorkerSessions;
   const registered = db
     .select({ name, n, sessionId })
@@ -603,9 +646,18 @@ function passagesWith(
     .where(eq(crdWorkerSessions.coordinatorId, coordinatorId))
     .all();
   const bySession = new Map(registered.map((session) => [session.sessionId, session]));
-  const passages = sessions.said([...bySession.keys()], words);
+  const passages: SaidText[] = [];
+  for (const id of bySession.keys()) {
+    for (const passage of sessions.said([id], words)) passages.push(passage);
+    await slices.checkpoint();
+  }
   if (!passages.length) return [];
-  const ends = new Map(turnEnds(db, coordinatorId, passages).map((end) => [`${end.turn} ${end.sessionId}`, end]));
+  const ends = new Map<string, ReturnType<typeof turnEnds>[number]>();
+  for (let upper = beforeSeq; upper > 1; upper -= slices.size) {
+    for (const end of turnEnds(db, coordinatorId, Math.max(1, upper - slices.size), upper))
+      ends.set(`${end.turn} ${end.sessionId}`, end);
+    await slices.checkpoint();
+  }
   return passages.map(({ sessionId, id: item, turn, at, text }) => {
     const { name: worker, n } = bySession.get(sessionId)!;
     return { said: { worker, n, sessionId, item, turn, at }, text, end: ends.get(`${turn} ${sessionId}`) };
@@ -613,7 +665,7 @@ function passagesWith(
 }
 
 /** The replies that ended the turns of the sessions these passages are from. */
-function turnEnds(db: Tx, coordinatorId: string, passages: readonly SaidText[]) {
+function turnEnds(db: Tx, coordinatorId: string, first: number, beforeSeq: number) {
   const { seq, at, kind, expects, sessionId, turn } = crdEntries;
   return db
     .select({ seq, at, kind, expects, sessionId, turn })
@@ -622,7 +674,8 @@ function turnEnds(db: Tx, coordinatorId: string, passages: readonly SaidText[]) 
       and(
         eq(crdEntries.coordinatorId, coordinatorId),
         eq(crdEntries.kind, 'worker.turn_end'),
-        inArray(crdEntries.sessionId, [...new Set(passages.map((passage) => passage.sessionId))]),
+        gte(seq, first),
+        lt(seq, beforeSeq),
       ),
     )
     .all();

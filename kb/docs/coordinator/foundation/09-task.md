@@ -51,15 +51,15 @@ Task 是计划的结构：一开始定的方向。它不追着实际的工作走
 | `todo` | 建它的人 | 建 Task 时 |
 | `doing` | 程序 | `todo` 的 Task 第一次被 Router 交给一个 Worker |
 | `submitted` | Router | 读了 Worker 的回复，判断它交了。意思是「交了，等验证」；验证要求返工时还是 `submitted`，返工交了再标一次 |
-| `done` | Router | 有人认可了，而且认可的人不是做它的那个 Worker：`verify` 或 `review` 通过、`advisor` 说算做完、用户说可以。用户的 guidelines 写明接受实现者自己的证据时，也可以凭它那条证据。Task 本身是一次检查时，做它的 Worker 的报告就是认可。没有要用户判断的，不为了标 `done` 去请用户点头，派独立的 Worker 检查。Router 只记下结论，不自己评判内容。**必须带上认可它的那条 entry 的 ID**。之后不再变（D285） |
+| `done` | Router | 有人认可了，而且认可的人不是做它的那个 Worker：`verify` 或 `review` 通过、用户说可以。用户的 guidelines 写明接受实现者自己的证据时，也可以凭它那条证据。Task 本身是一次检查时，做它的 Worker 的报告就是认可。没有要用户判断的，不为了标 `done` 去请用户点头，派独立的 Worker 检查。Router 只记下结论，不自己评判内容。**必须带上认可它的那条 entry 的 ID**。之后不再变（D285） |
 | `dropped` | Router，或开了 Task 开关的 Worker | 不做了。级联，见上 |
 
 - 卡住不是 `status`，用一条 `blocking` 的 Flag 关联到 Task。
-- **`done` 带的那条 entry 是验证的证据**：可以是 `verify` 的回复，也可以是用户说「可以」的那句话，或者用户给文件 LGTM 的那条消息。用户认可的，证据是这个 Task 里他给过 LGTM 的每一份文件，不只是那条消息里的（`10-components.md`「请用户审阅」）。程序不解读内容，只记这个指向；界面上 `done` 的 Task 显示谁认可的，点了跳到那条 entry。验的是哪个 commit 由 `verify` 写在回复里，回复上另有程序附的 git 事实（`08-thread.md`）。那条 entry 是一个 Worker 的回复、那一回合交了 Artifact（截图、报告）时，界面在 Task 上一并列出它们：证据不另挂在 Task 上，从这条指向推出来。
+- **`done` 带的那条 entry 是验证的证据**：可以是 `verify` 的回复，也可以是用户说「可以」的那句话，或者用户给文件 LGTM 或点已读 的那条消息。用户认可的，证据是这个 Task 里他给过 LGTM 或点过已读的每一份文件，不只是那条消息里的（`10-components.md`「请用户审阅」）。程序不解读内容，只记这个指向；界面上 `done` 的 Task 显示谁认可的，点了跳到那条 entry。验的是哪个 commit 由 `verify` 写在回复里，回复上另有程序附的 git 事实（`08-thread.md`）。那条 entry 是一个 Worker 的回复、那一回合交了 Artifact（截图、报告）时，界面在 Task 上一并列出它们：证据不另挂在 Task 上，从这条指向推出来。
 - 认可是对某一版的。`done` 之前又改了，要重新验或由用户确认，`done` 带的是对最后一版的认可；`done` 之后的改动是新 Task 的事（D285）。
 - **验证不是一个 Task**（D286）：它是 Task 从 `submitted` 到 `done` 的那一步。验证是同一个 Task 交给一个 `verify` 或 `review` 的 Worker（Router 带被验证的 Task ID，创建 Worker 时附全文，后续发话只附编号、标题和 `read` 提示），它的通过回复就是认可。不为验证另建 Task：验证也有「什么算做完」，但它的 `done` 要别人认可，会绕成圈。
 - **「做它的 Worker」按 `independent_check` 认**：这个 Task 的 assignment 里，没开这一项的 Worker 都是。内置配置里 `verify` 和 `review` 开着。验证者也会记一笔 assignment，它不算做它的人。
-- **怎么验的**取决于标为 `done` 时引用的记录。用户消息或答题记为「你认可的」。Worker 回合先看是否开启独立检查，开启就写「独立验证」。否则看这个 Worker 在该回合之前有没有接过这个 Task，有就写「实现者自己验的」，没有就写「Coordinator 标的」。归档、重新启用都不抹去过去的分派。程序只看引用来源，不分析原话是否表示同意。Task 有验收页时（`10-components.md`「验收页」），页上另说这一版有没有独立验证过：用户点了 LGTM 的 Task 记为「你认可的」，之前验没验过要看页。
+- **怎么验的**取决于标为 `done` 时引用的记录。用户消息或答题记为「你认可的」。Worker 回合先看是否开启独立检查，开启就写「独立验证」。否则看这个 Worker 在该回合之前有没有接过这个 Task，有就写「实现者自己验的」，没有就写「Coordinator 标的」。归档、重新启用都不抹去过去的分派。程序只看引用来源，不分析原话是否表示同意。Task 有验收页时（`10-components.md`「验收页」），页上另说这一版有没有独立验证过：用户点了已读 的 Task 记为「你认可的」，之前验没验过要看页。
 - **认可之后又有改动**。做这个 Task 的 Worker 在分派和认可之后又结束过回合，Router 读 Task 和相应回合时会看到提示。用户在 Task 上能跳到这样的第一个公开回合，私下直接谈的回合不作为入口。这只能说明有后续工作，不保证改过代码，也不改变原来的认可（纲领 1、5）。
 
 ## 交给 Worker
@@ -82,7 +82,7 @@ Task 不是开 Worker 的前提，但派活默认先建 Task（D283）。
 - **Task 没有 role。** 一个 Task 交给哪个 role 的 Worker，由 Router 判断。Worker 的方法跟它自己的 role 走。
 - **派活默认先建 Task**（D283）：交给 Worker 的事，只要要划边界、要写明什么算做完，就先建 Task，再带着它开 Worker 或发话。不建 Task 是例外，只给一次性的小事（查一处、答一个问题、改一行）：直接开 Worker，只给一段话。几个 Worker 并行改代码时，各自动哪些路径、共用的文件归谁，一律写在 Task 里。
 - 这是写在提示词里的引导，程序不检查：开 Worker 时不带 Task 照样能开。
-- Router 向 `advisor` 咨询时，问题写在给它的话里，无需建 Task。验证也不另建 Task，见上面「status」（D286）。
+- Router 向 Worker 咨询时，问题写在给它的话里，无需建 Task。验证也不另建 Task，见上面「status」（D286）。
 - **没结束的 Task 不能失去最后一个做它的 Worker**（D287）：Task 是 `doing` 或 `submitted` 时，归档它最后一个做它的 Worker 被拒绝。要换人，先把 Task 交给另一个 Worker，再归档旧的；要转向，先 `dropped` 这个 Task。见 `07-coordinator-worker.md`「归档和重新启用」。
 
 ## notes

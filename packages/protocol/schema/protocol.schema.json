@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Vibench dispatcher protocol v58",
+  "title": "Vibench dispatcher protocol v59",
   "$defs": {
     "DispatcherMessage": {
       "anyOf": [
@@ -118,6 +118,13 @@
                 "claudeProxy": {
                   "type": "string",
                   "minLength": 1
+                },
+                "downloadFailed": {
+                  "type": "string",
+                  "enum": [
+                    "direct",
+                    "proxy"
+                  ]
                 },
                 "autoUpdate": {
                   "type": "boolean"
@@ -2781,6 +2788,12 @@
                         "integrated": {
                           "type": [
                             "boolean",
+                            "null"
+                          ]
+                        },
+                        "occupied": {
+                          "type": [
+                            "string",
                             "null"
                           ]
                         }
@@ -7466,6 +7479,9 @@
                     "target": {
                       "type": "string",
                       "minLength": 1
+                    },
+                    "checkOccupancy": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -7520,6 +7536,12 @@
                     "target": {
                       "type": "string",
                       "minLength": 1
+                    },
+                    "requireMerged": {
+                      "type": "boolean"
+                    },
+                    "unlessOccupied": {
+                      "type": "boolean"
                     },
                     "force": {
                       "type": "boolean"

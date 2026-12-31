@@ -1,0 +1,60 @@
+/* The dialog that starts a Coordinator from any page (StartDialog.tsx). */
+.start-shade {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  overflow: auto;
+  padding: min(12vh, 96px) 24px 24px;
+  background: rgb(0 0 0 / 35%);
+}
+.crd.dk.start-dialog {
+  display: block;
+  width: min(720px, 100%);
+  min-width: 0;
+  min-height: 0;
+  height: auto;
+  margin-inline: auto;
+  container-type: normal;
+  overflow: visible;
+  border-radius: 20px;
+  box-shadow: 0 24px 64px rgb(0 0 0 / 22%), 0 2px 6px rgb(0 0 0 / 8%);
+  outline: none;
+}
+[data-theme='dark'] .crd.dk.start-dialog { --bg: #242424; --fill: #2f2f2f; --fill-hover: #3a3a3a; --line: #3c3c3c; }
+.start-dialog > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 12px 8px 20px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.crd .start-dialog-x {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  color: var(--text-2);
+}
+.crd .start-dialog-x:hover { background: var(--row-hover); color: var(--text-1); }
+.start-dialog > .dk-start { padding: 0 16px 16px; }
+.dk.start-dialog > .dk-read { padding: 0 22px 16px; }
+
+@media (width < 768px) {
+  .start-shade { display: flex; flex-direction: column; padding: 48px 0 0; }
+  .crd.dk.start-dialog { flex: none; width: 100%; margin-top: auto; padding-bottom: env(safe-area-inset-bottom, 0px); border-radius: 22px 22px 0 0; animation: start-rise 0.2s ease-out; }
+  .start-dialog > header { padding: 12px 8px 6px 20px; font-size: 16px; }
+  .crd .start-dialog-x { width: 40px; height: 40px; }
+  .start-dialog > .dk-start { padding: 0 12px 12px; }
+  /* As many lines as leave 开工 in view above the keyboard, about 6 on an iPhone 17. 226 = the shade's 48 above the
+     dialog and its 178 besides the text: the title, the name, the row of buttons, the spaces. --seen-height is
+     measured (StartDialog.tsx): 100dvh does not change with the keyboard. */
+  .dk.start-dialog .dk-start-box textarea {
+    max-height: clamp(72px, calc(var(--seen-height, 100dvh) - 226px - env(safe-area-inset-bottom, 0px)), 192px);
+  }
+  @keyframes start-rise { from { translate: 0 40px; opacity: 0; } }
+}
+@media (width < 768px) and (prefers-reduced-motion: reduce) {
+  .crd.dk.start-dialog { animation: none; }
+}

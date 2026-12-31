@@ -12,6 +12,7 @@ import {
   crdWorkers,
   crdWorkerSessions,
 } from '@vibench/coordinator';
+import { HOST_CLOCKS } from '../../../packages/coordinator/src/clocks/index.ts';
 import { asReplicaSessions, asReplicaSync } from '@vibench/sessions';
 import { expect, it, onTestFinished, vi } from '@vibench/test-kit';
 import { and, eq } from 'drizzle-orm';
@@ -261,6 +262,10 @@ it('文件等用户审阅、用户给过 LGTM 时，详情、列表和推送摘�
 async function idleRound(workers: { archived: number; active: number }, reviews = false) {
   const { db, coordinator, queries, connect } = await measuredServer();
   seedWorkers(db, 'one', workers);
+  coordinator.coordinators.setAutopilotDay(
+    [{ from: '00:00', rest: null }],
+    coordinator.coordinators.autopilotSettings().day,
+  );
   if (reviews) seedReviews(db, 'one', workers.archived + workers.active, (n) => n % 2 === 0);
   // 设备连着、会话都补齐了，时钟才下结论。
   connect();
@@ -424,4 +429,46 @@ it('文件等用户审阅时，一轮时钟的查询数也不随文件和 Worker
   // 等着的文件提醒过用户，这一轮又读了一遍，没到再提醒的时候。
   expect(few.reminded).toBe(1);
   expect({ archived: archived.count, active: active.count }).toEqual({ archived: few.count, active: few.count });
+});
+
+it('一轮里合并提醒只查固定次数，不随 Coordinator 增加', async () => {
+  const { db, coordinator, queries } = await measuredServer();
+  const api = coordinator.coordinators;
+  api.setAutopilotDay([{ from: '00:00', rest: null }], api.autopilotSettings().day);
+  const clock = HOST_CLOCKS[0]!;
+  const run = clock.run;
+  const counts: number[] = [];
+  const probe = vi.spyOn(clock, 'run').mockImplementation((...args) => {
+    counts.push(queries(() => run(...args)));
+  });
+  onTestFinished(() => {
+    probe.mockRestore();
+  });
+  for (let n = 1; n <= 12; n++) {
+    const id = 'crd_' + n;
+    seedCoordinator(db, 'p', id);
+    db.insert(crdQuestions)
+      .values({
+        coordinatorId: id,
+        n: 1,
+        question: 'Which?',
+        impact: '',
+        options: [],
+        recommend: '',
+        askedEntry: 1,
+        links: [],
+        status: 'open',
+        statusSince: at,
+        createdAt: at,
+        updatedAt: at,
+      })
+      .run();
+    if (n === 1 || n === 12) api.tick(new Date(Date.parse(at) + n * 3_600_000));
+  }
+  expect(counts).toHaveLength(2);
+  expect(counts[1]).toBe(counts[0]);
+  expect(db.select().from(crdNotices).where(eq(crdNotices.event, 'question_reminder')).all()).toMatchObject([
+    { payload: { count: 1 } },
+    { payload: { count: 12 } },
+  ]);
 });

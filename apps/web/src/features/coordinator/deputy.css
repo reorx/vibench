@@ -18,6 +18,12 @@
 .crd .dd-a { color: var(--text-1); }
 .crd .dd-why { font-size: 13px; color: var(--text-2); }
 
+/* What it chose without being sure of it, what it sent back to be asked again, and the one asked again. */
+.crd .dd-unsure { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 5px; background: var(--dd-unsure, #f7e6c3); color: var(--need-text); font-size: 12px; font-style: normal; line-height: 18px; white-space: nowrap; }
+[data-theme='dark'] .crd { --dd-unsure: rgb(225 166 58 / 18%); }
+.crd .g-back { display: inline-grid; place-items: center; width: 14px; height: 14px; margin-top: 3px; color: var(--text-2); }
+.crd .qd-again { display: block; margin-top: 4px; color: var(--text-2); }
+
 /* The phone: the line under what waits, and the same list in its sheet. A finger gets more than the small 「改」 shows. */
 .crd.mobile .g-took .g-change { position: relative; }
 .crd.mobile .g-took .g-change::after { content: ''; position: absolute; inset: -9px; }

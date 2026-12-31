@@ -455,7 +455,7 @@ const worktreeRefsPayload = {
   target: z.string().min(1),
 };
 
-export const worktreeStatusPayload = z.object(worktreeRefsPayload);
+export const worktreeStatusPayload = z.object({ ...worktreeRefsPayload, checkOccupancy: z.boolean().optional() });
 
 /**
  * worktree.fast_forward (v19): move the branch, checked out in a clean worktree, to target with
@@ -465,6 +465,10 @@ export const worktreeFastForwardPayload = z.object(worktreeRefsPayload);
 
 export const worktreeRemovePayload = z.object({
   ...worktreeRefsPayload,
+  /** Recheck the branch and merge before removing even the directory. */
+  requireMerged: z.boolean().optional(),
+  /** Refuse if a process is working in the directory or occupancy cannot be established. */
+  unlessOccupied: z.boolean().optional(),
   /** Remove the directory even with uncommitted changes, which are lost. */
   force: z.boolean().optional(),
   /** Delete the branch as well when its head is an ancestor of target. */
@@ -743,6 +747,8 @@ export const worktreeObservationSchema = z.object({
   wouldConflict: z.boolean().nullable(),
   /** The head of the branch is an ancestor of target. */
   integrated: z.boolean().nullable(),
+  /** Only for checkOccupancy. null means checked and free. */
+  occupied: z.string().nullable().optional(),
 });
 export type WorktreeObservation = z.infer<typeof worktreeObservationSchema>;
 

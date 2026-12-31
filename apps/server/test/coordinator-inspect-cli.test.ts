@@ -18,7 +18,7 @@ import {
 } from '@vibench/coordinator';
 import { asReplicaSessions } from '@vibench/sessions';
 import { afterAll, beforeAll, describe, expect, it } from '@vibench/test-kit';
-import { type CostEvent, coordinatorIdOf, costOf, runCost } from '../src/cli/coordinator-inspect.ts';
+import { type CostEvent, coordinatorIdOf, costOf } from '../src/cli/coordinator-inspect.ts';
 import { openDatabase } from '../src/db/client.ts';
 import { writeDeviceStore } from './support/device-store.ts';
 
@@ -27,52 +27,39 @@ const C = 'crd_T';
 const at = (minute: number, second = 0) =>
   `2026-12-04T08:${String(minute).padStart(2, '0')}:${String(second).padStart(2, '0')}.000Z`;
 
-describe('runCost', () => {
-  it('adds the last total of each run of the process', () => {
-    expect(runCost([])).toBe(0);
-    expect(runCost([0.1, 0.25])).toBe(0.25);
-    // A restarted process counts from zero again.
-    expect(runCost([1, 1.5, 0.5])).toBe(2);
-    expect(runCost([0.2, 0.2, 0.3, 0.1, 0.4])).toBeCloseTo(0.7);
-    // A restart marked by its start, even when the new run goes above the last total.
-    expect(runCost([null, 0.2, null, 0.5])).toBeCloseTo(0.7);
-    expect(runCost([null, null])).toBe(0);
+// The events of the two sessions the summary below shows, which the device's store has (writeDeviceStore).
+const result = (total: number | null): CostEvent => ({ name: 'session.message', type: 'result', total });
+const started: CostEvent = { name: 'session.started', type: null, total: null };
+const assistant: CostEvent = { name: 'session.message', type: 'assistant', total: null };
+const ROUTER_EVENTS: CostEvent[] = [result(0.1), result(0.25)];
+const WORKER_EVENTS: CostEvent[] = [started, result(1), result(1.5), started, result(2), assistant];
+
+describe('costOf', () => {
+  it('takes the last reported total, even after a restart or a drop', () => {
+    expect(costOf(ROUTER_EVENTS)).toEqual({ cost: 0.25, lastTurnOpen: false });
+    expect(costOf(WORKER_EVENTS)).toEqual({ cost: 2, lastTurnOpen: true });
+    expect(costOf([result(2.78569), started, result(1.92579)]).cost).toBe(1.92579);
+    expect(costOf([result(2), result(0)]).cost).toBe(0);
   });
 
-  it('equals the sum of the runs for any sequence of runs marked by their starts', () => {
+  it('keeps the last valid cost independently of whether the last turn ended', () => {
+    expect(costOf([])).toEqual({ cost: null, lastTurnOpen: false });
+    expect(costOf([started, assistant])).toEqual({ cost: null, lastTurnOpen: true });
+    expect(costOf([result(1), started, assistant, result(null)])).toEqual({ cost: 1, lastTurnOpen: false });
+    expect(costOf([result(1), result(-1), result(Infinity), result(NaN)]).cost).toBe(1);
+  });
+
+  it('ignores any previous runs and any starts without a new report', () => {
     let seed = 0xc0de;
     const next = () => {
       seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
       return seed >>> 16;
     };
     for (let i = 0; i < 300; i++) {
-      const runs = Array.from({ length: 1 + (next() % 4) }, () => {
-        let total = 0;
-        return Array.from({ length: 1 + (next() % 5) }, () => (total += 0.001 + (next() % 1000) / 100));
-      });
-      const expected = runs.reduce((sum, run) => sum + run.at(-1)!, 0);
-      expect(runCost(runs.flatMap((run) => [null, ...run]))).toBeCloseTo(expected, 9);
+      const rows = Array.from({ length: next() % 20 }, () => (next() % 3 ? result(next() / 100) : started));
+      const last = next() / 100;
+      expect(costOf([...rows, result(last), started, result(null)]).cost).toBe(last);
     }
-  });
-});
-
-// The events of the two sessions the summary below shows, which the device's store has (writeDeviceStore).
-const result = (total: number): CostEvent => ({ name: 'session.message', type: 'result', total });
-const ROUTER_EVENTS: CostEvent[] = [result(0.1), result(0.25)];
-const WORKER_EVENTS: CostEvent[] = [
-  { name: 'session.started', type: null, total: null },
-  result(1),
-  result(1.5),
-  { name: 'session.started', type: null, total: null },
-  result(0.5),
-  { name: 'session.message', type: 'assistant', total: null },
-];
-
-describe('costOf', () => {
-  it('Router: the last cumulative total. Worker: two runs, the last turn cut off', () => {
-    expect(costOf(ROUTER_EVENTS)).toEqual({ cost: 0.25, lastTurnOpen: false });
-    expect(costOf(WORKER_EVENTS)).toEqual({ cost: 2, lastTurnOpen: true });
-    expect(costOf([])).toEqual({ cost: null, lastTurnOpen: false });
   });
 });
 
@@ -297,6 +284,7 @@ describe('coordinator:inspect', () => {
 
     const worker = await inspect(C, 'flow', '--who', 'x-advisor');
     expect(worker).toContain('E:4');
+    expect(worker).toContain('x-advisor 的会话 1 结束，花费 $2.00');
     expect(worker).not.toContain('E:8');
   });
 
@@ -367,8 +355,11 @@ describe('coordinator:inspect', () => {
     expect(flow).toMatch(/E:15 .*request_review artifacts=\["A1-1","A2-1"\] note=批准后开始做/);
     expect(flow).toMatch(/E:16 .*user：LGTM A1-1；搁置 A2-1；对 A3-1 的意见「太长」；对 A4-2 的 C5 的意见「短一点」；对 A5-1 的 plan\/index.md 的意见「先做这个」；先这样/);
     expect(JSON.parse(await run('--json')).reviews).toHaveLength(3);
-    expect(summary).toMatch(/验收页：1 份\n  A4-2 2 项做到了、1 项没验到、1 项要用户看  能看到新版本（x-advisor）\n +页上标着没核对上：C2 现在的原文\n/);
-    expect(summary).toMatch(/plan 页：1 份\n  A5-1 1 项打算做、1 项要用户看、1 项没把握、1 项这次不做  以后能看到新版本（x-advisor）\n +页上标着没核对上：C1 做完以后的图\n/);
+    expect(summary).toMatch(/验收页：1 份\n  A4-2 2 项做到了、1 项没验到、1 项要用户看  能看到新版本（x-advisor）\n/);
+    expect(summary).not.toContain('C2 现在的原文');
+    expect(summary).toMatch(
+      /plan 页：1 份\n  A5-1 1 项打算做、1 项要用户看、1 项没把握、1 项这次不做  以后能看到新版本（x-advisor）\n +页上标着没核对上：C1 做完以后的图\n/,
+    );
 
     const older = openDatabase(path);
     older.$client.exec('DROP TABLE crd_reviews; ALTER TABLE crd_artifacts DROP COLUMN for_user; ALTER TABLE crd_artifacts DROP COLUMN page; ALTER TABLE crd_artifacts DROP COLUMN page_checks;');

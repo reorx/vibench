@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@vibench/test-kit';
 import type { AcceptancePage, SayOptions } from '../src/index.ts';
-import { item, pageOf, submitPage } from './support/pages.ts';
+import { item, planPageOf, submitPage } from './support/pages.ts';
 import { fc, runs } from './support/property.ts';
 import { reviewWorld } from './support/reviews.ts';
 
@@ -10,7 +10,7 @@ import { reviewWorld } from './support/reviews.ts';
 // them. Told here from what the test did.
 
 const IDS = ['C2', 'C3', 'C4', 'C5'];
-const RESULTS = ['needs_user', 'needs_user', 'needs_user', 'done', 'not_checked', null] as const;
+const RESULTS = ['needs_user', 'needs_user', 'needs_user', 'planned', 'unsure', null] as const;
 
 type Step =
   | { op: 'submit'; results: (typeof RESULTS)[number][]; other: boolean }
@@ -59,11 +59,13 @@ const quietly = <T>(what: () => T): T | undefined => {
 const drawnPage = (results: (typeof RESULTS)[number][], n: number): AcceptancePage => {
   // At most three are for the user.
   const left = { needs_user: 3 };
-  return pageOf(
+  return planPageOf(
     ...results.flatMap((result, i) => {
       if (result === null) return [];
-      const kept = result === 'needs_user' && left.needs_user-- <= 0 ? 'done' : result;
-      return [item(IDS[i]!, kept, { title: `${IDS[i]} in version ${n}` })];
+      const kept = result === 'needs_user' && left.needs_user-- <= 0 ? 'planned' : result;
+      return [
+        item(IDS[i]!, kept, { title: `${IDS[i]} in version ${n}`, ...(kept === 'unsure' && { note: 'To check' }) }),
+      ];
     }),
   );
 };
@@ -95,7 +97,7 @@ describe('what the user has not judged (property, fixed seed)', () => {
           expect(result).toMatchObject({ ok: true });
           return result.ok ? result.text : '';
         };
-        expect(reminded(await submit(['needs_user', 'needs_user', 'done', null]))).toEqual([]);
+        expect(reminded(await submit(['needs_user', 'needs_user', 'planned', null]))).toEqual([]);
         t.say({}, 'Go on.');
         for (const each of steps) {
           if (each.op === 'batch') await t.answer();

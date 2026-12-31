@@ -10,15 +10,18 @@ import { coordinatorWorld } from './coordinators.ts';
 //
 // - `ASKED` waits for the user, a page with nothing to judge: they never saw a plan for it. A2 they shelved.
 // - A4 to A8 were not opened and nobody asked the user to look: four pages, and a text that says what to check.
-//   With the two before them more than are listed at first.
+//   Older than what is listed at first: 「显示其余 6 个」 shows them.
 // - A3 they gave LGTM and have not opened since its new version. A1 and A12 they opened.
 // - A10 and A11, the last submitted, are not for the user: a picture, a log.
+// - Three are plans (A2, A3, A6), of two formats; A10 and A11 have no type; the others are result pages.
 // - The check of the files told the Coordinator of `CHECKED`, which left them to the user: all come from the plan.
 
 export const UNOPENED_ID = 'crd_unopened';
 export const ASKED = 'A9-1';
 /** Not opened, as listed: the last submitted first. */
 export const UNOPENED = ['A8', 'A7', 'A6', 'A5', 'A4'];
+/** Every file by time: what waits and what is shelved first. The first six are listed. */
+export const BY_TIME = ['A9', 'A2', 'A12', 'A11', 'A10', 'A3', ...UNOPENED, 'A1'];
 /** Told by the check of the files. */
 export const CHECKED = ['A4-1', 'A5-1', 'A6-1'];
 /** Its earlier version was opened, its latest not. */
@@ -123,6 +126,7 @@ function unopenedCoordinator() {
         name: 'results.md',
         text: '# 搜索结果页的设计稿\n\n一条结果写标题、命中的那一句和编号。\n',
         forUser: '一条结果里放的东西够不够',
+        kind: 'plan',
       },
     ],
   ]);
@@ -152,6 +156,7 @@ function unopenedCoordinator() {
         name: 'rollout.md',
         text: '# 搜索上线的步骤\n\n1. 先建索引，旧数据分批回填\n2. 再换网页\n',
         forUser: '先建索引还是先换网页',
+        kind: 'plan',
         unopened: true,
       },
     ],

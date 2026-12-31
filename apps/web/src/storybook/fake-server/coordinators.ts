@@ -1,3 +1,4 @@
+import { flagWaits } from '../../lib/coordinator-flags.ts';
 import {
   broadcastResult,
   globalErrors,
@@ -10,6 +11,7 @@ import { effectivePreference } from '../../../../../packages/coordinator/src/pre
 import { followPreference } from '../../../../../packages/coordinator/src/preference/follow.ts';
 import { ROUTER_AGENTS } from '../../../../../packages/coordinator/src/preference/router-agents.ts';
 import type { ContextMakeup, ContextRow, ContextPage } from '@vibench/http';
+import { changeAutopilot } from './autopilot.ts';
 import type { ApiClient } from '@/lib/api/client.ts';
 import type {
   DeckStartInput,
@@ -35,10 +37,13 @@ import type {
 } from '@/lib/api/types.ts';
 import { artifactId, parseArtifactId } from '@/lib/coordinator-artifacts.ts';
 import { checkTitle } from '@/lib/coordinator-lifecycle.ts';
+import { projectPresence } from './list-layout.ts';
 import { answerInput, changeable, isJudging } from '@/lib/coordinator-question.ts';
 import { filesOf, refPictures, refSpot } from '@/lib/coordinator-annotations.ts';
-import { mentionedAtStart } from '@/lib/coordinator-refs.ts';
+import { mentionedAtStart } from '@/lib/coordinator-mention.ts';
+import { btwQuestion, EMPTY_BTW, questionWords } from '@/lib/coordinator-btw.ts';
 import { canCancel, isCancelled, talkedInSession } from '@/lib/coordinator-thread.ts';
+import { isBtw } from '@/lib/coordinator-view.ts';
 import { fileKind } from '@/lib/files.ts';
 import { isBlank } from '@/lib/forms.ts';
 import { textOpening } from '@/lib/text-opening.ts';
@@ -65,11 +70,11 @@ import {
   summaryView,
   threadPageView,
 } from '../coordinator/project.ts';
+import { demoBtw, demoBtwAnswer, demoBtwArchived, demoBtwFurther, demoBtwLeft, demoEndWithBtw } from '../coordinator/btw-demo.ts';
 import { verdictRefusal } from '../coordinator/reviews.ts';
 import { searchView } from '../coordinator/search.ts';
 import {
   demoAnswer,
-  demoEnd,
   demoInterruptRouter,
   demoGuidelines,
   demoQuotaAlerts,
@@ -78,6 +83,7 @@ import {
   demoRetry,
   demoRouterStopped,
   demoReport,
+  demoShelf,
   demoSend,
   demoStartFailed,
   demoSwitched,
@@ -128,6 +134,7 @@ type Calls = Pick<
   | 'coordinatorMarkUrl'
   | 'readCoordinatorFileText'
   | 'answerCoordinatorQuestionGroup'
+  | 'cancelCoordinatorQuestions'
   | 'renameCoordinator'
   | 'getDeviceCoordinatorPreference'
   | 'updateCoordinator'
@@ -269,7 +276,7 @@ export function playCoordinator(
   stage.coordinatorElapsed += 1000;
   const before = record.demo.sessions;
   const state = record.demo.work.life.state;
-  record.demo = change(record.demo);
+  record.demo = change(record.live ? { ...record.demo, now: new Date() } : record.demo);
   if (state !== record.demo.work.life.state) lifecycle(stage, record, true);
   if (quiet) return;
   for (const [sessionId, items] of Object.entries(record.demo.sessions)) {
@@ -290,13 +297,12 @@ export function playCoordinator(
 /** The Server's autopilotChange (apps/server/src/http/schemas.ts). */
 function autopilotChange(input: unknown): boolean {
   if (typeof input !== 'object' || input === null) return false;
-  const { on, reviewMinutes: minutes, ...unknown } = input as Record<string, unknown>;
-  const whole = Number.isInteger(minutes) && (minutes as number) >= 1 && (minutes as number) <= 1_440;
+  const { follow, level, minutes, ...unknown } = input as Record<string, unknown>;
+  if (Object.keys(unknown).length) return false;
+  if (follow !== undefined) return follow === true && minutes === undefined && level === undefined;
   return (
-    ['boolean', 'undefined'].includes(typeof on) &&
-    (minutes === undefined || minutes === null || whole) &&
-    (on !== undefined || minutes !== undefined) &&
-    !Object.keys(unknown).length
+    ['off', 'low', 'mid', 'high'].includes(level as string) &&
+    (minutes === undefined || [30, 60, 120].includes(minutes as number))
   );
 }
 
@@ -438,7 +444,10 @@ function acceptedAnswers(
       throw invalid('Choose an option from this Question');
     const answer = answerInput(item.option, item.text ?? '');
     if (!answer) throw invalid('Choose an option or supply non-blank text');
-    return [{ n: item.n, ...answer }];
+    const { needless, differs, why } = item;
+    return [
+      { n: item.n, ...answer, ...(needless && { needless }), ...(differs && { differs }), ...(why && { why }) },
+    ];
   });
 }
 
@@ -447,6 +456,7 @@ function publishChange(stage: Stage, { id, projectId }: DemoCoordinator) {
 }
 
 function lifecycle(stage: Stage, record: DemoCoordinator, changed: boolean) {
+  projectPresence(stage, record);
   const { life, title, entries } = record.demo.work;
   const data = { coordinatorId: record.id, title };
   for (const id of record.issueIds ?? []) {
@@ -631,6 +641,7 @@ function applyFile(
   const preference: CoordinatorPreference = {
     ...held,
     router: {
+      ...(routerModel && { fileModels: held.router.models }),
       models: routerModel ? [{ text: modelText(choice), choice: routerModel, problem: null }] : held.router.models,
       notify,
       workerMessages,
@@ -671,6 +682,23 @@ function currentLabels(stage: Stage, projectId: string, entry: CoordinatorEntryV
   return issues.length ? { ...rest, deckStart: { ...deckStart, issues } } : rest;
 }
 
+function startName(stage: Stage, projectId: string, raw: string) {
+  if (typeof raw !== 'string' || checkTitle(raw)) throw invalid('名称无效');
+  const title = raw.trim();
+  if (!/^\d{2}-\d{2}$/.test(title)) return title;
+  const since = Date.parse(stage.now()) - 30 * 86400_000;
+  let next = 0n;
+  for (const row of coordinatorsOf(stage)) {
+    if (row.projectId !== projectId || (row.demo.work.life.state === 'ended' && Date.parse(row.createdAt) < since))
+      continue;
+    const match = row.demo.work.title?.match(/^(\d{2}-\d{2})(?:-(\d+))?$/);
+    if (match?.[1] !== title) continue;
+    const number = BigInt(match[2] ?? '0');
+    if (number >= next) next = number + 1n;
+  }
+  return next ? title + '-' + next : title;
+}
+
 export function startDeck(stage: Stage, input: DeckStartInput) {
   const { issueIds, text, attachments = [] } = input;
   if (!issueIds.length && !attachments.length && isBlank(text)) throw invalid('请填写消息、选择 Issue 或添加附件');
@@ -683,7 +711,9 @@ export function startDeck(stage: Stage, input: DeckStartInput) {
   });
   const uploads = heldUploads(stage, attachments);
   record.issueIds = [...issueIds];
-  if (issues.length === 1) {
+  if (input.title !== undefined) {
+    record.demo = demoRename(record.demo, startName(stage, input.projectId, input.title));
+  } else if (issues.length === 1) {
     // Match initialTitle in packages/coordinator.
     const line = issues[0]!.title.replace(/[\r\n\u0085\u2028\u2029]+/gu, ' ').trim();
     const title = [...line].slice(0, 80).join('').trimEnd();
@@ -746,11 +776,19 @@ export function coordinatorCalls(stage: Stage): Calls {
           throw apiError({ status: 503, code: 'dispatcher_offline', message: 'Dispatcher 不在线' });
         const prior = defaultsHeld(record);
         const chosen = 'model' in input ? input.model : undefined;
-        if (
+        const configured =
           chosen &&
           chosen.agent === prior.router.agent &&
           chosen.model === prior.router.model &&
-          chosen.effort === prior.router.effort
+          chosen.effort === prior.router.effort;
+        const running =
+          router.session &&
+          (record.routerChoice?.sessionId === router.session.id ? record.routerChoice.choice : prior.router);
+        if (
+          configured &&
+          (router.switchRequested ||
+            !running ||
+            (chosen.agent === running.agent && chosen.model === running.model && chosen.effort === running.effort))
         ) {
           const { meta, ...same } = answer(record);
           return { ...same, switched: router.switchRequested ? ('next' as const) : ('none' as const) };
@@ -765,7 +803,18 @@ export function coordinatorCalls(stage: Stage): Calls {
         const previous = record.preference ?? file;
         const overrides = previous.overrides.filter((o) => o.path !== 'router.models');
         if (chosen) overrides.push({ path: 'router.models', by: 'user' });
-        record.preference = { ...previous, overrides, router: { ...previous.router, models: file.router.models } };
+        const fileModels = chosen
+          ? (previous.router.fileModels ??
+            (previous.overrides.some((o) => o.path === 'router.models' && o.by !== 'session')
+              ? undefined
+              : previous.router.models))
+          : undefined;
+        if (!configured)
+          record.preference = {
+            ...previous,
+            overrides,
+            router: { ...previous.router, fileModels, models: file.router.models },
+          };
         record.routerChoice = temp.routerChoice;
         const { agent, model, effort } = defaultsHeld(temp).router;
         record.defaults = { ...prior, router: defaultsHeld(temp).router };
@@ -794,7 +843,16 @@ export function coordinatorCalls(stage: Stage): Calls {
     listCoordinators: () =>
       stage.answer('listCoordinators', () => ({
         rev: nextRev(),
-        coordinators: coordinatorsOf(stage).map((r) => summaryView(r)),
+        coordinators: coordinatorsOf(stage)
+          .map((r) => summaryView(r))
+          .sort(
+            (a, b) =>
+              Number(a.state === 'ended') - Number(b.state === 'ended') ||
+              (b.state === 'ended'
+                ? (b.lastActivityAt ?? b.createdAt).localeCompare(a.lastActivityAt ?? a.createdAt)
+                : b.lastUserAt.localeCompare(a.lastUserAt)) ||
+              a.id.localeCompare(b.id),
+          ),
       })),
     getDeviceCoordinatorPreference: (id) =>
       stage.answer('getDeviceCoordinatorPreference', () =>
@@ -810,6 +868,7 @@ export function coordinatorCalls(stage: Stage): Calls {
       return stage.answer('createCoordinator', () => {
         const record = prepare(stage, { projectId, provider, ...options });
         coordinatorsOf(stage).push(record);
+        projectPresence(stage, record);
         pushCoordinator(stage, record.id);
         publishChange(stage, record);
         return detailView(record, nextRev());
@@ -846,7 +905,12 @@ export function coordinatorCalls(stage: Stage): Calls {
       stage.answer('markCoordinatorRead', () => {
         const record = coordinatorOf(stage, id);
         if (!Number.isInteger(seq) || seq < 1 || seq >= nextSeq(record.demo)) throw invalid('Invalid seq');
-        record.readSeq = Math.max(record.readSeq ?? 0, seq);
+        const settled = record.settledReply?.seq ?? 0;
+        const before = record.readSeq ?? 0;
+        record.readSeq = Math.max(before, seq);
+        // The mark of what is new goes on the user's other pages too.
+        if (before < settled && settled <= record.readSeq)
+          stage.push({ type: 'deck.changed', projectId: record.projectId, coordinatorId: id });
         return { readSeq: record.readSeq };
       }),
     markCoordinatorDeputySeen: (id, { seq }) =>
@@ -1006,6 +1070,56 @@ export function coordinatorCalls(stage: Stage): Calls {
         return { rev: nextRev(), block, attempts: block.attempts };
       }),
     // saveGroupAnswer (packages/coordinator/src/components/questions.ts) and its refusals, in its order.
+    cancelCoordinatorQuestions: (id, group, input) => {
+      stage.coordinatorWrites.push({ call: 'cancelQuestions', id, group, ...structuredClone(input) });
+      return stage.answer('cancelCoordinatorQuestions', () => {
+        const { numbers, reason } = input;
+        const rows = open(stage, id).demo.work.questions.filter((q) => q.askedEntry === group);
+        if (!rows.length) throw notFound();
+        if (
+          !Array.isArray(numbers) ||
+          !numbers.length ||
+          numbers.length > 6 ||
+          Object.keys(input).some((k) => k !== 'numbers' && k !== 'reason') ||
+          (reason !== undefined && typeof reason !== 'string')
+        )
+          throw invalid('Invalid cancellation');
+        const targets = rows.filter((q) => numbers.includes(q.n)).sort((a, b) => a.n - b.n);
+        if (targets.length !== numbers.length) throw invalid('Select distinct Questions from this group');
+        if (targets.some((q) => q.status !== 'open'))
+          throw apiError({ status: 409, code: 'question_not_open', message: 'A selected Question is closed' });
+        const links = targets.map((q) => 'Q' + q.n);
+        const text = reason?.trim() ? reason : null;
+        playCoordinator(stage, id, (demo) => {
+          const at = demo.now.toISOString();
+          const entry = systemEvent(
+            nextSeq(demo),
+            at,
+            { event: 'user_cancelled_questions', questions: links, ...(text && { reason: text }) },
+            null,
+            links,
+          );
+          const questions = demo.work.questions.map((q) =>
+            !numbers.includes(q.n)
+              ? q
+              : {
+                  ...q,
+                  status: 'cancelled' as const,
+                  cancelledBy: 'user' as const,
+                  cancelReason: text,
+                  statusSince: at,
+                  updatedAt: at,
+                },
+          );
+          return { ...demo, work: { ...demo.work, questions, entries: [...demo.work.entries, entry] } };
+        });
+        return {
+          rev: nextRev(),
+          questions: questionViews(coordinatorOf(stage, id)).filter((q) => q.askedEntry === group),
+          entry: coordinatorOf(stage, id).demo.work.entries.at(-1)!,
+        };
+      });
+    },
     answerCoordinatorQuestionGroup: (id, group, input) => {
       stage.coordinatorWrites.push({ call: 'answer', id, group, ...structuredClone(input) });
       return stage.answer('answerCoordinatorQuestionGroup', () => {
@@ -1073,7 +1187,7 @@ export function coordinatorCalls(stage: Stage): Calls {
       id,
       text,
       attachments = [],
-      { to, via, takenOver, reactivate, refs = [], review = [], handled, sendId } = {},
+      { to, via, takenOver, reactivate, refs = [], review = [], handled, shelve, sendId, model } = {},
     ) => {
       stage.coordinatorWrites.push({
         call: 'send',
@@ -1084,7 +1198,9 @@ export function coordinatorCalls(stage: Stage): Calls {
         ...(reactivate !== undefined && { reactivate }),
         ...(refs.length > 0 && { refs }),
         ...(review.length > 0 && { review }),
+        ...(shelve && { shelve }),
         ...(handled !== undefined && { handled }),
+        ...(model && { model }),
         ...(attachments.length > 0 && {
           files: attachments.map((upload) => stage.world.uploads?.[upload]?.name ?? upload),
         }),
@@ -1095,8 +1211,53 @@ export function coordinatorCalls(stage: Stage): Calls {
           sendId !== undefined && coordinatorOf(stage, id).demo.work.entries.find((entry) => entry.sendId === sendId);
         if (written) return { rev: nextRev(), entry: written };
         const record = open(stage, id);
+        const question = btwQuestion(text);
+        if (question === null && model !== undefined) throw badMessage('只有 /btw 可以指定模型。');
+        if (question !== null && via === undefined) {
+          if (question === '') throw badMessage(EMPTY_BTW);
+          if (review.length > 0 || refs.some((ref) => 'text' in ref))
+            throw badMessage('对文件的意见只发给 Coordinator。要顺便问，请另发一条。');
+          if ([to, takenOver, reactivate, handled, shelve].some((v) => v !== undefined))
+            throw badMessage('请单独发送 /btw 问题。');
+          checkRefs(record, refs, [], null);
+          const files = takeUploads(stage, heldUploads(stage, attachments));
+          const { agent, model: usual, effort } = defaultsHeld(record).default!;
+          const choice = model ?? { agent, model: usual!, effort };
+          playCoordinator(stage, id, (demo) => demoBtw(demo, text, choice, { files, refs, sendId }));
+          publishChange(stage, record);
+          answerLater(stage, record, record.demo.work.workers.at(-1)!.name);
+          return { rev: nextRev(), entry: record.demo.work.entries.at(-1)! };
+        }
+        if (shelve) {
+          if (
+            attachments.length ||
+            refs.length ||
+            review.length ||
+            [to, via, takenOver, reactivate, handled].some((v) => v !== undefined) ||
+            (!shelve.on && !isBlank(text))
+          )
+            throw apiError({ status: 400, code: 'invalid_message', message: '搁置 Flag 时只能写附言。' });
+          const flag = record.demo.work.flags.find(({ n }) => shelve.flag === 'F' + n);
+          if (!flag) throw notFound();
+          if (shelve.on && !flagWaits(flag))
+            throw apiError({
+              status: 409,
+              code: 'flag_not_waiting',
+              message: flag.status === 'closed' ? '这个 Flag 已经关闭。' : '这个 Flag 已经不在等你处理。',
+            });
+          if (!shelve.on && !flag.shelved)
+            throw apiError({ status: 409, code: 'flag_not_shelved', message: '这个 Flag 现在没有搁置。' });
+          playCoordinator(stage, id, (demo) => demoShelf(demo, flag, shelve.on, text, sendId));
+          publishChange(stage, record);
+          return { rev: nextRev(), entry: record.demo.work.entries.at(-1)! };
+        }
         if (handled !== undefined) {
-          if (attachments.length > 0 || [to, via, takenOver, reactivate].some((v) => v !== undefined) || refs.length || review.length)
+          if (
+            attachments.length > 0 ||
+            [to, via, takenOver, reactivate].some((v) => v !== undefined) ||
+            refs.length ||
+            review.length
+          )
             throw invalid('报告 Flag 已处理时只能写附言，只发给 Coordinator。');
           const flag = record.demo.work.flags.find(({ n }) => handled === `F${n}`);
           if (!flag) throw notFound();
@@ -1106,6 +1267,11 @@ export function coordinatorCalls(stage: Stage): Calls {
         }
         const annotates = refs.some((ref) => 'text' in ref);
         if (isBlank(text) && attachments.length === 0 && !annotates && !review.length) throw invalid('消息不能是空的');
+        if (
+          review.some(({ verdict }) => verdict === 'read') &&
+          (review.length !== 1 || text || refs.length || attachments.length)
+        )
+          throw badMessage('标为已读时不能同时发意见、附件或其他表态');
         checkRefs(record, refs, review, to ?? mentionedAtStart(text), via);
         if (to === undefined && (via !== undefined || reactivate !== undefined))
           throw invalid('指定 Worker 后才能在会话里直接谈或重新启用');
@@ -1113,6 +1279,14 @@ export function coordinatorCalls(stage: Stage): Calls {
         const uploads = heldUploads(stage, attachments);
         checkPictures(refs, uploads);
         const worker = addressee(record, text, to);
+        if (worker && isBtw(worker)) {
+          if (via !== 'session') throw notAllowed('请打开顺便问的 Worker 接着问。');
+          const files = takeUploads(stage, uploads);
+          playCoordinator(stage, id, (demo) => demoBtwFurther(demo, worker.name, text, { files, sendId }));
+          publishChange(stage, record);
+          answerLater(stage, record, worker.name);
+          return { rev: nextRev(), entry: record.demo.work.entries.at(-1)! };
+        }
         if (worker?.status === 'archived' && !(to !== undefined && reactivate === true))
           throw refused('worker_archived', `Worker ${worker.name} is archived`);
         if (via === 'session' && typeof takenOver !== 'boolean') throw invalid('请提供接管状态');
@@ -1218,6 +1392,7 @@ export function coordinatorCalls(stage: Stage): Calls {
     takeOverCoordinatorWorker: (id, name) =>
       stage.answer('takeOverCoordinatorWorker', () => {
         const worker = workerOf(open(stage, id), name);
+        if (isBtw(worker)) throw notAllowed(BTW_KEPT);
         if (worker.status !== 'active') throw refused('worker_archived', 'Worker 已归档');
         if (worker.takeover) throw refused('worker_taken_over', '已经接管');
         playCoordinator(stage, id, (demo) => {
@@ -1244,6 +1419,7 @@ export function coordinatorCalls(stage: Stage): Calls {
       stage.coordinatorWrites.push({ call: 'hand-back', id, name });
       return stage.answer('handBackCoordinatorWorker', () => {
         const worker = workerOf(open(stage, id), name);
+        if (isBtw(worker)) throw notAllowed(BTW_KEPT);
         if (worker.status !== 'active' || !worker.takeover)
           throw refused('nothing_to_hand_back', `Worker ${name} has no direct conversation to hand back`);
         playCoordinator(stage, id, (demo) => demoHandBack(demo, name, summary));
@@ -1332,10 +1508,10 @@ export function coordinatorCalls(stage: Stage): Calls {
           record.noticeMute = mute && { until: mute.until && new Date(mute.until).toISOString(), since };
         const switched = on !== undefined && on !== (record.quotaAlerts ?? true);
         if (switched) record.quotaAlerts = on;
-        if (autopilot) record.autopilot = { ...(record.autopilot ?? { on: false, reviewMinutes: 30 }), ...autopilot };
+        const put = autopilot ? changeAutopilot(stage, record, autopilot) : (demo: WorkDemo) => demo;
         const { router: _router, ...updated } = act(id, (demo) => {
           const named = title === undefined ? demo : demoRename(demo, title);
-          return switched ? demoQuotaAlerts(named, on, stage.world.user.id) : named;
+          return put(switched ? demoQuotaAlerts(named, on, stage.world.user.id) : named);
         });
         publishChange(stage, record);
         return updated;
@@ -1465,8 +1641,8 @@ export function coordinatorCalls(stage: Stage): Calls {
       stage.coordinatorWrites.push({ call: 'end', id });
       return stage.answer('endCoordinator', () => {
         const record = open(stage, id);
-        if (record.autopilot) record.autopilot = { ...record.autopilot, on: false };
-        return act(id, demoEnd);
+        if (record.autopilot) record.autopilot = { ...record.autopilot, level: 'off', by: 'schedule' };
+        return act(id, demoEndWithBtw);
       });
     },
     reopenCoordinator: (id) => {
@@ -1573,7 +1749,7 @@ function addressee(record: DemoCoordinator, text: string, to: string | undefined
     return named;
   }
   const head = /^@(\S*)/u.exec(text);
-  return head ? workers.find((held) => held.name === head[1]) : undefined;
+  return head ? workers.find((held) => held.name === head[1] && !isBtw(held)) : undefined;
 }
 
 function hasVersion(record: DemoCoordinator, key: string): boolean {
@@ -1595,7 +1771,7 @@ function checkRefs(
   if (name !== null || via !== undefined)
     throw invalid(
       review.length > 0 || refs.some((ref) => 'text' in ref)
-        ? '对文件的意见、LGTM 和搁置只发给 Coordinator。要直接对 Worker 说，请另发一条消息。'
+        ? '对文件的意见、已读、LGTM 和搁置只发给 Coordinator。要直接对 Worker 说，请另发一条消息。'
         : `回复只发给 Coordinator。要直接对 ${name || 'Worker'} 说，先取消回复。`,
     );
   if (refs.length > 50) throw invalid('一条消息最多带 50 项指向');
@@ -1647,9 +1823,29 @@ function checkPictures(refs: readonly CoordinatorRef[], uploads: readonly HeldUp
 /** Mirror checkVerdicts (packages/coordinator/src/components/reviews.ts). */
 function checkVerdicts({ demo: { work } }: DemoCoordinator, review: readonly CoordinatorMessageReview[]) {
   const refusal = verdictRefusal(work.entries, work.artifacts, review);
+  if (refusal === 'kind') throw badMessage('结果只能标为已读或写意见，其他文件才能点 LGTM 或搁置');
   if (refusal === 'missing') throw invalid('指定的 Artifact 版本不存在');
   if (refusal === 'repeated') throw invalid('一条消息里，一个文件只能处理一次');
   if (refusal) throw apiError({ status: 409, code: 'review_not_open', message: '这个文件已经不在等你审阅' });
+}
+
+const badMessage = (message: string) => apiError({ status: 400, code: 'invalid_message', message });
+const notAllowed = (message: string) => apiError({ status: 409, code: 'coordinator_retry_refused', message });
+const BTW_KEPT = '顺便问的 Worker 只回答你的问题，无需接管或交回。';
+
+/** World.btwAnswersIn. Interrupted or archived meanwhile, it answers nothing. */
+function answerLater(stage: Stage, record: DemoCoordinator, name: string) {
+  const { btwAnswersIn } = stage.world;
+  if (btwAnswersIn === undefined) return;
+  stage.later(btwAnswersIn, () => {
+    if (workerOf(record, name).state?.state !== 'working') return;
+    const said = record.demo.work.entries.findLast((entry) => entry.kind === 'user.message' && entry.to === name);
+    const question = said?.kind === 'user.message' ? questionWords(said.content.text) : '';
+    playCoordinator(stage, record.id, (demo) =>
+      demoBtwAnswer(demo, name, `演示：收到「${question}」。真的 Worker 会在这里写回答。`),
+    );
+    publishChange(stage, record);
+  });
 }
 
 const refused = (code: string, message: string) => apiError({ status: 409, code: `coordinator_${code}`, message });
@@ -1797,7 +1993,11 @@ function demoCancel(demo: WorkDemo, seq: number): WorkDemo {
     );
   // Not reported then (packages/coordinator components/flags.ts forgetReport).
   const flags = demo.work.flags.map((held) =>
-    held.reported?.entry === seq ? { ...held, reported: null } : held,
+    held.reported?.entry === seq
+      ? { ...held, reported: null }
+      : held.shelved?.entry === seq
+        ? { ...held, shelved: null }
+        : held,
   );
   const { to } = entries.find((entry) => entry.seq === seq)!;
   const workers = demo.work.workers.map((held) =>
@@ -1805,7 +2005,12 @@ function demoCancel(demo: WorkDemo, seq: number): WorkDemo {
       ? { ...held, takeover: { ...held.takeover, talked: talked(held.name, held.takeover.since) } }
       : held,
   );
-  return { ...demo, fresh: [], work: { ...demo.work, entries, flags, workers } };
+  const next = { ...demo, fresh: [], work: { ...demo.work, entries, flags, workers } };
+  const said = entries.find((entry) => entry.seq === seq)!;
+  // A question on the side has a Worker of its own, which goes with it.
+  return said.kind === 'user.message' && said.content.btw && said.content.via !== 'session'
+    ? demoBtwArchived(next, to!)
+    : next;
 }
 
 /** The hand-back (commands.ts handBack): recorded, and its request goes into the session; the Worker is at work on it. */
@@ -1851,6 +2056,13 @@ function demoHandBack(demo: WorkDemo, name: string, summary: boolean): WorkDemo 
 }
 
 function demoArchive(demo: WorkDemo, name: string): WorkDemo {
+  if (demo.work.workers.some((held) => held.name === name && isBtw(held))) {
+    const left = demoBtwLeft(demo, name, 'ended');
+    const content = { event: 'worker_archived' as const, worker: name };
+    const record = systemEvent(nextSeq(left), demo.now.toISOString(), content, null, [name]);
+    const entries = [...left.work.entries, { ...record, to: null, expects: null }];
+    return demoBtwArchived({ ...left, work: { ...left.work, entries } }, name);
+  }
   const { work } = demo;
   const iso = demo.now.toISOString();
   const assigned = work.tasks.filter((t) => t.workers.includes(name) && !['done', 'dropped'].includes(t.status));
@@ -1906,6 +2118,12 @@ function demoArchive(demo: WorkDemo, name: string): WorkDemo {
 function demoInterrupt(demo: WorkDemo, name: string): WorkDemo {
   const iso = demo.now.toISOString();
   const worker = demo.work.workers.find((held) => held.name === name)!;
+  if (isBtw(worker)) {
+    const content = { event: 'interrupt_requested' as const, worker: name };
+    const record = { ...systemEvent(nextSeq(demo), iso, content, null, [name]), to: null, expects: null };
+    const asked = { ...demo, work: { ...demo.work, entries: [...demo.work.entries, record] } };
+    return demoBtwAnswer(asked, name, '', { outcome: 'interrupted' });
+  }
   const tail = sessionTail(demo, worker);
   const end = { ...tail.make.end(iso), outcome: 'interrupted' as const };
   return {

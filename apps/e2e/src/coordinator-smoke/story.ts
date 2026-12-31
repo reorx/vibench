@@ -182,7 +182,7 @@ export class SmokeStory {
     requireEvidence(
       saved.meta.routerMode === 'isolated' &&
         saved.meta.defaults.router.model === this.host.choice.model &&
-        saved.meta.defaults.advisor?.model === this.host.choice.model,
+        saved.meta.defaults.reader?.model === this.host.choice.model,
       'product',
       '未保存 isolated 和所选模型 配置',
     );
@@ -475,7 +475,7 @@ export class SmokeStory {
     const { agent } = this.host.choice;
     const instruction = `请用 ${agent === 'codex' ? '前台命令 cat' : tools[agent].read} 读取 ${filename}，原样回报其中的公开事实。\n只读，不写文件、不建 Task。回完留在原处待命。`;
     const text =
-      `请调用一次 open_worker。name=notes，role=advisor，can_write_tasks=false，使用默认模型。不要附 Task。\n` +
+      `请调用一次 open_worker。name=notes，role=reader，can_write_tasks=false，使用默认模型。不要附 Task。\n` +
       '逐字复制下方两行作为 message（不要复制分隔线或加引号）。等它回报后保持 notes 待命，' +
       '不要归档、不要给它第二条话、不要再开 Worker，后续由我操作。请照常写最初的 Status。\n' +
       `---\n${instruction}\n---`;
@@ -483,7 +483,7 @@ export class SmokeStory {
     const opened = await this.waitRouter([ask], 180_000);
     const call = this.toolCall(opened, 'open_worker', {
       name: worker,
-      role: 'advisor',
+      role: 'reader',
       can_write_tasks: false,
       message: instruction,
     });
@@ -497,7 +497,7 @@ export class SmokeStory {
     const w = registration(this.latest!);
     requireEvidence(
       this.latest!.detail.workers.length === 1 &&
-        w?.role === 'advisor' &&
+        w?.role === 'reader' &&
         !w.canWriteTasks &&
         w.agent === agent &&
         w.model === this.host.choice.model &&

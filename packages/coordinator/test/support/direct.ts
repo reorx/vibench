@@ -1,3 +1,4 @@
+import { configureAdvisor } from './advisor.ts';
 import { expect } from '@vibench/test-kit';
 import { claude, codex } from '@vibench/sessions/testing';
 import type { SayOptions } from '../../src/index.ts';
@@ -40,6 +41,7 @@ export async function directWorld(options: DirectOptions = {}) {
     router,
   );
   const id = w.create();
+  if (role) configureAdvisor(w, id);
   w.say(id, 'Start');
   await w.settle();
   /** The Router answers every attempt not played yet. */
@@ -144,9 +146,7 @@ export function dies(t: DirectWorld, inputs: string[] = [], delivery: Record<str
   };
   const { input } = sessions;
   changeFacts(sessions, (_, id) =>
-    id === sessionId
-      ? { dead: true, status: 'ended', working: false, recovering: false, recoveryFailed: failure }
-      : {},
+    id === sessionId ? { dead: true, status: 'ended', working: false, recovering: false, recoveryFailed: failure } : {},
   );
   sessions.input = (id, inputId, tx) => {
     const real = input(id, inputId, tx);

@@ -1,9 +1,11 @@
 import {
+  Activity,
   memo,
+  useLayoutEffect,
   type ReactNode,
+  useContext,
   useEffect,
   useEffectEvent,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -42,13 +44,13 @@ import {
   sync,
 } from '@/app/runtime.ts';
 import { CallDetail } from '@/features/coordinator/CallDetail.tsx';
-import { closeViewer, middleLink } from '@/features/coordinator/window.ts';
+import { closeViewer } from '@/features/coordinator/window.ts';
 import { CoordinatorFileViewer } from '@/features/coordinator/CoordinatorFileViewer.tsx';
 import { ArtifactPage, RequestPage } from '@/features/coordinator/ArtifactPage.tsx';
+import { CoordinatorId, PageShown } from '@/features/coordinator/coordinator-id.ts';
 import { CoordinatorWorkPage, type CoordinatorWork } from '@/features/coordinator/CoordinatorWorkPage.tsx';
 import type { FlagReporting } from '@/features/coordinator/FlagReport.tsx';
 import { CoordinatorFrame, usePhone } from '@/features/coordinator/CoordinatorFrame.tsx';
-import { CoordinatorListPanel } from '@/features/coordinator/CoordinatorListPanel.tsx';
 import {
   CoordinatorWaiting,
   FileWaiting,
@@ -58,13 +60,11 @@ import {
 } from '@/features/coordinator/CoordinatorWaiting.tsx';
 import { DeletedProjectNotice } from '@/features/projects/DeletedProjectNotice.tsx';
 import { FirstRunStrip } from '@/features/setup-guide/FirstRunStrip.tsx';
-import type { ListToggle } from '@/features/coordinator/WorkHead.tsx';
 import { stepsHome, useMobileWork } from '@/features/coordinator/use-mobile-work.ts';
 import { useRouterThreshold } from '@/features/coordinator/use-router-threshold.ts';
 import type { ThreadReading } from '@/features/coordinator/ThreadColumn.tsx';
-import type { WorkerSessionView, WorkerTalk } from '@/features/coordinator/WorkersColumn.tsx';
+import { type WorkerSessionView, type WorkerTalk, WorkerTimeline } from '@/features/coordinator/WorkersColumn.tsx';
 import { useStable } from '@/features/coordinator/stable.ts';
-import type { NarrowList } from '@/features/deck/sections.ts';
 import { useNow } from '@/features/workbench/use-now.ts';
 import {
   cancelFailure,
@@ -73,25 +73,23 @@ import {
   commandFailure,
   errorWords,
   shelveFailure,
+  readFailure,
+  type ReadRefusal,
   takeoverConflict,
 } from '@/lib/coordinator-error.ts';
+import { instantReview } from '@/lib/coordinator-annotations.ts';
 import { namedArtifact } from '@/lib/coordinator-artifacts.ts';
 import { liveDraft } from '@/lib/coordinator-reviews.ts';
-import { deckOrigin, focusState, otherAttention, workSearch } from '@/lib/deck-work.ts';
+import { deckOrigin, focusState, workSearch } from '@/lib/deck-work.ts';
 import type { HomeTarget } from '@/lib/coordinator-home.ts';
-import {
-  focusToken,
-  keepListOpen,
-  leftTarget,
-  listLink,
-  readListOpen,
-  withoutLeftTarget,
-} from '@/lib/coordinator-list.ts';
+import { focusToken } from '@/lib/sidebar-list.ts';
 import { coordinatorQuota } from '@/lib/coordinator-quota.ts';
 import { updateOffer } from '@/lib/coordinator-talk.ts';
+import { EMPTY_BTW, emptyBtw } from '@/lib/coordinator-btw.ts';
 import { emptyBroadcast } from '@/lib/coordinator-mention.ts';
 import { workerDraftKey } from '@/lib/coordinator-draft.ts';
 import type { Outgoing } from '@/lib/coordinator-outbox.ts';
+import { ApiError } from '@/lib/api/client.ts';
 import { changeable, groupWaits, questionGroups } from '@/lib/coordinator-question.ts';
 import type { CoordinatorOverview, CoordinatorThreadShown } from '@/lib/coordinator-sync.ts';
 import { emptyThreadCache, hasNewer, threadShown } from '@/lib/coordinator-thread-cache.ts';
@@ -105,140 +103,129 @@ import type { ReadTimelinePage } from '@/lib/sync.ts';
 export function CoordinatorPage() {
   const { coordinatorId: id = '' } = useParams();
   const phone = usePhone();
-  const navigate = useNavigate();
-  const { state, key } = useLocation();
-  const [search, setSearch] = useSearchParams();
-  const read = useCoordinator(id);
-  const rows = useCoordinatorList(!phone, false).data?.coordinators ?? [];
-  // While another Coordinator is being read, its row says what the list needs of it.
-  const summary = read.overview.data?.detail.summary ?? rows.find((row) => row.id === id);
-  const projectId = summary?.projectId;
-  // The user pressed on another one: this page stays, faded and out of reach, until that is here.
   const going = useGoingTo(id, !phone);
   const arrival = useLoaderData<Arrival>();
+  return <PageData id={id} arrival={arrival} going={going} shown />;
+}
 
-  const [wanted, setWanted] = useState(() => readListOpen(window));
-  useEffect(() => keepListOpen(window, wanted), [wanted]);
-  const open = wanted && !phone;
-  // What the address newly points at in the left column is shown there: the list makes way, this once.
-  const pointed = leftTarget(search);
-  const place = `${id} ${pointed}`;
-  const [lastPlace, setLastPlace] = useState<string>();
-  // A list that is on the screen stays, beside the grey, until there is a left column to show.
-  if (place !== lastPlace && (lastPlace === undefined || read.overview.data)) {
-    setLastPlace(place);
-    if (pointed && open) setWanted(false);
-  }
+interface DataProps {
+  id: string;
+  /** A target replaces the view only. Dropping its cache owner here could release the very target just located. */
+  gen?: number;
+  arrival: Arrival;
+  going?: string;
+  shown: boolean;
+  drop?: (id: string) => void;
+}
+
+export const PageData = memo(function PageData({ id, gen, arrival, going, shown, drop }: DataProps) {
+  const { overview, thread } = useCoordinator(id, shown);
+  const denied = overview.data?.denied;
+  useLayoutEffect(() => (drop ? sync.coordinators.keep(id) : undefined), [id, drop]);
+  useLayoutEffect(() => {
+    if (!shown && denied) drop?.(id);
+  }, [shown, denied, id, drop]);
+  return (
+    <Leaving to={going} hidden={!shown}>
+      <PageShown value={shown}>
+        <Activity key={gen} mode={shown ? 'visible' : 'hidden'}>
+          <CoordinatorId value={id}>
+            <OnePage
+              id={id}
+              arrival={arrival}
+              overview={overview.data}
+              error={overview.error}
+              refetch={overview.refetch}
+              thread={thread}
+            />
+          </CoordinatorId>
+        </Activity>
+      </PageShown>
+    </Leaving>
+  );
+});
+
+type PageProps = Omit<WorkProps, 'listed' | 'focusToken'>;
+
+/** The address and data belong to this page, independent of which one is on screen. */
+const OnePage = memo(function OnePage({ id, arrival, overview, error, refetch, thread }: PageProps) {
+  const phone = usePhone();
+  const navigate = useNavigate();
+  const { state } = useLocation();
+  const [search] = useSearchParams();
+  const rows = useCoordinatorList(!phone, false).data?.coordinators ?? [];
+  const shown = useContext(PageShown);
+  const summary = overview?.detail.summary ?? rows.find((row) => row.id === id);
+
   // The same thing pressed again has a new token; going on without one (an Issue's dialog) is not asking.
   const token = focusToken(state);
   const [asked, setAsked] = useState(token);
   if (token !== undefined && token !== asked) setAsked(token);
 
-  const toggle = useStable(() => {
-    setWanted(!open);
-    // The user is done with the Flag or Task come for: named in the address, a reload would go to it again.
-    if (!open && pointed) setSearch(withoutLeftTarget(search), { state, replace: true, preventScrollReset: true });
-  });
-  // Every push changes the list, another Coordinator's too: what the page below is given changes only with
-  // what it shows, so that the work page is not drawn again for it.
-  const waiting = otherAttention(rows, id);
-  const list = useMemo<ListToggle | undefined>(
-    () => (phone ? undefined : { open, waiting, toggle }),
-    [phone, open, waiting, toggle],
-  );
-
-  const shell = useRef<HTMLDivElement>(null);
-  const lastOpen = useRef(open);
-  // Both layers have the switch: the focus goes to the one in sight, unless it is at work elsewhere.
-  useLayoutEffect(() => {
-    if (lastOpen.current === open) return;
-    lastOpen.current = open;
-    const held = document.activeElement;
-    if (held && held !== document.body && !held.closest('[inert]')) return;
-    shell.current
-      ?.querySelector<HTMLElement>(`${open ? '.clist' : '.left'} .list-toggle`)
-      ?.focus({ preventScroll: true });
-  }, [open]);
-
-  const link: NarrowList['link'] = (to, target) => ({
-    ...listLink(to, target, { id, search, state, key, projectId }),
-    onAuxClick: middleLink,
-  });
-
   const version = search.get('artifact');
   const request = Number(search.get('request'));
   // What the cache held as this Coordinator was opened may lack the file a notification leads to.
-  const { reads } = read.overview.data ?? {};
+  const { reads } = overview ?? {};
   const [opened, setOpened] = useState({ id, reads });
   if (opened.id !== id) setOpened({ id, reads });
-  const detail = read.overview.data?.detail;
+  const detail = overview?.detail;
   const fresh = arrival.read || reads !== opened.reads;
   const toFile = version !== null || request > 0;
+  useEffect(() => {
+    if (toFile) operations.cancel('coordinator');
+  }, [toFile, id, arrival]);
+  if (toFile && !shown) return null;
   if (toFile && detail)
-    return (
-      <Leaving to={going}>
-        {version !== null ? (
-          <ArtifactPage key={id} version={version} member={search.get('file')} detail={detail} fresh={fresh} />
-        ) : (
-          <RequestPage key={id} entry={request} detail={detail} fresh={fresh} />
-        )}
-      </Leaving>
+    return version !== null ? (
+      <ArtifactPage key={id} version={version} member={search.get('file')} detail={detail} fresh={fresh} />
+    ) : (
+      <RequestPage key={id} entry={request} detail={detail} fresh={fresh} />
     );
-  if (toFile && !read.overview.error)
+  if (toFile && !error)
     return (
-      <Leaving to={going}>
-        <Wait value={{ since: arrival.since, now: arrival.waited }}>
-          <FileWaiting
-            version={version}
-            title={version === null ? undefined : listedArtifact(id, version)}
-            onClose={() => closeViewer(() => void navigate(paths.coordinator(id), { replace: true, state }))}
-          />
-        </Wait>
-      </Leaving>
+      <Wait value={{ since: arrival.since, now: arrival.waited }}>
+        <FileWaiting
+          version={version}
+          title={version === null ? undefined : listedArtifact(id, version)}
+          onClose={() => closeViewer(() => void navigate(paths.coordinator(id), { replace: true, state }))}
+        />
+      </Wait>
     );
   return (
     <CoordinatorFrame>
-      <div ref={shell} data-coordinator-work-phone={phone ? '' : undefined} className="relative h-full">
-        <Leaving to={going}>
-          {/* Another Coordinator is another page: nothing of this one's state carries over. */}
-          <Work
-            key={id}
-            id={id}
-            arrival={arrival}
-            listed={summary ?? listedCoordinator(id)}
-            overview={read.overview.data}
-            error={read.overview.error}
-            refetch={read.overview.refetch}
-            thread={read.thread}
-            focusToken={asked}
-            list={list}
-          />
-        </Leaving>
-        {open && (
-          <CoordinatorListPanel
-            head={{
-              title: summary && summary.title,
-              onHome: () => void navigate(paths.deck(deckOrigin(state, projectId ?? null))),
-              list,
-            }}
-            narrow={{ current: going ?? id, link }}
-          />
-        )}
+      <div data-coordinator-work-phone={shown && phone ? '' : undefined} className="relative h-full">
+        {/* Another Coordinator is another page: nothing of this one's state carries over. */}
+        <Work
+          key={id}
+          id={id}
+          arrival={arrival}
+          listed={summary ?? listedCoordinator(id)}
+          overview={overview}
+          error={error}
+          refetch={refetch}
+          thread={thread}
+          focusToken={asked}
+        />
       </div>
     </CoordinatorFrame>
   );
-}
+});
 
 /** A page that gives way to the next, once that is here (waiting.css): what was pressed for this one goes nowhere now. */
-function Leaving({ to, children }: { to: string | undefined; children: ReactNode }) {
+function Leaving({ to, children, hidden }: { to: string | undefined; children: ReactNode; hidden: boolean }) {
   return (
-    <div className="contents" data-leaving={to === undefined ? undefined : ''} inert={to !== undefined}>
+    <div
+      className="contents"
+      data-kept-hidden={hidden ? '' : undefined}
+      data-leaving={to === undefined ? undefined : ''}
+      inert={to !== undefined}
+    >
       {children}
     </div>
   );
 }
 
-/** The Coordinator as read above (so that the list beside knows the project while the page changes), part by part. */
+/** The Coordinator as read above, part by part. */
 interface WorkProps {
   id: string;
   arrival: Arrival;
@@ -248,12 +235,14 @@ interface WorkProps {
   refetch: () => unknown;
   thread: CoordinatorThreadShown | undefined;
   focusToken: string | undefined;
-  list: ListToggle | undefined;
 }
+
+/** The columns the address leads to, open as the page comes. */
+const linkedRails = (search: URLSearchParams) => ({ components: search.has('task'), workers: search.has('worker') });
 
 const NO_THREAD: CoordinatorThreadShown = threadShown(emptyThreadCache());
 
-/** Skipped while what it is given is the same: the list above changes with every push. */
+/** Skipped while what it is given is the same: the list its row is read from changes with every push. */
 const Work = memo(function Work({
   id,
   arrival,
@@ -263,11 +252,10 @@ const Work = memo(function Work({
   refetch,
   thread,
   focusToken,
-  list,
 }: WorkProps) {
   const phone = usePhone();
   const navigate = useNavigate();
-  const { state } = useLocation();
+  const { state, search } = useLocation();
   const denied = overview?.denied;
   const here = overview !== undefined && !denied;
   // Whether it came to the grey: that goes on in the Thread's place where the Thread comes last.
@@ -285,8 +273,7 @@ const Work = memo(function Work({
   const failure = denied ?? error;
   const goHome = () => {
     const steps = stepsHome(state);
-    if (!phone) void navigate(paths.deck(deckOrigin(state, listed?.projectId ?? null)));
-    else if (steps !== null) void navigate(-steps);
+    if (steps !== null) void navigate(-steps);
     else void navigate(paths.coordinators(), { replace: true });
   };
   return (
@@ -301,13 +288,12 @@ const Work = memo(function Work({
           readError={error}
           onReadAgain={readAgain}
           focusToken={focusToken}
-          list={list}
         />
       ) : (
         <CoordinatorWaiting
           id={id}
           listed={listed}
-          list={list}
+          linked={linkedRails(new URLSearchParams(search))}
           onHome={goHome}
           error={failure ? errorWords(failure) : null}
           onReadAgain={readAgain}
@@ -326,15 +312,14 @@ const Opened = memo(function Opened({
   readError,
   onReadAgain,
   focusToken,
-  list,
-}: Pick<WorkProps, 'id' | 'focusToken' | 'list'> & {
+}: Pick<WorkProps, 'id' | 'focusToken'> & {
   overview: CoordinatorOverview;
   refreshed: boolean;
   cache: CoordinatorThreadShown;
   readError: Error | null;
   onReadAgain: () => void;
 }) {
-  redrawn('Opened');
+  redrawn('Opened', id);
   const navigate = useNavigate();
   const now = useNow();
   const [search, setSearch] = useSearchParams();
@@ -352,8 +337,7 @@ const Opened = memo(function Opened({
   const { mobile, issueNavigation } = useMobileWork(
     phone,
     detail,
-    new Map(projects.data?.map((p) => [p.id, p.name])),
-    new Date(now),
+    projects.data?.find(({ id }) => id === summary.projectId)?.name ?? summary.projectId,
     blocks,
   );
   const routerKey = ['coordinator-router', id];
@@ -369,7 +353,7 @@ const Opened = memo(function Opened({
   const credentials = useClaudeApiCredentials().data;
   const connected = useStreamState() === 'open';
   const threshold = useRouterThreshold(id, detail.router.session, connected);
-  const [commandError, setCommandError] = useState<string | null>(null);
+  const [commandError, setCommandError] = useState<string | ReadRefusal | null>(null);
   // Whom the last words from the Router's input went straight to: said under it until the user types or sends.
   const [sentTo, setSentTo] = useState<string | null>(null);
 
@@ -415,9 +399,10 @@ const Opened = memo(function Opened({
       subscribe: flagReports.subscribe,
       get: (n) => flagReports.get(id, n),
       write: (n, note) => flagReports.write(id, n, note),
-      send: (n) => flagReports.send(id, n),
+      send: (n, action) => flagReports.send(id, n, action),
+      shelf: (n) => detail.flags.find((f) => f.n === n)?.shelved?.entry,
     }),
-    [id],
+    [id, detail.flags],
   );
   useEffect(() => flagReports.settle(id, detail.flags), [id, detail.flags]);
   const [offers, setOffers] = useState(new Map<string, boolean>());
@@ -449,11 +434,7 @@ const Opened = memo(function Opened({
   const shownSession = missingSession
     ? undefined
     : (pickedSession ?? opened?.currentSession ?? opened?.sessions.at(-1));
-  const session = useWorkerSession(id, opened?.name, shownSession);
-  const visibleWorker = opened && (!shownSession || session?.items) ? opened.name : undefined;
-  useEffect(() => {
-    if (visibleWorker) operations.drawn('worker', visibleWorker);
-  }, [visibleWorker]);
+  const session = shownSession ? { sessionId: shownSession.id, items: null } : null;
 
   // Each input reads its own draft (useDraft): a key typed does not draw this page again.
   const drafts = coordinatorDrafts;
@@ -474,7 +455,10 @@ const Opened = memo(function Opened({
   // A group with nothing to answer or to change is closed for good: its draft says nothing any more.
   useEffect(() => {
     for (const group of questionGroups(detail.questions))
-      if (!groupWaits(group) && !group.questions.some(changeable)) answerDrafts.clear(id, group.askedEntry);
+      if (!groupWaits(group) && !answerDrafts.sending(id, group.askedEntry)) {
+        if (!group.questions.some(changeable)) answerDrafts.clear(id, group.askedEntry);
+        else if (answerDrafts.cancel(id, group.askedEntry)) answerDrafts.setCancel(id, group.askedEntry);
+      }
   }, [id, detail.questions]);
   const attempt = (run: () => Promise<unknown>, failed: (error: unknown) => string) => {
     setCommandError(null);
@@ -506,6 +490,7 @@ const Opened = memo(function Opened({
 
   const flag = Number(search.get('flag'));
   const goneTask = Number(search.get('task'));
+  const goneTurn = Number(search.get('turn'));
   const asked = Number(search.get('question'));
   const focus: HomeTarget | null =
     asked > 0
@@ -545,7 +530,14 @@ const Opened = memo(function Opened({
 
   const unread = detail.lastSeq !== null && cache.segments.length === 0 && entries.length === 0;
   useContentShown(!unread, id);
-  const gaps = useMemo(() => cache.segments.slice(0, -1).map((segment) => segment.to), [cache.segments]);
+  const gaps = useMemo(
+    () =>
+      cache.segments.slice(0, -1).map((segment, index) => ({
+        after: segment.to,
+        before: cache.segments[index + 1]!.from,
+      })),
+    [cache.segments],
+  );
   const first = cache.segments[0];
   const reading: ThreadReading = {
     pending: unread && !readError,
@@ -554,7 +546,10 @@ const Opened = memo(function Opened({
     hasOlder: first !== undefined && first.from > 1,
     onOlder: () => read('读不到更早的', () => sync.coordinators.loadOlder(id)),
     gaps,
-    onGap: (after) => read('读不到这一段', () => sync.coordinators.loadGap(id, after)),
+    onGap: (after, before) =>
+      read('读不到这一段', () =>
+        before === undefined ? sync.coordinators.loadGap(id, after) : sync.coordinators.loadGapEnd(id, before),
+      ),
     endFrom: cache.segments.find((segment) => segment.tail)?.from,
     hasNewer: cache.segments.length > 0 && hasNewer(cache),
     onNewer: () => read('读不到新内容', () => sync.coordinators.loadLatest(id)),
@@ -564,7 +559,8 @@ const Opened = memo(function Opened({
     focusBlock: !came?.handled && focus?.kind === 'router' ? currentBlock : null,
     focusToken,
     handled: came?.handled && !arrived.waited ? { words: came.handled, onClose: () => replaceSearch({}) } : undefined,
-    onView: (seq) => sync.coordinators.viewport(id, seq),
+    onView: (view) => sync.coordinators.viewport(id, view),
+    onEnd: () => sync.coordinators.backToLatest(id),
   };
 
   const life = useMemo(() => ({ state: summary.state, endedAt: summary.endedAt }), [summary.state, summary.endedAt]);
@@ -622,17 +618,16 @@ const Opened = memo(function Opened({
     onDraft: (name, text) => drafts.edit(workerDraftKey(id, name), text),
     onCompose: (name) => drafts.compose(workerDraftKey(id, name)),
     attachments: true,
-    onSend: (name, reactivate) => {
+    onSend: (name, reactivate, after) => {
       setCancelRefused(null);
       const worker = workers.find((w) => w.name === name)!;
       const content = drafts.take(workerDraftKey(id, name));
       if (!content) return;
-      const read = opened?.name === name && shownSession && session?.items ? shownSession.id : undefined;
       outbox.send(id, content, {
         name,
         takenOver: !reactivate && !!worker.takeover,
         ...(reactivate && { reactivate: true }),
-        after: read === undefined ? null : { session: read, item: session?.items?.at(-1)?.id ?? 0 },
+        after,
         ...(!worker.takeoverAsked && { first: true }),
       });
     },
@@ -649,7 +644,7 @@ const Opened = memo(function Opened({
       ),
     onInterrupt: interrupt.mutateAsync,
   };
-  return (
+  const page = (
     <CoordinatorWorkPage
       mobile={mobile}
       issueNavigation={issueNavigation}
@@ -658,12 +653,15 @@ const Opened = memo(function Opened({
       openWorker={opened ? opened.name : null}
       session={missingSession ? { items: null, missing: true } : session}
       reading={reading}
-      commandError={commandError}
+      commandError={
+        commandError && typeof commandError !== 'string' ? readFailure(commandError, detail.artifacts) : commandError
+      }
       focus={focus}
       focusToken={focusToken}
       // Named in the address still, it would open again on a reload or on the way back.
       onFlagRead={() => replaceSearch({})}
       focusTask={goneTask > 0 ? goneTask : null}
+      focusTurn={goneTurn > 0 ? goneTurn : null}
       onTask={(n) =>
         mobile ? mobile.open('global', (next) => next.set('task', String(n))) : replaceSearch({ task: n })
       }
@@ -672,12 +670,56 @@ const Opened = memo(function Opened({
         change: (group, change) => answerDrafts.change(id, group, change),
         sending: (group) => answerDrafts.sending(id, group),
         failures: answerDrafts.failures(id),
-        submit: (group, { answers, note, change }) => {
+        cancelDraft: (group) => answerDrafts.cancel(id, group),
+        setCancel: (group, value) => answerDrafts.setCancel(id, group, value),
+        cancel: ({ askedEntry: group, questions }, draft) => {
+          setCommandError(null);
+          const { numbers, reason } = draft;
+          const last = questions.every((q) => q.status !== 'open' || numbers.includes(q.n));
+          const send = async () => {
+            let conflict = draft.conflict;
+            if (!draft.retryRead) {
+              try {
+                await sync.coordinators.cancelQuestions(id, group, { numbers, ...(reason.trim() && { reason }) });
+                return;
+              } catch (error) {
+                conflict = error instanceof ApiError && error.code === 'question_not_open';
+                if (!conflict && error instanceof ApiError && error.status > 0 && error.status < 500) throw error;
+              }
+            }
+            if (answerDrafts.cancel(id, group) !== draft) return;
+            const pending = { ...draft, checking: true, conflict };
+            answerDrafts.setCancel(id, group, pending);
+            const fresh = await sync.coordinators.checkQuestions(id).catch(() => undefined);
+            if (answerDrafts.cancel(id, group) !== pending) return;
+            if (!fresh) {
+              answerDrafts.setCancel(id, group, { ...draft, retryRead: true, conflict });
+              throw new Error('暂时无法核对取消结果。');
+            }
+            if (!conflict && numbers.every((n) => fresh.some((q) => q.n === n && q.cancelledBy === 'user'))) return;
+            const changed = conflict || numbers.some((n) => !fresh.some((q) => q.n === n && q.status === 'open'));
+            answerDrafts.setCancel(id, group, { ...draft, retryRead: false, conflict: changed });
+            throw new Error(changed ? '题目状态已变化，请重新核对。' : '所选问题仍在等待，请重新核对。');
+          };
+          return answerDrafts.submit(
+            id,
+            group,
+            send,
+            (error) => (error instanceof ApiError ? errorWords(error) : (error as Error).message),
+            numbers,
+            last,
+          );
+        },
+        submit: (group, { answers, note, change }, remarks) => {
           setCommandError(null);
           return answerDrafts.submit(
             id,
             group,
-            () => sync.coordinators.answerGroup(id, group, answers, note, change),
+            async () => {
+              // Nothing is sent while what was said of a Question could be lost: recorded again, it stays the same.
+              for (const { n, change: said } of remarks) await sync.coordinators.setQuestionFeedback(id, n, said);
+              await sync.coordinators.answerGroup(id, group, answers, note, change);
+            },
             (error) => commandFailure('answer', error),
             change ? answers.map(({ n }) => n) : undefined,
           );
@@ -723,6 +765,10 @@ const Opened = memo(function Opened({
           setCommandError('请在 /broadcast_model 后写明要怎么改，或写『恢复到现在的全局配置』。');
           return;
         }
+        if (emptyBtw(drafts.get(id).text)) {
+          setCommandError(EMPTY_BTW);
+          return;
+        }
         const content = drafts.take(id);
         if (!content) return;
         setCommandError(null);
@@ -734,11 +780,11 @@ const Opened = memo(function Opened({
       onCommand={
         ended
           ? undefined
-          : (text, open) => {
+          : (text, open, extra) => {
               setCommandError(null);
               setSentTo(null);
               answerDrafts.dismiss(id);
-              return sync.coordinators.send(id, text).then(
+              return sync.coordinators.send(id, text, [], extra).then(
                 () => null,
                 (error: unknown) => {
                   const words =
@@ -764,8 +810,6 @@ const Opened = memo(function Opened({
           />
         )
       }
-      list={list}
-      onHome={mobile?.home ?? (() => void navigate(deck))}
       onRename={ended ? undefined : (text) => command('rename', () => sync.coordinators.rename(id, text))}
       onEnd={ended ? undefined : end}
       onReopen={ended && !deleted ? () => command('reopen', () => sync.coordinators.reopen(id)) : undefined}
@@ -774,6 +818,7 @@ const Opened = memo(function Opened({
       onReloadPreference={ended ? undefined : () => sync.coordinators.reloadPreference(id)}
       onQuotaAlerts={ended ? undefined : (on) => sync.deck.setQuotaAlerts(id, meta.projectId, on)}
       onNoticeMute={ended ? undefined : (mute) => sync.deck.setNoticeMute(id, meta.projectId, mute)}
+      onAutopilot={ended ? undefined : (change) => sync.deck.setAutopilot(id, meta.projectId, change)}
       onGuidelines={ended ? undefined : (input) => sync.coordinators.setGuidelines(id, input)}
       threshold={ended ? undefined : threshold}
       onSwitchRouterModel={ended ? undefined : switchModel.mutateAsync}
@@ -787,20 +832,19 @@ const Opened = memo(function Opened({
               await sync.coordinators.archiveWorker(id, name);
             }
       }
-      onShelve={
+      onQuickReview={
         ended
           ? undefined
-          : (artifact) => {
+          : (artifact, verdict) => {
               setCommandError(null);
-              const none = { words: '', wordPictures: [], items: [], marks: [], annotations: [] };
-              return sendReview(id, [{ artifact, verdict: 'shelved', ...none }]).then(
+              return sendReview(id, instantReview(artifact, verdict)).then(
                 () => {
                   // An LGTM pressed in the viewer before and not sent no longer stands.
                   if (annotationDrafts.get(id, artifact).verdict) annotationDrafts.decide(id, artifact, null);
                   return true;
                 },
                 (error: unknown) => {
-                  setCommandError(shelveFailure(error));
+                  setCommandError(verdict === 'read' ? { key: artifact, error } : shelveFailure(error));
                   return false;
                 },
               );
@@ -831,7 +875,31 @@ const Opened = memo(function Opened({
       }}
     />
   );
+  return (
+    <OpenWorkerTimeline id={id} name={opened?.name} shown={shownSession}>
+      {page}
+    </OpenWorkerTimeline>
+  );
 });
+
+function OpenWorkerTimeline({
+  id,
+  name,
+  shown,
+  children,
+}: {
+  id: string;
+  name?: string;
+  shown?: { id: string; n: number };
+  children: ReactNode;
+}) {
+  const session = useWorkerSession(id, name, shown);
+  const visibleWorker = !shown || session?.items ? name : undefined;
+  useEffect(() => {
+    if (visibleWorker) operations.drawn('worker', visibleWorker);
+  }, [visibleWorker]);
+  return <WorkerTimeline value={session}>{children}</WorkerTimeline>;
+}
 
 /** Mounted only for visible working rows with text enabled. Share the open session's cache and pushes. */
 function WorkerThought({ sessionId }: { sessionId: string }) {
@@ -906,6 +974,7 @@ function useWorkerSession(
     turnsBefore: held?.turnsBefore,
     loadingOlder: mine?.loading,
     onOlder: readOlder,
+    onSeek: () => read(200),
     error: failed ?? mine?.error ?? null,
     // Reading the whole timeline again would drop the history paged to: an older page is asked for again by itself.
     onRetry: mine?.error ? readOlder : () => void timeline.refetch(),

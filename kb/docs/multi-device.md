@@ -130,7 +130,7 @@ launchctl bootout "gui/$(id -u)/com.vibench.dispatcher"
 
 设备详情给出每项的检查时间、结果和修复办法。子设备需要 Git、Git 提交姓名和邮箱、rsync，以及 mise 或 uv 至少一个；还需安装并登录你准备使用的 Claude Code 或 Codex。请以该设备的终端和同一用户完成登录，再重新检查。Claude 的保护暂停仍然有效。
 
-Claude 默认不走代理（2026-11-14 起；之前默认是 `http://127.0.0.1:7897`）。安装命令不写代理，这台设备的 Claude 要经代理访问时，在本机配置 `<根目录>/dispatcher.toml`（还没升级的设备是 `~/.config/vibench/dispatcher.toml`）里写 `claude_proxy`，设为该机可用的 HTTP(S) 代理地址；`claude_proxy = "none"` 和不写一样是直连。不要填空串。修改后重启服务，设备详情会显示脱敏后的代理方式（直连显示「不走代理」）。以前靠默认值走 7897 的子设备，升级到这之后的版本就变成直连，要先写上这个键。详见[Claude 安全调用](claude-safety.md)。
+Claude 默认不走代理（2026-11-14 起；之前默认是 `http://127.0.0.1:7897`）。安装命令不写代理，这台设备的 Claude 要经代理访问时，在本机配置 `<根目录>/dispatcher.toml`（还没升级的设备是 `~/.config/vibench/dispatcher.toml`）里写 `claude_proxy`，设为该机可用的 HTTP(S) 代理地址；`claude_proxy = "none"` 和不写一样是直连。不要填空串。修改后重启服务，设备详情会显示脱敏后的代理方式（直连显示「不走代理」）。Linux 和 Intel Mac 还可以在设备页允许升级时借用这个代理，默认不借用。以前靠默认值走 7897 的子设备，升级到这之后的版本就变成直连，要先写上这个键。详见[Claude 安全调用](claude-safety.md)。
 
 后台服务的 PATH 是安装时终端 PATH 的快照。后来安装的工具不在旧 PATH 中时，在能找到工具的终端里重跑安装命令，或执行：
 
@@ -190,7 +190,13 @@ Git 服务端判断的是是否非快进，而不是客户端有没有写 `-f`�
 
 安装命令写入 `auto_update = true`。Server 在握手时发现协议不兼容，会通知期望版本，设备从同一 Server 下载二进制，核对协议头及 SHA-256，然后原子替换自身并以非零退出，由 launchd（Linux 上是 systemd）重启。没有协议变化的普通发布不会自动触发下载。自动升级只换二进制，不重写后台服务的 plist 或单元文件。主 Mac 原来以 process-compose 运行的 Dispatcher 默认不自动升级，继续沿用原来的更新方式。实测（2026-11-15，live 从协议 17 升到 18）：node 在 Server 重启后 12 秒内自己下载、替换、由 launchd 重启并重连，没人动手。
 
-设备页在第一次版本不匹配后显示「升级中」；10 分钟后仍没有兼容的 hello，显示「升级未完成」。重新尝试不会重置这 10 分钟，兼容连接成功才清除状态。校验、网络或安装失败会保留旧二进制，并用本地退避记录限制为每 10 分钟最多尝试一次。升级会中断现有会话，重新连接后按现有恢复机制处理。第 5 期起协议加了两版（26、27）：子设备第一次升级到 27 时 Dispatcher 在 `state_dir` 里建设备库 `sessions.sqlite`（Coordinator 的会话在设备上跑，见 [部署说明](deployment.md)「设备库」）；建不了就不带会话包运行，Issue 的会话照常，原因在 Dispatcher 日志里。设备侧会话包的行为变了、协议没变的发布，子设备不会自动升级，所以这种改动一律加协议版本。
+**Linux 和 Intel Mac 借用代理**。设备先直连 GitHub。连接失败、30 秒没有收到数据或下载中断，下次握手就会在设备页显示「连不上 GitHub，没下载到新程序」。一直有数据的慢下载不切换，HTTP 错误（如 404）、主机取不到文件和校验错误也不切换。
+
+- 设备填过 `claude_proxy` 时，在网页点「允许借用」即可，离线也能点。设备下次来连主机时拿到许可，经它自己的 Claude 代理下载（每次 100 多 MB）。代理也不通，设备每 10 分钟再试，仍然先直连。
+- 允许一次对这台设备长期有效。也可以提前勾选或取消设备页「Claude 代理」下的「升级时连不上 GitHub，就借用它下载新程序」。移除后重新接入要重新允许。Apple 芯片的 Mac 直接从主机取程序，用不到这个开关。
+- **第一次换到支持借用的程序仍靠旧程序下载**。直连不通时，在设备终端设好 `HTTPS_PROXY`，再重跑「添加设备」生成的安装命令。配对过的设备不会重复登记。
+
+其他情况，设备页在第一次版本不匹配后显示「升级中」；10 分钟后仍没有兼容的 hello，显示「升级未完成」。重新尝试不会重置这 10 分钟，兼容连接成功才清除状态。校验、网络或安装失败会保留旧二进制，并用本地退避记录限制为每 10 分钟最多尝试一次，获准后接着借用代理的那一次除外。升级会中断现有会话，重新连接后按现有恢复机制处理。第 5 期起协议加了两版（26、27）：子设备第一次升级到 27 时 Dispatcher 在 `state_dir` 里建设备库 `sessions.sqlite`（Coordinator 的会话在设备上跑，见 [部署说明](deployment.md)「设备库」）；建不了就不带会话包运行，Issue 的会话照常，原因在 Dispatcher 日志里。设备侧会话包的行为变了、协议没变的发布，子设备不会自动升级，所以这种改动一律加协议版本。
 
 2026-12-22 起 plist 里写 `ProcessType` = `Interactive`，机器忙时会话更快得到 CPU（`kb/docs/dispatcher-internals.md`「进程的优先级」）。之前安装的子设备升级后，在那台 Mac 上重跑一次 `~/.vibench/bin/vibench-dispatcher service install` 才完整生效，它会重启服务、中断正在运行的会话。不重跑就和升级前一样快。
 
@@ -211,6 +217,7 @@ Git 服务端判断的是是否非快进，而不是客户端有没有写 `-f`�
 | 安装成功但设备离线 | 看 `<根目录>/logs/dispatcher.stderr.log`（默认 `~/.vibench/logs/`；安装时设过 `VIBENCH_HOME` 的在那个根目录下，安装结束时终端也打印了这个路径），并用 `launchctl print "gui/$(id -u)/com.vibench.dispatcher"`（Linux 上是 `systemctl --user status vibench-dispatcher`）看服务状态。日志里有 `refusing to use … as the Vibench home`：服务的二进制不在根目录的 `bin/` 下，在那台设备上重跑安装命令。 |
 | 4401 | 凭据无效或设备已移除；按上文重新配对，不要一直重跑旧配置。 |
 | Coordinator 的会话在这台设备上不动、页面上一直显示等设备 | 设备库用不了：Dispatcher 日志里有 `the device store cannot be used; running without the sessions of this device` 加原因（`cannot open the store`、`store_ahead`、`migration_failed`、`triggers_missing`、`write_failed` 等），设备页上看不到这一项。库打不开时 Dispatcher 不退出，Issue 的会话照常。程序回滚到不认识库里迁移的版本是 `store_ahead`：升回去，不要删库。 |
+| 升级未完成 · 连不上 GitHub | 有代理就点「允许借用」。没填代理可以先填 `claude_proxy`，重启 Dispatcher。直连和借用都失败时检查该代理能否访问 GitHub，或在设备终端设好可用的 `HTTPS_PROXY` 后重跑安装命令。 |
 | 升级未完成 | 看 stderr 的 self-update 错误；管理者确认产物与 Server 同步，再重跑安装命令。退避记录在 state_dir（默认 `<根目录>/dispatcher/<设备 id>@<Server 主机>/`）下 `self-update-backoff.json`。 |
 | 终端有工具，检查清单却找不到 | 更新 PATH 快照，重跑 service install，然后重新检查。 |
 | 安装时提示 vibench command line was not installed | Server 没有编译命令行（`cli_binary_missing`）或下载被改动。管理者编译后，在这台设备上运行 `--cli-only` 的补装命令。 |

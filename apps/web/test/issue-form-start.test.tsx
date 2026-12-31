@@ -3,6 +3,7 @@ import { userEvent, waitFor, within } from 'storybook/test';
 import { expect, test } from 'vitest';
 import { page } from 'vitest/browser';
 import { v1 } from '@/app/paths.ts';
+import type { Issue } from '@/lib/api/types.ts';
 import { readEditor, seedDraft } from '@/lib/form-dock.ts';
 import meta, { DraftReady } from '@/pages/IssueFormPage.stories.tsx';
 import { device, issue, ISSUE_ID, world } from '@/storybook/fixtures.ts';
@@ -10,11 +11,84 @@ import { storyRouter } from '@/storybook/route.ts';
 import { drafts, server } from '@/storybook/runtime.ts';
 import '@/features/form-dock/DockBody.tsx';
 
-const routes = ['普通页', '重载恢复页', '钉住窗口'] as const;
+const routes = ['普通页', '钉住窗口'] as const;
 const title = '待启动的任务';
 const edit = v1.editIssue(ISSUE_ID);
+const draftKey = 'issue-form:' + ISSUE_ID;
+const upload = { id: 'upl_1', name: '笔记.txt', size: 3, mime: 'text/plain', width: null, height: null };
 
-async function submit(route: (typeof routes)[number]) {
+async function coldLoad(detail: Issue, kept: unknown) {
+  await page.viewport(390, 844);
+  const stage = world({
+    issues: [detail],
+    handedOver: { [draftKey]: kept },
+    answers: { getIssue: { holdResponse: true } },
+  });
+  await composeStory({ ...DraftReady, play: undefined, parameters: { url: edit, world: stage } }, meta).run();
+  await waitFor(() => expect(server.responseHeld('getIssue')).toBe(true));
+  server.releaseResponse('getIssue');
+  const form = within(document.body);
+  await form.findByRole('button', { name: '保存' });
+  if (detail.state === 'done') expect(form.queryByRole('button', { name: /载入最新版/ })).toBeNull();
+  else expect(form.getByRole('button', { name: /载入最新版/ })).toBeEnabled();
+  expect(form.getByRole('button', { name: '保存' })).toBeDisabled();
+  expect(server.receivedIssueWrites).toEqual([]);
+  expect(server.starts).toEqual([]);
+  expect(drafts.peek(draftKey, readEditor)).toBeUndefined();
+  return form;
+}
+
+test.each([
+  ['正文', '已关闭'],
+  ['正文', '有冲突'],
+  ['执行设置', '已关闭'],
+  ['执行设置', '有冲突'],
+] as const)('重载后恢复%s，Issue %s时保留原编辑起点，禁止保存和启动', async (editor, reason) => {
+  const editing = editor === '正文';
+  const row = issue({
+    revision: '2026-12-13T00:00:00.000Z',
+    run: editing ? { status: 'draft', session: null } : { status: 'running' },
+  });
+  const kept = seedDraft(row);
+  kept.input.extraRequirements = ' 原样保留\n';
+  if (editing) {
+    kept.input.description = ' 本地说明\n![[笔记.txt]] ';
+    kept.input.dependsOn = ['iss_other'];
+    const { id: key, name, mime, size } = upload;
+    kept.attachments = [{ key, name, mime, size, status: 'done', upload, uploadedAt: Date.now() }];
+  } else kept.followUps.review.on = !kept.followUps.review.on;
+  row.title = '别处修改的标题';
+  row.revision = '2026-12-13T01:00:00.000Z';
+  if (reason === '已关闭') {
+    row.state = 'done';
+    row.endedAt = row.revision;
+    if (!editing) row.run = { ...row.run, status: 'done', endedAt: row.revision };
+  }
+  const form = await coldLoad(row, kept);
+  expect(form.getByRole('textbox', { name: /额外验收要求/ })).toHaveValue(kept.input.extraRequirements);
+  if (editing) {
+    expect(form.getByRole('textbox', { name: '描述' })).toHaveValue(kept.input.description);
+    expect(form.getByRole('button', { name: '保存并启动' })).toBeDisabled();
+  } else expect(form.queryByRole('button', { name: '保存并启动' })).toBeNull();
+  expect(drafts.flush()).toBe(true);
+  expect(drafts.peek(draftKey, readEditor)).toMatchObject(kept);
+});
+
+test('旧格式草稿保留原文和附件，重新打开 Issue 后仍需核对版本', async () => {
+  const row = issue({ state: 'done', endedAt: '2026-12-13T01:00:00.000Z', run: { status: 'draft', session: null } });
+  const text = { title: '旧标题', description: ' 手稿\n', extraRequirements: null };
+  const form = await coldLoad(row, { ...text, attachments: [upload] });
+  expect(form.getByRole('textbox', { name: '标题' })).toHaveValue(text.title);
+  expect(form.getByRole('textbox', { name: '描述' })).toHaveValue(text.description);
+  expect(drafts.flush()).toBe(true);
+  expect(drafts.peek(draftKey, readEditor)).toMatchObject({ base: null, input: text, attachments: [{ upload }] });
+  server.setIssue(server.issue(ISSUE_ID), { state: 'open', endedAt: null });
+  await form.findByRole('button', { name: /载入最新版/ });
+  expect(form.getByRole('button', { name: '保存' })).toBeDisabled();
+  expect(form.getByRole('button', { name: '保存并启动' })).toBeDisabled();
+});
+
+async function submit(route: (typeof routes)[number] | '重载恢复页') {
   await page.viewport(route === '钉住窗口' ? 1280 : 390, 844);
   const row = issue({ run: { status: 'draft', session: null } });
   const kept = seedDraft(row);
@@ -23,7 +97,7 @@ async function submit(route: (typeof routes)[number]) {
     issues: [row],
     devices: [device()],
     answers: { startIssue: { startError: { code: 'dispatcher_offline', message: 'Dispatcher 不在线' } } },
-    handedOver: route === '重载恢复页' ? { ['issue-form:' + ISSUE_ID]: kept } : undefined,
+    handedOver: route === '重载恢复页' ? { [draftKey]: kept } : undefined,
   });
   await composeStory({ ...DraftReady, play: undefined, parameters: { url: edit, world: stage } }, meta).run();
   const body = within(document.body);
@@ -48,12 +122,12 @@ async function submit(route: (typeof routes)[number]) {
   expect(server.starts).toEqual([{ issueId: ISSUE_ID, input: { expectedRevision: saved.revision } }]);
   expect(form.getByRole('textbox', { name: '标题' })).toHaveValue(title);
   if (route !== '钉住窗口') expect(storyRouter.current?.state.location.pathname).toBe(edit);
-  return { form, revision: saved.revision };
+  expect(form.queryByRole('button', { name: '仍然启动' })).toBeNull();
+  return form;
 }
 
 test.each(routes)('%s 保存后启动遇到离线，提示保留草稿，不提供脏目录确认', async (route) => {
-  const { form } = await submit(route);
-  expect(form.queryByRole('button', { name: '仍然启动' })).toBeNull();
+  await submit(route);
 });
 
 // Re-mount the editor with the same history state and the tab's handover, without resetting the fake server.
@@ -63,8 +137,7 @@ async function reloadEditor(typed: string) {
   const router = storyRouter.current!;
   const state = structuredClone(router.state.location.state);
   expect(drafts.flush()).toBe(true);
-  const key = 'issue-form:' + ISSUE_ID;
-  const kept = drafts.peek(key, readEditor)!;
+  const kept = drafts.peek(draftKey, readEditor)!;
   expect(kept.base).toBe(server.issue(ISSUE_ID).revision);
   expect(kept.input.description).toContain(typed);
   await router.navigate(v1.issue(ISSUE_ID), { replace: true });
@@ -76,7 +149,7 @@ async function reloadEditor(typed: string) {
 }
 
 test('载入新版后继续编辑再交接，不沿用旧回执', async () => {
-  const { form } = await submit('重载恢复页');
+  const form = await submit('重载恢复页');
   server.setIssue(server.issue(ISSUE_ID), { title: '另一端的修改', run: { deviceId: null } });
   const reload = await form.findByRole('button', { name: '放弃本地修改，载入最新版' });
   expect(form.queryByRole('button', { name: '仍然启动' })).toBeNull();
@@ -96,8 +169,8 @@ test('载入新版后继续编辑再交接，不沿用旧回执', async () => {
   expect(server.starts[1]?.input).toEqual({ expectedRevision: server.issue(ISSUE_ID).revision });
 });
 
-test.each(['重试', '删除'] as const)('附件未就绪不能确认启动，%s后才放行', async action => {
-  const { form } = await submit('重载恢复页');
+test.each(['重试', '删除'] as const)('附件未就绪不能确认启动，%s后才放行', async (action) => {
+  const form = await submit('重载恢复页');
   const blocked = () => {
     expect(form.getByRole('button', { name: '保存并启动' })).toBeDisabled();
     expect(form.queryByRole('button', { name: '仍然启动' })).toBeNull();
@@ -128,5 +201,5 @@ test.each(['重试', '删除'] as const)('附件未就绪不能确认启动，%s
   await waitFor(() => expect(server.issue(ISSUE_ID).run.session).not.toBeNull());
   expect(server.receivedIssueWrites).toHaveLength(2);
   expect(server.starts).toHaveLength(2);
-  expect(server.issue(ISSUE_ID).attachments.map(file => file.name)).toEqual(action === '删除' ? [] : ['a.txt']);
+  expect(server.issue(ISSUE_ID).attachments.map((file) => file.name)).toEqual(action === '删除' ? [] : ['a.txt']);
 });

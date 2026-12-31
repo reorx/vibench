@@ -82,7 +82,16 @@ case "$*" in
  'api repos/'*'/actions/runs/'*) cat $WORLD/run-\${2##*/};;
  'api repos/'*'/actions/artifacts/7/zip') cat $WORLD/zip;;
  'release create v1.1.0 --draft --verify-tag '*)
-   edit '. + [{tag_name:"v1.1.0",draft:true,prerelease:false,immutable:false,target_commitish:"master",assets:[]}]';;
+   edit '. + [{tag_name:"v1.1.0",draft:true,prerelease:false,immutable:false,target_commitish:"master",assets:[]}]'
+   if test -s $WORLD/lost-reply; then
+     case "$(cat $WORLD/lost-reply)" in
+       public) edit '.[-1].draft=false';;
+       unreadable) echo '99 api --paginate' > $WORLD/offline;;
+       prerelease) edit '.[-1].prerelease=true';;
+     esac
+     echo 'Post "https://api.github.com/repos/reorx/vibench/releases": EOF' >&2
+     exit 1
+   fi;;
  'release create v1.1.0 --draft --target '*)
    edit '. + [{tag_name:"v1.1.0",draft:true,prerelease:false,immutable:false,target_commitish:"'$6'",assets:[]}]';;
  'release upload v1.1.0 '*)

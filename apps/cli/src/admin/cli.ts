@@ -17,6 +17,7 @@ import { serviceRunCommand } from './launcher.ts';
 import { SERVICES, type ServiceName } from './launchd.ts';
 import { realRecovery } from './recovery.ts';
 import { logsCommand, opsCommand, pairLink, relayCommand, serviceCommand, userCommand } from './ops.ts';
+import { scanWorktrees, renderScan } from './owner.ts';
 import { openCommand } from './open.ts';
 import { setup } from './setup.ts';
 import { interruptedNotice, lockHeld, readMarker, withLock, type Marker } from './state.ts';
@@ -30,6 +31,8 @@ export const ADMIN_USAGE = `管理这台 Mac 上安装的 Vibench（~/.vibench�
 
   ${CLI} setup [--claude-proxy none|<地址>] [--adopt-device <设备 id>] [--yes]
                                                          初始化：账号、中转、本机 Dispatcher、后台服务，最后在浏览器里打开设置向导；可以重复运行
+  ${CLI} worktree scan [--json]         检查所有设备上登记的 Coordinator worktree，列出可删除的目录
+  ${CLI} worktree scan --apply [--json] 重新检查并删除所有符合自动回收条件的目录和分支，只保留 tmp/
   ${CLI} status [--json]                版本、服务、中转、设备、快照、无人值守的条件
   ${CLI} open                           按端口在浏览器里打开这台 Mac 的网页，并显示地址
   ${CLI} diagnostics [--events]         在会话外生成私下排查摘要。仅加 --events 时读取最近 10 分钟的主机事件
@@ -86,6 +89,7 @@ type Values = Record<string, string | boolean | undefined>;
 
 const OPTIONS: Record<string, ParseArgsOptionsConfig> = {
   setup: { yes: { type: 'boolean' }, 'claude-proxy': { type: 'string' }, 'adopt-device': { type: 'string' } },
+  worktree: { apply: { type: 'boolean' }, json: { type: 'boolean' } },
   status: { json: { type: 'boolean' } },
   open: {},
   upgrade: {
@@ -111,6 +115,7 @@ const OPTIONS: Record<string, ParseArgsOptionsConfig> = {
 const POSITIONALS: Record<string, number> = {
   setup: 0,
   status: 0,
+  worktree: 1,
   open: 0,
   upgrade: 0,
   rollback: 0,
@@ -140,6 +145,13 @@ async function dispatch(
         adoptDevice: values['adopt-device'] as string | undefined,
       });
       return 0;
+    case 'worktree': {
+      if (positionals[0] !== 'scan') throw new Error(`用法：${CLI} worktree scan [--apply] [--json]`);
+      const apply = values.apply === true;
+      const rows = await scanWorktrees(ctx.paths.relay, apply);
+      ctx.io.out(values.json ? JSON.stringify(rows, null, 2) + '\n' : renderScan(rows, apply));
+      return rows.some((row) => row.state === 'unknown') ? 1 : 0;
+    }
     case 'status': {
       const status = await hostStatus(ctx);
       ctx.io.out(values.json ? JSON.stringify(status, null, 2) + '\n' : renderStatus(status));
@@ -318,12 +330,14 @@ export async function runAdmin(
     const ctx = context ? context(home) : realContext(home, sources.osHome, env);
     const pending = command === 'dir' ? undefined : readMarker(ctx.paths);
     const notice = (marker: Marker) => interruptedNotice(marker, lockHeld(ctx.paths));
+    const preview = command === 'worktree' && !values.apply;
     if (pending && !['upgrade', 'rollback'].includes(command)) {
-      if (!readsOnly(command, positionals)) throw new Error(notice(pending));
+      if (!preview && !readsOnly(command, positionals)) throw new Error(notice(pending));
       ctx.io.err(`注意：${notice(pending)}\n`);
     }
     const run = () => dispatch(ctx, command, values, positionals, process.cwd());
-    if (readsOnly(command, positionals) || ['upgrade', 'rollback', 'logs'].includes(command)) return await run();
+    if (preview || readsOnly(command, positionals) || ['upgrade', 'rollback', 'logs'].includes(command))
+      return await run();
     return await withLock(ctx.paths, run);
   } catch (error) {
     process.stderr.write(

@@ -3,6 +3,7 @@ import { expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { waitFor, within } from 'storybook/test';
 import { VIEW_SETTINGS_KEY } from '@/features/coordinator/ViewSettings.tsx';
+import type { RailSide } from '@/lib/work-rails.ts';
 import meta from '@/pages/CoordinatorCalls.stories.tsx';
 import { callsCoordinator } from '@/storybook/scenes/coordinator-calls.ts';
 import { coordinatorWorld } from '@/storybook/scenes/coordinators.ts';
@@ -28,13 +29,20 @@ const scrollTo = (top: number) => {
 };
 const button = (name: string) => canvas().findByRole('button', { name }, LONG);
 
-async function open({ folded = false, readSeq }: { folded?: boolean; readSeq?: (seqs: number[]) => number } = {}) {
+interface Opening {
+  folded?: boolean;
+  readSeq?: (seqs: number[]) => number;
+  /** The columns open beside the Thread. */
+  rails?: RailSide[];
+}
+
+async function open({ folded = false, readSeq, rails }: Opening = {}) {
   const record = callsCoordinator({ earlier: 8 });
   const seqs = record.demo.work.entries.filter((entry) => entry.kind === 'router.call').map((entry) => entry.seq);
   if (readSeq) record.readSeq = readSeq(seqs);
   const Page = composeStory(
     {
-      parameters: { ...meta.parameters, world: coordinatorWorld({ coordinators: [record] }) },
+      parameters: { ...meta.parameters, world: coordinatorWorld({ coordinators: [record] }), rails },
       beforeEach: () => localStorage.setItem(VIEW_SETTINGS_KEY, JSON.stringify({ calls: !folded })),
     },
     meta,
@@ -150,14 +158,10 @@ test('手机：「上次看到这里」落在收起的行里时在那一行下�
   }
 });
 
-test('顶栏在窗口 1024、1280、1440 都不溢出，标题看得到，窄的时候状态只留图标', async () => {
+test('Workers 展开着，顶栏在窗口 1024、1280、1440 都不溢出，标题和状态的字看得到', async () => {
   await page.viewport(1440, 700);
-  await open();
-  for (const [width, words] of [
-    [1440, true],
-    [1280, true],
-    [1024, false],
-  ] as const) {
+  await open({ rails: ['workers'] });
+  for (const width of [1440, 1280, 1024]) {
     await page.viewport(width, 700);
     await frames();
     const head = document.querySelector<HTMLElement>('.col.center > .head')!;
@@ -166,8 +170,7 @@ test('顶栏在窗口 1024、1280、1440 都不溢出，标题看得到，窄的
     expect(head.querySelector('.title-btn')!.getBoundingClientRect().width).toBeGreaterThanOrEqual(76);
     const state = head.querySelector<HTMLElement>('.rstate')!;
     expect(state.textContent).toMatch(/^处理中/);
-    expect(state.querySelector('.w')!.getBoundingClientRect().width > 1, `${width}`).toBe(words);
-    expect(state.querySelector('.si')!.getBoundingClientRect().width > 0, `${width}`).toBe(!words);
+    expect(state.querySelector('.w')!.getBoundingClientRect().width, `${width}`).toBeGreaterThan(1);
     const fold = (await button('收起调用细节')).getBoundingClientRect();
     expect(head.getBoundingClientRect().right - fold.right, `${width}`).toBeLessThanOrEqual(12);
   }

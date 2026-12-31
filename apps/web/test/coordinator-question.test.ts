@@ -3,12 +3,12 @@ import { QueryClient } from '@tanstack/react-query';
 import { QUESTIONS_CANCELLED_REASON } from '@vibench/prompts';
 import { describe, expect, it } from 'vitest';
 import type { CoordinatorQuestion, CoordinatorQuestionGroupAnswerResponse } from '../src/lib/api/types.ts';
-import { homeRow, inboxCount, inboxGroups } from '../src/lib/coordinator-home.ts';
 import {
   answerInput,
   answerLines,
   answerRange,
   answerWords,
+  questionsAsked,
   askBar,
   askLabel,
   cancelWords,
@@ -36,7 +36,6 @@ import { workerLine } from '../src/lib/coordinator-work.ts';
 import { ServerSync } from '../src/lib/sync.ts';
 import {
   blockSummary,
-  coordRow,
   detailOf,
   question,
   routerCall,
@@ -180,6 +179,13 @@ describe('问题成组', () => {
     expect(answerRange(['Q1', 'Q3'])).toBe('Q1、Q3');
     expect(answerRange(['Q4', 'Q5'])).toBe('Q4–Q5');
     expect(answerRange([])).toBe('');
+  });
+
+  it('回答的小框写题目：每题第一行，按回答的次序；没读到的不写', () => {
+    const questions = [q(2, { question: '搜索结果\n按什么排？' }), q(1, { question: '评论搜不搜？' })];
+    expect(questionsAsked(['Q1', 'Q2'], questions)).toBe('评论搜不搜？ 搜索结果');
+    expect(questionsAsked(['Q2', 'Q7'], questions)).toBe('搜索结果');
+    expect(questionsAsked(['Q7'], questions)).toBe('');
   });
 
   it('回答气泡：一题一行，跳过的写没回答；旧的单题回答照原样', () => {
@@ -533,11 +539,16 @@ describe('一个问题的过程', () => {
   });
 
   it('取消的写谁取消的；只取消了其中几题的写是哪几题，按时间排', () => {
-    const off = (n: number, cancelledBy: 'router' | 'system', minute: number) => ({
+    const off = (n: number, cancelledBy: 'router' | 'system' | 'user', minute: number) => ({
       ...asked({ status: 'cancelled', cancelledBy, statusSince: at(minute) }),
       n,
     });
     expect(steps([off(1, 'system', 8)], sent).at(-1)).toEqual(['程序取消', at(8), null, null]);
+    expect(
+      steps([off(1, 'user', 9), off(2, 'user', 8)], sent)
+        .slice(-2)
+        .map(([words]) => words),
+    ).toEqual(['你已取消 Q2', '你已取消 Q1']);
     expect(steps([asked(answered), off(2, 'router', 8), off(3, 'router', 8)], done).map(([words]) => words)).toEqual([
       'Coordinator 问你',
       'Coordinator 取消 Q2–Q3',
@@ -598,54 +609,6 @@ describe('Thread 和 Workers', () => {
     expect(workerLine(waiting, { tasks: [], questions, now })).toBe('Q2 第 2 个问题？');
     expect(workerLine(waiting, { tasks: [], questions: [], now })).toBeNull();
     expect(workerReply(1, AT, 'search-api', '好了').kind).toBe('worker.turn_end');
-  });
-});
-
-describe('首页认 question', () => {
-  const asked = (n: number, since: string, forWorker: string | null = 'search-api', count = 1) => ({
-    kind: 'question' as const,
-    n,
-    count,
-    question: `第 ${n} 个问题？`,
-    impact: 'T3 停在这里',
-    forWorker,
-    askedEntry: 40 + n,
-    since,
-  });
-  const now = new Date(at(30));
-
-  it('一组一行，写法和「等你回答」条一样；点了去组里最小的还 open 的那题', () => {
-    const [group] = inboxGroups([coordRow(ID, { attention: [asked(2, at(10)), asked(4, at(20), null, 3)] })], now);
-    expect(group?.items).toEqual([
-      {
-        key: 'Q2',
-        kind: 'question',
-        id: 'Q2',
-        title: 'search-api 问：第 2 个问题？',
-        sub: 'T3 停在这里',
-        ago: '20m',
-        report: null,
-        target: { kind: 'question', n: 2 },
-      },
-      expect.objectContaining({
-        key: 'Q4',
-        // A group has several short IDs: none stands for it.
-        id: null,
-        title: 'Coordinator 问了 3 个问题：第 4 个问题？',
-        target: { kind: 'question', n: 4 },
-      }),
-    ]);
-    expect(inboxCount([group!])).toBe(2);
-  });
-
-  it('列表里的图标和「等你 N」按组数，和挡路的 Flag 算在一起，超过 20 条按总数', () => {
-    const row = coordRow(ID, { attention: [asked(1, at(10), null, 4)], attentionCount: 23 });
-    expect(homeRow(row, now)).toMatchObject({ icon: 'waiting_user', wait: { text: '等你 23', tone: 'amber' } });
-    const stopped = coordRow(ID, {
-      router: { state: 'stopped', reason: null },
-      attention: [{ kind: 'router', since: at(1) }, asked(1, at(10))],
-    });
-    expect(homeRow(stopped, now)).toMatchObject({ icon: 'error', wait: { text: 'Coordinator 停下了' } });
   });
 });
 

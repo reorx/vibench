@@ -5,7 +5,7 @@ import type {
   CoordinatorReview,
 } from './api/types.ts';
 import { artifactId, namedArtifact, parseArtifactId } from './coordinator-artifacts.ts';
-import { heldTask, reviewOf, shelvedFiles, waitingFiles } from './coordinator-reviews.ts';
+import { heldTask, reviewOf, reviewedKind, shownState, shelvedFiles, waitingFiles } from './coordinator-reviews.ts';
 import type { BlockRecap, ThreadEntry } from './coordinator-thread.ts';
 
 // Overview (kb/plans/2026-12-17-overview-command/index.md「界面」): what the card of a `/overview` draws, from what
@@ -158,7 +158,7 @@ export function overviewSentences(text: string): string[] {
   return text.split(/(?<=[。；！？])/u).filter((part) => part !== '');
 }
 
-const DEALT = { lgtm: '你点了 LGTM', comments: '你提了意见', withdrawn: '不用看了' };
+const DEALT = { read: '你看过了', lgtm: '你点了 LGTM', comments: '你提了意见', withdrawn: '不用看了' };
 
 /**
  * The files the card lists. The newest one goes by how they stand now, with those that waited when it was written
@@ -194,8 +194,9 @@ function overviewFiles(card: Card, now: OverviewNow, latest: boolean): Pick<Over
   const listed = new Set([...asked, ...waitingFiles(reviews, artifacts).map(({ review }) => review.n)]);
   return {
     files: [...listed].flatMap((n): OverviewFile[] => {
-      const state = reviewOf({ n }, reviews)?.state ?? 'withdrawn';
+      const review = reviewOf({ n }, reviews);
       const artifact = namedArtifact(`A${n}`, artifacts);
+      const state = review && artifact ? shownState(review, reviewedKind(review, artifact, artifacts)) : 'withdrawn';
       if (!artifact || state === 'shelved') return [];
       const file = { id: artifactId(artifact), title: artifact.title };
       return [

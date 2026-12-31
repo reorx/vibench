@@ -1,7 +1,7 @@
 import type { DeckAttentionRow, DeckCoordinatorRow, DeckProjectRow } from './api/types.ts';
 import { searchTerms, wordRanges } from './coordinator-search.ts';
-import { orderWaits, waitGroups } from './deck-waits.ts';
 import { attentionItem, attentionKey } from './deck-work.ts';
+import { orderWaits, waitSections } from './sidebar-list.ts';
 
 // The command bar (kb/docs/web/home-and-projects.md「快捷键和 cmd bar」): what each of its three lists holds. The rows
 // come whole, in the Server's order, and are filtered, sorted and grouped here.
@@ -136,7 +136,7 @@ export interface BarView {
   kind: ReturnType<typeof kindTab>;
 }
 
-/** `rows` as the Server gives them: the longest waiting first. Its groups stand as those of the home page do. */
+/** `rows` as the Server gives them: the longest waiting first. Its groups stand as those of the sidebar do. */
 export function attentionBar(
   rows: readonly DeckAttentionRow[],
   { text, tab, sort, grouped }: { text: string; tab: string } & Pick<BarView, 'sort' | 'grouped'>,
@@ -154,10 +154,10 @@ export function attentionBar(
   const order = sort === 'oldest' ? 'old' : 'new';
   const barRow = (of: DeckAttentionRow): BarRow => ({ kind: 'attention', key: attentionKey(of), current: false, of });
   const groups = grouped
-    ? waitGroups(list.rows, order).map(
-        ({ id, title, noticeMute, projectName, rows }): BarGroup => ({
-          key: id,
-          head: title,
+    ? waitSections(list.rows, order).map(
+        ({ key, name, noticeMute, projectName, rows }): BarGroup => ({
+          key,
+          head: name,
           mute: noticeMute,
           note: projectName,
           rows: rows.map(barRow),
@@ -174,11 +174,11 @@ export function projectBar(
     deck,
   }: {
     text: string;
-    /** The Deck the user is on, null for 「全部」; undefined on any other page. */
+    /** The project's page the user is on, null for the home page; undefined on any other. */
     deck: string | null | undefined;
   },
 ): BarList {
-  const all = has(text, '全部 首页 all home') ? [null] : [];
+  const all = has(text, '首页 全部 home all') ? [null] : [];
   const found = [...all, ...rows.filter(({ name, path }) => has(text, name, path))].map(
     (of): BarRow => ({ kind: 'project', key: of?.id ?? ALL, current: deck === (of?.id ?? null), of }),
   );

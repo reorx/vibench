@@ -22,6 +22,7 @@ import { ProbePage } from './ProbePage.tsx';
 import { browserShellWorker } from './shell-worker.ts';
 import { ShellUpdateNotice } from './ShellUpdateNotice.tsx';
 import { StorageFault } from './StorageFault.tsx';
+import { WindowStrip } from '@/app/WindowStrip.tsx';
 import { releaseStylesheets } from './stylesheet.ts';
 import { tabMarks } from './tab-marks.ts';
 import { Unpaired } from './Unpaired.tsx';
@@ -65,6 +66,7 @@ const shell = (page: React.ReactNode) =>
     root.render(
       <StrictMode>
         <ThemeProvider>
+          <WindowStrip />
           <ShellUpdateNotice updates={updates} />
           {page}
         </ThemeProvider>

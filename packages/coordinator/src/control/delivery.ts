@@ -1,3 +1,4 @@
+import { matchedSeq } from '../entries.ts';
 import { entryId, entrySeq } from '../entry-id.ts';
 import { latestOverview } from '../components/overview-card.ts';
 import { recapCalls } from '../components/recap.ts';
@@ -40,6 +41,8 @@ import {
   updateCoordinator,
 } from '../store.ts';
 import type {
+  AgentChoice,
+  QuotaSwitch,
   AttemptVia,
   RouterInterrupt,
   RouterInterruptedContent,
@@ -59,6 +62,7 @@ import {
   type RouterReports,
   textFilesFor,
 } from './router.ts';
+import { type Handoff, onLimit, retryChoice } from './quota-switch.ts';
 import { appendEntry, pendingForRouter } from './thread.ts';
 
 // From an entry to the Router and back (kb/plans/coordinator/coordinator-loop.md「一条 entry 从产生到被处理」
@@ -208,6 +212,8 @@ function startAttempt(
   via: AttemptVia,
   asked: Switched | null = null,
   images: SessionImage[] = retryImages(tx, coordinator.id, batch.n),
+  handoff?: Handoff,
+  choice?: AgentChoice,
 ): void {
   const switched = switchReason(coordinator, via, asked);
   const now = ctx.now();
@@ -226,7 +232,7 @@ function startAttempt(
     ...(via === 'replace' ? { mode: newSessionMode(tx, coordinator, switched) } : {}),
   };
   insertAttempt(tx, { ...attempt, startedAt: now, deviceBoot: boot?.id ?? null });
-  const input = images.length ? { ...attempt, images } : attempt;
+  const input = { ...attempt, choice: handoff?.toModel ?? choice, ...(images.length && { images }) };
   setRouterState(ctx, tx, coordinator.id, 'processing', null);
   const from = via === 'replace' ? lastRouterSession(tx, coordinator.id)?.n : undefined;
   const usedTokens = switched ? ctx.router.describe(tx, coordinator.id)?.usedTokens : null;
@@ -235,8 +241,8 @@ function startAttempt(
   if (delivered) setAttemptInput(tx, attempt, delivered.session, delivered.inputId);
   if (via !== 'replace') return;
   if (coordinator.routerSwitch && delivered) setRouterSwitch(tx, coordinator.id, false);
-  if (switched && delivered && from !== undefined)
-    recordSwitch(ctx, tx, coordinator.id, switched, from, delivered.session, usedTokens);
+  if ((handoff || switched) && delivered && from !== undefined)
+    recordSwitch(ctx, tx, coordinator.id, handoff ?? switched!, from, delivered.session, usedTokens);
 }
 
 /**
@@ -267,12 +273,18 @@ function recordSwitch(
   ctx: Ctx,
   tx: Tx,
   coordinatorId: string,
-  reason: Switched,
+  reason: Switched | Handoff,
   from: number,
   to: number,
   usedTokens: number | null | undefined,
 ) {
-  const content: SessionSwitchedContent = { event: 'session_switched', who: 'router', reason, from, to };
+  const content: SessionSwitchedContent | QuotaSwitch = {
+    event: 'session_switched',
+    who: 'router',
+    from,
+    to,
+    ...(typeof reason === 'string' ? { reason } : { reason: 'usage_limit' as const, ...reason }),
+  };
   if (usedTokens != null) content.usedTokens = usedTokens;
   appendEntry(ctx, tx, coordinatorId, {
     at: ctx.now(),
@@ -311,7 +323,7 @@ export function processingBatch(tx: Tx, coordinatorId: string): BatchRow | undef
  * retry takes a new session whatever the table says (10a「Router 的故障」), and so does the user's switch of
  * a stopped Router. The second row gives way to a planned switch (10a: the user asked, or the tokens).
  */
-export function retry(ctx: Ctx, tx: Tx, coordinator: CoordinatorRow, via?: AttemptVia): RetryWay {
+export function retry(ctx: Ctx, tx: Tx, coordinator: CoordinatorRow, via?: AttemptVia, handoff?: Handoff): RetryWay {
   const batch = processingBatch(tx, coordinator.id);
   if (!batch) throw new Error(`coordinator ${coordinator.id} has no batch in processing`);
   const open = openAttempt(tx, coordinator.id);
@@ -334,7 +346,11 @@ export function retry(ctx: Ctx, tx: Tx, coordinator: CoordinatorRow, via?: Attem
       ? 'replace'
       : (via ?? (same && !planned ? 'deliver' : 'replace'));
   if (open) closeAttempt(tx, open, ctx.now());
-  startAttempt(ctx, tx, coordinator, batch, way, planned);
+  const choice =
+    way === 'replace' && !handoff && !coordinator.routerSwitch && last?.routerSession
+      ? retryChoice(ctx, tx, coordinator.id, last.routerSession)
+      : undefined;
+  startAttempt(ctx, tx, coordinator, batch, way, planned, undefined, handoff, choice);
   return way;
 }
 
@@ -421,6 +437,7 @@ function batchInputs(tx: Tx, coordinatorId: string, which: number | SQL) {
       kind: crdEntries.kind,
       to: crdEntries.to,
       event: sql<string | null>`json_extract(${crdEntries.content}, '$.event')`,
+      btw: sql<number>`json_type(${crdEntries.content}, '$.btw') is not null`,
       role: sql<string | null>`json_extract(${crdEntries.content}, '$.role')`,
       from: crdEntries.from,
       links: crdEntries.links,
@@ -432,7 +449,7 @@ function batchInputs(tx: Tx, coordinatorId: string, which: number | SQL) {
         typeof which === 'number' ? eq(crdEntries.inBatch, which) : which,
       ),
     )
-    .orderBy(asc(crdEntries.seq))
+    .orderBy(typeof which === 'number' ? matchedSeq : asc(crdEntries.seq))
     .all();
 }
 
@@ -575,7 +592,7 @@ function interruptedContent(tx: Tx, { coordinatorId, batch }: AttemptKey): Route
     .select()
     .from(crdEntries)
     .where(and(eq(crdEntries.coordinatorId, coordinatorId), eq(crdEntries.inBatch, batch)))
-    .orderBy(asc(crdEntries.seq))
+    .orderBy(matchedSeq)
     .all();
   for (const { seq, kind, to, expects, content } of entries) {
     if (kind === 'system.event' && content.event === 'router_interrupted') {
@@ -645,6 +662,12 @@ export function failAttempt(ctx: Ctx, tx: Tx, key: AttemptKey, failure: Failure)
     at: ctx.now(),
   });
   if (failure.reason === 'usage_limit') {
+    const row = coordinatorRow(tx, key.coordinatorId)!;
+    const next = onLimit(ctx, tx, row, key, failure);
+    if (next) {
+      retry(ctx, tx, row, 'replace', next === 'requested' ? undefined : next);
+      return;
+    }
     const reason = enter(ctx, tx, key.coordinatorId, 'waiting', failureReason(failure), failure.source);
     if (reason.manual) notifyNeedsUser(ctx, tx, key.coordinatorId, reason, key);
     return;

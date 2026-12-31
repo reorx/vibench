@@ -1,25 +1,17 @@
 import type { CoordinatorWork } from '../../features/coordinator/CoordinatorWorkPage.tsx';
-import type { ProjectChoice } from '../../lib/coordinator-view.ts';
 import type {
   CoordinatorAcceptancePage,
   CoordinatorAcceptancePageResponse,
   CoordinatorEntryVNext,
   CoordinatorMeta,
+  CoordinatorReview,
   CoordinatorRouterMode,
   CoordinatorSummary,
 } from '../../lib/api/types.ts';
-import { flagWaits } from '../../lib/coordinator-flags.ts';
-import type { CoordinatorRow, HomeAttention, HomeTarget, InboxTarget } from '../../lib/coordinator-home.ts';
-import { deputyDecided } from '../../lib/coordinator-question.ts';
 import { flag, idle, itemsOf, routerCall, routerReply, task, userSays, worker, workerReply, working } from './build.ts';
 import {
   demoAdvance,
-  demoEnd,
   demoNext,
-  demoRename,
-  demoReopen,
-  demoRetry,
-  demoSend,
   demoStart,
   done,
   nextSeq,
@@ -36,11 +28,9 @@ import {
   type WorkDemo,
 } from './work-demo.ts';
 
-// The Coordinator home page's story: several Coordinators, the user going between the home page and
-// their work pages. One is going (Issue 全文搜索, the work page's own story), one has its Router stopped
-// and a blocking Flag, one ended yesterday; the user creates a new one in a project and walks it from
-// the first words to an End and a Reopen. The fixture plays the server: it holds every Coordinator,
-// projects the home page's rows from them, and plays each one's steps through the 「演示」 panel.
+// The Coordinators most stories have: one is going (Issue 全文搜索, the work page's own story), one has its Router
+// stopped and a blocking Flag, one ended yesterday. A new one in a project goes from the first words to an End and a
+// Reopen. The fixture plays the server: it holds every Coordinator and plays each one's steps.
 
 type Script = 'search' | 'halted' | 'fresh' | 'none';
 
@@ -53,8 +43,10 @@ export interface DemoCoordinator {
   workerMessages?: boolean;
   /** Whether its quota alerts are on; none: they are. */
   quotaAlerts?: boolean;
-  /** Autopilot as the user set it; none: off, 30 minutes. */
+  /** Autopilot as the user set it; none: off. */
   autopilot?: CoordinatorMeta['autopilot'];
+  /** What the deputy made of the files that wait, by number, and since when work went on without the user. */
+  deputyFiles?: Record<number, Pick<CoordinatorReview, 'deputy' | 'started'>>;
   /** Its notifications are silenced, as `noticeMute` of the summary; none: they are not. */
   noticeMute?: CoordinatorSummary['noticeMute'];
   issueIds?: string[];
@@ -68,6 +60,8 @@ export interface DemoCoordinator {
   createdAt: string;
   script: Script;
   demo: WorkDemo;
+  /** What happens here is stamped with the clock instead of the time the scene was made. */
+  live?: boolean;
   /** The models once chosen; none: both on Sonnet (project.ts). */
   defaults?: CoordinatorMeta['defaults'];
   /** The setting for the next Router session; none: isolated. A session not stamped with its own runs on it. */
@@ -89,152 +83,17 @@ export interface DemoCoordinator {
   routerStartFails?: string;
 }
 
-export interface AppDemo {
-  coordinators: DemoCoordinator[];
-  projects: ProjectChoice[];
-  view: { kind: 'home' } | { kind: 'work'; id: string; focus: HomeTarget | null };
-  created: number;
-}
-
-export const PROJECTS: ProjectChoice[] = [
-  choice('p-vibench', 'vibench', 'Atlas'),
-  choice('p-notes', 'notes-site', 'Atlas'),
-  choice('p-mobile', 'mobile-app', 'Orbit', 'Orbit 离线'),
-];
-
-/** The demo's projects are on two devices, so each row names its own. */
-function choice(id: string, name: string, device: string, unavailable: string | null = null): ProjectChoice {
-  return { id, name, device, path: `~/code/${name}`, note: unavailable ?? device, unavailable };
-}
-
 const t = (hour: number, minute = 0, day = 3) => new Date(Date.UTC(2026, 11, day, hour, minute)).toISOString();
 
-export function appStart(): AppDemo {
+/** Three of them: one going, one whose Router stopped, one that ended. */
+export function appStart(): { coordinators: DemoCoordinator[] } {
   return {
     coordinators: [
       { id: 'c-search', ...VIBENCH_IDS, createdAt: t(7, 0), script: 'search', demo: demoStart() },
       { id: 'c-proc', ...VIBENCH_IDS, createdAt: t(5, 30), script: 'halted', demo: haltedStart() },
       { id: 'c-release', ...VIBENCH_IDS, createdAt: t(2, 0, 2), script: 'none', demo: releaseStart() },
     ],
-    projects: PROJECTS,
-    view: { kind: 'home' },
-    created: 0,
   };
-}
-
-/** The app's clock: the latest of the Coordinators' own. */
-export function appNow(app: AppDemo): Date {
-  return new Date(Math.max(...app.coordinators.map((each) => each.demo.now.getTime())));
-}
-
-export function current(app: AppDemo): DemoCoordinator | null {
-  const view = app.view;
-  return view.kind === 'work' ? (app.coordinators.find((each) => each.id === view.id) ?? null) : null;
-}
-
-/** What the server's list gives the home page, one row per Coordinator. */
-export function appRows(app: AppDemo): CoordinatorRow[] {
-  return app.coordinators.map(({ id, createdAt, demo, autopilot, noticeMute, deputySeenSeq }) => {
-    const work = demo.work;
-    const ended = work.life.state === 'ended';
-    const last = work.entries.reduce<string | null>(
-      (latest, entry) => (!latest || entry.at > latest ? entry.at : latest),
-      null,
-    );
-    const attention: HomeAttention[] = ended
-      ? []
-      : [
-          ...(work.router.state === 'stopped' ? [{ kind: 'router' as const, since: work.router.since }] : []),
-          ...work.flags
-            .filter(flagWaits)
-            .map((each) => ({
-              kind: 'flag' as const,
-              n: each.n,
-              title: each.title,
-              impact: each.impact,
-              since: each.blockingSince ?? each.createdAt,
-            })),
-        ];
-    return {
-      id,
-      title: work.title,
-      project: work.where.project ?? '',
-      state: work.life.state,
-      createdAt,
-      lastActivityAt: last,
-      endedAt: work.life.endedAt,
-      started: work.entries.some((entry) => entry.kind === 'user.message'),
-      working: work.workers.filter((each) => each.status !== 'archived' && each.state?.state === 'working').length,
-      router: work.router,
-      attention,
-      attentionCount: attention.length,
-      autopilot: autopilot?.on ?? false,
-      noticeMute: noticeMute ?? null,
-      deputyUnseen: deputyDecided(work.questions, deputySeenSeq ?? null).questions.length,
-    };
-  });
-}
-
-export function appHome(app: AppDemo): AppDemo {
-  return { ...app, view: { kind: 'home' } };
-}
-
-export function appOpen(app: AppDemo, id: string, target: InboxTarget | null = null): AppDemo {
-  return { ...app, view: { kind: 'work', id, focus: target?.kind === 'review' ? null : target } };
-}
-
-/** POST /api/coordinators in a project: an empty Coordinator, straight into its work page. */
-export function appCreate(app: AppDemo, projectId: string): AppDemo {
-  const project = app.projects.find((each) => each.id === projectId)!;
-  const now = appNow(app);
-  const id = `c-new-${app.created + 1}`;
-  const where = { project: project.name, device: project.device, cwd: project.path };
-  const record = freshCoordinator(id, projectId, 'dev_local', where, now);
-  return {
-    ...app,
-    created: app.created + 1,
-    coordinators: [...app.coordinators, record],
-    view: { kind: 'work', id, focus: null },
-  };
-}
-
-/** Changes the Coordinator open now. */
-function appUpdate(app: AppDemo, change: (demo: WorkDemo) => WorkDemo): AppDemo {
-  const open = current(app);
-  if (!open) return app;
-  return {
-    ...app,
-    coordinators: app.coordinators.map((each) => (each === open ? { ...each, demo: change(each.demo) } : each)),
-  };
-}
-
-/**
- * POST /api/coordinators/:id/messages: lands in the Coordinator it was sent from, whichever page is
- * open by then (a held receipt may be let go from the home page or another Coordinator).
- */
-export function appSend(app: AppDemo, id: string, text: string, sendId?: string): AppDemo {
-  return {
-    ...app,
-    coordinators: app.coordinators.map((each) =>
-      each.id === id ? { ...each, demo: demoSend(each.demo, text, [], [], [], sendId) } : each,
-    ),
-  };
-}
-
-export const appRename = (app: AppDemo, text: string) => appUpdate(app, (demo) => demoRename(demo, text));
-export const appEnd = (app: AppDemo) => appUpdate(app, demoEnd);
-export const appReopen = (app: AppDemo) => appUpdate(app, demoReopen);
-export const appRetry = (app: AppDemo) => appUpdate(app, demoRetry);
-
-export function appNext(app: AppDemo): string | null {
-  const open = current(app);
-  return open ? recordNext(open) : null;
-}
-
-export function appAdvance(app: AppDemo): AppDemo {
-  const open = current(app);
-  if (!open || appNext(app) === null) return app;
-  return appUpdate(app, recordAdvance(open.script));
 }
 
 // A new Coordinator in notes-site: the user asks for a small feature, the Router names it and adds a

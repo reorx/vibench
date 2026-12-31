@@ -87,6 +87,14 @@ export function workerGroups<W extends WorkerStanding & Pick<WorkerView, 'pinned
   ].filter((group) => group.workers.length > 0);
 }
 
+const FIRST: Partial<Record<WorkerKey, number>> = { waiting_user: 0, error: 1, working: 2 };
+
+/** The Workers in place, for a narrow column of icons: who waits for the user, then errors, then who works. */
+export function railWorkers<W extends WorkerStanding>(workers: readonly W[]): W[] {
+  const place = (worker: W) => FIRST[workerKey(worker)] ?? 3;
+  return workers.filter((worker) => worker.status !== 'archived').sort((a, b) => place(a) - place(b));
+}
+
 /** Tasks in its hands: given to it and not over yet. */
 export function workerTasks(name: string, tasks: readonly CoordinatorTaskVNext[]): CoordinatorTaskVNext[] {
   return tasks.filter((task) => task.workers.includes(name) && task.status !== 'done' && task.status !== 'dropped');
@@ -232,6 +240,17 @@ export interface WorkerRetryLine {
   retrying: SessionRetry;
 }
 
+/** What a Worker waits for that no person has to do: 「等额度，14:00 恢复」; null when it waits for nothing of the kind. */
+export function systemWait(state: WorkerView['state']): string | null {
+  if (state?.state !== 'waiting_system') return null;
+  const { reason } = state;
+  if (reason.kind === 'usage_limit') {
+    const at = reason.continueAt ?? reason.resetsAt;
+    return at ? `等额度，${formatClock(at)} 恢复` : '等额度';
+  }
+  return reason.kind === 'device_offline' ? '等设备上线' : 'Claude 暂停中';
+}
+
 /**
  * The second line of a Worker's row, the first that applies: the open Question asked for it, a talk with the
  * user not handed back, what it submitted that waits to be reviewed, why it waits for the system, why it failed,
@@ -264,14 +283,8 @@ export function workerLine(
     return '你已接管，等你接着说';
   if (review && worker.status !== 'archived' && state?.state === 'waiting_user' && state.waitingFor === 'review')
     return review;
-  if (worker.status !== 'archived' && state?.state === 'waiting_system') {
-    const reason = state.reason;
-    if (reason.kind === 'usage_limit') {
-      const at = reason.continueAt ?? reason.resetsAt;
-      return at ? `等额度，${formatClock(at)} 恢复` : '等额度';
-    }
-    return reason.kind === 'device_offline' ? '等设备上线' : 'Claude 暂停中';
-  }
+  const waits = worker.status === 'archived' ? null : systemWait(state);
+  if (waits) return waits;
   // Failed too many times in a row: said before any other error, the program no longer starts it.
   if (worker.status !== 'archived' && worker.failing) return `连着失败 ${worker.failStreak} 次，已停止自动拉起`;
   if (worker.status !== 'archived' && state?.state === 'error') return errorText(state.reason);
@@ -352,7 +365,7 @@ function switchFeedback(worker: WorkerView) {
     case 'dead':
       return { notice: '原会话不能用了，下一条消息会进入新会话。', request: '' };
     case 'moved':
-      return { notice: 'Project 换了文件夹，下一条消息会进入新会话。', request: '' };
+      return { notice: '项目换了文件夹，下一条消息会进入新会话。', request: '' };
     case 'cache_expired':
       return { notice: '缓存已过期，下一条消息会进入新会话。', request: '' };
     case 'tokens':
@@ -463,8 +476,8 @@ export function flagRows(flags: readonly CoordinatorFlag[]): CoordinatorFlag[] {
 
 /**
  * What an input in a Worker's session says besides its words: the user's own (no `origin`: said in the session
- * or with `@name`), under the bubble; the brief of a new session, the hand-back's request and the wait check, the
- * program's, above it. The Router's and the first input go unmarked.
+ * or with `@name`), under the bubble; the brief of a new session, the hand-back's request, the wait check and what was
+ * asked on the side, the program's, above it. The Router's and the first input go unmarked.
  */
 export function workerInputNote(
   item: Pick<UserMessageItem, 'origin'>,
@@ -475,7 +488,8 @@ export function workerInputNote(
     item.origin === 'coordinator_handback' ||
     item.origin === 'coordinator_worker' ||
     item.origin === 'coordinator_wait_check' ||
-    item.origin === 'coordinator_questions'
+    item.origin === 'coordinator_questions' ||
+    item.origin === 'coordinator_btw'
   )
     return { text: serverMessageLine(item.origin, 'delivered'), place: 'above' };
   return null;
@@ -572,4 +586,23 @@ function brokeWords(item: Item): string | null {
   if (item.kind !== 'turn_end') return null;
   const { outcome, errorText } = item as TurnEndItem;
   return brokenTurnWords(outcome, errorText ?? null);
+}
+
+/** The preamble can change. Undelivered words may instead be included inside the next session's brief. */
+export function peerItem(entry: { at: string; content: { text: string } }, items: readonly Item[]) {
+  let best: Item | undefined;
+  let exact = false;
+  let distance = Infinity;
+  const text = entry.content.text;
+  for (const item of items) {
+    if (item.kind !== 'user_message' || typeof item.text !== 'string' || !item.text.includes(text)) continue;
+    const ends = item.text.endsWith('\n' + text);
+    const delta = Math.abs(Date.parse(item.createdAt) - Date.parse(entry.at));
+    if ((ends && !exact) || (ends === exact && delta < distance)) {
+      best = item;
+      exact = ends;
+      distance = delta;
+    }
+  }
+  return best;
 }

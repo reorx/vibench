@@ -1,5 +1,6 @@
+import { matchedKind, matchedSeq } from '../entries.ts';
 import { displayArgs } from './call-args.ts';
-import { and, asc, desc, eq, isNotNull, lt, min, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, isNotNull, lt, type SQL, sql } from 'drizzle-orm';
 import { composeDoneCalls, deviceRestarted, type RouterDoneCall } from '@vibench/prompts';
 import type { DeviceBoot, Tx } from '../host.ts';
 import { type BatchRow, type CoordinatorRow, crdBatchAttempts, crdEntries, crdRouterSessions } from '../schema.ts';
@@ -14,7 +15,7 @@ import type { AttemptVia, RouterCallContent } from '../types.ts';
 function batchStart(tx: Tx, coordinatorId: string, batch: number): number | undefined {
   return (
     tx
-      .select({ seq: min(crdEntries.seq) })
+      .select({ seq: sql<number | null>`min(${matchedSeq})` })
       .from(crdEntries)
       .where(and(eq(crdEntries.coordinatorId, coordinatorId), eq(crdEntries.inBatch, batch)))
       .get()?.seq ?? undefined
@@ -33,11 +34,11 @@ export function doneCalls(tx: Tx, coordinatorId: string, batch: number): (Router
       and(
         eq(crdEntries.coordinatorId, coordinatorId),
         eq(crdEntries.byBatch, batch),
-        eq(crdEntries.kind, 'router.call'),
+        eq(matchedKind, 'router.call'),
         eq(crdEntries.rejected, false),
       ),
     )
-    .orderBy(asc(crdEntries.seq))
+    .orderBy(matchedSeq)
     .all()
     .flatMap((entry) => {
       const content = entry.content as unknown as RouterCallContent;

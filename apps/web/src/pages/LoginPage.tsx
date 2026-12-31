@@ -31,7 +31,7 @@ import { useThroughRestart } from '@/features/update/use-through-restart.ts';
 import { ApiError, OutcomeUnknownError } from '@/lib/api/client.ts';
 import type { User } from '@/lib/api/types.ts';
 import { formatWait, nextPathFrom } from '@/lib/auth-redirect.ts';
-import { forgetUnknownPasskey, passkeyFailure } from '@/lib/passkey.ts';
+import { forgetUnknownPasskey, passkeyFailure, passkeySiteMismatch } from '@/lib/passkey.ts';
 import { queryKeys } from '@/lib/query-keys.ts';
 import type { ConnectionState } from '@/lib/tunnel/connection.ts';
 import { loginWait } from '@/lib/tunnel/connection-notice.ts';
@@ -148,7 +148,7 @@ function LoginFrame({ children }: { children: ReactNode }) {
           <ShellUpdateBanner />
         </TopBanners>
       </UpdateScope>
-      <main className="mx-auto flex min-h-dvh w-full max-w-sm flex-col justify-center px-5 py-10">
+      <main className="mx-auto flex min-h-[calc(100dvh-var(--win-h))] w-full max-w-sm flex-col justify-center px-5 py-10">
         <div className="mb-10">
           <Wordmark />
           <p className="mt-4 text-[0.9375rem] leading-relaxed text-muted-foreground">
@@ -210,6 +210,7 @@ function PasskeyLogin() {
 
   const error = login.error;
   const failure = error ? passkeyFailure(error) : undefined;
+  const siteMismatch = hosted.connection && passkeySiteMismatch(error);
   const hostName = hosted.connection?.state.hostName ?? '这台 Mac';
   // Pressed while the Mac was offline: said as when it can log in, and gone once the connection is back.
   const wait = refused(error) && connection ? loginWait(connection) : undefined;
@@ -229,10 +230,21 @@ function PasskeyLogin() {
           <KeyRound />
           {login.isPending ? '验证中…' : '用通行密钥登录'}
         </Button>
-        <p className="text-[0.8125rem] leading-relaxed text-muted-foreground">
-          这台设备上没有能用的通行密钥（例如在 Mac 上删掉了）？断开这台主机，再用 Mac
-          账号页「连接新设备」生成的配对链接重新配对。
-        </p>
+        {siteMismatch ? (
+          <CautionBox>
+            <div role="alert">
+              <p className="font-semibold">这台 Mac 用的是另一个登录站点</p>
+              <p>
+                原来的通行密钥在这里不能用。请点「断开这台主机」，再到 Mac 的账号页点「连接新设备」，用新链接重新配对。
+              </p>
+            </div>
+          </CautionBox>
+        ) : (
+          <p className="text-[0.8125rem] leading-relaxed text-muted-foreground">
+            这台设备上没有能用的通行密钥（例如在 Mac 上删掉了）？断开这台主机，再用 Mac
+            账号页「连接新设备」生成的配对链接重新配对。
+          </p>
+        )}
         {hosted.connection && (
           <Button type="button" variant="secondary" size="lg" className="w-full" onClick={() => setDisconnecting(true)}>
             <Link2Off />
@@ -266,7 +278,7 @@ function PasskeyLogin() {
           </p>
           <p>请求途中和 Mac 的连接断了，会自动重新连上。再点一次「用通行密钥登录」。</p>
         </CautionBox>
-      ) : error && failure !== 'cancelled' ? (
+      ) : error && failure !== 'cancelled' && !siteMismatch ? (
         <ApiFault error={error} />
       ) : null}
     </div>

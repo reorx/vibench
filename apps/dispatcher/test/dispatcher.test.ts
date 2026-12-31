@@ -632,6 +632,21 @@ function expectError(result: Result, code: string) {
 }
 
 describe('建立连接', () => {
+  it('reports download failure until a compatible welcome clears the marker', async () => {
+    const stateDir = mkdtempSync(join(tmp, 'update-'));
+    const path = join(stateDir, 'self-update-backoff.json');
+    writeFileSync(path, JSON.stringify({ attemptedAt: Date.now(), failed: 'direct' }));
+    const { server } = setup({
+      config: { stateDir, autoUpdate: true, claudeProxy: 'http://user:SECRET@localhost:8888' },
+    });
+    await handshake(server);
+    expect(server.hellos[0]!.dispatcher).toMatchObject({
+      downloadFailed: 'direct',
+      claudeProxy: 'http://localhost:8888',
+    });
+    expect(existsSync(path)).toBe(false);
+  });
+
   it('连接时带上密钥，第一条消息是 hello，报告身份、协议版本和 claude', async () => {
     const { server } = setup({ config: { claudePath: fakeClaude } });
     await handshake(server);

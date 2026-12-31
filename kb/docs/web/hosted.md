@@ -1,6 +1,6 @@
 ---
 created: 2026-11-04
-updated: 2026-12-25
+updated: 2026-12-30
 tags:
   - web
   - hosted
@@ -106,7 +106,7 @@ tags:
 - 主机发的推送内容和它要打开的地址（`apps/web/test/fixtures/old-pushes.json`）。
 - 页面沙箱的消息（`lib/page-sandbox.ts`）：壳总是最新的，框它的网页可以是旧的。
 
-登录后，Deck 首页和手机列表读取主机的 `GET /api/update`。手机和电脑上都能下载、重启更新（接口见 [server-api](../server-api.md)「稳定版更新」，几处提示见 [home-and-projects.md](home-and-projects.md)「更新 Vibench 的几处提示」）。重启时由更新的那一条写「正在更新到 1.4.0，马上自动连上」，换网页照上面的流程，不另外刷新。终端命令 `~/.vibench/bin/vibench upgrade` 一直留在面板里。网页不直接请求发布清单。
+登录后，首页和手机列表读取主机的 `GET /api/update`。手机和电脑上都能下载、重启更新（接口见 [server-api](../server-api.md)「稳定版更新」，几处提示见 [home-and-projects.md](home-and-projects.md)「更新 Vibench 的几处提示」）。重启时由更新的那一条写「正在更新到 1.4.0，马上自动连上」，换网页照上面的流程，不另外刷新。终端命令 `~/.vibench/bin/vibench upgrade` 一直留在面板里。网页不直接请求发布清单。
 
 配对和已配对的提示共用 `upgradeNotice`。版本和构建号折叠在「详细信息」。版本不同时，已配对的前台页面每 30 秒重新核对一次，用户也可以手动检查。站上没有配套的网页时，配对页要在 Mac 更新后用新的链接。
 
@@ -145,6 +145,7 @@ tags:
 - **两路合成一条**：隧道断着时推送一定也断着，只说隧道那条。隧道回来后推送通道从那时起算 2 秒，期间照旧显示「正在重新连接…」；已经放弃、在等 5 秒重试的推送通道当即重连。版本不一致时不提示推送通道。
 - **浏览器说没网了**（`offline` 事件）：隧道还没发觉时也按「正在重新连接…」提示；网回来时换一次握手（`online` 之前没说过没网的只催一次重试）。这次握手会结束旧隧道上没回完的请求，写操作按「结果未确认」处理。
 - **浮层在哪**：有顶栏时在顶栏下方；没有顶栏的页面（Workbench、Coordinator 两页、登录页）窗口顶端多一道同色细线，浮层在栏头下方，Workbench 因为 Issue 栏头部有两行，再低一些。手机上的 Coordinator 工作页显示连接提示卡片时隐藏细线，收起卡片后连接仍异常才显示细线。「结果未确认」不影响细线。
+- **灰色细线：手机的列表正在获取**。只在手机的 Coordinators 和待处理两份列表上（`features/sidebar/FetchingLine.tsx`）。离开超过 10 秒再切回来，列表还是离开前读到的（`dataUpdatedAt` 早于 `presence` 的 `quietFrom`）、又正在读时，窗口顶端走一条灰线，和连接的细线同一个位置，也不占高度。等满 0.4 秒才出现，读到或没读到都消失；连接的细线在时、Vibench 正在更新时不画，所以两条不会一起出现。平时在后台重读不出现。判断是 `lib/sidebar-list.ts` 的 `readingAgain`。
 - **登录页**已经写着「…后才能登录」时不再叠一条黄色浮层；红色的和「结果未确认」照常。
 - **菜单和连接页**：新版菜单在「存储」下方显示「连接方式」，本机写「本机访问」，托管页面写主机名、直连或经中转和已测得的延迟。异常时改为「连接状态」和具体原因。Signal Box 保留第一行的「经中转 · 已连接」「直连 · 已连接」或「本机入口」。两版都可点进各自的连接页。连接页托管时有连接方式（「中转 | 直连」的切换，见「连接方式与直连」）、主机、状态和持续时间、延迟（每 20 秒一次 ping 的往返时间，新隧道回过 ping 之前写「测量中」）、这次打开以来重连几次和最近一次的时间与原因、推送通道、版本，断着时有「现在重试」。浏览器或隧道先发现断线都计一次，重试只更新这一笔的原因。回到前台时主动换握手成功和匿名隧道空闲被中转关掉不计数。
 - **连接页上安装 App**：两种入口的连接页下面都有「安装 App」和「在手机或另一台电脑上用」，和设置向导第 7 步是同样的组件（`features/setup-guide/InstallApp.tsx`、`OtherDevices.tsx`）。这个浏览器该看到哪种做法由 `lib/app-install.ts` 判断。浏览器的安装事件早于页面渲染，两个 `main.tsx` 都要先调 `appInstall.listen()` 再渲染（`app/install-prompt.ts`）。托管页面装的是当前这台设备上的 App，不报给 Server。
@@ -182,10 +183,11 @@ tags:
   - 壳加载好后向本站的源报 `ready`。页面只认来源是沙箱站点、`event.source` 是这个框的消息；这时经隧道把 HTML 读成文本（`PreviewLoader.acquireDocument`，同样最多 10 MB，片段补好外壳），发一条 `render`。壳创建一次性 Blob URL，交给 `sandbox="allow-scripts"` 的内层框，加载后撤销 URL。页面可以用 `pushState` 和 `replaceState` 改 hash，不能按目录加载相对路径资源。Coordinator 的 Artifact 带了文件时（`artifact-bundles.md`），读页面的同时经隧道读它用到的同组文件，图片、字体写成 `data:`，样式和脚本写进页面（`lib/artifact-bundle.ts` 的 `inlinePage`），页面和这些文件合起来最多 10 MB；壳和消息都不变。壳建好框就回 `rendered`；在这之前框不显示，盖着「读取中」的占位。
   - 消息都带 `v: 1`，版本不认识的壳不渲染，页面收到别的版本当作打不开。壳只认本站的源、而且是框住它的那个窗口发来的 `render`，只渲染一次，之后的一律不理；本站的源写死在 `frame.js` 里，不从地址或消息里取。别的网站框不住壳（`frame-ancestors`），壳根本不加载。
   - 内层框是不透明的源：脚本照跑，能从白名单 CDN 加载、用 Google Fonts，但读不到壳和本站的页面、存储，不能连网，不能把顶层页面导航走，也不能弹新窗口；它伪造的消息来源是 `null`，两边都不理。
-  - **标注**：Coordinator 的查看器发的 HTML 末尾带标注脚本（`@vibench/connection/mark-document` 的 `withMarks`，本机的 `?view=mark` 加的是同一段）。渲染好以后，壳在页面和本站之间转发标注的消息：页面说的包成 `mark`，本站说的包成 `marks`，两边都用 `@vibench/connection/page-marks` 校验一遍，别的一律不转。消息的版本仍是 1：旧的壳不转，页面就一直没说能标注，按钮点不了。没有沙箱站点的构建和超过 10 MB 的页面没有「标注」。
+  - **标注**：Coordinator 的查看器发的 HTML 在 doctype 之后带标注脚本，允许脚本的 `srcdoc` 在加载前也会带上它（`@vibench/connection/mark-document` 的 `withMarks`，本机的 `?view=mark` 加的是同一段）。渲染好以后，壳在页面和本站之间转发标注的消息：页面说的包成 `mark`，本站说的包成 `marks`，两边都用 `@vibench/connection/page-marks` 校验一遍，别的一律不转。消息的版本仍是 1：旧的壳不转，页面就一直没说能标注，按钮点不了。没有沙箱站点的构建和超过 10 MB 的页面没有「标注」。
   - 8 秒内壳没有报 `ready`（沙箱站点被拦截、断网、DNS 不通），或者报了别的版本，查看器显示「页面沙箱打不开」，有「再试一次」（重新加载壳）和「下载」。经隧道读文本的时间不算在这 8 秒里：读不到、超过 10 MB 照前面的说法。
   - 构建没有沙箱站点时，`sandboxDocument` 在 doctype 后面加上面那条 CSP，在不跑脚本的隔离框里显示：靠脚本渲染的设计稿是空白，Google Fonts 回退成系统字体，框上方写明脚本不会运行。
   - 故事里没有托管页面，沙箱的两层框由构建的浏览器检查（`apps/web/test/build/hosted-build.test.ts`，Chromium 和 WebKit）和 e2e 验。
+- **Coordinator 查看器里看过的文件留着**（[方案](../../plans/2026-12-30-artifact-switch/index.md)）：换文件时壳和内层框只是藏起来，切回来不再经隧道读。读进来的文本和 `blob:` 跟着那一份，它被挤出去（电脑 6 份、手机 3 份）或查看器关掉时才放掉。还没读完就切走的接着读，切回来才把 `render` 发给壳，免得页面在看不见的框里按 0 宽排版。
 - **plan 里的内嵌预览经壳拿页面的尺寸**（`kb/plans/2026-11-14-plan-artifact-links/inline-preview.md`）：预览框里的页面不滚动，框要改到和页面一样高，而页面在内层框里，尺寸只能由它自己报上来。
   - 内嵌预览在发 `render` 之前，先用 `embedDocument`（`@vibench/connection/artifact-page`，本机的 `?view=embed` 用的是同一个函数）处理读到的文本：去掉页面自带的 CSP 和 refresh meta，在末尾追加一段量尺寸的脚本。读取还是 `acquireDocument` 那一次，和放大查看共用；放大查看发的是没加脚本的文本。
   - 脚本在 `load` 时、页面变尺寸时、框改尺寸时向父窗口（也就是壳）发 `{vibenchPageSize: {w, h, vw, vh}}`：页面的宽高和当时视口的宽高，单位是 CSS 像素。框每改一次都会带着新视口报一次，页面高度没变也报。
@@ -235,7 +237,7 @@ tags:
 
 - 构建：`apps/web/build/web-build.ts`、`apps/web/vite.config.ts`；页面知道自己是哪种构建靠 `apps/web/src/lib/web-build.ts`。产物的真实检查在 `apps/web/test/build/`。
 - 入口和没配对时的页面：`apps/web/src/hosted/`；配对：`apps/web/src/lib/pairing/`；应用接上隧道：`apps/web/src/app/hosted-app.tsx`。
-- 隧道、凭据、标签页、连接状态、连接方式（`path.ts`）、预览和下载：`apps/web/src/lib/tunnel/`；本地网络权限和问主机的直连地址在 `apps/web/src/app/direct-path.ts`；连接状态的界面在 `apps/web/src/app/ConnectionGate.tsx`（整页）、`apps/web/src/app/ConnectionSignals.tsx`（浮层、细线）和 `apps/web/src/pages/ConnectionPage.tsx`；合成规则 `apps/web/src/lib/connection-signal.ts`，浏览器的网络和前后台事件 `apps/web/src/lib/page-presence.ts`；托管页面的文件在 `apps/web/src/features/files/hosted-files.tsx`；下载的另一半在 `apps/web/sw/download.ts`。
+- 隧道、凭据、标签页、连接状态、连接方式（`path.ts`）、预览和下载：`apps/web/src/lib/tunnel/`；本地网络权限和问主机的直连地址在 `apps/web/src/app/direct-path.ts`；连接状态的界面在 `apps/web/src/app/ConnectionGate.tsx`（整页）、`apps/web/src/app/ConnectionSignals.tsx`（浮层、细线）、`apps/web/src/features/sidebar/FetchingLine.tsx`（手机列表的灰线）和 `apps/web/src/pages/ConnectionPage.tsx`；合成规则 `apps/web/src/lib/connection-signal.ts`，浏览器的网络和前后台事件 `apps/web/src/lib/page-presence.ts`；托管页面的文件在 `apps/web/src/features/files/hosted-files.tsx`；下载的另一半在 `apps/web/sw/download.ts`。
 - 页面沙箱：壳 `apps/web/sandbox/`（`frame.html`、`frame.ts`），打包和写进 `sandbox/` 的是 `apps/web/build/sandbox-shell.ts`，CSP 在 `apps/web/build/web-build.ts` 的 `sandboxCsp`；页面一侧的消息和时限 `apps/web/src/lib/page-sandbox.ts`（壳转发尺寸的判断 `relayedSize` 也在这里），界面是 `hosted-files.tsx` 的 `SandboxedPage`（查看器）和 `SandboxedEmbed`（plan 里的内嵌预览，只有框，由 `features/artifact-embed/` 摆放），两者共用 `useSandboxView`；规格 `kb/plans/2026-11-10-design-session-artifact-pages.md`「C 期」。内嵌预览的框怎么跟着尺寸改：`apps/web/src/lib/embed-size.ts`。
 - 退出登录：`apps/web/src/app/use-logout.ts`。
 - 网页跟着 Mac 换：`apps/web/src/lib/connection/page-change.ts`、`reload.ts`、`version-control.ts`，配对页在 `apps/web/src/lib/pairing/flow.ts`；浏览器里的检查 `apps/web/test/build/page-change.test.ts`，连真实 Server 的 `apps/e2e/test/hosted.test.ts`「16 · versions」。

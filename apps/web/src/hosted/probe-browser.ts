@@ -14,7 +14,7 @@ import {
   type UsedPasskey,
   verifyAssertion,
 } from '@/lib/probe.ts';
-import { isStandalone } from './device.ts';
+import { inAppWindow } from '@/lib/app-window.ts';
 
 // The probe page's browser (lib/probe.ts says what it means): WebAuthn on this domain, this page's
 // own service worker and push subscription, the clipboard. Nothing goes to a server: the challenge
@@ -73,7 +73,7 @@ export function browserProbe(): ProbeBrowser {
       rpId: window.location.hostname,
       userAgent: navigator.userAgent,
       maxTouchPoints: navigator.maxTouchPoints,
-      standalone: isStandalone(),
+      standalone: inAppWindow(),
       webauthn: typeof PublicKeyCredential !== 'undefined' && 'credentials' in navigator,
       push: 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window,
     }),

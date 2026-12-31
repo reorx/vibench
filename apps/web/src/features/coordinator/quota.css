@@ -18,6 +18,10 @@
 .crd .q.stale .arc { opacity: 0.4; }
 .crd .q.stale .mk { opacity: 0.45; }
 .crd.mobile .qt { justify-content: center; min-width: 38px; height: 38px; padding: 0 6px; gap: 8px; margin-left: 4px; }
+/* On the desktop page as the head's other buttons (work-rails.css); the rings larger than its icons, for the mark in them. */
+.crd[data-rails] .qt { gap: 12px; height: var(--sb-box); padding: 0 var(--sb-in); border-radius: 7px; }
+.crd[data-rails] .q { gap: var(--sb-in); }
+.crd[data-rails] .qt .q > svg { width: 24px; height: 24px; }
 /* The phone: the marks and rings alone. What warns colours the mark too, as no number says it. */
 .crd.mobile .q .n { display: none; }
 .crd.mobile .q:is(.low, .out) .mk { fill: currentColor; }
@@ -27,15 +31,8 @@
 }
 /* Three agents and no room: the rings alone, but for a number that warns. */
 @container thread-head (max-width: 420px) {
-  .crd .qt[data-many] { gap: 5px; }
+  .crd .qt.qt[data-many] { gap: 5px; }
   .crd .qt[data-many] .q:not(.low, .out) .n { display: none; }
-}
-/* The middle column of a 1024 window (302px). */
-@container thread-head (max-width: 340px) {
-  .crd:not(.mobile) .qt { gap: 7px; padding: 0 4px; }
-  .crd:not(.mobile) .q { gap: 3px; }
-  .crd:not(.mobile) .q .n { font-size: 12.5px; }
-  .crd:not(.mobile) .q > svg:not(.mk) { width: 24px; height: 24px; }
 }
 
 /* The panel: over the page by the button, on the phone a layer under the head. */

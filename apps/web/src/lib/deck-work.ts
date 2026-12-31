@@ -1,4 +1,5 @@
-import type { CoordinatorDetail, CoordinatorSummary, DeckAttentionRow, DeckCoordinatorRow } from './api/types.ts';
+import { flagWaits } from './coordinator-flags.ts';
+import type { CoordinatorDetail, DeckAttentionRow, DeckCoordinatorRow } from './api/types.ts';
 import { autopilotMarks, homeAgo, homeIndicator, routerWaitTitle, type HomeTarget } from './coordinator-home.ts';
 import {
   answerRange,
@@ -29,16 +30,12 @@ export function workSearch(
   },
 ) {
   const next = new URLSearchParams(search);
-  for (const key of ['question', 'flag', 'focus', 'reply']) next.delete(key);
+  for (const key of ['question', 'flag', 'focus', 'reply', 'turn']) next.delete(key);
   for (const [key, value] of Object.entries(change)) {
     if (value == null) next.delete(key);
     else next.set(key, String(value));
   }
   return [next, { state, replace: true, preventScrollReset: true }] as const;
-}
-
-export function otherAttention(rows: readonly CoordinatorSummary[], id: string) {
-  return rows.reduce((n, row) => (row.id !== id && row.state === 'open' ? n + row.attentionCount : n), 0);
 }
 
 export interface FocusState {
@@ -77,7 +74,7 @@ function flagFocus(flag: CoordinatorDetail['flags'][number] | undefined, ended: 
   const id = `F${flag.n}`;
   if (flag.status !== 'open') return handled(`${id} 已经关闭了`);
   if (flag.reported) return handled(`${id} 已经报告处理了`);
-  if (!flag.blocking) return handled(`${id} 已经不挡着工作了`);
+  if (!flagWaits(flag)) return handled(`${id} 现在不用你处理了`);
   return ended ? handled(`Coordinator 已经结束了，${id} 不用再处理`) : WAITS;
 }
 
@@ -138,76 +135,18 @@ export function attentionItem(row: DeckAttentionRow) {
   }
 }
 
-/** The rows a list keeps where they are after one was ended or opened again from it. */
-export interface KeptRows {
-  /** The open rows as they stood. */
-  order: readonly string[];
-  /**
-   * The rows this list ended or opened again, by id: the state that made, until what is read says the same;
-   * null from there on, when the row is drawn as read and only keeps its place.
-   */
-  state: Readonly<Record<string, 'open' | 'ended' | null>>;
-  /** When the last of them was changed, in milliseconds. */
-  at: number;
+/** Freeze membership and position only. A vanished item keeps the link it had. */
+export function holdRows<T>(
+  held: readonly T[] | undefined,
+  rows: readonly T[],
+  key: (row: T) => string | number,
+): readonly T[] {
+  if (!held) return rows;
+  const live = new Map(rows.map((row) => [key(row), row]));
+  return held.map((row) => live.get(key(row)) ?? row);
 }
 
-type ListRow = Pick<DeckCoordinatorRow, 'id' | 'state'>;
-
-/** How long the rows stay at least after the last change. */
-const KEPT_MS = 3000;
-
-/**
- * The two groups of the list, each row with the state it is drawn in. With `kept`, a row ended here stays
- * among the open ones and none of them moves; one the list did not have then comes first.
- */
-export function coordinatorLists<T extends ListRow>(rows: readonly T[], kept: KeptRows | null) {
-  if (!kept)
-    return { open: rows.filter((row) => row.state === 'open'), ended: rows.filter((row) => row.state === 'ended') };
-  const stays = (row: T) => Object.hasOwn(kept.state, row.id);
-  const place = new Map(kept.order.map((id, at) => [id, at]));
-  const open = rows
-    .filter((row) => stays(row) || row.state === 'open')
-    .map((row) => {
-      const state = stays(row) ? kept.state[row.id] : null;
-      return state && state !== row.state ? { ...row, state } : row;
-    })
-    .sort((a, b) => (place.get(a.id) ?? -1) - (place.get(b.id) ?? -1));
-  return { open, ended: rows.filter((row) => !stays(row) && row.state === 'ended') };
-}
-
-/**
- * `kept` once `rows` is read: a row it now says the same of is drawn as read from here on, or one opened
- * again on another page would stay ended here. The same object when nothing changed.
- */
-export function caughtUp(kept: KeptRows, rows: readonly ListRow[]): KeptRows {
-  const read = new Map(rows.map((row) => [row.id, row.state]));
-  const done = Object.keys(kept.state).filter(
-    (id) => kept.state[id] !== null && (!read.has(id) || read.get(id) === kept.state[id]),
-  );
-  if (done.length === 0) return kept;
-  return { ...kept, state: { ...kept.state, ...Object.fromEntries(done.map((id) => [id, null])) } };
-}
-
-/** Whether the rows kept in place can go where they belong now. */
-export function mayRelease(
-  kept: KeptRows,
-  {
-    now,
-    inside,
-    busy,
-  }: {
-    now: number;
-    /** The pointer is over the list, or the keyboard is in it. */
-    inside: boolean;
-    /** A menu or a confirmation is open, or a request is on its way. */
-    busy: boolean;
-  },
-): boolean {
-  return now - kept.at >= KEPT_MS && !inside && !busy && Object.values(kept.state).every((state) => state === null);
-}
-
-/** `justEnded`: ended from this list and still in its place there. */
-export function coordinatorLine(row: DeckCoordinatorRow, now: Date, justEnded = false) {
+export function coordinatorLine(row: DeckCoordinatorRow, now: Date) {
   const ended = row.state === 'ended';
   const router = row.routerNeedsUser ? routerWaitTitle(row.router) : null;
   return {
@@ -215,9 +154,7 @@ export function coordinatorLine(row: DeckCoordinatorRow, now: Date, justEnded = 
     tags: row.issues.map((i) => '#' + i.number).join(' '),
     ago: homeAgo(row.lastActivityAt ?? row.createdAt, now),
     line:
-      ended && justEnded
-        ? '刚刚结束'
-        : ended && row.endedAt
+      ended && row.endedAt
           ? dayLabel(new Date(row.endedAt), now) + ' ' + formatClock(row.endedAt) + ' 结束'
           : row.workingWorkerCount
             ? row.workingWorkerCount + ' 个在工作'

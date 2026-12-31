@@ -38,7 +38,7 @@ describe('announce-check.ts', { concurrency: 4 }, () => {
     assert.match(summary, /## Vibench 1\.1\.0 可以公布/);
     assert.equal(summary.match(/\| 通过 \|/g)?.length, 5);
     f.served.capacity = '{"state":"full"}';
-    assert.match((await f.check()).summary, /名额已满/);
+    assert.match((await f.check()).summary, /名额已满，暂停新申请/);
   });
 
   const failures: [string, (f: World) => void, RegExp][] = [

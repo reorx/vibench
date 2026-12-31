@@ -1,4 +1,4 @@
-import { and, desc, eq, isNotNull, lte, ne } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, lte } from 'drizzle-orm';
 import {
   type Ctx,
   inputIdOf,
@@ -59,7 +59,13 @@ export function settleDue(ctx: Ctx, tx: Tx, now: string): string[] {
   const due = tx
     .select()
     .from(asSessions)
-    .where(and(ne(asSessions.status, 'ended'), isNotNull(asSessions.settleDueAt), lte(asSessions.settleDueAt, now)))
+    .where(
+      and(
+        inArray(asSessions.status, ['starting', 'running']),
+        isNotNull(asSessions.settleDueAt),
+        lte(asSessions.settleDueAt, now),
+      ),
+    )
     .all();
   const settled: string[] = [];
   for (const row of due) {

@@ -11,7 +11,7 @@ import type { ClockRecordContent, TaskCheckContent, WorkerStalledContent, Worker
 
 const AT = '2026-12-01T11:13:00.000Z';
 
-function record(content: ClockRecordContent, at = AT): EntryRow {
+function record(content: ClockRecordContent | import('../src/types.ts').QuotaSwitch, at = AT): EntryRow {
   return {
     coordinatorId: 'crd_1',
     seq: 9,
@@ -284,6 +284,18 @@ const RECORDS: [string, EntryRow][] = [
     }),
   ],
   [
+    'quota_alert, Antigravity',
+    record({
+      event: 'quota_alert',
+      agent: 'agy',
+      window: 'gemini-weekly',
+      left: 3,
+      below: 5,
+      resetsAt: null,
+      instructions: 'Pause Gemini.',
+    }),
+  ],
+  [
     'quota_alert, used up, one of its own, no reset known',
     record({
       event: 'quota_alert',
@@ -303,6 +315,18 @@ const RECORDS: [string, EntryRow][] = [
       window: 'seven_day_overage_included',
       below: 5,
       alertSeq: 12,
+    }),
+  ],
+  [
+    'session_switched after a usage limit',
+    record({
+      event: 'session_switched',
+      reason: 'usage_limit',
+      who: 'router',
+      from: 1,
+      to: 2,
+      fromModel: { agent: 'claude', model: 'claude-sonnet-5-6', effort: 'high' },
+      toModel: { agent: 'codex', model: 'gpt-6.3-astra', effort: 'medium' },
     }),
   ],
   [

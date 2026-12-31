@@ -134,9 +134,13 @@ function overlay(
   if (patch.router?.read_project !== undefined) changed.add('router.readProject');
   if (patch.worker?.models) changed.add('worker.models');
   if (patch.deputy?.models) changed.add('deputy.models');
+  const router: Preference['router'] = routerSettings(patch.router ?? {}, catalog, current.router);
+  const manual = current.overrides.some((o) => o.path === 'router.models' && o.by !== 'session');
+  const fileModels = current.router.fileModels ?? (manual ? undefined : current.router.models);
+  if (patch.router?.models ? by !== 'session' && fileModels : current.router.fileModels) router.fileModels = fileModels;
   return {
     ...current,
-    router: routerSettings(patch.router ?? {}, catalog, current.router),
+    router,
     worker: { models: patch.worker?.models?.map((text) => resolveModel(text, catalog)) ?? current.worker.models },
     ...deputySettings(patch.deputy, catalog),
     roles: [...roles.values()],

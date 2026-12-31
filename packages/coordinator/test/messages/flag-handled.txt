@@ -23,6 +23,7 @@ title: 在 Safari 和 iPhone 上各试一次新查看器
 impact: 发布等它。
 blocking: true
 blockingSince: 2026-12-01T10:00:03.000Z
+canActSince: 2026-12-01T10:00:03.000Z
 state: null
 status: open
 statusSince: 2026-12-01T10:00:03.000Z
@@ -38,7 +39,7 @@ F1 open · blocking · reported as handled, being verified · 在 Safari 和 iPh
 
 ----
 
-F1 open · 在 Safari 和 iPhone 上各试一次新查看器
+F1 open · the user cannot act yet · 在 Safari 和 iPhone 上各试一次新查看器
 
 ----
 

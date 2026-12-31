@@ -1,6 +1,8 @@
+import { failReviews } from '../autopilot/files.ts';
+import { currentPrompt } from '../autopilot/prompt.ts';
 import { and, desc, eq } from 'drizzle-orm';
 import type { SessionState } from '@vibench/sessions';
-import { DEPUTY, giveUp, judgingQuestions } from '../components/deputy.ts';
+import { DEPUTY, giveUp, judgingQuestions, stampInput } from '../components/deputy.ts';
 import { deputyFirstInput, deputyNextInput } from '../composer/deputy.ts';
 import { deputyLaunch } from '../composer/launch.ts';
 import { coordinatorRow, type Ctx } from '../context.ts';
@@ -36,11 +38,18 @@ export function deputyRow(tx: Tx, id: string): WorkerRow | undefined {
  * autopilot turned on. When it cannot be opened or sent to, they are the user's in the same transaction. Returns
  * whether it looks at them.
  */
-export function askDeputy(ctx: Ctx, tx: Tx, id: string, asked: readonly QuestionRow[], entry: number): boolean {
-  if (!asked.length) return false;
+export function askDeputy(
+  ctx: Ctx,
+  tx: Tx,
+  id: string,
+  asked: readonly QuestionRow[],
+  entry: number,
+  files: string[] = [],
+): boolean {
+  if (!asked.length && !files.length) return false;
   // Caught here and not by the caller: the Router asked the user, and that must stand without a deputy.
   try {
-    tx.transaction((savepoint) => send(ctx, savepoint, id, asked, entry));
+    tx.transaction((savepoint) => send(ctx, savepoint, id, asked, entry, files));
     return true;
   } catch (error) {
     ctx.log.warn('the deputy could not be asked: its Questions are left to the user', {
@@ -49,20 +58,24 @@ export function askDeputy(ctx: Ctx, tx: Tx, id: string, asked: readonly Question
       error: String(error),
     });
     giveUp(tx, id, asked, ctx.now());
+    failReviews(ctx, tx, id, files);
     return false;
   }
 }
 
-function send(ctx: Ctx, tx: Tx, id: string, asked: readonly QuestionRow[], entry: number): void {
+function send(ctx: Ctx, tx: Tx, id: string, asked: readonly QuestionRow[], entry: number, files: string[]): void {
   const deputy = deputyRow(tx, id);
   const choice = deputyChoice(ctx, coordinatorRow(tx, id)!);
   if (!choice) throw new DeputyRefused('no usable model');
+  // A second group can reach the same session before the first trial returns its judgement.
+  const before = Math.min(entry, ...judgingQuestions(tx, id).map((q) => q.askedEntry));
   const { sessionId, inputId } = !deputy
-    ? open(ctx, tx, id, choice, asked, entry)
+    ? open(ctx, tx, id, choice, asked, before)
     : deputy.status === 'active'
-      ? sendNext(ctx, tx, id, deputy, asked, entry)
-      : bringBack(ctx, tx, id, deputy, choice, asked, entry);
-  recordWorkerInput(tx, id, entry, sessionId, inputId);
+      ? sendNext(ctx, tx, id, deputy, asked, before, files)
+      : bringBack(ctx, tx, id, deputy, choice, asked, entry, files, before);
+  stampInput(tx, id, asked, sessionId);
+  if (!asked.some((q) => q.deputy?.look)) recordWorkerInput(tx, id, entry, sessionId, inputId);
 }
 
 function open(ctx: Ctx, tx: Tx, id: string, choice: AgentChoice, asked: readonly QuestionRow[], entry: number) {
@@ -80,7 +93,10 @@ function open(ctx: Ctx, tx: Tx, id: string, choice: AgentChoice, asked: readonly
   const text = deputyFirstInput(ctx, tx, coordinator, { judging: asked, before: entry });
   const sessionId = openWorkerSession(ctx.host, tx, coordinator, worker, deputyLaunch(tx, coordinator, worker));
   insertWorker(tx, worker);
-  insertWorkerSession(tx, { coordinatorId: id, name: worker.name, n: 1, sessionId, startedAt: at, endedAt: null });
+  insertWorkerSession(tx, {
+    ...{ coordinatorId: id, name: worker.name, n: 1, sessionId, startedAt: at, endedAt: null },
+    prompt: currentPrompt(tx).n,
+  });
   const inputId = workerSessions(ctx.host).send(tx, sessionId, text, { origin: 'coordinator_questions' });
   return { sessionId, inputId };
 }
@@ -92,9 +108,29 @@ function freeName(tx: Tx, id: string): string {
   return name;
 }
 
-/** A person turned autopilot on for this: its failures in a row do not count (human), each ends with the user. */
-function sendNext(ctx: Ctx, tx: Tx, id: string, { name }: WorkerRow, asked: readonly QuestionRow[], entry: number) {
-  const text = deputyNextInput(ctx, tx, coordinatorRow(tx, id)!, currentSession(tx, id, name)!, { asked, entry });
+/**
+ * A person turned autopilot on for this: its failures in a row do not count (human), each ends with the user. A session
+ * keeps the system prompt it started with: with another version in force, a new one judges, also what is still on hand.
+ */
+function sendNext(
+  ctx: Ctx,
+  tx: Tx,
+  id: string,
+  { name }: WorkerRow,
+  asked: readonly QuestionRow[],
+  entry: number,
+  files: string[],
+) {
+  const session = currentSession(tx, id, name)!;
+  if (session.prompt !== currentPrompt(tx).n) {
+    resetFailStreak(tx, id, name);
+    return switchWorkerSession(ctx, tx, id, name, { from: session.sessionId, reason: 'requested' })!;
+  }
+  const text = deputyNextInput(ctx, tx, coordinatorRow(tx, id)!, session, {
+    asked,
+    entry,
+    files,
+  });
   const sent = sendToWorker(ctx, tx, id, name, text, { origin: 'coordinator_questions', human: 'addressed' });
   if ('refusal' in sent) throw new DeputyRefused(sent.refusal.kind);
   return sent;
@@ -109,13 +145,15 @@ function bringBack(
   { agent, provider, model, effort }: AgentChoice,
   asked: readonly QuestionRow[],
   entry: number,
+  files: string[],
+  before: number,
 ) {
   const { name } = deputy;
   reactivate(tx, id, name, entry);
   resetFailStreak(tx, id, name);
   const same =
     deputy.agent === agent && deputy.provider === provider && deputy.model === model && deputy.effort === effort;
-  if (same) return sendNext(ctx, tx, id, deputy, asked, entry);
+  if (same) return sendNext(ctx, tx, id, deputy, asked, before, files);
   const { sessionId } = currentSession(tx, id, name)!;
   return switchWorkerSession(ctx, tx, id, name, { from: sessionId, reason: 'requested' })!;
 }
@@ -133,4 +171,6 @@ export function archiveDeputy(ctx: Ctx, tx: Tx, id: string): void {
 export function deputyStopped(ctx: Ctx, tx: Tx, id: string, facts: SessionState | undefined): void {
   if (facts && !facts.dead && (facts.working || facts.status === 'starting' || facts.recovering)) return;
   giveUp(tx, id, judgingQuestions(tx, id), ctx.now());
+  failReviews(ctx, tx, id);
+  if (coordinatorRow(tx, id)?.autopilotLevel === 'off') archiveDeputy(ctx, tx, id);
 }

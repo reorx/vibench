@@ -9,7 +9,7 @@ import type { ConnectionControl, ConnectionState } from '@/lib/tunnel/connection
 import coordinator from '@/pages/CoordinatorPages.stories.tsx';
 import home from '@/pages/HomePage.stories.tsx';
 import workbench from '@/pages/WorkbenchPage.stories.tsx';
-import { api, hosted, queryClient, server, stream } from '@/storybook/runtime.ts';
+import { api, hosted, queryClient, server, stream, webauthn } from '@/storybook/runtime.ts';
 import { LONG_ID, longWorld } from '@/storybook/scenes/coordinators.ts';
 
 // The connection notices on real pages (kb/plans/2026-12-04-hosted-direct-connect/connection-notices.md):
@@ -389,6 +389,37 @@ test('账号信息还没读到时出的提示，读到之后不重新等 2 秒�
   expect(queryClient.getQueryState(queryKeys.me)?.status).toBe('error');
   expect(content.isConnected).toBe(true);
   expect(body().queryByText('连不上主机')).toBeNull();
+});
+
+test('登录站点不匹配时解释如何重新配对，断开仍由用户点按确认', async () => {
+  await page.viewport(390, 844);
+  hostedConnection();
+  const disconnect = vi.spyOn(hosted.connection!, 'disconnect');
+  const forget = vi.spyOn(webauthn, 'forget');
+  vi.spyOn(api, 'authMethods').mockResolvedValue({
+    ingress: 'tunnel',
+    password: false,
+    passkey: true,
+    webOrigin: 'https://nightly.vibench.dev',
+    accountMissing: false,
+  });
+  vi.spyOn(api, 'passkeyLoginOptions').mockResolvedValue({ rpId: 'nightly.vibench.dev' });
+  const error = new Error('The RP ID "nightly.vibench.dev" is invalid for this domain');
+  vi.spyOn(webauthn, 'authenticate').mockRejectedValue(
+    Object.assign(error, { name: 'SecurityError', code: 'ERROR_INVALID_RP_ID' }),
+  );
+  await Login.run();
+  await userEvent.click(await body().findByRole('button', { name: '用通行密钥登录' }));
+  const alert = await body().findByRole('alert');
+  expect(alert.textContent).toContain('另一个登录站点');
+  expect(alert.textContent).toContain('请点「断开这台主机」');
+  expect(alert.textContent).toContain('用新链接重新配对');
+  expect(document.body.innerText).not.toContain('RP ID');
+  expect(body().queryByRole('dialog')).toBeNull();
+  await userEvent.click(body().getByRole('button', { name: '断开这台主机' }));
+  await body().findByRole('dialog', { name: '断开「Atlas」？' });
+  expect(disconnect).not.toHaveBeenCalled();
+  expect(forget).not.toHaveBeenCalled();
 });
 
 test('登录页说着什么时候能登录时不重复连接浮层，结果未确认照样要点', async () => {

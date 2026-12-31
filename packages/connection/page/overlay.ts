@@ -42,7 +42,7 @@ path { fill: none; stroke-linecap: round; stroke-linejoin: round }
 
 export interface Overlay {
   host: HTMLElement;
-  draw(all: readonly Drawn[], aiming: boolean): void;
+  draw(all: readonly Drawn[], aiming: boolean, holes?: readonly Box[]): void;
   /** As large as the page is now, and over what was opened since. */
   fit(): void;
   /** The number at a point of the window. */
@@ -105,8 +105,12 @@ export function overlay(): Overlay {
   return {
     host,
     fit,
-    draw: (these, aiming) => {
+    draw: (these, aiming, holes = []) => {
       cover.classList.toggle('on', aiming);
+      const hole = ({ x, y, w, h }: Box) => `M${x} ${y}h${w}v${h}h${-w}z`;
+      cover.style.clipPath = holes.length
+        ? `path(evenodd, "${hole({ x: 0, y: 0, w: window.innerWidth, h: window.innerHeight })}${holes.map(hole).join('')}")`
+        : '';
       const o = all.getBoundingClientRect();
       const inPage = ({ x, y, ...size }: Box) => ({ x: x - o.x, y: y - o.y, ...size });
       const parts: Element[] = [];

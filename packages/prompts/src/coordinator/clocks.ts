@@ -1,3 +1,4 @@
+import { flagAttention } from './flags.ts';
 // What the Router reads of the records the clocks write (kb/plans/coordinator/clocks-and-recovery.md「时钟」
 // 「四种系统记录」, 10b): facts only, no advice (what to do is the system prompt's, B5). How long is worked out
 // by the coordinator package from the record's time and since, and given here in ms.
@@ -103,8 +104,23 @@ export function conversationIdleText(s: WorkerIdleInput): string {
   return `Worker ${s.worker} has been waiting while taken over by the user for ${spanText(s.lastedMs)} (since ${s.since}). Its Tasks: ${taskList(s.tasks)}.`;
 }
 
+interface PastMute {
+  count: number;
+  reason: string;
+}
+
+function muteText(mute?: PastMute): string {
+  if (!mute) return '';
+  const times = mute.count === 1 ? 'once' : `${mute.count} times`;
+  return ` · muted ${times} · last reason: ${JSON.stringify(mute.reason)}`;
+}
+
+const verifyMute = (items: readonly { mute?: PastMute }[]) =>
+  items.some((item) => item.mute) ? ['Before muting again, verify that the last reason still applies.'] : [];
+
 export interface TaskCheckInput {
   id: string;
+  mute?: PastMute;
   status: string;
   /** From the last thing that happened to it to the record's time. */
   lastedMs: number;
@@ -131,7 +147,9 @@ function taskCheckLine(task: TaskCheckInput): string {
       : [...(task.dependsOn.length ? ['its dependencies are done'] : []), 'not assigned'];
   const before = task.count - 1;
   const raised = before === 0 ? [] : [before === 1 ? 'raised before' : `raised ${before} times before`];
-  return `- ${[`${task.id} (${task.status})`, ...why, spanText(task.lastedMs), ...raised].join(' · ')}`;
+  return (
+    `- ${[`${task.id} (${task.status})`, ...why, spanText(task.lastedMs), ...raised].join(' · ')}` + muteText(task.mute)
+  );
 }
 
 /**
@@ -143,6 +161,7 @@ export function taskCheckText(tasks: readonly TaskCheckInput[]): string {
   return [
     'Task check: nobody is working on these unfinished Tasks and nothing open blocks them.',
     ...tasks.map(taskCheckLine),
+    ...verifyMute(tasks),
     'If a Task is expected to wait, call mute_check with the Task, how long and why.',
   ].join('\n');
 }
@@ -152,6 +171,8 @@ export interface FlagCheckInput {
   everyMs: number;
   flags: {
     id: string;
+    mute?: PastMute;
+    attention?: keyof typeof flagAttention;
     openMs: number;
     /** null: never updated. */
     updatedMs: number | null;
@@ -163,14 +184,15 @@ export interface FlagCheckInput {
 /** In whole days from two on: a Flag may be open for weeks. */
 const daysText = (ms: number) => (ms < 2 * 86_400_000 ? spanText(ms) : `${Math.floor(ms / 86_400_000)} days`);
 
-function flagCheckLine({ id, openMs, updatedMs, finished }: FlagCheckInput['flags'][number]): string {
+function flagCheckLine({ id, mute, attention, openMs, updatedMs, finished }: FlagCheckInput['flags'][number]): string {
   const tasks = finished.map((task) => `${task.id} ${task.status}`).join(', ');
   const facts = [
+    ...(attention ? [flagAttention[attention]] : []),
     `open for ${daysText(openMs)}`,
     updatedMs === null ? 'never updated' : `last updated ${daysText(updatedMs)} ago`,
     ...(tasks ? [`every Task it names is finished (${tasks})`] : []),
   ];
-  return `- ${[id, ...facts].join(' · ')}`;
+  return `- ${[id, ...facts].join(' · ')}` + muteText(mute);
 }
 
 /** flag_check: the open Flags nobody has updated in the user's working hours, and those whose Tasks are all finished. */
@@ -178,6 +200,8 @@ export function flagCheckText({ everyMs, flags }: FlagCheckInput): string {
   return [
     `Flag check: each of these open Flags has gone ${spanText(everyMs)} of working time without an update, or names only finished Tasks.`,
     ...flags.map(flagCheckLine),
+    ...verifyMute(flags),
+    'Check can_act_now on each: true if the user could do it right now, urgent or not. Leave a shelved one as it is.',
     'Close a Flag that no longer holds or update its current state. If it is expected to stay as it is, call mute_check with the Flag, how long and why.',
   ].join('\n');
 }
@@ -194,7 +218,7 @@ export interface FileCheckInput {
     task: { id: string; status: string } | null;
     submittedMs: number;
     /** The earlier version the user dealt with, and how. */
-    dealt: { id: string; state: 'lgtm' | 'comments' } | null;
+    dealt: { id: string; state: 'lgtm' | 'read' | 'comments' } | null;
   }[];
 }
 
@@ -206,7 +230,9 @@ function fileCheckLine({ id, page, task, submittedMs, dealt }: FileCheckInput['f
     page?.kind === 'acceptance' && !page.needs_user && 'nothing for the user to judge',
     page?.not_done && `${page.not_done} not done`,
     page?.not_checked && `${page.not_checked} not checked`,
-    dealt && `new version since the user’s ${dealt.state === 'lgtm' ? 'LGTM' : 'comments'} on ${dealt.id}`,
+    dealt?.state === 'read'
+      ? `new version since the user read ${dealt.id}`
+      : dealt && `new version since the user’s ${dealt.state === 'lgtm' ? 'LGTM' : 'comments'} on ${dealt.id}`,
     `submitted ${daysText(submittedMs)} ago`,
   ];
   return `- ${[id, ...facts.filter(Boolean)].join(' · ')}`;
@@ -247,13 +273,18 @@ function quotaName({ agent, quota }: QuotaInput): string {
 export function quotaAlertText(
   input: QuotaInput & { left: number; resetsAt: string | null; instructions: string },
 ): string {
-  const { left, below, resetsAt, instructions } = input;
+  const { agent, left, below, resetsAt, instructions } = input;
+  const subscription = agent === 'claude' ? ' on the subscription' : '';
+  const exception = agent === 'codex' ? ', unless it is signed in with the same ChatGPT plan' : '';
   return [
     `Quota alert: ${quotaName(input)} is at ${left}% left, below the user’s line of ${below}%. ` +
       (resetsAt === null ? 'When it resets is not known.' : `It resets at ${resetsAt}.`),
+    `It limits only Workers with agent ${agent}${subscription}. The same models run by another agent do not use this quota${exception}. ` +
+      `A model the instructions name without an agent is ${agent}’s.`,
     'Carry out the user’s instructions below now, before you open another Worker. They hold until you are told that this ' +
       'alert is over. Before you change a setting, write down in the Status (write_status) what it was and what you ' +
-      'change it to, so that you can put it back then.',
+      'change it to, so that you can put it back then. If the instructions stand in the way of a model the user has ' +
+      'asked for by name, call ask_user in the same turn instead of waiting for the reset.',
     'The user’s instructions, from quota_alerts in coordinator.yaml:',
     instructions,
   ].join('\n');
@@ -290,6 +321,7 @@ export interface QuietInput {
   workers: { name: string; state: string }[];
   /** The files the user shelved, each with its Task; none or not there: nothing is said of them. */
   shelved?: { id: string; task: string | null }[];
+  flags?: { id: string; shelved: boolean; tasks: string[] }[];
 }
 
 /** quiet: Tasks not done and the ball nowhere; which Tasks, and where the Workers are. */
@@ -301,6 +333,15 @@ export function quietText(q: QuietInput): string {
       (q.count > 1 ? ` This is reminder ${q.count}; nothing has moved since the last one.` : ''),
     `Not done: ${q.tasks.map((t) => `${t.id} (${t.status})`).join(', ')}.`,
     `Active Workers: ${workers}.`,
+    ...(q.flags ?? []).map(
+      ({ id, shelved, tasks }) =>
+        tasks.join(', ') +
+        (tasks.length === 1 ? ' is' : ' are') +
+        ' held up by ' +
+        id +
+        (shelved ? ', which the user shelved.' : ', which the user cannot act on yet.') +
+        ' Start only what does not need it, and set can_act_now to true once what they were waiting for has happened.',
+    ),
     ...(q.shelved?.length ? [shelvedText(q.shelved)] : []),
   ].join('\n');
 }

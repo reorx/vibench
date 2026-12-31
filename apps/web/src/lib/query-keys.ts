@@ -100,6 +100,14 @@ export const queryKeys = {
    * pushes alone, which brings what was saved while this page was away. Written only through the sync.
    */
   appearance: ['appearance'] as const,
+  /** Which Coordinators are pinned, and the order of the projects. Pushed whole and kept as the appearance is. */
+  deckLayout: ['deck-layout'] as const,
+  startSettings: ['start-settings'] as const,
+  /** autopilot 和工作时段. A push says only that it changed, and it is read again; saving answers with the whole. */
+  autopilot: ['autopilot'] as const,
+  /** How the deputy's own answers compare with the user's: worked out by the server each time it is read. */
+  deputyAccuracy: ['autopilot', 'accuracy'] as const,
+  deputyPrompt: ['autopilot', 'prompt'] as const,
   /** Which notices the account wants and with what sound (通知类型). Pushed whole and kept as the appearance is. */
   notificationSettings: ['notification-settings'] as const,
   /** One recorded sound as samples (app/custom-sounds.ts). Dropped once the account has it no more. */
@@ -108,6 +116,9 @@ export const queryKeys = {
   setupGuide: ['setup-guide'] as const,
   /** One agent of the guide's second step, on the Server's device. */
   guideAgent: (deviceId: string, agent: string) => ['guide-agent', deviceId, agent] as const,
+  /** A device's agents as the pickers read them, for a project's directory or for none (提示词页). */
+  agentDirectory: (deviceId: string | undefined, projectId: string | undefined) =>
+    ['agents', deviceId, projectId ?? null] as const,
   /** One agent on a device, on the model page. Under `agents`, as the pickers' reads: what makes those old makes this old. */
   deviceAgent: (deviceId: string, agent: string) => ['agents', deviceId, null, agent] as const,
   /** The versions of a device's agents and their updates, on the model page. Under `agents` as well: an agent checked again may have another. */

@@ -11,6 +11,11 @@ import type {
   AgentEntry,
   AgentId,
   AppearanceSettings,
+  DeckLayout,
+  StartSettings,
+  AutopilotSettings,
+  DeputyAccuracy,
+  DeputyPrompt,
   NotificationPreferences,
   AuthMethods,
   Category,
@@ -40,6 +45,7 @@ import type {
   PlanReview,
   Project,
   ProtocolError,
+  PushNoticeEntry,
   PushSubscribeInput,
   PushSubscriptionView,
   SideAgentSettings,
@@ -235,6 +241,7 @@ export type DeviceWrite =
       permission: DevicePermissionRequestId;
       mode?: DevicePermissionRequestMode;
     }
+  | { call: 'setUpdateProxyAllowed'; deviceId: string; updateProxyAllowed: boolean }
   | { call: 'setSshTarget'; deviceId: string; sshTarget: string | null }
   | { call: 'authorizeAccess' | 'revokeAccess'; subId: string; masterId: string }
   | { call: 'createPairing'; name?: string }
@@ -275,6 +282,9 @@ export type PushBrowserCall = { call: 'subscribe'; publicKey: string } | { call:
 
 /** Web Push in a story: the server's devices that get notifications, and this browser's side (push.ts). */
 export interface PushWorld {
+  /** Sent over the last day, oldest first, by subscription ID. */
+  notices?: Record<string, PushNoticeEntry[]>;
+  opened?: string[];
   /** The account's devices that get notifications, oldest first (fixtures.ts's `pushDevice`). */
   subscriptions?: PushSubscriptionView[];
   /** What this browser has and allows; without it a Mac's Chrome not asked yet (`DEFAULT_PUSH_ENVIRONMENT`). */
@@ -513,6 +523,8 @@ export interface World {
    * Markdown file, a diff, an HTML page. An image without an address in `fileUrls` is a sample screenshot.
    */
   coordinatorTexts?: Record<string, string>;
+  /** Questions on the side (`/btw`) are answered by themselves, so many milliseconds on; else the story answers them. */
+  btwAnswersIn?: number;
   /** Files uploaded for an issue not saved yet (POST /api/attachments), by the upload's id. */
   uploads?: Record<string, HeldUpload>;
   /** The submitted files not stored as submitted, as their devices have them now, by the file's id. */
@@ -539,6 +551,15 @@ export interface World {
   issueChoices?: { choices: IssueChoices; updatedAt: string };
   /** The account's colours and categories (外观) as the user saved them and when; the signal preset with nothing changed without. */
   appearance?: { settings: AppearanceSettings; updatedAt: string };
+  /** The pinned Coordinators and the order of the projects; none pinned, the projects as listed, without. */
+  deckLayout?: Partial<DeckLayout>;
+  startSettings?: StartSettings;
+  /** The working hours and what the user wrote for the deputy; as after the update, without: nothing opens by itself. */
+  autopilot?: Partial<Omit<AutopilotSettings, 'coordinators'>>;
+  /** deputy 的系统提示词, as it differs from Vibench's own. */
+  deputyPrompt?: Partial<DeputyPrompt>;
+  /** deputy 准不准; nothing counted without. */
+  deputyAccuracy?: DeputyAccuracy;
   /** Which notices the account wants and with what sound, as the user saved them; the defaults without. */
   notificationSettings?: NotificationPreferences;
   /** The files of the sounds among them, by ID; made up without. */
@@ -553,6 +574,11 @@ export interface World {
   directories?: Record<string, AgentEntry[]>;
   /** What a refresh finds on a device, by device id: its directory from then on, for the agent asked. */
   foundOnRefresh?: Record<string, AgentEntry[]>;
+  /**
+   * held: a refresh waits for the device until the test ends the checks (endHeldChecks). A read without one
+   * answers at once with what the directory has, as the server does for agents that could be used before.
+   */
+  agentChecks?: 'held';
   /** What GET …/agents/versions adds to the directories, by device and agent. Not named: up to date, with no session running. */
   agentVersions?: Record<string, Partial<Record<AgentId, FakeVersion>>>;
   /** How long an update runs; held: until the story ends it (endHeldUpdates). */

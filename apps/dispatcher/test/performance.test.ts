@@ -87,13 +87,75 @@ it('只算待发且仍挂接的事件，超过 100 条或一秒各记一次，�
   await p.close();
 });
 
+it('跨日睡醒后设备按接收时刻存档，排队和处理不含睡眠与校时', async () => {
+  const { root, log } = setup();
+  const at = Date.UTC(2026, 11, 27, 23, 59, 59);
+  let now = at,
+    mono = 1;
+  const p = new DevicePerformance(
+    root,
+    log,
+    () => now,
+    undefined,
+    () => mono,
+  );
+  now += 1800000;
+  mono += 20;
+  const done = p.begin({ name: 'fs.stat' } as Command, at, 1);
+  now -= 10000;
+  mono += 400;
+  done({ ok: true } as Result, 400);
+  await p.close();
+  const rows = await readRecords(root);
+  expect(rows.find((r) => r.kind === 'command')).toMatchObject({
+    at,
+    ms: 420,
+    spans: [
+      ['queue', 0, 20, -1],
+      ['handle', 20, 400, -1],
+    ],
+  });
+  expect(rows.find((r) => r.kind === 'startup')).toMatchObject({ at, cut: true, ms: 420 });
+});
+
+it('关机等迟到的停顿栈落盘', async () => {
+  const { root, log } = setup();
+  const p = new DevicePerformance(root, log);
+  const pending = Promise.withResolvers<null>();
+  p.recorder.stall(
+    {
+      ms: 1000,
+      cpuMs: 0,
+      diskReadMb: null,
+      coreWaitMs: null,
+      pageReads: 0,
+      load: 0,
+      open: [],
+      work: [],
+      unnamedMs: 1000,
+    },
+    pending.promise,
+  );
+  const entered = Promise.withResolvers<void>();
+  const close = p.recorder.close.bind(p.recorder);
+  p.recorder.close = (metrics) => {
+    entered.resolve();
+    return close(metrics);
+  };
+  const closing = p.close();
+  await entered.promise;
+  pending.resolve(null);
+  await closing;
+  expect((await readRecords(root)).find((r) => r.kind === 'stall')).toMatchObject({ ms: 1000 });
+});
+
 it('检查 Agent 用了多久，记着是哪一个', async () => {
   const { root, log } = setup();
   let now = Date.now();
   const p = new DevicePerformance(root, log, () => now);
   const agents: AgentId[] = ['claude', 'codex', 'agy', 'pi'];
   for (const agent of agents) {
-    const done = p.begin({ name: 'agent.inspect', payload: { agent } } as Command, now);
+    const done = p.begin({ name: 'agent.inspect', payload: { agent } } as Command, now, now);
     now += 400;
     done({ ok: true } as Result, 400);
   }

@@ -40,7 +40,7 @@ async function world() {
 }
 
 describe('a worktree nobody uses', () => {
-  it('starts seven days at archive even if only the cwd connects the Worker to it', async () => {
+  it('starts one hour at archive even if only the cwd connects the Worker to it', async () => {
     const { w, id, git, does, openWorker, passes } = await world();
     await does('create_worktree', { name: 'export-page' });
     await openWorker('coder', { cwd: AT + '/src' });
@@ -49,17 +49,17 @@ describe('a worktree nobody uses', () => {
     w.say(id, 'archive it');
     await w.settle();
     await does('archive_worker', { name: 'coder' });
-    await passes(7 * DAY - HOUR, DAY);
+    await passes(59 * 60_000);
     expect(git.of('remove')).toEqual([]);
-    await passes(2 * HOUR);
+    await passes(2 * 60_000);
+    expect(git.of('remove')[0]).toMatchObject({ unlessOccupied: true, requireMerged: true });
     expect(git.directories.has(AT)).toBe(false);
   });
 
   it('is removed after seven days when it is merged and clean, and the Router is told for its reference', async () => {
-    const { w, git, id, does, openWorker, row, events, passes } = await world();
-    await openWorker('coder', { new_worktree: 'export-page' });
+    const { w, git, id, does, row, events, passes } = await world();
+    await does('create_worktree', { name: 'export-page' });
     git.work('vibench/export-page', { tmp: true });
-    await does('archive_worker', { name: 'coder' });
     await passes(7 * DAY - HOUR);
     expect(git.directories.has(AT)).toBe(true);
     // Nothing is asked of the device before the time has come.
@@ -167,7 +167,7 @@ describe('a worktree nobody uses', () => {
     expect(git.directories.has(AT)).toBe(true);
     expect(git.of('status').length).toBe(looked);
     w.coordinators.end(second);
-    await passes(6 * DAY, 6 * HOUR);
+    await passes(HOUR / 2);
     expect(git.directories.has(AT)).toBe(true);
     await passes(DAY + 2 * HOUR);
     expect(git.directories.has(AT)).toBe(false);
@@ -198,7 +198,7 @@ describe('a worktree nobody uses', () => {
     expect(events('worktree_idle')).toHaveLength(1);
   });
 
-  it('is removed with nobody to tell when every Coordinator is ended', async () => {
+  it('is recorded for the maker without waking any other Coordinator after it ended', async () => {
     const { w, git, id, does, row, passes } = await world();
     await does('create_worktree', { name: 'export-page' });
     w.coordinators.end(id);
@@ -206,8 +206,103 @@ describe('a worktree nobody uses', () => {
     await passes(7 * DAY + 2 * HOUR, 6 * HOUR);
     expect(git.directories.has(AT)).toBe(false);
     expect(row('export-page')?.recycledBy).toBe('system');
-    expect(w.thread(id).length).toBe(before);
+    expect(w.thread(id).length).toBe(before + 1);
+    expect(w.thread(id).at(-1)).toMatchObject({ expects: 'info', content: { event: 'worktree_recycled' } });
   });
+});
+
+it('leaves the backlog alone for the first hour after an upgrade, even when it is already eligible', async () => {
+  const { w, git, does, openWorker } = await world();
+  await openWorker('coder', { new_worktree: 'export-page' });
+  await does('archive_worker', { name: 'coder' });
+  w.clock.advance(2 * DAY);
+  w.restart();
+  await w.tick(59 * 60_000);
+  expect(git.of('remove')).toEqual([]);
+  expect(await w.coordinators.scanWorktrees(false)).toMatchObject([{ state: 'eligible' }]);
+  await w.tick(2 * 60_000);
+  expect(git.directories.has(AT)).toBe(false);
+});
+
+it('an older device without occupancy results cannot remove early, even on manual apply', async () => {
+  const { w, git, openWorker, does, row, passes } = await world();
+  const status = git.status.bind(git);
+  git.status = (device, { checkOccupancy, ...payload }) => status(device, payload);
+  await openWorker('coder', { new_worktree: 'export-page' });
+  await does('archive_worker', { name: 'coder' });
+  await passes(HOUR);
+  expect(git.of('remove')).toEqual([]);
+  expect(row('export-page')?.problem).toContain('occupancy unknown');
+  expect(await w.coordinators.scanWorktrees(true)).toMatchObject([{ state: 'occupied' }]);
+  await passes(7 * DAY, 7 * DAY);
+  expect(git.directories.has(AT)).toBe(false);
+});
+
+it('an occupied checkout stays until the configured limit, and a refused removal explains why', async () => {
+  const { w, git, openWorker, does, row, passes } = await world();
+  await openWorker('coder', { new_worktree: 'export-page' });
+  await does('archive_worker', { name: 'coder' });
+  git.fail('remove', 'worktree_occupied', '123 shell');
+  await passes(HOUR);
+  expect(row('export-page')?.problem).toContain('123 shell');
+  git.fail('remove', 'worktree_occupied', '123 shell');
+  expect(await w.coordinators.scanWorktrees(true)).toMatchObject([{ state: 'occupied', detail: '123 shell' }]);
+  await passes(7 * DAY, 7 * DAY);
+  expect(git.of('remove').at(-1)).not.toHaveProperty('unlessOccupied');
+  expect(git.directories.has(AT)).toBe(false);
+});
+
+it('counts from the last archive, records only info and does not wake the Router', async () => {
+  const { w, id, git, does, openWorker, events, passes } = await world();
+  await openWorker('coder', { new_worktree: 'export-page' });
+  await does('archive_worker', { name: 'coder' });
+  await passes(50 * 60_000);
+  await openWorker('check', { worktree: 'export-page' });
+  await passes(2 * HOUR);
+  await does('archive_worker', { name: 'check' });
+  await passes(59 * 60_000);
+  expect(git.of('remove')).toEqual([]);
+  const before = w.thread(id).length;
+  await passes(2 * 60_000);
+  expect(events('worktree_recycled')).toMatchObject([{ expects: 'info' }]);
+  expect(w.thread(id)).toHaveLength(before + 1);
+});
+
+it('no notice before the limit, then tells the latest open Coordinator of that repository once', async () => {
+  const { w, git, id, open, does, openWorker, events, passes } = await world();
+  await openWorker('coder', { new_worktree: 'export-page' });
+  git.work('vibench/export-page', { ahead: 1 });
+  w.coordinators.end(id);
+  const other = w.create({ cwd: '/other' });
+  await passes(7 * DAY + HOUR, DAY);
+  expect(events('worktree_idle', other)).toEqual([]);
+  const older = await open('Older');
+  await passes(60_000);
+  const latest = await open('Latest');
+  await passes(2 * HOUR);
+  expect(events('worktree_idle', older)).toEqual([]);
+  expect(events('worktree_idle', latest)).toMatchObject([{ content: { madeBy: { id, title: 'First' } } }]);
+  expect(await does('read_status', {}, { of: latest })).toContain('export-page');
+  expect(await does('read_status', {}, { of: older })).not.toContain('export-page');
+});
+
+it('manual scan is read-only, ignores the hourly throttle and rechecks on apply', async () => {
+  const { w, git, does, openWorker, events, passes, row } = await world();
+  await openWorker('coder', { new_worktree: 'export-page' });
+  await does('archive_worker', { name: 'coder' });
+  git.work('vibench/export-page', { ahead: 1 });
+  await passes(HOUR);
+  expect(events('worktree_idle')).toEqual([]);
+  git.work('vibench/export-page', { ahead: 0 });
+  const before = row('export-page');
+  expect(await w.coordinators.scanWorktrees(false)).toMatchObject([{ state: 'eligible', path: AT }]);
+  expect(row('export-page')).toEqual(before);
+  git.work('vibench/export-page', { dirty: 1 });
+  expect(await w.coordinators.scanWorktrees(true)).toMatchObject([{ state: 'dirty' }]);
+  expect(git.of('remove')).toEqual([]);
+  git.work('vibench/export-page', { dirty: 0 });
+  expect(await w.coordinators.scanWorktrees(true)).toMatchObject([{ state: 'removed' }]);
+  expect(events('worktree_recycled')).toHaveLength(1);
 });
 
 describe('the looks at it', () => {

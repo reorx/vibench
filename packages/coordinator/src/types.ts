@@ -1,3 +1,4 @@
+import type { Level } from './autopilot/day.ts';
 import type { GlobalPreview } from './host.ts';
 import type { GuidelineChange, PageKind, PageMark, PageResult } from '@vibench/prompts';
 import type { TaskRow } from './schema.ts';
@@ -17,10 +18,47 @@ export type TitleSetBy = 'router' | 'user';
  * What the deputy made of a Question while autopilot is on (kb/plans/2026-12-24-autopilot/deputy.md). left without why
  * and sure: it came to nothing. entry: the question_decided that says it took the recommended option.
  */
-export type QuestionDeputy =
-  | { state: 'judging'; since: string }
+export type QuestionDeputy = (
+  | { state: 'judging' | 'looking'; since: string }
   | { state: 'left'; why: string | null; sure: number | null }
-  | { state: 'decided'; why: string; sure: number; entry: number };
+  | { state: 'returned'; why: string; sure: number; missing: string }
+  | { state: 'decided'; why: string; sure: number; entry: number }
+) & {
+  touches?: 'easy' | 'dev' | 'live' | 'yours';
+  missing?: string;
+  again?: number;
+  look?: 'asked' | 'always';
+  shownAt?: string;
+  preferences?: number;
+  instead?: string;
+  sessionId?: string;
+  /** A preference from this very Question was already in the input. */
+  prompted?: boolean;
+  /** Autopilot was on at the original ask, before a manual retry. */
+  automatic?: true;
+};
+
+export interface QuestionFeedback {
+  needless?: true;
+  differs?: 'advice' | 'idea' | 'unclear';
+  why?: string;
+  preferences?: { text: string; project: boolean; version: number }[];
+  deputy?: 'right' | 'wrong';
+  at: string;
+}
+export interface FeedbackChange {
+  needless?: boolean;
+  differs?: QuestionFeedback['differs'] | null;
+  why?: string | null;
+  deputy?: QuestionFeedback['deputy'] | null;
+}
+
+export interface DeputyReview {
+  state: 'looking' | 'done' | 'failed';
+  since: string;
+  version: number;
+  choices: { item: string; touches: 'live' | 'yours'; missing?: string }[];
+}
 
 /** A Question the deputy took: always with the recommended option. */
 export interface DeputyDecision {
@@ -37,13 +75,16 @@ export interface QuestionDecidedContent {
   group: number;
   decided: DeputyDecision[];
   left: number[];
+  returned?: { n: number; missing: string }[];
 }
 
 /** by: the user, or `system` when the Coordinator ends with it on. */
 export interface AutopilotSwitchedContent {
   event: 'autopilot_switched';
-  on: boolean;
-  by: string;
+  level: Level;
+  by: 'user' | 'schedule' | 'system';
+  until: string;
+  reason?: 'deputy_unavailable';
 }
 
 /** Why the host ended a coordinator by itself, kept on the coordinator_ended record; none: the user did. */
@@ -157,6 +198,8 @@ export interface NoticeMute {
  * of them, a file's title taking the place of the question.
  */
 export interface QuestionNoticePayload {
+  /** A reminder covering multiple Coordinators. Only the two busiest are named. */
+  across?: { coordinators: number; top: { coordinatorId: string; things: number }[] };
   filesKind?: ReportKind | null;
   question: string;
   forWorker: string | null;
@@ -211,15 +254,15 @@ export type NoticePayload =
   | FlagNoticePayload;
 
 /**
- * crd_reviews.state: the user was asked to review the file and has not dealt with it / gave LGTM / wrote on it /
+ * crd_reviews.state: the user was asked to review the file and has not dealt with it / gave LGTM / read / wrote on it /
  * put it aside for now, which approves nothing / the Router took the request back.
  */
-export type ReviewState = 'waiting' | 'lgtm' | 'comments' | 'shelved' | 'withdrawn';
+export type ReviewState = 'waiting' | 'lgtm' | 'read' | 'comments' | 'shelved' | 'withdrawn';
 
 /** What the user does with a file in one of their messages; artifact: the version they looked at. */
 export interface MessageReview {
   artifact: string;
-  verdict: 'lgtm' | 'shelved';
+  verdict: 'lgtm' | 'read' | 'shelved';
 }
 
 /** What an item of a page shows: a picture by its file name, or the exact text of the product. */
@@ -286,6 +329,7 @@ export type AttemptOutcome = 'replied' | 'failed' | 'uncertain' | 'interrupted';
 
 /** The content of each kind of entry, as stored (written once, never changed). */
 export interface UserMessageContent {
+  btw?: true;
   recap?: true;
   overview?: true;
   broadcastModel?: true;
@@ -301,8 +345,16 @@ export interface UserMessageContent {
   review?: MessageReview[];
   /** The Flag they report as handled, with its title. */
   handled?: { flag: string; title: string };
+  shelved?: { flag: string; title: string; on: boolean };
   /** The attachments' file ids. */
   attachments?: string[];
+}
+
+/** The user explicitly cancelled selected open Questions without submitting answers. */
+export interface UserCancelledQuestionsContent {
+  event: 'user_cancelled_questions';
+  questions: string[];
+  reason?: string;
 }
 
 /**
@@ -373,13 +425,16 @@ export interface WorkerReactivatedContent {
   worker: string;
 }
 
-export interface QuestionAnswerInput {
+export interface QuestionAnswerInput extends Pick<QuestionFeedback, 'needless' | 'differs' | 'why'> {
   n: number;
   option?: string;
   text?: string;
 }
 
-export type QuestionAnswer = (QuestionAnswerInput & { skipped?: false }) | { n: number; skipped: true };
+export type QuestionAnswer = (
+  | (Pick<QuestionAnswerInput, 'n' | 'option' | 'text'> & { skipped?: false })
+  | { n: number; skipped: true }
+) & { needless?: true; preferences?: string[] };
 
 /** A Question the deputy had taken and the user answered otherwise. from: the option it took. */
 export interface ChangedAnswer {
@@ -424,6 +479,16 @@ export type SwitchReason = 'dead' | 'moved' | 'requested' | 'tokens' | 'cache_ex
  * A session was switched for a new one (10a). The entry's from is system; who it was is here. One for a
  * dead session is for the Router to read (info) and carries the error; the others are for the user only.
  */
+export interface QuotaSwitch {
+  event: 'session_switched';
+  who: 'router';
+  reason: 'usage_limit';
+  fromModel: AgentChoice & { model: string };
+  toModel: AgentChoice & { model: string };
+  from: number;
+  to: number;
+  usedTokens?: number;
+}
 export interface SessionSwitchedContent {
   event: 'session_switched';
   /** router, or the Worker's name. */
@@ -574,6 +639,7 @@ export interface QuietContent {
   workers: { name: string; state: string }[];
   /** The files the user shelved, as the version they shelved, each with its Task (T<n>); not there: none. */
   shelved?: { id: string; task: string | null }[];
+  flags?: { id: string; shelved: boolean; tasks: string[] }[];
 }
 
 /**
@@ -602,6 +668,7 @@ export interface TaskCheckContent {
 /** What a look at the open Flags found (clocks/flag-check.ts), those the Router muted left out. */
 export interface FlagCheckContent {
   event: 'flag_check';
+  /** Current attention state is absent in older records. */
   /** The working time a Flag may go without an update, and between two looks. */
   everyMs: number;
   flags: {
@@ -609,6 +676,7 @@ export interface FlagCheckContent {
     id: string;
     openedAt: string;
     updatedAt: string;
+    attention?: 'waiting' | 'later' | 'shelved' | 'reported';
     /** Not updated for everyMs of working time. */
     stale: boolean;
     /** The Tasks it names (T<n>), when all are done or dropped. */
@@ -633,7 +701,7 @@ export interface FileCheckContent {
     task: { id: string; status: string } | null;
     submittedAt: string;
     /** The earlier version the user gave LGTM to or commented on last; null: none. */
-    dealt: { id: string; state: 'lgtm' | 'comments' } | null;
+    dealt: { id: string; state: 'lgtm' | 'read' | 'comments' } | null;
   }[];
 }
 
@@ -706,6 +774,7 @@ export interface WorktreeRecycledContent {
 /** Nobody uses a worktree, and something in it is not merged or not committed: told once. */
 export interface WorktreeIdleContent {
   event: 'worktree_idle';
+  madeBy?: { id: string; title: string | null } | null;
   name: string;
   path: string;
   branch: string;

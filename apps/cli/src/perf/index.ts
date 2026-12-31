@@ -73,6 +73,21 @@ type Agent = {
   writeMs?: number;
   escapes?: { escaped: number; total: number } | null;
 };
+function startOfRecords(rows: PerfRecord[], to: number) {
+  return (
+    rows.find((r) => r.source === 'server' && (r.kind === 'minute' || r.kind === 'stall' || r.kind === 'stallHit'))
+      ?.at ?? to
+  );
+}
+
+function describe(c: ReturnType<typeof summary>['coverage']) {
+  const legacy = c.legacyHours ? '，另有旧日志 ' + num(c.legacyHours) + ' 小时' : '';
+  const note = c.sampled ? '。旧版只抽样记录不足一秒的停顿，可能漏计，睡醒后时间也可能偏移。' : '';
+  return (
+    '超标停顿 ' + c.stalls + ' 次，覆盖 ' + c.minutes + ' 分钟' + legacy + '，合计 ' + num(c.hours) + ' 小时' + note
+  );
+}
+
 export function aggregate(
   rows: PerfRecord[],
   lines: LogLine[],
@@ -81,11 +96,13 @@ export function aggregate(
   agent?: Agent,
   captures: Capture[] = [],
 ) {
-  const cut = rows.find((r) => r.source === 'server' && r.kind === 'minute')?.at ?? to;
+  const cut = startOfRecords(rows, to);
   const all = [...oldRows(lines, cut), ...rows].sort((a, b) => a.at - b.at);
   const data = summary(all, from, to, agent?.values, captures);
   return {
     ...data,
+    coverageText: describe(data.coverage),
+    versions: data.versions.map((v) => ({ ...v, coverageText: describe(v.coverage) })),
     targets: data.targets.map((t) =>
       t.key === 'request' && agent?.missingPiRequests
         ? {
@@ -202,7 +219,8 @@ export function output(data: Data, cmd: string, args: string[], json: boolean, f
               ' 秒　刷新中位 ' +
               (r.values.refresh?.approx ? '分档上界 ' : '') +
               (r.values.refresh?.value == null ? '—' : milliseconds(r.values.refresh.value)) +
-              ' 毫秒',
+              ' 毫秒　' +
+              r.coverageText,
           )
           .join('\n') || empty;
   }
@@ -224,9 +242,21 @@ export function output(data: Data, cmd: string, args: string[], json: boolean, f
           )
           .join('\n') || empty;
   const { title, targets, from, to, pages, writeMs, escapes } = data;
-  if (json) return JSON.stringify({ title, targets, from, to, pages, writeMs, escapes });
+  if (json)
+    return JSON.stringify({
+      title,
+      targets,
+      from,
+      to,
+      pages,
+      writeMs,
+      escapes,
+      coverage: data.coverage,
+      coverageText: data.coverageText,
+    });
   return [
     title,
+    data.coverageText,
     ...targets.map(
       (t) =>
         t.name +
@@ -329,10 +359,7 @@ export async function perf(argv: string[]) {
     const start = cmd === 'report' ? Math.min(from, to - 30 * day) : from;
     const readFrom = cmd === 'errors' ? to - 8 * day : start;
     const rows = await readRecords(join(logs, 'perf'), { from: readFrom, to });
-    const lines =
-      cmd === 'errors'
-        ? []
-        : logsBefore(logs, start, rows.find((r) => r.source === 'server' && r.kind === 'minute')?.at ?? to);
+    const lines = cmd === 'errors' ? [] : logsBefore(logs, start, startOfRecords(rows, to));
     const agent = !cmd || cmd === 'report' ? await measureAgents(root, from, to) : undefined;
     const captures = cmd === 'report' ? await readCaptures(join(logs, 'perf'), start, to) : [];
     const data = aggregate(rows, lines, from, to, agent, captures);

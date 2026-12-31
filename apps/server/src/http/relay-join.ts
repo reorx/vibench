@@ -3,14 +3,15 @@ import { AppError } from '../errors.ts';
 import { tunnelContextOf } from '../relay/ingress.ts';
 import { webRequestOrigin } from './web-entry.ts';
 
+const fullMessage = '中转已满，这次没有用掉准入码。请在有效期内稍后再试。手工发放的码请联系发码人。';
 const errors: Record<RelayJoinErrorCode, [number, string]> = {
   relay_join_forbidden: [403, '请在这台 Mac 的本机网页上加入中转。'],
   invite_invalid: [400, '准入码无效，请重新复制完整的准入码。'],
   invite_expired: [410, '准入码已过期，请联系发给你准入码的人。'],
-  invite_expired_linked: [410, '准入码已过期，不能再用。到调查页「查看申请」，用申请邮箱验证后可以换新码，不用重填调查。'],
-  relay_full: [409, '中转已满，这次没有用掉准入码。你已排队，轮到你时会发邮件。'],
-  relay_waiting: [409, '中转的空位正留给排在前面的人。这次没有用掉准入码。你已排队，轮到你时会发邮件。'],
-  relay_full_manual: [409, '中转已满，这次没有用掉准入码。请联系发给你准入码的人核对。'],
+  invite_expired_linked: [410, '准入码已过期。打开「获取准入码」，输入填写问卷时用的邮箱即可获取新码。'],
+  relay_full: [409, fullMessage],
+  relay_waiting: [409, fullMessage],
+  relay_full_manual: [409, fullMessage],
   relay_checking: [503, '暂时无法核对中转名额。这次没有用掉准入码，请稍后再试。'],
   invite_used: [409, '准入码已用。请先查看本机状态，未确认请联系维护者，不要重试。'],
   invite_revoked: [410, '准入码已撤销。请先查看本机状态，未确认请联系维护者，不要重试。'],

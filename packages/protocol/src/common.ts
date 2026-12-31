@@ -52,6 +52,7 @@ import { z } from 'zod';
  * 40: fs.create makes a new file on the device and never changes one that is there.
  * 41: remove repo.prepare after the last server caller was retired.
  * 42: device permissions.
+ * 59: devices include recorded Codex inputs in ended.lastEnd.inHistory (D26). No message shape changed.
  * 58: pi (the Pi coding agent) is an agent, like agy in 34; fs.replace changes a file that is there.
  * 57: sessions.context reads a breakdown of the current window.
  * 56: command execution time and on-demand device diagnostics.
@@ -70,7 +71,7 @@ import { z } from 'zod';
  * 44: repo.validate reports the directory and optional repository root.
  * 43: repo.commits across local branches by author date.
  */
-export const PROTOCOL_VERSION = 58;
+export const PROTOCOL_VERSION = 59;
 
 /** Opaque identifier. The side that creates it picks the format. */
 export const idSchema = z.string().min(1);
@@ -136,6 +137,8 @@ export const ERROR_CODES = [
   'worktree_path_exists',
   /** worktree.remove without force, worktree.fast_forward: the worktree has uncommitted changes. */
   'worktree_dirty',
+  'worktree_occupied',
+  'worktree_unmerged',
   /** worktree.fast_forward: the branch has commits target does not have. */
   'not_fast_forward',
   /** attachment.write: the finished file does not have the size and sha256 it was sent with. */

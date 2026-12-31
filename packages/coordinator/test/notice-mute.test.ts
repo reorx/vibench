@@ -55,17 +55,18 @@ describe('the notices of a muted Coordinator', () => {
     const before = record(event);
     expect(check(before)).toBe('live');
     w.coordinators.setNoticeMute(id, { until: until(HOUR) });
+    const blocked = event === 'question_reminder' ? 'obsolete' : 'muted';
     // Also one that waited to be sent when it was muted.
-    expect(check(before)).toBe('muted');
+    expect(check(before)).toBe(blocked);
     const during = record(event);
-    expect(check(during, 0)).toBe('muted');
+    expect(check(during, 0)).toBe(blocked);
     w.clock.advance(HOUR - 1);
-    expect(check(record(event), 0)).toBe('muted');
+    expect(check(record(event), 0)).toBe(blocked);
     w.clock.advance(1);
     expect(check(record(event))).toBe('live');
     w.coordinators.setNoticeMute(id, { until: null });
     const later = record(event);
-    for (const ms of [0, MIN, HOUR, 100 * 24 * HOUR]) expect(check(later, ms)).toBe('muted');
+    for (const ms of [0, MIN, HOUR, 100 * 24 * HOUR]) expect(check(later, ms)).toBe(blocked);
     w.coordinators.setNoticeMute(id, null);
     expect(check(record(event))).toBe('live');
   });
@@ -96,7 +97,7 @@ describe('the notices of a muted Coordinator', () => {
     await t.ask(2);
     const [notice] = t.questionNotices();
     t.w.clock.advance(MIN);
-    t.set({ on: true });
+    t.set({ level: 'low' });
     await t.w.settle();
     const check = () => t.w.coordinators.notices.check(t.id, notice!.id, t.w.clock.now());
     expect(check()).toBe('judging');

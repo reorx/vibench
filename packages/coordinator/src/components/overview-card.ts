@@ -4,7 +4,7 @@ import type { Tx } from '../host.ts';
 import { since } from '../kept.ts';
 import type { OverviewCard, OverviewReview, OverviewText } from '../types.ts';
 import { crdEntries as e } from '../schema.ts';
-import { visibleToRouter } from '../entries.ts';
+import { matchedSeq, visibleToRouter } from '../entries.ts';
 import { entryId, isEntryId } from '../entry-id.ts';
 import { allArtifacts, artifactId, parseArtifactId } from './artifacts.ts';
 import { artifactAbout } from './artifact-about.ts';
@@ -23,14 +23,8 @@ function readLatest(tx: Tx, id: string, after: number, batch?: number): Latest {
   const row = tx
     .select({ seq: e.seq, at: e.at, content: e.content })
     .from(e)
-    .where(
-      and(
-        wroteCard(id, 'overview'),
-        batch === undefined ? undefined : eq(e.byBatch, batch),
-        after ? gt(e.seq, after) : undefined,
-      ),
-    )
-    .orderBy(desc(e.seq))
+    .where(and(wroteCard(id, 'overview', batch), after ? gt(e.seq, after) : undefined))
+    .orderBy(desc(batch === undefined ? e.seq : matchedSeq))
     .limit(1)
     .get();
   return row && { seq: row.seq, at: row.at, card: row.content.overview as OverviewCard };

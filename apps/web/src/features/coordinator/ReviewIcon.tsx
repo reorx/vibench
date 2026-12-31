@@ -1,9 +1,9 @@
-import { CircleCheck, CircleSlash, MessageSquareText, Pause } from 'lucide-react';
+import { Check, CircleCheck, CircleSlash, MessageSquareText, Pause } from 'lucide-react';
 import type { CoordinatorReview } from '@/lib/api/types.ts';
 import './review.css';
 
-const ICONS = { lgtm: CircleCheck, comments: MessageSquareText, shelved: Pause, withdrawn: CircleSlash };
-const WORDS = { lgtm: 'LGTM', comments: '提过意见', shelved: '已搁置', withdrawn: '不用看了' };
+const ICONS = { read: Check, lgtm: CircleCheck, comments: MessageSquareText, shelved: Pause, withdrawn: CircleSlash };
+const WORDS = { read: '看过', lgtm: 'LGTM', comments: '提过意见', shelved: '已搁置', withdrawn: '不用看了' };
 
 /**
  * What the user did with a file they were asked to review, after what the file is (KindMark.tsx); `unsent`, filled: what was done with it in the viewer and is not

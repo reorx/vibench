@@ -17,9 +17,9 @@ import {
   VERSIONS_ID,
   versionsWorld,
 } from '@/storybook/scenes/coordinator-artifacts.ts';
-import { AGAIN, ASKED, CHECKED, UNOPENED, UNOPENED_ID, unopenedWorld } from '@/storybook/scenes/coordinator-unopened.ts';
+import { AGAIN, ASKED, BY_TIME, CHECKED, UNOPENED, UNOPENED_ID, unopenedWorld } from '@/storybook/scenes/coordinator-unopened.ts';
 import type { PreviewLoader } from '@/lib/tunnel/preview.ts';
-import { CoordinatorsPage } from './CoordinatorsPage.tsx';
+import { CoordinatorPage } from './CoordinatorPage.tsx';
 
 // Artifact 的界面（kb/docs/coordinator/ui/02-work.md），走应用的路由和数据层，连假 Server：左栏第五节
 // 的行和分组，查看器按类型显示、一起打开的几份各一个标签、编号按钮换版本，Worker 回复下面的标签和文字里的编号，
@@ -28,10 +28,10 @@ import { CoordinatorsPage } from './CoordinatorsPage.tsx';
 const meta = {
   title: 'Coordinator/Artifact',
   id: 'coordinator-artifacts',
-  component: CoordinatorsPage,
-  parameters: { url: paths.coordinator(ARTIFACTS_ID), world: artifactsWorld() },
+  component: CoordinatorPage,
+  parameters: { url: paths.coordinator(ARTIFACTS_ID), world: artifactsWorld(), rails: ['components'] },
   globals: { viewport: { value: 'wide', isRotated: false } },
-} satisfies Meta<typeof CoordinatorsPage>;
+} satisfies Meta<typeof CoordinatorPage>;
 
 export default meta;
 type Story = StoryObj<typeof meta>;
@@ -89,8 +89,16 @@ const places = (dialog: HTMLElement) =>
 /** The row under the head: what to check in the file, or that it is an old version. */
 const told = (dialog: HTMLElement) => dialog.querySelector<HTMLElement>('.rv-ask')!;
 
+/** Takes a format in the list's menu. */
+async function chooseFormat(section: HTMLElement, name: RegExp) {
+  await userEvent.click(within(section).getByRole('button', { name: /^格式/ }));
+  const menu = await within(document.body).findByRole('menu', { name: '格式' }, LONG);
+  await userEvent.click(within(menu).getByRole('menuitemradio', { name }));
+  await waitFor(() => expect(within(document.body).queryByRole('menu')).toBeNull(), LONG);
+}
+
 export const LeftSection: Story = {
-  name: '左栏：一个文件一条，先显示 6 条，按类型全部列出',
+  name: '左栏：一个文件一条，先显示 6 条；一个图标来回换分组；都没有类型时只能选格式',
   play: async ({ canvasElement }) => {
     const page = await workPage(canvasElement);
     await expect(page.section).toHaveTextContent('Artifacts· 7');
@@ -112,11 +120,23 @@ export const LeftSection: Story = {
     // Now two days are listed, each under its own.
     await expect(page.headings()).toHaveLength(2);
 
-    await userEvent.click(within(page.section).getByRole('button', { name: '按类型' }));
-    await expect(page.headings()).toEqual(['页面', '文档', '图片', 'diff', '其他']);
-    await expect(page.listed()).toEqual(['A8', 'A7', 'A9', 'A2', 'A4', 'A5', 'A6']);
-    await userEvent.click(within(page.section).getByRole('button', { name: '按时间' }));
-    await expect(page.listed()[0]).toBe('A9');
+    // One icon at the end of the heading, over the times; the focus stays on it.
+    const swap = () => within(page.section).getByRole('button', { name: /分组，点一下改成/ });
+    await expect(swap()).toHaveAccessibleName('按时间分组，点一下改成按 Worker');
+    await expect(swap().getBoundingClientRect().right - 4).toBeCloseTo(
+      page.row('A9').querySelector('.tm')!.getBoundingClientRect().right,
+    );
+    await userEvent.click(swap());
+    await expect(swap()).toHaveAccessibleName('按 Worker 分组，点一下改成按时间');
+    await expect(swap()).toHaveFocus();
+    await expect(page.headings()).toEqual([DESIGNER, 'search-split']);
+    await expect(page.listed()).toEqual(['A9', 'A8', 'A7', 'A6', 'A4', 'A5', 'A2']);
+    await userEvent.click(swap());
+    await expect(page.listed()).toEqual(['A9', 'A8', 'A7', 'A6', 'A5', 'A4', 'A2']);
+
+    await expect(within(page.section).queryByRole('group', { name: '类型' })).toBeNull();
+    await chooseFormat(page.section, /^网页/);
+    await expect(page.listed()).toEqual(['A8', 'A7']);
   },
 };
 
@@ -303,13 +323,14 @@ const opened = async (id: string) => {
 };
 
 export const VersionAddress: Story = {
-  name: '自己的地址打开指定旧版：占满窗口，也有「在新窗口打开」，点了这一页回到 Coordinator；标签页写着是哪一版，换版后跟着变',
+  name: '自己的地址打开指定旧版：盖住左侧栏右边的页面，也有「在新窗口打开」，点了这一页回到 Coordinator；标签页写着是哪一版，换版后跟着变',
   parameters: { ...VERSIONS, url: paths.coordinator(VERSIONS_ID) + '?artifact=A5-1' },
   play: async () => {
     const dialog = await opened('A5-1');
     await heading(dialog, '搜索接口的规划（待审阅）');
     const { left, top, width, height } = dialog.getBoundingClientRect();
-    await expect([left, top, width, height]).toEqual([0, 0, innerWidth, innerHeight]);
+    const side = document.querySelector('.sb')!.getBoundingClientRect().width;
+    await expect([left, top, width, height]).toEqual([side, 0, innerWidth - side, innerHeight]);
     await expect(getComputedStyle(dialog).borderRadius).toBe('0px');
     await expect(document.title).toBe('A5-1 搜索接口的规划（待审阅）');
     await choose(dialog, 'A5-3');
@@ -482,7 +503,9 @@ export const WrittenIds: Story = {
 
 /** Nothing of the file is asked for, and nothing is there to take. */
 async function clearedBody(dialog: HTMLElement) {
-  await waitFor(() => expect(within(dialog).getByText(/^内容已在.+清理$/)).toBeVisible(), LONG);
+  // Of the file shown: those looked at before are there still, out of sight.
+  const file = () => within(dialog.querySelector<HTMLElement>('.kept-file:not([hidden])')!);
+  await waitFor(() => expect(file().getByText(/^内容已在.+清理$/)).toBeVisible(), LONG);
   await expect(dialog).toHaveTextContent('编号和记录还在');
   await expect(dialog).toHaveTextContent(/交的时候，原文件在\/Users\/me\/code/);
   await expect(dialog).not.toHaveTextContent(/\d+ 天/);
@@ -723,7 +746,7 @@ export const BundleLinks: Story = {
     await loadedImages(dialog, 1);
     await userEvent.click(within(dialog).getByRole('button', { name: '返回 index.md' }));
     await heading(dialog, '搜索改版的 plan');
-    await expect(dialog.querySelector('[data-viewer-back]')).toBeNull();
+    await expect(dialog.querySelector('[data-viewer-back]:not([hidden] *)')).toBeNull();
 
     // A link back to the main file from the other one goes back too.
     await userEvent.click(within(dialog).getByRole('button', { name: '第一期的 spec' }));
@@ -789,32 +812,92 @@ const notOpened = () =>
     .filter((row) => row.querySelector('.t2')!.textContent.startsWith('没看过 · '))
     .map((row) => row.getAttribute('data-artifact'));
 const without = (id: string) => UNOPENED.filter((each) => each !== id);
+/** They are older than what is listed at first. */
+const listAll = async () =>
+  userEvent.click(await within(document.body).findByRole('button', { name: '显示其余 6 个' }, LONG));
+
+export const Filters: Story = {
+  name: '左栏：按类型和格式筛，两样可以一起选；一个都不剩时写明，点「显示全部」回到全部',
+  parameters: { url: paths.coordinator(UNOPENED_ID), world: unopenedWorld() },
+  play: async ({ canvasElement }) => {
+    const { section, listed, headings } = await workPage(canvasElement);
+    const types = within(section).getByRole('group', { name: '类型' });
+    const type = (name: string) => within(types).getByRole('button', { name });
+    const head = section.querySelector('.sec-h')!;
+    const filters = section.querySelector('.sec-filter')!;
+    await expect(within(types).getAllByRole('button').map((each) => each.textContent)).toEqual([
+      '全部',
+      '方案',
+      '结果',
+      '其他',
+    ]);
+    await expect(head).toHaveTextContent('Artifacts· 12');
+
+    await userEvent.click(type('方案'));
+    await expect(type('方案')).toHaveAttribute('aria-pressed', 'true');
+    await expect(head).toHaveTextContent('Artifacts· 3 / 12');
+    await expect(listed()).toEqual(['A2', 'A3', 'A6']);
+
+    // How many of each format are plans; of what there is none, no choice.
+    await userEvent.click(within(section).getByRole('button', { name: /^格式/ }));
+    const menu = await within(document.body).findByRole('menu', { name: '格式' }, LONG);
+    const formats = within(menu).getAllByRole('menuitemradio');
+    await expect(formats.map((each) => each.textContent)).toEqual([
+      '全部格式3',
+      '逐项页方案页、结果页1',
+      '文档Markdown2',
+      '图片0',
+      '文本0',
+    ]);
+    await expect(formats.map((each) => each.hasAttribute('data-disabled'))).toEqual([false, false, false, true, true]);
+    await userEvent.click(formats[2]!);
+    await waitFor(() => expect(within(document.body).queryByRole('menu')).toBeNull(), LONG);
+    await expect(listed()).toEqual(['A2', 'A6']);
+    await expect(within(section).getByRole('button', { name: '格式：文档' })).toHaveTextContent('文档');
+
+    // Of the other type there is none in this format.
+    await userEvent.click(type('结果'));
+    await expect(listed()).toEqual([]);
+    await expect(section).toHaveTextContent('没有「类型：结果」又是「格式：文档」的文件。');
+    await userEvent.click(within(section).getByRole('button', { name: '显示全部' }));
+    await expect(listed()).toEqual(BY_TIME.slice(0, 6));
+    await expect(type('全部')).toHaveFocus();
+    await expect(head).toHaveTextContent('Artifacts· 12');
+
+    // Grouped, it stays narrowed. The longest words of a format keep to the one line.
+    await chooseFormat(section, /^逐项页/);
+    await userEvent.click(within(section).getByRole('button', { name: /^按时间分组/ }));
+    await expect(headings()).toHaveLength(5);
+    await expect(filters.getBoundingClientRect().height).toBeLessThan(30);
+    await expect(head.parentElement!.getBoundingClientRect().height).toBeLessThan(30);
+  },
+};
 
 export const Unopened: Story = {
-  name: '左栏：没打开过的标「没看过」，排在等你审阅和已搁置后面，超过 6 条也全部列出；在这里或别的窗口打开就没了',
+  name: '左栏：没打开过的标「没看过」，和别的一起按时间排；在这里或别的窗口打开，标记没了，哪一行都不动',
   parameters: UNREAD,
   play: async ({ canvasElement }) => {
     const page = await workPage(canvasElement);
-    await expect(page.listed()).toEqual(['A9', 'A2', ...UNOPENED]);
-    await expect(notOpened()).toEqual(UNOPENED);
-    await userEvent.click(within(page.section).getByRole('button', { name: '显示其余 5 个' }));
+    await expect(page.listed()).toEqual(BY_TIME.slice(0, 6));
+    await expect(notOpened()).toEqual([]);
+    await listAll();
+    await expect(page.listed()).toEqual(BY_TIME);
     // One dealt with before says so as ever, and what is not for the user says nothing.
     await expect(page.row('A3').querySelector('.t2')).toHaveTextContent(/^LGTM A3-1 · 有新版 A3-2 · search-plan/);
     await expect(notOpened()).toEqual(UNOPENED);
-    await userEvent.click(within(page.section).getByRole('button', { name: '按类型' }));
-    await expect(new Set(notOpened())).toEqual(new Set(UNOPENED));
-    await userEvent.click(within(page.section).getByRole('button', { name: '按时间' }));
 
     await userEvent.click(page.row('A4'));
     await opened('A4-1');
     await waitFor(() => expect(notOpened()).toEqual(without('A4')), LONG);
     await userEvent.keyboard('{Escape}');
     await noViewer();
-    await expect(page.listed().slice(0, 6)).toEqual(['A9', 'A2', ...without('A4')]);
+    await expect(page.listed()).toEqual(BY_TIME);
+    await expect(page.row('A4')).toHaveFocus();
 
     // Opened in another window.
     await server.api.markCoordinatorArtifactOpened(UNOPENED_ID, { n: 8, version: 1 });
     await waitFor(() => expect(notOpened()).toEqual(['A7', 'A6', 'A5']), LONG);
+    await expect(page.listed()).toEqual(BY_TIME);
   },
 };
 
@@ -825,7 +908,8 @@ export const UnopenedOldVersion: Story = {
     let dialog = await opened(`${AGAIN}-1`);
     await userEvent.keyboard('{Escape}');
     await noViewer();
-    await waitFor(() => expect(notOpened()).toEqual(UNOPENED), LONG);
+    await listAll();
+    await expect(notOpened()).toEqual(UNOPENED);
     await userEvent.click(document.querySelector<HTMLElement>(`[data-artifact="${AGAIN}"]`)!);
     await opened(`${AGAIN}-2`);
     await waitFor(() => expect(notOpened()).toEqual(without(AGAIN)), LONG);
@@ -834,7 +918,7 @@ export const UnopenedOldVersion: Story = {
 
     await userEvent.click(document.querySelector<HTMLElement>('[data-artifact="A9"]')!);
     dialog = await opened(ASKED);
-    await expect(told(dialog)).toHaveTextContent(/^结果已经做完，等你看没有要你判断的，看过点 LGTM 就行/);
+    await expect(told(dialog)).toHaveTextContent(/^结果已经做完，等你看没有要你判断的，看完点已读就行/);
     await expect(told(dialog)).not.toHaveClass('on');
   },
 };
@@ -844,6 +928,7 @@ export const FileCheck: Story = {
   parameters: UNREAD,
   play: async ({ canvasElement }) => {
     const { thread } = await workPage(canvasElement);
+    await listAll();
     await waitFor(
       () =>
         expect(thread).toHaveTextContent(

@@ -1,6 +1,6 @@
 ---
 created: 2026-11-05
-updated: 2026-12-26
+updated: 2026-12-30
 tags:
   - glossary
 ---
@@ -41,11 +41,12 @@ tags:
 | Done、已完成 | 类别 Done 里既有 `done` 也有 `cancelled` 的 Issue；状态 `done`「已完成」表示用户确认完成，或 To Merge 的合并经 Server 查 git 和回报后自动完成。 | 项目列表里 Done 的数目包含取消的 Issue。要分完成和取消，看状态。 |
 | 类别、分类（category） | 类别：看板上的列，项目数据，见「类别」。<br>待你处理的分类：关注原因的四个分组（出了问题、要你决定、停下来了、可以收尾），只在 Web，决定待你处理的颜色和筛选，见「待你处理的分类」。代码里叫 `AttentionCategory`。 | 说「类别」只指看板的列；关注原因的分组一律叫「分类」。分类不影响 Server 的任何行为。 |
 | 取消、作废（cancelled） | 执行状态 `cancelled`「已取消」；活动 `cancelled`；请求的 `state: 'cancelled'`「已取消」或「已作废」；plan 版本的 `cancelled`「已作废」；额度的 `manualReason: 'cancelled'`；历史接力登记作废后，活动上写的 `{ cancelled: 'user' \| 'turn_failed' \| 'settings_changed' }`。 | Issue 的「取消」会结束执行并关闭仍打开的 Issue，其余都是某个等待失效了。 |
-| 中转排队、优先排队、普通排队、名额保留 | 官方中转（调查站 `landing-design/publish`）的申请队列，不是 Issue 的主分支排队。队列在调查站 D1 的 `queue` 表，每个成员一条：前 300 个申请者在第一枚准入码的 7 天内走优先队列，过期后按过期那一刻排到普通队尾，换码不恢复优先；轮到时发通知邮件，名额保留 48 小时（从邮件服务受理开始算），超时回到「继续排队」。名次 = 本人前面还在等的人数 + 1。 | 「排队」先看是哪条队列：Issue 的主分支排队（状态 `waiting`）和中转的申请队列是两回事。界面上写「中转已满」「排队」「名额已保留」，不写 Router。 |
+| 获取准入码 | 填过问卷后，用原邮箱重发有效码或换发过期未使用的码。重发不延期，换发有效期 7 天。 | 中转最多 300 台，满额暂停新申请，首次加入才占名额。 |
 | waiting、等待、排队 | 执行状态 `waiting`「排队中」（在等主分支，见「主分支持有与排队」）；额度的 `usageLimit.phase: 'waiting'`；会话的 `waitingForUser`（在等用户回答提问或审阅 plan）。 | 看是哪个对象上的字段。 |
 | 验收、完成 | 确认通过（用户）：Issue 在 In Review（`pending_acceptance`）时点「确认通过」（`accept`），确认 Agent 的验证结论：worktree 还有待合并的工作时进入 To Merge，主工作区或已无待合并工作时直接 `done`。<br>完成（用户）：其他时候用同一个 `accept` 直接结束 Issue，去向和确认通过一样；草稿叫「标记为完成」。<br>Agent 验证：验证会话（source `verification`）对照需求交结论。<br>自我验证：做事会话用适合本次改动的方式有效验证开发目标，留下证据文件，由它的 Reporter 交结论。 | 只有 In Review 才有「确认通过」，意思固定为「我确认这份验证结论」；其余一律叫「完成」，动态记 `accepted { direct: true }`。Agent 交的是结论（verdict），不直接结束 Issue；To Merge 也可由 Server 根据 git 观测与回报自动完成。 |
 | 关注、轮到你、待你处理、待介入 | 关注（attention）是 Issue 上「轮到人处理」的标记。有关注的 Issue 这一组叫「轮到你」：Workbench 侧栏的 Tab、首页的块和读数。Issue 栏最上面那块说的是这一个 Issue 上要你处理的那件事，叫「待你处理」；外观页的「待你处理的分类」也保留原名。状态 `needs_attention`「待介入」是预留的，没启用。 | 要不要人处理只看关注，不看状态。「轮到你」是一组 Issue，「待你处理」是一个 Issue 上的那件事。 |
 | 打断、中断、暂停 | 打断（interrupt）：用户让正在进行的回合停下，进程还在。<br>会话中断（`interrupted`「已中断」）：Dispatcher 重新连上时，这条会话的进程已经没了。<br>暂停连接（`paused`）：随 Dispatcher 一起中断时 Agent 没在工作，或者等你超过时限（默认 60 分钟）被 Server 释放了进程（空闲释放，`pausedBy`），Server 不自动恢复，等你下一次回答或发消息时一起恢复。<br>Claude 保护暂停（halt）：`~/.halt.claude` 存在时，这台设备上的 Claude 全部停下。 | 看是谁让它停的：用户、Dispatcher 重启，还是保护文件。 |
+| 额度用完后自动换模型 | 主会话的 `session_switched`，原因为 `usage_limit`。 | 新模型接着处理原请求，保留首选设置。只有这次回合明确因额度耗尽失败才切换。 |
 | 恢复、重试、继续、`Continue.` | 恢复（resume）：带着原来的上下文重新拉起会话进程，可以附一条消息。<br>重试（retry，`POST /api/issues/:id/start`）：主会话从头再发一遍它的第一条消息。<br>继续（continue）：额度用完后让 Agent 接着做，可以手动点，也可以到点自动发。<br>`Continue.`：Dispatcher 重启后自动恢复时，Server 代发的那句话。 | 恢复沿用原来的上下文；重试从头开始。 |
 | 会话说明、系统说明 | 会话说明（`sessionNote`）：每条新会话按提示词渲染，告诉 Agent 这是哪个 Issue、哪条会话、怎么用 `vibench`。<br>系统说明（`systemAppend`）：worktree 的固定说明，比如路径、分支、不要改项目目录。 | 两者都接在 Agent 的系统提示后面，都不是用户消息。 |
 | 版本、序号 | 版本（`version`）只指 item 的版本：plan 的 V1、V2，Agent 每交一次 plan 算一版；产物的版本，同名文件内容变了再交一次就是下一版。<br>序号（`number`）：提交的序号是一种提交在同一个 Issue 里是第几条，验证和 Code Review 的页面上写「第 N 次」，产物提交的页面不显示；Issue 的序号是它在项目里是第几个，显示 `#N`。<br>`API_VERSION`、`PROTOCOL_VERSION`：接口和协议的版本。 | 有版本的只有 plan 和产物；验证和 Code Review 只说「第 N 次」，命令行用 `--number`，不用 `--version`。提交和 Issue 的序号英文都是 `number`，看是哪个对象上的。 |
@@ -62,7 +63,7 @@ tags:
 | 配对 | 配对码：把一台新 Mac 的 Dispatcher 接入 Server。<br>配对链接（`relay pair-link`）：让手机在托管 Web 上注册通行密钥。 | 前者接入设备，后者接入浏览器。 |
 | 主会话、旧会话、较早的会话 | Issue 最新的那条会话是主会话；之前的都是旧会话，Web 上叫「较早的会话」。 | 只有主会话影响 执行状态和关注。 |
 | 待验收、待合并 | 待验收（`pending_acceptance`）：Agent 给出了验证结论，等人确认。<br>待合并（`pending_merge`）：人已确认通过或完成，等开始合并或处理合并结果。 | 合并运行中状态可以是 running，但 `toMergeAt` 保留，类别仍是 To Merge。 |
-| 目录、模型目录、项目目录 | 模型目录：设备上每个 Agent 装没装、登没登录、有哪些模型和 effort，代码和 `server-api.md` 里叫 Agent 能力目录（`GET /api/devices/:id/agents`，`AgentDirectory`），Server 按设备 + Agent 缓存 60 秒，旧了就标 `stale`。Server 得到不同的模型目录时，开着的 Coordinator 的别名跟随它（`models_changed`）。<br>项目目录：项目在主设备上登记的文件夹，添加时在 git 仓库里就取仓库根目录（`projects.path`）；worktree 的目录同理。<br>主分支排队里的「目录」（place）：项目 + 设备 + `cwd`，见「主分支持有与排队」。<br>Vibench 根目录：`VIBENCH_HOME`，默认 `~/.vibench`。 | 界面上说 Agent 的模型清单一律写「模型目录」（「刷新模型目录」「模型目录已过期」），不单说「目录」：2026-11-14 的「设备离线或目录已过期」被读成了文件夹（ri-tcc-explore）。说文件夹时写「项目目录」「worktree 的目录」。 |
+| 目录、模型目录、项目目录 | 模型目录：设备上每个 Agent 装没装、登没登录、有哪些模型和 effort，代码和 `server-api.md` 里叫 Agent 能力目录（`GET /api/devices/:id/agents`，`AgentDirectory`），Server 按设备 + Agent 缓存 60 秒，旧了就标 `stale`。Server 得到不同的模型目录时，开着的 Coordinator 的别名跟随它（`models_changed`）。<br>项目目录：项目在主设备上登记的文件夹，添加时在 git 仓库里就取仓库根目录（`projects.path`）；worktree 的目录同理。<br>主分支排队里的「目录」（place）：项目 + 设备 + `cwd`，见「主分支持有与排队」。<br>Vibench 根目录：`VIBENCH_HOME`，默认 `~/.vibench`。 | 界面上说 Agent 的模型清单一律写「模型目录」（「刷新模型目录」「无法读取模型目录」），不单说「目录」：2026-11-14 的「设备离线或目录已过期」被读成了文件夹（ri-tcc-explore）。说文件夹时写「项目目录」「worktree 的目录」。 |
 | 评论、整体意见、整体想法 | 评论（`comment` 活动）：Issue 上的备注，你可以在 Issue 栏里直接发表，也可以在取消、搁置时附上。会话或命令行客户端可用 `vibench comment` 写评论。评论记在动态里，不发给 Agent。<br>整体意见：审阅 plan 时针对整版写的意见（plan 版本的 `comment`），随发回或执行交给 Agent。<br>整体想法：回答提问时附的一段话（回答的 `comment`），随回答交给 Agent。 | 字段名都叫 comment，看挂在哪：活动上的是评论，plan 版本上的是整体意见，提问的回答上的是整体想法。 |
 | Review、审阅 | Code Review 会话（source `review`，交审查报告）；类别 In Review（等你验收）；审阅 plan（批注、发回）。 | In Review 是看板上的列，跟 Code Review 没有关系。 |
 
@@ -90,11 +91,11 @@ herdr 的「在等你」按 Agent 计数，与 Issue 的关注「待你处理」
 | 词 | 值 | 说明 |
 |---|---|---|
 | 项目 | `projects` | 登记在主设备上的文件夹。在 git 仓库里添加时取仓库根目录。`projects.git` 记录最近一次观测，只有 git 项目的 Issue 能单独开会话。 |
-| 已删除的（Project） | `projects.deletedAt` | 从列表里去掉、记录还留着的项目，在「Project 管理」最下面，能恢复。它的 Issue 和 Coordinator 按地址仍能打开看。界面上写「删除」「恢复」，不写归档。 |
+| 已删除的（Project） | `projects.deletedAt` | 从列表里去掉、记录还留着的项目，在项目页最下面，能恢复。它的 Issue 和 Coordinator 按地址仍能打开看。界面上写「删除」「恢复」，不写归档。 |
 | 最近用过 | `fs.recentFolders`，`FolderPlacesResponse.recent` | 选文件夹的窗口里的第一项：这台设备上用 Claude Code、Codex 开过、还不是 Project 的文件夹。 |
 | 系统选择器 | `dialog.chooseFolder` | 系统自带的选文件夹窗口，弹在设备自己的屏幕上。界面上不写 macOS 或访达，也不叫「系统浏览器」。 |
 | 换文件夹 | `PATCH /api/projects/:id` 的 `path` | 告诉 Vibench 一个 Project 的文件夹现在在哪。只改 Vibench 的记录，不搬文件。 |
-| Project 管理 | `/projects` | 新版里看全部项目、改名、删除和恢复的页面。旧版的叫项目列表。 |
+| 项目（页面） | `/projects` | 新版里看全部项目、排先后、改名、删除和恢复的页面。旧版的叫项目列表。 |
 | 非 git 项目 | `projects.git = false` | 项目目录不是 git 仓库根目录。可以开 Coordinator，也可以把 Issue 交给它做。 |
 | Issue | `issues` | 项目里的一件事，有序号、标题、描述、附件、依赖和自己的状态。 |
 | Issue 执行会话 | `issue-sessions/`、`IssueRun` | 围绕一件事启动和管理会话的整套功能，包括执行设置、工作区、排队、关注和各条会话。草稿也有执行设置。 |
@@ -131,11 +132,27 @@ Issue 栏的工作流状态把类别和结束结果合成一个牌子：Backlog 
 
 Issue 栏头部（桌面布局；手机布局的头部没有牌子）和 Issue 信息的「状态」一行都能点牌子修改；项目内的 Issue 列表只读。七项的可选操作、原因和确认用词以 `apps/web/src/lib/workflow-state.ts` 为准。除 Backlog ↔ To Do 换列外，改工作流状态都先用底部弹层确认。
 
-### Deck 与开工
+### 侧栏、首页与开工
 
-Deck 汇总全部项目或一个项目的 Issue、Coordinator 和等用户处理的事项。「开工」一次创建 Coordinator 并提交首条消息。开工时选中的同项目 Issue 称为「带入」的 Issue，按选择顺序关联。用户在原话里写的 #N、工作中另建的 Issue 和工具读写的对象都不会自动加入。结束和重新打开 Coordinator 保留关联。
+| 界面上的词 | 值 | 说明 |
+|---|---|---|
+| 侧栏 | `features/sidebar/` | 电脑上每一页左边的那一条，所有项目共用。工作页里说「左栏」指这个 Coordinator 的信息，不是侧栏。 |
+| 首页 | `/`，手机上是 `/deck` | 输入框、所有项目的 Issue 和统计。代码里仍叫 Deck，界面上不写。 |
+| 名称 | `DeckStartInput.title` | 开工时给 Coordinator 起的名字。空着时，只带一个 Issue 就用它的标题，其他情况由 Coordinator 起。 |
+| 自动填上今天的日期 | `StartSettings.dateName` | 账号设置，默认开。用浏览器当地的月和日，如 01-05。同项目重名时依次加 -1、-2。通知会在日期名前加项目名。 |
+| Coordinators、待处理 | `tab`：`coordinators`、`waits` | 侧栏的两个标签，手机上在屏幕底下。「待处理」列的就是「等你处理」的事，标签上省去两个字。 |
+| 固定 | `list_layouts.pinned` | 用户挑出来放在侧栏和手机列表最上面的 Coordinator，存在账号上。Workers 栏里的叫「置顶」，两个词分开用。 |
+| 等你处理、正在工作、空闲 | `phase.kind`：`waiting`、`working`、`idle` | 侧栏给 Coordinator 分组和排先后用的状态。「正在工作」只看 Worker，Coordinator 自己在处理消息不算。 |
+| 最近结束 | `state: ended` | 近 7 天结束的 Coordinator。 |
+| 窄条 | `lib/work-rails.ts` | 工作页两边收起时的样子，48 宽。界面上不出现这个词，按钮写「展开左栏」「展开 Workers」。 |
 
-**cmd bar** 是按 ⌘L、⌘K 或 ⌘P 打开的那一个弹窗，分别列出 Coordinator、等你处理的事和 Project，选中就过去。界面上不出现这个名字，只写列的是什么。菜单里的「快捷键」列出全部五个键。规则见 `kb/docs/web/home-and-projects.md`「快捷键和 cmd bar」。
+首页和项目自己的页面汇总 Issue 和工作量。「开工」一次创建 Coordinator 并提交首条消息。开工时选中的同项目 Issue 称为「带入」的 Issue，按选择顺序关联。用户在原话里写的 #N、工作中另建的 Issue 和工具读写的对象都不会自动加入。结束和重新打开 Coordinator 保留关联。
+
+**你最近说话的在上**是 ⌘L 里进行中的 Coordinator 的先后。按 `lastUserAt` 排，发消息、答题、发审阅意见、处理或搁置 Flag、新建和重新打开都算。最近活动（`lastActivityAt`）仍包括 Agent 的动静。
+
+**cmd bar** 是按 ⌘L、⌘K 或 ⌘P 打开的那一个弹窗，分别列出 Coordinator、等你处理的事和项目，选中就过去。界面上不出现这个名字，只写列的是什么。菜单里的「快捷键」列出它们和切换器的键。规则见 `kb/docs/web/home-and-projects.md`「快捷键和 cmd bar」。
+
+**切换器**是按住 ⌘ 连按 E（App 窗口里也可以按住 Ctrl 连按 Tab）出来的列表，界面上写「切换到最近看过的 Coordinator」。「看过」指它的页面在眼前显示过，和「你最近说话的」是两种先后。规则见 `kb/docs/web/home-and-projects.md`「切换器」。
 
 「在做」指打开且有关联的进行中 Coordinator 的 Issue。「准备做」是独立的计划标记。打开列表按在做、准备做、其余分段，每个 Issue 只列一次。关闭包括已完成和已放弃。「最近关闭」是过去 24 小时关闭且当前仍关闭的 Issue。
 
@@ -428,8 +445,15 @@ Coordinator 的代发项包括 `coordinator_batch`（送给 Router 的 batch）�
 |---|---|
 | Coordinator 的 Question（`Q<n>`） | Worker 或 Router 写题并给出选项、影响和建议，只有 Router 能放行。用户的回答先送给 Router。状态为 `proposed`（还没发给你）、`open`、`answered`、`skipped`（提交时没答，显示「没回答」）、`cancelled`。替 Worker 问的题仍打开且 Worker 空闲时，状态显示 `waiting_user`。要用户看一个文件不发题，见「等你审阅」。 |
 | 一组 Question（Question group） | Router 一次 `ask_user` 放行或新写的 1 到 6 个 Question，替同一个 Worker 问或都不替。每题仍有自己的短 ID 和状态，取消按题。一组记一次通知意图，用户一次提交写一条 `user.answer`，Router 醒一次（D301）。 |
-| deputy 看过的 Question（`deputy`） | autopilot 开着时，要问用户的题先给 deputy 看。题的 `status` 不加新值，另有 `deputy.state`：`judging`「deputy 在看」（还是 `open`，不算在等你）、`decided`「deputy 选了 A：…」（`answered`，`answeredBy` 是 `deputy`，旁边有「改」；你改过的写「你改成了 B：…」）、`left`「留给你定：〈理由〉」（没有理由的是没判断出来，写「deputy 没看成，等你定」）。输入框上面和列表里写「deputy 替你定了 N 题」，首页和 Deck 的行上写「deputy 定了 N 题」。文字在 `apps/web/src/lib/coordinator-question.ts`。 |
-| autopilot 的系统记录 | `question_decided`：Thread 上写「deputy 替你选了 Q1；Q2、Q3 留给你」，一题都没定的不画。`autopilot_switched`：写「你打开了 autopilot」「你关掉了 autopilot」，随 end 关掉的写「Coordinator end 了，autopilot 一起关掉」。 |
+| 顺便问（`/btw`） | 每次发问单开一个只读 Worker，角色 `btw`。回答只供 Coordinator 下次参考。可以在原会话「接着问」，空闲 10 分钟自动归档。没有回答就结束的记录是 `btw_failed`。首次输入来源是 `coordinator_btw`。 |
+| autopilot 档位 | `off` 关、`low` 少问我、`mid` 开发不问、`high` 推到底。左下角和手机菜单里用一颗胶囊表示：左半截的方向盘开着时变绿，右半截三道线，三档依次绿一道、两道、三道，推到底时右半截底色也是浅绿。界面上说「自动」是跟随时段，「手动」是用户自己开关的。`by` 是 `schedule`（跟随主机时段）或 `user`（手动到指定时间）。 |
+| 标注这道题 | 用户除了回答，还可在题上留下标记、原因、偏好或对试答的评价。总写全，和文件上的「标注」区分。 |
+| 不该问我 | 以后同类选择由这个 Coordinator 按用户这次选的方向定，并说明定了什么。发布、花钱、删除、以用户名义说话或点名等用户的仍要问。 |
+| 偏好 | 「你的判断偏好」里的一段。可用于所有项目，也可写明只用于当前项目。 |
+| 系统提示词 | deputy 照着归类、估把握的整份英文说明，页面写「deputy 的系统提示词」。Vibench 内置一份，用户能改，也能恢复内置的。和「判断偏好」分开：偏好写用户自己怎么选，会插进这份说明里。 |
+| 试答 | deputy 看一道题，说会怎么选，仍等用户答。`looking` 是正在试答，`look` 记用户主动要求（`asked`）或每题都看（`always`）。 |
+| deputy 看过的 Question（`deputy`） | autopilot 开着时，要问用户的题先给 deputy 看。题的 `status` 不加新值，另有 `deputy.state`：`judging`「deputy 在看」（还是 `open`，不算在等你）、`decided`「deputy 选了 A：…」（`answered`，`answeredBy` 是 `deputy`，旁边有「改」；你改过的写「你改成了 B：…」）、`left`「留给你定：〈理由〉」（没有理由的是没判断出来，写「deputy 没看成，等你定」）、`returned`「deputy 退回：〈缺什么〉」（`missing` 写明缺什么，补上后另问一题，`again` 记原题号）。`decided` 而 `sure` 低于 70 的加「没把握」。输入框上面和列表里写「deputy 替你定了 N 题」，首页和 Deck 的行上写「deputy 定了 N 题」。文字在 `apps/web/src/lib/coordinator-question.ts`。 |
+| autopilot 的系统记录 | `question_decided`：Thread 上写「deputy 替你选了 Q1；Q2、Q3 留给你」，退回的接「退回 Q3：〈缺什么〉」。没有代定和退回时不送 Router。`autopilot_switched` 记档位、来源和到期时间，写在「Autopilot」名下。`file_reviewed` 记先开工的文件和留给用户的选择，写「deputy 看了 A3-1：C4 留给你，其余先开工」，文件那一行写「16:20 已先开工」。`autopilot_report` 记早上的清单，`deputy_preferences_changed` 记 Router 改动的判断偏好。 |
 | 看过 deputy 定了什么 | 汇总的 `deputySeenSeq` 是这个用户看到哪一条，`deputyUnseen` 是之后又定了几道、还没被改的，页面写「deputy 定了 N 题」。打开列表就记下，每个用户各记各的。 |
 | 答题面板、组卡 | 答题面板在 Thread 栏或 Workers 栏下部浮出，逐题展开，允许跳过，选完后整组提交（D302、D303）。组卡出现在 Thread 的提问处或 Worker 会话中，每题一行写状态；组里有题可答时，点卡打开答题面板。 |
 | 提问（question） | Agent 问用户的问题，可以一次问几题。阻塞的提问会让关注变成 `question`。 |
@@ -553,7 +577,7 @@ Reporter 是代主会话整理事实的辅助会话（source `report`，role `si
 | worktree 的状态 | `WorktreeState` | `active` 使用中<br>`missing` 目录丢失<br>`recycling` 回收中<br>`recycled` 已回收<br>`recycle_failed` 回收失败<br>由 Server 读取时现算，不存储。`missing` 就是 Issue 的「故障」：这个目录里的会话都不能继续，被外部删掉的由用户手动恢复后点「重新检查」，Vibench 回收过的由它在重新打开后重建。 |
 | 合并 | 合并会话 | 由合并会话里的 Agent 按提示词去做，成功与否看 git。To Merge 中合并后，Server 确认任务分支已并入、worktree 干净且验证（若有）通过，自动完成并回收 worktree；没有待合并标记的中途合并不自动完成。 |
 | 回收 / 重建 | `recycledAt` | Issue 结束后删掉 worktree 目录，并保留 `tmp/` 的拷贝；重新打开后在原路径重建。 |
-| Coordinator 的 worktree | `crd_worktrees`、`CoordinatorWorkerWorktree` | Router 或 Worker 用工具建的 worktree，按设备、仓库目录和名字记，不属于某个 Worker 或 Task。目录和分支由系统定（`vibench/<名字>`，名字以字母开头，Issue 的是序号）。`state` 只有 `active`、`missing`、`recycled`，显示名同上。规则见 `kb/docs/coordinator/foundation/06-workspace.md`「worktree」。 |
+| Coordinator 的 worktree | `crd_worktrees`、`CoordinatorWorkerWorktree` | Router 或 Worker 用工具建的 worktree，按设备、仓库目录和名字记，不属于某个 Worker 或 Task。可指定同设备上的其他仓库。用过的合入后，通常闲置 1 小时回收，未用过或被占用的按 `recycle_after`。目录和分支由系统定（`vibench/<名字>`，名字以字母开头，Issue 的是序号）。`state` 只有 `active`、`missing`、`recycled`，显示名同上。规则见 `kb/docs/coordinator/foundation/06-workspace.md`「worktree」。 |
 | 认领 | `adopted` | 把已经在盘上、没有记录的 worktree 记下来，不新建。 |
 | 接回来 | `restored` | 已回收、或目录不见了的 worktree 在原路径重新建出来。界面写「接回来」，不写「重建」。 |
 | 交付（delivery） | `BranchDelivery` | 历史子设备会话推到主设备的任务分支：分支、提交、提交时间。 |
@@ -614,6 +638,7 @@ Reporter 是代主会话整理事实的辅助会话（source `report`，role `si
 | 平台 | `darwin-arm64`、`darwin-x64`、`linux-x64`、`linux-arm64` | 设备的系统和芯片，写法同 Node 的 `platform`-`arch`。出现在下载地址和发布文件名里。主机只能是 `darwin-arm64`。 |
 | 设备程序 | — | 设备上要装的两个文件：Dispatcher 和命令行 `vibench`，每个平台各一份。Apple 芯片 Mac 的在主安装包里，别的平台的在 GitHub Release 上，SHA-256 由主机给出。 |
 | 设备侧 | — | Dispatcher 进程和它启动的 Agent，和 Server 相对。指代码运行在哪一边，不是某一台设备；主设备上的 Server 不属于设备侧。能放什么见根目录 `AGENTS.md`「设备侧不出现业务的名字」。 |
+| 允许借用 | `Device.updateProxyAllowed` | 这台设备升级时，直连 GitHub 不通才借用它的 Claude 代理。许可长期有效，随时可取消。`upgrade.downloadFailed` 的 direct 表示直连失败，proxy 表示借用也失败。 |
 | 主设备 / 子设备 | `Project.deviceId` | 主设备是登记项目的设备，Issue 会话只在这里执行。其他设备相对该项目是子设备，仍可运行 Coordinator。 |
 | 配对码 | `pairing_codes` | 把新设备的 Dispatcher 接入 Server 用的一次性码。 |
 | 访问授权 / 访问闸门 | `device_access`；`ssh-gate` | 子设备只能经过闸门，用 SSH 读写主设备上的仓库，包括 clone、fetch、只读拷贝，以及推送 `vibench/` 分支。 |
@@ -799,20 +824,20 @@ Vibench 的 Discord 服务器，用来通知新版本、交流用法、反馈问
 | Router 在等什么 | `router_reason.code`（`waiting` 时）：`usage_limit` / `device_offline` / `claude_halted` | 额度用完 / 设备不在线 / 设备上 Claude 被暂停。等设备时重试被拒绝。额度要手动继续的原因同上面「额度」的 `manualReason`（`reset_unknown`、`beyond_horizon`、`rearm_cap`）。 |
 | Router 为什么停了 | `router_reason.code`（`stopped` 时） | `turn_error` 回合出错、`interrupted` 回合被打断（不是用户在页面上打断的，那种不算停下，见「打断 Router」）、`session_lost` 进程没了、`session_halted` 回合中被 Claude 暂停停掉、`session_failed` 会话出错结束、`session_stopped` 有人停了会话、`recovery_failed` 会话没能回来、`start_failed` 没启动起来（含 MCP 没连上、给不出目录）、`input_failed` 输入没送到、`turn_timeout` 输入交给 Agent 之后回合太久没有结束（10a，界面说「这一轮太久没有结束」）、`uncertain` 不知道输入到没到、`end` 结束 Coordinator（用户点 End，或程序结束它）时截断了正在处理的尝试。 |
 | 程序已经放弃 | `router_reason.final`（`stopped` 时，10a） | 程序对这个 batch 自己重试了两次还不行，不再自动试，要人重试或换会话；人动过一次就清掉。次数记在 `crd_batches.auto_retries`。除了 `end`，停下的原因都自动重试（第一次照重试的表，第二次换一条会话）；`uncertain` 先等一段宽限。等额度到点接着送不算重试。 |
-| 要告诉用户的事 | `crd_notices.event`：`question` / `review`（API 178）/ `question_reminder` / `router_stopped`（10a）/ `reply` / `flag`（11b） | 在让它成立的那个事务里记下意图，Server 提交之后交给开着的页面弹出（API 208），页面没弹的经 Web Push 发出（11b）。`question`：提了一组 Question，`ref` 是组里第一个的短 ID（`Q` 加数字）。`review`：请用户审阅几个文件，`ref` 是那条 `request_review`（`E:` 加 `seq`）。`question_reminder`：一个 Coordinator 全部待答题和等用户审阅的文件的再通知，`ref` 是等得最久的那一个，一组题的首题短 ID 或审阅请求的 `E:` 加 `seq`，`occurrence` 在这个 Coordinator 内跨组递增。`router_stopped`：Router 变成要人来管（程序已经放弃，或者等额度而要人来继续），`ref` 是记下那次停下或等待的系统记录（`E:` 加 `seq`）。`reply`：一次回复值得告诉用户（`why`：`answer` 回的是用户的话或回答 / `settled` 回完了事情都停下来了 / `worker` 直接谈的 Worker 回完了一轮），`ref` 是那条回复的 entry；这条回复所在的那次尝试里 Router 提了 Question 的不记（用户 2026-12-14 定的「同一回合」，那一条 `question` 就够了；同一个 batch 前一次出错的尝试提的不算）。`flag`：一个 Flag 开着、挡住了进展（新开就挡，或者改成挡；用户报告已处理之后又要他做的，再记一次），`ref` 是它的短 ID。同一件事（`event`、`ref`、`occurrence`）只有一行。 |
+| 要告诉用户的事 | `crd_notices.event`：`question` / `review`（API 178）/ `question_reminder` / `router_stopped`（10a）/ `reply` / `flag`（11b） | 在让它成立的那个事务里记下意图，Server 提交之后交给开着的页面弹出（API 208），页面没弹的经 Web Push 发出（11b）。`question`：提了一组 Question，`ref` 是组里第一个的短 ID（`Q` 加数字）。`review`：请用户审阅几个文件，`ref` 是那条 `request_review`（`E:` 加 `seq`）。`question_reminder`：「还在等你」，同一主机进行中且未静音的 Coordinator 的待答题和待审阅文件合成一条，只在工作时段发，`ref` 是等得最久的那一个，一组题的首题短 ID 或审阅请求的 `E:` 加 `seq`，`occurrence` 在全机递增。涉及多个 Coordinator 时 `across` 带处数和排在前两位的名称与件数，点开去「待处理」。`router_stopped`：Router 变成要人来管（程序已经放弃，或者等额度而要人来继续），`ref` 是记下那次停下或等待的系统记录（`E:` 加 `seq`）。`reply`：一次回复值得告诉用户（`why`：`answer` 回的是用户的话或回答 / `settled` 回完了事情都停下来了 / `worker` 直接谈的 Worker 回完了一轮），`ref` 是那条回复的 entry；这条回复所在的那次尝试里 Router 提了 Question 的不记（用户 2026-12-14 定的「同一回合」，那一条 `question` 就够了；同一个 batch 前一次出错的尝试提的不算）。`flag`：一个 Flag 开着、挡住了进展（新开就挡，或者改成挡；用户报告已处理之后又要他做的，再记一次），`ref` 是它的短 ID。同一件事（`event`、`ref`、`occurrence`）只有一行。 |
 | 通知了结 | `crd_notices.settled_as`：`delivered` / `seen` / `obsolete` / `expired` / `no_targets`（11b）/ `off`（API 209）/ `muted`（API 213） | 一条通知不再发了的原因：至少有一个订阅发成了，或者有一个开着的页面弹了它 / 提问或回复后用户在这个 Coordinator 工作页操作、发言或答题，按看到了处理（与已读位置无关）/ 发出之前那件事已经不成立（答了、取消了、Flag 不挡了或已报告处理、Router 又动了、Coordinator end 了）/ 过了时效（回复一小时，别的一天；记下 2 分钟后才第一次轮到投递的也算）/ 没有页面弹它，而且一个能发的订阅都没有，或者每个都没发成 / 没有账号开着这一类（「通知类型」），再打开也不补发 / 这个 Coordinator 的通知被用户静音了（「通知静音」），到期或取消以后也不补发。了结的一周后连同投递行删掉（每个 Coordinator 编号最大的那条留着，编号不重用）。 |
 | entry 的种类 | `kind`：`user.message` / `user.answer` / `system.event` / `router.call` / `router.turn_end`，Worker 的见下面「Worker 的 entry」 | 用户的话 / 用户对一组 Question 的回答 / 系统记录（含 Router 等待或停下，以及 `coordinator_ended` 和 `coordinator_reopened`）/ Router 的一次工具调用（含被拒绝的）/ Router 一个回合的回复。 |
-| 换会话 | 系统记录 `session_switched`（10a）；`reason`：`dead` / `moved` / `requested` / `tokens` / `cache_expired` / `recap` / `interrupted` | 一个 Worker 或 Router 换了一条新会话，名字不变：原来那条死了（回不来、没启动起来）/ Project 换了文件夹，原来那条在旧的目录里 / 用户要求换 / Router 或收到派活、`@名字` 的 `advisor` 用量过线（会话内直接谈和交回总结除外） / `advisor` 的缓存过期而且用掉的 token 过了低线 / 旧 Router 会话没有回顾工具 / 用户打断的那一轮没能停下。`who` 是 `router` 或 Worker 的名字，`from`、`to` 是旧的和新的第几条。Worker 的旧会话在 `crd_worker_sessions.ended_reason` 记同一个取值，归档结束的为空。因为死了而换的给 Router 参考（`info`），别的只给用户看。用户要求换 Router 会话、要等下一批才生效时，先记一条只给用户看的系统记录 `switch_requested`（`who: 'router'`，走查修复 A2），Thread 上写「你要求给 Coordinator 换一条会话」，还没生效时接「· 下一批话生效」；advisor 的要求不记。 |
+| 换会话 | 系统记录 `session_switched`（10a）；`reason`：`dead` / `moved` / `requested` / `tokens` / `cache_expired` / `recap` / `interrupted` | 一个 Worker 或 Router 换了一条新会话，名字不变：原来那条死了（回不来、没启动起来）/ Project 换了文件夹，原来那条在旧的目录里 / 用户要求换 / Router 或收到派活、`@名字` 的有完整上下文的 Worker 用量过线（会话内直接谈和交回总结除外） / 有完整上下文的 Worker 的缓存过期而且用掉的 token 过了低线 / 旧 Router 会话没有回顾工具 / 用户打断的那一轮没能停下。`who` 是 `router` 或 Worker 的名字，`from`、`to` 是旧的和新的第几条。Worker 的旧会话在 `crd_worker_sessions.ended_reason` 记同一个取值，归档结束的为空。因为死了而换的给 Router 参考（`info`），别的只给用户看。用户要求换 Router 会话、要等下一批才生效时，先记一条只给用户看的系统记录 `switch_requested`（`who: 'router'`，走查修复 A2），Thread 上写「你要求给 Coordinator 换一条会话」，还没生效时接「· 下一批话生效」；有完整上下文的 Worker 的要求不记。 |
 | 时钟的系统记录 | 系统记录 `reminder_due` / `worker_stalled` / `worker_wait_check` / `worker_idle` / `conversation_idle` / `quiet` / `task_check` / `flag_check` / `file_check`；`worker_stalled` 的 `line`：`silent` / `turn` | 程序按时间记下九种系统记录。多数要 Router 处理（`act`）。例外有两种：`worker_wait_check` 供 Router 参考（`info`，不叫醒它）；手上有未完成 Task 的 Worker 的 `worker_idle` 只在 Thread 上显示（`expects: null`，不发给 Router）。依次是：Router 留的提醒到点了 / Worker 停滞或单轮过长 / 已让 Worker 检查后台任务（见「等待检查」）/ 一个 Worker 空闲太久 / 直接谈的 Worker 等用户太久 / 还有 Task 没做完而没人在工作 / 某几个 Task 没人在做（见「Task 的检查」）/ 某几个开着的 Flag 该看一眼了（见「Flag 的检查」）/ 交给用户的某几个文件他没打开过，也没人请他看（见「文件的检查」）。额度的两种（`quota_alert`、`quota_recovered`）见「额度提醒」「额度恢复」。多久了不存，读的时候拿记录的时间减内容里的 `since`。Thread 上写成：「提醒到点：〈那句话〉」（放不下就折行；几个或有几行的是「N 个提醒到点」或「提醒到点」，每个的全文写在下面）/「〈名字〉 停滞：N 分钟没有输出」或「〈名字〉 这一轮已经跑了 N 分钟，M 分钟前还有输出」，有在做的那一步就接「，在做 〈那一步〉」；以前记下的、回合结束了只剩后台任务的，写「〈名字〉 在等后台任务，回合已结束 N 分钟」/「已让 〈名字〉 检查后台任务（第 N 次，最老的已运行 M 分钟）」/「〈名字〉 空闲 N 分钟」/「〈名字〉 等你继续直接谈，已空闲 N 分钟」/「没人在工作，还有 N 个 Task 没做完」/「Task 检查：T201、T238 超过 20 分钟没人在做，已让 Coordinator 看一下」（时间取几个里最短的）/「Flag 检查：F1 在工作时段里有 3 小时没更新，F2 关联的 Task 都结束了，已让 Coordinator 看一下」（两种都占的只写后一种，只有一种时只写那一半）（B8）。记录太长、预览截过（`truncated`）时个数只是读到的，写「至少 N 个提醒到点」「至少还有 N 个 Task」。 |
 | 停滞 | Worker 读取里的 `stalled`：`{ line, since }` 或空（10b） | 工作中的 Worker 超过 12 分钟没有动静才标 `silent`（输出、查看命令、收下话、回合开始或结束都算动静）。单轮超过 60 分钟另给 `longTurnSince`，独立提醒 Router。回合结束、只剩后台任务时不算停滞，也不提醒 Router，由「等待检查」代替。这时 `stalled` 只有一种值：最老的后台任务过了第一次检查的时间（20 分钟）就是 `turn`，`since` 是那个任务的开始时间，只用来给「等后台任务」的时间变色。现算、不存，全貌、Router 的 `list workers` / `read <名字>` 和时钟用同一个判断（`workers/stall.ts`）。设备够不着、还在补发旧事件时不判断（空）；等额度的是 `waiting_system`，不算停滞。界面：Workers 栏那一行第二行开头写「停滞」、右边的时间琥珀色；Worker 的会话头部在 state 后面写「停滞 · N 分钟没有输出」；仅单轮过长用普通颜色写「这一轮已经跑了 N 分钟」，N 从 `since` 算到现在；停滞的是当前会话，看换掉的会话时写成「会话 2（当前）停滞 · …」。只剩后台任务的 Worker 即使 `stalled` 有值，界面也不写「停滞」，见「等后台任务」。 |
 | 等后台任务 | Web 现算（`lib/coordinator-work.ts` 的 `backgroundWait`），不是 state | Worker 在工作（`working`）、没有进行中的回合、后台任务数大于 0。有没有回合看读取里的 `interruptible`，不比时间：上一轮结束和这一轮开始可能记在同一毫秒。回合一结束就显示，时间从 `lastTurnEndedAt` 算到现在。界面：Workers 栏第二行和会话头部写「等后台任务 · 12 分钟」，手机的标签只写「等后台任务」。最老的后台任务跑满 20 分钟（`stalled.line` 为 `turn`）后，时间改写它跑了多久（从 `stalled.since` 算）并变成琥珀色，不写「停滞」；每答复一次检查回合就结束一次，从回合结束算会一直归零。满 1 小时写成「1 小时 12 分」。 |
 | 等待检查 | 系统记录 `worker_wait_check`，代发消息的 `origin` 是 `coordinator_wait_check` | Claude 的 Worker 回合已结束、还有后台任务时，系统按最老的那个任务跑了多久，直接发消息让它逐个去看，并拿出还在推进的证据。跑满 20 分钟第一次，之后每 30 分钟一次；缓存寿命不超过 30 分钟的会话间隔加倍。Worker 自己开的回合不影响时间和次数。上一次检查时已经在跑的任务接着算次数，之后才开始的从第 1 次算。回合中、被接管、设备离线、等额度时不发，之后仍该发就补一次。用词是「检查后台任务」，不叫提醒，也不叫停滞。 |
-| Task 的检查 | 系统记录 `task_check`；`coordinator.yaml` 的 `checks.task_after` | 每个没做完的 Task 单独计时：没人在做，也没有挡住工作的 Flag（正在验证的不算）、待答的 Question、等审阅的文件、没到点的提醒说明它在等什么，满 20 分钟就记一条叫 Router 看，之后间隔加倍。Router 在忙别的也照记。界面写「Task 检查」。规则见 `coordinator/foundation/12-sessions-clock-faults.md`「时钟」。 |
+| Task 的检查 | 系统记录 `task_check`；`coordinator.yaml` 的 `checks.task_after` | 每个没做完的 Task 单独计时。没人在做，也没有挡住工作的 Flag（关联或写明编号，正在验证的不算）、待答的 Question、等审阅或已搁置的文件、没到点的提醒说明它在等什么，满 20 分钟就记一条叫 Router 看，之后间隔加倍。Router 在忙别的也照记。界面写「Task 检查」。规则见 `coordinator/foundation/12-sessions-clock-faults.md`「时钟」。 |
 | Flag 的检查 | 系统记录 `flag_check`；`coordinator.yaml` 的 `checks.flag_every` | 工作时段里每满 3 小时看一遍开着的 Flag，把这么久没更新的、关联的 Task 都结束了的列成一条叫 Router 看，一个都没有就不记。3 小时从上一次看算起，不论那次记没记。界面写「Flag 检查」。规则见 `coordinator/foundation/12-sessions-clock-faults.md`「时钟」。 |
 | 文件的检查 | 系统记录 `file_check`；`coordinator.yaml` 的 `checks.file_every`；`crd_artifacts.check_listed_at` | 工作时段里每满 1 小时看一遍交给用户的文件，把他没打开过、也没人请他看的列成一条叫 Router 看，一个都没有就不记。每一版只列一次，所以不能静音。和 Flag 的检查各走各的。界面写「文件检查」。规则见 `coordinator/foundation/12-sessions-clock-faults.md`「时钟」。 |
-| 工作时段 | `coordinator.yaml` 的 `work_hours`；读取里的 `workHours` | 用户平常工作的几段时间，默认 9:00-13:00、15:00-23:00，按运行 Server 的那台电脑的时区。只管 Flag 的检查和文件的检查什么时候进行，和 Task 的检查、通知、提醒无关。写成空列表，这两种就都不查。一段可以跨午夜（`22:00-02:00`）。 |
+| 工作时段 | 主机设置里的 `day`，检查用的 `workHours` | 默认 09:00–13:00、15:00–23:00，按 Server 所在时区。`rest: null` 是工作，其余是休息时的自动档位。只有工作时段查 Flag 和文件。工作时段可以跨午夜。在「autopilot 和工作时段」页改。 |
 | 静音（检查） | 工具 `mute_check`；读取里的 `checkMute`：`{ until, reason }` 或空 | Router 认为一个 Task 或 Flag 等着是正常的，让系统在一段时间内不查它，写明原因。Task 最长 24 小时，Flag 最长 7 天，配置文件可改。Task 换状态或它的 Worker 开了新回合、Flag 被更新或关闭就提前失效。界面在详情里写「检查已静音到 〈时间〉：〈原因〉」，过了就不写。和不提醒用户的「通知静音」是两回事。文件的检查不能静音。 |
-| 通知静音 | `crd_coordinators.notice_mute`；读取里的 `noticeMute`：`{ until, since }` 或空（API 213） | 用户让一个 Coordinator 在一段时间里不提醒他：六类通知都不弹、不响、不推送，所有设备一样。`until` 是到什么时候，空是一直到取消；`since` 是什么时候设的，页面靠它认出选的是哪一项。过了期的值照原样留着，读的人自己和现在比（`isNoticeMuted`）。静音期间的通知当场按 `muted` 了结，以后不补发；还没处理的问题和文件由到期后的下一次「还在等你」提醒。Coordinator 不知道自己被静音，Thread 上没有记录，「等你处理」照样列、照样计数。界面上动作写「静音通知」「取消静音」，状态写「静音到 19:27」「一直静音」。和 Router 用的「静音（检查）」是两回事。 |
+| 通知静音 | `crd_coordinators.notice_mute`；读取里的 `noticeMute`：`{ until, since }` 或空（API 213） | 用户让一个 Coordinator 在一段时间里不提醒他：六类通知都不弹、不响、不推送，所有设备一样。`until` 是到什么时候，空是一直到取消；`since` 是什么时候设的，页面靠它认出选的是哪一项。过了期的值照原样留着，读的人自己和现在比（`isNoticeMuted`）。静音期间不计入全机的「还在等你」，其他通知当场按 `muted` 了结，以后不补发；还没处理的问题和文件由到期后的下一次「还在等你」提醒。Coordinator 不知道自己被静音，Thread 上没有记录，「等你处理」照样列、照样计数。界面上动作写「静音通知」「取消静音」，状态写「静音到 19:27」「一直静音」。和 Router 用的「静音（检查）」是两回事。 |
 | 正在重连、正在重试 | 会话读取里的 `retrying`：`{ cause, since }` 或空；`cause`：`unreachable` / `overloaded` / `error` | Codex 或 Pi 在回合里得不到模型的回应，正自己反复重试。仍算工作中，只是换字：`unreachable`（断网、代理不通、取不到路由）写「连不上 ChatGPT，正在重连」，`overloaded` 写「模型满载，正在重试」，`error` 和不认识的写「ChatGPT 出错，正在重试」。Pi 接的供应商很多，把 ChatGPT 换成「模型服务」。后面接「· 3 分钟」，从 Agent 第一次报告重试算起。地方窄时只写「正在重连」或「正在重试」。界面：代替 Thread 的「处理中」、Worker 会话末尾的「工作中」和 Workers 栏第二行的当前步骤；手机标签和旧版 Issue 的会话列表、主会话栏写短的（`apps/web/src/lib/retrying.ts`）。比「停滞」优先，右边的时间仍按停滞变色。模型一有回应、回合结束或进程没了就清空，不留记录。Claude、Antigravity 不报，总是空。不显示第几次，Codex 的次数会从头数，等网络时又没有次数。 |
 | 在会话里说话 | `user.message` 的 `via: 'session'`、请求中的 `takenOver` | 未接管时原话作为 `info` 给 Router，正常回复叫醒它。接管期间原话私密，记录回合时仍在接管且只有会话发话引起的正常或被打断回合也私密。旧 `opens` 只供回读。 |
 | 接管 Worker | `takeOver`、`taken_over`、`takeover`、`takeoverAsked` | 用户明确接管，Router 不能发话、打断或归档。空着时是 `waiting_user` / `conversation`。首次会话发话或接管后记为已问过。`@名字` 不改变接管。 |
@@ -820,6 +845,7 @@ Vibench 的 Discord 服务器，用来通知新版本、交流用法、反馈问
 | 手动归档 Worker | 系统记录 `worker_archived`，拒绝 `coordinator_worker_last_implementer` | 用户在 Worker 信息卡里确认归档。停止会话并保留记录，清除置顶和接管，取消未送达的输入。Thread 显示「你归档了〈名字〉」，立即唤醒 Router。若会让进行中或待验收的 Task 失去最后一名执行者，提示先安排接手或结束 Task。 |
 | 交回 | `handBack`、`handed_back`、`coordinator_handback`、`nothing_to_hand_back` | 用户结束接管。直接交回只记 `summary: false`，不发输入。带总结时给 Worker 送总结指令，回复叫醒 Router。未接管时拒绝交回。 |
 | 程序取消 Question | 系统记录 `questions_cancelled`；Question 的 `cancelled_by`：`router` / `system`（G1a） | 用户接管了 Worker、又在它的会话里说话时，与它有关的 `proposed` 和 `open` 的 Question 由程序取消（`system`，原因是一句固定的话），有取消的记一条给 Router 参考（`info`）的 `questions_cancelled`，带 Worker 和这几个短 ID。只点接管、没接管时在会话里说话、`@名字` 都不取消。界面：卡上那一题写「你直接对〈名字〉说了话，程序取消了这个问题」，那句固定原因是写给 Agent 的、不上页面；Router 取消的照它写的原因（`lib/coordinator-question.ts` 的 `cancelWords`）。 |
+| 用户取消 Question | `cancelled_by` 为 `user`，系统记录 `user_cancelled_questions` | 在「核对答案」点「取消问题」，可选一题或多题并共用一个原因。「你已取消」表示这些题无需再答。其余题继续等待，保留原有草稿。 |
 | 置顶（Worker） | `pinnedAt` | 显示在 Workers 列表最上面，先置顶的在上。归档时清空，归档期间不能置顶。所有账号共用，不影响 Router。 |
 | Worker 的实际 Effort | `observedEffort` | 当前会话最近一次启动时 Agent 回报的推理强度。没有回报时信息栏省略，卡片写「Effort 未知」。登记的 `effort` 仍表示启动时指定的档位。 |
 | Worker 的颜色 | `color` | 名字的字色。默认（`null`）、蓝（`blue`）、青（`teal`）、绿（`green`）、紫（`violet`）、品红（`magenta`）。所有账号共用，状态图标保持原色。 |
@@ -847,25 +873,29 @@ Vibench 的 Discord 服务器，用来通知新版本、交流用法、反馈问
 | Coordinator 的进程归属 | `DeviceProcess.coordinator` 的 `who` 是 `router` 或 Worker 名字 | `sessionId` 是 `as_` 会话 ID。`title` 来自 Status，第一次写入前为空。 |
 | Task | `T1`、`T2`…；`todo`、`doing`、`submitted`、`done`、`dropped` | assignment 是一次交付，同一个 Task 可交给实施者和验证者。ready 表示 todo 且依赖均已 submitted 或 done。done 后的改动另建 Task，依赖原 Task。 |
 | Task 的认可来源 | `approval.kind` | `independent`「独立验证」，`user`「你认可的」，`self`「实现者自己验的」，其余无法归类的认可用 `coordinator`「Coordinator 标的」。Worker 的名字跟在来源后面。 |
-| Flag | `F1`、`F2`…；`open` / `closed` | blocking 表示当前挡着工作。等用户决定用 Question，等用户动手用 blocking Flag，在 `state` 写明步骤。blocking 的必须在 `links` 里写明挡着哪个 Task。 |
+| Flag | `F1`、`F2`…；`open` / `closed` | blocking 表示当前挡着工作。等用户决定用 Question，等用户动手用 Flag，在 `state` 写明步骤，`can_act_now` 表示现在能不能做，与急不急无关。blocking 的必须在 `links` 里写明挡着哪个 Task。 |
+| 等你处理（Flag） | `canActSince` | 正在等你动手的 Flag。还开着、现在能做、没搁置、没报告已处理的都算。等待时间从能做时算起。 |
+| 已搁置（Flag） | `shelved` | 你想先放一放。旗子变灰，移出「等你处理」，依赖它的 Task 仍被挡住。取消搁置或 Coordinator 再请你做时回来。 |
 | 已报告处理、正在验证 | 读取里 Flag 的 `reported`：`{ entry, at, checking }` 或空；`user.message` 的 `handled` | 用户在 Flag 上点了「已处理」，发了一条说明是哪个 Flag 的消息，Coordinator 还没给结果。不是 `status`：Flag 仍是 `open`，仍挡着它的 Task，只是不再等用户，不计入「等你」。`checking` 为真是 Router 标明正在验证（`update_flag` 的 `checking`）。Router 关掉、写明用户还要做什么、两个回合都没处理，或用户取消了那条消息，就没有了。见 `coordinator/foundation/10-components.md`「Flag」。 |
 | 提醒确认 Flag | 系统记录 `flag_reminder` | Router 读了用户的报告，那个回合结束时既没关、没改、也没标明正在验证，提醒它一次（`act`）。下一个回合还没处理就当作没报过。界面写「F13 你报告了已处理，已提醒 Coordinator 确认」。 |
 | Worker 的 entry | `worker.call`、`worker.message`、`worker.turn_end` | `worker.call` 记录 Worker 的写调用：建 Task 和标 `dropped`、`submit_artifact`、建 Issue、评论 Issue、改 Issue 状态。用户在 Thread 上看得到；不送给 Router，它用 `search` 搜得到、按编号读得到。`worker.message` 包括两种消息，见下两行。`worker.turn_end` 带最终回复与本回合的 Task 变动、交的 Artifact。 |
 | Worker 互发消息 | `message_worker` | 同一 Coordinator 内 Worker 直接协调，Thread 标明收发双方，`info` 不叫醒 Router。 |
 | Worker 中途通知 | `notify_router` | Worker 继续工作时请 Router 立即处理，`act` 叫醒 Router。历史 `info` 保留。 |
-| Coordinator 的 Artifact | `A1-1`、`A1-2`…（`crd_artifacts.n`、`version`） | Worker 用 `submit_artifact` 交的文件。同一个 Coordinator 内，同一路径再次提交会增加版本，换 Worker 也一样。每版是独立快照。同一会话同一回合重复提交，只有最新一版的内容、标题和 `kind` 都相同时才复用。程序和 Agent 一律带版本。旧程序字段里的 `A1` 固定为第一版。网页左栏和用户文字里的 `A1` 指最新版。Issue 的文件仍叫「产物」。 |
+| Coordinator 的 Artifact | `A1-1`、`A1-2`…（`crd_artifacts.n`、`version`） | Worker 用 `submit_artifact` 交的文件。同一个 Coordinator 内，同一路径再次提交会增加版本，换 Worker 也一样。每版是独立快照。同一会话同一回合重复提交，只有最新一版的内容、标题和 `kind` 都相同时才复用。Agent 回复和工具参数写全版本，只有 `read` 可省略版本。`read A1` 取读取时的最新版。旧程序字段里的 `A1` 固定为第一版。网页左栏和用户文字里的 `A1` 指当时的最新版。Issue 的文件仍叫「产物」。 |
 | 报告类型：方案、结果 | `submit_artifact.kind`、`crd_artifacts.kind` | 界面上就写「方案」「结果」。方案（`plan`）等用户决定怎么做，含设计稿、原型和待发的稿。结果（`result`）是做完或查到的，含调查报告。两种页由程序认，其他文件由 Worker 选，附带材料填 `other`。读取时附带材料和升级前没写类型的普通文件都没有类型。这两个词有两层意思：类型，和那种类型里逐项写的那一页。要单指那一页时写「方案页」「结果页」。 |
 | 结果依据的方案 | 结果页的 `follows`、读取里的 `followedBy` | 结果页可写明照哪一版方案页做的，界面上写「照你批准的方案 A4-3 做的」。读方案时也能找到照它做的结果，写「做完的结果 A5-1」。 |
 | 要你看什么 | `submit_artifact` 的 `for_user`；`crd_artifacts.for_user` | Worker 交文件时写给用户的一行，原样显示。只有事情在等用户看它时才写。没人请用户看的文件，写过的也照样显示。结果页和方案页的这一行由程序从 `needs_user` 的项取。 |
 | 结果页（以前叫「验收页」，别的文档里还这样写；界面上写「结果」） | 名字以 `.acceptance.json` 结尾的 Artifact；`crd_artifacts.page`，程序核对的结果在 `page_checks` | 一件事做完，用户打开就能判断的一页：开头一两句，下面是几项结果。只有用户看得见变化时才有，没有不算缺。和 Issue 的「验收、完成」不同，那是用户点的「确认通过」。 |
 | 方案页（以前叫「plan 页」，别的文档里还这样写；界面上写「方案」） | 名字以 `.plan.json` 结尾的 Artifact；`crd_artifacts.page` 里带 `plan` 的；接口上 `kind: plan` | 用户审阅的简版叫「方案」，附带的详细 Markdown 文档叫「spec」。方案说明要解决什么，做完以后什么样，替他定了什么，哪里没把握，什么不做。和结果页是同一种页。spec 跟着收进同一版的 `plan/`。和 Issue 的 plan 审阅不同，那边审的是 plan 全文。 |
+| 类型、格式 | `artifactType`、`artifactFormat`（`lib/coordinator-artifacts.ts`） | 左栏 Artifacts 的两种筛选。类型说文件对用户是什么：方案、结果、其他（没写类型的）。格式说文件本身是什么：逐项页（方案页和结果页）、网页（HTML）、文档（Markdown）、图片、diff、文本、其他。不叫「文件类型」，免得两个都叫类型。 |
 | 页上的一项 | `items[]`，编号 `C1`；`result` | 一项一个结论。结果页：`done` 做到了，`not_done` 没做到，`not_checked` 没验到，`needs_user` 要用户判断。方案页：`planned` 打算做，`needs_user` 替用户定了、他可能想改，`unsure` 没把握，`left_out` 这次不做。改了再交时编号不变，意见按编号对上。 |
 | 以前、现在、做完以后 | `before`、`now`、`after` | 一项上可看的，各是一张图或一段产品显示的原文。以前是改动前的样子，不是同一流程的上一步。结果页用 `now`，方案页用 `after`，两种页的 `before` 意思相同。 |
-| 你上次说 | 读一页的 `said` | 用户对之前各版写过的意见，原样带到新版上，直到用户在更新的一版上又写了意见，或给了没有附意见的 LGTM。对附带文件里一段说的，带着文件的路径和那一段当时的原文。 |
+| 你上次说 | 读一页的 `said` | 用户对之前各版写过的意见，原样带到新版上，直到用户在更新的一版上又写了意见，或点了已读，或给了没有附意见的 LGTM。对附带文件里一段说的，带着文件的路径和那一段当时的原文。 |
 | 等你审阅 | `crd_reviews.state = waiting`；`request_review`；关注 `kind: review`；`waitingFor: review` | Router 请用户看一个文件，用户还没处理。跟着文件走，之后交的新版接着等。和 Question 一样计入所有「等你」。 |
-| LGTM | `lgtm` | 用户认可文件的这一版，可作 Task 完成的依据。不代表同意发布、删除这类收不回来的事。Issue 的 plan 审阅没有它，那边是「执行」。 |
+| 已读（文件） | `read` | 用户看完结果，没有意见，认可这一版，包括标为「要你看」的项。能作为 Task 完成的依据。「没看过」指从没打开过，打开不会自动标为已读。 |
+| LGTM | `lgtm` | 用户认可方案或未标类型文件的这一版，可作 Task 完成的依据。不代表同意发布、删除这类收不回来的事。Issue 的 plan 审阅没有它，那边是「执行」。 |
 | 提过意见 | `comments`；`refs` | 用户在文件上写过意见，没人请用户看的也算。一条意见对着选中的一段（批注，主文件或跟着收进来的 Markdown 上的）、文件上的一处（标注）、结果页或方案页上的一项，或整个文件（整体意见，没有引文）。可以带图片（`images`），只有图没有字也算一条。 |
-| 标注 | `spot`（一处）；代码里叫 mark | 在网页或图上点一处、拖一个框，对那一处写的意见，自动带截图。和批注分开说：**批注**是选中一段文字写的，**标注**是在页面或图上标出来的。 |
+| 标注 | `spot`（一处）；代码里叫 mark | 答题时的「标注这道题」另见 Question。这里指在网页或图上点一处、拖一个框，对那一处写的意见，自动带截图。和批注分开说：**批注**是选中一段文字写的，**标注**是在页面或图上标出来的。 |
 | 已搁置（文件） | `shelved` | 用户现在不看这个文件：不算认可，不再计入「等你」，Router 不再问，用户重新提起才再请。和 Issue 的搁置不同，那边 Agent 再次停下来等用户时会重新提醒。 |
 | 没看过 | 读取里的 `unopened`；`crd_artifacts.opened_at` 为空 | 交给用户看的文件（方案、结果，或写了「要你看什么」的），最新一版他没在查看器里打开过，内容还没清理。打开那一版就不算了，交了新版又从头算。升级到有这项记录之前交的都算看过。只有打开过没有，不给用户看时间。不计入「等你」，不通知。给 Agent 的文字写 not opened by the user。 |
 | 撤回审阅 | `withdrawn`；`withdraw_review` | 用户不用看了，Router 收回请求并写明原因。 |

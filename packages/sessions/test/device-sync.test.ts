@@ -1,4 +1,4 @@
-import { describe, expect, it } from '@vibench/test-kit';
+import { describe, expect, it, vi } from '@vibench/test-kit';
 import type { CommandPayload } from '@vibench/protocol';
 import type { LocalCommandPayload } from '../src/runner.ts';
 import type { DeviceCommandName } from '../src/device/sync.ts';
@@ -24,6 +24,34 @@ import { AUTO } from './support/host.ts';
 // device connects (question 3), the Claude API keys of the starts (D19) and the retention periods.
 
 const DAY = 24 * 60 * 60_000;
+
+it('the device tick searches by key or scans only partial indexes on sessions', async () => {
+  const w = await world();
+  w.server.config = { ...w.server.config, idleTimeoutMs: 60_000 };
+  w.connect();
+  await w.settle();
+  const { client } = w.store;
+  const prepare = vi.spyOn(client, 'prepare');
+  w.device.tick();
+  const queries = prepare.mock.calls.map(([sql]) => sql).filter((sql) => sql.includes('as_sessions'));
+  prepare.mockRestore();
+  w.device.close();
+
+  const partial = client.prepare('SELECT name FROM pragma_index_list(?) WHERE partial = 1').all('as_sessions');
+  const plans = queries.flatMap((sql) => {
+    const params = Array(sql.split('?').length - 1).fill(null);
+    return client
+      .prepare('EXPLAIN QUERY PLAN ' + sql)
+      .all(...params)
+      .map((row) => String(row.detail));
+  });
+  expect(plans.some((plan) => plan.includes('as_sessions'))).toBe(true);
+  expect(
+    plans.filter(
+      (plan) => plan.startsWith('SCAN as_sessions') && !partial.some(({ name }) => plan.endsWith('INDEX ' + name)),
+    ),
+  ).toEqual([]);
+});
 
 /** What the device's store holds of the sessions, raw. */
 function dump(w: World) {

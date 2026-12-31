@@ -44,8 +44,10 @@ const READS: Record<string, string[]> = {
   'apps/server/src/cli/perf-bench.ts': [],
   'apps/server/src/cli/sessions-real.ts': [],
   'apps/server/test/migration-sql.test.ts': ['packages/sessions/drizzle'],
+  'apps/web/test/coordinator-btw.test.ts': ['packages/connection/test/support', 'packages/coordinator/src'],
   'apps/web/test/coordinator-fake-contract.test.ts': ['apps/server', 'packages/coordinator'],
   'deploy/hosted/cli.ts': [],
+  'deploy/release/browsers.ts': [], // Only release checks resolve Playwright from the app directories.
   'deploy/release/cli.ts': [],
   'deploy/release/hotfix.ts': [],
   'packages/connection/scripts/tunnel-contract.ts': [],
@@ -262,7 +264,11 @@ export function unitKey({ name, command }: Unit, code: Code, env: NodeJS.Process
     command,
     inputs: Object.fromEntries([...inputs, ...committed]),
     runtime: [process.version, bunVersion(), process.platform, process.arch, release()],
-    switches: Object.fromEntries(Object.entries(env).filter(([key]) => SWITCHES.test(key))) as Record<string, string>,
+    switches: Object.fromEntries(
+      Object.entries(env).filter(
+        ([key]) => SWITCHES.test(key) || (name === 'stories' && key === 'VIBENCH_STORY_SHARDS'),
+      ),
+    ) as Record<string, string>,
   });
 }
 

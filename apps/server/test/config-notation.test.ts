@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from '@vibench/test-kit';
+import { crdSettings } from '@vibench/coordinator';
 import { eq } from 'drizzle-orm';
 import type { Config } from '../src/config.ts';
 import { coordinatorConfigRewrite, projects } from '../src/db/schema.ts';
@@ -104,6 +105,63 @@ async function updated(
     },
   };
 }
+
+describe('work_hours', () => {
+  it('模型记法已搬过且主机已有时段，只去掉旧字段', async () => {
+    const before = 'router: {models: [opus/max], work_hours: []}';
+    const { server, dispatcher, confirm } = await updated({ [GLOBAL]: before });
+    const day = [{ from: '00:00', rest: null }];
+    const { db } = server.runtime;
+    db.update(coordinatorConfigRewrite).set({ remaining: [] }).run();
+    db.insert(crdSettings).values({ id: 1, day }).run();
+    confirm();
+    await waitFor(() => db.select().from(coordinatorConfigRewrite).get()?.hoursRemaining ?? undefined, 'hours');
+    await server.api.login();
+    expect((await server.api.get('/api/autopilot')).body.day).toEqual(day);
+    expect(text(dispatcher, GLOBAL)).toBe('router: {models: [opus/max]}');
+  });
+
+  it('只搬全局，保留注释和其他字节，项目里只删，第二次启动不再改', async () => {
+    const before = '\uFEFF# 我的\r\ncoordinator:\r\n  work_hours: ["22:00-02:00"] # 夜班\r\n  notify: true\r\n';
+    const project = 'coordinator: {work_hours: [], notify: false}';
+    const { server, dispatcher, confirm, done, restart } = await updated(
+      { [GLOBAL]: before, [fileOf('one')]: project },
+      ['one'],
+    );
+    confirm();
+    await done();
+    expect(text(dispatcher, GLOBAL)).toBe(before.replace('work_hours: ["22:00-02:00"] ', ''));
+    expect(text(dispatcher, fileOf('one'))).toBe('coordinator: {notify: false}');
+    const day = [
+      { from: '02:00', rest: 'off' },
+      { from: '22:00', rest: null },
+    ];
+    await server.api.login();
+    expect((await server.api.get('/api/autopilot')).body.day).toEqual(day);
+    const again = await restart({ [GLOBAL]: before });
+    await again.server.api.login();
+    expect((await again.server.api.get('/api/autopilot')).body.day).toEqual(day);
+    expect((await again.server.api.get('/api/deck/preference?projectId=prj_one')).body).toSatisfy((body: unknown) =>
+      JSON.stringify(body).includes('autopilot 和工作时段'),
+    );
+    expect(paths(again.dispatcher, 'fs.replace')).toEqual([]);
+  });
+
+  it('只有项目设过，主机继续用默认时段', async () => {
+    const { server, dispatcher, confirm, done } = await updated(
+      {
+        [GLOBAL]: 'coordinator: {notify: true}',
+        [fileOf('one')]: 'coordinator:\n  work_hours: []\n',
+      },
+      ['one'],
+    );
+    confirm();
+    await done();
+    expect(paths(dispatcher, 'fs.replace')).toEqual([fileOf('one')]);
+    await server.api.login();
+    expect((await server.api.get('/api/autopilot')).body.day).toHaveLength(4);
+  });
+});
 
 describe('更新确认以后换一次', () => {
   it('门没开，一个命令都不发；开了以后换全局的和每个项目的，别的字节不动', async () => {
@@ -283,6 +341,7 @@ describe('读配置要等它', () => {
       version: VERSION,
       logger: log,
       waitMs: 1,
+      importWorkHours: vi.fn(),
     });
     // Before the doors are open there is nothing to wait for.
     await notation.ready();
@@ -294,7 +353,7 @@ describe('读配置要等它', () => {
 });
 
 it('不是安装版：什么都不发，文件不动', async () => {
-  const old = 'router: {models: [opus/max]}';
+  const old = 'router: {models: [opus/max], work_hours: []}';
   const { server, dispatcher, confirm } = await updated({ [GLOBAL]: old }, ['one'], { version: undefined });
   confirm();
   await waitFor(async () => (await server.api.login()).status === 200, 'the doors to open');

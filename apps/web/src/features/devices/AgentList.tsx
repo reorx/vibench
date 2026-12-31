@@ -19,6 +19,7 @@ import {
 } from '@/lib/devices.ts';
 import { formatWhen } from '@/lib/format.ts';
 import { resetWhen } from '@/lib/home.ts';
+import { queryKeys } from '@/lib/query-keys.ts';
 
 /**
  * Claude Code and Codex on the device: installed, version, logged in, the account, Claude's
@@ -80,7 +81,7 @@ function ClaudeApiStatus({ agent, device }: { agent: DeviceAgent; device: Device
   const held = credentials.data;
   const available = claudeApiAvailable(held);
   const directory = useQuery({
-    queryKey: ['agents', device.id, null],
+    queryKey: queryKeys.agentDirectory(device.id, undefined),
     queryFn: () => api.listAgents(device.id, undefined),
     enabled: available && agent.installed && device.online,
     staleTime: 60_000,

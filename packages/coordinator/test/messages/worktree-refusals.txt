@@ -1,5 +1,11 @@
 ### worktree_unavailable
-There are no worktrees here: the project directory is not a git repository. Work in the project directory, or give cwd for another one.
+If the project directory is not a git repository, give repo with the absolute path to a git repository on this device.
+
+### worktree_repo
+Give repo as the absolute path of a git repository, outside any recorded worktree.
+
+### worktree_repo_place
+Use repo only with worktree or new_worktree.
 
 ### worktree_name
 Invalid worktree name. Use at most 32 lowercase letters, digits or hyphens, starting with a letter and ending with a letter or digit. Name it after the work, such as export-page, not after a Task (T5 is another Task in another Coordinator), and not router, user or system.

@@ -4,8 +4,21 @@ import { headerVersions, type VersionState, withVersionQuery } from '../connecti
 import type { AgentEntry } from './types.ts';
 import type { SaveAgentPresetInput, AgentPresetState } from './types.ts';
 import type {
+  AutopilotSettings,
+  CoordinatorQuestion,
+  CoordinatorQuestionFeedbackInput,
+  CoordinatorQuestionLookResponse,
+  DeputyAccuracy,
+  DeputyPrompt,
+  DeputyPassageInput,
+  DeputyPassageResponse,
+  UpdateAutopilotDayInput,
+  UpdateDeputyAlwaysInput,
+  UpdateDeputyPreferencesInput,
+  UpdateDeputyPromptInput,
   UpdateIssueInput,
   DeckStartInput,
+  StartSettings,
   DeckStartResponse,
   DeckScopeQuery,
   DeckIssuesQuery,
@@ -55,6 +68,8 @@ import type {
   CreateCoordinatorInput,
   CoordinatorPreferenceReloadResponse,
   CoordinatorQuestionGroupAnswerInput,
+  CoordinatorQuestionGroupCancelInput,
+  CoordinatorQuestionGroupCancelResponse,
   CoordinatorQuestionGroupAnswerResponse,
   CoordinatorQuestionGroupDetail,
   CoordinatorCardKind,
@@ -132,6 +147,7 @@ import type {
   CliClientUpdate,
   CliClientsResponse,
   CliPermission,
+  PushNotices,
   PushSettings,
   PushSubscribeInput,
   PushSubscriptionView,
@@ -169,6 +185,8 @@ import type {
   TestClaudeApiCredentialsInput,
   TestClaudeApiCredentialsResult,
   SaveAppearanceInput,
+  SaveDeckLayoutInput,
+  DeckLayout,
   Appearance,
   NotificationPreferences,
   RenameNotificationSoundInput,
@@ -551,6 +569,8 @@ export function createApiClient(options: ApiClientOptions = {}) {
 
     // ---- Web Push: the devices that get notifications (kb/docs/server-api.md「推送通知」) ----
     /** The server's VAPID public key and the account's devices, oldest first; the key is made on the first read. */
+    pushNotices: (endpoint: string) => post<PushNotices>('/api/push/notices', { endpoint }),
+    pushNoticeOpened: (endpoint: string, key: string) => post<void>('/api/push/notices/opened', { endpoint, key }),
     pushSettings: () => get<PushSettings>('/api/push'),
     /**
      * Adds this device, its name as written, and sends it 通知已开启; the endpoint the server holds
@@ -661,6 +681,8 @@ export function createApiClient(options: ApiClientOptions = {}) {
     /** The address other devices reach this one at over SSH, user@host[:port]; null clears it. */
     setSshTarget: async (deviceId: string, sshTarget: string | null) =>
       (await request<{ device: Device }>('PATCH', `/api/devices/${deviceId}`, { sshTarget })).device,
+    setUpdateProxyAllowed: async (deviceId: string, updateProxyAllowed: boolean) =>
+      (await request<{ device: Device }>('PATCH', `/api/devices/${deviceId}`, { updateProxyAllowed })).device,
     /** 409 device_is_master while it holds a project. Sessions running on it are not stopped. */
     removeDevice: (deviceId: string) => request<void>('DELETE', `/api/devices/${deviceId}`),
     /** Lets `subId` read the projects of `masterId` over SSH. Both have to be online. */
@@ -751,6 +773,12 @@ export function createApiClient(options: ApiClientOptions = {}) {
       request<DeckIssueWriteResponse>('PUT', deckIssuePath(id) + '/planned', input),
     setDeckState: (id: string, input: DeckStateInput) =>
       request<DeckIssueWriteResponse>('PUT', deckIssuePath(id) + '/state', input),
+    /** The account's pinned Coordinators and the order of its projects. */
+    getDeckLayout: () => get<DeckLayout>('/api/deck/layout'),
+    getStartSettings: () => get<StartSettings>('/api/deck/start-settings'),
+    saveStartSettings: (input: StartSettings) => request<StartSettings>('PUT', '/api/deck/start-settings', input),
+    /** Each list given replaces the whole one. Pushed to every page as deck.layout.updated. */
+    saveDeckLayout: (input: SaveDeckLayoutInput) => request<DeckLayout>('PUT', '/api/deck/layout', input),
     startDeck: (input: DeckStartInput) => post<DeckStartResponse>('/api/deck/start', input),
 
     listCoordinators: () => get<CoordinatorListResponse>('/api/coordinators'),
@@ -812,6 +840,8 @@ export function createApiClient(options: ApiClientOptions = {}) {
     /** The words as typed. */
     answerCoordinatorQuestionGroup: (id: string, group: number, input: CoordinatorQuestionGroupAnswerInput) =>
       post<CoordinatorQuestionGroupAnswerResponse>(`${coordinatorPath(id)}/question-groups/${group}/answer`, input),
+    cancelCoordinatorQuestions: (id: string, group: number, input: CoordinatorQuestionGroupCancelInput) =>
+      post<CoordinatorQuestionGroupCancelResponse>(`${coordinatorPath(id)}/question-groups/${group}/cancel`, input),
     /**
      * The user's words to the Router as written, with the files uploaded for them (upl_…, at most 20):
      * then the words may be blank. Without files the body is the words alone, as before API 92.
@@ -899,6 +929,35 @@ export function createApiClient(options: ApiClientOptions = {}) {
       readText(`${coordinatorPath(id)}/files/${encodeURIComponent(fileId)}`, limit),
     renameCoordinator: (id: string, title: string) =>
       request<CoordinatorRenameResponse>('PATCH', coordinatorPath(id), { title }),
+    /** The day autopilot follows, what the user wrote for the deputy, and the Coordinators changed by hand. */
+    getAutopilot: () => get<AutopilotSettings>('/api/autopilot'),
+    /** 409 autopilot_day_changed when `was` is not the day any more. */
+    saveAutopilotDay: (input: UpdateAutopilotDayInput) => request<AutopilotSettings>('PUT', '/api/autopilot/day', input),
+    /** 409 deputy_preferences_changed when `was` is not the text any more. */
+    saveDeputyPreferences: (input: UpdateDeputyPreferencesInput) =>
+      request<AutopilotSettings>('PUT', '/api/autopilot/preferences', input),
+    /** Whether the deputy looks at every Question by itself, whatever the level. */
+    saveDeputyAlways: (input: UpdateDeputyAlwaysInput) =>
+      request<AutopilotSettings>('PUT', '/api/autopilot/always', input),
+    getDeputyPrompt: () => get<DeputyPrompt>('/api/autopilot/prompt'),
+    /** 409 deputy_prompt_changed when `was` is not the text any more. */
+    saveDeputyPrompt: (input: UpdateDeputyPromptInput) => request<DeputyPrompt>('PUT', '/api/autopilot/prompt', input),
+    getDeputyAccuracy: () => get<DeputyAccuracy>('/api/autopilot/accuracy'),
+    /** One more passage at the end of what the user wrote for the deputy, with the Question it came of. */
+    addDeputyPassage: (input: DeputyPassageInput) =>
+      post<DeputyPassageResponse>('/api/autopilot/preferences/passages', input),
+    /** 409 deputy_preferences_changed once that passage was edited. */
+    removeDeputyPassage: (version: number) =>
+      request<void>('DELETE', `/api/autopilot/preferences/passages/${version}`),
+    /** Has the deputy look at a group that waits for the user, who still answers it. */
+    lookAtCoordinatorQuestions: (id: string, group: number) =>
+      post<CoordinatorQuestionLookResponse>(`${coordinatorPath(id)}/questions/${group}/look`),
+    /** The user looks at what the deputy said of it, which is noted; the answer has the words. */
+    showCoordinatorQuestion: (id: string, n: number) =>
+      post<CoordinatorQuestion>(`${coordinatorPath(id)}/questions/${n}/shown`),
+    /** What the user says of a Question besides the answer; null or false takes it back. */
+    setCoordinatorQuestionFeedback: (id: string, n: number, input: CoordinatorQuestionFeedbackInput) =>
+      request<CoordinatorQuestion>('PATCH', `${coordinatorPath(id)}/questions/${n}/feedback`, input),
     /** The title, its quota alerts, Autopilot and muted notifications; the rest comes from the file and the Router. */
     updateCoordinator: (id: string, input: UpdateCoordinatorInput) =>
       request<CoordinatorRenameResponse>('PATCH', coordinatorPath(id), input),

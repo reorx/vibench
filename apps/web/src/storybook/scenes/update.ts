@@ -42,7 +42,7 @@ export interface Shows {
 
 const { status, run, failed, ready } = updatesAt(Date.now());
 
-const HOME = paths.coordinators();
+export const HOME = paths.home();
 const WORK = paths.coordinator('c-search');
 /** A page where a prompt is changed: only the old interface has them. */
 const PROMPT = v1.prompt('merge');

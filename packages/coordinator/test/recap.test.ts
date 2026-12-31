@@ -1,3 +1,4 @@
+import { configureAdvisor } from './support/advisor.ts';
 import { it, expect } from '@vibench/test-kit';
 import { fc } from './support/property.ts';
 import { scripted, seam } from './support/world.ts';
@@ -31,6 +32,7 @@ it('hands off an unfinished Recap with instructions but removes it from subseque
 it('reads only the latest successful card in display order and only as Router', async () => {
   const w = await seam(),
     id = w.create();
+  configureAdvisor(w, id);
   const read = (sid?: string) => w.call(id, 'read', { id: '/recap' }, sid);
   const missing = { ok: false, reason: expect.stringMatching(/Unavailable.*\/recap/) };
   w.say(id, 'start');

@@ -115,6 +115,9 @@ export interface CoordinatorFlag {
   impact: string;
   blocking: boolean;
   blockingSince: string | null;
+  /** Since the user can do it. Null while it must wait, or if it asks nothing of them. */
+  canActSince: string | null;
+  shelved: { entry: number; at: string } | null;
   state: string | null;
   status: Open<'open' | 'closed'>;
   statusSince: string;
@@ -137,7 +140,30 @@ export interface CoordinatorQuestionAnswerInput {
   text?: string;
 }
 
-type NumberedQuestionAnswer = CoordinatorQuestionAnswerInput & { n: number };
+export interface CoordinatorQuestionFeedback {
+  needless?: true;
+  differs?: 'advice' | 'idea' | 'unclear';
+  why?: string;
+  preferences?: { version: number; project: boolean; text: string }[];
+  deputy?: 'right' | 'wrong';
+  at: string;
+}
+
+export interface CoordinatorQuestionFeedbackInput {
+  needless?: boolean;
+  differs?: CoordinatorQuestionFeedback['differs'] | null;
+  why?: string | null;
+  deputy?: CoordinatorQuestionFeedback['deputy'] | null;
+}
+
+export type NumberedQuestionAnswer = CoordinatorQuestionAnswerInput & { n: number } & Pick<
+    CoordinatorQuestionFeedback,
+    'needless' | 'differs' | 'why'
+  >;
+
+export interface CoordinatorQuestionLookResponse {
+  questions: CoordinatorQuestion[];
+}
 
 export interface CoordinatorPresenceInput {
   /** Milliseconds since the last input on this work page, from 0 through 600000. */
@@ -157,6 +183,11 @@ export interface CoordinatorDeputySeenResponse {
   deputySeenSeq: number;
 }
 
+export interface CoordinatorQuestionGroupCancelInput {
+  numbers: number[];
+  reason?: string;
+}
+
 export interface CoordinatorQuestionGroupAnswerInput {
   note?: string;
   answers: NumberedQuestionAnswer[];
@@ -164,7 +195,10 @@ export interface CoordinatorQuestionGroupAnswerInput {
   change?: true;
 }
 
-type SubmittedQuestionAnswer = (NumberedQuestionAnswer & { skipped?: false }) | { n: number; skipped: true };
+type SubmittedQuestionAnswer = (
+  | (CoordinatorQuestionAnswerInput & { n: number; skipped?: false })
+  | { n: number; skipped: true }
+) & { needless?: true; preferences?: string[] };
 
 export interface CoordinatorQuestion {
   n: number;
@@ -193,6 +227,7 @@ export interface CoordinatorQuestion {
   status: 'proposed' | 'open' | 'answered' | 'cancelled' | 'skipped';
   statusSince: string;
   answer: CoordinatorQuestionAnswerInput | null;
+  feedback?: CoordinatorQuestionFeedback | null;
   /** The user's id, or `deputy` (API 200). */
   answeredBy: string | null;
   /**
@@ -202,17 +237,27 @@ export interface CoordinatorQuestion {
    * null: the deputy never had it.
    */
   deputy: {
-    state: 'judging' | 'left' | 'decided';
-    why: string | null;
+    state: 'judging' | 'looking' | 'left' | 'decided' | 'returned';
+    look?: 'asked' | 'always';
+    shown?: boolean;
+    ready?: boolean;
+    instead?: string;
+    touches?: DeputyTouches | null;
+    missing?: string | null;
+    /** The earlier Question if this is a second attempt. */
+    again?: number;
+    why?: string | null;
     /** How likely the user would take the recommended option, 0 to 100. */
-    sure: number | null;
-    entry: number | null;
+    sure?: number | null;
+    entry?: number | null;
   } | null;
-  cancelledBy: 'router' | 'system' | null;
+  cancelledBy: 'router' | 'system' | 'user' | 'deputy' | null;
   cancelReason: string | null;
   createdAt: string;
   updatedAt: string;
 }
+
+export type CoordinatorQuestionGroupCancelResponse = CoordinatorQuestionGroupAnswerResponse;
 
 export interface CoordinatorQuestionGroupAnswerResponse {
   rev: number;
@@ -341,6 +386,8 @@ export interface WorkerBackgroundTask {
 }
 
 type WorkerTurnEnd = SettlingRefused & {
+  /** API 230: question entry IDs. Absent while quota will resume automatically. */
+  btw?: { asked: string[] };
   /** The user spoke in the Worker's session during a turn that is also visible to the Router. */
   userTalked?: true;
   workerSession: string;
@@ -431,6 +478,7 @@ type SystemEvent =
       workers: { name: string; state: string }[];
       /** API 178: the files the user shelved, as the version they shelved, each with its Task (T<n>). Absent: none. */
       shelved?: { id: string; task: string | null }[];
+      flags?: { id: string; shelved: boolean; tasks: string[] }[];
     }
   /** API 180: the unfinished Tasks nobody worked on for a while and nothing open explained, for the Router; expects act. */
   | {
@@ -455,6 +503,7 @@ type SystemEvent =
       /** The working time a Flag may go without an update. */
       everyMs: number;
       flags: {
+        attention?: 'waiting' | 'later' | 'shelved' | 'reported';
         id: string;
         openedAt: string;
         updatedAt: string;
@@ -480,8 +529,8 @@ type SystemEvent =
         /** The Task it was submitted for and its status then; null: none. */
         task: { id: string; status: string } | null;
         submittedAt: string;
-        /** The earlier version the user gave LGTM or commented on last; null: none. */
-        dealt: { id: string; state: 'lgtm' | 'comments' } | null;
+        /** The earlier version the user read, gave LGTM or commented on last; null: none. */
+        dealt: { id: string; state: 'lgtm' | 'read' | 'comments' } | null;
       }[];
     }
   /** API 189: a 7-day quota of an Agent went below a line of the file's `quota_alerts`, for the Router; expects info. */
@@ -526,6 +575,8 @@ type SystemEvent =
   /** API 204: nobody used a worktree as long, and the system left it, for what git said then (seen); expects act, once. */
   | {
       event: 'worktree_idle';
+      /** API 226: null for the maker, absent in older entries. */
+      madeBy?: { id: string; title: string | null } | null;
       name: string;
       path: string;
       branch: string;
@@ -556,8 +607,21 @@ type SystemEvent =
   | { event: 'review_reminder'; files: { id: string; why: 'for_user' | 'revised' | 'plan' }[] }
   /** API 199: the user reported the Flags in `links` as handled and a turn that read it did nothing with them. */
   | { event: 'flag_reminder' }
-  /** API 200: the user turned autopilot on (expects act) or off (info). by: their id. Not written for the minutes alone. */
-  | { event: 'autopilot_switched'; on: boolean; by: string }
+  | {
+      event: 'autopilot_switched';
+      level: AutopilotLevel;
+      by: 'user' | 'schedule' | 'system';
+      until: string;
+      reason?: 'deputy_unavailable';
+    }
+  | { event: 'deputy_preferences_changed'; old: string; new: string }
+  | { event: 'autopilot_report'; unsure: number[]; live: number[]; started: string[]; taken: number[] }
+  | {
+      event: 'file_reviewed';
+      id: string;
+      leave: DeputyReview['choices'];
+      failed?: true;
+    }
   /**
    * API 200: what the deputy made of a group of Questions, `group` their askedEntry, by number. Expects act once it
    * took any; with none taken, to and expects are null and the Thread does not show it.
@@ -567,13 +631,14 @@ type SystemEvent =
       group: number;
       decided: { n: number; option: string; why: string; sure: number }[];
       left: number[];
+      returned?: { n: number; missing: string }[];
     }
-  /** API 200: nothing came from the user on the files in `links` within the minutes set for autopilot; expects act. */
-  | { event: 'review_due'; minutes: number }
   | { event: 'questions_cancelled'; worker: string; questions: string[] }
+  | { event: 'user_cancelled_questions'; questions: string[]; reason?: string }
   | { event: 'taken_over'; worker: string }
   | { event: 'handed_back'; worker: string; summary?: false }
   | { event: 'worker_reactivated'; worker: string }
+  | { event: 'btw_failed'; worker: string; asked: string[]; reason: 'start_failed' | 'dead' | 'ended'; error?: string }
   | { event: 'worker_archived'; worker: string }
   | { event: 'interrupt_requested'; worker: string }
   /**
@@ -584,6 +649,16 @@ type SystemEvent =
   | { event: 'router_interrupted'; batch: number; words: number[]; calls: number[]; left: number[] }
   | { event: 'router_waiting'; reason: Omit<CoordinatorRouterReason, 'entry'> }
   | { event: 'router_stopped'; reason: Omit<CoordinatorRouterReason, 'entry'>; batch?: number; attempt?: number }
+  | {
+      event: 'session_switched';
+      who: 'router';
+      reason: 'usage_limit';
+      fromModel: CoordinatorModelChoice;
+      toModel: CoordinatorModelChoice;
+      from: number;
+      to: number;
+      usedTokens?: number;
+    }
   | {
       event: 'session_switched';
       who: string;
@@ -677,7 +752,7 @@ export type CoordinatorShownSpot = Omit<CoordinatorSpot, 'shot'> & { shot: Coord
 export interface CoordinatorMessageReview {
   artifact: string;
   /** shelved: not now, which approves nothing. */
-  verdict: 'lgtm' | 'shelved';
+  verdict: 'lgtm' | 'read' | 'shelved';
 }
 
 export interface CoordinatorArtifactAnnotationsResponse {
@@ -753,7 +828,7 @@ export interface CoordinatorAcceptancePage {
 export interface CoordinatorAcceptancePageResponse {
   /** Whole, also after the version's files were cleared. */
   page: CoordinatorAcceptancePage;
-  /** What the user last said of earlier versions and has not settled with an LGTM since, oldest first. */
+  /** What the user last said of earlier versions and has not settled with LGTM or Read since, oldest first. */
   said: {
     entry: number;
     at: string;
@@ -801,12 +876,14 @@ export interface CoordinatorHandledFlag {
 
 interface EntryContent {
   'user.message': {
+    btw?: true;
     broadcastModel?: true;
     refs?: CoordinatorRef[];
     /** API 178. */
     review?: CoordinatorMessageReview[];
     /** API 199: the Flag they report as handled, with its title. */
     handled?: CoordinatorHandledFlag;
+    shelved?: CoordinatorHandledFlag & { on: boolean };
     recap?: true;
     overview?: true;
     text: string;
@@ -874,16 +951,20 @@ export interface CoordinatorBatch {
 }
 
 export interface CoordinatorMessageInput {
-  /** At most 50 references, for the Router only. */
+  /** One Worker only, on /btw. */
+  model?: CoordinatorModelChoice;
+  /** At most 50 references. A /btw may include replies, but no annotations. */
   refs?: CoordinatorRef[];
   /**
-   * API 178: LGTM or shelving, at most one a file, for the Router only. 409 review_not_open when nobody asked for
-   * the file or the request was withdrawn, and for shelving a file that waits no more.
+   * API 231: Read alone for a waiting latest result, otherwise LGTM or shelving, at most one a file, for the Router only. 409 review_not_open when nobody asked for
+   * the file or the request was withdrawn, when reading an older version or shelving/reading a file no longer waiting.
    */
   review?: CoordinatorMessageReview[];
   /** API 199: the Flag the user reports as handled, F13. For the Router only, with text and sendId alone. */
   handled?: string;
-  /** May be blank when attachments, annotations, review or handled are given. Blank with handled: the default note stands in. */
+  /** Shelve a waiting Flag, or undo it. Only with text and sendId. */
+  shelve?: { flag: string; on: boolean };
+  /** May be blank when attachments, annotations, review, shelve or handled are given. Blank with handled: the default note stands in. */
   text: string;
   /** Upload ids (upl_…) from POST /api/attachments, at most 20, made by the same login, for the addressed Worker or Router. */
   attachments?: string[];
@@ -939,8 +1020,6 @@ type CoordinatorAttention =
       /** What starts after LGTM, in the Router's words. */
       note: string | null;
       since: string;
-      /** API 200: as on a CoordinatorReview, the earliest of those not started. */
-      due: string | null;
     }
   | { kind: 'router'; since: string }
   | { kind: 'flag'; n: number; title: string; impact: string; since: string };
@@ -966,6 +1045,8 @@ export interface CoordinatorSummary {
   state: Open<'open' | 'ended'>;
   createdAt: string;
   endedAt: string | null;
+  /** Latest user message, answer, creation or reopening. */
+  lastUserAt: string;
   /** Time of the last Thread entry. */
   lastActivityAt: string | null;
   started: boolean;
@@ -1072,11 +1153,8 @@ export interface CoordinatorMeta {
     default: CoordinatorAgentChoice;
   };
   checks: CoordinatorChecks;
-  /**
-   * API 200: off unless the user turned it on, and once the Coordinator ends. reviewMinutes: how long a plan or a
-   * design waits for them while it is on, null for ever; kept while it is off.
-   */
-  autopilot: { on: boolean; reviewMinutes: number | null };
+  /** Effective level, expiry and the automatic level that follows. */
+  autopilot: AutopilotNow;
 }
 
 /** API 184: what the checks of Tasks, Flags and files go by now, the file's or the defaults. */
@@ -1090,7 +1168,7 @@ export interface CoordinatorChecks {
   fileEveryMs: number;
   muteTaskMaxMs: number;
   muteFlagMaxMs: number;
-  /** API 204: how long a worktree nobody uses stays before the system recycles it. */
+  /** API 226: the idle limit for reminders and for occupied or never-used worktrees. */
   worktreeAfterMs: number;
 }
 
@@ -1202,7 +1280,7 @@ interface CoordinatorThreadWatermarks {
 export interface CoordinatorTaskDetail extends Omit<CoordinatorTask, 'note'> {
   /** All notes, oldest first. Router notes have a null author. */
   notes: { by: string | null; at: string; text: string }[];
-  /** Artifact ids: those of the Worker reply that approved it (done), or its files the user gave LGTM; else empty. */
+  /** Artifact ids: those of the Worker reply that approved it (done), or its files the user accepted; else empty. */
   evidence: string[];
 }
 
@@ -1256,7 +1334,7 @@ export interface CoordinatorArtifact {
 export interface CoordinatorReview {
   n: number;
   /** withdrawn: the Router took the request back before the user dealt with it. */
-  state: 'waiting' | 'lgtm' | 'comments' | 'shelved' | 'withdrawn';
+  state: 'waiting' | 'lgtm' | 'read' | 'comments' | 'shelved' | 'withdrawn';
   /** The version asked for while it waits, otherwise the one dealt with or withdrawn. A newer one can exist. */
   version: number;
   /** The latest request. null: nobody asked, or it was withdrawn before the user commented. LGTM needs one. */
@@ -1268,11 +1346,7 @@ export interface CoordinatorReview {
   comments: number;
   /** Why it was withdrawn. */
   reason: string | null;
-  /**
-   * API 200: when work starts on it unless the user says something first. Null with autopilot off or no limit, for an
-   * acceptance page, and once dealt with or started.
-   */
-  due: string | null;
+  deputy: DeputyReview | null;
   /** API 200: when work started on this version without a word from the user, who can still give one. */
   started: string | null;
 }
@@ -1544,6 +1618,8 @@ export interface CoordinatorSearchHit {
    * 'session.text' of such a turn.
    */
   viaSession?: true;
+  /** A question asked on the side, or its answer: the Thread draws both in one card, `viaSession` or not. */
+  btw?: true;
   /** The beginning without a query; else the stretch around the first hit. */
   text: string;
   cutStart: boolean;
@@ -1554,10 +1630,11 @@ export interface CoordinatorSearchHit {
   hitCount: number;
   /** user.message: how many attachments. */
   files: number;
-  /** user.message (API 178): the files it gave LGTM or shelved; the other files among its links were commented on. */
+  /** user.message (API 178): the files it read, gave LGTM or shelved; the other files among its links were commented on. */
   review?: CoordinatorMessageReview[];
   /** user.message (API 199): the Flag it reports as handled. */
   handled?: CoordinatorHandledFlag;
+  shelved?: CoordinatorHandledFlag & { on: boolean };
   /**
    * The entry's links as the Thread gives them (API 105): the Questions an answer covered, the Task, Question,
    * Decision, Flag, Artifact or Issue a call made or changed, a Worker's name. Empty for 'session.text'.
@@ -1605,16 +1682,96 @@ export interface CoordinatorRouterInterruptInput {
   batch: number;
 }
 
+export type AutopilotLevel = 'off' | 'low' | 'mid' | 'high';
+export interface DayPart {
+  from: string;
+  rest: AutopilotLevel | null;
+}
+export interface AutopilotNow {
+  level: AutopilotLevel;
+  by: 'schedule' | 'user';
+  until: string;
+  part: 'work' | 'rest';
+  next: AutopilotLevel;
+}
+export interface DeputyPassageInput {
+  text: string;
+  projectOnly: boolean;
+  coordinatorId: string;
+  question: number;
+}
+export interface DeputyPassageResponse {
+  version: number;
+}
+export interface UpdateDeputyAlwaysInput {
+  on: boolean;
+}
+export interface DeputyAccuracy {
+  counted: number;
+  since: string | null;
+  levels: {
+    level: Exclude<AutopilotLevel, 'off'>;
+    taken: number;
+    differs: number;
+    excused: number;
+    questions: {
+      coordinatorId: string;
+      n: number;
+      question: string;
+      title: string | null;
+      result: 'same' | 'differs' | 'excused';
+    }[];
+  }[];
+}
+export interface AutopilotSettings {
+  always: boolean;
+  day: DayPart[];
+  timeZone: string;
+  preferences: string;
+  preferencesBy: { by: 'user' | 'router'; coordinatorId: string | null; at: string } | null;
+  coordinators: { id: string; title: string | null; level: AutopilotLevel; until: string }[];
+  deputy: { ready: boolean; reason: string | null };
+}
+export interface UpdateAutopilotDayInput {
+  day: DayPart[];
+  was: DayPart[];
+}
+export interface UpdateDeputyPreferencesInput {
+  text: string;
+  was: string;
+}
+/** API 241: the deputy's system prompt, Vibench's own or the user's. */
+export interface DeputyPrompt {
+  /** The template in force: {{rate}} and {{preferences}} are filled as a session starts. */
+  text: string;
+  /** This version's own. */
+  builtin: string;
+  /** The two parts nobody can change, in the order they come. */
+  fixed: string[];
+  /** null: Vibench's own is in force. */
+  changedAt: string | null;
+  /** Vibench's own was updated after the user changed it. */
+  outdated: boolean;
+}
+/** Vibench's own word for word goes back to it. was: the text the user saw. */
+export interface UpdateDeputyPromptInput {
+  text: string;
+  was: string;
+}
+export type DeputyTouches = 'easy' | 'dev' | 'live' | 'yours';
+export interface DeputyReview {
+  state: 'looking' | 'done' | 'failed';
+  since: string;
+  version: number;
+  choices: { item: string; touches: 'live' | 'yours'; missing?: string }[];
+}
+
 /** PATCH /api/coordinators/:id. At least one field is required. */
 export interface UpdateCoordinatorInput {
   title?: string;
   /** API 189: turns the quota alerts of this Coordinator on or off. */
   quotaAlerts?: boolean;
-  /**
-   * API 200: at least one of the two, the other stays. reviewMinutes: 1 to 1440, null for ever. 409 deputy_unavailable:
-   * no model the deputy can run on, so it cannot be turned on.
-   */
-  autopilot?: { on?: boolean; reviewMinutes?: number | null };
+  autopilot?: { level: AutopilotLevel; minutes?: 30 | 60 | 120 } | { follow: true };
   /**
    * API 213: mutes its notices until then, until null: until turned off; null turns that off. Nothing is written on the
    * Thread. 400 invalid_request: `until` is not to come.
@@ -1725,6 +1882,7 @@ export interface CoordinatorPreference {
   appliedAt: string;
   overrides: { path: string; by: 'start' | 'session' | 'user' }[];
   router: {
+    fileModels?: CoordinatorPreferredModel[];
     models: CoordinatorPreferredModel[];
     readProject: boolean;
     notify: boolean;

@@ -19,7 +19,7 @@ interface Client { peer: Peer; ip: string; since: number; role: 'pending' | 'joi
 /** One join waiting for, or running, its turn: the checks and the redeem happen one join at a time. */
 interface Join { client: Client; invite: string; link?: { memberId: string; grantId: string }; deadline: number; controller: AbortController; done: boolean }
 /** Asks the survey site whether a member may take a seat now. Rejects on any failure. */
-export type Checker = (input: AdmitInput, signal: AbortSignal) => Promise<'admit' | 'queued'>;
+export type Checker = (input: AdmitInput, signal: AbortSignal) => Promise<'admit' | 'full' | 'queued'>;
 /** What a client that did not offer the join outcomes (RELAY_JOIN_OUTCOMES) is told instead: codes its strict reader knows. */
 const legacy: Partial<Record<RelayErrorCode, [RelayErrorCode, number]>> = {
   relay_full: ['capacity', 60000], relay_waiting: ['capacity', 60000], relay_full_manual: ['capacity', 60000],
@@ -158,7 +158,7 @@ export class Relay {
         if (!this.checker) throw new Error('relay_checking');
         const decision = await this.checker({ memberId: join.link.memberId, grantId: join.link.grantId, limit: cap.limit, used: cap.used }, join.controller.signal);
         if (join.done) return;
-        if (decision !== 'admit') { join.done = true; return this.fail(client, cap.used >= cap.limit ? 'relay_full' : 'relay_waiting'); }
+        if (decision !== 'admit') { join.done = true; return this.fail(client, 'relay_full_manual'); }
       }
       if (join.done || this.clients.get(client.peer) !== client) return;
       this.finishJoin(client, join.invite); join.done = true;
@@ -166,8 +166,8 @@ export class Relay {
       if (join.done) return;
       join.done = true;
       const code = error instanceof Error && relayErrorCodes.includes(error.message as RelayErrorCode) ? error.message as RelayErrorCode : 'relay_checking';
-      // The survey site said a seat was free but the transaction found none: it is not queued, so never claim it was.
-      this.fail(client, code === 'relay_full' ? 'relay_checking' : code);
+      // Older clients interpret relay_full as a promise of email notification.
+      this.fail(client, code === 'relay_full' ? 'relay_full_manual' : code);
     }
   }
   private finishJoin(client: Client, invite: string) {

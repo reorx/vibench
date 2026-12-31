@@ -1,3 +1,4 @@
+import { configureAdvisor } from './support/advisor.ts';
 import { expect, it } from '@vibench/test-kit';
 import { seam } from './support/world.ts';
 import { ScriptedRouter } from './support/scripted-router.ts';
@@ -40,6 +41,7 @@ it('ordinary Workers read whole public records, while Router replies and Task bo
   const router = new ScriptedRouter();
   const w = await seam({ truncateLimit: 30 }, router);
   const id = w.create();
+  configureAdvisor(w, id);
   w.say(id, 'start');
   await w.settle();
   const caller = router.unplayed()[0]!;

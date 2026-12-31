@@ -1,3 +1,4 @@
+import { configureAdvisor } from './support/advisor.ts';
 import { it, expect } from '@vibench/test-kit';
 import { scripted, seam } from './support/world.ts';
 import { currentSession } from '../src/workers/sessions.ts';
@@ -128,7 +129,9 @@ it('switches legacy sessions once, filters history and keeps Recap anchored', as
 });
 it('snapshots cited flags and links only references, not every assigned Task', async () => {
   const { call, say, card, w: world, id: coordinator } = await start();
-  expect(call('open_flag', { title: 'Confirm limits', impact: 'Payment', blocking: true, links: ['T1'] }).ok).toBe(true);
+  expect(call('open_flag', { title: 'Confirm limits', impact: 'Payment', blocking: true, links: ['T1'] }).ok).toBe(
+    true,
+  );
   await say('/overview');
   expect(call(get).ok).toBe(true);
   expect(world.thread(coordinator).at(-1)!.links).not.toContain('T1');
@@ -139,6 +142,7 @@ it('snapshots cited flags and links only references, not every assigned Task', a
 it('never gives Workers the tools or read access', async () => {
   const w = await seam(),
     id = w.create();
+  configureAdvisor(w, id);
   w.say(id, '/overview');
   await w.settle();
   await w.started(id);

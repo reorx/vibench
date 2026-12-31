@@ -130,7 +130,8 @@ test('在 Worker 的会话里开的面板在那一栏下部，离开那条会话
   expect(box(panel).height).toBeLessThanOrEqual(box(workers).height * 0.64 + 1);
   await userEvent.click(within(panel).getByRole('button', { name: '最大化' }));
   const max = await panelIn(thread);
-  expect(box(max).left).toBe(box(thread).left);
+  // From line to line: the Thread's own edges.
+  expect(box(max).left).toBe(box(thread).left + thread.clientLeft);
   expect(box(max).bottom).toBe(box(thread).bottom);
   expect(box(max).top).toBe(box(thread.querySelector('header')!).bottom);
   await userEvent.keyboard('a');
@@ -217,7 +218,8 @@ test('最大化初次打开和换题时抽屉贴合当前页，补充或核对�
   const click = (name: string) => userEvent.click(within(panel).getByRole('button', { name }));
   await click('最大化');
   const low = panel.querySelector('.qp-low')!;
-  const gap = () => box(panel.querySelector('footer')!).top - box(panel.querySelector('[data-shown] .qp-opts')!).bottom;
+  // The line 标注这道题 is the first thing under the Question, as high on every page.
+  const gap = () => box(panel.querySelector('.lb')!).top - box(panel.querySelector('[data-shown] .qp-opts')!).bottom;
   const initial = box(low).height;
   expect(gap()).toBeLessThanOrEqual(12);
   await click('写一段话');
@@ -230,6 +232,36 @@ test('最大化初次打开和换题时抽屉贴合当前页，补充或核对�
   await click('退出最大化');
   await click('最大化');
   expect(within(panel).getByRole('textbox', { name: '整组补充' })).toBeVisible();
+});
+
+test('取消时缩小高度、跨桌面断点再回手机，勾选、长原因和底栏保留', async () => {
+  await page.viewport(390, 844);
+  const { canvas } = await load(paths.coordinator(GROUPED_ID) + '?question=1');
+  const click = async (name: string) => userEvent.click(await canvas.findByRole('button', { name }, LONG));
+  await click('最大化');
+  await click('核对答案');
+  await click('取消问题');
+  const choice = () => canvas.getByRole('checkbox', { name: /Q2/ });
+  await userEvent.click(choice());
+  const reason = '演示已经结束。'.repeat(60);
+  const field = () => canvas.getByRole('textbox', { name: '取消原因（可选）' });
+  await userEvent.fill(field(), reason);
+  for (const [width, height] of [
+    [390, 385],
+    [1200, 850],
+    [390, 844],
+  ] as const) {
+    await page.viewport(width, height);
+    await frames();
+    const confirm = await canvas.findByRole('button', { name: '确认取消 Q2' }, LONG);
+    expect(choice()).toBeChecked();
+    expect(field()).toHaveValue(reason);
+    expect(box(confirm).bottom).toBeLessThanOrEqual(height);
+    expect(box(confirm).right).toBeLessThanOrEqual(width);
+    expect(confirm.closest('.apn')!.querySelector('.qp-page')!.clientHeight).toBeGreaterThan(0);
+  }
+  await click('返回核对');
+  expect(canvas.getByRole('button', { name: '取消问题' })).toHaveFocus();
 });
 
 test('手机答题缩小窗口、切到桌面再回手机，原题、补充和滚动区保留', async () => {

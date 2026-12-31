@@ -61,7 +61,14 @@ import { asReplicaSessions } from '@vibench/sessions';
 import { asc, desc, eq, getTableName, inArray, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-sqlite';
 import { type Db, openDatabaseReadOnly } from '../db/client.ts';
-import { type PageKind, pageKind, type PageMark, type PageResult, WORKER_ROLES } from '@vibench/prompts';
+import {
+  type PageKind,
+  pageKind,
+  type PageMark,
+  type PageResult,
+  visiblePageMark,
+  WORKER_ROLES,
+} from '@vibench/prompts';
 import { createDeviceReader, type DeviceReader, parseRange } from './session-inspect.ts';
 
 const DEFAULT_DB_PATH = join(import.meta.dirname, '..', '..', 'data', 'dev.sqlite');
@@ -111,24 +118,6 @@ export interface Inspection {
   flags: FlagRow[];
   /** What is worth a look, as sentences. */
   signals: string[];
-}
-
-/**
- * Claude's `total_cost_usd` adds up over a process; a restarted process starts again from zero. The cost
- * of a session is the last total of each run. `null` marks where a process started (`session.started`):
- * a new run can begin above the last total, so a drop alone does not find every restart.
- */
-export function runCost(totals: readonly (number | null)[]): number {
-  let sum = 0;
-  let last = 0;
-  for (const total of totals) {
-    if (total === null || total < last) {
-      sum += last;
-      last = 0;
-    }
-    if (total !== null) last = total;
-  }
-  return sum + last;
 }
 
 /** A Coordinator's ID, or the one in the page address the user pasted. */
@@ -309,13 +298,17 @@ export interface CostEvent {
 
 /** claude's results in a session's events, in order: the cost, and whether it went on working after the last one. */
 export function costOf(rows: readonly CostEvent[]): { cost: number | null; lastTurnOpen: boolean } {
-  const results = rows.filter((row) => row.type === 'result' && typeof row.total === 'number');
-  const totals = rows.flatMap((row) =>
-    row.name === 'session.started' ? [null] : row.type === 'result' && typeof row.total === 'number' ? [row.total] : [],
-  );
-  const lastResult = rows.findLastIndex((row) => row.type === 'result');
-  const lastTurnOpen = rows.slice(lastResult + 1).some((row) => row.type === 'assistant');
-  return { cost: results.length ? runCost(totals) : null, lastTurnOpen };
+  // Claude can carry a total across restarts, even restoring a lower total. Neither signals a new bill.
+  let cost: number | null = null;
+  let lastTurnOpen = false;
+  for (const { type, total } of rows) {
+    if (type === 'assistant') lastTurnOpen = true;
+    if (type === 'result') {
+      lastTurnOpen = false;
+      if (typeof total === 'number' && Number.isFinite(total) && total >= 0) cost = total;
+    }
+  }
+  return { cost, lastTurnOpen };
 }
 
 export function listCoordinators(db: Db, limit = 20): string {
@@ -507,7 +500,7 @@ export function formatSummary(i: Inspection, db?: string, deviceDb?: string): st
     if (ofKind.length) out.push('', `${name}：${ofKind.length} 份`);
     for (const { n, version, title, worker, page, pageChecks } of ofKind) {
       out.push(`  A${n}-${version} ${pageBrief(page!)}  ${title}（${worker}）`);
-      const marks = pageChecks?.unmatched ?? [];
+      const marks = pageChecks?.unmatched?.filter(visiblePageMark) ?? [];
       if (marks.length) out.push(`     页上标着没核对上：${marks.map(markBrief).join('、')}`);
     }
   }
@@ -663,9 +656,7 @@ function pageBrief(page: NonNullable<ArtifactRow['page']>): string {
     .join('、');
 }
 
-/** A picture nobody opened, or a text no tool put out. */
-const markBrief = ({ item, side, kind }: PageMark) =>
-  `${item} ${SIDE_NAMES[side]}的${kind === 'image' ? '图' : '原文'}`;
+const markBrief = ({ item, side }: PageMark) => `${item} ${SIDE_NAMES[side]}的图`;
 const SIDE_NAMES = { before: '以前', now: '现在', after: '做完以后' } as const;
 
 /** What a message did with files: LGTM, shelving, comments on the whole of one, an item or a passage of it; or the Flag it reports. */
@@ -681,7 +672,7 @@ function reviewBrief(content: Record<string, unknown>): string[] {
   }[];
   return [
     ...(handled ? [`已处理 ${handled.flag}`] : []),
-    ...review.map(({ artifact, verdict }) => `${verdict === 'lgtm' ? 'LGTM' : '搁置'} ${artifact}`),
+    ...review.map(({ artifact, verdict }) => `${{ lgtm: 'LGTM', read: '已读', shelved: '搁置' }[verdict]} ${artifact}`),
     ...refs.flatMap(({ to, item, file, text }) =>
       text === undefined ? [] : [`对 ${[to, item ?? file].filter(Boolean).join(' 的 ')} 的意见「${text}」`],
     ),

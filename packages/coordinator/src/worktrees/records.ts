@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNull, or } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, or } from 'drizzle-orm';
 import type { Tx } from '../host.ts';
 import {
   type CoordinatorRow,
@@ -9,7 +9,7 @@ import {
   type WorktreeRow,
 } from '../schema.ts';
 import type { WorktreeKey } from '../store.ts';
-import type { RelatedUse } from './usage.ts';
+import { answerable, type RelatedUse } from './usage.ts';
 
 // What is recorded of the worktrees (crd_worktrees, crd_worktree_uses), for the tools, the reads and the clock.
 
@@ -17,9 +17,10 @@ import type { RelatedUse } from './usage.ts';
 export const worktreeKey = (
   { deviceId, cwd }: Pick<CoordinatorRow, 'deviceId' | 'cwd'>,
   name: string,
+  repo = cwd,
 ): WorktreeKey => ({
   deviceId,
-  repoPath: cwd,
+  repoPath: repo,
   name,
 });
 
@@ -54,6 +55,33 @@ export function projectWorktrees(
     .all();
 }
 
+/** Project names are shared. Outside the project only show records this Coordinator participated in. */
+export function visibleWorktrees(tx: Tx, c: CoordinatorRow, recycled = false) {
+  const used = tx
+    .selectDistinct({ repoPath: crdWorktreeUses.repoPath, name: crdWorktreeUses.worktree })
+    .from(crdWorktreeUses)
+    .where(eq(crdWorktreeUses.coordinatorId, c.id))
+    .all();
+  const keys = new Set(used.map(({ repoPath, name }) => worktreeId(worktreeKey(c, name, repoPath))));
+  return deviceWorktrees(tx, c.deviceId, recycled)
+    .filter((row) => row.repoPath === c.cwd || keys.has(worktreeId(row)))
+    .sort((a, b) => a.name.localeCompare(b.name) || a.repoPath.localeCompare(b.repoPath));
+}
+
+export function answerableForIdle(tx: Tx, row: WorktreeRow, uses: RelatedUse[]) {
+  const c = crdCoordinators;
+  return (
+    answerable(row, uses) ??
+    tx
+      .select({ id: c.id })
+      .from(c)
+      .where(and(eq(c.deviceId, row.deviceId), eq(c.cwd, row.repoPath), eq(c.status, 'open')))
+      .orderBy(desc(c.updatedAt), desc(c.id))
+      .get()?.id ??
+    null
+  );
+}
+
 /** Every one that is there, of every repository. */
 export function standingWorktrees(tx: Tx): WorktreeRow[] {
   return tx.select().from(crdWorktrees).where(isNull(crdWorktrees.recycledAt)).all();
@@ -84,22 +112,18 @@ export function worktreesOfWorker(
   recycled = false,
 ): WorktreeRow[] {
   const names = tx
-    .selectDistinct({ name: crdWorktreeUses.worktree })
+    .selectDistinct({ name: crdWorktreeUses.worktree, repoPath: crdWorktreeUses.repoPath })
     .from(crdWorktreeUses)
     .where(and(eq(crdWorktreeUses.coordinatorId, coordinator.id), eq(crdWorktreeUses.worker, worker)))
     .all()
-    .map(({ name }) => name);
+    .map(({ name, repoPath }) => worktreeId(worktreeKey(coordinator, name, repoPath)));
   const session = tx
     .select({ cwd: crdWorkers.cwd })
     .from(crdWorkers)
     .where(and(eq(crdWorkers.coordinatorId, coordinator.id), eq(crdWorkers.name, worker)))
     .get();
   return deviceWorktrees(tx, coordinator.deviceId, recycled)
-    .filter(
-      (row) =>
-        (row.repoPath === coordinator.cwd && names.includes(row.name)) ||
-        (session && containsCwd(row.path, session.cwd)),
-    )
+    .filter((row) => names.includes(worktreeId(row)) || (session && containsCwd(row.path, session.cwd)))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 

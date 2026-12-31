@@ -1,8 +1,8 @@
 # Dispatcher
 
-运行在用户机器上的程序：连接 Server，执行它下发的命令，通过 Claude Agent SDK、Codex app-server、agy 的 ACP 或 Pi 的 RPC 驱动 Agent。会话（`as_` 开头）由会话包跑在设备库上，事件进设备库、由设备侧同步推给 Server，不再有原始事件经连接上报。交付物是一个用 Bun 编译的单个二进制文件。
+用户设备上的 Bun 单文件程序。连接 Server 执行命令，经 Claude Agent SDK、Codex app-server、agy ACP 或 Pi RPC 驱动 Agent。`as_` 会话由会话包在设备库运行，事件入库后同步给 Server，不上报原始事件。
 
-本文只留在这个目录里做任何改动都要守的规则。某一块的实现细节、测试写法和真实检查写进实现说明，这里最多留一句规则和节名。其余在这几处：
+这里只留通用硬约束。单项实现、测试和真实检查写入实现说明，此处最多留一句规则和节名。
 
 - 仓库根目录的 `AGENTS.md`：职责边界（设备侧不出现业务的名字）、改协议的顺序、测试规则。
 - `kb/docs/dispatcher-protocol.md`（下面写作「协议文档」）：和 Server 的约定。改命令、事件、错误码之前读。
@@ -21,33 +21,12 @@
 | 类型 | `@types/bun`，`tsconfig.json` 里 `"types": ["bun"]` | `@types/node` |
 | 装依赖 | 在本目录运行 `pnpm add` | `bun add`、`bun install` |
 
-- 装依赖是唯一的例外：整个仓库共用一份 `pnpm-lock.yaml`，用 Bun 装会多出一份 `bun.lock`。Bun 可以直接使用 pnpm 装好的 `node_modules`。
+- 全仓共用 `pnpm-lock.yaml`。Bun 直接用 pnpm 的 `node_modules`，不要另生 `bun.lock`。
 - **命令前面加 `mise exec --`**（`package.json` 的脚本都已经带了）：`~/.bun/bin` 里有一个旧版 Bun，直接写 `bun` 可能用错版本。
 
 ## 代码在哪里
 
-| 文件 | 作用 |
-|---|---|
-| `src/main.ts`、`signals.ts` | 入口：`ssh-gate`、`--help`、`--version` 先处理，再过根目录守卫，然后分到 `service`、`pair` 或运行。SIGTERM、SIGINT 走 `shutdown`。 |
-| `src/home.ts`、`config.ts`、`version.ts` | 根目录与守卫（布局在 `@vibench/home`）；配置（TOML 加环境变量，环境变量优先，格式见 `dispatcher.example.toml`）；版本号（二进制旁边的 `.version` 文件，没有就用编译时的）。 |
-| `src/dispatcher.ts` | 把连接、设备的会话和命令处理接在一起：hello、命令分发、停机。旧版留下的 `sessions/*.jsonl` 不读、不发、不删（手工清理，`kb/next-up.md`）。 |
-| `src/performance.ts` | 设备性能记录。启动各段、命令和按需录制见实现说明「设备性能记录」。记录只用固定名称，不传入命令正文、路径或错误原文。 |
-| `src/connection.ts` | WebSocket：握手、存活检查、断线重连、致命错误。各关闭码的处理见协议文档「建立连接」。 |
-| `src/event-log.ts` | 给会话事件编 seq、打时间，马上交给出口（本地 runner 接会话包）。不存、不重发、不上连接。 |
-| `src/orphans.ts`、`monitor.ts` | Agent 进程组的登记（`<state_dir>/agent-processes/<pid>.json`）、对账和按组结束，启动时清理上一个进程留下的；`ProcessMonitor` 定时采样登记过的进程组和整机资源，发 `monitor.state`。 |
-| `src/session-manager.ts` | 本地 runner 的会话调用（`session.start` 等，名字是设备内部的，定义在 `@vibench/sessions`），把驱动的事件翻译成会话事件。只依赖 `src/agents/interface.ts` 的接口。 |
-| `src/session-store.ts`、`local-runner.ts`、`device-sessions.ts` | 设备自己运行的会话（`sessions.*`）：设备库 `<state_dir>/sessions.sqlite` 的打开、迁移、坏库挪开；本地 runner（唯一的 `SessionManager`，`as_runs`）；会话包和设备侧同步接到连接上。启动顺序和写库失败（D22）见实现说明「设备自己运行的会话（v27）」。 |
-| `src/process-table.ts` | 进程表：macOS 用 `ps`，Linux 读 `/proc`；进程的身份怎么比（`sameProcess`）。 |
-| `src/privacy.ts` | macOS 隐私授权（TCC）的探测和打开 Agent 的期限。 |
-| `src/agents/` | `interface.ts`（Driver 接口）、`registry.ts`（按 Agent ID 选 Driver；会话快照由 Server 传入，不从进程环境替代用户选择）、`environment.ts`（Agent 和 git 进程的环境）、`priority.ts`（Agent 跑的命令、codex 和 agy 降一档优先级，见实现说明「进程的优先级」）、`kill-guard.ts` 和 `kill-guard.sh`（会话里的 `pkill`、`killall`）、`own-program.ts`（往 `state_dir` 写给 Agent 用的小程序）、`mcp.ts`（会话的 MCP 服务：允许的主机、NO_PROXY 的主机、凭据变量的检查）、`mcp-relay.ts`（MCP 中继：Server 连不上时扣住会话的 MCP 调用）、`stdio-process.ts`（Codex、agy 和 Pi 共用的进程起停与分帧）、`stdio-rpc.ts`（它上面 Codex 和 agy 共用的 JSON-RPC）、`maintenance.ts` 和 `releases.ts`（四家共用的版本检查与更新）、`run-command.ts`（跑一条命令到结束）、`process-group.ts`（按组结束进程）。 |
-| `src/agents/claude/` | `sdk-driver.ts` 是唯一引用 Agent SDK 的模块；`process.ts`、`guard.ts`、`proxy.ts` 管进程组、halt 门禁和代理；`runtime.ts` 翻译 `claudeRuntime`；`inspect.ts` 是 `agent.inspect`；`transcript.ts` 算会话记录的位置。 |
-| `src/agents/codex/` | `driver.ts`、`inspect.ts`、`handshake.ts`、`contracts.ts`、`transport.ts`，见下面「Codex」。 |
-| `src/agents/agy/` | `driver.ts`、`handshake.ts`、`process.ts`、`turns.ts`、`updates.ts`、`models.ts`、`inspect.ts`，见下面「agy」。 |
-| `src/agents/pi/` | `driver.ts`、`process.ts`、`rpc.ts`、`turns.ts`、`updates.ts`、`extension.ts`、`vibench.ts`（在 Pi 里运行的扩展）、`models.ts`、`inspect.ts`，见下面「Pi」。 |
-| `src/commands/` | `repo.*`、`fs.*`（列文件夹的在 `folders.ts`）、`dialog.*`、`attachment.*`、`worktree.*`、`access.*`、`device.check`、`process.end`。运行 git 一律经 `src/git.ts`。 |
-| `src/pair.ts`、`identity.ts`、`service.ts`、`systemd.ts`、`self-update.ts`、`download.ts`、`ssh-gate.ts` | 配对、设备身份（SSH 密钥）、`service install`（launchd，Linux 上是 `systemd.ts`）、自动升级、下载校验、SSH 访问闸门。 |
-| `src/herdr/` | herdr 桥（`socket.ts`、`normalize.ts`、`bridge.ts`）和 control 终端（`terminal.ts`、`pane-size.ts`）。 |
-| `test/support/` | 假 Server（读协议的示例消息）、假驱动、假 SDK、假 codex、假 agy、假 Pi、假 herdr；`pi-stubs.ts` 是给真实的 Pi 用的替身模型、替身工具和临时的 HOME。 |
+改动前读实现说明[文件索引](../../kb/docs/dispatcher-internals.md#文件索引)和对应节。`src/dispatcher.ts` 接连接、设备会话和命令。旧 `sessions/*.jsonl` 不读、不发、不删，手工清理见 `kb/next-up.md`。`src/performance.ts` 仅记录固定名称，不传命令正文、路径或错误原文。仅 `sdk-driver.ts` 引 Agent SDK，git 一律经 `src/git.ts`。
 
 - **命令**（在本目录）：`pnpm test`（只跑一个文件用 `pnpm test test/<文件>`）、`pnpm typecheck`、`pnpm build`（编译到 `dist/vibench-dispatcher`）、`pnpm build:<平台>`（`darwin-x64`、`linux-x64`、`linux-arm64`，编译到 `dist/<平台>/`；`darwin-x64` 的签名是失效的，重新签名后才能运行）。
 - **真实检查不在 `pnpm test` 里**：真实 claude 的驱动测试、编译后的全流程、长挂起和运行方式探针，命令、用时和输出位置在实现说明「真实 claude 的检查」；Codex、Reporter、herdr 的在各自的节。`scripts/e2e-real.ts` 和 `scripts/long-hold.ts` 用 `sessions.*`、会话副本和业务通知核对编译出的二进制，纳入类型检查。
@@ -63,7 +42,7 @@
 - **测试不写真实位置**：配对、密钥、安装的测试用临时 HOME、临时根目录和假的 launchctl。worktree 的测试在系统临时目录里用真实 git 建仓库，不在真实项目、`~/.vibench.dev/worktrees` 或 `~/.vibench/worktrees` 下建：dev 和 live 的 Dispatcher 在用它们。
 - **Bun 的 WebSocket 客户端**：`pong` 事件存在但不在类型里；升级请求得到任何非 101 的 HTTP 响应（包括 401）时只能看到关闭码 1006、原因是空的（Bun 1.4.4 之前是 1002），看不到状态码，「Expected 101 status code」只在 `error` 事件里。所以 Server 对密钥错误改为接受升级后以 4401 关闭。
 - **Bun 1.4 的 `toMatchObject` 带 `expect.any()` 这类非对称匹配器时，会把匹配器写回被比较的对象**：断言之后再读那个字段，读到的是匹配器（序列化成 `{}`）。之后还要用的值先取出来再断言，或者用 `toEqual(expect.objectContaining(...))`，它不改对象。
-- **测试里不要对还没结束的 promise 写 `expect(promise).rejects` 或 `.resolves`，加了 `await` 也一样**：Bun 会就地再转一次事件循环，外面那一批里还没处理的通知全部丢掉。别的子进程的退出和输出永远等不到（并行的用例卡满时限），进行中的 WebSocket 把收到的关闭码报成 1006。先 `await` 拿到错误再断言，例如 `expect(await run().catch((e) => e.message)).toBe(…)`。
+- **未结束的 promise 禁用 `expect(promise).rejects` 或 `.resolves`，即使加 `await`**。Bun 嵌套事件循环会丢掉外层待处理的通知，子进程退出和输出丢失、并行用例超时，WebSocket 关闭码误报 1006。先 `await` 拿到错误再断言，例如 `expect(await run().catch((e) => e.message)).toBe(…)`。
 - **测试主体直接起 `node:child_process` 的子进程并等它的 `exit`，用 `test/support/event-loop.ts` 的 `test`**，不用 `bun:test` 的：`bun test` 从事件循环外面调用测试主体，机器忙时子进程在 `spawn()` 返回之前就结束，`exit` 会在挂上监听之前发出去，用例卡满时限。产品代码总在循环里面，没有这个问题；`Bun.spawn` 的 `exited` 也没有。
 - **测试里不要给 `process.env` 设 `HTTP(S)_PROXY` 这类代理变量**：Bun 的 `fetch` 在同一进程里会继续用它们，`finally` 里还原了也一样，后面跑的测试连本机假 Server 都报 ConnectionRefused。要测继承来的代理被清掉，直接调用 `claudeEnvironment(proxy, 继承的环境)` 断言。
 - **`Bun.spawn` 不传 `env` 时用的是进程启动时的环境**：测试里改 `process.env` 对它不生效，改动前的代码也会照样通过。要测子进程拿到的环境，把命令放到一个带着这些变量启动的子进程里运行（`test/support/git-command.ts`）。
@@ -105,7 +84,7 @@
 
 ## agy
 
-- **默认直连**：不跟随 `claude_proxy`，不继承代理变量，只认 `agy_proxy`。新加起 agy 进程的地方都经 `agents/agy/process.ts`，它还去掉会让 agy 改成按量计费的 API key 变量。
+- **默认直连**，不继承代理变量或 `claude_proxy`，只认 `agy_proxy`。统一经 `agents/agy/process.ts` 启动，移除触发按量计费的 API key 变量。
 - **用用户自己的 `~/.gemini`**：不读凭据，不调 `authenticate`，不改它的配置，不清理它的历史。
 - **回合由驱动认**（`turns.ts`）：agy 不说回合的始末。改发送、打断、压缩的次序之前先读实现说明「agy」。
 - **送达未知不重发**，恢复用原会话，失败不新建。
@@ -114,7 +93,7 @@
 
 ## Pi
 
-- **默认直连**：不跟随 `claude_proxy`，不继承代理变量，只认 `pi_proxy`。新加起 Pi 进程的地方都经 `agents/pi/process.ts`。
+- **默认直连**，不继承代理变量或 `claude_proxy`，只认 `pi_proxy`，统一经 `agents/pi/process.ts` 启动。
 - **用用户自己的 `~/.pi/agent`**：不打开 `auth.json`，不改它的配置，不清理它的历史。
 - **打开以后先核对再发消息**：型号、档位不对时 Pi 会悄悄换成别的。改启动参数、报到或核对之前先读实现说明「Pi」。
 - **`vibench.ts` 在 Pi 里运行**：以文字形式带进二进制，只能引用 `node:` 模块，不引用仓库里的别的文件。

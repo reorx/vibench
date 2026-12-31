@@ -118,7 +118,7 @@ it.each(draws)('draw %i: the user’s words are given once or cancelled, whateve
       expectNoLeak(
         [
           ...inputs.map((text, n) => ({ where: `the Worker’s input ${n + 1}`, text })),
-          ...routerSees(t.w, t.id, t.router),
+          ...(await routerSees(t.w, t.id, t.router)),
         ],
         { markers: gone.map((message) => message.mark), seqs: gone.map((message) => message.seq) },
       );

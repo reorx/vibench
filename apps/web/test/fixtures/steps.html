@@ -1,0 +1,38 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>借书提醒</title>
+<style>
+  body { margin: 0; font: 16px/1.6 sans-serif; padding: 16px }
+  div { height: 3000px }
+</style>
+<h1>第 1 步</h1>
+<div id="step-0"></div>
+<script>
+  // A step each time it is asked to, in the way it is asked.
+  let n = 1;
+  const draw = () => (document.querySelector('h1').textContent = `第 ${n} 步`);
+  const WAYS = {
+    push: () => history.pushState({ n }, '', `#step-${n}`),
+    hash: () => (location.hash = `step-${n}`),
+    link: () => {
+      const link = document.createElement('a');
+      link.href = `#step-${n}`;
+      document.body.append(link);
+      link.click();
+    },
+  };
+  const tell = () => parent.postMessage({ steps: { n, hash: location.hash, y: Math.round(scrollY) } }, '*');
+  addEventListener('popstate', ({ state, isTrusted }) => {
+    if (state?.n || !location.hash) n = state?.n ?? 1;
+    draw();
+  });
+  addEventListener('message', ({ data }) => {
+    if (data.way) {
+      n += 1;
+      WAYS[data.way]();
+      draw();
+    }
+    if (data.y !== undefined) scrollTo(0, data.y);
+    if (data.way || data.ask) tell();
+  });
+</script>

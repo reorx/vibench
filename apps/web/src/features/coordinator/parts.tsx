@@ -25,7 +25,7 @@ import type { FileGroup } from '../../lib/coordinator-reviews.ts';
 import { LAST_LINES, rehypeLeads, rehypeRefs } from '../../lib/coordinator-markdown.ts';
 import { inlineTokens, type ThreadEntry } from '../../lib/coordinator-thread.ts';
 import { redrawn } from '../../lib/redraws.ts';
-import type { WorkerView } from '../../lib/coordinator-view.ts';
+import { isBtw, type WorkerView } from '../../lib/coordinator-view.ts';
 import { stateWords, workerFacts, workerKey } from '../../lib/coordinator-work.ts';
 
 // Small pieces the three columns share. Display only: what to show is decided in lib/coordinator-*.ts.
@@ -112,6 +112,9 @@ export interface ArtifactAccess {
 /** For the tags and the `A3-1`s deep in the columns: wherever an Artifact is named, it can be opened. */
 export const Artifacts = createContext<ArtifactAccess>({ list: [], reviews: [] });
 
+/** A section by itself, on the card of its icon: always whole, its heading folds nothing. */
+export const Unfolded = createContext(false);
+
 /**
  * A section of the left column under its small heading, which folds it. `aside` stands at the
  * heading's right end, outside its button.
@@ -135,11 +138,18 @@ export function Section({
 }) {
   const [folded, setFolded] = useState(false);
   const [revealed, setRevealed] = useState(reveal);
+  const unfolded = useContext(Unfolded);
   if (reveal !== revealed) {
     setRevealed(reveal);
     if (reveal !== null) setFolded(false);
   }
-  const head = (
+  const head = unfolded ? (
+    <h3 className="sec-h">
+      {title}
+      {count ? <span className="n">· {count}</span> : null}
+      {meta ? <span className="sec-meta">{meta}</span> : null}
+    </h3>
+  ) : (
     <button type="button" className="sec-h" aria-expanded={!folded} onClick={() => setFolded(!folded)}>
       {title}
       {count ? <span className="n">· {count}</span> : null}
@@ -211,7 +221,8 @@ function WorkerHint({
   inButton?: boolean;
 }) {
   const mention = useContext(MentionWorker);
-  if (!worker || !mention) {
+  // Asked further in its session, not from the Router's input.
+  if (!worker || !mention || isBtw(worker)) {
     return (
       <HoverTip tip={worker && <WorkerFacts worker={worker} />} inButton={inButton}>
         {children}

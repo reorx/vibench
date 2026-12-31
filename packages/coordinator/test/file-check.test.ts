@@ -79,7 +79,7 @@ describe('what a look at the files finds', () => {
   });
 
   it('a new version of one the user dealt with, and which they did; not the version they dealt with', () => {
-    for (const state of ['lgtm', 'comments'] as const) {
+    for (const state of ['lgtm', 'read', 'comments'] as const) {
       expect(found([file(1), file(1, 2)], [{ n: 1, state, version: 1 }])).toEqual([[1, 2, { state, version: 1 }]]);
       expect(found([file(1), file(1, 2)], [{ n: 1, state, version: 2 }])).toEqual([]);
     }
@@ -238,7 +238,8 @@ describe('the check of the files', () => {
 
   it('8: not one opened, waiting, shelved or withdrawn; nothing to tell, no record, and the Router is left alone', async () => {
     const t = await world();
-    for (const name of ['opened', 'asked', 'shelved', 'withdrawn']) await t.page(plain, name);
+    for (const name of ['opened', 'asked', 'shelved', 'withdrawn'])
+      await t.page(name === 'shelved' ? planPageOf() : plain, name);
     expect(t.open('A1-1')).toBe(true);
     t.call('request_review', { artifacts: ['A2-1', 'A3-1', 'A4-1'] });
     t.call('withdraw_review', { artifacts: ['A4-1'], reason: 'Settled in the chat.' });
@@ -252,17 +253,18 @@ describe('the check of the files', () => {
     expect(t.w.batches(t.id)).toHaveLength(batches);
   });
 
-  it('8: a new version of one told is told again, and of one the user dealt with too, saying so', async () => {
+  it.each(['lgtm', 'read'] as const)('8: a new version is told again, carrying the previous %s', async (verdict) => {
+    const accepted = verdict === 'read' ? plain : planPageOf();
     const t = await world();
     await t.page(plain, 'told');
-    await t.page(plain, 'approved');
+    await t.page(accepted, 'approved');
     t.open('A2-1');
     t.call('request_review', { artifacts: ['A2-1'] });
-    t.w.coordinators.say(t.id, '', { review: [{ artifact: 'A2-1', verdict: 'lgtm' }] });
+    t.w.coordinators.say(t.id, '', { review: [{ artifact: 'A2-1', verdict }] });
     await t.until(1);
     expect(t.told()).toEqual([[1, 'A1-1']]);
     await t.page(plain, 'told');
-    await t.page(plain, 'approved');
+    await t.page(accepted, 'approved');
     await t.until(1.5);
     // Opening an old version is not opening the new one.
     t.open('A1-1');
@@ -271,7 +273,7 @@ describe('the check of the files', () => {
       [1, 'A1-1'],
       [2, 'A1-2 A2-2'],
     ]);
-    expect(t.records()[1]!.content.files.map(({ dealt }) => dealt)).toEqual([null, { id: 'A2-1', state: 'lgtm' }]);
+    expect(t.records()[1]!.content.files.map(({ dealt }) => dealt)).toEqual([null, { id: 'A2-1', state: verdict }]);
   });
 
   it('a Coordinator reopened counts from there', async () => {

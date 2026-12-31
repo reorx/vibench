@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { chmodSync, renameSync, writeFileSync } from 'node:fs';
-import { fetchDeviceProgram } from '@vibench/protocol/device-download';
+import { fetchDeviceProgram, PublishedDownloadError } from '@vibench/protocol/device-download';
 import { devicePlatform } from '@vibench/protocol/platforms';
 import { labelBinary } from './version.ts';
 
@@ -18,15 +18,25 @@ export async function downloadBinary(
   serverUrl: string,
   protocol: number,
   machine: { platform: string; arch: string } = process,
+  proxy?: string,
 ): Promise<{ bytes: Buffer; version: string | null }> {
   const platform = devicePlatform(machine.platform, machine.arch);
   if (!platform) throw new Error(`There is no Dispatcher for ${machine.platform}-${machine.arch}`);
   const url = new URL(serverUrl);
   url.protocol = url.protocol === 'wss:' ? 'https:' : url.protocol === 'ws:' ? 'http:' : url.protocol;
-  url.pathname = `/dispatcher/download/${platform}`; url.search = ''; url.hash = '';
-  const { headers, bytes } = await fetchDeviceProgram(url, { stallMs: STALL_MS }).catch((error: Error) => {
-    throw new Error(`Dispatcher download failed: ${error.message}`);
-  });
+  url.pathname = `/dispatcher/download/${platform}`;
+  url.search = '';
+  url.hash = '';
+  const fetchPublished = proxy ? (((target, init) => fetch(target, { ...init, proxy })) as typeof fetch) : undefined;
+  const { headers, bytes } = await fetchDeviceProgram(url, { stallMs: STALL_MS, fetchPublished }).catch(
+    (error: Error) => {
+      if (error instanceof PublishedDownloadError)
+        throw new PublishedDownloadError(
+          proxy ? 'Dispatcher download failed through claude_proxy' : `Dispatcher download failed: ${error.message}`,
+        );
+      throw new Error(`Dispatcher download failed: ${error.message}`);
+    },
+  );
   if (headers.get('X-Vibench-Protocol') !== String(protocol)) throw new Error('Dispatcher download protocol mismatch');
   if (!bytes.length || createHash('sha256').update(bytes).digest('hex') !== headers.get('X-Vibench-Sha256'))
     throw new Error('Dispatcher download checksum mismatch');

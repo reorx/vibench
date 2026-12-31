@@ -49,7 +49,7 @@ test('no answer is told from an answer that says no', () => {
 });
 
 describe('a release while the network or GitHub is slow', { concurrency: 3 }, () => {
-  test('reads and uploads are tried again, then the network is the only reason given; another write is tried once', async (t) => {
+  test('reads and uploads are tried again, and creation only after checking for the missing draft', async (t) => {
     const f = publicRelease(t);
     const count = (text: string) => f.calls().filter((call) => call.includes(text)).length;
     assert.equal((await f.step('verify')).status, 0);
@@ -61,14 +61,13 @@ describe('a release while the network or GitHub is slow', { concurrency: 3 }, ()
     assert.match(gone.stderr, /连不上[^\n]*4 次[^\n]*TLS handshake timeout/);
     assert.equal(count('release create'), 0);
 
-    f.set('offline', '1 release create');
-    assert.equal((await f.step('draft')).status, 1);
-    assert.equal(count('release create'), 1, 'nobody knows whether it was made');
-
     f.set('offline', '3 api --paginate');
+    f.set('lost-reply', 'draft');
+    f.set('slow', '3');
     const back = await f.step('draft');
     assert.equal(back.status, 0, back.stderr);
-    assert.equal(count('release create'), 2);
+    assert.equal(count('release create'), 1, 'a draft may take a few reads to appear');
+    f.set('slow', '');
 
     // Nobody is there to start a release again that runs in the background, and what a draft has can be replaced.
     f.set('offline', '99 release upload');
@@ -87,6 +86,40 @@ describe('a release while the network or GitHub is slow', { concurrency: 3 }, ()
     assert.equal((await f.step('public')).status, 0);
     assert.ok(f.isPublic());
   });
+
+  test('a missing draft is tried at most three times and even the last attempt is read back', async (t) => {
+    const f = publicRelease(t);
+    assert.equal((await f.step('verify')).status, 0);
+    f.set('offline', '99 release create');
+    const failed = await f.step('draft');
+    assert.equal(failed.status, 1);
+    assert.match(failed.stderr, /3 次.*草稿/);
+    const attempts = f.calls().join('\n').split('gh release create').slice(1);
+    assert.equal(attempts.length, 3);
+    for (const attempt of attempts) assert.match(attempt, /gh api --paginate/);
+
+    f.set('offline', '1 release create');
+    const back = await f.step('draft');
+    assert.equal(back.status, 0, back.stderr);
+    assert.equal(back.result.created, true);
+    assert.equal(f.calls().filter((s) => s.startsWith('gh release create')).length, 5);
+  });
+
+  for (const [after, refusal] of [
+    ['public', null],
+    ['unreadable', /连不上/],
+    ['prerelease', /找不到可发布/],
+  ] as const)
+    test('lost draft reply, then ' + after + ' means no second write', async (t) => {
+      const f = publicRelease(t);
+      assert.equal((await f.step('verify')).status, 0);
+      f.set('lost-reply', after);
+      const done = await f.step('draft');
+      assert.equal(done.status, refusal ? 1 : 0, done.stderr);
+      if (refusal) assert.match(done.stderr, refusal);
+      else assert.equal(done.result.created, false);
+      assert.equal(f.calls().filter((s) => s.startsWith('gh release create')).length, 1);
+    });
 
   test('each step is done once GitHub shows it, so the next one can go on at once', async (t) => {
     const f = publicRelease(t);

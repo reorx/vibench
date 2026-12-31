@@ -1,8 +1,11 @@
 import { among } from '@vibench/sessions';
-import { and, count, eq, isNotNull, isNull, ne, or, sql, type SQL } from 'drizzle-orm';
+import { and, count, eq, isNotNull, isNull, ne, notInArray, or, sql, type SQL } from 'drizzle-orm';
+import { BTW, isBtw } from './btw.ts';
 import type { Tx } from '../host.ts';
 import {
   crdCoordinators,
+  crdSettings,
+  crdDeputyPreferences,
   crdNotices,
   crdQuestions,
   crdReadMarks,
@@ -12,13 +15,10 @@ import {
   type WorkerRow,
 } from '../schema.ts';
 import { patchQuestion, recordQuestionNotice, renewQuestionNotice } from '../store.ts';
-import type { DeputyDecision, QuestionDeputy } from '../types.ts';
+import type { Level } from '../autopilot/day.ts';
+import type { QuestionDeputy } from '../types.ts';
 
-// The deputy answers Questions in the user's place while autopilot is on (kb/plans/2026-12-24-autopilot/deputy.md):
-// what becomes of a Question it looked at, by rules alone. It only ever takes the recommended option, and a Question
-// left to the user stays theirs for ever. The Worker that does the looking is workers/deputy.ts.
-
-/** How sure the deputy must be, from 0 to 100, for a Question to be taken in the user's place. */
+// One judgement serves every level. Only low requires a minimum confidence.
 export const DEPUTY_LINE = 70;
 
 /** The name of its role, which no config file can use. A role the user described themselves before that is not it. */
@@ -28,9 +28,17 @@ export function isDeputy(worker: Pick<WorkerRow, 'role' | 'roleDescription'>): b
   return worker.role === DEPUTY && worker.roleDescription === null;
 }
 
-/** Not isDeputy, as a condition on crd_workers. */
-export function notDeputy(): SQL {
-  return or(isNull(crdWorkers.role), ne(crdWorkers.role, DEPUTY), isNotNull(crdWorkers.roleDescription))!;
+export function isProgramWorker(worker: Pick<WorkerRow, 'role' | 'roleDescription'>) {
+  return isDeputy(worker) || isBtw(worker);
+}
+
+/** The same condition for SQL callers, preserving older user-defined roles. */
+export function notProgramWorker(): SQL {
+  return or(
+    isNull(crdWorkers.role),
+    notInArray(crdWorkers.role, [DEPUTY, BTW]),
+    isNotNull(crdWorkers.roleDescription),
+  )!;
 }
 
 type Judged = Pick<QuestionRow, 'status' | 'deputy'>;
@@ -51,11 +59,15 @@ const state = sql`coalesce(json_extract(${crdQuestions.deputy}, '$.state'), '')`
 export const waitingForUser = (): SQL => and(eq(crdQuestions.status, 'open'), ne(state, 'judging'))!;
 const judging = (): SQL => and(eq(crdQuestions.status, 'open'), eq(state, 'judging'))!;
 
-export function judgingQuestions(tx: Tx, id: string): QuestionRow[] {
+export function pendingJudgement(row: Judged): boolean {
+  return isJudging(row) || row.deputy?.state === 'looking';
+}
+
+export function judgingQuestions(tx: Tx, id: string, includeLooks = true): QuestionRow[] {
   return tx
     .select()
     .from(crdQuestions)
-    .where(and(eq(crdQuestions.coordinatorId, id), judging()))
+    .where(and(eq(crdQuestions.coordinatorId, id), includeLooks ? or(judging(), eq(state, 'looking')) : judging()))
     .orderBy(crdQuestions.n)
     .all();
 }
@@ -90,80 +102,183 @@ export function deputyUnseenOf(tx: Tx, ids: readonly string[], user: string): Ma
 /** What a Question starts with when it comes to the user: with autopilot on, the deputy looks first. */
 export function firstLook(tx: Tx, id: string, at: string): QuestionDeputy | null {
   const row = tx
-    .select({ since: crdCoordinators.autopilotSince })
+    .select({ level: crdCoordinators.autopilotLevel })
     .from(crdCoordinators)
     .where(eq(crdCoordinators.id, id))
     .get();
-  return row?.since ? { state: 'judging', since: at } : null;
+  if (row && row.level !== 'off') return { state: 'judging', since: at };
+  return tx.select({ on: crdSettings.deputyAlways }).from(crdSettings).get()?.on
+    ? { state: 'looking', since: at, look: 'always' }
+    : null;
+}
+
+export function stampInput(tx: Tx, id: string, rows: readonly QuestionRow[], sessionId: string) {
+  if (!rows.length) return;
+  const version = tx
+    .select({ n: sql<number>`max(${crdDeputyPreferences.n})` })
+    .from(crdDeputyPreferences)
+    .get()?.n;
+  for (const { n, deputy, feedback } of rows) {
+    if (!deputy || !(version || deputy.look)) continue;
+    patchQuestion(tx, id, n, {
+      deputy: {
+        ...deputy,
+        preferences: version ?? undefined,
+        ...(deputy.look && { sessionId, ...(feedback?.preferences?.length && { prompted: true }) }),
+      },
+    });
+  }
 }
 
 export interface Judgement {
   n: number;
   why: string;
-  /** Not to be taken in the user's place, however sure. */
-  leave: boolean;
+  touches: NonNullable<QuestionDeputy['touches']>;
   sure: number;
+  missing?: string;
+  again?: number;
 }
 
-export interface Verdicts {
-  decided: DeputyDecision[];
-  left: { n: number; why: string; sure: number }[];
+export function settle(
+  level: Level,
+  { touches, sure, missing }: Pick<Judgement, 'touches' | 'sure' | 'missing'>,
+  again: boolean,
+) {
+  if (level === 'off' || touches === 'yours') return 'leave';
+  if (level === 'low') return touches === 'easy' && sure >= DEPUTY_LINE ? 'take' : 'leave';
+  if (touches !== 'live') return 'take';
+  if (level !== 'high') return 'leave';
+  return !missing ? 'take' : again ? 'leave' : 'return';
 }
 
-/** What the judgements make of the Questions still looked at; the others are not in it. */
-export function judge(rows: readonly QuestionRow[], judgements: readonly Judgement[]): Verdicts {
-  const verdicts: Verdicts = { decided: [], left: [] };
-  const byNumber = new Map(judgements.map((judgement) => [judgement.n, judgement]));
+export function judge(level: Level, rows: readonly QuestionRow[], judgements: ReadonlyMap<number, Judgement>) {
+  const decided: (Judgement & { option: string })[] = [];
+  const returned: (Judgement & { missing: string })[] = [];
+  const left: Judgement[] = [];
   for (const row of rows) {
-    const judgement = byNumber.get(row.n);
-    if (!judgement || !isJudging(row)) continue;
-    const { n, why, leave, sure } = judgement;
-    if (!leave && sure >= DEPUTY_LINE) verdicts.decided.push({ n, option: row.recommend, why, sure });
-    else verdicts.left.push({ n, why, sure });
+    const given = judgements.get(row.n);
+    if (!given || row.status !== 'open') continue;
+    const judgement = { ...given, again: row.deputy?.again, preferences: row.deputy?.preferences };
+    switch (settle(level, judgement, !!judgement.again)) {
+      case 'take':
+        decided.push({ ...judgement, option: row.recommend });
+        break;
+      case 'return':
+        returned.push({ ...judgement, missing: judgement.missing! });
+        break;
+      case 'leave':
+        left.push(judgement);
+    }
   }
-  return verdicts;
+  return { decided, left, returned };
 }
 
-/** Writes the verdicts on their Questions. entry: the question_decided that tells of them. */
-export function applyVerdicts(tx: Tx, id: string, { decided, left }: Verdicts, entry: number, at: string): void {
-  for (const { n, option, why, sure } of decided)
+export type Verdicts = ReturnType<typeof judge>;
+
+export function applyVerdicts(
+  tx: Tx,
+  id: string,
+  { decided, left, returned }: Verdicts,
+  entry: number,
+  at: string,
+): void {
+  for (const { n, option, ...detail } of decided)
     patchQuestion(tx, id, n, {
       status: 'answered',
       answer: { option },
       answeredBy: DEPUTY,
       statusSince: at,
       updatedAt: at,
-      deputy: { state: 'decided', why, sure, entry },
+      deputy: { state: 'decided', ...detail, entry },
     });
-  for (const { n, why, sure } of left)
-    patchQuestion(tx, id, n, { updatedAt: at, deputy: { state: 'left', why, sure } });
+  for (const { n, ...detail } of left)
+    patchQuestion(tx, id, n, { updatedAt: at, deputy: { state: 'left', ...detail } });
+  for (const { n, ...detail } of returned)
+    patchQuestion(tx, id, n, {
+      status: 'cancelled',
+      cancelledBy: DEPUTY,
+      cancelReason: detail.missing,
+      statusSince: at,
+      updatedAt: at,
+      deputy: { state: 'returned', ...detail },
+    });
 }
 
 /** The deputy came to nothing: these of the Questions it still looks at are the user's, and they are told. */
 export function giveUp(tx: Tx, id: string, rows: readonly QuestionRow[], at: string): void {
+  for (const { n, deputy } of rows) {
+    if (deputy?.state === 'looking')
+      patchQuestion(tx, id, n, {
+        updatedAt: at,
+        deputy: {
+          state: 'left',
+          why: null,
+          sure: null,
+          look: deputy.look,
+          again: deputy.again,
+          preferences: deputy.preferences,
+          sessionId: deputy.sessionId,
+        },
+      });
+  }
   const looked = rows.filter(isJudging);
-  for (const { n } of looked)
-    patchQuestion(tx, id, n, { updatedAt: at, deputy: { state: 'left', why: null, sure: null } });
+  for (const { n, deputy } of looked)
+    patchQuestion(tx, id, n, { updatedAt: at, deputy: { state: 'left', why: null, sure: null, again: deputy?.again } });
   tellGroups(tx, id, looked, at);
 }
 
-/** Autopilot came on: the open Questions it never had are looked at from now. */
-export function startJudging(tx: Tx, id: string, at: string): QuestionRow[] {
+/** Only previously unjudged Questions need another input. Never resend in-flight ones. */
+export function startJudging(tx: Tx, id: string, at: string, level: Level) {
+  const waiting: QuestionRow[] = [];
+  const reuse: QuestionRow[] = [];
+  const known = new Map<number, Judgement>();
   const rows = tx
     .select()
     .from(crdQuestions)
-    .where(and(eq(crdQuestions.coordinatorId, id), eq(crdQuestions.status, 'open'), isNull(crdQuestions.deputy)))
+    .where(and(eq(crdQuestions.coordinatorId, id), waitingForUser()))
     .orderBy(crdQuestions.n)
     .all();
-  for (const { n } of rows) patchQuestion(tx, id, n, { updatedAt: at, deputy: { state: 'judging', since: at } });
-  // As they are now: giveUp takes only those that say they are looked at.
-  return judgingQuestions(tx, id);
+  for (const row of rows) {
+    const { n, deputy: d } = row;
+    if (d?.state === 'left' && d.touches && d.why && d.sure !== null) {
+      const judgement = { n, touches: d.touches, why: d.why, sure: d.sure, missing: d.missing };
+      if (settle(level, judgement, !!d.again) !== 'leave') {
+        known.set(n, judgement);
+        reuse.push(row);
+      }
+      continue;
+    }
+    if (d?.state === 'looking') {
+      patchQuestion(tx, id, n, { updatedAt: at, deputy: { ...d, state: 'judging' } });
+      continue;
+    }
+    const deputy: QuestionDeputy = { state: 'judging', since: at, again: d?.again };
+    patchQuestion(tx, id, n, { updatedAt: at, deputy });
+    waiting.push({ ...row, deputy });
+  }
+  // When no new judgement is needed the group can still have fewer unanswered Questions.
+  const settling = new Set(reuse.map((row) => row.askedEntry));
+  tellGroups(
+    tx,
+    id,
+    rows.filter((row) => !settling.has(row.askedEntry)),
+    at,
+  );
+  return { waiting, reuse, known };
 }
 
-/** Autopilot is off: no Question is looked at any more, and they wait as those asked without it. */
 export function stopJudging(tx: Tx, id: string, at: string): void {
-  const looked = judgingQuestions(tx, id);
-  for (const { n } of looked) patchQuestion(tx, id, n, { updatedAt: at, deputy: null });
+  const looked = judgingQuestions(tx, id, false);
+  for (const { n, deputy } of looked)
+    patchQuestion(tx, id, n, {
+      updatedAt: at,
+      deputy:
+        deputy?.state === 'judging' && deputy.look
+          ? { ...deputy, state: 'looking' }
+          : deputy?.again
+            ? { state: 'left', why: null, sure: null, again: deputy.again }
+            : null,
+    });
   tellGroups(tx, id, looked, at);
 }
 

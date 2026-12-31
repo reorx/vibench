@@ -5,7 +5,8 @@ import { waitFor, within } from 'storybook/test';
 import meta, { Work } from '@/pages/CoordinatorRecap.stories.tsx';
 import { demoSend, replyAdvance } from '@/storybook/coordinator/work-demo.ts';
 import { playCoordinator } from '@/storybook/fake-server/coordinators.ts';
-import { server } from '@/storybook/runtime.ts';
+import { queryKeys } from '@/lib/query-keys.ts';
+import { queryClient, server, sync } from '@/storybook/runtime.ts';
 import { RECAP_ID, recapWorld } from '@/storybook/scenes/coordinator-recap.ts';
 
 // Someone coming back reads from where they left off, not at the end. A Recap they ask for there is what they
@@ -61,6 +62,23 @@ test('往上读时手打 /recap：一样带到末尾', async () => {
   await reading(1440, 600);
   await userEvent.type(body().getByRole('textbox', { name: /对 Coordinator 说/ }), '/recap 只说 agy{Enter}');
   await made();
+
+  // The same message disappears from the cache, then comes back when its page is read again.
+  const held = sync.coordinators.thread(RECAP_ID);
+  const key = queryKeys.coordinatorThread(RECAP_ID);
+  const entries = new Map(held.entries);
+  const own = [...entries.values()].findLast(
+    ({ value }) => value.kind === 'user.message' && value.content.recap,
+  )!.value;
+  entries.delete(own.seq);
+  scroller().scrollTop = 0;
+  await frames();
+  queryClient.setQueryData(key, { ...held, entries });
+  await waitFor(() => expect(body().queryByText('/recap 只说 agy')).toBeNull());
+  queryClient.setQueryData(key, held);
+  await body().findByText('/recap 只说 agy');
+  await frames();
+  expect(below()).toBeGreaterThan(150);
 });
 
 test('别处发出的 /recap：不拉正在往上读的人', async () => {

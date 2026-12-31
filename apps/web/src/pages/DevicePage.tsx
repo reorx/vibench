@@ -26,7 +26,16 @@ import { useNow } from '@/features/workbench/use-now.ts';
 import { RemoveDevice } from '@/features/devices/RemoveDevice.tsx';
 import { ApiError } from '@/lib/api/client.ts';
 import type { DeviceDetail, Project } from '@/lib/api/types.ts';
-import { deviceTags, isMac, proxyText, readinessText, thisMachine, upgradeAdvice } from '@/lib/devices.ts';
+import {
+  canBorrowProxy,
+  upgradeMessage,
+  deviceTags,
+  isMac,
+  proxyText,
+  readinessText,
+  thisMachine,
+  upgradeAdvice,
+} from '@/lib/devices.ts';
 import { formatWhen } from '@/lib/format.ts';
 
 /**
@@ -100,6 +109,11 @@ function DeviceBody({
   projects: Project[] | undefined;
 }) {
   const now = useNow();
+  const permission = useMutation({
+    mutationFn: (action: 'allow' | 'check' | 'uncheck') => api.setUpdateProxyAllowed(device.id, action !== 'uncheck'),
+    retry: false,
+    onSuccess: (saved) => sync.storeDevice(saved),
+  });
   const recheck = useMutation({
     mutationFn: () => api.checkDevice(device.id),
     retry: false,
@@ -126,7 +140,10 @@ function DeviceBody({
           <p>下面是最后一次已知的信息，各项标着当时的时间。重新检查和授权访问要等它上线。</p>
         </CautionBox>
       )}
-      <Upgrade device={device} />
+      <Upgrade device={device} pending={permission.isPending} allow={() => permission.mutate('allow')} />
+      {permission.error && permission.variables === 'allow' && (
+        <ApiFault title="未能允许借用 Claude 代理" error={permission.error} />
+      )}
 
       <Section title="基本信息" action={<ReadinessPlate device={device} />}>
         <Facts>
@@ -152,6 +169,24 @@ function DeviceBody({
             <span className="mt-0.5 block text-xs text-muted-foreground">
               在{thisMachine(device, '的')} Dispatcher 配置里用 claude_proxy 修改，改完重启 Dispatcher。
             </span>
+            {canBorrowProxy(device) && (
+              <label className="mt-2 flex items-start gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  className="mt-1 shrink-0"
+                  checked={device.updateProxyAllowed}
+                  disabled={permission.isPending}
+                  onChange={(event) => permission.mutate(event.target.checked ? 'check' : 'uncheck')}
+                />
+                升级时连不上 GitHub，就借用它下载新程序
+              </label>
+            )}
+            {permission.error && permission.variables !== 'allow' && (
+              <ApiFault
+                title={permission.variables === 'check' ? '未能允许借用 Claude 代理' : '未能取消借用 Claude 代理'}
+                error={permission.error}
+              />
+            )}
           </Fact>
           <Fact label="主设备">
             <MasterOf device={device} projects={projects} />
@@ -250,31 +285,64 @@ function MasterOf({ device, projects }: { device: DeviceDetail; projects: Projec
   );
 }
 
-/**
- * 升级中 while an upgrade runs; 升级未完成 once ten minutes passed without the new version
- * connecting. What to do depends on whether the Dispatcher upgrades itself (Device.autoUpdate): a Mac
- * added with the install command does, the first Mac's Dispatcher is updated the way it always was.
- */
-function Upgrade({ device }: { device: DeviceDetail }) {
+function Upgrade({ device, pending, allow }: { device: DeviceDetail; pending: boolean; allow: () => void }) {
   const { upgrade } = device;
-  if (!upgrade) return null;
+  const message = upgradeMessage(device);
+  if (!upgrade || !message) return null;
   const advice = upgradeAdvice(device);
   const since = (
     <time className="font-mono text-xs tabular" dateTime={upgrade.since}>
       {formatWhen(upgrade.since)}
     </time>
   );
+  if (message.kind === 'borrowing') {
+    return (
+      <CautionBox>
+        <p className="font-semibold">{message.title}</p>
+        <p>已允许借用 Claude 代理，设备正在重新下载新程序。</p>
+      </CautionBox>
+    );
+  }
+  if (message.kind !== 'normal') {
+    const proxy = <span className="break-all font-mono text-xs">{device.claudeProxy}</span>;
+    return (
+      <CautionBox>
+        <p className="font-semibold">{message.title}</p>
+        {message.kind === 'ask' ? (
+          <>
+            <p>
+              从 {since}起，这台设备在等着升级。新程序要从 GitHub 下载，它直连没有成功。可以借用这台设备的 Claude 代理{' '}
+              {proxy} 下载，每次升级 100 多 MB。
+            </p>
+            <div className="my-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+              <Button size="sm" variant="secondary" disabled={pending} onClick={allow}>
+                允许借用
+              </Button>
+              以后每次升级仍先直连，不通才借用
+            </div>
+          </>
+        ) : message.kind === 'unconfigured' ? (
+          <p>
+            这台设备没有填 Claude 代理。在它的 Dispatcher 配置里填好 claude_proxy 并重启
+            Dispatcher，这里就能点「允许借用」。
+          </p>
+        ) : (
+          <p>设备每 10 分钟会再试一次。请检查 {proxy} 能不能访问 GitHub。</p>
+        )}
+        <p className="text-xs">
+          {message.kind === 'ask' ? '不想借用，可以' : '也可以'}在它的终端里设好
+          HTTPS_PROXY，重跑安装命令（在「添加设备」里生成）。
+        </p>
+      </CautionBox>
+    );
+  }
   if (upgrade.state === 'upgrading') {
     return (
       <CautionBox>
-        <p className="font-semibold">升级中</p>
+        <p className="font-semibold">{message.title}</p>
         <p>
           Dispatcher {upgrade.from} 与 Server 不再兼容，
-          {advice === 'reinstall' ? (
-            <>{since}开始下载匹配的版本并重启。</>
-          ) : (
-            <>从 {since}起等它以新版本连回。</>
-          )}
+          {advice === 'reinstall' ? <>{since}开始下载匹配的版本并重启。</> : <>从 {since}起等它以新版本连回。</>}
           正在运行的会话会中断，Dispatcher 回来后自动接着做。
         </p>
       </CautionBox>
@@ -282,7 +350,7 @@ function Upgrade({ device }: { device: DeviceDetail }) {
   }
   return (
     <CautionBox>
-      <p className="font-semibold">升级未完成</p>
+      <p className="font-semibold">{message.title}</p>
       <p>
         从 {since}起，这台设备一直没有以新版本连回。
         {advice === 'reinstall'

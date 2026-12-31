@@ -58,6 +58,37 @@ it('routes a reply to the Router with the Worker and the opening sentence, prese
   await expect(words + '\n').toMatchFileSnapshot('./messages/pointed-reply.txt');
 });
 
+it('replies to the user’s own words: said, waiting, sent to a Worker, an answer, files alone', async () => {
+  const files = new FakeFiles();
+  const { w, id, router, entry } = await directWorld({ deviceFiles: new FakeDeviceFiles(), files });
+  const said = w.say(id, 'Search the titles first.\nThen the text.');
+  await w.settle();
+  const direct = w.coordinators.say(id, '@notes add --json');
+  const questions = ['Search what?', 'Which tokenizer?'].map((question) => ({
+    ...{ question, impact: 'Work', recommend: 'titles' },
+    options: [{ name: 'titles' }, { name: 'titles and text' }],
+  }));
+  expect(w.call(id, 'ask_user', { questions }).ok).toBe(true);
+  const group = w.coordinators.questions(id)[0]!.askedEntry;
+  const answers = [{ n: 1, option: 'titles and text' }, { n: 2, text: 'Two letters.\nOne is too few.' }];
+  const answer = w.coordinators.answerGroup(id, group, answers, 'user');
+  const attachments = [files.keep(id, 'screen.png', 'bytes'), files.keep(id, 'notes.md', 'notes')];
+  const alone = w.coordinators.say(id, '', { attachments });
+  const waiting = w.say(id, 'Still waiting.');
+  await w.settle();
+  expect(router.unplayed()).toHaveLength(1);
+  const words = [said, direct, answer, alone, waiting].map((seq) => {
+    const reply = entry(w.coordinators.say(id, 'One more thing.', { refs: [{ to: 'E:' + seq }] }));
+    expect(reply).toMatchObject({ to: 'router', links: ['E:' + seq] });
+    return userWords(w.db, reply);
+  });
+  expect(words[2]).toContain('Q1');
+  expect(words[2]).toContain('titles and text');
+  expect(words[2]).toContain('Two letters.');
+  expect(words[3]).toContain('> screen.png, notes.md');
+  await expect(words.join('\n\n---\n\n') + '\n').toMatchFileSnapshot('./messages/pointed-own.txt');
+});
+
 it('sends three annotations as one message, keeping the approval open and the notes on that version', async () => {
   const { w, id, entry, router, submit } = await review();
   const questions = [

@@ -24,7 +24,14 @@ export type {
   ViewContext,
 } from './items.ts';
 export { MAX_SUMMARY_CHARS, MAX_TOOL_RESULT_CHARS } from './items.ts';
-export type { CallReader, FileTraces, QuotaObservation, ReplyPiece, TurnReader, ViewAdapter } from './adapters/interface.ts';
+export type {
+  CallReader,
+  FileTraces,
+  QuotaObservation,
+  ReplyPiece,
+  TurnReader,
+  ViewAdapter,
+} from './adapters/interface.ts';
 export { claudeTurnReader } from './adapters/claude/turns.ts';
 export { codexTurnReader } from './adapters/codex/turns.ts';
 export { agyTurnReader } from './adapters/agy/turns.ts';
@@ -121,7 +128,7 @@ export { allowResponse } from './adapters/allow.ts';
 // among: a read of many rows by one parameter, for the packages that read their own tables beside these.
 export { among, inputsUnhandled } from './reads.ts';
 // The commands whose steps are never cleared are the ones the server's work report tells the commits by.
-export { commandText, makesCommit } from './step-details.ts';
+export { commandText, legacyCommandText, makesCommit, mentionsGit } from './step-details.ts';
 export * from './remote/index.ts';
 export * from './device/index.ts';
 export type * from './types.ts';

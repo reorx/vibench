@@ -1307,6 +1307,52 @@ export function createSessionsProxy(host: SessionsProxyHost): SessionsProxy {
   const sessionsOn = (tx: Tx, deviceId: string): ReplicaSyncRow[] =>
     tx.select().from(asReplicaSync).where(eq(asReplicaSync.deviceId, deviceId)).all();
 
+  const waitingOn = (tx: Tx, deviceId: string) =>
+    tx
+      .selectDistinct({ sessionId: asCommands.sessionId })
+      .from(asCommands)
+      .where(and(eq(asCommands.deviceId, deviceId), inArray(asCommands.state, ['pending', 'sent'])))
+      .all()
+      .map((row) => row.sessionId);
+
+  // Keep the predicates literal, as in the two partial indexes in schema.ts.
+  const welcomeSync = (tx: Tx, deviceId: string, hello: Hello['sync']) => {
+    const r = asReplicaSessions;
+    const open = new Set(waitingOn(tx, deviceId));
+    for (const { id } of tx
+      .select({ id: r.id })
+      .from(r)
+      .where(
+        and(
+          eq(r.deviceId, deviceId),
+          sql`(${r.status} <> 'ended' OR ${r.recovering} IS NOT NULL OR ${r.usage} IS NOT NULL)`,
+        ),
+      )
+      .orderBy(r.id) // Prefer the partial (device_id, id) index over (device_id, status).
+      .all())
+      open.add(id);
+    // Preserve the device's order, then the server's. Missing replica rows and partial
+    // batches need reconciliation even when neither side lists the session as running.
+    const ids = new Set(hello.map((entry) => entry.sessionId));
+    const known = new Map<string, ReplicaSyncRow>();
+    for (const { own, replica } of tx
+      .select({ own: asReplicaSync, replica: r.id })
+      .from(asReplicaSync)
+      .leftJoin(r, eq(asReplicaSync.sessionId, r.id))
+      .where(eq(asReplicaSync.deviceId, deviceId))
+      .all()) {
+      if (!knows(own)) continue;
+      known.set(own.sessionId, own);
+      if (replica === null || own.partialSeq !== null || open.has(own.sessionId)) ids.add(own.sessionId);
+    }
+    return [...ids].map((sessionId) => {
+      const own = known.get(sessionId);
+      return own
+        ? { sessionId, known: true, ...cursorOf(own) }
+        : { sessionId, known: false, replicaSeq: 0, seenSeq: 0, eventId: 0 };
+    });
+  };
+
   const onSynced = (deviceId: string, missing: string[]) => {
     const now = iso();
     const touched = new Set<string>();
@@ -1320,7 +1366,20 @@ export function createSessionsProxy(host: SessionsProxyHost): SessionsProxy {
         markLost(tx, sessionId, now);
         touched.add(sessionId);
       }
-            for (const sync of sessionsOn(tx, deviceId)) if (confirm(tx, sync.sessionId, now)) touched.add(sync.sessionId);
+      const c = asCommands;
+      for (const { sessionId } of tx
+        .selectDistinct({ sessionId: c.sessionId })
+        .from(c)
+        .innerJoin(asReplicaSync, eq(asReplicaSync.sessionId, c.sessionId))
+        .where(
+          and(
+            eq(c.deviceId, deviceId),
+            eq(asReplicaSync.deviceId, deviceId),
+            sql`${c.state} = 'done' AND ${c.confirmed} = 0`,
+          ),
+        )
+        .all())
+        if (confirm(tx, sessionId, now)) touched.add(sessionId);
       // Its replaying is over now, which no frame says: told while it lasted, the screens show the session unseen.
       for (const { id } of tx
         .select({ id: asReplicaSessions.id })
@@ -1331,17 +1390,19 @@ export function createSessionsProxy(host: SessionsProxyHost): SessionsProxy {
     });
     synced.add(deviceId);
     // A forget's command has no sync row left: the commands' sessions are gone over too (开工前要核对 28).
-    const waiting = db
-      .selectDistinct({ sessionId: asCommands.sessionId })
-      .from(asCommands)
-      .where(and(eq(asCommands.deviceId, deviceId), inArray(asCommands.state, ['pending', 'sent'])))
-      .all()
-      .map((row) => row.sessionId);
-    const ids = new Set([...sessionsOn(db, deviceId).map((sync) => sync.sessionId), ...waiting]);
-    for (const id of ids) retries.delete(id);
+    const waiting = waitingOn(db, deviceId);
+    if (retries.size) {
+      for (const { sessionId } of db
+        .select({ sessionId: asReplicaSync.sessionId })
+        .from(asReplicaSync)
+        .where(eq(asReplicaSync.deviceId, deviceId))
+        .all())
+        retries.delete(sessionId);
+      for (const id of waiting) retries.delete(id);
+    }
     for (const id of touched) notify(id);
     deliverSoon();
-    for (const id of ids) pump(id);
+    for (const id of waiting) pump(id);
     // The host's business: a failure there must not fail the frame, which drops the whole device (审阅组 7 S1).
     try {
       host.onSynced?.(deviceId);
@@ -1969,27 +2030,7 @@ export function createSessionsProxy(host: SessionsProxyHost): SessionsProxy {
             .onConflictDoUpdate({ target: asDeviceStores.deviceId, set: { storeId } })
             .run();
         }
-        const ids = new Set(hello.sync.map((entry) => entry.sessionId));
-        for (const own of sessionsOn(tx, deviceId)) {
-          if (!knows(own)) continue;
-          const row = replicaRow(tx, own.sessionId);
-          // Not ended as the server sees it: the same as the hello's (spec question 3, step 1), a session in the
-          // recovery queue or waiting on the quota counts too. Left out, a replica that went back with the
-          // server's database to such a moment would stay there while the device has ended it.
-          const open =
-            row?.status !== 'ended' ||
-            row.recovering !== null ||
-            row.usage !== null ||
-            own.partialSeq !== null ||
-            commandsOf(tx, own.sessionId, ['pending', 'sent']).length > 0;
-          if (open) ids.add(own.sessionId);
-        }
-        return [...ids].map((sessionId) => {
-          const own = syncRow(tx, sessionId);
-          if (!knows(own) || own.deviceId !== deviceId)
-            return { sessionId, known: false, replicaSeq: 0, seenSeq: 0, eventId: 0 };
-          return { sessionId, known: true, ...cursorOf(own) };
-        });
+        return welcomeSync(tx, deviceId, hello.sync);
       });
       for (const id of lostNow) notify(id);
       if (lostNow.length) deliverSoon();
@@ -2015,7 +2056,7 @@ export function createSessionsProxy(host: SessionsProxyHost): SessionsProxy {
     onDisconnect(deviceId) {
       synced.delete(deviceId);
       db.transaction((tx) => {
-        for (const own of sessionsOn(tx, deviceId)) noteUnsent(tx, own.sessionId);
+        for (const id of waitingOn(tx, deviceId)) noteUnsent(tx, id);
       });
     },
   };

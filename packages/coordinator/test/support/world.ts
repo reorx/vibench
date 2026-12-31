@@ -13,6 +13,7 @@ import {
 } from '@vibench/sessions/testing';
 import {
   type Clock as PackageClock,
+  type HostClock,
   createCoordinators,
   type CoordinatorFiles,
   type Coordinators,
@@ -130,6 +131,7 @@ export interface WorldOptions {
   waitCheckMs?: number;
   waitRepeatMs?: number;
   idleRemindMs?: number;
+  btwArchiveMs?: number;
   conversationIdleMs?: number;
   questionRemindMs?: number;
   quietMs?: number;
@@ -148,6 +150,7 @@ export interface WorldOptions {
   worktreeLookMs?: number;
   /** Clocks other than the package's own. */
   clocks?: PackageClock[];
+  hostClocks?: HostClock[];
   /** The device's Agents and models, read when they are needed: a test changes them. */
   agentCatalog?: CoordinatorsHost['agentCatalog'];
 }
@@ -158,6 +161,7 @@ const CLOCK_OPTIONS = [
   'waitCheckMs',
   'waitRepeatMs',
   'idleRemindMs',
+  'btwArchiveMs',
   'conversationIdleMs',
   'questionRemindMs',
   'quietMs',
@@ -414,6 +418,7 @@ export async function seam(options: WorldOptions = {}, router?: ScriptedRouter):
       router: router?.factory,
       deviceFiles: options.deviceFiles,
       clocks: options.clocks,
+      hostClocks: options.hostClocks,
     });
     router?.bind(made);
     return made;
@@ -536,6 +541,7 @@ export async function scripted(options: WorldOptions = {}): Promise<Scripted> {
   let coordinatorIds = 0;
   const router = new ScriptedRouter();
   const host: CoordinatorsHost = {
+    files: options.files,
     db: testDb.db,
     now: clock.now,
     timeZone: () => options.timeZone ?? 'UTC',
@@ -558,8 +564,10 @@ export async function scripted(options: WorldOptions = {}): Promise<Scripted> {
     const made = createCoordinators(host, {
       checkKept: options.checkKept ?? true,
       router: router.factory,
+      deviceFiles: options.deviceFiles,
       tools: registeredTools(options),
       clocks: options.clocks,
+      hostClocks: options.hostClocks,
     });
     router.bind(made);
     return made;

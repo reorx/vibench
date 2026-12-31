@@ -16,6 +16,7 @@ const SETTLE = 3_000;
 async function world(options: WorldOptions = {}) {
   const router = new ScriptedRouter();
   const w = await seam({ clockEveryMs: 0, ...options }, router);
+  w.coordinators.setAutopilotDay([{ from: '00:00', rest: null }], w.coordinators.autopilotSettings().day);
   return { w, router };
 }
 
@@ -176,7 +177,9 @@ describe('the clocks after a long stop (criterion 18)', () => {
     expect(at('reminder_due')).toEqual([]);
     // Every Task nobody works on now (slow was stopped), counting from the reopen, not from two days ago.
     const checked = after.filter((r) => r.kind === 'task_check');
-    expect(checked.map((r) => r.about).sort()).toEqual([`${story.busy} T1`, `${story.still} T1`, `${story.still} T2`].sort());
+    expect(checked.map((r) => r.about).sort()).toEqual(
+      [`${story.busy} T1`, `${story.still} T1`, `${story.still} T2`].sort(),
+    );
     for (const r of checked) within(Date.parse(r.at) - reopened, 20 * MIN, 20 * MIN + MIN);
   });
 });

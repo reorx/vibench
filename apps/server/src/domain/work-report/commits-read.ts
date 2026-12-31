@@ -1,22 +1,43 @@
+import { setImmediate } from 'node:timers/promises';
 import { crdWorkers, crdWorkerSessions as registration, type Coordinators } from '@vibench/coordinator';
-import { asReplicaItems as item, asReplicaSessions as session, commandText } from '@vibench/sessions';
-import type { CoordinatorWorkReportCommits } from '@vibench/http';
+import {
+  asReplicaItems as item,
+  asReplicaSessions as session,
+  commandText,
+  legacyCommandText,
+  makesCommit,
+  mentionsGit,
+} from '@vibench/sessions';
+import type { CoordinatorWorkReport, CoordinatorWorkReportCommits } from '@vibench/http';
 import type { ResultPayload } from '@vibench/protocol';
 import { and, eq, gte, lte, sql } from 'drizzle-orm';
 import type { Db } from '../../db/client.ts';
 import { devices } from '../../db/schema.ts';
 import type { DispatcherGateway } from '../../gateway/gateway.ts';
 import { notFound } from '../../errors.ts';
-import { attributeCommits, type CommandRecord } from './commits.ts';
+import { attributeCommits, COMMAND_MARGIN_MS, type CommandRecord } from './commits.ts';
 
-export function commandRecords(db: Db, id: string, device: string, since: string, until: string): CommandRecord[] {
-  // Old steps are cleared, but for the ones that make commits by this very text (packages/sessions step-details.ts).
-  const command = commandText(item);
-  const rows = db
+// First commit at or after the start (including owner's allowance for clock skew).
+function overlaps(times: number[], start: string, end: string) {
+  const from = Date.parse(start) - COMMAND_MARGIN_MS;
+  let lo = 0,
+    hi = times.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (times[mid]! < from) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo < times.length && times[lo]! <= Date.parse(end) + COMMAND_MARGIN_MS;
+}
+
+function commandByKey(db: Db, id: string, device: string) {
+  const query = db
     .select({
       session: item.sessionId,
       worker: registration.name,
-      command,
+      matches: mentionsGit(item),
+      command: commandText(item),
+      legacy: legacyCommandText(item),
       output: sql<string>`coalesce(json_extract(${item.detail}, '$.result'), '')`,
       start: item.createdAt,
       end: item.updatedAt,
@@ -26,21 +47,65 @@ export function commandRecords(db: Db, id: string, device: string, since: string
     .leftJoin(registration, and(eq(registration.sessionId, item.sessionId), eq(registration.coordinatorId, id)))
     .where(
       and(
+        eq(item.sessionId, sql.placeholder('sessionId')),
+        eq(item.id, sql.placeholder('id')),
         eq(session.deviceId, device),
-        eq(item.kind, 'tool_call'),
-        gte(item.updatedAt, new Date(Date.parse(since) - 1000).toISOString()),
-        lte(item.createdAt, new Date(Date.parse(until) + 1000).toISOString()),
-        sql`${command} like '%git%'`,
+      ),
+    )
+    .prepare();
+  return (key: { sessionId: string; id: number }): CommandRecord | undefined => {
+    // Recheck the session and detail: either may have gone away while yielding.
+    const row = query.get(key);
+    if (!row?.matches) return;
+    return {
+      session: row.session,
+      worker: row.worker,
+      retained: makesCommit(row.legacy ?? ''),
+      command: String(row.command),
+      output: String(row.output),
+      start: Date.parse(row.start),
+      end: Date.parse(row.end),
+    };
+  };
+}
+
+export async function commandRecords(
+  db: Db,
+  id: string,
+  device: string,
+  since: string,
+  until: string,
+  commits: readonly { authoredAt: string }[],
+  now = () => performance.now(),
+): Promise<CommandRecord[]> {
+  if (!commits.length) return [];
+  let slice = now();
+  const times = [...new Set(commits.map((c) => Date.parse(c.authoredAt)))].sort((a, b) => a - b);
+  // Use only the partial index here. Joining sessions makes SQLite visit every tool call on the device.
+  const keys = db
+    .select({ sessionId: item.sessionId, id: item.id, start: item.createdAt, end: item.updatedAt })
+    .from(item)
+    .where(
+      and(
+        mentionsGit(item),
+        gte(item.updatedAt, new Date(Date.parse(since) - COMMAND_MARGIN_MS).toISOString()),
+        lte(item.createdAt, new Date(Date.parse(until) + COMMAND_MARGIN_MS).toISOString()),
       ),
     )
     .all();
-  return rows.map((r) => ({
-    ...r,
-    command: String(r.command),
-    output: String(r.output),
-    start: Date.parse(r.start),
-    end: Date.parse(r.end),
-  }));
+  const read = commandByKey(db, id, device);
+  const records: CommandRecord[] = [];
+  for (const key of keys) {
+    if (overlaps(times, key.start, key.end)) {
+      const record = read(key);
+      if (record) records.push(record);
+    }
+    if (now() - slice >= 20) {
+      await setImmediate();
+      slice = now();
+    }
+  }
+  return records;
 }
 
 function reason(code: string) {
@@ -56,8 +121,9 @@ export async function readCommits(
   gateway: DispatcherGateway,
   coordinators: Coordinators,
   id: string,
+  existingReport?: CoordinatorWorkReport,
 ): Promise<CoordinatorWorkReportCommits> {
-  const report = coordinators.workReport(id);
+  const report = existingReport ?? coordinators.workReport(id);
   const coordinator = coordinators.get(id);
   if (!report || !coordinator) throw notFound('Coordinator');
   const since = report.createdAt,
@@ -83,5 +149,5 @@ export async function readCommits(
     commits.push(...result.payload.commits);
   }
   if (!commits.length) return { state: 'none' };
-  return attributeCommits(report, commits, commandRecords(db, id, device, since, until));
+  return attributeCommits(report, commits, await commandRecords(db, id, device, since, until, commits));
 }

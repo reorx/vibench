@@ -1,4 +1,7 @@
-import { and, eq, inArray, isNull, lte, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, isNull, lte, or, sql } from 'drizzle-orm';
+import { entryOf } from '@vibench/connection/notice-entry';
+import { API_VERSION } from '@vibench/connection/version';
+import { crdNotices } from '@vibench/coordinator';
 import type {
   Coordinators,
   NoticeRow,
@@ -8,10 +11,10 @@ import type {
   ReviewNoticePayload,
   RouterNoticePayload,
 } from '@vibench/coordinator';
-import type { PushNoticeContent } from '@vibench/http';
+import type { PushNoticeContent, PushNotices } from '@vibench/http';
 import type { WebEventBus } from '../bus.ts';
 import type { Db } from '../db/client.ts';
-import { coordinatorNoticeDeliveries } from '../db/schema.ts';
+import { coordinatorNoticeDeliveries, projects, pushSubscriptions } from '../db/schema.ts';
 import type { Logger } from '../logger.ts';
 import type { NotificationSettingsService } from './notification-settings.ts';
 import type { PageAlerts } from './page-alerts.ts';
@@ -325,13 +328,70 @@ export class CoordinatorNotices {
       .run();
   }
 
-  /** What the push says: the IDs to find the thing by, the Coordinator's title now, the start of what it is about. */
-  private content(notice: NoticeRow): CoordinatorNotice {
-    const coordinator = this.coordinators.get(notice.coordinatorId);
+  /** This account's deliveries to this browser, including those claimed by a page. */
+  sentNotices(userId: string, endpoint: string): PushNotices {
+    const subscriptionId = this.push.idOf(userId, endpoint);
+    if (!subscriptionId) return { notices: [] };
+    const d = coordinatorNoticeDeliveries;
+    const rows = this.db
+      .select({ notice: crdNotices, hostId: pushSubscriptions.hostId })
+      .from(d)
+      .innerJoin(crdNotices, and(eq(crdNotices.coordinatorId, d.coordinatorId), eq(crdNotices.id, d.noticeId)))
+      .innerJoin(pushSubscriptions, eq(pushSubscriptions.id, d.subscriptionId))
+      .where(and(eq(d.subscriptionId, subscriptionId), eq(d.state, 'sent'), gte(d.settledAt, this.since())))
+      .orderBy(desc(d.settledAt), desc(d.noticeId), desc(d.coordinatorId))
+      .limit(100)
+      .all();
+    return {
+      notices: rows.reverse().map(({ notice, hostId }) => ({
+        key: noticeKey(notice),
+        event: notice.event,
+        entry: entryOf({ hostId, apiVersion: API_VERSION, notice: this.content(notice, true) }),
+      })),
+    };
+  }
+
+  /** Only log IDs and times from our own delivery, never the URL or any text sent by the browser. */
+  openedOnReturn(userId: string, endpoint: string, key: string): void {
+    const subscriptionId = this.push.idOf(userId, endpoint);
+    if (!subscriptionId) return;
+    const [coordinatorId, n] = key.split(':');
+    const d = coordinatorNoticeDeliveries;
+    const row = this.db
+      .select({ sentAt: d.settledAt })
+      .from(d)
+      .where(
+        and(
+          eq(d.subscriptionId, subscriptionId),
+          eq(d.coordinatorId, coordinatorId!),
+          eq(d.noticeId, Number(n)),
+          eq(d.state, 'sent'),
+          gte(d.settledAt, this.since()),
+        ),
+      )
+      .get();
+    if (row) this.logger.info('opened notice on return', { noticeId: key, subscriptionId, sentAt: row.sentAt });
+  }
+
+  private since(): string {
+    return new Date(this.now().getTime() - 24 * 60 * 60_000).toISOString();
+  }
+
+  private label(coordinator: ReturnType<Coordinators['get']>) {
+    const project =
+      coordinator &&
+      this.db.select({ name: projects.name }).from(projects).where(eq(projects.id, coordinator.hostTag)).get();
+    return { title: coordinator?.title ?? null, project: project?.name };
+  }
+
+  private content(notice: NoticeRow, entryOnly = false): CoordinatorNotice {
+    // Building the click entry needs no coordinator or project reads.
+    const coordinator = entryOnly ? null : this.coordinators.get(notice.coordinatorId);
+    const label = this.label(coordinator);
     const base = {
       kind: 'coordinator' as const,
       noticeId: noticeKey(notice),
-      coordinator: { id: notice.coordinatorId, title: coordinator?.title ?? null },
+      coordinator: { id: notice.coordinatorId, ...label },
       ref: notice.ref,
       occurrence: notice.occurrence,
     };
@@ -344,6 +404,17 @@ export class CoordinatorNotices {
           event: notice.event,
           text: payload.question,
           question: {
+            across: payload.across
+              ? {
+                  coordinators: payload.across.coordinators,
+                  top: payload.across.top.map(({ coordinatorId, things }) => ({
+                    ...(entryOnly || coordinatorId === notice.coordinatorId
+                      ? label
+                      : this.label(this.coordinators.get(coordinatorId))),
+                    things,
+                  })),
+                }
+              : null,
             forWorker: payload.forWorker,
             count: payload.count ?? 1,
             files: payload.files ?? 0,

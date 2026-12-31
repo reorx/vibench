@@ -1,12 +1,21 @@
 import type { WorktreeObservation } from '@vibench/protocol';
 import type { Ctx } from '../context.ts';
 import { resolvePath } from '../files/paths.ts';
-import type { CoordinatorsHost, CoordinatorWorktrees, Tx, WorktreeAnswer } from '../host.ts';
+import type { CoordinatorWorktrees, Tx, WorktreeAnswer } from '../host.ts';
 import { refuse } from '../refusal.ts';
 import type { CoordinatorRow, WorktreeRow } from '../schema.ts';
 import { patchWorktree, putWorktree, recordWorktreeUse, type WorktreeKey } from '../store.ts';
 import { validWorktreeName, worktreeBranch } from './names.ts';
-import { projectWorktrees, usesOf, worktreeId, worktreeKey, worktreeRow, worktreesOfWorker } from './records.ts';
+import {
+  deviceWorktrees,
+  projectWorktrees,
+  usesOf,
+  worktreeId,
+  worktreeKey,
+  worktreeRow,
+  worktreesOfWorker,
+} from './records.ts';
+import { mergeTarget, restoreTarget } from './target.ts';
 import type { RelatedUse } from './usage.ts';
 
 // What is done to a worktree on its device (kb/plans/2026-12-25-coordinator-worktrees.md): made, taken on, brought back,
@@ -17,12 +26,21 @@ import type { RelatedUse } from './usage.ts';
 type Worktrees = CoordinatorWorktrees;
 type Failure = Extract<WorktreeAnswer<'worktree.create'>, { ok: false }>['error'];
 
-/** The worktrees of the host, for a Coordinator whose directory is a git repository. */
-export function worktreesFor(
-  { host }: { host: Pick<CoordinatorsHost, 'worktrees'> },
-  coordinator: Pick<CoordinatorRow, 'hostTag' | 'deviceId' | 'cwd'>,
-): Worktrees | undefined {
-  return host.worktrees?.usable(coordinator) ? host.worktrees : undefined;
+/** Explicit repositories must be resolved on the Coordinator's device before looking up a name. */
+export async function resolveRepo(ctx: Ctx, coordinator: CoordinatorRow, repo?: string) {
+  const git = ctx.host.worktrees;
+  if (!git) refuse({ kind: 'worktree_unavailable' });
+  if (repo === undefined) {
+    if (!git.usable(coordinator)) refuse({ kind: 'worktree_unavailable' });
+    return undefined;
+  }
+  if (!repo.startsWith('/')) refuse({ kind: 'worktree_repo' });
+  const { deviceId } = coordinator;
+  const answer = await git.validate(deviceId, repo);
+  if (!answer.ok) refuse({ kind: 'worktree_repo', problem: problemText(answer.error) });
+  const root = answer.payload.gitRoot;
+  if (!root || deviceWorktrees(ctx.db, deviceId).some((row) => row.path === root)) refuse({ kind: 'worktree_repo' });
+  return root;
 }
 
 /** The device was not there to look: nothing is known of the worktree. */
@@ -51,39 +69,44 @@ function tellUsers(ctx: Ctx, row: Pick<WorktreeRow, 'coordinatorId'>, uses: read
   for (const id of new Set([row.coordinatorId, ...uses.map((use) => use.coordinatorId)])) ctx.changed(id);
 }
 
-async function look(ctx: Ctx, worktrees: Worktrees, row: WorktreeRow): Promise<WorktreeRow> {
-  const { deviceId, repoPath, path, branch, target } = row;
-  const answer = await worktrees.status(deviceId, { repoPath, path, branch, target });
-  if (ctx.closed || (!answer.ok && UNREACHABLE.has(answer.error.code))) return row;
+async function look(ctx: Ctx, worktrees: Worktrees, row: WorktreeRow, checkOccupancy?: boolean) {
+  const { target, answer } = await mergeTarget(ctx.db, worktrees, row, checkOccupancy);
+  if (ctx.closed || (!answer.ok && UNREACHABLE.has(answer.error.code))) return { row, seen: null };
+  // Older devices drop the request field and return no occupied value. Keep their long grace period.
+  const problem =
+    checkOccupancy && answer.ok && answer.payload.exists && answer.payload.occupied !== null
+      ? (answer.payload.occupied ?? 'occupancy unknown')
+      : null;
   patchWorktree(
     ctx.db,
     row,
     answer.ok
-      ? { observation: answer.payload, observedAt: ctx.now(), problem: null }
+      ? { target, observation: answer.payload, observedAt: ctx.now(), problem }
       : { problem: problemText(answer.error) },
   );
   tellUsers(ctx, row, usesOf(ctx.db, row));
-  return worktreeRow(ctx.db, row) ?? row;
+  return { row: worktreeRow(ctx.db, row) ?? row, seen: answer.ok ? answer.payload : null };
 }
 
 /** What git says of it now, recorded. seen: null when the device could not say. */
 export function observeWorktree(
   ctx: Ctx,
   key: WorktreeKey,
+  checkOccupancy?: boolean,
 ): Promise<{ row: WorktreeRow; seen: WorktreeObservation | null } | null> {
   return oneByOne(ctx, key, async () => {
     const row = worktreeRow(ctx.db, key);
     if (!ctx.host.worktrees || !row || row.recycledAt) return null;
-    const looked = await look(ctx, ctx.host.worktrees, row);
-    return { row: looked, seen: looked.observedAt !== row.observedAt && !looked.problem ? looked.observation : null };
+    return look(ctx, ctx.host.worktrees, row, checkOccupancy);
   });
 }
 
 /** One that can be worked in now, as far as is known; nothing is asked of the device. */
-export function usableWorktree(ctx: Ctx, tx: Tx, { coordinator, by }: WorktreeMaker, name: string): WorktreeRow {
-  if (!worktreesFor(ctx, coordinator)) refuse({ kind: 'worktree_unavailable' });
+export function usableWorktree(ctx: Ctx, tx: Tx, { coordinator, by, repo }: WorktreeMaker, name: string): WorktreeRow {
+  if (!ctx.host.worktrees || (!repo && !ctx.host.worktrees.usable(coordinator)))
+    refuse({ kind: 'worktree_unavailable' });
   const caller = callerOf(by);
-  const row = worktreeRow(tx, worktreeKey(coordinator, name));
+  const row = worktreeRow(tx, worktreeKey(coordinator, name, repo));
   if (!row) refuse({ kind: 'worktree_unknown', name, caller });
   if (row.recycledAt) refuse({ kind: 'worktree_recycled', name, caller });
   checkDirectory(ctx, row, caller);
@@ -121,6 +144,7 @@ export interface MadeWorktree {
 }
 /** Who asks: the Router (`router`) or a Worker of this Coordinator, by its name. */
 export interface WorktreeMaker {
+  repo?: string;
   coordinator: CoordinatorRow;
   by: string;
 }
@@ -136,10 +160,11 @@ export const standsNow = (ctx: Ctx, row: WorktreeRow): boolean =>
   stands(row) && !ctx.worktrees.removing.has(worktreeId(row));
 
 /** Why it cannot be made, as far as the records say; nothing is asked of the device. */
-export function checkRequest(ctx: Ctx, { coordinator, by }: WorktreeMaker, request: WorktreeRequest): void {
-  if (!worktreesFor(ctx, coordinator)) refuse({ kind: 'worktree_unavailable' });
+export function checkRequest(ctx: Ctx, { coordinator, by, repo }: WorktreeMaker, request: WorktreeRequest): void {
+  if (!ctx.host.worktrees || (!repo && !ctx.host.worktrees.usable(coordinator)))
+    refuse({ kind: 'worktree_unavailable' });
   if (!validWorktreeName(request.name)) refuse({ kind: 'worktree_name' });
-  const row = worktreeRow(ctx.db, worktreeKey(coordinator, request.name));
+  const row = worktreeRow(ctx.db, worktreeKey(coordinator, request.name, repo));
   if (!stands(row)) return;
   const maker = usesOf(ctx.db, row).find((use) => use.coordinatorId === row.coordinatorId);
   refuse({
@@ -162,17 +187,17 @@ export function checkRequest(ctx: Ctx, { coordinator, by }: WorktreeMaker, reque
  * which it was is told by the records and by whether it made the branch. The first to be recorded has made it.
  */
 export function makeWorktree(ctx: Ctx, maker: WorktreeMaker, request: WorktreeRequest): Promise<MadeWorktree> {
-  const { coordinator, by } = maker;
+  const { coordinator, by, repo } = maker;
   const { name, base, task, existing } = request;
-  const key = worktreeKey(coordinator, name);
+  const key = worktreeKey(coordinator, name, repo);
   return oneByOne(ctx, key, async () => {
     checkRequest(ctx, maker, request);
-    const worktrees = worktreesFor(ctx, coordinator)!;
+    const worktrees = ctx.host.worktrees!;
     const { deviceId, repoPath } = key;
     const before = worktreeRow(ctx.db, key);
-    const place = existing && (await placeOf(ctx, worktrees, coordinator, existing, base));
+    const place = existing && (await placeOf(ctx, worktrees, { ...coordinator, cwd: repoPath }, existing, base));
     const known = place ?? (before && { path: before.path, branch: before.branch });
-    const from = base ?? (place ? undefined : before?.target);
+    const from = base ?? (!place && before ? await restoreTarget(ctx.db, worktrees, before) : undefined);
     const order = { repoPath, branch: known?.branch ?? worktreeBranch(name), ...(from ? { base: from } : {}) };
     let answer = known
       ? await worktrees.create(deviceId, { ...order, path: known.path, mode: 'restore' })
@@ -186,7 +211,9 @@ export function makeWorktree(ctx: Ctx, maker: WorktreeMaker, request: WorktreeRe
       refuse({ kind: 'worktree_failed', action: before ? 'bring back' : 'make', name, problem, unanswered });
     }
     const { path, branch, target, baseCommit, createdBranch } = answer.payload;
-    const other = projectWorktrees(ctx.db, coordinator).find((row) => row.path === path && row.name !== name);
+    const other = projectWorktrees(ctx.db, { deviceId, cwd: repoPath }).find(
+      (row) => row.path === path && row.name !== name,
+    );
     // Nothing was made: a directory recorded under another name was there.
     if (other) refuse({ kind: 'worktree_taken', path, name: other.name });
     const how = before && !place ? 'restored' : createdBranch ? 'new' : 'adopted';
@@ -218,7 +245,7 @@ export function makeWorktree(ctx: Ctx, maker: WorktreeMaker, request: WorktreeRe
         at,
       });
     });
-    return { row: await look(ctx, worktrees, row), how };
+    return { row: (await look(ctx, worktrees, row)).row, how };
   });
 }
 
@@ -262,7 +289,8 @@ export function restoreWorktree(ctx: Ctx, key: WorktreeKey): Promise<void> {
   return oneByOne(ctx, key, async () => {
     const row = worktreeRow(ctx.db, key);
     if (!row || stands(row) || !ctx.host.worktrees) return;
-    const { deviceId, repoPath, name, path, branch, target } = row;
+    const { deviceId, repoPath, name, path, branch } = row;
+    const target = await restoreTarget(ctx.db, ctx.host.worktrees, row);
     const order = { repoPath, path, branch, base: target, mode: 'restore' as const };
     const answer = await ctx.host.worktrees.create(deviceId, order);
     if (!answer.ok) {
@@ -270,7 +298,7 @@ export function restoreWorktree(ctx: Ctx, key: WorktreeKey): Promise<void> {
       patchWorktree(ctx.db, key, { problem });
       refuse({ kind: 'worktree_failed', action: 'bring back', name, problem });
     }
-    patchWorktree(ctx.db, key, STANDING);
+    patchWorktree(ctx.db, key, { ...STANDING, target });
     // Its last user is long gone until the session it is for is back: leave it time.
     ctx.worktrees.lookedAt.set(worktreeId(key), Date.parse(ctx.now()));
     await look(ctx, ctx.host.worktrees, worktreeRow(ctx.db, key)!);
@@ -291,7 +319,12 @@ function preservedPath(ctx: Ctx, { repoPath, name }: WorktreeKey): string {
 export function removeWorktree(
   ctx: Ctx,
   key: WorktreeKey,
-  { by, discard, may }: { by: string; discard: boolean; may(row: WorktreeRow, uses: RelatedUse[]): void },
+  {
+    by,
+    discard,
+    may,
+    unlessOccupied,
+  }: { unlessOccupied?: boolean; by: string; discard: boolean; may(row: WorktreeRow, uses: RelatedUse[]): void },
 ): Promise<WorktreeRow> {
   return oneByOne(ctx, key, async () => {
     if (ctx.closed) refuse({ kind: 'worktree_unavailable' });
@@ -309,6 +342,8 @@ export function removeWorktree(
         branch,
         target,
         force: discard,
+        ...(by === 'system' && { requireMerged: true }),
+        ...(unlessOccupied && { unlessOccupied }),
         deleteMergedBranch: true,
         preserveTmpTo: preservedPath(ctx, key),
       })
@@ -318,7 +353,14 @@ export function removeWorktree(
       patchWorktree(ctx.db, key, { problem: problemText(answer.error) });
       if (answer.error.code === 'worktree_dirty') refuse({ kind: 'worktree_dirty', name, files: answer.error.detail });
       const unanswered = answer.error.code === 'command_timeout' || answer.error.code === 'dispatcher_disconnected';
-      refuse({ kind: 'worktree_failed', action: 'remove', name, problem: problemText(answer.error), unanswered });
+      refuse({
+        kind: 'worktree_failed',
+        action: 'remove',
+        name,
+        code: answer.error.code,
+        problem: problemText(answer.error),
+        unanswered,
+      });
     }
     const { branchDeleted, preserved } = answer.payload;
     patchWorktree(ctx.db, key, {

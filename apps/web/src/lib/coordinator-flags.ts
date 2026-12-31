@@ -9,7 +9,22 @@ type Reported = NonNullable<CoordinatorFlag['reported']>;
 type Standing = Pick<CoordinatorFlag, 'status' | 'blocking' | 'reported'>;
 
 /** It is among what waits for the user, as the Server counts it (coordinator-views.ts attentionByCoordinator). */
-export const flagWaits = ({ status, blocking, reported }: Standing) => status === 'open' && blocking && !reported;
+export const flagWaits = ({
+  status,
+  canActSince,
+  shelved,
+  reported,
+}: Pick<CoordinatorFlag, 'status' | 'canActSince' | 'shelved' | 'reported'>) =>
+  status === 'open' && !!canActSince && !shelved && !reported;
+
+export const shelfWords = ({ flag, title, on }: CoordinatorHandledFlag & { on: boolean }) =>
+  on ? `搁置 ${flag} ${title}` : `取消搁置 ${flag}`;
+
+export function shelfHint(flag: CoordinatorFlag, today: Date) {
+  if (flag.shelved)
+    return `${clockOn(flag.shelved.at, today)} 搁置了，不在「等你处理」里。Coordinator 再叫你时会回来。`;
+  return (flagWaits(flag) ? '搁置：先不做，移出「等你处理」　' : '') + '已处理：不写附言会请 Coordinator 先验证';
+}
 
 /** Beside the title of its details. */
 export function flagStatus({ status, blocking, reported }: Standing): string {
@@ -33,5 +48,4 @@ export const handledWords = ({ flag, title }: CoordinatorHandledFlag) => `已处
 /** In the empty box: what goes along when nothing is written. */
 export const NOTE_HINT = `附言（可选），不写就发：${HANDLED_DEFAULT_NOTE.replace(/。$/, '')}`;
 
-/** The same where the box is one short line, on the phone. */
-export const NOTE_HINT_SHORT = '附言，不写就请它先验证';
+export const NOTE_HINT_SHORT = '附言（可选）';

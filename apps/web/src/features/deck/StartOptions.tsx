@@ -43,23 +43,23 @@ export function useStartDirectory(project: DeckProject | undefined) {
   const directory = useDeviceDirectory(project?.deviceId, project?.id);
   const error = credentials.error ?? directory.error;
   const apiBlock = !project
-    ? '先选 Project，再选择 Provider 和模型。'
+    ? '先选项目，再选择 Provider 和模型。'
     : error
       ? '无法检查 Claude API，' + errorWords(error)
       : credentials.isPaused || directory.isPaused
         ? '连接中断，无法检查 Claude API。'
         : apiProblem(
             credentials.isFetching ? undefined : credentials.data,
-            directory.isFetching ? undefined : directory.data,
+            directory.data,
           );
   return {
     directory,
     apiBlock,
     low: !!credentials.data?.balanceLowAt,
-    checking: credentials.isFetching || directory.isFetching,
+    checking: credentials.isFetching || directory.refreshing,
     refresh: () => {
       void credentials.refetch();
-      if (project) void directory.refetch();
+      directory.recheck();
     },
   };
 }
@@ -97,7 +97,7 @@ export function StartOptions({
   if (!draft.projectId)
     return (
       <div className="dk-start-options pf">
-        <Line>先选 Project，才知道用哪份配置文件</Line>
+        <Line>先选项目，才知道用哪份配置文件</Line>
       </div>
     );
   const failed = readWords(read, status.directory.device);

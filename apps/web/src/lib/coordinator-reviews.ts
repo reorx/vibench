@@ -25,6 +25,18 @@ type Artifacts = readonly CoordinatorArtifact[];
 type Reviews = readonly CoordinatorReview[];
 type State = CoordinatorReview['state'];
 
+/** The kind of the version the verdict was given on. Later versions may have changed kind. */
+export function reviewedKind(review: CoordinatorReview | null, file: CoordinatorArtifact, list: Artifacts) {
+  if (review?.state !== 'lgtm' || review.version === file.version) return file.kind;
+  const original = list.find((item) => item.n === review.n && item.version === review.version);
+  return original ? original.kind : file.kind;
+}
+
+/** Preserve the original message, but label older approvals of results like a Read. */
+export function shownState<S extends State>(review: { state: S }, kind: CoordinatorArtifact['kind']): S | 'read' {
+  return review.state === 'lgtm' && kind === 'result' ? 'read' : review.state;
+}
+
 /** A file, as its latest version, and where it stands. */
 export interface ReviewFile {
   artifact: CoordinatorArtifact;
@@ -53,6 +65,16 @@ export function waitingFiles(reviews: Reviews, list: Artifacts): ReviewFile[] {
   );
 }
 
+/** What the deputy did with a file that waits: work went on without the user; null when it has nothing to say of it. */
+export function deputyOnFile({ deputy, started }: CoordinatorReview, now: Date): string | null {
+  if (started) {
+    const begun = `${clockOn(started, now)} 已先开工`;
+    return deputy?.state === 'failed' ? `deputy 没看成，${begun}` : begun;
+  }
+  if (deputy?.state === 'looking') return 'deputy 在看';
+  return deputy?.state === 'failed' ? 'deputy 没看成' : null;
+}
+
 /** Those the user shelved, the last first. */
 export function shelvedFiles(reviews: Reviews, list: Artifacts): ReviewFile[] {
   return filesIn('shelved', reviews, list).sort((a, b) => b.review.entry - a.review.entry);
@@ -72,7 +94,6 @@ export function reviewAttention(reviews: Reviews, list: Artifacts): HomeAttentio
     })),
     note: files[0]!.review.request!.note,
     since: files[0]!.review.request!.at,
-    due: null,
   }));
 }
 
@@ -99,12 +120,6 @@ export function workerReview(worker: string, files: readonly ReviewFile[]): { wo
   return { words: `等你审阅它交的 ${what}`, since: first.review.request!.at };
 }
 
-/** 「还有 2 个文件等你审阅：A3-1 搜索接口的 plan」, under the Questions; null when none waits. */
-export function filesWait(files: readonly ReviewFile[]): string | null {
-  const [first] = files;
-  return first ? `还有 ${files.length} 个文件等你审阅：${artifactId(first.artifact)} ${first.artifact.title}` : null;
-}
-
 // ---- the left column ----
 
 /** How a file is marked there: by what the user did last, and on which version once there is a newer one. */
@@ -118,14 +133,20 @@ export interface ReviewMark {
 const MARKS: Record<ReviewMark['state'], string> = {
   waiting: '等你审阅',
   lgtm: 'LGTM',
+  read: '看过',
   comments: '提过意见',
   shelved: '已搁置',
 };
 
 /** `latest`: the file's latest version. Null for one with nothing to mark. */
-export function reviewMark(review: CoordinatorReview | null, latest: CoordinatorArtifact): ReviewMark | null {
+export function reviewMark(
+  review: CoordinatorReview | null,
+  latest: CoordinatorArtifact,
+  versions: Artifacts = [],
+): ReviewMark | null {
   if (!review || review.state === 'withdrawn') return null;
-  const { state, version, n } = review;
+  const { version, n } = review;
+  const state = shownState({ state: review.state }, reviewedKind(review, latest, versions));
   const newer = state !== 'waiting' && version < latest.version;
   return {
     state,
@@ -142,11 +163,14 @@ export function notOpened(review: CoordinatorReview | null, latest: CoordinatorA
   return latest.unopened && reviewMark(review, latest) === null;
 }
 
-/** What waits first, then what is shelved, then what they have not opened, then the others as they come. */
-export function reviewRank(review: CoordinatorReview | null, latest: CoordinatorArtifact): ArtifactRank {
+/**
+ * What waits first, then what is shelved, then the others as they come. Opened or not has no say in it, and is not
+ * given: opening a file moves no row (kb/plans/2026-12-29-artifact-seen/index.md).
+ */
+export function reviewRank(review: CoordinatorReview | null): ArtifactRank {
   if (review?.state === 'waiting') return 0;
   if (review?.state === 'shelved') return 1;
-  return notOpened(review, latest) ? 2 : 3;
+  return 2;
 }
 
 // ---- the viewer ----
@@ -262,6 +286,7 @@ export function requestOpens(entry: number, reviews: Reviews, list: Artifacts): 
 const TAB_WORDS: Record<State, string> = {
   waiting: '等你审阅',
   lgtm: 'LGTM 过',
+  read: '看过',
   comments: '提过意见',
   shelved: '已搁置',
   withdrawn: '撤回了',
@@ -275,16 +300,18 @@ export function tabWords(
   review: CoordinatorReview | null,
   shown: CoordinatorArtifact,
   latest: CoordinatorArtifact,
+  kind = shown.kind,
 ): string | null {
   if (shown.entry < latest.entry) return '旧版';
   if (!review) return null;
-  const words = TAB_WORDS[review.state];
+  const words = TAB_WORDS[shownState(review, kind)];
   if (review.state === 'waiting' || review.state === 'withdrawn' || review.version >= latest.version) return words;
   return `旧版${/^\w/.test(words) ? ' ' : ''}${words}`;
 }
 
 /** What can be decided of a version, beside writing on it. */
 export interface ReviewActions {
+  read: boolean;
   shelve: boolean;
   lgtm: boolean;
 }
@@ -297,7 +324,9 @@ interface Read {
 export function reviewActions(shown: CoordinatorArtifact, { reviews, list }: Read): ReviewActions {
   const review = reviewOf(shown, reviews);
   const latest = !newerThan(shown, list);
+  if (shown.kind === 'result') return { read: latest && review?.state === 'waiting', lgtm: false, shelve: false };
   return {
+    read: false,
     shelve: latest && review?.state === 'waiting',
     lgtm: latest && isAsked(review) && !(review.state === 'lgtm' && review.version === shown.version),
   };
@@ -310,6 +339,8 @@ export function reviewActions(shown: CoordinatorArtifact, { reviews, list }: Rea
 export function liveDraft(draft: AnnotationDraft, artifact: CoordinatorArtifact, read: Read): AnnotationDraft {
   const { shelve, lgtm } = reviewActions(artifact, read);
   const stands = { lgtm, shelved: shelve };
+  if (artifact.kind === 'result' && draft.verdict === 'shelved' && !isBlank(draft.why))
+    return { ...draft, verdict: null, words: [draft.words, draft.why].filter(Boolean).join('\n'), why: '' };
   return draft.verdict === null || stands[draft.verdict] ? draft : { ...draft, verdict: null, why: '' };
 }
 
@@ -391,9 +422,13 @@ export function reviewPile({
  * The icon of a version: what was done with it and is not sent, else where its file stands; null for a file nobody
  * asked for.
  */
-export function pileMark(draft: AnnotationDraft, review: CoordinatorReview | null): { state: State; unsent: boolean } | null {
+export function pileMark(
+  draft: AnnotationDraft,
+  review: CoordinatorReview | null,
+  kind: CoordinatorArtifact['kind'] = null,
+): { state: State; unsent: boolean } | null {
   if (isHandled(draft)) return { state: draft.verdict ?? 'comments', unsent: true };
-  return review && { state: review.state, unsent: false };
+  return review && { state: shownState(review, kind), unsent: false };
 }
 
 /** How many files, whatever number of versions of each. */
@@ -412,7 +447,67 @@ export function sendTip({ solo, going, later, undone, hold }: ReviewPile, lgtm =
   }
   if (hold) return solo ? hold.words : `${hold.artifact}：${hold.words}`;
   if (undone.length > 0) return `${undone.map(artifactId).join('、')} 还没处理，留着等你`;
-  return later.length > 0 ? `${later.map(({ artifact }) => artifactId(artifact)).join('、')} 这次放不下，发完再发` : '发给 Coordinator';
+  return later.length > 0
+    ? `${later.map(({ artifact }) => artifactId(artifact)).join('、')} 这次放不下，发完再发`
+    : '发给 Coordinator';
+}
+
+/** A local draft never ends the wait on the Server. */
+export function continuingTask(shown: CoordinatorArtifact, reviews: Reviews, tasks: Tasks): string | null {
+  const request = reviewOf(shown, reviews)?.request?.entry;
+  if (request == null || reviews.some((r) => r.n !== shown.n && r.request?.entry === request && r.state === 'waiting'))
+    return null;
+  return heldTask(shown, tasks);
+}
+
+export interface NextStep {
+  button: 'read' | 'send';
+  act: 'read' | 'send' | null;
+  words: string;
+  tip: string;
+}
+
+/** The file in front takes precedence over drafts elsewhere in its group. */
+export function nextStep({
+  pile,
+  actions,
+  shown,
+  review,
+  reviews,
+  tasks,
+  ended,
+}: {
+  pile: ReviewPile;
+  actions: ReviewActions;
+  shown: CoordinatorArtifact;
+  review: CoordinatorReview | null;
+  reviews: Reviews;
+  tasks: Tasks;
+  ended?: boolean;
+}): NextStep {
+  const own = [...pile.going, ...pile.later].some(({ artifact }) => artifactId(artifact) === artifactId(shown));
+  if (actions.read && !own) {
+    const task = continuingTask(shown, reviews, tasks);
+    return {
+      button: 'read',
+      act: ended ? null : 'read',
+      words: '已读',
+      tip: ended ? ENDED : task ? `没有意见就点它，${task} 接着往下做` : '看完了就点它，不会给 Coordinator 发消息',
+    };
+  }
+  if (
+    !pile.going.length &&
+    shown.kind === 'result' &&
+    review?.version === shown.version &&
+    shownState(review, shown.kind) === 'read'
+  )
+    return { button: 'read', act: null, words: '已读', tip: '看过了。还想说什么，写了意见就能发' };
+  return {
+    button: 'send',
+    act: !ended && pile.going.length && !pile.hold ? 'send' : null,
+    words: sendWords(pile),
+    tip: ended ? ENDED : sendTip(pile, actions.lgtm),
+  };
 }
 
 /** Before the viewer is closed with something not sent: 「2 份处理了，还没发」. */
@@ -426,7 +521,11 @@ export function leaveWords({ going, later }: Pick<ReviewPile, 'going' | 'later'>
  * Where LGTM goes on to, in the order of the tabs and round to the start: the next that waits and was not dealt with;
  * null: none is left.
  */
-export function nextUndone({ undone }: Pick<ReviewPile, 'undone'>, group: Artifacts, shown: { n: number }): number | null {
+export function nextUndone(
+  { undone }: Pick<ReviewPile, 'undone'>,
+  group: Artifacts,
+  shown: { n: number },
+): number | null {
   const at = group.findIndex(({ n }) => n === shown.n);
   const order = group.map((_, step) => (at + 1 + step) % group.length);
   return order.find((next) => group[next]!.n !== shown.n && undone.some(({ n }) => n === group[next]!.n)) ?? null;
@@ -452,7 +551,7 @@ export interface ReviewStanding {
   /** Null: there is nothing to say but what to check. */
   words: string | null;
   /** What was done with it before, for the icon. */
-  state: 'lgtm' | 'comments' | 'shelved' | 'withdrawn' | null;
+  state: 'lgtm' | 'read' | 'comments' | 'shelved' | 'withdrawn' | null;
   /** The user's message that did it, to go to in the Thread. */
   entry: number | null;
   /** The version its button goes to, and what the button says. */
@@ -461,14 +560,16 @@ export interface ReviewStanding {
 
 const ENDED = '这个 Coordinator 已经 End，Reopen 之后才能发';
 
-export function reviewStanding(read: {
-  shown: CoordinatorArtifact;
-  tasks: Tasks;
-  now: Date;
-  draft: (artifact: string) => AnnotationDraft;
-  /** The Coordinator is over: nothing can be sent. */
-  ended: boolean;
-} & Read): ReviewStanding {
+export function reviewStanding(
+  read: {
+    shown: CoordinatorArtifact;
+    tasks: Tasks;
+    now: Date;
+    draft: (artifact: string) => AnnotationDraft;
+    /** The Coordinator is over: nothing can be sent. */
+    ended: boolean;
+  } & Read,
+): ReviewStanding {
   const { shown, reviews, list, now, draft, ended } = read;
   const review = reviewOf(shown, reviews);
   const say = (tone: ReviewStanding['tone'], words: string | null, more: Partial<ReviewStanding> = {}) => ({
@@ -486,21 +587,34 @@ export function reviewStanding(read: {
     if (latest.clearedAt)
       return say('old', ['这是旧版', '意见照样能发'].slice(shown.kind ? 1 : 0, ended ? 1 : 2).join('，') || null);
     const id = artifactId(latest);
-    return say('old', `${shown.kind ? '' : '这是旧版，'}最新的是 ${id}，${latest.worker} ${submittedAt(latest, now)} 交的`, {
-      to: { artifact: id, words: '看最新版' },
-    });
+    return say(
+      'old',
+      `${shown.kind ? '' : '这是旧版，'}最新的是 ${id}，${latest.worker} ${submittedAt(latest, now)} 交的`,
+      {
+        to: { artifact: id, words: '看最新版' },
+      },
+    );
   }
   const tone = review?.state === 'waiting' ? 'asks' : 'plain';
-  if (ended && isHandled(liveDraft(draft(artifactId(shown)), shown, { reviews, list }))) return say(tone, ENDED);
+  if (
+    ended &&
+    ((shown.kind === 'result' && review?.state === 'waiting') ||
+      isHandled(liveDraft(draft(artifactId(shown)), shown, { reviews, list })))
+  )
+    return say(tone, ENDED);
   const before = ended ? null : unsentBefore(read);
   if (before) return say(tone, before.words, { to: before.to });
   if (review?.state === 'waiting') return say('asks', null);
   if (review?.state === 'withdrawn')
     return say('plain', `Coordinator 撤回了，不用看了：${review.reason ?? '没写原因'}`, { state: 'withdrawn' });
   // Of a plan its kind says that the user agreed to it, and when.
-  if (review?.state === 'lgtm' && shown.kind === 'plan')
+  if (review?.state === 'lgtm' && shown.kind === 'plan' && reviewedKind(review, shown, list) !== 'result')
     return say('plain', review.version < shown.version ? `这是后来交的 ${artifactId(shown)}` : null);
-  if (review) return say('plain', dealtBefore(read, review), { state: review.state, entry: review.entry });
+  if (review) {
+    const state = shownState({ state: review.state }, reviewedKind(review, shown, list));
+    if (state === 'read' && review.version === shown.version) return say('plain', null);
+    return say('plain', dealtBefore(read, { ...review, state }), { state, entry: review.entry });
+  }
   return say('plain', ended ? null : unasked(shown));
 }
 
@@ -524,13 +638,16 @@ export function kindLine(
   if (newerThan(shown, list)) return say('旧版');
   const review = reviewOf(shown, reviews);
   if (shown.kind === 'plan') {
-    if (review?.state === 'lgtm')
+    if (review?.state === 'lgtm' && reviewedKind(review, shown, list) !== 'result')
       return review.version < shown.version
         ? say(`你批准的是 ${artifactId(review)}`, review.entry)
         : say(`你${beside(clockOn(review.at, now))} 批准了`, review.entry);
     const made = madeBy(shown, list);
-    if (made.length > 0) return say(made.some(({ approved }) => approved) ? '已经照它做了' : '已经照它做了，你没有批准过');
+    if (made.length > 0)
+      return say(made.some(({ approved }) => approved) ? '已经照它做了' : '已经照它做了，你没有批准过');
   }
+  if (shown.kind === 'result' && review?.version === shown.version && shownState(review, shown.kind) === 'read')
+    return say(`已经做完，你${beside(clockOn(review.at, now))} 看过`, review.entry);
   const { stands, waits } = REPORT_KINDS[shown.kind];
   return say(review?.state === 'waiting' && !ended ? `${stands}，${waits}` : stands);
 }
@@ -570,6 +687,7 @@ function dealtBefore({ shown, tasks, now }: { shown: CoordinatorArtifact; tasks:
   const did = {
     waiting: '',
     withdrawn: '',
+    read: `你看过的是 ${on}${newer}`,
     lgtm: `你 LGTM 的是 ${on}${newer}`,
     comments: `你给 ${on} 提过 ${review.comments} 条意见${newer}`,
     shelved: `你搁置的是 ${on}${newer}${held ? `。${held} 先停着` : ''}`,
@@ -614,11 +732,15 @@ export function submittedAt({ createdAt }: CoordinatorArtifact, now: Date): stri
 }
 
 /** What the list of versions says of one: what the user was asked, or did, on it. */
-export function versionNote(review: CoordinatorReview | null, { version }: CoordinatorArtifact): string | null {
+export function versionNote(review: CoordinatorReview | null, { version, kind }: CoordinatorArtifact): string | null {
   if (!review || review.version !== version || review.state === 'withdrawn') return null;
-  return { waiting: '请你看的那一版', lgtm: '你点了 LGTM', comments: '你提过意见', shelved: '你搁置的那一版' }[
-    review.state
-  ];
+  return {
+    read: '你看过了',
+    waiting: '请你看的那一版',
+    lgtm: '你点了 LGTM',
+    comments: '你提过意见',
+    shelved: '你搁置的那一版',
+  }[shownState({ state: review.state }, kind)];
 }
 
 /** What one press just sent, of more than a message takes. */
@@ -812,6 +934,7 @@ function told(
     waiting: '',
     again: ASKED_AGAIN,
     withdrawn: `不用看了：${reason ?? '没写原因'}`,
+    read: `你看过了${other ? ` ${on}` : ''}${when}`,
     lgtm: `你${other}点了 LGTM${when}`,
     comments: `你${other}提了 ${comments} 条意见${when}`,
     shelved: `你搁置了${other ? ` ${on}` : ''}${when}`,
@@ -822,7 +945,7 @@ function told(
 /** What a message of the user's does with one file. */
 export interface FileSaid {
   artifact: string;
-  verdict: 'lgtm' | 'shelved' | null;
+  verdict: 'lgtm' | 'read' | 'shelved' | null;
   /** What it says of the whole file. */
   words: string[];
 }
@@ -856,13 +979,19 @@ export function filesSaidText(entry: ThreadEntry, title: (artifact: string) => s
 }
 
 /** 「LGTM A5-1」, 「搁置了 A8-1」. */
-export function verdictWords({ artifact, verdict }: { artifact: string; verdict: 'lgtm' | 'shelved' }): string {
-  return `${verdict === 'lgtm' ? 'LGTM' : '搁置了'} ${artifact}`;
+export function verdictWords({
+  artifact,
+  verdict,
+}: {
+  artifact: string;
+  verdict: 'lgtm' | 'read' | 'shelved';
+}): string {
+  return `${{ lgtm: 'LGTM', read: '看过了', shelved: '搁置了' }[verdict]} ${artifact}`;
 }
 
 /** What a message without words of its own does with files, in one line; empty when it does nothing. */
 export function dealtLine(
-  review: readonly { artifact: string; verdict: 'lgtm' | 'shelved' }[],
+  review: readonly { artifact: string; verdict: 'lgtm' | 'read' | 'shelved' }[],
   comments: readonly { artifact: string; count: number }[],
 ): string {
   const dealt = new Set(review.map(({ artifact }) => artifact));

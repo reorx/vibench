@@ -1,4 +1,4 @@
-// The user's working hours (`work_hours` in coordinator.yaml): spans of the day such as 09:00-13:00, the same every
+// The user's working hours (from the host's day): spans of the day such as 09:00-13:00, the same every
 // day, by the clock on the wall in the zone of the machine the host runs on. Pure functions; times are ms since the
 // epoch. A day on which the clock is set has the hours the wall shows: a span over the skipped hour is that much
 // shorter. The checks of the Flags and of the files go by them (flag-check.ts, file-check.ts).
@@ -31,7 +31,7 @@ export function workSpan(text: string): WorkSpan | null {
 }
 
 /** The parts of a day that are working time, in ms from its midnight, in order and apart. */
-function partsOfDay(hours: readonly string[]): [number, number][] {
+export function partsOfDay(hours: readonly string[]): [number, number][] {
   const parts = hours
     .flatMap((text) => workSpan(text) ?? [])
     .flatMap(({ start, end }) =>
@@ -56,7 +56,7 @@ function partsOfDay(hours: readonly string[]): [number, number][] {
 const walls = new Map<string, Intl.DateTimeFormat>();
 
 /** What to add to a time to read the clock on the wall in the zone as if it were UTC. */
-function offsetAt(at: number, timeZone: string): number {
+export function offsetAt(at: number, timeZone: string): number {
   let wall = walls.get(timeZone);
   if (!wall) {
     const two = '2-digit';
@@ -78,7 +78,7 @@ function offsetAt(at: number, timeZone: string): number {
 }
 
 /** Until when, `limit` at the latest, the wall keeps the offset it has at `at`. */
-function sameOffsetUntil(at: number, limit: number, timeZone: string): number {
+export function sameOffsetUntil(at: number, limit: number, timeZone: string): number {
   const offset = offsetAt(at, timeZone);
   if (offsetAt(limit, timeZone) === offset) return limit;
   let same = at;

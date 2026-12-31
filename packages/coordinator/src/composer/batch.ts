@@ -1,11 +1,14 @@
+import { btwQuestion } from '../components/btw.ts';
+import { notCancelled } from '../entries.ts';
+import { flagRow } from '../components/flags.ts';
 import { replyTargets, type MessageRef } from '../components/message-refs.ts';
 import { artifactId, displayArtifact, parseArtifactId } from '../components/artifacts.ts';
 import { pageAt, pageFacts } from '../components/pages.ts';
-import { latestVersion, reviewRequests, reviewRows } from '../components/reviews.ts';
-import { and, asc, eq } from 'drizzle-orm';
+import { entriesAbout, latestVersion, reviewRequests, reviewRows } from '../components/reviews.ts';
+import { and, asc, eq, inArray } from 'drizzle-orm';
 import { SESSION_IMAGES_MAX, type SessionImage } from '@vibench/protocol';
 import { isNativeImage } from '@vibench/sessions';
-import { visibleToRouter } from '../entries.ts';
+import { matchedKind, matchedSeq, visibleToRouter } from '../entries.ts';
 import { localTime, previousRecap } from '../components/recap.ts';
 import { broadcastInstructions, overviewInstructions, recapInstructions } from '@vibench/prompts';
 import { waitsForUser } from '../components/deputy.ts';
@@ -15,6 +18,9 @@ import { displayArgs } from './call-args.ts';
 import {
   approvalReminder,
   attachedTexts,
+  autopilotReportText,
+  fileReviewedText,
+  type AutopilotSetting,
   autopilotSwitchedText,
   type DecidedInput,
   flagReminder,
@@ -23,10 +29,14 @@ import {
   notMentioned,
   proposalReminder,
   pointedSummary,
+  type ShelvedFlag,
+  shelfSummary,
   reviewReminder,
   type ReviewReminderReason,
   stillWaiting,
   submittedAfter,
+  btwFirstInput,
+  btwForRouter,
   composePointedMessage,
   composePrompt,
   composeRouterBatch,
@@ -84,9 +94,10 @@ function answerItems(entry: EntryRow): QuestionAnswerItem[] {
     const changed = (entry.content.changed ?? []) as ChangedAnswer[];
     return (answers as QuestionAnswer[]).map((answer) => {
       const ref = `Q${answer.n}`;
-      if (answer.skipped) return { ref, skipped: true };
+      const hints = { needless: answer.needless, preferences: answer.preferences };
+      if (answer.skipped) return { ref, skipped: true, ...hints };
       const was = changed.find(({ n }) => n === answer.n)?.from;
-      return { ref, option: answer.option, text: answer.text, ...(was !== undefined && { was }) };
+      return { ref, ...hints, option: answer.option, text: answer.text, ...(was !== undefined && { was }) };
     });
   }
   return [
@@ -132,9 +143,10 @@ function answerLine(entry: EntryRow, questions?: ReadonlyMap<string, string>): s
 }
 
 function decidedItems({ content }: Pick<EntryRow, 'content'>, questions?: ReadonlyMap<string, string>): DecidedInput {
-  const { decided, left } = content as unknown as QuestionDecidedContent;
+  const { decided, left, returned } = content as unknown as QuestionDecidedContent;
   return {
     decided: decided.map(({ n, ...taken }) => ({ ref: `Q${n}`, question: questions?.get(`Q${n}`), ...taken })),
+    returned,
     left: left.map((n) => `Q${n}`),
   };
 }
@@ -150,6 +162,7 @@ function onFiles({ content }: Pick<EntryRow, 'content'>) {
   return {
     review: (content.review ?? []) as MessageReview[],
     comments: refs.filter((ref) => 'text' in ref).map((ref) => ref.to),
+    shelved: content.shelved as ShelvedFlag | undefined,
     handled: content.handled as HandledFlag | undefined,
   };
 }
@@ -157,7 +170,8 @@ function onFiles({ content }: Pick<EntryRow, 'content'>) {
 /** The user's words, after what they did with files or the Flag they report; with neither, that they wrote on some (userWords has it all). */
 function saidText(entry: EntryRow): string {
   const text = String(entry.content.text);
-  const { review, comments, handled } = onFiles(entry);
+  const { review, comments, handled, shelved } = onFiles(entry);
+  if (shelved) return [shelfSummary(shelved), text].filter(Boolean).join(' ');
   if (handled) return `[reports ${handled.flag} as handled] ${text}`;
   if (!review.length && (!comments.length || text.trim())) return text;
   const counts = new Map<string, number>();
@@ -168,6 +182,11 @@ function saidText(entry: EntryRow): string {
 
 /** What an entry says, whole: the user's words, a reply, or the content as JSON. */
 export function entryText(entry: EntryRow): string {
+  return renderEntryText(entry);
+}
+
+/** Only a full Router read or batch needs the history behind a check. */
+function renderEntryText(entry: EntryRow, tx?: Tx): string {
   const content = entry.content as Record<string, unknown>;
   if (entry.kind === 'user.answer') return answerText(entry);
   if (entry.kind === 'user.message') return saidText(entry);
@@ -179,8 +198,12 @@ export function entryText(entry: EntryRow): string {
     return modelsChanged(content as unknown as ModelsChanged);
   if (entry.kind === 'system.event' && content.event === 'guidelines_changed') return ownGuidelinesText(entry);
   if (entry.kind === 'system.event' && content.event === 'question_decided') return decidedText(entry);
+  if (entry.kind === 'system.event' && content.event === 'file_reviewed')
+    return fileReviewedText(content as unknown as Parameters<typeof fileReviewedText>[0]);
+  if (entry.kind === 'system.event' && content.event === 'autopilot_report')
+    return autopilotReportText(content as unknown as Parameters<typeof autopilotReportText>[0]);
   if (entry.kind === 'system.event' && content.event === 'autopilot_switched')
-    return autopilotSwitchedText(content.on === true);
+    return autopilotSwitchedText(content.level as AutopilotSetting);
   if (entry.kind === 'system.event' && content.workerSession) return workerEventText(content, entry.links);
   if (entry.kind === 'system.event' && content.event === 'proposal_reminder') return proposalReminder(entry.links);
   if (entry.kind === 'system.event' && content.event === 'approval_reminder') return approvalReminder(entry.links);
@@ -191,7 +214,7 @@ export function entryText(entry: EntryRow): string {
     return sessionSwitchedText(content as unknown as SessionSwitched, entry.links);
   if (entry.kind === 'system.event' && content.event === 'switch_requested')
     return switchRequestedText(content.model as Parameters<typeof switchRequestedText>[0]);
-  const clock = clockRecordText(entry);
+  const clock = clockRecordText(entry, tx);
   if (clock !== null) return clock;
   const direct = directRecordText(entry);
   if (direct !== null) return direct;
@@ -217,11 +240,14 @@ export function fullContextNames(tx: Tx, id: string): Set<string> {
 }
 
 const WHOLE_EVENTS = [
+  'user_cancelled_questions',
   'reminder_due',
   'preference_changed',
   'quota_alert',
   'guidelines_changed',
   'autopilot_switched',
+  'autopilot_report',
+  'file_reviewed',
   'question_decided',
 ];
 
@@ -234,9 +260,49 @@ export function entryBody(
   brief = false,
   files?: TextFiles,
 ): string {
-  const text = entryText(entry);
+  if (entry.kind === 'system.event' && entry.content.event === 'autopilot_report') {
+    const report = entry.content as unknown as Parameters<typeof autopilotReportText>[0];
+    const details = new Map<string, string>();
+    for (const ref of report.started) {
+      const n = parseArtifactId(ref)!.n;
+      const event = entriesAbout(tx, entry.coordinatorId, n).find(
+        (e) => e.kind === 'system.event' && e.content.event === 'file_reviewed' && e.content.id === ref,
+      );
+      const leave = event?.content.leave as { item: string }[] | undefined;
+      if (leave?.length) details.set(ref, leave.map((c) => c.item).join(', '));
+    }
+    return autopilotReportText(report, details);
+  }
+  const text = renderEntryText(entry, tx);
   if (entry.kind === 'worker.turn_end') {
     const c = entry.content;
+    if (c.btw) {
+      const { asked } = c.btw as { asked: string[] };
+      const questions = tx
+        .select({ content: crdEntries.content })
+        .from(crdEntries)
+        .where(
+          and(
+            eq(crdEntries.coordinatorId, entry.coordinatorId),
+            inArray(
+              crdEntries.seq,
+              asked.map((ref) => Number(ref.slice(2))),
+            ),
+            eq(crdEntries.kind, 'user.message'),
+            eq(crdEntries.to, entry.from),
+            notCancelled(),
+          ),
+        )
+        .orderBy(crdEntries.seq)
+        .all()
+        .map(({ content }) => btwQuestion(String(content.text)) ?? String(content.text));
+      const points = Array.from(text);
+      return btwForRouter({
+        questions,
+        answer: points.slice(0, limit).join(''),
+        more: points.length > limit ? entryId(entry.seq) : undefined,
+      });
+    }
     const replyLimit = (fullContext ?? fullContextNames(tx, entry.coordinatorId)).has(entry.from) ? Infinity : limit;
     const approvals = brief ? undefined : staleTaskApprovals(tx, entry.coordinatorId, { turn: entry.seq });
     const assigned = brief
@@ -322,6 +388,12 @@ function submitted(
   });
 }
 
+/** Compose the reply excerpt and attachment paths exactly as for other messages. */
+export function btwInput(tx: Tx, entry: EntryRow) {
+  const text = btwQuestion(String(entry.content.text))!;
+  return btwFirstInput({ text: userWords(tx, { ...entry, content: { ...entry.content, text } }) });
+}
+
 /**
  * The user's words as an agent gets them: with attachments (9b), each placeholder replaced by the path on
  * the device, those not mentioned listed after; an attachment not delivered keeps its placeholder. files: for
@@ -367,14 +439,19 @@ function message(tx: Tx, entry: EntryRow, imageOffset?: number): { text: string;
     imageOffset,
     ...(pictures.length > 0 && { shown: pictures.map(({ fileId, name }) => ({ itemId: fileId, name })) }),
   });
-  const { review, handled } = onFiles(entry);
+  const { review, handled, shelved } = onFiles(entry);
+  if (shelved) {
+    const flag = flagRow(tx, entry.coordinatorId, Number(shelved.flag.slice(1)));
+    const tasks = flag?.blocking ? flag.links.filter((ref) => /^T[1-9]\d*$/.test(ref)) : [];
+    return { images, text: composePointedMessage(text, [], [], undefined, { ...shelved, tasks }) };
+  }
   if (!refs.length && !review.length && !handled) return { text, images };
   const targets = replyTargets(tx, entry.coordinatorId, refs);
   const resolved = refs
     .map((ref) => {
       if (!('text' in ref)) {
         const row = targets.get(ref.to);
-        return row && { to: ref.to, from: row.from, excerpt: firstSentence(entryText(row)) };
+        return row && { to: ref.to, from: row.from, excerpt: entryLine(tx, row).text };
       }
       const said = { ...ref, pictures: picturesOf(ref, files).map(({ fileId }) => shown!.get(fileId)!) };
       if ('spot' in said) {
@@ -417,7 +494,7 @@ function lineText(tx: Tx, entry: EntryRow): string {
   if (entry.kind === 'system.event' && entry.content.event === 'question_decided')
     return questionDecidedLine(decidedItems(entry));
   if (entry.kind === 'system.event' && entry.content.event === 'autopilot_switched')
-    return autopilotSwitchedText(entry.content.on === true, true);
+    return autopilotSwitchedText(entry.content.level as AutopilotSetting, true);
   if (entry.kind === 'user.message' && Array.isArray(entry.content.attachments)) {
     const sentence = firstSentence(entryText(entry));
     if (sentence.trim()) return sentence;
@@ -546,11 +623,11 @@ export function retryImages(tx: Tx, id: string, batch: number): SessionImage[] {
         eq(crdEntries.coordinatorId, id),
         eq(crdEntries.inBatch, batch),
         visibleToRouter(),
-        eq(crdEntries.kind, 'user.message'),
+        eq(matchedKind, 'user.message'),
         eq(crdEntries.to, 'router'),
       ),
     )
-    .orderBy(asc(crdEntries.seq))
+    .orderBy(matchedSeq)
     .all();
   // Batches created before the image limit was applied may span more than one upload group.
   return entries.flatMap((entry) => message(tx, entry, 0).images).slice(0, SESSION_IMAGES_MAX);

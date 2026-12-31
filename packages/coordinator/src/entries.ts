@@ -7,6 +7,12 @@ import { crdEntries, type EntryRow } from './schema.ts';
 // of the Thread every layer asks, here once. At the top of src/ so that the work layer and the Components
 // can import them as well as the control layer.
 
+// For lookups by input or batch, SQLite would otherwise walk an entire Thread in seq order,
+// or scan every entry of one kind. Unary + disqualifies these columns as index keys. Sort
+// the few matches instead. kind is TEXT, always compared here with text parameters.
+export const matchedSeq = sql<number>`+${crdEntries.seq}`;
+export const matchedKind = sql<EntryRow['kind']>`+${crdEntries.kind}`;
+
 /** The user's words said in a Worker's own session (via session), not to the Router nor through it. */
 export function saidInSession(entry: Pick<EntryRow, 'kind' | 'content'>): boolean {
   return entry.kind === 'user.message' && entry.content.via === 'session';
@@ -66,6 +72,9 @@ export function notCancelled(): SQL {
 }
 
 const HIDABLE_EVENTS = [
+  'btw_failed',
+  'worker_archived',
+  'interrupt_requested',
   'input_failed',
   'input_unknown',
   'worker_idle',

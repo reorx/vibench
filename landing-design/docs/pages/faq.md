@@ -118,11 +118,11 @@ Vibench 要装在一台 Apple Silicon 芯片的 Mac 上，这台叫主机。Linu
 
 ### 怎么在手机上用？要装 App 吗？
 
-<!-- 事实：phone.md 的加入中转、排队、配对与通知步骤，privacy.md 的中转说明。自部署指南待补。 -->
+<!-- 事实：phone.md 的加入中转、配对与通知步骤，privacy.md 的中转说明。自部署指南待补。 -->
 
 不用装 App。手机上打开的是网页，添加到主屏幕后就能像 App 一样使用。接上分三步：
 
-1. **让 Mac 加入中转**：手机需要经中转连回你的 Mac。我们有一个官方中转可以申请使用，名额有限，可能要排队。
+1. **让 Mac 加入中转**：手机需要经中转连回你的 Mac。我们有一个官方中转可以申请使用，满额时暂停新申请，请稍后再试。
 2. **手机扫码并添加到主屏幕**：在 Mac 上打开配对二维码，用手机扫码后按页面提示把网页添加到主屏幕。
 3. **完成配对并开启通知**：从主屏幕打开 Vibench 完成配对。iPhone 上一定要走这一步，只有从主屏幕打开才收得到通知。
 
@@ -185,7 +185,7 @@ Vibench 要装在一台 Apple Silicon 芯片的 Mac 上，这台叫主机。Linu
 
 ### 菜单里标着「旧版」的 Signal Box 是什么？和现在的 Coordinator 有什么关系？
 
-<!-- 事实：apps/web/src/features/deck/DeckPage.stories.tsx 的旧版入口与 kb/docs/glossary.md 的 Issue 流程。继续维护为产品决定。 -->
+<!-- 事实：apps/web/src/features/deck/DeckPage.stories.tsx 的旧版入口与 kb/docs/glossary.md 的 Issue 流程。下一版去掉它是产品决定（2026-12-31）。 -->
 
 Signal Box 是以 Issue 为中心的另一种工作模式。菜单里标着「旧版」，是因为它比现在的 Coordinator 推出得更早：你可以先把一条 Issue 写清楚，在它上面启动会话，让规划、执行、Code Review、验证按你的配置一步接一步自动往下走，不用每一步手动点。
 
@@ -196,4 +196,4 @@ Signal Box 是以 Issue 为中心的另一种工作模式。菜单里标着「�
 - **用 Coordinator**：想把一件事整体交出去、多块并行推进，自己只在关键处拿主意。
 - **用 Signal Box**：想要固定、确定的流程，每一步清清楚楚。如果你习惯 Jira、Linear 那样先建 Issue、把说明打磨好，把所有相关信息都归拢在一条 Issue 上，Signal Box 会更顺手。
 
-Signal Box 会继续维护，入口在右上角菜单里。
+下一版会去掉旧版界面 Signal Box。在那之前照常能用，入口在右上角菜单里。

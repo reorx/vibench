@@ -50,33 +50,14 @@
 .crd.mobile .mob-item svg { display: inline-block; vertical-align: -3px; }
 .crd.mobile .mob-item small { color: var(--text-3); }
 .crd.mobile .mob-ago { font-size: 12px; white-space: nowrap; color: var(--text-3); }
-.crd.home.mobile .lbody { padding: 0 16px var(--safe); }
-.crd.home.mobile:has(.mob-start) .left { padding-bottom: calc(64px + var(--safe)); }
-.crd.home.mobile .newrow { position: absolute; top: 4px; right: 14px; margin: 0; width: auto; min-height: 40px; }
-.crd.home.mobile .newrow .ic { color: var(--text-1); }
-.crd.home.mobile .menu.at-new { top: 46px; left: auto; right: 12px; max-width: calc(100% - 24px); }
-.crd.home.mobile .mob-start {
-  position: absolute;
-  inset: auto 16px var(--safe);
-  height: 50px;
-  border-radius: 25px;
-  background: var(--text-1);
-  color: var(--bg);
-  font-weight: 600;
-  font-size: 16px;
-  text-align: center;
-}
-.crd.home.mobile .mob-start span { font-size: 14px; font-weight: 400; opacity: .75; margin-left: 5px; }
-.crd.home.mobile .row { padding-block: 9px; }
 .crd.mobile .col.center { display: flex; flex-direction: column; }
 .crd.mobile .th-scroll { flex: 1; padding: 0; }
 .crd.mobile .th { padding: 16px; gap: 28px; }
 .crd.mobile .ub-cancel { min-height: 36px; padding: 0 8px; font-size: 13px; }
 .crd.mobile .rt-int { min-height: 36px; }
 .crd.mobile .th-live .rt-int { margin-block: -3px; }
-/* As high as 「取消发送」, which takes its place on the Thread; wider than its bubble, for both buttons to fit. */
-.crd.mobile .ub-say { min-height: 36px; margin-left: -64px; font-size: 13px; }
-.crd.mobile .sitems .ub-say { min-height: 20px; margin-left: -32px; }
+/* In a Worker's session: wider than its bubble, for both buttons to fit. */
+.crd.mobile .ub-say { min-height: 20px; margin-left: -32px; font-size: 13px; }
 .crd.mobile :is(.ub-say, .out-away) button { min-height: 36px; padding: 0 4px; }
 .crd.mobile .out-away { margin-bottom: 4px; font-size: 13px; }
 .crd.mobile .th > .th-queued + .th-out { margin-top: -24px; }
@@ -95,6 +76,15 @@
 .crd.mobile .turn-end .tm, .crd.mobile .turn-end .end:not(:has(.git)) { display: none; }
 .crd.mobile .th-write .t { flex: 0 0 auto; max-width: calc(100% - 8px); }
 .crd.mobile .th-empty { padding-top: 32px; }
+/* The Artifacts' grouping, type and format: a finger's height. */
+.crd.mobile .sec-swap { width: 40px; height: 36px; margin-right: -11px; }
+.crd.mobile .sec-swap .ic { width: 18px; height: 18px; -webkit-mask-size: 18px 18px; mask-size: 18px 18px; }
+.crd.mobile .sec-filter { gap: 4px; margin-bottom: 10px; font-size: 14px; }
+.crd.mobile .sec-filter button { height: 36px; padding: 0 11px; }
+.crd.mobile .sec-filter .kd { width: 17px; height: 17px; }
+.crd.mobile .sec-none button { min-height: 36px; }
+.crd.mobile.fmt-menu { width: 270px; font-size: 15px; }
+.crd.mobile.fmt-menu .fmt-row { height: 44px; }
 .crd.mobile .th [data-last-read]::after {
   display: block;
   content: '上次看到这里';
@@ -156,6 +146,7 @@
   margin: 0 -12px; padding: 8px 12px 0; border-radius: 12px 12px 0 0; background: var(--fill);
 }
 .crd.mobile .mob-flag-head strong { flex: 1; min-width: 0; }
+.crd.mobile .mob-flag-head strong button { margin-right: 8px; color: var(--blue); text-decoration: underline; text-underline-offset: 3px; }
 /* On the title's first line. The negative margins keep its 44px touch area from making the row taller. */
 .crd.mobile .mob-flag-collapse {
   flex: none; width: 52px; min-height: 44px; margin: -8px -12px -16px 0; padding: 8px 12px 16px 0; text-align: right;
@@ -169,6 +160,7 @@
 .crd.mobile .mob-flag-foot p { display: flex; flex-wrap: wrap; gap: 0 12px; color: var(--text-2); }
 .crd.mobile .mob-flag-foot p button { min-height: 32px; }
 .crd.mobile .mob-flag-done { width: 100%; height: 42px; border-radius: 10px; background: var(--text-1); color: var(--bg); font-size: 15px; font-weight: 500; text-align: center; }
+.crd.mobile .mob-flag-done.secondary { background: var(--bg); color: var(--text-1); border: 1px solid var(--line); }
 .crd.mobile .mob-flag small { color: var(--amber); font-size: 12px; }
 .crd.mobile .mob-need {
   width: 100%;

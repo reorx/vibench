@@ -1,5 +1,5 @@
 # 工作报告
 
-- Node、浏览器和 Bun 共用的纯函数。只从 `@vibench/http` 引入类型，不依赖应用、DOM 或文件系统。
-- Web 负责模板页面、绘图和下载。本包负责统计、公开转换、填入模板和文件名。
-- 测试从 `@vibench/test-kit` 引入，在包目录跑 `pnpm test`（只跑 `bun test`）。
+- Node、浏览器、Bun 共用纯函数。仅引 `@vibench/http` 类型，不依赖应用、DOM 或文件系统。
+- Web 管模板页、绘图、下载。本包管统计、公开转换、填模板和文件名。
+- 测试引 `@vibench/test-kit`，包内跑 `pnpm test`（只跑 `bun test`）。

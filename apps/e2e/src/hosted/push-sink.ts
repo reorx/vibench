@@ -4,6 +4,7 @@
 // real device: it proves what the host sends and when, not that a push service delivers it.
 import { createServer, type Server } from 'node:http';
 import { type AddressInfo } from 'node:net';
+import { readPush } from '@vibench/connection/push';
 import { waitFor } from '../wait.ts';
 
 /** One push the Server sent: the subscription it went to, the final payload and the options. */
@@ -56,7 +57,7 @@ export class PushSink {
   to(endpoint: string): (PushSent & { envelope: any })[] {
     return this.sent
       .filter((push) => push.endpoint === endpoint)
-      .map((push) => ({ ...push, envelope: JSON.parse(push.payload) }));
+      .map((push) => ({ ...push, envelope: readPush(push.payload) }));
   }
 
   /** Waits until `endpoint` has had `count` pushes; returns the last one. */

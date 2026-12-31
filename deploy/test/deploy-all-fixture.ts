@@ -6,7 +6,7 @@ import { execFile, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { scratch, write } from './release-fixture.ts';
-import { WORKSPACE } from './relay-workspace.ts';
+import { browsers, WORKSPACE } from './relay-workspace.ts';
 
 const SCRIPT = join(import.meta.dirname, '../../deploy_all.sh');
 export const HOST = 'vibench-hosted';
@@ -41,6 +41,7 @@ export async function world(t: T) {
   const home = join(root, 'home');
   const bin = join(root, 'bin');
   const state = join(root, 'state');
+  const cache = browsers(join(root, 'browsers'));
   const calls = join(root, 'calls.log');
   for (const dir of [repo, home, bin, state]) mkdirSync(dir);
   const git = async (...args: string[]) =>
@@ -62,6 +63,7 @@ export async function world(t: T) {
   symlinkSync(join(import.meta.dirname, '../hosted/web-paths.ts'), join(repo, 'deploy/hosted/web-paths.ts'));
   mkdirSync(join(repo, 'deploy/release'));
   symlinkSync(join(import.meta.dirname, '../release/lock.ts'), join(repo, 'deploy/release/lock.ts'));
+  symlinkSync(join(import.meta.dirname, '../release/browsers.ts'), join(repo, 'deploy/release/browsers.ts'));
   for (const name of ['pnpm', 'codesign', 'security', 'scp', 'ssh', 'rm-guard']) symlinkSync(FAKE, join(bin, name));
   writeFileSync(join(state, 'build.json'), JSON.stringify({ mode: 'hosted' }));
   symlinkSync(process.execPath, join(bin, 'node'));
@@ -100,6 +102,7 @@ export async function world(t: T) {
         TMPDIR: process.env.TMPDIR ?? '/tmp',
         FAKE_CALLS: calls,
         FAKE_STATE: state,
+        PLAYWRIGHT_BROWSERS_PATH: cache,
         FAKE_HOSTED_CLI: join(import.meta.dirname, '../hosted/cli.ts'),
         ...UTF8,
         ...env,

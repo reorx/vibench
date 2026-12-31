@@ -1,16 +1,25 @@
 import { composeRouterList, fromCoordinator, ROUTER_TOOL_TEXT, SEARCH_ERRORS, type ThreadOf } from '@vibench/prompts';
-import { and, asc, desc, eq, gt, lt } from 'drizzle-orm';
+import { isDeputy, judgingQuestions } from '../components/deputy.ts';
+import { and, asc, desc, eq, gt, lt, max } from 'drizzle-orm';
 import { z } from 'zod';
 import { entryLine } from '../composer/batch.ts';
-import { composeHits, composeProjectHits, coordinatorName, HIT_TEXT, PROJECT_HITS } from '../composer/search.ts';
+import {
+  composeHits,
+  composeProjectHits,
+  coordinatorName,
+  HIT_TEXT,
+  PROJECT_HITS,
+  type ProjectHits,
+} from '../composer/search.ts';
 import type { Composed } from '../composer/tools.ts';
 import { type Ctx, sameProject } from '../context.ts';
 import { listedTo, readableBy, type ThreadReader } from '../entries.ts';
 import { ENTRY_ID, entryId, entrySeq, isEntryId } from '../entry-id.ts';
 import type { Tx } from '../host.ts';
 import { type CoordinatorRow, crdEntries, type EntryRow } from '../schema.ts';
-import { localSpan, type NarrowedInput, searchable, searchThread } from '../search.ts';
-import { reject, type ToolContext, type ToolDef } from './table.ts';
+import { localSpan, type NarrowedInput, searchable, searchThread, searchSlices } from '../search.ts';
+import { lastEntrySeq } from '../store.ts';
+import { reject, type ToolContext, type ToolDef, type ToolOutput } from './table.ts';
 
 // Looking back in a Thread, for the Router and the advisors (kb/plans/2026-12-22-message-search/
 // router-search-tool.md): `search`, the entries of `list`, and what lets these two and `read` be asked of another
@@ -23,20 +32,56 @@ export interface Place {
   of: ThreadOf;
   /** In the caller's own: the call being made, which is not one to read about. */
   beforeSeq?: number;
+  /** A deputy cannot read newer records, including the current state of mutable records. */
+  asOf?: number;
+}
+
+function cutoff(tx: Tx, context: Pick<ToolContext, 'worker' | 'coordinator'>, target: string) {
+  if (!context.worker || !isDeputy(context.worker)) return;
+  const id = context.coordinator.id;
+  const pending = judgingQuestions(tx, id);
+  if (!pending.length) return;
+  const seq = Math.min(...pending.map((q) => q.askedEntry));
+  if (target === id) return seq;
+  // Sequence numbers belong to one Thread. Use the time of the call for another Thread.
+  const when = tx
+    .select({ at: crdEntries.at })
+    .from(crdEntries)
+    .where(and(eq(crdEntries.coordinatorId, id), eq(crdEntries.seq, seq)))
+    .get();
+  if (!when) return 0;
+  return (
+    tx
+      .select({ seq: max(crdEntries.seq) })
+      .from(crdEntries)
+      .where(and(eq(crdEntries.coordinatorId, target), lt(crdEntries.at, when.at)))
+      .get()?.seq ?? 0
+  );
 }
 
 /**
  * The caller's own Coordinator, or the one asked for. One that does not exist and one of another project are
  * refused in the same words.
  */
-export function placeOf(tx: Tx, context: ToolContext, reader: ThreadReader, id?: string): Place {
+export function placeOf(
+  tx: Tx,
+  context: Pick<ToolContext, 'coordinator' | 'worker'> & { seq?: number },
+  reader: ThreadReader,
+  id?: string,
+): Place {
   const own = context.coordinator;
   // An advisor's reads are not recorded: they have no seq.
-  if (id === undefined || id === own.id)
-    return { coordinator: own, of: { reader }, beforeSeq: context.seq || undefined };
+  const asOf = cutoff(tx, context, id ?? own.id);
+  const beforeSeq = asOf === undefined ? context.seq || undefined : asOf + 1;
+  if (id === undefined || id === own.id) return { coordinator: own, of: { reader }, beforeSeq, asOf };
   const coordinator = sameProject(tx, own).find((row) => row.id === id);
   if (!coordinator) reject({ kind: 'not_found', ids: [id] });
-  return { coordinator, of: { reader, coordinator: coordinatorName(coordinator) } };
+  return {
+    coordinator,
+    of: { reader, coordinator: coordinatorName(coordinator) },
+    asOf,
+    beforeSeq: asOf === undefined ? undefined : asOf + 1,
+  };
 }
 
 /** What a read of this place returned, as the call keeps it: an id in `links` is always one of its own Thread. */
@@ -51,6 +96,7 @@ export function recordOf(place: Place, record: Composed): Composed {
 }
 
 export function readableEntry(tx: Tx, place: Place, id: string): EntryRow | undefined {
+  if (place.asOf !== undefined && (entrySeq(id) ?? Infinity) > place.asOf) return undefined;
   const entry = tx
     .select()
     .from(crdEntries)
@@ -147,7 +193,9 @@ export function searchTool(ctx: Ctx, reader: ThreadReader): ToolDef<z.infer<type
     args: searchArgs,
     scope: 'local',
     sideEffect: false,
-    handler(tx, context, { query, project, ...args }) {
+    async prepare(context, { query, project, ...args }) {
+      const tx = ctx.db;
+      const slices = searchSlices();
       const narrow: Partial<NarrowedInput> = {
         from: args.from === undefined ? undefined : speaker(args.from),
         since: args.since && localSpan(args.since)!.from,
@@ -155,37 +203,77 @@ export function searchTool(ctx: Ctx, reader: ThreadReader): ToolDef<z.infer<type
       };
       const narrowed = Object.values(narrow).some((value) => value !== undefined);
       const limit = ctx.limits.truncate;
-      const search = (place: Place, page: Pick<NarrowedInput, 'limit' | 'before'>) =>
-        searchThread(tx, {
-          coordinatorId: place.coordinator.id,
-          input: { query, scope: 'all', ...narrow, ...page },
-          viewer: reader,
-          beforeSeq: place.beforeSeq,
-          text: HIT_TEXT,
-        });
-
+      // Freeze every upper bound before yielding, including those of later Threads in the project.
+      const placeFor = (coordinator: CoordinatorRow) => ({
+        coordinator,
+        beforeSeq: (cutoff(tx, context, coordinator.id) ?? lastEntrySeq(tx, coordinator.id)) + 1,
+      });
+      const search = (place: ReturnType<typeof placeFor>, page: Pick<NarrowedInput, 'limit' | 'before'>) =>
+        searchThread(
+          tx,
+          {
+            coordinatorId: place.coordinator.id,
+            input: { query, scope: 'all', ...narrow, ...page },
+            viewer: reader,
+            beforeSeq: place.beforeSeq,
+            text: HIT_TEXT,
+          },
+          slices,
+        );
       if (project) {
-        const found = sameProject(tx, context.coordinator).map((coordinator) => ({
-          coordinator,
-          own: coordinator.id === context.coordinator.id,
-          result: search(placeOf(tx, context, reader, coordinator.id), { limit: PROJECT_HITS }),
-        }));
-        const { text, ids } = composeProjectHits(found, { query, narrowed, limit });
-        return { text, links: ids };
+        const found: ProjectHits[] = [];
+        for (const place of sameProject(tx, context.coordinator).map(placeFor)) {
+          found.push({
+            coordinator: place.coordinator,
+            own: place.coordinator.id === context.coordinator.id,
+            result: await search(place, { limit: PROJECT_HITS }),
+          });
+        }
+        return {
+          ok: true,
+          value: () => {
+            const { text, ids } = composeProjectHits(found, { query, narrowed, limit });
+            return { text, links: ids };
+          },
+        };
       }
       const place = placeOf(tx, context, reader, args.coordinator);
-      const composed = composeHits(tx, {
-        coordinatorId: place.coordinator.id,
-        of: place.of,
-        query,
-        narrowed,
-        asked: args.before,
-        context: args.context ?? 0,
-        result: search(place, { limit: args.limit ?? LIMIT_DEFAULT, before: args.before }),
-        beforeSeq: place.beforeSeq,
-        limit,
-      });
-      return outputOf(place, composed);
+      const range = placeFor(place.coordinator);
+      const result = await search(range, { limit: args.limit ?? LIMIT_DEFAULT, before: args.before });
+      const contextSize = args.context ?? 0;
+      const listed: number[] = [];
+      if (contextSize && result.hits.length) {
+        for (let upper = range.beforeSeq; upper > 1; upper -= slices.size) {
+          const rows = tx
+            .select({ seq: crdEntries.seq })
+            .from(crdEntries)
+            .where(and(listedTo(reader, place.coordinator.id, upper), gt(crdEntries.seq, upper - slices.size - 1)))
+            .all();
+          for (const row of rows) listed.push(row.seq);
+          await slices.checkpoint();
+        }
+      }
+      return {
+        ok: true,
+        value: (tx: Tx) =>
+          outputOf(
+            place,
+            composeHits(tx, {
+              coordinatorId: place.coordinator.id,
+              of: place.of,
+              query,
+              narrowed,
+              asked: args.before,
+              context: contextSize,
+              result,
+              listed,
+              limit,
+            }),
+          ),
+      };
+    },
+    handler(tx, _context, _args, prepared) {
+      return (prepared as (tx: Tx) => ToolOutput)(tx);
     },
   };
 }

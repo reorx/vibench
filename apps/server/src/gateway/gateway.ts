@@ -24,6 +24,7 @@ import {
   PROTOCOL_VERSION,
   commandSchema,
   dispatcherMessageSchema,
+  versionMismatchReason,
 } from '@vibench/protocol';
 import { type RawData, type WebSocket, WebSocketServer } from 'ws-npm';
 import { fromThisMachine } from '../http/loopback.ts';
@@ -42,7 +43,11 @@ interface GatewayHooks {
   /** Returns what the welcome says about the sessions that run on the device (v26). */
   onHello(hello: Hello): WelcomeContent;
   onReady?(deviceId: string): void;
-  onVersionMismatch?(deviceId: string, version: string): void;
+  onVersionMismatch?(
+    deviceId: string,
+    version: string,
+    report: Pick<Hello['dispatcher'], 'downloadFailed' | 'claudeProxy'>,
+  ): boolean;
   onClaudeGuard?(deviceId: string, guard: Hello['claudeGuard']): void;
   onHerdrState?(deviceId: string, message: HerdrStateMessage): void;
   onHerdrTerminalFrame?(deviceId: string, message: HerdrTerminalFrameMessage): void;
@@ -365,20 +370,34 @@ export class DispatcherGateway {
       if (isBinary) throw new Error('binary frames are not part of the protocol');
       const frame: unknown = JSON.parse(data.toString());
       // Older hello shapes must be able to reach the upgrade path before current zod validation.
-      const raw = frame as { kind?: unknown; protocolVersion?: unknown; dispatcher?: { id?: unknown; version?: unknown } } | null;
+      const raw = frame as {
+        kind?: unknown;
+        protocolVersion?: unknown;
+        dispatcher?: { id?: unknown; version?: unknown; downloadFailed?: unknown; claudeProxy?: unknown };
+      } | null;
       // Before the versions: a sub-device told that they differ replaces its own program, and this Server may go back.
       if (raw?.kind === 'hello' && this.options.hooks.admits?.(raw.dispatcher?.id) === false)
         return this.drop(connection, TRY_AGAIN_LATER, 'the server is being updated');
       if (raw?.kind === 'hello' && Number.isInteger(raw.protocolVersion) && raw.protocolVersion !== PROTOCOL_VERSION) {
         if (connection.deviceId !== undefined) throw new Error('hello sent twice');
         const id = raw.dispatcher?.id;
+        let allowed = false;
         if (typeof id === 'string') {
-          if ((connection.identity.kind === 'device' && connection.identity.deviceId !== id) ||
-              this.options.hooks.allowDevice?.(id, connection.identity.kind === 'shared') === false)
+          if (
+            (connection.identity.kind === 'device' && connection.identity.deviceId !== id) ||
+            this.options.hooks.allowDevice?.(id, connection.identity.kind === 'shared') === false
+          )
             return this.drop(connection, CLOSE_CODES.unauthorized, 'invalid device identity');
-          this.options.hooks.onVersionMismatch?.(id, typeof raw.dispatcher?.version === 'string' ? raw.dispatcher.version : String(raw.protocolVersion));
+          const { downloadFailed, claudeProxy, version } = raw.dispatcher!;
+          const failed = downloadFailed === 'direct' || downloadFailed === 'proxy' ? downloadFailed : undefined;
+          const permission = this.options.hooks.onVersionMismatch?.(
+            id,
+            typeof version === 'string' ? version : String(raw.protocolVersion),
+            { downloadFailed: failed, claudeProxy: proxyOrigin(claudeProxy) },
+          );
+          allowed = !!failed && !!permission;
         }
-        return this.drop(connection, CLOSE_CODES.versionMismatch, `server speaks protocol version ${PROTOCOL_VERSION}`);
+        return this.drop(connection, CLOSE_CODES.versionMismatch, versionMismatchReason(PROTOCOL_VERSION, allowed));
       }
       const hello = raw?.kind === 'hello' ? this.options.perf?.begin('work', 'hello') : undefined;
       try {
@@ -420,10 +439,11 @@ export class DispatcherGateway {
     if (connection.deviceId !== undefined) throw new Error('hello sent twice');
     clearTimeout(connection.helloTimer);
     if (hello.protocolVersion !== PROTOCOL_VERSION) {
-      const reason = `server speaks protocol version ${PROTOCOL_VERSION}`;
+      const reason = versionMismatchReason(PROTOCOL_VERSION);
       return this.drop(connection, CLOSE_CODES.versionMismatch, reason);
     }
 
+    hello.dispatcher.claudeProxy = proxyOrigin(hello.dispatcher.claudeProxy);
     const deviceId = hello.dispatcher.id;
     if (
       (connection.identity.kind === 'device' && connection.identity.deviceId !== deviceId) ||
@@ -513,4 +533,12 @@ export class DispatcherGateway {
 
 function failed(code: string, message: string): { ok: false; error: ProtocolError } {
   return { ok: false, error: { code, message } };
+}
+
+/** Even a hello too old to validate must not hand credentials to the web. */
+function proxyOrigin(value: unknown): string | undefined {
+  if (value === 'none') return value;
+  if (typeof value !== 'string' || !URL.canParse(value)) return;
+  const url = new URL(value);
+  if ((url.protocol === 'http:' || url.protocol === 'https:') && url.origin === value) return value;
 }

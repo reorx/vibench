@@ -48,43 +48,12 @@ button:disabled{opacity:.65}
  #permission .grid,#sandbox .grid{grid-template-columns:1fr}
 }
 
-/* View my application */
-.lp .note,.lp .support,.lp .info {font-size:15px;color:var(--faded);line-height:1.7}
-.lp .support {margin-top:20px;border-top:1px solid var(--seam);padding-top:16px}
-.lp .note {margin-top:10px}
-.lp .info {margin-top:14px}
-.lp .fine {font-size:13px;color:var(--faded);line-height:1.65}
-.lp .notice {margin:16px 0;padding:2px 0 2px 14px;border-left:3px solid var(--ask);font-size:16px}
-.lp .notice strong {display:block}
-.lp .between {display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:8px}
 .lp button.link {display:inline-flex;align-items:center;justify-content:center;min-height:42px;gap:6px;background:none;padding:0;margin:0;width:auto;color:var(--action);font-weight:550;border-radius:3px;font-size:15px;text-decoration:underline;text-underline-offset:4px;text-decoration-color:var(--track)}
-.lp .quiet {background:var(--paper);color:var(--action);border:1px solid var(--seam);margin-top:12px}
-.lp .sheet {background:var(--paper);border:1px solid var(--seam);border-radius:12px;padding:20px 22px;margin:22px 0 0}
-.lp .sheet p+p {margin-top:8px}
-.lp .sheet strong {font-weight:650}
-.lp .break {border-top:1px solid var(--seam);padding-top:15px;margin-top:15px}
-.lp details {font-size:15px;color:var(--faded);margin-top:16px}
-.lp details summary {cursor:pointer;color:var(--action);font-weight:550;padding:6px 0}
-.lp details p {margin:6px 0 0}
-.lp .fieldname {display:block;font-size:16px;font-weight:600;min-height:0;padding:0;margin:0 0 7px;background:none;border:0;cursor:default}
-.lp #otp {font:600 22px/1.46 var(--mono-lp);font-variant-numeric:tabular-nums;letter-spacing:.2em}
-.lp #flash:not(:empty) {padding:14px 16px;margin-top:16px;background:#f1f8ed;color:var(--action);border-radius:9px;border:1px solid #b6c9b5}
-.lp .rank {display:flex;gap:10px;align-items:baseline;line-height:1.18}
-.lp .rank b {font:700 1.38em/1 var(--mono-lp);letter-spacing:-.06em;color:var(--action)}
-.lp .kicker {display:flex;align-items:center;gap:8px;margin-top:30px;font-size:15px;color:var(--faded)}
-.lp .kicker+h1 {margin-top:11px}
-.lp .lamp {width:10px;height:10px;background:var(--ask);border-radius:50%;box-shadow:0 0 0 1px #172e2514 inset;flex:none}
-.lp .lamp.green {background:var(--done)}
-.lp .lamp.gray {background:var(--track)}
-.lp .date {display:block;font-size:clamp(24px,6vw,32px);line-height:1.45;font-weight:650;letter-spacing:-.025em;font-variant-numeric:tabular-nums}
-.lp .contact {font-family:var(--mono-lp);font-size:.95em;overflow-wrap:anywhere;text-decoration:underline}
-.lp .sign {display:inline-block;color:var(--faded);font-size:14px;margin-top:12px}
-.lp #upgrade:empty {display:none}
-.lp #check {margin-top:20px}
-.lp .error:empty {display:none}
-@media(max-width:540px){
- .lp .sheet {padding:17px 16px}
- .lp .rank {gap:7px}
- .lp .sheet .note {font-size:14px}
-}
-.lp #check {margin-bottom:18px}
+.lp [hidden] {display:none}
+.lp #get-code:not([hidden]) {display:block;margin-top:20px}
+.lp #get-code,.lp #apply {color:var(--action);text-decoration:underline;text-underline-offset:4px}
+.lp #capacity {border-left:3px solid var(--ask);padding-left:14px;margin:16px 0}
+.lp #recover label {min-height:0;background:none;padding:0;border:none;font-weight:600;margin-bottom:8px}
+.lp #limit,.lp #legacy {font-size:15px;color:var(--faded);margin:16px 0}
+.lp #support {overflow-wrap:anywhere}
+.lp #support a {text-decoration:underline}

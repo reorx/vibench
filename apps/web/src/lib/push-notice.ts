@@ -1,10 +1,16 @@
-import { readPushEnvelope } from '@vibench/connection/push';
+import { type NoticeTarget, noticeTarget, readNotice } from '@vibench/connection/notice-entry';
+import { GENERIC_TEXT, readPush } from '@vibench/connection/push';
 import { API_VERSION } from '@vibench/connection/version';
 import { paths, v1 } from '../app/paths.ts';
 import type { PushNoticeContent } from './api/types.ts';
+import { notificationKey } from './tapped-notice.ts';
 import { attentionLabel, waitingDetail } from './attention.ts';
-import { isReportKind, remindWords, waitWords } from './report-kinds.ts';
+import { formatSpan } from './format.ts';
+import { nameInList } from './coordinator-name.ts';
+import { remindWords, waitWords } from './report-kinds.ts';
 import { askWords, reviewTitle } from './review-words.ts';
+
+export { isHerdrId, isIssueId, isCoordinatorId, isWorkerName } from '@vibench/connection/notice-entry';
 
 // What a Web Push says (kb/plans/2026-10-29-hosted-pwa-relay/hosted-push.md「SW、点击与多标签」; the words are
 // kb/plans/2026-10-28-public-access/web-push.md's PRD 4). Every push is the fixed envelope
@@ -36,6 +42,7 @@ export const LOCAL_OWNER: NoticeOwner = { mode: 'local', generation: 0, activeHo
 /** What a notification carries for its click (Notification.data); the path is made here, never taken from the push. */
 export interface NoticeData {
   kind: 'vibench-notice';
+  key?: string;
   /** The envelope's host, when its shell could be read: the click checks it against the owner again. */
   hostId: string | null;
   apiVersion: number | null;
@@ -74,7 +81,7 @@ export interface ContentDisplay {
 }
 
 /** A push that cannot be read, or is of another version, still shows something: Safari drops a subscription after a few silent pushes. */
-export const GENERIC_TEXT = { title: 'Vibench', body: 'Vibench 有新的待处理事项。' } as const;
+export { GENERIC_TEXT };
 
 /** A push of a host this page is no longer paired with: nothing of its Issue or project is shown. */
 export const OTHER_HOST_TEXT = { title: 'Vibench', body: '这条通知来自之前的主机。' } as const;
@@ -89,19 +96,22 @@ export function pushDisplay(
   now: number,
   apiVersion: number = API_VERSION,
 ): NoticeDisplay {
-  const envelope = text === null ? null : readPushEnvelope(text);
+  const envelope = text === null ? null : readPush(text);
   if (!envelope) return { ...GENERIC_TEXT, data: noticeData(null, null, paths.home()) };
   const { hostId } = envelope;
+  const key = notificationKey(envelope, hostId);
   const generic = { ...GENERIC_TEXT, data: noticeData(hostId, envelope.apiVersion, paths.home()) };
   if (!owner) return generic;
   const belongs = noticeBelongs(hostId, owner);
   if (belongs === 'other_host')
     return { ...OTHER_HOST_TEXT, tag: OTHER_HOST_TAG, data: noticeData(hostId, envelope.apiVersion, paths.home()) };
-  if (belongs === 'off' || envelope.apiVersion !== apiVersion) return generic;
+  if (belongs === 'off') return generic;
+  if (envelope.apiVersion !== apiVersion)
+    return { ...GENERIC_TEXT, data: noticeData(hostId, envelope.apiVersion, paths.home(), key) };
   const content = contentDisplay(envelope.notice, hostId ?? 'local', now);
   if (!content) return generic;
   const { path, ...shown } = content;
-  return { ...shown, data: noticeData(hostId, envelope.apiVersion, path) };
+  return { ...shown, data: noticeData(hostId, envelope.apiVersion, path, key) };
 }
 
 /** The notification an open page shows itself for a notice of its own host (null: the local page): the push's, word for word. */
@@ -109,7 +119,10 @@ export function pageNotice(notice: PushNoticeContent, hostId: string | null, now
   const content = contentDisplay(notice, hostId ?? 'local', now);
   if (!content) return null;
   const { path, ...shown } = content;
-  return { ...shown, data: noticeData(hostId, API_VERSION, path) };
+  return {
+    ...shown,
+    data: noticeData(hostId, API_VERSION, path, notice.kind === 'coordinator' ? notice.noticeId : undefined),
+  };
 }
 
 /**
@@ -128,166 +141,73 @@ export function noticeBelongs(hostId: string | null, owner: NoticeOwner): 'curre
  * one it cannot read. The tag keeps two hosts' notifications for the same Issue ID apart.
  */
 export function contentDisplay(notice: unknown, scope: string, now: number): ContentDisplay | null {
-  if (!isRecord(notice)) return null;
+  const content = readNotice(notice);
+  if (!content) return null;
+  return { ...words(content, scope, now), path: noticePath(noticeTarget(content)) };
+}
+
+/** The path stored with a notification is also the path opened after checking its entry. */
+export function noticePath(target: NoticeTarget): string {
+  if (target.kind === 'waits') return paths.waits();
+  if (target.kind === 'herdr') return v1.herdrAgent(target.deviceId, target.paneId);
+  if (target.kind === 'issue') return v1.issue(target.issueId);
+  if (target.kind === 'coordinator') {
+    const { coordinatorId, focus } = target;
+    if (focus?.kind === 'worker')
+      return `${paths.coordinator(coordinatorId)}?${new URLSearchParams({ worker: focus.name })}`;
+    return paths.coordinator(coordinatorId, focus ? { target: focus } : {});
+  }
+  return target.kind === 'account' ? paths.account() : paths.notifications();
+}
+
+type Words = Omit<ContentDisplay, 'path'>;
+
+function words(notice: PushNoticeContent, scope: string, now: number): Words {
   switch (notice.kind) {
     case 'enabled':
-      return { title: '通知已开启', body: '有 Issue 等你处理时，这台设备会收到通知。', path: paths.notifications() };
+      return { title: '通知已开启', body: '有 Issue 等你处理时，这台设备会收到通知。' };
     case 'test':
-      return { title: 'Vibench', body: '这是一条测试通知。', path: paths.notifications() };
+      return { title: 'Vibench', body: '这是一条测试通知。' };
     case 'herdr':
-      return isHerdrNotice(notice) ? herdrDisplay(notice, scope) : null;
+      return herdrDisplay(notice, scope);
     case 'attention':
-      return isAttention(notice) ? attentionDisplay(notice, scope, now) : null;
+      return attentionDisplay(notice, scope, now);
     case 'coordinator':
-      return isCoordinatorNotice(notice) ? coordinatorDisplay(notice, scope) : null;
-    default:
-      return null;
+      return coordinatorDisplay(notice, scope);
   }
 }
 
-export function isHerdrId(value: unknown): value is string {
-  return typeof value === 'string' && /^[A-Za-z0-9:_-]{1,64}$/.test(value);
-}
 type HerdrNotice = Extract<PushNoticeContent, { kind: 'herdr' }>;
-function isHerdrNotice(data: Record<string, unknown>): data is HerdrNotice {
-  return (
-    isRecord(data.device) &&
-    isHerdrId(data.device.id) &&
-    typeof data.device.name === 'string' &&
-    typeof data.showDevice === 'boolean' &&
-    isRecord(data.agent) &&
-    isHerdrId(data.agent.paneId) &&
-    typeof data.agent.kind === 'string' &&
-    (data.agent.name === null || typeof data.agent.name === 'string') &&
-    typeof data.agent.workspace === 'string' &&
-    typeof data.agent.tab === 'string'
-  );
-}
-function herdrDisplay({ device, agent, showDevice }: HerdrNotice, scope: string): ContentDisplay {
+function herdrDisplay({ device, agent, showDevice }: HerdrNotice, scope: string): Words {
   return {
     title: `${agent.name || agent.tab} 在等你`,
-    body: [showDevice ? device.name : null, agent.workspace, agent.tab].filter(part => part !== null).join(' · '),
+    body: [showDevice ? device.name : null, agent.workspace, agent.tab].filter((part) => part !== null).join(' · '),
     tag: `vibench:${scope}:herdr:${device.id}:${agent.paneId}`,
     renotify: true,
-    path: v1.herdrAgent(device.id, agent.paneId),
   };
 }
 
 type AttentionNotice = Extract<PushNoticeContent, { kind: 'attention' }>;
 
-function attentionDisplay({ projectName, issue, glance }: AttentionNotice, scope: string, now: number): ContentDisplay {
+function attentionDisplay({ projectName, issue, glance }: AttentionNotice, scope: string, now: number): Words {
   // The device a refused resume names, as the card has it; 设备 when the notice carries none.
-  const detail = waitingDetail({ ...issue, session: issue.session ?? null }, glance ?? {}, now, issue.session?.deviceName ?? undefined);
+  const detail = waitingDetail(
+    { ...issue, session: issue.session ?? null },
+    glance ?? {},
+    now,
+    issue.session?.deviceName ?? undefined,
+  );
   const heading = `${projectName} · ${attentionLabel(issue.attention.reason)}`;
   return {
     title: `#${issue.number} ${issue.title}`,
     body: detail ? `${heading}\n${detail}` : heading,
     tag: `vibench:${scope}:${issue.id}`,
     renotify: true,
-    path: v1.issue(issue.id),
   };
-}
-
-/** An Issue's ID as the server makes them (iss_ and a ULID): nothing that could change the path it goes into. */
-export function isIssueId(value: unknown): value is string {
-  return typeof value === 'string' && /^iss_[0-9A-Za-z]{1,64}$/.test(value);
-}
-
-/** Enough of an attention notice to put into words; a server newer or older than this page may differ. */
-function isAttention(data: Record<string, unknown>): data is AttentionNotice {
-  const { issue } = data;
-  return (
-    typeof data.projectName === 'string' &&
-    isRecord(issue) &&
-    isIssueId(issue.id) &&
-    typeof issue.number === 'number' && Number.isSafeInteger(issue.number) && issue.number > 0 &&
-    typeof issue.title === 'string' &&
-    isRecord(issue.attention) &&
-    typeof issue.attention.reason === 'string' &&
-    (data.glance === undefined || isRecord(data.glance))
-  );
 }
 
 type CoordinatorNotice = Extract<PushNoticeContent, { kind: 'coordinator' }>;
 type Question = NonNullable<CoordinatorNotice['question']>;
-
-/** A Coordinator's ID as the server makes them (crd_ and a ULID). */
-export function isCoordinatorId(value: unknown): value is string {
-  return typeof value === 'string' && /^crd_[0-9A-Za-z]{1,64}$/.test(value);
-}
-
-/** A Worker's name as the package allows them (workers/registry.ts validName, loosely: nothing a path could take). */
-export function isWorkerName(value: unknown): value is string {
-  return typeof value === 'string' && /^[a-z][a-z0-9-]{0,31}$/.test(value);
-}
-
-/**
- * Which ref each event carries: a Question group's Q<n>, a Flag's F<n>, a Thread entry's E:<seq>; a reminder that of
- * what waited longest, a group or a request to review.
- */
-const COORDINATOR_REF: Record<string, RegExp> = {
-  question: /^Q([1-9][0-9]{0,8})$/,
-  review: /^E:([1-9][0-9]{0,8})$/,
-  question_reminder: /^(?:Q|E:)([1-9][0-9]{0,8})$/,
-  flag: /^F([1-9][0-9]{0,8})$/,
-  reply: /^E:([1-9][0-9]{0,8})$/,
-  router_stopped: /^E:([1-9][0-9]{0,8})$/,
-};
-
-const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
-
-/**
- * The fields of its event are checked here too: the display reads them as there. A Mac before API 214 sends no kind
- * of its files: they read as files of no kind.
- */
-function isCoordinatorNotice(data: unknown): data is CoordinatorNotice {
-  if (!isRecord(data)) return false;
-  const { coordinator, event, question, review, reply, router } = data;
-  if (!isRecord(coordinator) || !isCoordinatorId(coordinator.id)) return false;
-  if (coordinator.title !== null && typeof coordinator.title !== 'string') return false;
-  // Only the table's own keys: a push may name what every object has (constructor, __proto__, toString).
-  if (typeof event !== 'string' || !Object.hasOwn(COORDINATOR_REF, event) || typeof data.ref !== 'string') return false;
-  if (!COORDINATOR_REF[event]!.test(data.ref) || typeof data.text !== 'string') return false;
-  switch (event) {
-    case 'question_reminder':
-      return (
-        isRecord(question) &&
-        (question.forWorker === null || isWorkerName(question.forWorker)) &&
-        isCount(question.count) &&
-        isCount(question.files) &&
-        isReportKind(question.filesKind ?? null) &&
-        // What it is about is among what it counts.
-        (data.ref.startsWith('Q') ? question.count : question.files) > 0 &&
-        isCount(question.askedEntry) &&
-        question.askedEntry > 0 &&
-        isCount(question.waitedMinutes)
-      );
-    case 'review':
-      return (
-        isRecord(review) &&
-        isCount(review.count) &&
-        review.count > 0 &&
-        isReportKind(review.kind ?? null) &&
-        (review.forUser === null || typeof review.forUser === 'string')
-      );
-    case 'question':
-      return (
-        isRecord(question) &&
-        (question.forWorker === null || typeof question.forWorker === 'string') &&
-        typeof question.count === 'number' &&
-        (question.waitedMinutes === null || typeof question.waitedMinutes === 'number')
-      );
-    case 'reply':
-      return (
-        isRecord(reply) &&
-        (reply.why === 'answer' || reply.why === 'settled' || (reply.why === 'worker' && isWorkerName(reply.worker)))
-      );
-    case 'router_stopped':
-      return isRecord(router) && typeof router.waiting === 'boolean';
-    default:
-      return true;
-  }
-}
 
 /**
  * A Coordinator's notice: what is waiting, before whose it is, for the system cuts a long title off at its end; the
@@ -295,24 +215,39 @@ function isCoordinatorNotice(data: unknown): data is CoordinatorNotice {
  * telling it again
  * takes the place of the one before.
  */
-function coordinatorDisplay(notice: CoordinatorNotice, scope: string): ContentDisplay {
+function coordinatorDisplay(notice: CoordinatorNotice, scope: string): Words {
   const { coordinator, event, ref, text } = notice;
-  const n = Number(COORDINATOR_REF[event]!.exec(ref)![1]);
-  const page = { title: '', body: text, path: paths.coordinator(coordinator.id) };
+  const tag =
+    event === 'question_reminder'
+      ? `vibench:${scope}:crd:question_reminder`
+      : `vibench:${scope}:crd:${coordinator.id}:${event}:${ref}`;
+  if (event === 'question_reminder' && notice.question?.across) {
+    const { across, count, files, waitedMinutes } = notice.question;
+    const names = across.top.map(
+      ({ title, project, things }) => `${nameInList(title ?? '新的 Coordinator', project)} ${things} 件`,
+    );
+    if (across.coordinators > names.length) {
+      const rest = count + files - across.top.reduce((n, item) => n + item.things, 0);
+      names.push(`另外 ${across.coordinators - names.length} 个共 ${rest} 件`);
+    }
+    return {
+      title: reminderTitle(notice.question),
+      body: `${names.join(' · ')}\n最久的等了 ${formatSpan(waitedMinutes! * 60_000)}`,
+      tag,
+      renotify: true,
+    };
+  }
+  const page = { title: '', body: text };
   switch (notice.event) {
     case 'review': {
       const { count, kind, forUser } = notice.review!;
       page.title = waitWords({ count, kind });
       page.body = reviewTitle(text, count) + (forUser ? `\n${askWords({ forUser })}` : '');
-      page.path = paths.coordinator(coordinator.id, { target: { kind: 'request', n } });
       break;
     }
     case 'question_reminder':
       if (notice.question!.files > 0) {
         Object.assign(page, reminderWords(notice.question!, ref, text));
-        page.path = paths.coordinator(coordinator.id, {
-          target: { kind: ref.startsWith('Q') ? 'question' : 'request', n },
-        });
         break;
       }
     // Falls through: Questions alone read as when they were asked, with how long ago.
@@ -322,53 +257,52 @@ function coordinatorDisplay(notice: CoordinatorNotice, scope: string): ContentDi
       page.body = forWorker ? `${forWorker} 问：${text}` : text;
       if (waitedMinutes !== null) {
         const prefix = event === 'question_reminder' && count > 1 ? '最久的' : '';
-        page.body += `\n${prefix}已经等了 ${waitedMinutes} 分钟`;
+        page.body += `\n${prefix}已经等了 ${formatSpan(waitedMinutes! * 60_000)}`;
       }
-      page.path = paths.coordinator(coordinator.id, { target: { kind: 'question', n } });
       break;
     }
     case 'reply': {
       const { why, worker } = notice.reply!;
-      page.title = why === 'worker' ? `${worker} 回复了你` : why === 'answer' ? 'Coordinator 回复了你' : 'Coordinator 回复了，事情都停下来了';
-      page.path =
+      page.title =
         why === 'worker'
-          ? `${paths.coordinator(coordinator.id)}?${new URLSearchParams({ worker: worker! })}`
-          : paths.coordinator(coordinator.id, { target: { kind: 'reply', n } });
+          ? `${worker} 回复了你`
+          : why === 'answer'
+            ? 'Coordinator 回复了你'
+            : 'Coordinator 回复了，事情都停下来了';
       break;
     }
     case 'flag':
       page.title = `${ref} 挡住了进展`;
-      page.path = paths.coordinator(coordinator.id, { target: { kind: 'flag', n } });
       break;
     case 'router_stopped':
       page.title = notice.router!.waiting ? 'Coordinator 在等额度，要你处理' : 'Coordinator 停下了，要你处理';
       page.body = text || '打开看看怎么继续';
-      page.path = paths.coordinator(coordinator.id, { target: { kind: 'router' } });
       break;
   }
   return {
-    title: `${page.title} · ${coordinator.title ?? '新的 Coordinator'}`,
+    title: `${page.title} · ${nameInList(coordinator.title ?? '新的 Coordinator', coordinator.project)}`,
     body: page.body,
-    tag: `vibench:${scope}:crd:${coordinator.id}:${event}${event === 'question_reminder' ? '' : ':' + ref}`,
+    tag,
     renotify: true,
-    path: page.path,
   };
 }
 
 /** 「1 个文件和 3 个问题还在等你」, 「2 份方案还在等你批准」, with files among what waits; then what waited longest, and how long. */
-function reminderWords({ forWorker, count, files, filesKind, waitedMinutes }: Question, ref: string, text: string) {
+function reminderTitle({ count, files, filesKind }: Question) {
+  if (!files) return `${count} 个问题还在等你回答`;
+  return count > 0 ? `${files} 个文件和 ${count} 个问题还在等你` : remindWords({ count: files, kind: filesKind });
+}
+
+function reminderWords(question: Question, ref: string, text: string) {
+  const { forWorker, count, files, waitedMinutes } = question;
   const what = ref.startsWith('Q') && forWorker ? `${forWorker} 问：${text}` : text;
-  const waited = `已经等了 ${waitedMinutes} 分钟`;
+  const waited = `已经等了 ${formatSpan(waitedMinutes! * 60_000)}`;
   return {
-    title: count > 0 ? `${files} 个文件和 ${count} 个问题还在等你` : remindWords({ count: files, kind: filesKind }),
+    title: reminderTitle(question),
     body: files + count > 1 ? `最久的${waited}：${what}` : `${what}\n${waited}`,
   };
 }
 
-function noticeData(hostId: string | null, apiVersion: number | null, path: string): NoticeData {
-  return { kind: 'vibench-notice', hostId, apiVersion, path };
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+function noticeData(hostId: string | null, apiVersion: number | null, path: string, key?: string): NoticeData {
+  return { kind: 'vibench-notice', hostId, apiVersion, path, ...(key ? { key } : {}) };
 }

@@ -134,6 +134,8 @@ async function routerInput(words = WORDS) {
 /** The app at an address. */
 async function app(url: string, [width, height] = [1440, 900]) {
   await page.viewport(width, height);
+  // A late reply after unmount can start another read. Drop it before reset cancels its response.
+  sync.dispose();
   server.reset(groupedWorld());
   openVersions();
   stream.start();

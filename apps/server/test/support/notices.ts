@@ -3,6 +3,7 @@ import { asc, eq } from 'drizzle-orm';
 import { expect } from '@vibench/test-kit';
 import { crdNotices } from '@vibench/coordinator';
 import type { PushNotice } from '@vibench/http';
+import { readPush } from '@vibench/connection/push';
 import { coordinatorNoticeDeliveries, users } from '../../src/db/schema.ts';
 import type { PushSender } from '../../src/domain/push.ts';
 import { coordinatorProject, started } from './coordinator.ts';
@@ -33,7 +34,7 @@ export function pushService() {
   const sent: Sent[] = [];
   const answers = new Map<string, Answer>();
   const sender: PushSender = (subscription, payload, opts) => {
-    const envelope = JSON.parse(payload) as PushNotice;
+    const envelope = readPush(payload) as PushNotice;
     if (envelope.notice.kind !== 'coordinator') return Promise.resolve();
     return new Promise((resolve, reject) => {
       const release = (answer: Exclude<Answer, 'hold'>) =>

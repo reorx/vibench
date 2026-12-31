@@ -12,10 +12,17 @@ import type { Session } from './sessions.ts';
 
 /** POST /api/deck/start. Preserve explicit choices even if equal to the defaults. */
 export interface DeckStartInput extends CreateCoordinatorInput {
+  /** User's name. Without one, use a single Issue's title or leave naming to the Router. */
+  title?: string;
   text: string;
   /** Distinct Issue IDs in selection order. With no tags or uploads, text must not be blank. */
   issueIds: string[];
   attachments?: string[];
+}
+
+/** GET, PUT /api/deck/start-settings. New accounts prefill the local date. */
+export interface StartSettings {
+  dateName: boolean;
 }
 
 /** 201 commits one user.message for the Router. Delivery may still be pending. */
@@ -195,13 +202,51 @@ export interface DeckCoordinatorRow
     DeckCoordinatorRef,
     Pick<
       CoordinatorSummary,
-      'started' | 'createdAt' | 'lastActivityAt' | 'endedAt' | 'autopilot' | 'deputyUnseen' | 'noticeMute'
+      | 'started'
+      | 'createdAt'
+      | 'lastUserAt'
+      | 'lastActivityAt'
+      | 'endedAt'
+      | 'autopilot'
+      | 'deputyUnseen'
+      | 'noticeMute'
     > {
   issues: DeckIssueRef[];
   /** API 189: whether its quota alerts are turned on; null: its preference has no rule for them. */
   quotaAlerts: 'on' | 'off' | null;
   pendingToolConfirmations?: number;
+  /** API 227. Null once it has ended. */
+  phase: DeckPhase | null;
+  /** API 227. The last finished reply is past what this account has read. */
+  unread: boolean;
+  /** API 227. The start of its Status summary, at most 280 characters; null: not written yet. */
+  progress: string | null;
 }
+
+/**
+ * The one state a Coordinator is in, the first that holds, and since when.
+ * waiting: something waits for the user, the Router's stop included; since the earliest of it.
+ * working: a Worker is at work; since the earliest start of those at work.
+ * idle: the rest; since the user last spoke or a Worker last stopped, whichever is later.
+ */
+export interface DeckPhase {
+  kind: 'waiting' | 'working' | 'idle';
+  since: string;
+}
+
+/** API 227. GET and PUT /api/deck/layout: the account's own order of its lists, the same on every device. */
+export interface DeckLayout {
+  /** Pinned Coordinators in order. Ended ones stay in it, and are back in place once reopened. */
+  pinned: string[];
+  /** Every Project in order. One never placed comes last, by its creation. Deleted ones may be in it. */
+  projects: string[];
+  updatedAt: string;
+}
+
+/** PUT /api/deck/layout. At least one field; each given replaces the whole list. The later save wins. */
+export type SaveDeckLayoutInput =
+  | { pinned: string[]; projects?: string[] }
+  | { pinned?: string[]; projects: string[] };
 
 export interface DeckCoordinatorsResponse extends DeckList<DeckCoordinatorRow> {
   /** First expiry from the last seven days of ended Coordinators. */

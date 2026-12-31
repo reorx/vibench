@@ -30,6 +30,11 @@ export class WholeSetting<T> {
     return this.held() ?? value;
   }
 
+  /** What the server last said, without this page's saves on their way: what the next save goes over. */
+  get settled(): T | undefined {
+    return this.saves === 0 ? this.held() : this.lastHeard;
+  }
+
   /** The same for a push: straight into the cache. */
   store(value: T): void {
     this.show(this.heard(value));

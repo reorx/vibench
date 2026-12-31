@@ -10,8 +10,11 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import WebSocket, { WebSocketServer } from 'ws';
 import { E2E_DIR } from '../src/run.ts';
 import { RecordingProxy } from '../src/tunnel/proxy.ts';
-import { chooseCoordinators, waitForTurn } from '../src/ui-bench/data.ts';
+import { chooseCoordinators, longestWorkerSession, waitForTurn } from '../src/ui-bench/data.ts';
+import { replayPage } from '../src/ui-bench/visits.ts';
+import { readOptions } from '../src/ui-bench/main.ts';
 import type { Opened } from '../src/ui-bench/measure.ts';
+import { SHOWN } from '../src/ui-bench/page.ts';
 import { type BenchReport, printReport } from '../src/ui-bench/report.ts';
 import { tunnelRequests } from '../src/ui-bench/side.ts';
 import { lane, slowLink } from '../src/ui-bench/slow-link.ts';
@@ -21,6 +24,21 @@ beforeEach(() => (directory = mkdtempSync(join(tmpdir(), 'vibench-ui-bench-test-
 afterEach(() => {
   vi.useRealTimers();
   rmSync(directory, { recursive: true, force: true });
+});
+
+it('侧栏切换要等旧对话离开画面、新对话画出，地址先变不能停表', () => {
+  const shown = new Function('location', 'document', 'window', 'return ' + SHOWN.work('next'));
+  const location = { pathname: '/coordinators/next' };
+  const visible = { getClientRects: () => [{}] };
+  const hidden = { getClientRects: () => [] };
+  const check = (leaving: typeof visible | undefined, ...blocks: (typeof visible)[]) =>
+    shown(location, { querySelectorAll: () => blocks }, { bench: { leaving } });
+
+  expect(check(visible, visible)).toBe(false);
+  expect(check(visible, visible, visible)).toBe(false);
+  expect(check(hidden, hidden)).toBe(false);
+  expect(check(hidden, hidden, visible)).toBe(true);
+  expect(check(undefined, visible)).toBe(true);
 });
 
 describe('慢速链路', () => {
@@ -171,6 +189,66 @@ describe('选 Coordinator', () => {
   });
 });
 
+it('重画单独跑，只用桌面和手机，普通测速的默认值不变', () => {
+  expect(readOptions([])).toMatchObject({ steps: ['open', 'visit', 'type'], groups: ['desk', 'phone', 'relay'] });
+  expect(readOptions(['--steps', 'renders', '--json'])).toMatchObject({
+    steps: ['renders'],
+    groups: ['desk', 'phone'],
+    json: true,
+  });
+  for (const extra of [
+    ['--only', 'relay'],
+    ['--compare', 'master'],
+    ['--runs', '2'],
+    ['--pages', 'home'],
+  ])
+    expect(() => readOptions(['--steps', 'renders', ...extra])).toThrow('renders');
+  expect(() => readOptions(['--steps', 'type,renders'])).toThrow('renders');
+});
+
+it('在指定 Coordinator 的全部 Worker 登记中选条目最多的会话，包括过去的会话', () => {
+  const path = join(directory, 'worker.sqlite');
+  const db = new DatabaseSync(path);
+  db.exec(`CREATE TABLE crd_worker_sessions (coordinator_id, name, n, session_id);
+           CREATE TABLE as_replica_items (session_id);
+           INSERT INTO crd_worker_sessions VALUES ('big','a',1,'x'),('big','a',2,'y'),('small','b',1,'z');
+           INSERT INTO as_replica_items VALUES ('z'),('z'),('z'),('x'),('x'),('y');`);
+  db.close();
+  expect(longestWorkerSession(path, 'big')).toEqual({ name: 'a', n: 1, items: 2 });
+  expect(longestWorkerSession(path, 'none')).toBeUndefined();
+});
+
+it('重画表区分场景，列出原因和回收后的内存，不混入测速的中位数', () => {
+  const renders = [
+    { scene: '放着不动', rows: [], memory: [] },
+    {
+      scene: '切换',
+      rows: [{ name: 'Example', count: 10, reason: 'props: onPick', selfMs: 5.2 }],
+      memory: [{ step: 20, elements: 355, listeners: 666, heapBytes: 3 * 1024 ** 2 }],
+    },
+  ];
+  const report = printReport({
+    at: '',
+    compare: null,
+    delayMs: 150,
+    coordinators: [],
+    groups: [
+      {
+        group: 'desk',
+        runs: 1,
+        tookMs: 10,
+        corePercent: 100,
+        sides: { new: { opened: [], visited: [], typed: [], renders } },
+      },
+    ],
+  });
+  expect(report).toContain('放着不动');
+  expect(report).toContain('切换');
+  expect(report).toMatch(/Example.*10.*5\.2.*props: onPick/);
+  expect(report).toMatch(/20.*355.*666.*3\.0 MiB/);
+  expect(report).not.toContain('中位数');
+});
+
 it('一次只有一个测量：后来的等前一个放手，只说一次在等', async () => {
   vi.useFakeTimers();
   const path = join(directory, 'lock');
@@ -230,6 +308,12 @@ it('对比的表：两边的中位数和相差的百分比；只有一次请求�
   const side = (times: number[]) => ({
     opened: [{ page: 'home', cache: 'again' as const, runs: times.map(opened), requests: [request] }],
     visited: [],
+    switches: times.map((direct) => ({
+      direct,
+      history: direct + 1,
+      five: { cpuPerKeyMs: 2, keyMs: 16, slowestKeyMs: 20 },
+      growth: [{ step: 1000, elements: 2300, heapBytes: 2048, listeners: 20 }],
+    })),
     typed: [],
   });
   const report: BenchReport = {
@@ -243,7 +327,24 @@ it('对比的表：两边的中位数和相差的百分比；只有一次请求�
   };
   const text = printReport(report);
   expect(text).toMatch(/再次打开首页：内容出现 +210 ms +105 ms +-50%/);
+  expect(text).toMatch(/侧栏直切 +210 ms +105 ms/);
+  expect(text).toMatch(/约 500 条.*211 ms +106 ms/);
+  expect(text).toContain('看过另外 5 个');
+  expect(text).toContain('收到 1000 条');
   expect(text).toMatch(/40% 的一个核：太忙/);
   // Rows of nothing but zeros are left out.
   expect(text).not.toContain('页面文件');
+});
+
+it('回放的每一页只到当时的末尾，不能把未来的记录说成已经读完', () => {
+  const entries = Array.from({ length: 200 }, (_, i) => ({ seq: i + 51 }));
+  const page = { entries, stableSeq: 230, lastSeq: 300, hasAfter: true };
+  for (let end = 51; end <= 300; end++) {
+    const seen = replayPage(page, end);
+    expect(seen.entries.at(-1)?.seq).toBe(Math.min(end, 250));
+    expect(seen.hasAfter).toBe(end > 250);
+    expect(seen.stableSeq).toBe(Math.min(end, 230));
+    expect(seen.lastSeq).toBe(end);
+  }
+  expect(page.entries).toHaveLength(200);
 });

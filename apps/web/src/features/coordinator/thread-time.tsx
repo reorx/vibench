@@ -58,14 +58,16 @@ function realWait(ms: number, done: () => void): () => void {
 }
 
 /**
- * Copies the reply as written (its Markdown). A tick says it went, for a moment; `wait` is the timer, given
+ * Copies the reply as written (its Markdown), or the user's own words. A tick says it went, for a moment; `wait` is the timer, given
  * by a test so that no real time passes.
  */
 export function CopyReply({
   text,
+  label = '复制这条回复',
   wait = realWait,
 }: {
   text: string;
+  label?: string;
   wait?: (ms: number, done: () => void) => () => void;
 }) {
   const [result, setResult] = useState<{ tip: string; copied: boolean }>();
@@ -74,7 +76,7 @@ export function CopyReply({
     <button
       type="button"
       className={`cp${result?.copied ? ' done' : ''}`}
-      aria-label="复制这条回复"
+      aria-label={label}
       data-tip={result?.tip ?? '复制'}
       onClick={() => {
         void copyText(text).then(

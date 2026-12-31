@@ -13,7 +13,7 @@ import { DOWNLOAD_PATH } from '../src/lib/tunnel/download-protocol.ts';
 import { PairingStore } from '../src/lib/tunnel/store.ts';
 import { WEB_BUILD } from '../src/lib/web-build.ts';
 import { DownloadBroker } from './download.ts';
-import { onNotificationClick, onPush, type OwnerReader } from './handlers.ts';
+import { onNotificationClick, onPush, pushData, type OwnerReader } from './handlers.ts';
 import { OfflineShell } from './shell.ts';
 
 // The service worker, built on its own into dist/sw.js as a classic script (vite.config.ts's
@@ -130,7 +130,7 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('push', (event) => {
-  event.waitUntil(onPush(event.data, self.registration, owner, Date.now(), servedApi));
+  event.waitUntil(onPush(pushData(event, self.location.origin), self.registration, owner, Date.now(), servedApi));
 });
 
 self.addEventListener('notificationclick', (event) => {

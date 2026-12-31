@@ -1,6 +1,6 @@
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { notCancelled } from '../entries.ts';
-import { notDeputy } from './deputy.ts';
+import { notProgramWorker } from './deputy.ts';
 import type { Tx } from '../host.ts';
 import {
   crdCoordinators as c,
@@ -47,6 +47,7 @@ function events(db: Tx, id: string) {
         eq(e.coordinatorId, id),
         eq(e.rejected, false),
         notCancelled(),
+        sql`json_extract(${e.content}, '$.btw') is null`,
         inArray(e.kind, [
           'user.message',
           'user.answer',
@@ -78,7 +79,7 @@ function workerRows(db: Tx, id: string) {
     .select({ name: w.name, role: w.role, agent: w.agent, createdAt: w.createdAt, archivedAt: w.archivedAt })
     .from(w)
     // It does none of the work: what it took shows on the Questions.
-    .where(and(eq(w.coordinatorId, id), notDeputy()))
+    .where(and(eq(w.coordinatorId, id), notProgramWorker()))
     .orderBy(w.createdAt)
     .all()
     .map((row) => ({ ...row, open: [] as Interval[], spans: [] as (Interval & { tasks: number[] })[] }));

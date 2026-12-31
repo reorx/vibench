@@ -62,7 +62,7 @@ export interface ConnectionHandlers {
   hello(): Promise<Hello>;
   /** welcome arrived: commands and events may flow now. */
   ready(welcome: Welcome): void;
-  message(message: Command | SessionsDownMessage, received: number): void;
+  message(message: Command | SessionsDownMessage, received: number, started: number): void;
   retrying?(): void;
   /** A JSON frame after welcome that breaks the protocol. `problem` names what is wrong. */
   invalid(frame: unknown, problem: string): void;
@@ -178,7 +178,8 @@ export class Connection {
   }
 
   private receive(frame: string) {
-    const received = performance.timeOrigin + performance.now();
+    const received = Date.now();
+    const started = performance.now();
     let data: unknown;
     try {
       data = JSON.parse(frame);
@@ -187,14 +188,14 @@ export class Connection {
       return;
     }
     try {
-      if (this.ready) this.onMessage(data, received);
+      if (this.ready) this.onMessage(data, received, started);
       else this.onHandshake(data);
     } catch {
       this.log.error('failed to handle a message', { length: frame.length });
     }
   }
 
-  private onMessage(data: unknown, received: number) {
+  private onMessage(data: unknown, received: number, started: number) {
     // Validate against the schema of the stated kind, so that the problem names the offending field.
     const kind = (data as { kind?: unknown } | null)?.kind;
     const schema = kind === 'command' ? commandSchema : serverMessageSchema;
@@ -206,7 +207,7 @@ export class Connection {
       return this.handlers.invalid(data, problem);
     }
     if (parsed.data.kind === 'welcome') return this.log.warn('ignored a second welcome');
-    this.handlers.message(parsed.data, received);
+    this.handlers.message(parsed.data, received, started);
   }
 
   private onHandshake(data: unknown) {

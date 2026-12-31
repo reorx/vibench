@@ -1,10 +1,12 @@
 import type {
   ActivityDataByKind,
+  CoordinatorSummary,
   DeckAttentionRow,
   DeckCoordinatorRef,
   DeckCounts,
   DeckIssueQuery,
   DeckIssuesQuery,
+  DeckPhase,
   DeckIssueRow,
   DeckScopeQuery,
   DeckStatsResponse,
@@ -57,7 +59,7 @@ function coordinator(record: DemoCoordinator) {
 }
 function scoped(stage: Stage, { projectId }: DeckScopeQuery = {}) {
   const scope = projectId === undefined ? null : projectOf(stage, stage.project(projectId));
-  if (scope?.deletedAt) throw apiError({ status: 404, code: 'project_deleted', message: '这个 Project 已经删除' });
+  if (scope?.deletedAt) throw apiError({ status: 404, code: 'project_deleted', message: '这个项目已经删除' });
   const live = new Set(stage.liveProjects().map((p) => p.id));
   const matches = (i: { projectId: string }) => (scope ? i.projectId === scope.id : live.has(i.projectId));
   const issues = stage.world.issues.filter(matches);
@@ -225,6 +227,21 @@ export function issueDetail(stage: Stage, id: string, { before, limit: size }: D
   };
 }
 
+/** The state it is in and since when, as the server's coordinatorPhase and its reads have it. */
+function phaseOf(record: DemoCoordinator, summary: CoordinatorSummary): DeckPhase | null {
+  if (summary.state === 'ended') return null;
+  const { workers, entries } = record.demo.work;
+  const confirming = (record.toolConfirmations ?? []).filter((r) => r.phase === 'pending').map((r) => r.serverTime);
+  const waiting = [...summary.attention.map((a) => a.since), ...confirming].sort()[0];
+  if (waiting) return { kind: 'waiting', since: waiting };
+  const active = workers.filter((w) => w.status === 'active' && w.state);
+  const since = (at: boolean) => active.filter((w) => (w.state!.state === 'working') === at).map((w) => w.state!.since);
+  const [working] = since(true).sort();
+  if (working) return { kind: 'working', since: working };
+  const turns = entries.filter((e) => e.kind === 'worker.turn_end').map((e) => e.at);
+  return { kind: 'idle', since: latest([summary.lastUserAt, ...since(false), ...turns])! };
+}
+
 export function coordinatorList(stage: Stage, q?: DeckScopeQuery) {
   const { base, coordinators } = scoped(stage, q);
   const rows = coordinators
@@ -242,6 +259,7 @@ export function coordinatorList(stage: Stage, q?: DeckScopeQuery) {
         ...link,
         createdAt,
         lastActivityAt,
+        lastUserAt: summary.lastUserAt,
         started,
         endedAt,
         issues,
@@ -250,12 +268,15 @@ export function coordinatorList(stage: Stage, q?: DeckScopeQuery) {
         autopilot: summary.autopilot,
         noticeMute: summary.noticeMute,
         deputyUnseen: summary.deputyUnseen,
+        phase: phaseOf(record, summary),
+        unread: !!summary.settledReply && (summary.readSeq ?? 0) < summary.settledReply.seq,
+        progress: Array.from(record.demo.work.status.summary ?? '').slice(0, 280).join('') || null,
       };
     });
   rows.sort(
     (a, b) =>
       Number(!!a.endedAt) - Number(!!b.endedAt) ||
-      (b.endedAt ?? b.lastActivityAt ?? b.createdAt).localeCompare(a.endedAt ?? a.lastActivityAt ?? a.createdAt) ||
+      (b.endedAt ?? b.lastUserAt).localeCompare(a.endedAt ?? a.lastUserAt) ||
       a.id.localeCompare(b.id),
   );
   return {
@@ -357,9 +378,12 @@ export function projectList(stage: Stage) {
         entryAt,
         ...here.map((c) => c.createdAt),
       ]);
-      return { ...scope.base.scope!, ...counts(scope), lastActivityAt, watermark };
+      const userAt =
+        latest([...issues.map((i) => i.createdAt), ...coordinators.map((c) => c.summary.lastUserAt)]) ?? '';
+      return { row: { ...scope.base.scope!, ...counts(scope), lastActivityAt, watermark }, userAt };
     })
-    .sort((a, b) => (b.lastActivityAt ?? '').localeCompare(a.lastActivityAt ?? '') || a.id.localeCompare(b.id));
+    .sort((a, b) => b.userAt.localeCompare(a.userAt) || a.row.id.localeCompare(b.row.id))
+    .map(({ row }) => row);
   return { asOf: all.base.asOf, scope: null, rows, totals: counts(all) };
 }
 export function stats(stage: Stage, q?: DeckScopeQuery): DeckStatsResponse {

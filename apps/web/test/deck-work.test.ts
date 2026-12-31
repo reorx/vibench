@@ -15,17 +15,29 @@ import type { HomeTarget } from '../src/lib/coordinator-home.ts';
 import { countWords, threadView, toolLabel } from '../src/lib/coordinator-thread.ts';
 import {
   attentionItem,
-  caughtUp,
   coordinatorLine,
-  coordinatorLists,
   deckOrigin,
   firstMessage,
   focusState,
-  type KeptRows,
-  mayRelease,
-  otherAttention,
+  holdRows,
   workSearch,
 } from '../src/lib/deck-work.ts';
+
+it('留在原处的行用最新内容，暂时没有的留原样，松开就回到当前列表', () => {
+  const key = (row: { id: number }) => row.id;
+  const held = [{ id: 2 }, { id: 1 }];
+  const rows = [{ id: 1, changed: true }, { id: 3 }];
+  expect(holdRows(held, rows, key)).toEqual([held[0], rows[0]]);
+  expect(holdRows(undefined, rows, key)).toBe(rows);
+  const ids = fc.uniqueArray(fc.integer({ min: 0, max: 15 }));
+  fc.assert(
+    fc.property(ids, ids, (before, after) => {
+      const old = before.map((id) => ({ id, changed: false }));
+      const live = after.map((id) => ({ id, changed: true }));
+      expect(holdRows(old, live, key)).toEqual(before.map((id) => ({ id, changed: after.includes(id) })));
+    }),
+  );
+});
 
 const example = deckExample();
 const { entry } = example.full;
@@ -53,14 +65,6 @@ it('切 Worker、会话、Task 和清定位都替换当前历史记录，保留�
   expect(search.toString()).toBe('question=4&tag=1&workerSession=2');
 });
 
-it('Home 只算其他开放 Coordinator 的完整等待数，跨项目，不受摘要截断影响', () => {
-  const current = { ...detail.summary, attentionCount: 5 };
-  const other = { ...current, id: 'b', projectId: 'different', attentionCount: 25 };
-  const ended = { ...current, id: 'old', state: 'ended' };
-  expect(otherAttention([current, other, ended, { ...current, id: 'c' }], current.id)).toBe(30);
-  expect(otherAttention([current, ended], current.id)).toBe(0);
-});
-
 it('题号写还在等的范围，目标指向其中第一题，Flag 和手动额度各有落点', () => {
   expect(attentionItem(q)).toMatchObject({ label: 'Q2–Q3', target: { kind: 'question', n: 2 }, title: q.question });
   expect(attentionItem({ ...q, kind: 'flag', n: 7, title: '路径' })).toMatchObject({
@@ -74,7 +78,7 @@ it('题号写还在等的范围，目标指向其中第一题，Flag 和手动�
     kind: null,
     forUser: n ? null : '按钮的文字',
   }));
-  expect(attentionItem({ ...q, kind: 'review', entry: 12, artifacts: files, note: null, due: null })).toMatchObject({
+  expect(attentionItem({ ...q, kind: 'review', entry: 12, artifacts: files, note: null })).toMatchObject({
     label: 'A3-1',
     title: '截图，另有 1 个文件',
     ask: '要你看：按钮的文字',
@@ -82,7 +86,7 @@ it('题号写还在等的范围，目标指向其中第一题，Flag 和手动�
     target: { kind: 'review', artifact: 'A3-1' },
   });
   const results = files.map((each) => ({ ...each, kind: 'result' as const }));
-  expect(attentionItem({ ...q, kind: 'review', entry: 12, artifacts: results, note: null, due: null })).toMatchObject({
+  expect(attentionItem({ ...q, kind: 'review', entry: 12, artifacts: results, note: null })).toMatchObject({
     report: 'result',
     waits: '2 份结果等你看',
     ask: '要你看：按钮的文字',
@@ -116,12 +120,10 @@ it('整组都不等了、Flag 不再阻塞、停下的又能走了才算处理�
   const f2 = { kind: 'flag', n: 2 } as const;
   const blocking = flag(2, '路径', { blocking: true });
   expect(at(f2, { flags: [blocking] })).toEqual(waits);
-  expect(at(f2, { flags: [flag(2, '路径')] })).toEqual(handled('F2 已经不挡着工作了'));
+  expect(at(f2, { flags: [flag(2, '路径')] })).toEqual(handled('F2 现在不用你处理了'));
   const reported = { entry: 9, at: '2026-12-24T08:02:00.000Z', checking: false };
   expect(at(f2, { flags: [{ ...blocking, reported }] })).toEqual(handled('F2 已经报告处理了'));
-  expect(at(f2, { flags: [flag(2, '路径', { status: 'closed', blocking: true })] })).toEqual(
-    handled('F2 已经关闭了'),
-  );
+  expect(at(f2, { flags: [flag(2, '路径', { status: 'closed', blocking: true })] })).toEqual(handled('F2 已经关闭了'));
   expect(at(f2, { ...ended, flags: [blocking] })).toEqual(handled('Coordinator 已经结束了，F2 不用再处理'));
 
   const router = { kind: 'router' } as const;
@@ -151,78 +153,10 @@ it('停止或人工额度优先于等待、工作和空闲，附上全部关联�
   expect(coordinatorLine({ ...row, attentionCount: 0 }, new Date(row.createdAt)).icon).toBe('idle');
 });
 
-const at = (id: string, state: 'open' | 'ended') => ({ id, state });
-const listed = (rows: { id: string; state: string }[], kept: KeptRows | null) => {
-  const { open, ended } = coordinatorLists(rows, kept);
-  return [open, ended].map((list) => list.map((row) => row.id + ':' + row.state).join(' '));
-};
-
-it('列表里刚结束的留在原处：读到的已经结束、排到了别处，也按当时的顺序画', () => {
-  const read = [at('b', 'open'), at('c', 'open'), at('a', 'ended'), at('z', 'ended')];
-  expect(listed(read, null)).toEqual(['b:open c:open', 'a:ended z:ended']);
-  const kept: KeptRows = { order: ['a', 'b', 'c'], state: { a: 'ended' }, at: 0 };
-  expect(listed(read, kept)).toEqual(['a:ended b:open c:open', 'z:ended']);
-  // Not read back yet, and one started since: the new one is first, as the list would have it.
-  expect(listed([at('n', 'open'), at('c', 'open'), at('b', 'open'), at('a', 'open')], kept)).toEqual([
-    'n:open a:ended b:open c:open',
-    '',
-  ]);
-  // Opened again: it does not go through 「最近结束的」 while the list is being read.
-  expect(listed(read, { ...kept, state: { a: 'open' } })).toEqual(['a:open b:open c:open', 'z:ended']);
-});
-
-it('读到的跟上之后按读到的画：在别处又重新打开的，不会一直显示已结束', () => {
-  const kept: KeptRows = { order: ['a', 'b'], state: { a: 'ended' }, at: 0 };
-  expect(caughtUp(kept, [at('a', 'open'), at('b', 'open')])).toBe(kept);
-  const read = caughtUp(kept, [at('b', 'open'), at('a', 'ended')]);
-  expect(read.state).toEqual({ a: null });
-  expect(caughtUp(read, [at('b', 'open'), at('a', 'ended')])).toBe(read);
-  expect(listed([at('b', 'open'), at('a', 'open')], read)).toEqual(['a:open b:open', '']);
-  expect(listed([at('b', 'open'), at('a', 'ended')], read)).toEqual(['a:ended b:open', '']);
-  // Out of this list altogether: nothing left to wait for.
-  expect(caughtUp(kept, [at('b', 'open')]).state).toEqual({ a: null });
-});
-
-it('任意的行和留着的记录：每行恰好一次，留着的都在进行中那组，记下的先后不变', () => {
-  const ids = fc.uniqueArray(fc.constantFrom(...'abcdefgh'), { maxLength: 8 });
-  const state = fc.constantFrom('open' as const, 'ended' as const);
-  const rows = ids.chain((all) => fc.tuple(...all.map((id) => state.map((value) => at(id, value)))));
-  const held = fc.dictionary(fc.constantFrom(...'abcdefgh'), fc.option(state));
-  fc.assert(
-    fc.property(rows, ids, held, (read, order, marks) => {
-      const kept = { order, state: marks, at: 0 };
-      const { open, ended } = coordinatorLists(read, kept);
-      expect([...open, ...ended].map((row) => row.id).toSorted()).toEqual(read.map((row) => row.id).toSorted());
-      const shown = open.map((row) => row.id);
-      for (const row of read) if (row.id in marks) expect(shown).toContain(row.id);
-      const known = shown.filter((id) => order.includes(id));
-      expect(known).toEqual(order.filter((id) => shown.includes(id)));
-      expect(shown.slice(shown.length - known.length)).toEqual(known);
-      for (const row of open) expect(row.state).toBe(marks[row.id] ?? read.find((each) => each.id === row.id)!.state);
-      expect(coordinatorLists(read, null)).toEqual({
-        open: read.filter((row) => row.state === 'open'),
-        ended: read.filter((row) => row.state === 'ended'),
-      });
-    }),
-  );
-});
-
-it('收走留着的行：满 3 秒、鼠标和键盘都离开、没有开着或在途的、读到的已经跟上，缺一个都不收', () => {
-  const kept: KeptRows = { order: ['a'], state: { a: null }, at: 1000 };
-  const free = { now: 4000, inside: false, busy: false };
-  expect(mayRelease(kept, free)).toBe(true);
-  expect(mayRelease(kept, { ...free, now: 3999 })).toBe(false);
-  expect(mayRelease(kept, { ...free, inside: true })).toBe(false);
-  expect(mayRelease(kept, { ...free, busy: true })).toBe(false);
-  expect(mayRelease({ ...kept, state: { a: null, b: 'ended' } }, free)).toBe(false);
-});
-
-it('留在原处的那一行写「刚刚结束」，图标照结束的画', () => {
+it('结束的写什么时候结束', () => {
   const ended = { ...row, state: 'ended', endedAt: row.createdAt };
-  const now = new Date(row.createdAt);
-  expect(coordinatorLine(ended, now, true)).toMatchObject({ icon: 'ended', line: '刚刚结束', wait: null });
-  expect(coordinatorLine(ended, now).line).toMatch(/ 结束$/);
-  expect(coordinatorLine(row, now, true).line).not.toBe('刚刚结束');
+  expect(coordinatorLine(ended, new Date(row.createdAt))).toMatchObject({ icon: 'ended', wait: null });
+  expect(coordinatorLine(ended, new Date(row.createdAt)).line).toMatch(/ 结束$/);
 });
 
 it('历史里的首条只按元数据分段，截在分隔处不把省略号当原文，全文不丢空白', () => {

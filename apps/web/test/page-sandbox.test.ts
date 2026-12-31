@@ -428,6 +428,7 @@ describe('标注脚本和查看器经过壳说话', () => {
   const PAGE_SAYS: PageSays[] = [
     { type: 'ready' },
     { type: 'escaped' },
+    { type: 'failed', text: 'TypeError: x is not a function' },
     { type: 'picked', fresh: true, place: PLACE, box: BOX },
     { type: 'opened', id: 'm1', box: BOX },
     { type: 'moved', box: null, away: ['m1'] },

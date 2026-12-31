@@ -1,11 +1,12 @@
 import { ArrowUpRight } from 'lucide-react';
-import type { ReactNode } from 'react';
-import { useParams } from 'react-router';
+import { type ReactNode, useState } from 'react';
+import { useCoordinatorId } from './coordinator-id.ts';
 import { useCoordinatorQuestionGroup } from '@/app/coordinator-queries.ts';
 import type { CoordinatorQuestion } from '@/lib/api/types.ts';
 import {
   answerRange,
   cancelWords,
+  closedWords,
   changeable,
   deputyNote,
   groupLines,
@@ -19,13 +20,16 @@ import { questionTitle } from '@/lib/coordinator-reviews.ts';
 import { clockOn, fullTime } from '@/lib/format.ts';
 import { ArtifactChips } from './Artifacts.tsx';
 import type { CoordinatorWork } from './CoordinatorWorkPage.tsx';
-import { DetailDialog, Field, useLeaving, Words } from './DetailDialog.tsx';
+import { DetailDialog, Field, type Reading, useLeaving, useReading, Words } from './DetailDialog.tsx';
 import { GoQuestion, Ic, Inline, type Preview, RecordLinks } from './parts.tsx';
-import { OptionWords } from './QuestionCard.tsx';
+import { feedbackOf, feedbackWords } from '@/lib/question-feedback.ts';
+import { OptionWords, Unsure } from './QuestionCard.tsx';
+import { FeedbackIndex, FeedbackStrip, useRecorded, type What } from './QuestionFeedback.tsx';
 
 // What was asked, whole (kb/plans/2026-12-22-question-history/index.md「点开左侧栏的一组」): one Question or
 // every one asked with it, with all its options, what the user answered and how it went. The same dialog as a
-// Task's, a Flag's and a Decision's (RecordDetail.tsx). Nothing is answered here.
+// Task's, a Flag's and a Decision's (RecordDetail.tsx). Nothing is answered here; once it is closed, something can
+// still be said of it.
 
 interface Props {
   work: CoordinatorWork;
@@ -37,6 +41,7 @@ interface Props {
   back?: ReactNode;
   /** It takes the place of another detail (DetailDialog.tsx). */
   still?: boolean;
+  reading: Reading;
   /** Closes it, and on the phone what is open under it. */
   leave: () => void;
   lead: {
@@ -61,18 +66,23 @@ export function QuestionDialog({
   opener,
   back,
   still,
+  reading,
   leave,
   lead,
   select,
   links,
   visit,
 }: Props) {
-  const { coordinatorId = '' } = useParams();
+  const coordinatorId = useCoordinatorId() ?? '';
   const { leaveFor, restoreFocus } = useLeaving(leave, opener);
+  const box = useReading(reading);
   const ended = work.life.state === 'ended';
   const group = work.questions.filter(({ askedEntry }) => askedEntry === asked.askedEntry).sort((a, b) => a.n - b.n);
   const shown = whole ? group : [asked];
   const single = shown.length === 1;
+  const [marking, setMarking] = useState<{ n: number; what: What } | null>(null);
+  const open = marking?.n === asked.n ? marking.what : null;
+  const closed = shown.filter(({ status }) => status === 'answered' || status === 'skipped');
   const read = useCoordinatorQuestionGroup(coordinatorId, group);
   const note = read.data?.answer?.note;
   const files = [...new Set(shown.flatMap(({ materials }) => materials))];
@@ -100,18 +110,48 @@ export function QuestionDialog({
       still={still}
       wide={!single}
       restoreFocus={restoreFocus}
+      onEscape={(event) => {
+        if (!open || !single) return;
+        event.preventDefault();
+        setMarking(null);
+      }}
+      foot={
+        closed.length === 0 ? null : (
+          <div className="crd qd lb-detail">
+            {single ? (
+              <Marks
+                key={asked.n}
+                question={asked}
+                open={open}
+                onOpen={(what) => setMarking(what && { n: asked.n, what })}
+                phone={links.phone}
+              />
+            ) : (
+              <FeedbackIndex
+                each={closed.map((each) => ({
+                  n: each.n,
+                  said: feedbackWords(each, each.answer, feedbackOf(each)).length > 0,
+                }))}
+                onGo={(n) => select(`Q${n}`, false)}
+              />
+            )}
+          </div>
+        )
+      }
       status={
         <span className="text-[13px] text-neutral-500 dark:text-neutral-400">{groupState(shown, ended).words}</span>
       }
     >
       <GoQuestion value={goQuestion}>
         <RecordLinks value={records}>
-          <div key={ids} className="crd qd">
+          <div key={ids} ref={box} className="crd qd">
             <From question={shown[0]!} work={work} onTask={(id) => select(id, false)} />
             {shown.map((question) => (
               <QuestionWords
                 key={question.n}
                 {...{ question, single, ended }}
+                asked={work.questions}
+                workers={work.workers}
                 onChange={lead.change && (() => leaveFor(() => lead.change!(question.n)))}
               >
                 <Inline text={question.impact ?? ''} workers={work.workers} onWorker={visit} />
@@ -165,6 +205,19 @@ export function QuestionDialog({
   );
 }
 
+/** 标注这道题, for one answered before: each thing said is recorded at once. */
+function Marks({
+  question,
+  ...strip
+}: {
+  question: CoordinatorQuestion;
+  open: What | null;
+  onOpen: (what: What | null) => void;
+  phone: boolean;
+}) {
+  return <FeedbackStrip remarks={useRecorded(question)} {...strip} />;
+}
+
 /** Who asked, and what work it was about. What is not known is not written. */
 function From({
   question,
@@ -204,12 +257,17 @@ function From({
 /** One Question as it was asked, what the user chose and wrote. `children`: its impact, drawn. */
 function QuestionWords({
   question,
+  asked,
+  workers,
   single,
   ended,
   onChange,
   children,
 }: {
   question: CoordinatorQuestion;
+  /** Every Question there is. */
+  asked: readonly CoordinatorQuestion[];
+  workers: CoordinatorWork['workers'];
   single: boolean;
   ended: boolean;
   onChange?: () => void;
@@ -218,17 +276,20 @@ function QuestionWords({
   const { option, text } = question.answer ?? {};
   const state = questionState(question, ended);
   const took = changeable(question);
-  const deputy = deputyNote(question);
+  const deputy = deputyNote(question, asked);
   const why = state === 'cancelled' ? cancelWords(question) : state === 'skipped' ? '你提交时这题空着' : null;
+  const { again } = question.deputy ?? {};
   return (
     <section className="qd-q" aria-label={`Q${question.n}`}>
       <h3>
         {single ? null : <span className="id">Q{question.n}</span>}
         <Words text={question.question} />
       </h3>
-      {['answered', 'decided', 'judging'].includes(state) || (single && !why) ? null : (
+      {['answered', 'decided', 'judging', 'returned'].includes(state) || (single && !why) ? null : (
         <p className="gone">
-          <b className={state === 'open' ? 'amber' : undefined}>{STATE_WORDS[state]}</b>
+          <b className={state === 'open' ? 'amber' : undefined}>
+            {state === 'cancelled' ? closedWords(question, false) : STATE_WORDS[state]}
+          </b>
           {why ? `　${why}` : null}
         </p>
       )}
@@ -236,7 +297,17 @@ function QuestionWords({
         <div className="qd-deputy">
           <p>
             <b>{deputy.words}</b>
-            {deputy.why ? `　${deputy.why}` : null}
+            <Unsure question={question} />
+            {deputy.why ? (
+              <>
+                　<Inline text={deputy.why} workers={workers} />
+              </>
+            ) : null}
+            {again === undefined ? null : (
+              <span className="qd-again">
+                <Inline text={`退回 Q${again} 以后，补上缺的重新问的`} workers={workers} />
+              </span>
+            )}
           </p>
           {took && onChange ? (
             <button type="button" className="g-change" aria-label={`改 Q${question.n}`} onClick={onChange}>

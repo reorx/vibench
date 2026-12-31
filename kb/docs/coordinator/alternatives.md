@@ -31,7 +31,6 @@ tags:
 | 14 | Router 也能重新启用归档的 Worker | `tech-design-1.md` 第 20 节 |
 | 15 | 让 Coordinator 本身成为长期的（照 Orca 的 Bot） | `tech-design-1.md` 第 21 节，D289 |
 | 16 | `read_status` 里做完的 Task 设上限 | `tech-design-1.md` 第 21 节，D290 |
-| 17 | `/btw`：顺便问一句，由 `ama` Worker 回答（**已定要做**） | 2026-12-04 和用户逐项讨论，记录就是这一条 |
 
 ## 1. Worker 配对：成对创建和全文转发
 
@@ -239,65 +238,3 @@ tags:
 - 没做完的 Task 一条不少；被没做完的 Task `depends_on` 的、做完的 Task，不管多早都要列出来，否则 Router 认不出依赖。
 - Worker 读到的那一份（不带最近的 entry）也照这个上限。
 - 界面左栏已经把做完的折成「已完成 N」，不受影响。
-
-## 17. `/btw`：顺便问一句，由 `ama` Worker 回答
-
-**状态。** 用户定了要做（2026-12-04），还没排进分期，没有 Tech Design。拿出来做时照本文件的规矩从这里删掉，写进 `foundation/` 和 `prd.md`；`prd.md` 里和 Claude Projects 对照的那一行写着「不做 `/btw`」，跟着改。
-
-**是什么。** 用户在 Router 的输入框里用 `/btw` 发一个旁支问题（进展怎么样了、某个配置怎么实现的、某个 Worker 做了什么），程序交给一个专门回答问题的 Worker 去答。不占 Router 的上下文，不打断它的工作。
-
-**定位：附加功能。** 主线是用户直接问 Router，Router 搞不定就开个 Worker 去答。`/btw` 是给想把问题类型分清楚的用户用的，新手不知道它也没关系。**判据：`ama` 的事不改主线的规则，不花 Router 的回合。** 下面每一处取舍都按这句定，以后再遇到类似的情况也按它来。
-
-**从哪来。** 用户想用分类器自动认出旁支问题（`ideas.md`「用户消息的分类器」），对照了 Claude Code 的 `/btw`（体验好，只多打一个命令）和 Antigravity 的 side question（另开一栏，要用户主动去用，成本太高）。分类器先留在 `ideas.md`；`/btw` 是由用户主动标明的版本。
-
-### role：`ama`
-
-- **新 role `ama`**（Ask Me Anything），帮用户思考、回答用户的问题。不用 `advisor`：`advisor` 是给 Router 咨询的。
-- **只由程序在 `/btw` 时开。** Router 开 Worker 的工具里没有这个 role，Router 的提示词里也不提它。实例名固定是 `btw`。
-- **只读加 Bash**，和 `advisor` 一样。要改东西的请求，它回一句「这个要交给 Router」。不改只写在提示词里，程序不拦（D42）。原因：能写代码就会按「主分支按 Issue 持有、排队」持有目录，用户随手一句 `/btw` 就能挡住 `execute`。
-- 不能写 Task；能 `submit_artifact`（答案需要一张图或一份长文档时）。
-- **能读的尽量多**：component、项目，以及和 Router 一样的读 Thread 和 Worker 列表的工具。D246 里不送给 Router 的 entry，它也读不到。
-
-### Router 看不见它
-
-- **Worker 列表、简报和 Router 的工具都按 role 把 `ama` 的 Worker 滤掉。** Router 不能给它发话、打断、归档，也不会把问题转给它。这是按固定的 role 过滤，不是加所属权标记。
-- **Router 只从问答的 `info` 知道这件事**（见下），当作参考。
-- **跟着就不用写例外了**：全局静默、空闲的提醒、停滞，以及出错或 context 过阈值时叫醒 Router，都不考虑它，因为 Router 根本看不到它。
-- 中途定过「Router 看得见、也能动它，可以把类似的问题转给它」，用户收回了：会有误转发，Router 还要管理它（归档等）。
-
-### 一问一答
-
-- **等回答时**：输入框上方浮出一条小条，写着有几个问题在等。点它打开 `btw` 的 session，打断、看进度都在 session 里做。浮条不能取消，外层只负责显示。
-- **答完了**：问题和答案合成一条 `info` 进 Thread，位置按答完的时刻，单元上写着提问的时间。按提问时间插回去会破坏「Router 按先后看到 Thread 的子集」。Router 下一次被叫醒时随 batch 看到。
-- **连发就排队**：上一个没答完，程序先压着下一个，答完再送，保证一问配一答。排着的取消不了。
-- **追问**：再发一个 `/btw`，同一个 Worker 带着前面的上下文。进它的 session 直接谈的按 D246 处理，**不**生成问答的 `info`：想留痕就用 `/btw`，只是想聊就进 session。
-- **出错或撞额度**：浮条显示出错，点进 session 看。要重来就再发一个 `/btw`。
-- **折叠模式**：问答单元折成一行「btw：问题的开头」。
-- **用户不在页面时答完了**：发通知，和 D249 一样。
-- 手机上同样：浮条在输入框上方，问答单元在 Thread 里。
-
-### Workers 栏
-
-- **单独一组「By the way」**，排在「空闲」之后、「已归档」之前。不管处在什么 state，`ama` 的 Worker 都归这一组，行里照常有 state 图标。用户看得到它，Router 看不到。
-
-### 生命周期
-
-原则：Router 不管它之后，能不管的就不管，必须处理的由程序做，不打扰用户。
-
-- **只有一个 `btw`，第一版不归档。** 归档本来是为了不让 Router 的列表变长、不被提醒，现在 Router 看不到它，留着没有代价。它一直在「By the way」组里，下一个 `/btw` 接着用，前面的问答接得上。有了 `/btwa`、会有多个之后再考虑归档。
-- **进程照常空闲释放**（`VIBENCH_IDLE_TIMEOUT_MINUTES`），下一个 `/btw` 时恢复。会话包本来就这样做。
-- **context 快满了，程序在下一个 `/btw` 之前给它换一条新 session**，session 里显示一行「换了一条新 session」。先例是 D133（`advisor` 的缓存过期由程序换 session）。问答一个个是独立的，丢掉旧的历史影响不大。不加「清空」按钮让用户自己换：多一个操作，用户也不知道什么时候该点。
-- **Coordinator end 之后 `/btw` 不能用**，和别的输入一样只读；reopen 之后恢复。
-- **Model：用和 `advisor` 同一档的账号默认值**，照 D278 可以调。它要读代码、做判断，不用最便宜的那一档。
-
-### 没选的做法
-
-- **fork Router 的 session 来答**（Claude Code `/btw` 的做法）：Router 默认是 `isolated` 模式，读不了项目；fork 出来的 session 还带着 Router 的写工具。
-- **单独一栏**（Antigravity 的 side question）：要用户主动打开，成本太高。
-- **连发时在回合中途送达、合成一个单元**：答案往往只针对后一个问题。
-
-### 以后可以延伸的
-
-- **`/btwa`（by the way async）**：每次立刻开一个新的 `ama` Worker 去答，可以并行问几个问题。
-- **`side-quest` role**：用户想顺手派个小活、又不打断主线时用，和 `ama` 并列，`/btw` 只用来问答。做之前先解决它改代码会持有目录、挡住 `execute` 的问题。
-- **分类器**：自动认出旁支问题，不需要用户打 `/btw`，见 `ideas.md`。

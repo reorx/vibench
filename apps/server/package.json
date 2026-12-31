@@ -13,6 +13,8 @@
     "session:inspect": "mise exec -- bun src/cli/session-inspect.ts",
     "issue:display-export": "mise exec -- bun src/cli/issue-display-export.ts",
     "coordinator:inspect": "mise exec -- bun src/cli/coordinator-inspect.ts",
+    "deputy:samples": "mise exec -- bun src/cli/deputy-samples.ts",
+    "deputy:measure": "mise exec -- bun src/cli/deputy-measure.ts",
     "project:export": "mise exec -- bun src/cli/dev-to-live.ts export",
     "project:import": "mise exec -- bun src/cli/dev-to-live.ts import-json",
     "verification:remove": "mise exec -- bun src/cli/verification-remove.ts",

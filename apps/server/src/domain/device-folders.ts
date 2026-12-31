@@ -139,7 +139,7 @@ export class DeviceFolders {
     this.dialogs.set(deviceId, dialog);
     this.watch(deviceId, dialog);
     const { id } = dialog;
-    const message = project ? `选「${project.name}」现在所在的文件夹` : '选一个文件夹，添加为 Project';
+    const message = project ? `选「${project.name}」现在所在的文件夹` : '选一个文件夹，添加为项目';
     void gateway
       .sendCommand(deviceId, 'dialog.chooseFolder', { id, message, start: input.start ?? null }, DIALOG_TIMEOUT_MS)
       .then((answer) => {

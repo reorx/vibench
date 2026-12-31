@@ -8,7 +8,7 @@
   border-right: 1px solid var(--line);
   box-shadow: 18px 0 40px rgb(0 0 0 / 7%);
   display: grid;
-  grid-template: 52px minmax(0, 1fr) / minmax(0, 1fr);
+  grid-template: var(--head) minmax(0, 1fr) / minmax(0, 1fr);
   outline: 0;
 }
 [data-theme='dark'] .dk .dk-issue-veil { background: rgb(0 0 0 / 25%); }

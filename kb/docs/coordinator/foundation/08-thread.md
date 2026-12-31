@@ -49,7 +49,7 @@ Coordinator 里的每个对象都有一个短 ID，每种各自从 1 数。它�
 
 | `kind` | 内容 | `links` | 叫醒 Router 吗 |
 |---|---|---|---|
-| `user.message` | 原话 `text`，可带 `attachments`、`via`。只给 Router 的话可带 `refs`，回复为 `{ to: "E:129" }`，批注为 `{ to: "A3-2", quote, text }`，没有 `quote` 的是整体意见。`review` 是对文件的 LGTM 和搁置。只发意见或 `review` 时正文可空 | 去重的指向编号，按首次出现排序 | 给 Router 的叫醒，只搁置、什么都没说的是 `info`；`@名字` 直接给 Worker 的是 `info`；会话内说的在接管时私密，其余是 `info` |
+| `user.message` | 原话 `text`，可带 `attachments`、`via`。给 Router 或顺便问的话可带 `refs`，回复为 `{ to: "E:129" }`，批注为 `{ to: "A3-2", quote, text }`，没有 `quote` 的是整体意见。`review` 是结果的已读、方案或无类型文件的 LGTM 和搁置。只发意见或 `review` 时正文可空 | 去重的指向编号，按首次出现排序 | 给 Router 的叫醒，只搁置且没附话、已读但没有工作要继续的是 `info`；`@名字` 直接给 Worker 的是 `info`；会话内说的在接管时私密，其余是 `info` |
 | `user.answer` | 一组 Question 的回答：每题答了什么，跳过的写没有回答（D301、D303） | 这一组的各个 Question | 叫醒，一组一条、只叫醒一次 |
 | `worker.turn_end` | 最后一条回复；context 占用；git 的事实；这一回合动过的 Task；这一回合交的 Artifact；还在跑的后台任务数（有的话） | Worker、Task、引起这个回合的那条 entry | 正常结束的叫醒；被打断的是 `info`；记录时处于接管且输入全是会话发话的不送（`11-main-loop.md`「在 session 里和 Worker 直接谈」） |
 | `worker.message` | 中途通知或互发消息 | Worker | 通知 `act`（历史为 `info`），互发 `info` |
@@ -62,6 +62,12 @@ Coordinator 里的每个对象都有一个短 ID，每种各自从 1 数。它�
 - **Router 的内置工具调用也进 Thread**，和 MCP 调用同样处理，这样显示和存储是一致的，Thread 上看得到它的工作过程。来源是 Router 的 session 报回的事件，不是 MCP 的入口；两条路的先后可能差一点，按发生的时间排。
 - **对 Issue 的成功调用在界面上画成卡片**，不进工具行：「读了 #123」「读了 #123 的 plan/v1」「在 #123 留了评论」「建了 #130」，Worker 写的前面带它的名字，下面是 Issue 的标题，点了去那个 Issue；Issue 已删的卡片照样画、没有链接、写明已删除。项目的 Issue 列表还没读到或读不到时，标题那一行空着占位，卡片高度和读到后一样：手机先定位到回复、列表后到，高度一变就会把阅读位置往下推（`apps/web/test/coordinator-issue-card-late-list.test.tsx`）。序号只从成功调用的 `links` 取；被拒的调用和 `list_issues` 照旧是工具行（`apps/web/src/lib/coordinator-issue-card.ts`）。
 - **被打断的回合不叫醒 Router**，不管是用户打断的还是 Router 自己打断的。
+
+## 顺便问在 Thread 上
+
+首问和追问都写 `user.message`，带 `btw: true`，原文可搜，Router 读不到这条输入。首问允许回复引用和附件，批注和裁定留给 Router。没有送出的首问取消时同时归档 Worker。
+
+答完的 `worker.turn_end` 在 `btw.asked` 里列出问题编号。成功用 `info`，中断和失败用 `null`。等额度自动恢复时先不关联，恢复后的回合再答。没有结束回合的失败记成私密的 `btw_failed`，列出问题、Worker、原因和已有错误。结束 Coordinator 时给未答的问题记 `ended` 并归档。
 
 ## Question 在 Thread 上
 
@@ -82,7 +88,7 @@ Question 是 component，有自己的 ID 和 `status`，见 `10-components.md`�
 请用户审阅的文件没有自己的 component，状态在表 `crd_reviews` 里，见 `10-components.md`「请用户审阅」。Thread 上的每一步都指向文件的版本：
 
 - Router 的 `request_review`、`withdraw_review` 各是一条 `router.call`，`links` 是这几个文件。
-- 用户的处理是一条 `user.message`：LGTM 和搁置在 `review`，意见在 `refs`，一条消息可以处理几个文件。
+- 用户的处理是一条 `user.message`：LGTM 和搁置在 `review`，意见在 `refs`，一条消息可以处理几个文件。结果的 `read` 单发。只有该文件关联的 Task 没完成也没放弃，且同一次请求没有其他文件在等，才记 `reply` 叫醒 Router。其余记 `info`，下批一起读。
 - 一批处理完，有文件该请却没请时，程序写一条 `review_reminder`（`act`），同一版只提醒一次。三种情况：Worker 写了 `for_user`；用户提过意见的文件有了新版；`plan` 或 `design` role 的 Worker 交的，手上还有没做完的 Task，又没说要不要看。已经在等、已搁置、这一批里请过的不提醒，第三种在这一批里发过题或开了阻塞 Flag 的也不提醒。旧的 `approval_reminder` 照常能读，不再产生，页面上和 `review_reminder` 写成同一句话。
 
 ## 回复里提到的文件
@@ -126,20 +132,20 @@ Worker 忘了交 Artifact 时的底线（D272）：它在回复里写了一个�
 - **请求记下的那一刻起，这一批的写调用全部拒绝**，读取照常。不靠设备多快停下。之前生效的不撤回，已经发给 Worker 的话也不收回。被拒绝过写调用的一批，即使自己正常结束，也按被打断收尾。
 - **命令带批号。** 那一批已经结束时什么都不改，不会停掉下一批。会话还在启动或设备够不着时先记着，能打断了再发。发出后 15 秒（只算设备够得着的时间）没停下，换一条会话，带着简报接着走。
 - 停下时写一条 `router_interrupted`：`words` 是被打断的用户的话，`calls` 是这一批里已经生效的写调用，`left` 是这一批里还没处理的别的 entry。`left` 不为空时是 `act`，否则是 `info`。这一批的 entry 不放回队列，由这条记录告诉 Router 接着处理。连着打断两次，前一条的 `words` 和 `left` 并进后一条。
-- **之后等不等用户**：排着用户给 Router 的话或回答，马上建下一批，排着的一起送。没有就等 5 分钟，这期间别的 entry 都排着。用户说话、回答 Question 就结束等待；只搁置文件、`@名字` 和会话内的话不算。
+- **之后等不等用户**：排着用户给 Router 的话或回答，马上建下一批，排着的一起送。没有就等 5 分钟，这期间别的 entry 都排着。用户说话、回答 Question 就结束等待；静默已读、只搁置文件、`@名字` 和会话内的话不算。
 - 界面不给这条记录单独画一行，也不算进「还排着 N 条」：被打断的那一块末尾写「你打断了这一轮」，后面接已经发给谁的话不会收回、还有几条会接着处理。
 
 ## 存和送
 
 - 存全文。
 - **不送的**有两种，给 Router 拼简报时也不带：
-  - `worker.call`。Worker 对 Task 的操作，Router 从它回复里的纪要知道（带着原因），再自己去读 Task。一条条同步过来的状态不带原因，还会让 Router 看到建了一半的计划。交 Artifact 的那一条也不送：这一回合交了哪些，附在它的 `worker.turn_end` 上。不送，但 Router 和 `advisor` 要找时搜得到、读得到（Q52，`04-mcp.md`）。
+  - `worker.call`。Worker 对 Task 的操作，Router 从它回复里的纪要知道（带着原因），再自己去读 Task。一条条同步过来的状态不带原因，还会让 Router 看到建了一半的计划。交 Artifact 的那一条也不送：这一回合交了哪些，附在它的 `worker.turn_end` 上。不送，但 Router 和有完整上下文的 Worker 要找时搜得到、读得到（Q52，`04-mcp.md`）。
   - 接管期间的私密消息、私密回合及相关送达失败。Router 的工具也读不到它们。接管和交回各记一条 `info`，只有带总结的交回计入输入。
-- 全文送给 Router 的：用户的话、`full_context` 的 Worker（内置配置里是 `advisor`）的回复。
+- 全文送给 Router 的：用户的话、`full_context` 的 Worker的回复。
 - 别的 Worker 的回复：不超过上限就全文送。超过了就截断：末尾多留，开头少留，中间省略，并写明省略了多少字。上限按实测定。
 - **Router 没有读全文的工具**，两种模式下都没有。截断后的内容不够它定下一步时：
   - 先追问写这段回复的那个 Worker。它有完整的 context，能提炼出结论，比把几千字倒进 Router 的 context 好。
-  - 它已经归档、问不了，或者需要的是判断而不是复述，就交给一个 `advisor`；它开着 `full_context`，有读 entry 全文的工具。
+  - 它已经归档、问不了，或者需要的是判断而不是复述，由 Router 按现有材料判断，必要时另派 Worker 核查。
   - `in-project` 的 Router 有 `Read` 和 Bash，Worker 把长报告写成文件时它自己读得到。不堵：意思是不提供这个工具，不是防止它读到。
 - Router 读 Task、Worker、更早的 entry 时，返回的也是截断过的内容，加上关联对象的 ID，它顺着 ID 找回上下文。
 

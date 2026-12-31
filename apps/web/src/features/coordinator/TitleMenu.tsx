@@ -1,7 +1,8 @@
 import { type FormEvent, type KeyboardEvent, useEffect, useRef, useState } from 'react';
 import { Check, Copy } from 'lucide-react';
 import { useMutation } from '@tanstack/react-query';
-import { Link, useNavigate, useParams } from 'react-router';
+import { Link, useNavigate } from 'react-router';
+import { useCoordinatorId } from './coordinator-id.ts';
 import { openCoordinatorWindow } from './window.ts';
 import { paths } from '../../app/paths.ts';
 import { useUnsavedEdit } from '../../app/use-unsaved-edit.ts';
@@ -143,7 +144,7 @@ export function TitleMenu({
   const directory = useDeviceDirectory(meta?.deviceId);
   const entries = directory.data;
   // Only on the Coordinator's own page: the demo stories draw the menu without a route.
-  const { coordinatorId } = useParams();
+  const coordinatorId = useCoordinatorId();
   const debug = useDebug();
   // The menu stays after it: the words of the switch and the settings below say how it stands.
   const alerts = meta && onQuotaAlerts ? quotaAlertsState(meta) : null;
@@ -399,7 +400,15 @@ function Session({
                 value={current}
                 changed={!!meta?.preference?.overrides.some((o) => o.path === 'router.models')}
                 onChoose={(model) => {
-                  if (model && current && sameModel(model, current)) return;
+                  if (
+                    model &&
+                    current &&
+                    sameModel(model, current) &&
+                    (switchRequested ||
+                      !session ||
+                      (session.choice.model && sameModel(model, { ...session.choice, model: session.choice.model })))
+                  )
+                    return;
                   ask(model ? { model } : { followFile: true });
                 }}
               />

@@ -1842,7 +1842,8 @@ it('模型页面刷新一个 Agent：在途的旧读取不盖掉结果，同设�
   sync.dispose();
 });
 
-it('设备上的一个 Agent 重新检查过：模型页面重读它，别的 Agent 和选择器不动', async () => {
+it('设备上的 Agent 先后重新检查过：模型页面只重读查过的，选择器的目录合起来重读一次，已有的内容留着', async () => {
+  vi.useFakeTimers();
   const { queryClient, sync } = setup();
   const agents = (['claude', 'codex'] as const).map((agent) => ({
     agent,
@@ -1868,18 +1869,43 @@ it('设备上的一个 Agent 重新检查过：模型页面重读它，别的 Ag
   const stops = [
     watch('claude', queryKeys.deviceAgent(held.id, 'claude')),
     watch('codex', queryKeys.deviceAgent(held.id, 'codex')),
-    // It asks the device itself: read again for each check, it would go on for ever.
+    watch('versions', queryKeys.agentVersions(held.id)),
     watch('picker', ['agents', held.id, 'prj_1']),
     watch('prompts page', ['agents', held.id, null]),
+    watch('other device', ['agents', 'dev_other', null]),
   ];
-  const checked = agents.map((agent) =>
-    agent.agent === 'claude' ? { ...agent, checkedAt: '2026-12-22T06:00:00.000Z' } : agent,
-  );
-  sync.applyPush({ type: 'device.updated', device: { ...held, agents: checked } });
-  sync.applyPush({ type: 'device.updated', device: { ...held, agents: checked, online: false } });
-  await vi.waitFor(() => expect(queryClient.isFetching()).toBe(0));
+  const checked = (names: string[]) =>
+    agents.map((agent) => (names.includes(agent.agent) ? { ...agent, checkedAt: '2026-12-22T06:00:00.000Z' } : agent));
+  sync.applyPush({ type: 'device.updated', device: { ...held, agents: checked(['claude']) } });
+  sync.applyPush({ type: 'device.updated', device: { ...held, agents: checked(['claude']), online: false } });
+  await vi.advanceTimersByTimeAsync(100);
   expect(reads).toEqual(['claude']);
+  sync.applyPush({ type: 'device.updated', device: { ...held, agents: checked(['claude', 'codex']) } });
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(reads).toEqual(['claude', 'codex', 'picker', 'prompts page']);
+  // Nothing checked since: what else changes on the device reads nothing.
+  sync.applyPush({ type: 'device.updated', device: { ...held, agents: checked(['claude', 'codex']), online: false } });
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(reads).toHaveLength(4);
   for (const stop of stops) stop();
+  sync.dispose();
+  vi.useRealTimers();
+});
+
+it('选择器手动刷新的结果写进它自己的目录：在途的旧读取不盖掉它，别的项目不动', async () => {
+  const { queryClient, sync } = setup();
+  const own = queryKeys.agentDirectory('dev_1', 'prj_1');
+  const other = queryKeys.agentDirectory('dev_1', undefined);
+  queryClient.setQueryData(other, []);
+  const old = Promise.withResolvers<AgentEntry[]>();
+  const stop = new QueryObserver(queryClient, { queryKey: own, queryFn: () => old.promise }).subscribe(() => {});
+  const found = agentDirectory();
+  await sync.storeAgentDirectory('dev_1', 'prj_1', found);
+  old.resolve([]);
+  await vi.waitFor(() => expect(queryClient.isFetching()).toBe(0));
+  expect(queryClient.getQueryData(own)).toEqual(found);
+  expect(queryClient.getQueryData(other)).toEqual([]);
+  stop();
   sync.dispose();
 });
 

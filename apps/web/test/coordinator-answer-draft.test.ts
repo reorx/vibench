@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createAnswerStore } from '../src/lib/coordinator-answer-draft.ts';
-import { answersFor, panelQuestions, pick, skip, submission, write } from '../src/lib/coordinator-answers.ts';
+import { answersFor, comment, panelQuestions, pick, skip, submission, write } from '../src/lib/coordinator-answers.ts';
 import type { DraftStorage } from '../src/lib/question-draft.ts';
 import { decided, judging, question } from '../src/storybook/coordinator/build.ts';
 
@@ -37,6 +37,38 @@ const deferred = () => {
 const words = (error: unknown) => (error as Error).message;
 
 describe('面板草稿', () => {
+  it('取消选择只在本次页面保留，成功后回核对，最后一题清补充但保留改答', async () => {
+    const { area } = storage();
+    const store = createAnswerStore(() => area);
+    store.change('c', 10, () => ({ ...pick(skip(pick({}, 1, '是'), 3), 2, '否'), current: null, note: '补充' }));
+    store.setCancel('c', 10, { numbers: [2], reason: '过期', single: false });
+    expect(store.cancel('c', 20)).toBeUndefined();
+    expect(createAnswerStore(() => area).cancel('c', 10)).toBeUndefined();
+    await store.submit('c', 10, async () => {}, words, [2], false);
+    expect(store.cancel('c', 10)).toBeUndefined();
+    expect(store.draft('c', 10, first)).toEqual({ ...skip(pick({}, 1, '是'), 3), current: null, note: '补充' });
+    store.setCancel('c', 10, { numbers: [3], reason: '', single: true });
+    await store.submit('c', 10, async () => {}, words, [3], true);
+    expect(store.draft('c', 10, first)).toEqual(pick({}, 1, '是'));
+  });
+  it('标注和还没记下的字刷新后还在；坏掉的标注丢掉，答案留着', () => {
+    const { area, held } = storage();
+    const store = createAnswerStore(() => area);
+    const said = {
+      needless: true,
+      differs: null,
+      why: ' 原样 ',
+      writing: { why: undefined, preference: { text: '写到一半', use: 'all' as const } },
+    };
+    store.change('c', 10, () => comment(pick({}, 1, '是'), 1, said));
+    const kept = createAnswerStore(() => area).draft('c', 10, first)[1]!;
+    expect(kept.feedback).toEqual({ ...said, writing: { preference: said.writing.preference } });
+    const [key, text] = [...held][0]!;
+    const broken = JSON.parse(text);
+    broken[1].feedback = { needless: 1, differs: 'x', why: 3, writing: { why: { text: 'a', use: 'b' } } };
+    area.setItem(key, JSON.stringify(broken));
+    expect(createAnswerStore(() => area).draft('c', 10, first)[1]).toMatchObject({ option: '是', feedback: {} });
+  });
   it('旧版只有题号，新增整组补充与当前位置在刷新后保留', () => {
     const { area } = storage();
     area.setItem('vibench:coordinator-answers:c:10', JSON.stringify(pick({}, 1, '是')));

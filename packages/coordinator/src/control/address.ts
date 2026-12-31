@@ -1,4 +1,4 @@
-import { isDeputy } from '../components/deputy.ts';
+import { isProgramWorker } from '../components/deputy.ts';
 import { CoordinatorsError, type Tx } from '../host.ts';
 import type { WorkerRow } from '../schema.ts';
 import { validName } from '../workers/registry.ts';
@@ -30,5 +30,5 @@ export function addressee(tx: Tx, id: string, text: string, to?: string): Worker
   }
   const name = mentionedName(text);
   const worker = name === null ? undefined : workerRow(tx, id, name);
-  return worker && !isDeputy(worker) ? worker : null;
+  return worker && !isProgramWorker(worker) ? worker : null;
 }

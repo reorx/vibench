@@ -31,8 +31,8 @@ export function useScrollAnchor(
   /** Whether the follower keeps the column at its end now, also when the place was taken on its way there. */
   following: () => boolean,
   followPx = 24,
-  /** Told the marked element now first in view, at the end too; null when nothing is marked. */
-  onPlace?: (key: string | null) => void,
+  /** Numeric range covered by visible marks, including entries folded under one mark. */
+  onPlace?: (view: { from: number; to: number; atEnd: boolean }) => void,
   folded = false,
 ): {
   /** The next change of the content leaves this element where it is. */
@@ -57,7 +57,8 @@ export function useScrollAnchor(
     const element = scroll.current;
     if (!element) return;
     const before = place.current;
-    if (steady && before && !before.atEnd && !follows.current()) hold(element, before, element.scrollTop - before.scrolled);
+    if (steady && before && !before.atEnd && !follows.current())
+      hold(element, before, element.scrollTop - before.scrolled);
     const view = element.getBoundingClientRect();
     const { top, bottom } = view;
     const marks = marksNear(element, view, jumped);
@@ -79,7 +80,22 @@ export function useScrollAnchor(
           kept: kept && kept.getBoundingClientRect().top < bottom ? spot(kept) : null,
         }
       : null;
-    onPlace?.(at < 0 ? null : place.current!.key);
+    if (onPlace && first) {
+      let from = Infinity;
+      let to = 0;
+      for (let i = at < 0 ? marks.length - 1 : at; i >= 0 && i < marks.length; i++) {
+        const mark = marks[i]!;
+        if (mark.getBoundingClientRect().top >= bottom) break;
+        for (const seq of [mark.dataset.anchor, ...(mark.dataset.holds?.split(' ') ?? [])]) {
+          const n = Number(seq);
+          if (n > 0) {
+            from = Math.min(from, n);
+            to = Math.max(to, n);
+          }
+        }
+      }
+      if (to) onPlace({ from, to, atEnd: place.current!.atEnd || follows.current() });
+    }
   };
 
   useLayoutEffect(() => {

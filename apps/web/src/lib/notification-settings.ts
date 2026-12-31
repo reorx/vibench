@@ -29,7 +29,11 @@ export const NOTICE_TYPES = [
   { event: 'flag', name: 'Flag 挡住进展', when: '有件事挡住了工作，要你来处理' },
   { event: 'router_stopped', name: 'Coordinator 停下了', when: '它出错了，或者在等额度，自己继续不了' },
   { event: 'reply', name: '回复', when: 'Coordinator 或 Worker 回复了你说的话' },
-  { event: 'question_reminder', name: '还在等你', when: '问题或文件等了一阵还没处理，再提醒一次' },
+  {
+    event: 'question_reminder',
+    name: '还在等你',
+    when: '问题或文件等了一阵还没处理，所有 Coordinator 合成一条再提醒。休息时段不发',
+  },
 ] as const satisfies readonly { event: NoticeEvent; name: string; when: string }[];
 
 /** The settings with one type changed. */

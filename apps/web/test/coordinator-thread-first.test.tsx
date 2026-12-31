@@ -10,6 +10,7 @@ import { routes } from '@/app/routes.tsx';
 import { ThemeProvider } from '@/app/theme.tsx';
 import { forgetRedraws, redraws } from '@/lib/redraws.ts';
 import { flag, question, task, worker } from '@/storybook/coordinator/build.ts';
+import { keepOpen } from '@/storybook/rails.ts';
 import {
   answerDrafts,
   coordinatorDrafts,
@@ -48,6 +49,7 @@ afterEach(() => {
   queryClient.clear();
   coordinatorDrafts.clear();
   answerDrafts.clearAll();
+  keepOpen();
 });
 
 function world(threadHeld: boolean, archived: number) {
@@ -76,9 +78,9 @@ function world(threadHeld: boolean, archived: number) {
   return held;
 }
 
-const crd = () => document.querySelector<HTMLElement>('.crd')!;
-const left = () => document.querySelector<HTMLElement>('.crd > .left');
-const right = () => document.querySelector<HTMLElement>('.crd > .right');
+const crd = () => document.querySelector<HTMLElement>('.crd:not([data-kept-hidden] *)')!;
+const left = () => document.querySelector<HTMLElement>('.crd:not([data-kept-hidden] *) > .left');
+const right = () => document.querySelector<HTMLElement>('.crd:not([data-kept-hidden] *) > .right');
 const thread = () => document.querySelector<HTMLElement>('.th-scroll')!;
 const rows = () => [...right()!.querySelectorAll<HTMLElement>('.wrow')];
 
@@ -120,8 +122,8 @@ function atFirstThread<T>(look: () => T): Promise<T> {
 test('手机第一次画出 Thread 时只有它自己，随后补上两栏，内容完整', async () => {
   const first = atFirstThread(() => ({
     elements: mounted!.host.querySelectorAll('*').length,
-    composer: !!document.querySelector('.crd .composer textarea'),
-    head: !!document.querySelector('.crd .center > .head'),
+    composer: !!document.querySelector('.crd:not([data-kept-hidden] *) .composer textarea'),
+    head: !!document.querySelector('.crd:not([data-kept-hidden] *) .center > .head'),
     sides: [left(), right()].filter(Boolean).length,
   }));
   await open('', { archived: ARCHIVED });
@@ -209,7 +211,7 @@ test('补画两栏时 Thread 不动也不重画，正在写的话和焦点还在
   let anchor!: HTMLElement;
   const offset = () => anchor.getBoundingClientRect().top - thread().getBoundingClientRect().top;
   const first = atFirstThread(() => {
-    const input = document.querySelector<HTMLTextAreaElement>('.crd .composer textarea')!;
+    const input = document.querySelector<HTMLTextAreaElement>('.crd:not([data-kept-hidden] *) .composer textarea')!;
     input.focus();
     thread().scrollTop = 300;
     anchor = [...thread().querySelectorAll<HTMLElement>('[data-anchor]')].find(
@@ -238,6 +240,7 @@ test.each([
   ['手机', 390],
   ['桌面', 1440],
 ])('%s：视口外的归档 Worker 不排版，估的高度就是一行的高度，滚到时照常画', async (_, width) => {
+  keepOpen('workers');
   const { canvas } = await open('', { width, archived: ARCHIVED });
   await canvas.findByText(LAST_REPLY, undefined, LONG);
   await waitFor(() => expect(right()).not.toBeNull(), LONG);

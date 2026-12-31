@@ -311,8 +311,8 @@ describe('device performance', () => {
 });
 
 describe('connection constants', () => {
-  it('is at protocol version 58: Pi is an agent, and a file that is there can be replaced', () => {
-    expect(PROTOCOL_VERSION).toBe(58);
+  it('is at protocol version 59: devices report Codex inputs recorded in history', () => {
+    expect(PROTOCOL_VERSION).toBe(59);
     expect(ERROR_CODES).toContain('file_changed');
     expect(ERROR_CODES).toContain('mcp_not_connected');
     expect(fixture('hello').protocolVersion).toBe(PROTOCOL_VERSION);

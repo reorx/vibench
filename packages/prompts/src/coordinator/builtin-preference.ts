@@ -1,8 +1,5 @@
-/**
- * What the deputy runs on where the file has no `deputy`. Its judging was measured with the first only. Not in the
- * file below until the page has the switch of autopilot: who saves the file would find a key for nothing they can use.
- */
-export const BUILTIN_DEPUTY_MODELS = ['opus:high', 'fable:high', 'astra:high', 'gemini-neon:high', 'gemini-hydrogen:high'];
+/** Default choices when no deputy model was specified. */
+export const BUILTIN_DEPUTY_MODELS = ['opus:high'];
 
 /** In two parts, so that the file of the setup guide can say more under `coordinator`. */
 export const BUILTIN_PREFERENCE = {
@@ -13,6 +10,7 @@ export const BUILTIN_PREFERENCE = {
   worker_messages: true
 `,
   rest: `worker: { models: [sonnet, sol:medium, gemini-neon:medium, gemini-hydrogen:high] }
+deputy: { models: [${BUILTIN_DEPUTY_MODELS.join(', ')}] }
 roles:
   - name: plan
     description: Discuss and write the technical spec.
@@ -22,11 +20,6 @@ roles:
   - name: design
     description: Make visual designs, and write a spec if needed. Use this rather than plan when the work is mostly UI and not of the hardest kind.
     models: [opus:xhigh, astra:high, gemini-neon:high, gemini-hydrogen:high]
-  - name: advisor
-    description: Help with the Router's problems about the project and with decisions when needed.
-    models: [fable:high, astra:high, gemini-neon:high, gemini-hydrogen:high]
-    read_only: true
-    full_context: true
   - name: develop
     description: General code writing.
     models: [astra:medium, opus:high, sonnet:high, sol:high, gemini-neon:medium, gemini-hydrogen:high]

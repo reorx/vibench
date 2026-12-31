@@ -70,7 +70,7 @@ const checks: Check[] = [
     async run() {
       const state = await capacity();
       if (state === 'checking') throw Error('中转的名额读不到，申请的人看到的是「正在核对」');
-      return state === 'open' ? '还有名额' : '名额已满，申请会排队';
+      return state === 'open' ? '还有名额' : '名额已满，暂停新申请';
     },
   },
   {

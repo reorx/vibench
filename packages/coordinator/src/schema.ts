@@ -1,3 +1,4 @@
+import type { DayPart, Level, Manual } from './autopilot/day.ts';
 import type { WorktreeObservation } from '@vibench/protocol';
 import type { Preference } from './preference/schema.ts';
 import { and, isNotNull, isNull, sql } from 'drizzle-orm';
@@ -20,6 +21,8 @@ import type {
   NoticeSettlement,
   PageChecks,
   QuestionDeputy,
+  QuestionFeedback,
+  DeputyReview,
   ReminderStatus,
   ReviewState,
   RoleDefaults,
@@ -36,6 +39,40 @@ import type {
 // (K19): devices, users and sessions are the host's strings. Every key but the coordinator's own starts
 // with the coordinator's id; the worktrees' start with the repository, for they are of no one coordinator. The host generates the migrations from this file (phase 7); the package's
 // tests make their tables from it too (K23). Every write to these tables is in src/store.ts.
+
+/** One per host. Absence means defaults, including during the one-time import. */
+export const crdSettings = sqliteTable('crd_settings', {
+  id: integer('id').primaryKey(),
+  day: text('day', { mode: 'json' }).$type<DayPart[]>().notNull(),
+  deputyAlways: integer('deputy_always', { mode: 'boolean' }).notNull().default(false),
+  preferences: text('preferences').notNull().default(''),
+  preferencesBy: text('preferences_by', { mode: 'json' }).$type<{
+    by: 'user' | 'router';
+    coordinatorId: string | null;
+    at: string;
+  }>(),
+  /** The user's version of the deputy's system prompt (crd_deputy_prompts); null: Vibench's own. */
+  deputyPrompt: integer('deputy_prompt'),
+});
+
+/** Host-wide, append-only: every version of the deputy's system prompt there was, Vibench's own and the user's. */
+export const crdDeputyPrompts = sqliteTable('crd_deputy_prompts', {
+  n: integer('n').primaryKey(),
+  /** The template, before it is filled (packages/prompts/src/coordinator/deputy.ts). */
+  text: text('text').notNull(),
+  by: text('by').$type<'builtin' | 'user'>().notNull(),
+  at: text('at').notNull(),
+});
+
+/** Host-wide, append-only. The Question belongs to the Coordinator named in the same row. */
+export const crdDeputyPreferences = sqliteTable('crd_deputy_preferences', {
+  n: integer('n').primaryKey(),
+  text: text('text').notNull(),
+  by: text('by').$type<'user' | 'router'>().notNull(),
+  coordinatorId: text('coordinator_id'),
+  question: integer('question'),
+  at: text('at').notNull(),
+});
 
 export const crdCoordinators = sqliteTable(
   'crd_coordinators',
@@ -82,10 +119,9 @@ export const crdCoordinators = sqliteTable(
     fileCheckedAt: text('file_checked_at'),
     /** The quota alerts given and not over (clocks/quota-alert.ts); null: none. */
     quotaAlerted: text('quota_alerted', { mode: 'json' }).$type<AlertsInForce>(),
-    /** Autopilot is on since it was turned on or its minutes were changed, whichever came last; null: off. */
-    autopilotSince: text('autopilot_since'),
-    /** How many minutes a file waits for the user while autopilot is on; null: for ever. Kept while it is off. */
-    autopilotReviewMinutes: integer('autopilot_review_minutes').default(30),
+    autopilotLevel: text('autopilot_level').$type<Level>().notNull().default('off'),
+    autopilotManual: text('autopilot_manual', { mode: 'json' }).$type<Manual>(),
+    autopilotRun: text('autopilot_run', { mode: 'json' }).$type<{ entry: number; until: string }>(),
     /** The user muted its notices (notices.ts); null: not. Not check_muted_until, which keeps the Router from being asked. */
     noticeMute: text('notice_mute', { mode: 'json' }).$type<NoticeMute>(),
     /** Latest accepted reply that left no work outstanding. Never inferred from earlier history. */
@@ -140,6 +176,11 @@ export const crdRouterSessions = sqliteTable(
   ],
 );
 
+// SQLite matches partial indexes by expression. Keep their fixed predicates identical in DDL and reads.
+export const handBack = sql`kind = 'system.event' and json_extract(content, '$.event') = 'handed_back'`;
+export const reviewEntry = sql`(kind = 'user.message' or (kind = 'router.call' and json_extract(content, '$.tool') in ('request_review', 'withdraw_review')))`;
+export const unfinished = sql`status in ('todo', 'doing', 'submitted')`;
+
 export const crdEntries = sqliteTable(
   'crd_entries',
   {
@@ -193,6 +234,10 @@ export const crdEntries = sqliteTable(
   (table) => [
     primaryKey({ columns: [table.coordinatorId, table.seq] }),
     uniqueIndex('crd_entries_send').on(table.coordinatorId, table.sendId).where(isNotNull(table.sendId)),
+    index('crd_entries_hand_back').on(table.coordinatorId, table.seq).where(handBack),
+    index('crd_entries_review')
+      .on(table.coordinatorId, table.seq, table.links, table.rejected, table.held)
+      .where(reviewEntry),
     index('crd_entries_batch').on(table.coordinatorId, table.inBatch),
     index('crd_entries_by_batch').on(table.coordinatorId, table.byBatch),
     index('crd_entries_input').on(table.inputSession, table.inputId),
@@ -287,7 +332,7 @@ export const crdWorkers = sqliteTable(
     roleDescription: text('role_description'),
     roleInstructions: text('role_instructions'),
     cwd: text('cwd').notNull(),
-    /** The worktree its session was opened in (crd_worktrees.name; cwd is its path); null: in none that is recorded. */
+    /** Worktree name in this project. For other repositories use the opened use and cwd. */
     worktree: text('worktree'),
     agent: text('agent').$type<AgentChoice['agent']>().notNull(),
     provider: text('provider').$type<NonNullable<AgentChoice['provider']>>(),
@@ -352,6 +397,8 @@ export const crdWorkerSessions = sqliteTable(
      * (worker_settling): the first record of it for the Router to act on or reply to names them, once.
      */
     settlingRefused: text('settling_refused', { mode: 'json' }).$type<number[]>().notNull().default([]),
+    /** Of the deputy: the version of its system prompt this session started with (crd_deputy_prompts). */
+    prompt: integer('prompt'),
   },
   (t) => [
     primaryKey({ columns: [t.coordinatorId, t.name, t.n] }),
@@ -385,7 +432,10 @@ export const crdTasks = sqliteTable(
     checkMutedUntil: text('check_muted_until'),
     checkMuteReason: text('check_mute_reason'),
   },
-  (t) => [primaryKey({ columns: [t.coordinatorId, t.n] })],
+  (t) => [
+    primaryKey({ columns: [t.coordinatorId, t.n] }),
+    index('crd_tasks_unfinished').on(t.coordinatorId, t.n, t.status, t.checkMutedUntil).where(unfinished),
+  ],
 );
 export type TaskRow = typeof crdTasks.$inferSelect;
 
@@ -424,6 +474,9 @@ export const crdFlags = sqliteTable(
     impact: text('impact').notNull(),
     blocking: integer('blocking', { mode: 'boolean' }).notNull(),
     blockingSince: text('blocking_since'),
+    canActSince: text('can_act_since'),
+    shelvedEntry: integer('shelved_entry'),
+    shelvedAt: text('shelved_at'),
     state: text('state'),
     status: text('status').$type<'open' | 'closed'>().notNull(),
     statusSince: text('status_since').notNull(),
@@ -460,8 +513,9 @@ export const crdQuestions = sqliteTable(
     statusSince: text('status_since').notNull(),
     answer: text('answer', { mode: 'json' }).$type<Answer>(),
     answeredBy: text('answered_by'),
-    cancelledBy: text('cancelled_by').$type<'router' | 'system'>(),
+    cancelledBy: text('cancelled_by').$type<'router' | 'system' | 'user' | 'deputy'>(),
     cancelReason: text('cancel_reason'),
+    feedback: text('feedback', { mode: 'json' }).$type<QuestionFeedback>(),
     /** What the deputy made of it, kept once the user answers; null: it never had it. */
     deputy: text('deputy', { mode: 'json' }).$type<QuestionDeputy>(),
     createdAt: text('created_at').notNull(),
@@ -621,8 +675,9 @@ export const crdReviews = sqliteTable(
     requestEntry: integer('request_entry'),
     /** The seq of the entry that made it so. */
     stateEntry: integer('state_entry').notNull(),
-    /** The seq of the review_due that had work start on this version without the user; null: none did. */
+    /** The seq of the file_reviewed that had work start on this version without the user; null: none did. */
     dueEntry: integer('due_entry'),
+    deputy: text('deputy', { mode: 'json' }).$type<DeputyReview>(),
   },
   (t) => [
     primaryKey({ columns: [t.coordinatorId, t.n] }),
@@ -662,7 +717,7 @@ export const crdWorktrees = sqliteTable(
   'crd_worktrees',
   {
     deviceId: text('device_id').notNull(),
-    /** The directory of the Coordinators it is for (crd_coordinators.cwd). */
+    /** The repository root on this device, possibly outside the Coordinator's project. */
     repoPath: text('repo_path').notNull(),
     name: text('name').notNull(),
     /** Who made it, or brought it back last: a Coordinator, and `router` or the name of a Worker of it. */

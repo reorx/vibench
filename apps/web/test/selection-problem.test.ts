@@ -1,14 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentEntry, AgentSelection, ProtocolError } from '../src/lib/api/types.ts';
-import { BUILT_IN_EXECUTION } from '../src/lib/agent-picker.ts';
+import { BUILT_IN_EXECUTION, defaultExecution, missingModel } from '../src/lib/agent-picker.ts';
+import { missing } from '../src/lib/coordinator-models.ts';
 import { selectionIssue, selectionProblem } from '../src/lib/selection-problem.ts';
 import { agentDirectory, piEntry, piMissing } from '../src/storybook/fixtures.ts';
 
 // Why a choice of agent, model and effort cannot start on the device (ri-tcc-explore 第 2、3 节). A
 // failed check of the device's model directory comes back stale with an error: the error is said
 // first, what it is and on which device (text), and what to do (hint), so that a timeout or a
-// privacy prompt is no longer read as 设备离线. Stale alone only means the model directory is more
-// than a minute old. The picker shows the hint; the places that repeat the problem (不能启动：…, a
+// privacy prompt is no longer read as 设备离线. Stale alone is an older "yes" that is being checked
+// again: a choice goes by it, as the server's start does. The picker shows the hint; the places that repeat the problem (不能启动：…, a
 // folded follow-up row, a dialog's status line) only say what it is (selectionProblem).
 
 const opus: AgentSelection = { agent: 'claude', model: 'claude-opus-5-5', effort: 'high' };
@@ -135,13 +136,31 @@ describe('在等隐私授权（privacy_pending）和被拒绝（privacy_denied�
   });
 });
 
-describe('stale 只剩「模型目录旧了」一个意思，界面上不单说「目录」', () => {
-  it('只是旧了（stale，没有 error）：模型目录已过期，不说设备离线', () => {
-    const entries = agentDirectory().map((entry) => ({ ...entry, stale: true }));
-    const problem = selectionProblem(entries, opus, { device: 'Atlas' })!;
-    expect(problem).toContain('模型目录已过期');
-    expect(problem).not.toContain('离线');
-    expect(problem).not.toMatch(/(?<!模型)目录/);
+describe('只有 stale：上次能用，正在后台重查，照上次的判断', () => {
+  const older = agentDirectory().map((entry) => ({ ...entry, stale: true }));
+  const unheard = { agent: 'claude', model: 'claude-opus-5-6', effort: 'high' } as const;
+
+  it('选的模型在旧的模型目录里：不拦', () => {
+    expect(selectionIssue(older, opus)).toBeUndefined();
+  });
+
+  it('旧而有错：照旧拦并说原因', () => {
+    expect(selectionProblem(failed(pending), opus)).toContain('设备在等你允许 vibench 访问');
+  });
+
+  it('选的模型不在旧的里：正在核对，不说没有；可以自己刷新', () => {
+    expect(selectionIssue(older, unheard)).toMatchObject({ text: '正在核对这个模型…', recheck: true });
+    expect(missingModel(older, unheard)).toBe(false);
+    expect(missing(unheard, older)).toBe(false);
+    // Checked now, it is not there.
+    expect(selectionProblem(agentDirectory(), unheard)).toMatch(/^所选模型不可用/);
+    expect(missingModel(agentDirectory(), unheard)).toBe(true);
+    expect(missing(unheard, agentDirectory())).toBe(true);
+  });
+
+  it('新 Issue 没选过时沿用上次的选择：核对完之前不换成别的', () => {
+    expect(defaultExecution(undefined, older, unheard)).toMatchObject(unheard);
+    expect(defaultExecution(undefined, agentDirectory(), unheard)).toEqual(BUILT_IN_EXECUTION);
   });
 
   it('读不到模型目录：说是哪台设备的模型目录', () => {
@@ -153,9 +172,8 @@ describe('stale 只剩「模型目录旧了」一个意思，界面上不单说�
 });
 
 describe('哪些问题可以刷新模型目录', () => {
-  it('设备的模型目录出了问题（出错、旧了）：recheck', () => {
+  it('设备的模型目录出了问题：recheck', () => {
     expect(selectionIssue(failed(pending), opus)?.recheck).toBe(true);
-    expect(selectionIssue(agentDirectory().map((entry) => ({ ...entry, stale: true })), opus)?.recheck).toBe(true);
   });
 
   it('选择本身的问题和 Claude 保护暂停：不用刷新', () => {

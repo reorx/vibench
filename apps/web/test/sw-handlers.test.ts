@@ -1,10 +1,10 @@
-import { PUSH_FIXTURE_HOST_ID, pushEnvelopes } from '@vibench/connection/fixtures/push';
+import { PUSH_FIXTURE_HOST_ID, applePush, pushEnvelopes } from '@vibench/connection/fixtures/push';
 import { API_VERSION } from '@vibench/connection/version';
-import { describe, expect, it } from 'vitest';
-import { noticeEntryUrl } from '../src/lib/notice-intent.ts';
-import { GENERIC_TEXT, type NoticeOwner } from '../src/lib/push-notice.ts';
+import { describe, expect, it, vi } from 'vitest';
+import { clickEntry, noticeEntryUrl } from '../src/lib/notice-intent.ts';
+import { GENERIC_TEXT, LOCAL_OWNER, type NoticeOwner } from '../src/lib/push-notice.ts';
 import oldPushes from './fixtures/old-pushes.json' with { type: 'json' };
-import { onNotificationClick, onPush, type NotificationTarget, type WindowClients } from '../sw/handlers.ts';
+import { onNotificationClick, onPush, pushData, type NotificationTarget, type WindowClients } from '../sw/handlers.ts';
 
 // The service worker's two handlers (kb/plans/2026-10-29-hosted-pwa-relay/hosted-push.md「SW、点击与多标签」):
 // every push shows a notification, read against this page's notifications' owner as IndexedDB has it
@@ -52,6 +52,106 @@ function owner(...answers: Array<NoticeOwner | null | Error>) {
 }
 
 describe('收到推送', () => {
+  it('所有种类的文字、tag 和点击入口不变，只有声明式事件需要 navigate', async () => {
+    for (const data of Object.values(pushEnvelopes)) {
+      const current = data.hostId ? HOSTED : LOCAL_OWNER;
+      const target = registration();
+      await onPush(text(data), target, owner(current), NOW);
+      const original = target.shown[0]!;
+      const notification = { ...applePush.notification, data, navigate: 'https://other.test/' };
+      await onPush(pushData({ data: null, notification }, ORIGIN), target, owner(current), NOW);
+      await onPush(pushData({ data: text({ ...applePush, notification }) }, ORIGIN), target, owner(current), NOW);
+      expect(original.options).not.toHaveProperty('navigate');
+      expect(target.shown[1]).toEqual({
+        ...original,
+        options: { ...original.options, navigate: ORIGIN + clickEntry(original.options.data, current) },
+      });
+      expect(target.shown[2]).toEqual(original);
+    }
+  });
+
+  it('版本不同时只有声明式推送可以用核对过的本站入口，不能借地址绕过归属和通知开关', async () => {
+    for (const { notification } of oldPushes.declarative) {
+      const { navigate, data } = notification;
+      const check = async (url: string | undefined, current = HOSTED, hostId = data.hostId) => {
+        const target = registration();
+        const event = { data: null, notification: { navigate: url, data: { ...data, hostId } } };
+        await onPush(pushData(event, ORIGIN), target, owner(current), NOW, async () => data.apiVersion - 1);
+        expect(target.shown).toHaveLength(1);
+        return target.shown[0]!.options;
+      };
+      for (const url of [
+        undefined,
+        'bad',
+        ORIGIN + '/',
+        navigate.replace(ORIGIN, 'https://other.test'),
+        navigate.replace('/notification', '/login'),
+        navigate + '&question=3',
+        navigate + '#other',
+        navigate.replace(PUSH_FIXTURE_HOST_ID, OTHER_HOST),
+        navigate.replace(`version=${data.apiVersion}`, `version=${data.apiVersion + 1}`),
+      ])
+        expect(await check(url)).toMatchObject({ navigate: ORIGIN + '/' });
+      expect(await check(navigate, { ...HOSTED, notificationEnabled: false })).toMatchObject({
+        navigate: ORIGIN + '/',
+      });
+      expect(await check(navigate, HOSTED, OTHER_HOST)).toMatchObject({ navigate: ORIGIN + '/' });
+      expect(await check(navigate)).toMatchObject({ body: GENERIC_TEXT.body, navigate });
+    }
+  });
+
+  it('两个字段都有时优先读事件正文，点开时仍校验主机', async () => {
+    const target = registration();
+    const data = text({ ...pushEnvelopes.hostedTest, hostId: OTHER_HOST });
+    await onPush(pushData({ data, notification: applePush.notification }, ORIGIN), target, owner(HOSTED), NOW);
+    expect(target.shown[0]?.options).toMatchObject({
+      body: '这条通知来自之前的主机。',
+      navigate: ORIGIN + noticeEntryUrl({ host: OTHER_HOST }),
+    });
+  });
+
+  it('声明式推送读不到归属时也给出通用通知和本站首页', async () => {
+    const target = registration();
+    const data = pushData({ data: null, notification: applePush.notification }, ORIGIN);
+    await onPush(data, target, owner(new Error('storage')), NOW);
+    expect(target.shown).toMatchObject([
+      {
+        title: GENERIC_TEXT.title,
+        options: { body: GENERIC_TEXT.body, navigate: ORIGIN + '/' },
+      },
+    ]);
+  });
+
+  it.each(['owner', 'servedApi'])('%s 卡住：5 秒后弹一条通用通知，迟到的结果不重复弹', async (which) => {
+    vi.useFakeTimers();
+    try {
+      const target = registration();
+      const gate = Promise.withResolvers<void>();
+      const pending = onPush(
+        text(pushEnvelopes.hostedAttention),
+        target,
+        async () => {
+          if (which === 'owner') await gate.promise;
+          return HOSTED;
+        },
+        NOW,
+        async () => {
+          if (which === 'servedApi') await gate.promise;
+          return API_VERSION;
+        },
+      );
+      await vi.advanceTimersByTimeAsync(4999);
+      expect(target.shown).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(target.shown).toMatchObject([{ title: GENERIC_TEXT.title, options: { body: GENERIC_TEXT.body } }]);
+      gate.resolve();
+      await pending;
+      expect(target.shown).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('托管页面收到配对主机的提问：照卡片的说法，tag 按主机和 Issue，data 是固定的四项', async () => {
     const target = registration();
     await onPush(text(pushEnvelopes.hostedAttention), target, owner(HOSTED), NOW);

@@ -1,11 +1,12 @@
-import { Pause } from 'lucide-react';
+import { Check, Pause } from 'lucide-react';
 import { createContext, Fragment, type MouseEvent, useContext } from 'react';
 import { namedArtifact, storedArtifact } from '@/lib/coordinator-artifacts.ts';
 import { type PastReviews, requestedFiles, reviewRows } from '@/lib/coordinator-reviews.ts';
-import type { ThreadEntry } from '@/lib/coordinator-thread.ts';
+import { onlyRead, type ThreadEntry } from '@/lib/coordinator-thread.ts';
 import { bunchOf, requestWords } from '@/lib/report-kinds.ts';
 import { KindIcon } from './Artifacts.tsx';
 import { CancelButton } from './CancelMessage.tsx';
+import { SendNowButton } from './InterruptRouter.tsx';
 import { Artifacts } from './parts.tsx';
 import { ReviewIcon } from './ReviewIcon.tsx';
 import { ThreadToday, When } from './thread-time.tsx';
@@ -13,7 +14,7 @@ import './review.css';
 
 // Reviews in the Thread (kb/docs/coordinator/ui/02-work.md「审阅一个文件」): where the Router asked stands a card with
 // how each file stands now, and what the user did after stays readable on it once it asked again. The user's own
-// messages are bubbles (ThreadColumn.tsx); a file shelved without a word is a line.
+// messages are bubbles (ThreadColumn.tsx); Read and shelving without a word get a line.
 
 /** What the requests before the one that stands came to, and whether the Coordinator ended. */
 export const Requested = createContext<{ past: PastReviews; ended: boolean }>({ past: {}, ended: false });
@@ -87,13 +88,21 @@ export function ReviewCard({ entry }: { entry: ThreadEntry }) {
 }
 
 /** 「你搁置了 A8-1 分页的设计」. */
-export function ShelvedLine({ entry }: { entry: ThreadEntry & { kind: 'user.message' } }) {
+export function ReviewLine({ entry }: { entry: ThreadEntry & { kind: 'user.message' } }) {
   const { list, open } = useContext(Artifacts);
+  const read = onlyRead(entry);
+  const Icon = read ? Check : Pause;
   return (
     <p className="th-sys rv-line">
-      <Pause size={15} aria-hidden />
+      <Icon size={15} aria-hidden />
       <span>
-        你搁置了{' '}
+        {entry.content.shelved
+          ? entry.content.shelved.on
+            ? `你搁置了 ${entry.content.shelved.flag} ${entry.content.shelved.title}`
+            : `你取消搁置了 ${entry.content.shelved.flag}`
+          : read
+            ? '你看过了 '
+            : '你搁置了 '}
         {(entry.content.review ?? []).map(({ artifact: id }, index) => {
           const artifact = storedArtifact(id, list);
           return (
@@ -111,6 +120,7 @@ export function ShelvedLine({ entry }: { entry: ThreadEntry & { kind: 'user.mess
           );
         })}
         <CancelButton entry={entry} place="thread" />
+        {read && <SendNowButton entry={entry} />}
       </span>
       <When at={entry.at} />
     </p>

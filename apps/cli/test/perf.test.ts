@@ -14,6 +14,17 @@ it('counts directly recorded pauses from 400 ms even without a waiting request',
   expect(render([data])).toContain('即使没有请求在等待，Server 直接记录的停顿也算在内。');
 });
 
+it('没有完整分钟时不从旧日志重复计数，终端和报告都列覆盖范围', () => {
+  const hit = { at: 500, kind: 'stallHit' as const, source: 'server' as const, v: '1.8.0', ms: 460 };
+  const lines = [{ at: 500, message: 'main thread stalled', fields: { ms: 460, work: [] } }];
+  const data = aggregate([hit], lines, 0, 1000);
+  expect(data.slow).toEqual([]);
+  expect(JSON.parse(output(data, '', [], true)).coverage).toMatchObject({ stalls: 1, minutes: 0, hours: 0 });
+  expect(data.targets[0]!.missed).toBeNull();
+  for (const result of [output(data, '', [], false), output(data, 'compare', [], false), render([data])])
+    expect(result).toContain('超标停顿 1 次，覆盖 0 分钟');
+});
+
 it('never renders user fields in any format (seed 253)', () => {
   let seed = 253;
   for (let i = 0; i < 40; i++) {

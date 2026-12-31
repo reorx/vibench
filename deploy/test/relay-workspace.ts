@@ -1,5 +1,24 @@
 // For the tests that run the real analysis of the relay's package (deploy/hosted/relay-changes.ts) in a throwaway
 // repository: deploy-all-fixture.ts and release-prepare.test.ts.
+import { createRequire } from 'node:module';
+import { relative } from 'node:path';
+import { write } from './release-fixture.ts';
+
+const playwright = createRequire(
+  createRequire(new URL('../../apps/e2e/package.json', import.meta.url)).resolve('playwright/package.json'),
+);
+const version = playwright('playwright-core/package.json').version;
+
+/** Real Playwright paths in an empty cache, with stand-ins for the executables. */
+export function browsers(cache: string) {
+  const { registry, registryDirectory } = playwright('playwright-core/lib/coreBundle').registry;
+  for (const name of ['chromium', 'chromium-headless-shell', 'webkit']) {
+    const path = relative(registryDirectory, registry.findExecutable(name).executablePath());
+    write(cache, path, '', 0o755);
+  }
+  return cache;
+}
+
 /**
  * A small workspace shaped like the real one, for the relay's analysis: the relay imports one file of
  * packages/connection, a constant of version.ts (the real relay does not; here it shows that only what the bundle
@@ -72,7 +91,15 @@ importers:
         specifier: ^4.6.5
         version: 4.6.5
 
+  apps/e2e:
+    devDependencies:
+      playwright:
+        version: ${version}
+
   apps/web:
+    devDependencies:
+      playwright:
+        version: ${version}
     dependencies:
       left-pad:
         specifier: ^1.3.0
@@ -114,6 +141,10 @@ packages:
     resolution: {integrity: sha512-e}
 
 snapshots:
+
+  playwright@${version}:
+    dependencies:
+      playwright-core: ${version}
 
   '@types/node@26.6.3': {}
 

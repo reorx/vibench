@@ -8,6 +8,10 @@ import { waitFor, within } from 'storybook/test';
 import { paths } from '@/app/paths.ts';
 import { routes } from '@/app/routes.tsx';
 import { ThemeProvider } from '@/app/theme.tsx';
+import type { DeckAttentionResponse } from '@/lib/api/types.ts';
+import { workerDraftKey } from '@/lib/coordinator-draft.ts';
+import { queryKeys } from '@/lib/query-keys.ts';
+import { RECENT_KEY } from '@/lib/recent-coordinators.ts';
 import { forgetRedraws, redraws } from '@/lib/redraws.ts';
 import {
   idle,
@@ -102,8 +106,11 @@ function world(alreadyRead: boolean) {
   return held;
 }
 
-async function app(url: string, alreadyRead: boolean) {
-  await page.viewport(1440, 900);
+async function mount(url: string, alreadyRead: boolean, phone = false, state?: object) {
+  if (phone) await page.viewport(390, 844);
+  else await page.viewport(1440, 900);
+  // Another test's visits would draw whole pages in the background during these counts.
+  localStorage.removeItem(RECENT_KEY);
   server.reset(world(alreadyRead));
   openVersions();
   stream.start();
@@ -115,12 +122,62 @@ async function app(url: string, alreadyRead: boolean) {
   root.render(
     <QueryClientProvider client={queryClient}>
       <ThemeProvider>
-        <RouterProvider router={createMemoryRouter(routes, { initialEntries: [url] })} />
+        <RouterProvider
+          router={createMemoryRouter(routes, { initialEntries: [state ? { pathname: url, state } : url] })}
+        />
       </ThemeProvider>
     </QueryClientProvider>,
   );
-  const canvas = within(host);
+  return within(host);
+}
+
+async function app(url: string, alreadyRead: boolean) {
+  const canvas = await mount(url, alreadyRead);
   return { canvas, thread: within(await canvas.findByRole('main', { name: 'Thread' }, LONG)) };
+}
+
+for (const name of ['CoordinatorRow', 'PhoneRow']) {
+  test(`${name}：别处改名只重画改名的行，没变化的推送不重画任何行`, async () => {
+    const phone = name === 'PhoneRow';
+    await mount(phone ? paths.coordinators() : paths.coordinator(ID), true, phone);
+    const label = () => document.querySelector('[data-key="c-search"] .sb-hit .nm')?.textContent;
+    await expect.poll(label, LONG).toBeTruthy();
+    await expect.poll(() => queryClient.isFetching(), LONG).toBe(0);
+    await startCounting();
+    playCoordinator(server, 'c-search', (demo) => ({ ...demo, work: { ...demo.work, title: '搜索二期' } }));
+    await expect.poll(label, LONG).toBe('搜索二期');
+    await settled();
+    expect.soft(redraws(name)).toEqual(['c-search']);
+    expect.soft(redraws('RowLink')).toEqual(['c-search']);
+    forgetRedraws();
+    playCoordinator(server, 'c-search', (demo) => demo);
+    await settled();
+    await expect.poll(() => queryClient.isFetching(), LONG).toBe(0);
+    await settled();
+    expect(redraws(name)).toEqual([]);
+    expect(redraws('RowLink')).toEqual([]);
+  });
+}
+
+for (const next of [false, true]) {
+  test(`手机工作页：待办里改名的 Coordinator ${next ? '是下一件，更新名字' : '不在本轮，整页不重画'}`, async () => {
+    const round = { current: 'c-search:done', remaining: next ? ['c-proc:'] : [], skipped: [] };
+    await mount(paths.coordinator('c-search'), true, true, { round });
+    const label = () => document.querySelector('.mob-next-go b')?.textContent;
+    await expect.poll(label, LONG).toBeTruthy();
+    await expect.poll(() => sync.coordinators.detail('c-search')?.detail.readSeq, LONG).toBeTypeOf('number');
+    await expect.poll(() => queryClient.isFetching(), LONG).toBe(0);
+    await startCounting();
+    playCoordinator(server, 'c-proc', (demo) => ({ ...demo, work: { ...demo.work, title: '新的进程管理' } }));
+    const updated = () =>
+      queryClient
+        .getQueryData<DeckAttentionResponse>(queryKeys.deck.attention(null))
+        ?.rows.some((row) => row.coordinatorTitle === '新的进程管理');
+    await expect.poll(updated, LONG).toBe(true);
+    await settled();
+    if (next) expect(label()).toBe('新的进程管理');
+    else expect(redraws('Opened')).toEqual([]);
+  });
 }
 
 /** The long Thread opened, read in and drawn; the counts start from here. */
@@ -143,8 +200,78 @@ const counts = () => ({
 const earlier = () => redraws('ThreadPiece').filter((key) => /^b\d+$/.test(key) && key !== `b${LAST}`);
 const NONE = { Opened: [], ThreadPiece: [], Rich: [] };
 
+for (const phone of [false, true]) {
+  test(`${phone ? '手机' : '桌面'}输入第二个字时，样式重算不遍历整条 Thread`, async () => {
+    const canvas = await mount(paths.coordinator(ID), true, phone);
+    const input = await canvas.findByRole<HTMLTextAreaElement>('textbox', { name: ROUTER }, LONG);
+    input.focus();
+    await insert('甲');
+    if (phone) await expect.poll(() => document.querySelector('.ph-space'), LONG).toBeNull();
+    await expect.poll(() => queryClient.isFetching(), LONG).toBe(0);
+    // A slow connection can show the line briefly. Even after it disappears Chromium
+    // remembers that a descendant's style depended on body:has(...).
+    const line = document.createElement('div');
+    line.className = 'connection-line';
+    document.body.append(line);
+    void getComputedStyle(line).display;
+    line.remove();
+    await startCounting();
+    const client = cdp() as unknown as {
+      send: (method: string, params?: object) => Promise<unknown>;
+      on: (name: string, listener: (event: TraceBatch) => void) => void;
+      off: (name: string, listener: (event: TraceBatch) => void) => void;
+    };
+    // Tracing also sees other tests' frames. Only this file's document contains the Thread being typed in.
+    type Frame = { frame: { id: string; url: string }; childFrames?: Frame[] };
+    const { frameTree } = (await client.send('Page.getFrameTree')) as { frameTree: Frame };
+    const here = [frameTree, ...(frameTree.childFrames ?? [])].find(({ frame }) => frame.url === location.href);
+    expect(here).toBeDefined();
+    type TraceBatch = {
+      value: { name: string; args: { data?: { frame?: string; nodeName?: string; reason?: string } } }[];
+    };
+    const invalidated: string[] = [];
+    let traced = false;
+    const collect = ({ value }: TraceBatch) => {
+      for (const event of value) {
+        const data = event.args.data;
+        if (data?.frame !== here!.frame.id) continue;
+        if (event.name === 'StyleRecalcInvalidationTracking') traced = true;
+        if (
+          event.name === 'StyleInvalidatorInvalidationTracking' &&
+          data?.reason === 'Invalidation set invalidates subtree' &&
+          data.nodeName
+        )
+          invalidated.push(data.nodeName);
+      }
+    };
+    const done = Promise.withResolvers<void>();
+    const finish = () => done.resolve();
+    client.on('Tracing.dataCollected', collect);
+    client.on('Tracing.tracingComplete', finish);
+    try {
+      await client.send('Tracing.start', {
+        transferMode: 'ReportEvents',
+        categories: 'devtools.timeline,disabled-by-default-devtools.timeline.invalidationTracking',
+      });
+      await insert('乙');
+      await settled();
+    } finally {
+      await client.send('Tracing.end');
+      await done.promise;
+      client.off('Tracing.dataCollected', collect);
+      client.off('Tracing.tracingComplete', finish);
+    }
+    expect(input.value).toBe('甲乙');
+    expect(redraws('ThreadPiece')).toEqual([]);
+    expect(traced).toBe(true);
+    expect(invalidated).not.toContainEqual(expect.stringMatching(/^(BODY|MAIN)\b/));
+  });
+}
+
 test('在 Coordinator、Worker 的输入框和回答面板里打字，别的 Coordinator 的推送、右栏会话来一条输出、时钟走 30 秒：Thread 不重画', async () => {
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  coordinatorDrafts.edit(ID, '甲');
+  coordinatorDrafts.edit(workerDraftKey(ID, WORKER), '乙');
   const { canvas, thread } = await opened({
     url: `${paths.coordinator(ID, { target: { kind: 'question', n: 1 } })}&worker=${WORKER}`,
     alreadyRead: true,
@@ -156,7 +283,8 @@ test('在 Coordinator、Worker 的输入框和回答面板里打字，别的 Coo
   router.focus();
   await startCounting();
   await insert('x');
-  await expect.poll(() => router.value).toBe('x');
+  await expect.poll(() => router.value).toBe('x甲');
+  expect(coordinatorDrafts.get(ID).text).toBe('x甲');
   await settled();
   expect.soft(counts(), 'Coordinator 的输入框').toEqual(NONE);
 
@@ -164,7 +292,8 @@ test('在 Coordinator、Worker 的输入框和回答面板里打字，别的 Coo
   words.focus();
   await startCounting();
   await insert('y');
-  await expect.poll(() => words.value).toBe('y');
+  await expect.poll(() => words.value).toBe('y乙');
+  expect(coordinatorDrafts.get(workerDraftKey(ID, WORKER)).text).toBe('y乙');
   await settled();
   expect.soft(counts(), 'Worker 的输入框').toEqual(NONE);
 
@@ -183,8 +312,7 @@ test('在 Coordinator、Worker 的输入框和回答面板里打字，别的 Coo
   });
   await within(canvas.getByRole('complementary', { name: 'Workers' })).findByText('还在写', undefined, LONG);
   await settled();
-  expect.soft(counts().ThreadPiece, '右栏会话的输出').toEqual([]);
-  expect.soft(counts().Rich, '右栏会话的输出').toEqual([]);
+  expect.soft(counts(), '右栏会话的输出只更新会话区').toEqual(NONE);
 
   // The page itself may follow the answer as it is written down; the Thread does not.
   const panel = within(canvas.getByRole('region', { name: '回答问题' }));
@@ -215,11 +343,26 @@ test('在 Coordinator、Worker 的输入框和回答面板里打字，别的 Coo
   for (const shown of ['always', null]) {
     forgetRedraws();
     always.click();
-    await expect.poll(() => document.querySelector('.crd')?.getAttribute('data-times') ?? null).toBe(shown);
+    await expect.poll(() => document.querySelector('[data-times]')?.getAttribute('data-times') ?? null).toBe(shown);
     await settled();
     expect.soft(counts().ThreadPiece, `总是显示时间 ${shown}`).toEqual([]);
     expect.soft(counts().Rich, `总是显示时间 ${shown}`).toEqual([]);
   }
+});
+
+test('选一条自己的消息、一条 Coordinator 的回复来回复：只有这两个 ↩ 变，块和 Markdown 不重画', async () => {
+  const { thread } = await opened({ alreadyRead: true });
+  const own = thread.getAllByRole('button', { name: '回复自己的这条消息' }).at(-1)!;
+  const reply = thread.getAllByRole('button', { name: '回复 Coordinator 的这条回复' }).at(-1)!;
+  for (const button of [own, reply]) {
+    await startCounting();
+    button.click();
+    await waitFor(() => expect(button).toHaveAttribute('aria-pressed', 'true'), LONG);
+    await settled();
+    expect.soft(counts().ThreadPiece).toEqual([]);
+    expect.soft(counts().Rich).toEqual([]);
+  }
+  expect(own).toHaveAttribute('aria-pressed', 'false');
 });
 
 test('来一条新记录只画它所在的块；状态、新开的 Worker、收起调用细节、展开全文照常更新', async () => {
@@ -334,4 +477,61 @@ test('来一条内容没变的推送和随后的读取：整页、Thread 的块�
   } finally {
     sync.coordinators.observe(undefined);
   }
+});
+
+test('排着的互发消息增加，只重画队尾，不收走正在读的消息', async () => {
+  const { thread } = await opened();
+  const append = (count: number) =>
+    playCoordinator(server, ID, (demo) => {
+      const at = new Date(demo.now.getTime() + 1000).toISOString();
+      // After the batch was taken. At the very same millisecond its placement (block.after) changes.
+      const first = demo.work.entries.at(-1)!.seq + 1;
+      const lines = Array.from({ length: count }, (_, i) =>
+        workerMessage(first + i, at, { id: 'as_a', who: 'a', n: 1 }, 1, '第 ' + (first + i) + ' 条\n补充说明', {
+          id: 'as_b',
+          who: 'b',
+          n: 1,
+        }),
+      );
+      return { ...demo, work: { ...demo.work, entries: [...demo.work.entries, ...lines] } };
+    });
+  append(9);
+  await thread.findByText('中间还有 3 条消息', undefined, LONG);
+  const reading = document.querySelectorAll<HTMLElement>('.peer-line .words')[3]!;
+  reading.click();
+  await waitFor(() => expect(reading.getAttribute('aria-expanded')).toBe('true'));
+  await startCounting();
+  append(1);
+  await waitFor(() => expect(document.querySelectorAll('.peer-line')).toHaveLength(7), LONG);
+  expect(document.querySelector('.peer-line.open')?.textContent).toContain(reading.textContent);
+  expect(new Set(redraws('ThreadPiece'))).toEqual(new Set(['queued']));
+});
+
+test('换地址、打字、时钟走 30 秒，后台页不重画，不报已读或正在看', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  await opened({ alreadyRead: true });
+  const old = document.querySelector('.th-scroll')!;
+  document.querySelector<HTMLAnchorElement>('[data-key="c-search"] .sb-hit')!.click();
+  await expect.poll(() => old.closest('[data-kept-hidden]') !== null, LONG).toBe(true);
+  const field = () => document.querySelector<HTMLTextAreaElement>('.center textarea:not([data-kept-hidden] *)');
+  await expect.poll(field, LONG).toBeTruthy();
+  await expect.poll(() => queryClient.isFetching(), LONG).toBe(0);
+  const read = vi.spyOn(server.api, 'markCoordinatorRead');
+  const active = vi.spyOn(server.api, 'markCoordinatorActive');
+  await startCounting();
+  field()!.focus();
+  await insert('字');
+  await settled();
+  vi.advanceTimersByTime(30_000);
+  await settled();
+  document.querySelector<HTMLAnchorElement>('[data-key="c-proc"] .sb-hit')!.click();
+  await expect
+    .poll(() => document.querySelector('[data-key="c-proc"] [aria-current="page"]') !== null, LONG)
+    .toBe(true);
+  await settled();
+  expect(redraws('Opened')).not.toContain(ID);
+  expect(old.isConnected).toBe(true);
+  for (const mark of [read, active]) expect(mark.mock.calls.some(([id]) => id === ID)).toBe(false);
+  read.mockRestore();
+  active.mockRestore();
 });

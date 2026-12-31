@@ -1,3 +1,4 @@
+import { configureAdvisor } from './support/advisor.ts';
 import { expect, it } from '@vibench/test-kit';
 import { claude, type NativeEvent } from '@vibench/sessions/testing';
 import type { AgentCatalog } from '../src/host.ts';
@@ -86,8 +87,17 @@ it.each([
   ['over the limit goes on in a new one', 400_001, ['tokens', null]],
 ])('a Worker on Pi that reads the whole Thread %s', async (_, used, ended) => {
   const { w, id, router } = await world();
-  const opened = w.call(id, 'open_worker', { name: 'reader', role: 'advisor', model: 'pi/opus:high', message: 'Read it.' });
-  expect(opened).toMatchObject({ ok: true, text: expect.stringContaining('Pi follows the read-only request through instructions only') });
+  configureAdvisor(w, id);
+  const opened = w.call(id, 'open_worker', {
+    name: 'reader',
+    role: 'advisor',
+    model: 'pi/opus:high',
+    message: 'Read it.',
+  });
+  expect(opened).toMatchObject({
+    ok: true,
+    text: expect.stringContaining('Pi follows the read-only request through instructions only'),
+  });
   await w.settle();
   const reader = () => w.coordinators.worker(id, 'reader')!;
   const first = reader().sessions[0]!.sessionId;
@@ -131,7 +141,8 @@ it.each([
 
 it('opens what was asked for: Pi by its name, Claude Code for a name without it', async () => {
   const { w, id } = await world();
-  const open = (name: string, args: Record<string, unknown>) => w.call(id, 'open_worker', { name, message: 'go', ...args });
+  const open = (name: string, args: Record<string, unknown>) =>
+    w.call(id, 'open_worker', { name, message: 'go', ...args });
   const choice = (name: string) => {
     const { agent, model, effort } = w.coordinators.worker(id, name)!;
     return [agent, model, effort];
@@ -140,7 +151,10 @@ it('opens what was asked for: Pi by its name, Claude Code for a name without it'
   expect(choice('sol')).toEqual(['pi', 'openai/gpt-6.2-sol', 'medium']);
   expect(open('role', {}).ok).toBe(true);
   expect(choice('role')).toEqual(['pi', onPi.model, null]);
-  expect(open('opus', { model: 'opus' })).toMatchObject({ ok: false, reason: expect.stringContaining('pass model pi/opus') });
+  expect(open('opus', { model: 'opus' })).toMatchObject({
+    ok: false,
+    reason: expect.stringContaining('pass model pi/opus'),
+  });
   expect(open('opus', { agent: 'claude', model: 'claude-opus-5-6' }).ok).toBe(true);
   expect(choice('opus')[0]).toBe('claude');
 });

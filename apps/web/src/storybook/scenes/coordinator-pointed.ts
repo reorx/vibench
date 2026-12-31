@@ -7,6 +7,8 @@ import {
   routerCall,
   routerReply,
   task,
+  userGroupAnswers,
+  userPoints,
   userReplies,
   userSays,
   worker,
@@ -185,4 +187,32 @@ export function pointedWorld(): World {
       ),
     },
   };
+}
+
+/** The user's own words of every shape at the end of the same Thread, by their seq. */
+export const OWN = { answer: 71, direct: 72, short: 73, both: 74, comments: 75, waiting: 76 } as const;
+
+/**
+ * The user answered the Question, spoke to a Worker by name, said something short, replied to that with a comment on
+ * the plan, commented on it with no words, and has words still waiting.
+ */
+export function ownWordsWorld(): World {
+  const world = pointedWorld();
+  const { work } = world.coordinators![0]!.demo;
+  const [asked] = work.questions;
+  work.questions = [{ ...asked!, status: 'answered', answer: { option: '可以，照这样做' }, answeredBy: 'user' }];
+  work.entries = [
+    ...work.entries,
+    userGroupAnswers(OWN.answer, at(15, 6), [{ n: 1, option: '可以，照这样做' }], 35),
+    { ...userSays(OWN.direct, at(15, 8), `@${ASKING} --json 也支持，字段和列表命令一样，输出按更新时间倒序。`, 36), to: ASKING },
+    userSays(OWN.short, at(15, 10), '好', 36),
+    userPoints(userSays(OWN.both, at(15, 11), '分批可以，两处小改动。', 36), [
+      { to: `E:${OWN.short}` },
+      { to: PLAN, quote: '一次最多 20 条', text: '改成 50 条' },
+    ]),
+    userPoints(userSays(OWN.comments, at(15, 11), '', 36), [{ to: PLAN, quote: '空的 `q` 返回 400', text: '返回空列表' }]),
+    userSays(OWN.waiting, at(15, 12), '英文按整个词搜。'),
+  ];
+  work.blocks = [...work.blocks, { n: 35, state: 'done' }, { n: 36, state: 'done' }];
+  return world;
 }

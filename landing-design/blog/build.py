@@ -217,10 +217,20 @@ class Post:
         caption = re.sub(r'^以前：', '<span class="when-tag">以前</span>', caption)
         caption = re.sub(r'^现在：', '<span class="when-tag now">现在</span>', caption)
         kind = kind or ('phone-shot' if width <= PHONE else '')
+        img = (
+            f'<img src="{poster(src) if video else src}" alt="{escape(attrs["alt"])}" width="{width}" '
+            f'height="{height}" loading="lazy">'
+        )
+        # architecture.png with architecture.phone.png beside it: narrow screens get the second one
+        tall = Path(attrs['src']).with_suffix('.phone.png')
+        if (self.folder / tall).is_file() and (size := self.image(str(tall), '手机上的图')):
+            img = (
+                f'<picture><source media="(max-width: 760px)" srcset="{self.href}/{tall}" '
+                f'width="{size[0]}" height="{size[1]}">{img}</picture>'
+            )
         return (
             f'<figure class="{kind}"><a class="pic{" video" if video else ""}" href="{src}">'
-            f'<img src="{poster(src) if video else src}" alt="{escape(attrs["alt"])}" width="{width}" '
-            f'height="{height}" loading="lazy">{"<span>播放视频</span>" if video else ""}</a>'
+            f'{img}{"<span>播放视频</span>" if video else ""}</a>'
             + (f'<figcaption>{caption}</figcaption>' if caption else '')
             + '</figure>'
         )

@@ -1,0 +1,2 @@
+CREATE INDEX `as_commands_unconfirmed` ON `as_commands` (`device_id`,`session_id`) WHERE "as_commands"."state" = 'done' AND "as_commands"."confirmed" = 0;--> statement-breakpoint
+CREATE INDEX `as_replica_sessions_open` ON `as_replica_sessions` (`device_id`,`id`) WHERE "as_replica_sessions"."status" <> 'ended' OR "as_replica_sessions"."recovering" IS NOT NULL OR "as_replica_sessions"."usage" IS NOT NULL;

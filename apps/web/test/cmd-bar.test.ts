@@ -16,7 +16,7 @@ import {
   readBarView,
   stepTab,
 } from '../src/lib/cmd-bar.ts';
-import { waitGroups } from '../src/lib/deck-waits.ts';
+import { waitSections } from '../src/lib/sidebar-list.ts';
 
 const coordinator = (id: string, parts: Partial<DeckCoordinatorRow> = {}): DeckCoordinatorRow => ({
   id,
@@ -34,10 +34,14 @@ const coordinator = (id: string, parts: Partial<DeckCoordinatorRow> = {}): DeckC
   started: true,
   createdAt: '2026-12-20T00:00:00.000Z',
   lastActivityAt: null,
+  lastUserAt: '2026-12-20T00:00:00.000Z',
   endedAt: null,
   projectId: 'p-vibench',
   projectName: 'vibench',
   issues: [],
+  phase: { kind: 'idle', since: '2026-12-20T00:00:00.000Z' },
+  unread: false,
+  progress: null,
   ...parts,
 });
 const notes = { projectId: 'p-notes', projectName: 'notes-site' };
@@ -182,24 +186,24 @@ it('等你处理：编号、标题、要你看什么、Coordinator 和项目都�
   expect(found('notes-site 链接')).toBe(1);
 });
 
-it('等你处理：按 Coordinator 分组，先按 Project 的名字，同一个 Project 里才看新旧，和首页、左栏的次序一样', () => {
+it('等你处理：按 Coordinator 分组，组的先后跟着组里最上面那件，和左侧的次序一样', () => {
   const groups = (sort: 'newest' | 'oldest') =>
     attentionBar(ATTENTION, { text: '', tab: ALL, sort, grouped: true }).groups;
   const heads = (sort: 'newest' | 'oldest') => groups(sort).map(({ head, note, rows }) => [head, note, rows.length]);
-  const ids = (order: 'old' | 'new') => waitGroups(ATTENTION, order).map(({ id }) => id);
+  const ids = (order: 'old' | 'new') => waitSections(ATTENTION, order).map(({ key }) => key);
   expect(groups('newest').map(({ key }) => key)).toEqual(ids('new'));
   expect(groups('oldest').map(({ key }) => key)).toEqual(ids('old'));
   const noticeMute = { until: null, since: '2026-12-20T00:00:00.000Z' };
   const rows = ATTENTION.map((row) => (row.coordinatorId === 'b' ? { ...row, noticeMute } : { ...row, noticeMute: null }));
   const { groups: marked } = attentionBar(rows, { text: '', tab: ALL, sort: 'newest', grouped: true });
   expect(marked.map(({ head, mute }) => [head, mute])).toEqual([
-    ['事 b', noticeMute],
     ['事 a', null],
+    ['事 b', noticeMute],
     ['博客迁到新主题', null],
   ]);
   expect(heads('newest')).toEqual([
-    ['事 b', 'notes-site', 2],
     ['事 a', 'vibench', 2],
+    ['事 b', 'notes-site', 2],
     ['博客迁到新主题', 'vibench', 1],
   ]);
   expect(heads('oldest')).toEqual([
@@ -212,13 +216,13 @@ it('等你处理：按 Coordinator 分组，先按 Project 的名字，同一个
 const project = (id: string, name: string, path: string) => ({ id, name, path, deviceName: 'Atlas' }) as DeckProjectRow;
 const PROJECTS = [project('p-vibench', 'vibench', '~/Code/vibench'), project('p-notes', 'notes-site', '~/Sites/notes')];
 
-it('Project 列表：第一行是「全部」，按名字或目录筛，没有 tabs，当前的不先选', () => {
+it('Project 列表：第一行是「首页」，按名字或目录筛，没有 tabs，当前的不先选', () => {
   const of = (text: string, deck?: string | null) => projectBar(PROJECTS, { text, deck });
   expect(of('').tabs).toEqual([]);
   expect(keys(of(''))).toEqual([ALL, 'p-vibench', 'p-notes']);
   expect(keys(of('sites'))).toEqual(['p-notes']);
   for (const words of ['全部', '首页', 'home']) expect(keys(of(words))).toEqual([ALL]);
-  // Off the Deck none of them is where the user is; on 「全部」 that row is.
+  // Off the Deck none of them is where the user is; on the home page that row is.
   expect(pickedRow(barRows(of('')), null)).toBe(0);
   expect(pickedRow(barRows(of('', null)), null)).toBe(1);
   expect(barRows(of('', 'p-notes')).find(({ current }) => current)?.key).toBe('p-notes');

@@ -45,6 +45,14 @@ const element = (selector: string) => document.querySelector<HTMLElement>(select
 const thread = () => element('main[aria-label="Thread"] .scroll');
 const session = () => element('aside[aria-label="Workers"] .session-scroll');
 
+/** At the narrowest widths the window scrolls the sidebar away, and the sheet its columns. */
+function scrollSideways(to: 'start' | 'end') {
+  const window = element('.mn');
+  window.scrollLeft = window.scrollWidth;
+  const sheet = element('.mn-sheet .overflow-x-auto');
+  sheet.scrollLeft = to === 'end' ? sheet.scrollWidth : 0;
+}
+
 /** Both ends and the middle of the element are the element: nothing lies over it, nothing cuts it off. */
 function pressable(target: HTMLElement): boolean {
   const { left, right, top, height, width } = target.getBoundingClientRect();
@@ -56,7 +64,7 @@ function pressable(target: HTMLElement): boolean {
   );
 }
 
-test('窄桌面：Router 停下时的重试、输入框和 End 确认都点得到，三栏各自滚动', async () => {
+test('窄桌面：Router 停下时的重试、输入框和 End 确认都点得到，Workers 展开时和 Thread 各自滚动', async () => {
   await page.viewport(1440, 900);
   await Stopped.run();
   const canvas = within(document.body);
@@ -69,7 +77,7 @@ test('窄桌面：Router 停下时的重试、输入框和 End 确认都点得�
   const input = within(main).getByRole('textbox', { name: '对 Coordinator 说，或用 @名字 对某个 Worker 说' });
   await userEvent.fill(input, 'CLI 也要能搜  ');
 
-  const sideways = element('.crd').closest<HTMLElement>('.overflow-x-auto')!;
+  const sideways = element('.mn-sheet .overflow-x-auto');
   const wrong: string[] = [];
   for (const [width, height] of [
     [1440, 900],
@@ -79,14 +87,16 @@ test('窄桌面：Router 停下时的重试、输入框和 End 确认都点得�
   ] as const) {
     await page.viewport(width, height);
     main.scrollLeft = 0;
-    sideways.scrollLeft = 0;
+    scrollSideways('start');
     await frames();
     const at = `${width}×${height}`;
     if (!pressable(retry)) wrong.push(`${at} 重试`);
     if (!pressable(switchRetry)) wrong.push(`${at} 换一条会话再试`);
     if (!pressable(input)) wrong.push(`${at} 输入框`);
     if (main.scrollWidth > main.clientWidth) wrong.push(`${at} 中栏内容比中栏宽`);
-    if (left.getBoundingClientRect().width !== 280 || workers.getBoundingClientRect().width !== 440)
+    // A rail, and as wide as it was left until that is more than the Thread can spare.
+    const wide = { 1440: 440, 1280: 440, 1024: 320, 768: 320 }[width];
+    if (left.getBoundingClientRect().width !== 52 || workers.getBoundingClientRect().width !== wide)
       wrong.push(`${at} 两侧栏宽`);
 
     // Opened from script: how the menu is reached is not what is measured. The confirmation focuses its
@@ -105,7 +115,7 @@ test('窄桌面：Router 停下时的重试、输入框和 End 确认都点得�
   expect(wrong).toEqual([]);
   expect((input as HTMLTextAreaElement).value).toBe('CLI 也要能搜  ');
 
-  // At the narrowest desktop width the page keeps three columns and scrolls sideways to the third.
+  // At the narrowest desktop width the page keeps the columns' widths and scrolls sideways to the third.
   expect(sideways.scrollWidth).toBeGreaterThan(sideways.clientWidth);
   await userEvent.click(retry);
   await waitFor(() => expect(server.coordinatorWrites).toEqual([{ call: 'retry', id: LONG_ID }]), LONG);
@@ -174,7 +184,6 @@ test('窄桌面：Worker 会话里的「交回」「打断」「添加附件」�
   const stop = column.getByRole('button', { name: '打断' });
   const attach = column.getByRole('button', { name: '添加附件' });
   const input = column.getByRole('textbox', { name: '对 search-api 说' });
-  const sideways = element('.crd').closest<HTMLElement>('.overflow-x-auto')!;
   const wrong: string[] = [];
   for (const [width, height] of [
     [1440, 900],
@@ -184,7 +193,7 @@ test('窄桌面：Worker 会话里的「交回」「打断」「添加附件」�
   ] as const) {
     await page.viewport(width, height);
     // The Workers column is the third: at the narrowest width the page is scrolled sideways to it.
-    sideways.scrollLeft = sideways.scrollWidth;
+    scrollSideways('end');
     await frames();
     const at = `${width}×${height}`;
     if (!pressable(handBack)) wrong.push(`${at} 交回`);
@@ -200,11 +209,10 @@ test('窄桌面：Worker 会话里的「交回」「打断」「添加附件」�
   );
 });
 
-test('窄桌面：「搜索消息」只剩图标时也点得开，列表整个在窗口里', async () => {
+test('窄桌面：「搜索消息」点得开，列表整个在窗口里', async () => {
   await page.viewport(1024, 700);
   await Stopped.run();
   const button = await within(document.body).findByRole('button', { name: '搜索消息' }, LONG);
-  await waitFor(() => expect(button.querySelector<HTMLElement>('.t')!.offsetWidth).toBe(0), LONG);
   await userEvent.click(button);
   await within(document.body).findByRole('searchbox', { name: '搜索消息' }, LONG);
   await frames();

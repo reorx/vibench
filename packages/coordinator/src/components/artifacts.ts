@@ -136,12 +136,15 @@ export function latestAtPath(tx: Tx, id: string, path: string) {
     .get();
 }
 
-/** Resolve tool input once. Stored IDs without a suffix always mean version one. */
-export function resolveArtifact(tx: Tx, id: string, key: string) {
+/** Only read can omit the version. Stored IDs without a suffix always mean version one. */
+export function resolveArtifact(tx: Tx, id: string, key: string, missingVersion: 'reject' | 'latest' = 'reject') {
   const ref = parseArtifactId(key);
   if (!ref) return undefined;
   const rows = artifactVersions(tx, id, ref.n);
-  const row = rows.find((a) => (a.version ?? 1) === ref.version);
+  const row =
+    ref.version === undefined && missingVersion === 'latest'
+      ? rows.at(-1)
+      : rows.find((a) => (a.version ?? 1) === ref.version);
   if (!row) refuse({ kind: 'missing_artifact', ref: key, versions: rows.map((a) => artifactId(a.n, a.version)) });
   return { row, versions: rows };
 }

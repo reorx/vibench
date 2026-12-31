@@ -1,4 +1,4 @@
-import { visibleToRouter } from '../entries.ts';
+import { matchedKind, matchedSeq, visibleToRouter } from '../entries.ts';
 import { kept } from '../kept.ts';
 import { entryId } from '../entry-id.ts';
 import { and, desc, eq, inArray, isNotNull, max, min, notInArray } from 'drizzle-orm';
@@ -13,9 +13,9 @@ import {
   type QuestionRow,
   type Answer,
 } from '../schema.ts';
-import type { ChangedAnswer, QuestionAnswer, QuestionAnswerInput } from '../types.ts';
+import type { FeedbackChange, QuestionFeedback, ChangedAnswer, QuestionAnswer, QuestionAnswerInput } from '../types.ts';
 import { type AttemptKey, insertQuestion, patchQuestion } from '../store.ts';
-import { firstLook, isJudging, questionGroup, tellGroup, tookIt } from './deputy.ts';
+import { firstLook, isJudging, questionGroup, tellGroup, tookIt, waitingForUser } from './deputy.ts';
 import { allTasks, namesTask } from './tasks.ts';
 
 /** Who each of these entries is from, by its seq. */
@@ -34,6 +34,33 @@ export function questions(tx: Tx, id: string) {
     tx.select().from(crdQuestions).where(eq(crdQuestions.coordinatorId, id)).orderBy(crdQuestions.n).all(),
   );
 }
+/** Only pending Questions. The group ref still names its first member, even if cancelled. */
+export function waitingQuestionsOf(tx: Tx, ids: string[]) {
+  if (!ids.length) return [];
+  const q = crdQuestions;
+  return tx
+    .select({
+      coordinatorId: q.coordinatorId,
+      question: q.question,
+      forWorker: q.forWorker,
+      askedEntry: q.askedEntry,
+      since: q.statusSince,
+    })
+    .from(q)
+    .where(and(among(q.coordinatorId, ids), waitingForUser()))
+    .orderBy(q.statusSince, q.coordinatorId, q.askedEntry, q.n)
+    .all();
+}
+
+export function firstOfGroup(tx: Tx, id: string, entry: number) {
+  const q = crdQuestions;
+  return tx
+    .select({ n: min(q.n) })
+    .from(q)
+    .where(and(eq(q.coordinatorId, id), eq(q.askedEntry, entry)))
+    .get()!.n!;
+}
+
 export function openWorkerQuestionIds(tx: Tx, id: string, name: string) {
   return questions(tx, id)
     .filter((q) => q.forWorker === name && (q.status === 'open' || q.status === 'proposed'))
@@ -69,6 +96,9 @@ export function anyOpenQuestion(tx: Tx, id: string): boolean {
 }
 /** When a Question of each Worker was last answered or cancelled, by name. */
 export function lastSettled(tx: Tx, id: string): Map<string | null, string | null> {
+  return kept(tx, id, 'questionsSettled', ['crdQuestions'], () => readSettled(tx, id));
+}
+function readSettled(tx: Tx, id: string): Map<string | null, string | null> {
   const rows = tx
     .select({ name: crdQuestions.forWorker, at: max(crdQuestions.statusSince) })
     .from(crdQuestions)
@@ -153,11 +183,11 @@ function batchLinks(tx: Tx, id: string, batch: number | null): string[] {
       and(
         eq(crdEntries.coordinatorId, id),
         eq(crdEntries.inBatch, batch),
-        inArray(crdEntries.kind, ['worker.turn_end', 'worker.message']),
+        inArray(matchedKind, ['worker.turn_end', 'worker.message']),
         visibleToRouter(),
       ),
     )
-    .orderBy(crdEntries.seq)
+    .orderBy(matchedSeq)
     .all()
     .map(({ seq }) => entryId(seq));
 }
@@ -205,6 +235,7 @@ function createQuestions(
       answer: null,
       answeredBy: null,
       cancelledBy: null,
+      feedback: null,
       cancelReason: null,
       deputy,
       createdAt: at,
@@ -285,8 +316,17 @@ export function askedInAttempt(tx: Tx, key: AttemptKey): boolean {
   return !!tx
     .select({ n: crdQuestions.n })
     .from(crdQuestions)
-    .innerJoin(crdEntries, and(eq(crdEntries.coordinatorId, crdQuestions.coordinatorId), eq(crdEntries.seq, crdQuestions.askedEntry)))
-    .where(and(eq(crdQuestions.coordinatorId, key.coordinatorId), eq(crdEntries.byBatch, key.batch), eq(crdEntries.byAttempt, key.n)))
+    .innerJoin(
+      crdEntries,
+      and(eq(crdEntries.coordinatorId, crdQuestions.coordinatorId), eq(crdEntries.seq, crdQuestions.askedEntry)),
+    )
+    .where(
+      and(
+        eq(crdQuestions.coordinatorId, key.coordinatorId),
+        eq(crdEntries.byBatch, key.batch),
+        eq(crdEntries.byAttempt, key.n),
+      ),
+    )
     .get();
 }
 
@@ -302,6 +342,38 @@ export function cancelQuestion(
   if (!reason.trim()) refuse({ kind: 'missing_cancel_reason' });
   const row = questionRow(tx, id, n);
   if (row?.status !== 'open' && row?.status !== 'proposed') refuse({ kind: 'question_not_open' });
+  markCancelled(tx, id, n, by, reason, at);
+  if (isJudging(row)) tellGroup(tx, id, row.askedEntry, at);
+}
+
+export function cancelOpenQuestions(
+  tx: Tx,
+  id: string,
+  group: number,
+  numbers: readonly number[],
+  reason: string | null,
+  at: string,
+) {
+  const rows = questionGroup(tx, id, group);
+  if (!rows.length) throw new CoordinatorsError('question_not_found', 'Question group does not exist');
+  const targets = rows.filter((q) => numbers.includes(q.n));
+  if (!numbers.length || numbers.length > 6 || targets.length !== numbers.length)
+    throw new CoordinatorsError('invalid_answer', 'Select distinct Questions from this group');
+  if (targets.some((q) => q.status !== 'open'))
+    throw new CoordinatorsError('question_not_open', 'A selected Question is closed');
+  for (const q of targets) markCancelled(tx, id, q.n, 'user', reason, at);
+  tellGroup(tx, id, group, at);
+  return targets.map((q) => 'Q' + q.n);
+}
+
+function markCancelled(
+  tx: Tx,
+  id: string,
+  n: number,
+  by: 'router' | 'system' | 'user',
+  reason: string | null,
+  at: string,
+) {
   patchQuestion(tx, id, n, {
     status: 'cancelled',
     cancelledBy: by,
@@ -309,8 +381,6 @@ export function cancelQuestion(
     statusSince: at,
     updatedAt: at,
   });
-  // The last one the deputy looked at: the rest of its group waits for the user now.
-  if (isJudging(row)) tellGroup(tx, id, row.askedEntry, at);
 }
 
 /**
@@ -334,6 +404,38 @@ function acceptedAnswer(row: QuestionRow, input: Answer): Answer {
   if (!answer.option && !answer.text)
     throw new CoordinatorsError('invalid_answer', 'Choose an option or supply non-blank text');
   return answer;
+}
+
+function annotate(current: QuestionFeedback | null, patch: FeedbackChange, at: string): QuestionFeedback | null {
+  const next = { ...current, at };
+  if (patch.needless === true) next.needless = true;
+  if (patch.needless === false) delete next.needless;
+  if (patch.differs === null) delete next.differs;
+  else if (patch.differs) next.differs = patch.differs;
+  if (patch.why !== undefined) {
+    if (patch.why?.trim()) next.why = patch.why;
+    else delete next.why;
+  }
+  if (patch.deputy === null) delete next.deputy;
+  else if (patch.deputy) next.deputy = patch.deputy;
+  return Object.keys(next).length === 1 ? null : next;
+}
+
+export function annotateQuestion(tx: Tx, id: string, n: number, change: FeedbackChange, at: string) {
+  const row = questionRow(tx, id, n);
+  if (!row) throw new CoordinatorsError('question_not_found', 'Question does not exist');
+  const d = row.deputy;
+  if (change.deputy && (!d || !('why' in d) || !d.why || (row.status === 'open' && d.look && !d.shownAt)))
+    throw new CoordinatorsError('invalid_answer', '先查看 deputy 的判断');
+  patchQuestion(tx, id, n, { feedback: annotate(row.feedback, change, at), updatedAt: at });
+}
+
+export function showQuestion(tx: Tx, id: string, n: number, at: string) {
+  const row = questionRow(tx, id, n);
+  if (!row) throw new CoordinatorsError('question_not_found', 'Question does not exist');
+  const d = row.deputy;
+  if (row.status === 'open' && d && 'why' in d && d.why && !d.shownAt)
+    patchQuestion(tx, id, n, { deputy: { ...d, shownAt: at }, updatedAt: at });
 }
 
 interface GroupAnswer {
@@ -382,14 +484,23 @@ export function saveGroupAnswer(
     if (tookIt(row) && !same) changed.push({ n, from: row.answer!.option! });
     // Only confirmed, it was answered when the deputy took it.
     const settled = same && !answer?.text ? {} : { statusSince: at };
+    const input = inputs.find((item) => item.n === n);
+    const feedback = input
+      ? annotate(row.feedback, { needless: input.needless, differs: input.differs, why: input.why }, at)
+      : row.feedback;
     patchQuestion(tx, id, n, {
       ...settled,
+      feedback,
       status: answer ? 'answered' : 'skipped',
       answer: answer ?? null,
       answeredBy: by,
       updatedAt: at,
     });
-    return answer ? { n, ...answer } : { n, skipped: true };
+    const hints = {
+      ...(feedback?.needless && { needless: true as const }),
+      ...(feedback?.preferences?.length && { preferences: feedback.preferences.map((p) => p.text) }),
+    };
+    return answer ? { n, ...answer, ...hints } : { n, skipped: true, ...hints };
   });
   // The last one the deputy looked at: the rest of the group waits for the user now.
   if (rows.some(isJudging)) tellGroup(tx, id, group, at);

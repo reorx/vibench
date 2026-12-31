@@ -1,7 +1,23 @@
 import { expect, it } from '@vibench/test-kit';
 import { createApiClient } from '../../web/src/lib/api/client.ts';
-import { deckContract, expectedDeckContract } from '../../web/test/support/deck-contract.ts';
+import {
+  deckContract,
+  expectedDeckContract,
+  expectedProjectOrder,
+  projectOrderContract,
+} from '../../web/test/support/deck-contract.ts';
 import { coordinatorProject } from './support/coordinator.ts';
+import { createProject } from './support/harness.ts';
+
+it('项目首次出现时排最上，同项目增减不动，结束最后一个后重新打开或新建都回到最上', async () => {
+  const { server, project } = await coordinatorProject();
+  const other = await createProject(server, '/projects/other');
+  const api = createApiClient({
+    fetch: (path, init) =>
+      fetch(server.url + path, { ...init, headers: { ...server.api.headers(), ...init?.headers } }),
+  });
+  expect(await projectOrderContract(api, project.id, other.id)).toEqual(expectedProjectOrder);
+});
 
 it('真实 Web 客户端经 HTTP 执行和 FakeServer 相同的 Deck 操作，核对每次编辑的通知', async () => {
   const { server, project } = await coordinatorProject();
@@ -24,7 +40,13 @@ it('真实 Web 客户端经 HTTP 执行和 FakeServer 相同的 Deck 操作，�
   expect(await deckContract(api, project.id)).toEqual(expectedDeckContract);
   // The Issue label follows the rename. The Coordinator keeps the name chosen at start.
   const { rows } = await api.listDeckCoordinators({ projectId: project.id });
-  expect(rows).toMatchObject([
+  expect(
+    rows
+      .filter((row) => row.endedAt)
+      .map((row) => row.title)
+      .sort(),
+  ).toEqual([...expectedDeckContract.names].sort());
+  expect(rows.filter((row) => !row.endedAt)).toMatchObject([
     { title: expectedDeckContract.initialTitle, issues: [{ title: expectedDeckContract.renamed.full }] },
   ]);
   const changed = ['deck.changed', 'issue.activity.updated', 'issue.updated'];

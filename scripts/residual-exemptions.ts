@@ -86,6 +86,15 @@ export const exemptions: Exemption[] = [
     pattern: /已安装候选包的验收机(?=，)/g,
   },
   {
+    files: [
+      'packages/prompts/src/coordinator/deputy.ts',
+      'packages/coordinator/test/messages/deputy.txt',
+      'kb/docs/agent-messages.md',
+    ],
+    reason: 'deputy 判断线上操作时提到的专用验收机',
+    pattern: /dedicated acceptance test machine\b|专用验收机|定验收范围/g,
+  },
+  {
     files: ['apps/cli/src/render.ts', 'apps/cli/test/reports.test.ts', 'kb/docs/cli-internals.md'],
     reason: '旧 Server 返回的用户验收标准字段',
     pattern: /\bacceptanceCriteria\b/g,

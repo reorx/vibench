@@ -19,7 +19,7 @@ import {
 import { storyRouter } from '@/storybook/route.ts';
 import { coordinatorWorld } from '@/storybook/scenes/coordinators.ts';
 import { alerting, QUOTA_RULE } from '@/storybook/scenes/quota-alerts.ts';
-import { CoordinatorsPage } from './CoordinatorsPage.tsx';
+import { CoordinatorPage } from './CoordinatorPage.tsx';
 
 const LOADED = Date.now();
 
@@ -64,10 +64,10 @@ function recordsWorld() {
 const meta = {
   title: 'Coordinator/记录详情',
   id: 'coordinator-records',
-  component: CoordinatorsPage,
-  parameters: { url: paths.coordinator('c-search'), world: recordsWorld() },
+  component: CoordinatorPage,
+  parameters: { url: paths.coordinator('c-search'), world: recordsWorld(), rails: ['components'] },
   globals: { viewport: { value: 'wide', isRotated: false } },
-} satisfies Meta<typeof CoordinatorsPage>;
+} satisfies Meta<typeof CoordinatorPage>;
 export default meta;
 type Story = StoryObj<typeof meta>;
 
@@ -278,7 +278,7 @@ export const StatusTabs: Story = {
     await userEvent.click(within(panel()).getAllByRole('button', { name: /search-api/ })[0]!);
     await dismissed();
     await waitFor(() => expect(storyRouter.current!.state.location.search).toContain('worker=search-api'));
-    // One that waits for an answer is answered, not read.
+    // One that waits for an answer is answered, not read. The column stands beside the Workers.
     await userEvent.click(await statusBlock(BOTTOM));
     await userEvent.click(within(panel()).getByRole('button', { name: '查看 Q3' }));
     await dismissed();
@@ -496,6 +496,7 @@ function worktreesWorld() {
     }),
     systemEvent(14, at(1), {
       event: 'worktree_idle',
+      madeBy: { id: 'original', title: '导出改版' },
       ...EXPORT_PLACE,
       seen: { exists: true, branchExists: true, ahead: 3, dirty: 2, integrated: false },
       since,
@@ -519,15 +520,21 @@ export const Worktrees: Story = {
     const line = async (words: RegExp) => (await thread.findByText(words)).closest<HTMLElement>('.th-row')!;
     // A worktree is often called what the Worker who made it is: its name is no link to that Worker.
     const recycled = await line(/已合入 master，系统回收了它/);
-    expect(recycled).toHaveTextContent(/worktree search-index 有 3 天没人用，.*里面的 tmp\/ 存到了 ~\/\.vibench\/preserved/);
+    expect(recycled).toHaveTextContent(
+      /worktree search-index 有 3 天没人用，.*里面的 tmp\/ 存到了 ~\/\.vibench\/preserved/,
+    );
     expect(within(recycled).queryByRole('button', { name: /search-index/ })).toBeNull();
-    expect(await line(/3 个提交还没合入 master、2 个文件没提交/)).toHaveTextContent('已让 Coordinator 处理');
+    expect(await line(/3 个提交还没合入 master、2 个文件没提交/)).toHaveTextContent(
+      /「导出改版」建的.*已让 Coordinator 处理/,
+    );
     const lost = await line(/没能在原处/);
     expect(within(lost).getByRole('button', { name: /search-index/ })).toBeVisible();
     expect(lost).toHaveTextContent(/search-api 的会话开不了/);
     await userEvent.click(thread.getByRole('button', { name: /^Issue 全文搜索/ }));
     const settings = within(await page().findByRole('region', { name: '配置' }));
-    expect(settings.getByText('worktree 回收').closest('.pf-row')).toHaveTextContent('3 天没人用就回收');
+    expect(settings.getByText('worktree 回收').closest('.pf-row')).toHaveTextContent(
+      '通常 1 小时，未用过或被占用时等 3 天',
+    );
   },
 };
 

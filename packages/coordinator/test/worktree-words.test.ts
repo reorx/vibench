@@ -1,3 +1,4 @@
+import { configureAdvisor } from './support/advisor.ts';
 import { expect, it } from '@vibench/test-kit';
 import {
   WORKTREE_GUIDANCE,
@@ -22,6 +23,7 @@ const block = (title: string, text: string) => `### ${title}\n${text}`;
 
 it('what the Router and the Workers are told of worktrees when they start, and their tools', async () => {
   const { w, id, openWorker, start } = await worktreeWorld();
+  configureAdvisor(w, id);
   await openWorker('coder', { new_worktree: 'export-page' });
   await openWorker('checker', { worktree: 'export-page', role: 'advisor' });
   await openWorker('free');
@@ -107,6 +109,7 @@ it('what the system says of worktrees by itself', async () => {
     }),
     record({
       event: 'worktree_idle',
+      madeBy: { id: 'other', title: 'First' },
       ...one,
       target: 'master',
       seen: { ...seen, ahead: 3, dirty: 2, integrated: false },
@@ -137,6 +140,8 @@ it('every reason a worktree is refused', async () => {
   const path = '/vb/worktrees/app/export-page';
   const all: WorktreeRefusal[] = [
     { kind: 'worktree_unavailable' },
+    { kind: 'worktree_repo' },
+    { kind: 'worktree_repo_place' },
     { kind: 'worktree_name' },
     { kind: 'worktree_place' },
     { kind: 'worktree_project_dir' },

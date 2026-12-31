@@ -13,13 +13,69 @@ import { commit, git, realWorktrees } from './support/real-worktrees.ts';
 
 const WORKER = 'coder';
 
+it('same name in two repositories, scan and clean only the one merged after bypassing its target', async () => {
+  const { server, dispatcher, real, first } = await setup();
+  const { repo } = await realWorktrees('web');
+  mkdirSync(join(repo, 'src'));
+  const name = 'page';
+  await first.does('create_worktree', { name });
+  await git(repo, 'branch', 'next');
+  await first.does('create_worktree', { name, repo: join(repo, 'src'), base: 'next' });
+  await first.does('open_worker', { name: WORKER, message: 'go', worktree: name, repo });
+  const { payload } = await dispatcher.waitForCommand('session.start', 1);
+  const at = join(real.root, 'web', name);
+  expect(payload.cwd).toBe(at);
+  expect((await first.worker()).worktree).toMatchObject({ name, branch: 'vibench/page' });
+  await started(dispatcher, payload.sessionId);
+  await commit(at, 'new.ts');
+  await git(repo, 'merge', '--ff-only', 'vibench/page');
+  mkdirSync(join(at, 'tmp'));
+  writeFileSync(join(at, 'tmp/file'), 'kept');
+  await first.does('archive_worker', { name: WORKER });
+  await first.does('remove_worktree', { name });
+  expect(existsSync(at)).toBe(true);
+  expect(existsSync(join(real.root, 'app', name))).toBe(false);
+  const { db, coordinator } = server.runtime;
+  db.run("UPDATE crd_workers SET archived_at = '2026-01-01T00:00:00.000Z'");
+  db.run("UPDATE crd_worktree_uses SET at = '2026-01-01T00:00:00.000Z'");
+  db.run("UPDATE crd_worktrees SET created_at = '2026-01-01T00:00:00.000Z'");
+  const scan = (apply: boolean) => coordinator.coordinators.scanWorktrees(apply);
+  expect(await scan(false)).toMatchObject([{ state: 'eligible', target: 'master', repoPath: repo }]);
+  const result = await scan(true);
+  expect(result).toMatchObject([{ state: 'removed', branchDeleted: true }]);
+  expect(existsSync(at)).toBe(false);
+  expect(result[0]!.preservedPath?.startsWith(join(repo, 'tmp/'))).toBe(true);
+  expect(readFileSync(join(result[0]!.preservedPath!, 'file'), 'utf8')).toBe('kept');
+});
+
+it('two deleted levels: only remove after the actual commit reaches the project branch', async () => {
+  const { server, real, first } = await setup();
+  await first.does('create_worktree', { name: 'release' });
+  await first.does('create_worktree', { name: 'middle', base: 'vibench/release' });
+  await first.does('create_worktree', { name: 'leaf', base: 'vibench/middle' });
+  const leaf = join(real.root, 'app', 'leaf');
+  await commit(leaf, 'leaf.txt');
+  await first.does('remove_worktree', { name: 'middle' });
+  await first.does('remove_worktree', { name: 'release' });
+  expect(await git(real.repo, 'branch', '--list', 'vibench/*', '--format=%(refname:short)')).toBe('vibench/leaf');
+  const { db, coordinator } = server.runtime;
+  db.run("UPDATE crd_worktrees SET created_at = '2000-01-01T00:00:00.000Z'");
+  db.run("UPDATE crd_worktree_uses SET at = '2000-01-01T00:00:00.000Z'");
+  const scan = (apply: boolean) => coordinator.coordinators.scanWorktrees(apply);
+  expect(await scan(false)).toMatchObject([{ target: 'master', state: 'unmerged' }]);
+  expect(existsSync(leaf)).toBe(true);
+  await git(real.repo, 'merge', '--ff-only', 'vibench/leaf');
+  expect(await scan(true)).toMatchObject([{ target: 'master', state: 'removed', branchDeleted: true }]);
+  expect(existsSync(leaf)).toBe(false);
+});
+
 async function setup() {
   const server = await startTestServer();
   const real = await realWorktrees();
   const { gateway } = server.runtime;
   const send = gateway.sendCommand.bind(gateway) as (...args: unknown[]) => unknown;
   gateway.sendCommand = ((device: string, name: string, ...rest: unknown[]) =>
-    name.startsWith('worktree.')
+    name === 'repo.validate' || name.startsWith('worktree.')
       ? (real.sendCommand as (...args: unknown[]) => unknown)(device, name, ...rest)
       : send(device, name, ...rest)) as typeof gateway.sendCommand;
   const dispatcher = await server.connectDispatcher({

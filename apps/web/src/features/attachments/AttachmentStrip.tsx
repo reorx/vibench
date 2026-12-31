@@ -6,7 +6,9 @@ import { createContext, type ReactNode, useContext, useEffect, useRef, useState,
 import { api, artifacts } from '@/app/runtime.ts';
 import { FaultBox } from '@/components/panel.tsx';
 import { Button } from '@/components/ui/button';
-import { FileDialog, Caption, opensInViewer, TILE, TileName, VIEWER_FRAME } from '@/features/files/FileViewer.tsx';
+import { FileDialog, Caption, opensInViewer, TILE, TileName } from '@/features/files/FileViewer.tsx';
+import { placeOver, SizeButton, useViewerPlace, ViewerDialog, type ViewerPlace } from '@/features/files/viewer-place.tsx';
+import { useClosedByJump } from '@/features/cmd-bar/page-shell.ts';
 import { PreviewThumb } from '@/features/files/hosted-files.tsx';
 import { fileKind, formatSize, TEXT_LIMIT } from '@/lib/files.ts';
 import { textOpening } from '@/lib/text-opening.ts';
@@ -81,6 +83,7 @@ export function AttachmentStrip({
 }) {
   const input = useRef<HTMLInputElement>(null);
   const [opened, setOpened] = useState<DraftAttachment>();
+  const strip = useRef<HTMLElement>(null);
   const openLocal = useContext(OpenLocalFile);
   const open = (item: DraftAttachment) => {
     const view = localView(item, place.unsaved);
@@ -99,7 +102,7 @@ export function AttachmentStrip({
   const openedLocal = opened && localView(opened, place.unsaved);
   const count = attachmentCount(draft.items.length);
   return (
-    <section aria-label="附件" className={row ? 'space-y-1' : 'space-y-2'}>
+    <section ref={strip} aria-label="附件" className={row ? 'space-y-1' : 'space-y-2'}>
       {picker && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <button
@@ -213,7 +216,9 @@ export function AttachmentStrip({
           onClose={() => setOpened(undefined)}
         />
       )}
-      {openedLocal && <LocalFile view={openedLocal} onClose={() => setOpened(undefined)} />}
+      {openedLocal && (
+        <LocalFile view={openedLocal} place={placeOver(strip.current)} onClose={() => setOpened(undefined)} />
+      )}
     </section>
   );
 }
@@ -537,41 +542,46 @@ function TileAction({
   );
 }
 
-/** A file added on this page, large, from the page's own copy of it: it fills the window, as the files sent do. */
-export function LocalFile({ view, onClose }: { view: LocalFileView; onClose: () => void }) {
+/** A file added on this page, large, from the page's own copy of it, where the files sent are looked at. */
+export function LocalFile({
+  view,
+  place,
+  onClose,
+}: {
+  view: LocalFileView;
+  place: ViewerPlace;
+  onClose: () => void;
+}) {
   const { name, size, what } = view;
+  const at = useViewerPlace(place);
+  useClosedByJump(onClose, at.inPage);
   return (
-    <Dialog.Root open onOpenChange={(open) => !open && onClose()}>
-      <Dialog.Portal>
-        <Dialog.Content className={VIEWER_FRAME}>
-          <div className="flex shrink-0 items-center gap-3 border-b border-panel-edge py-1.5 pr-1.5 pl-4">
-            <div className="min-w-0 flex-1">
-              <Dialog.Title className="truncate font-mono text-sm font-bold">{name}</Dialog.Title>
-              {'file' in view && (
-                <p className="font-mono text-xs text-muted-foreground tabular">{formatSize(size)}</p>
-              )}
-              <Dialog.Description className="sr-only">{what}</Dialog.Description>
-            </div>
-            <Dialog.Close asChild>
-              <Button variant="ghost" size="icon" aria-label="关闭">
-                <X />
-              </Button>
-            </Dialog.Close>
-          </div>
-          {'file' in view ? (
-            <LocalText name={name} file={view.file} />
-          ) : (
-            <div className="flex min-h-0 flex-1 items-center justify-center bg-secondary p-4">
-              <img
-                src={view.url}
-                alt={name}
-                className="max-h-full max-w-full rounded-sm border border-input bg-card object-contain"
-              />
-            </div>
-          )}
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+    <ViewerDialog at={at} onClose={onClose}>
+      <div className="vw-head flex shrink-0 items-center gap-3 border-b border-panel-edge py-1.5 pr-1.5 pl-4">
+        <div className="min-w-0 flex-1">
+          <Dialog.Title className="truncate font-mono text-sm font-bold">{name}</Dialog.Title>
+          {'file' in view && <p className="font-mono text-xs text-muted-foreground tabular">{formatSize(size)}</p>}
+          <Dialog.Description className="sr-only">{what}</Dialog.Description>
+        </div>
+        {at.size && <SizeButton size={at.size} />}
+        <Dialog.Close asChild>
+          <Button variant="ghost" size="icon" aria-label="关闭">
+            <X />
+          </Button>
+        </Dialog.Close>
+      </div>
+      {'file' in view ? (
+        <LocalText name={name} file={view.file} />
+      ) : (
+        <div className="flex min-h-0 flex-1 items-center justify-center bg-secondary p-4">
+          <img
+            src={view.url}
+            alt={name}
+            className="max-h-full max-w-full rounded-sm border border-input bg-card object-contain"
+          />
+        </div>
+      )}
+    </ViewerDialog>
   );
 }
 

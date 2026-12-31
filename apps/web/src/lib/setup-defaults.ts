@@ -13,7 +13,6 @@ type AgentLogin = DeviceCoordinatorPreferenceResponse['agents'][number]['login']
 const ROLES: Record<string, string> = {
   plan: '讨论需求、查原因、写技术方案',
   design: '做视觉设计和原型',
-  advisor: '给 Coordinator 出主意，只看不改',
   develop: '写代码',
   'ui-develop': '写界面',
   'core-develop': '难的改动和重构',
@@ -114,7 +113,9 @@ export function defaultsView(read: DeviceCoordinatorPreferenceResponse | undefin
       recheck: false,
       foot: { why: 'Coordinator 有了能用的模型才能继续。', ready: false },
     };
-  const missed = silent.length ? `${named(silent)} 还没有答复，下面先按 ${named(ready)} 排。它能用的话，有几行会换成它的模型。` : null;
+  const missed = silent.length
+    ? `${named(silent)} 还没有答复，下面先按 ${named(ready)} 排。它能用的话，有几行会换成它的模型。`
+    : null;
   const arranged =
     missed ??
     (ready.length === 1
@@ -159,12 +160,15 @@ function candidateWords({ preference, agents }: DeviceCoordinatorPreferenceRespo
   const why = (problem: (typeof models)[number]['problem'], text: string) => {
     // Pi is in no list here: nothing of the setup asks for it.
     if (/^pi\//i.test(text)) return problem === 'catalog_unknown' ? '没问到 Pi' : problemWords(problem!, text);
-    if (problem === 'unknown_model') return ready.length ? `已登录的 ${named(ready)} 里没有它` : '没有一家登录了，用不了它';
+    if (problem === 'unknown_model')
+      return ready.length ? `已登录的 ${named(ready)} 里没有它` : '没有一家登录了，用不了它';
     if (problem === 'catalog_unknown') return silent.length ? `没问到 ${named(silent)}` : problemWords(problem, text);
     if (problem === 'agent_unavailable') {
       const agent = text.split('/')[0]!;
       const login = loginOf(agent);
-      return login && login !== 'ready' ? `${AGENT_NAMES[agent] ?? agent} ${LOGIN_WORDS[login]}` : problemWords(problem, text);
+      return login && login !== 'ready'
+        ? `${AGENT_NAMES[agent] ?? agent} ${LOGIN_WORDS[login]}`
+        : problemWords(problem, text);
     }
     return (problem && problemWords(problem, text)) || '现在用不了';
   };

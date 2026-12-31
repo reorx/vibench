@@ -4,7 +4,43 @@
 // (server_status), or requests fresh local permissions (permission_check).
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import type { WorktreeScan } from '@vibench/coordinator';
 import type { DeviceReadiness } from '@vibench/http';
+
+export async function scanWorktrees(relayDir: string, apply: boolean): Promise<WorktreeScan[]> {
+  return (await ownerCall(relayDir, { command: 'worktree_scan', apply }, 900_000)) as WorktreeScan[];
+}
+
+const states: Record<WorktreeScan['state'], string> = {
+  active: '使用中',
+  waiting: '未到期',
+  dirty: '有未提交的改动',
+  unmerged: '未确认合入',
+  occupied: '可能被占用',
+  eligible: '可删除',
+  removed: '已删除',
+  unknown: '未能确认',
+};
+
+export function renderScan(rows: WorktreeScan[], apply: boolean): string {
+  const count = rows.filter((row) => row.state === (apply ? 'removed' : 'eligible')).length;
+  const summary = `共 ${rows.length} 个 worktree，${apply ? '已删除' : '可删除'} ${count} 个。`;
+  const lines = rows.map((row) =>
+    [
+      states[row.state],
+      row.deviceId,
+      row.repoPath,
+      row.path,
+      row.branch + ' → ' + row.target,
+      row.branchDeleted === false ? '分支仍保留' : '',
+      row.preservedPath && 'tmp/ 存到了 ' + row.preservedPath,
+      row.detail,
+    ]
+      .filter(Boolean)
+      .join('  '),
+  );
+  return [summary, ...lines, ''].join('\n');
+}
 
 export interface PermissionReport {
   holder: { name: string; path: string; bundleId: string | null };

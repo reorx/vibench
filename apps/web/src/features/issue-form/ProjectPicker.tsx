@@ -13,6 +13,7 @@ import {
 } from 'react';
 import { useProject, useProjects } from '@/app/queries.ts';
 import { dock } from '@/app/runtime.ts';
+import { visibleArea } from '@/components/visible-area.ts';
 import { activityWhen } from '@/lib/home.ts';
 import { projectOrder, unsavedProjects } from '@/lib/quick-issue.ts';
 
@@ -102,9 +103,7 @@ export function ProjectPicker({
     const box = scroller.current;
     if (!open || !box) return;
     const measure = () => {
-      const viewport = window.visualViewport;
-      const bottom = viewport ? viewport.offsetTop + viewport.height : window.innerHeight;
-      const room = bottom - box.getBoundingClientRect().top - 12;
+      const room = visibleArea().bottom - box.getBoundingClientRect().top - 12;
       setHeight(Math.max(ROW * 2.5, Math.min(ROW * ROWS_SHOWN, room)));
     };
     measure();

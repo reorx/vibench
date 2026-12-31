@@ -18,9 +18,11 @@
 | `src/dusk.svg` | 17:40 的画，`build.py` 直接嵌进页面。太阳、时钟和进度线由 `page.js` 的 `leave()` 跟着滚动改 |
 | `src/review.css`、`src/review.js` | 只进校对页 |
 
-产品部件的样式不在这里：`build.py` 从 `apps/web/src/features/{coordinator,deck}` 读 9 个 CSS 文件（`PRODUCT_CSS`）拼在最前面。要调产品部件的样子，在 `kit.css` 或 `page.css` 里覆盖，不去改 `apps/web`。
+产品演示用的是工作树里 `apps/web` 的样式。`build.py` 按 `PRODUCT_CSS` 里的顺序拼接 Coordinator 和 Deck 的样式，把 `working-ring.css` 嵌到原来导入它的位置，再从 `src/index.css` 取 `--crd-font` 和 `--crd-mono`。单页没有 Tailwind 主题和 Radix 定位脚本，共享控件沿用演示区的颜色，弹层以视口为可用范围。要调整演示里的外观，在 `kit.css` 或 `page.css` 里覆盖。
 
-**生成时读的是工作树里的 `apps/web`，包括别人还没提交的改动。** 生成前看一眼 `git status apps/web/src/features`，提交前看 `index.html` 的 diff 里有没有和这次改动无关的样式。
+写文件前，脚本会检查首页和校对页。还有 `@import`，或 `var()` 引用的变量没有定义也没有备用值时，生成会停下并列出缺项。遇到这种情况，先检查产品样式是否拆了文件，在 `product_css()` 里补上对应的来源。检查按变量名匹配，也认页面脚本里用 `setProperty` 设置的变量。它不判断选择器的作用范围，重新生成后还要对照演示截图。
+
+**未提交的产品改动也会一起进入页面。** 生成前先看 `git status apps/web/src/index.css apps/web/src/features`，提交前检查 `index.html` 的差异，确认没有夹带无关的样式。
 
 ## 故事和访客的回答
 

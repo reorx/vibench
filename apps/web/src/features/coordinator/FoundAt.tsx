@@ -100,7 +100,7 @@ export function useFound({
 }
 
 /** What of an entry is the words found, and what in there is not. */
-const WORDS = '.ub, .reply, .full, .g-words, .recap, .th-files';
+const WORDS = '.ub, .btw-q, .reply, .full, .g-words, .recap, .th-files';
 const NOT_WORDS = '.ub-middle, .ub > .lnk, .rc-bar';
 const BLOCKS = 'p, li, td, th, pre, div, h1, h2, h3, h4, h5, h6, section';
 
@@ -133,7 +133,8 @@ function drawnRanges(place: HTMLElement, query: string): Range[] {
 }
 
 const HIGHLIGHT = 'found';
-const FOLDED = '.worker-message .more[aria-expanded="false"], .old-row[aria-expanded="false"]';
+const FOLDED =
+  '.peer-line .words[aria-expanded="false"], .worker-message .more[aria-expanded="false"], .old-row[aria-expanded="false"]';
 
 interface Drawn {
   /** The Thread draws one line of it. */

@@ -1,5 +1,4 @@
-/* Project 管理, after kb/plans/2026-12-25-project-management/mockups/project-management.html. Like the storage page it
-   takes the Deck's colours and menu from .crd.dk, and scrolls as a whole. */
+/* 项目: on a desktop a table on the sheet beside the sidebar (`.of-desk`); on a phone it scrolls as a whole. */
 .crd.dk.pm:not(.home) {
   container: none;
   display: block;
@@ -7,9 +6,23 @@
   min-height: calc(100dvh - var(--top-banners-height, 0px));
   overflow: visible;
 }
-/* What shows past the ends of the page when it is pulled. */
-body:has(.crd.pm) { background: #fff; }
-[data-theme='dark'] body:has(.crd.pm) { background: #1b1b1b; }
+/* On a desktop */
+.crd.dk.pm.of-desk { display: flex; flex-direction: column; height: 100%; min-height: 0; background: none; }
+.pm.of-desk > .pm-head { position: static; flex: none; gap: 6px; height: calc(var(--sb-box) + 2 * var(--sb-row-gap)); padding: 0 calc(var(--win-r) + var(--sb-out)) 0 18px; background: none; }
+.pm.of-desk > .pm-head h1 { font-size: 14.5px; font-weight: 600; }
+.pm.of-desk .pm-find { width: auto; height: 28px; margin: 0; padding: 0 8px; border-radius: 7px; background: none; }
+.pm.of-desk .pm-find input { width: 110px; font-size: 13px; transition: width 0.15s; }
+.pm.of-desk .pm-find input:is(:focus, :not(:placeholder-shown)) { width: 190px; }
+.pm.of-desk .pm-find:focus-within { background: var(--fill); box-shadow: none; }
+.pm.of-desk > .pm-head > .pm-button { height: 28px; padding: 0 12px; border-radius: 8px; font-size: 13px; }
+.pm.of-desk > .pm-body { flex: 1; width: 100%; min-height: 0; max-width: none; margin: 0; padding: 6px 6px 30px; overflow: auto; }
+.pm.of-desk[data-leaving] > .pm-body { opacity: 0.32; }
+.pm.of-desk > .pm-body > :is(.pm-none, .pm-hint, .dk-read) { padding: 10px 12px; }
+/* On a phone: the same, in one column with the bar over its lower end */
+.crd.dk.pm.of-list { display: flex; flex-direction: column; height: 100%; min-height: 0; background: none; }
+/* What shows past the ends of the settings when they are pulled. */
+body:has(.crd.pm:not(.of-desk, .of-list)) { background: #fff; }
+[data-theme='dark'] body:has(.crd.pm:not(.of-desk, .of-list)) { background: #1b1b1b; }
 
 .dk .pm-button {
   flex: none;
@@ -65,46 +78,40 @@ body:has(.crd.pm) { background: #fff; }
 .pm .pm-find:focus-within { box-shadow: inset 0 0 0 1.5px var(--text-2); }
 .pm .pm-none { font-size: 13.5px; color: var(--dk-muted); }
 
-/* A row: all of it opens the settings, ⋯ stands over that. */
-.pm .pm-table, .pm .pm-gone { margin-inline: -12px; }
-.pm .pm-row {
-  position: relative;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 60px 138px 92px 76px 32px;
-  gap: 0 14px;
-  align-items: center;
-  padding: 10px 12px;
-  border-radius: 10px;
-  font-variant-numeric: tabular-nums;
-}
-.pm .pm-row + .pm-row::before { content: ''; position: absolute; inset: 0 12px auto; border-top: 1px solid var(--line); }
-.pm .pm-row:not(.pm-heads, .pm-deleted):is(:hover, :has([data-state=open])), .pm .pm-row[data-opened] { background: var(--row-hover); }
-.pm .pm-heads { padding-block: 0 8px; font-size: 12.5px; line-height: 18px; color: var(--dk-muted); }
-.pm .pm-heads > span:not(:first-child) { text-align: right; white-space: nowrap; }
+/* A row: all of it opens the project's page, ⋯ stands over that. */
+.pm .pm-row { position: relative; display: grid; align-items: center; font-variant-numeric: tabular-nums; }
 .pm .pm-row > * { min-width: 0; }
 .pm .pm-open { display: block; }
-.pm .pm-open::after { content: ''; position: absolute; inset: 0; border-radius: 10px; }
+.pm .pm-open::after { content: ''; position: absolute; inset: 0; border-radius: 9px; }
 .pm .pm-open:focus-visible { outline: none; }
 .pm .pm-open:focus-visible::after { outline: 2px solid var(--text-2); outline-offset: -2px; }
 .pm .pm-row b { display: block; font-size: 14.5px; line-height: 22px; font-weight: 600; }
 .pm .pm-sub { display: block; font-size: 12.5px; line-height: 19px; color: var(--dk-muted); }
 .pm .pm-row:not(.pm-deleted) .pm-sub, .pm .pm-row b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pm .pm-sub.red { color: var(--red); }
-.pm .pm-num { text-align: right; font-size: 13.5px; color: var(--text-2); }
-.pm .pm-num.zero { color: var(--dk-muted); opacity: .7; }
+.pm.of-desk .pm-row { grid-template-columns: minmax(110px, 1.1fr) minmax(120px, 1.5fr) 72px 80px 72px 72px 32px; gap: 0 6px; height: 42px; padding: 0 6px 0 12px; border-radius: 9px; font-size: 13px; }
+.pm.of-desk .pm-row:not(.pm-heads, .pm-deleted):is(:hover, :has([data-state=open])), .pm .pm-row[data-opened] { background: var(--fill); }
+.pm.of-desk .pm-row b { font-size: 14px; font-weight: 500; }
+.pm.of-desk .pm-heads { height: 28px; font-size: 12px; color: var(--dk-muted); }
+.pm .pm-heads > span:nth-child(n + 3), .pm .pm-num, .pm .pm-when { text-align: right; white-space: nowrap; }
+.pm .pm-num { color: var(--text-1); }
+.pm .pm-num.zero { color: var(--dk-faint); }
 .pm .pm-num.amber { color: var(--amber); }
 .pm .pm-num.red { color: var(--red); }
-.pm .pm-when { text-align: right; font-size: 13px; color: var(--dk-muted); white-space: nowrap; }
-.pm .pm-more { position: relative; z-index: 1; }
+.pm .pm-when { color: var(--dk-muted); }
+.pm .pm-more { position: relative; z-index: 1; justify-self: end; }
+.pm .pm-more .pm-icon { width: 28px; height: 28px; border-radius: 7px; color: var(--dk-muted); }
 .pm .pm-row:has([data-state=open]) .pm-more { z-index: 2; }
-.pm .dk-menu.of-row { width: 168px; }
+.pm .dk-menu.of-row { width: 148px; }
 .pm .dk-menu [role=menuitem].red, .pm .dk-menu [role=menuitem].red svg { color: var(--red); }
-.pm .pm-counts, .pm .pm-chevron { display: none; }
+.pm .pm-row.dragged { opacity: 0.35; }
+.pm .pm-row.into::before { content: ''; position: absolute; z-index: 1; inset: -1px 8px auto; height: 2px; border-radius: 2px; background: var(--blue); }
+.pm .pm-row.into.after::before { inset: auto 8px -1px; }
 
 .pm .pm-gone { margin-top: 26px; }
 .pm .pm-fold { display: inline-flex; align-items: center; gap: 5px; padding: 4px 12px; font-size: 13.5px; color: var(--dk-muted); }
 .pm .pm-fold[aria-expanded=true] svg { transform: rotate(90deg); }
-.pm .pm-deleted { grid-template-columns: minmax(0, 1fr) auto; }
+.pm .pm-row.pm-deleted { grid-template-columns: minmax(0, 1fr) auto; height: auto; padding-block: 8px; }
 .pm .pm-deleted b { font-size: 14px; font-weight: 500; color: var(--text-2); }
 .pm .pm-deleted .pm-sub { overflow-wrap: anywhere; }
 
@@ -124,7 +131,7 @@ body:has(.crd.pm) { background: #fff; }
   outline: none;
 }
 [data-theme='dark'] .pm .pm-side { box-shadow: -18px 0 40px rgb(0 0 0 / 45%); }
-.pm .pm-side > header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 10px 0 24px; border-bottom: 1px solid var(--line); }
+.pm .pm-side > header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 max(10px, var(--win-r) + 6px) 0 24px; border-bottom: 1px solid var(--line); }
 .pm .pm-side > header h2 { min-width: 0; font-size: 14px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pm .pm-settings { padding: 22px 24px 40px; font-size: 13.5px; line-height: 20px; }
 .pm .pm-side .pm-settings { overflow: auto; overscroll-behavior: contain; }
@@ -175,16 +182,25 @@ body:has(.crd.pm) { background: #fff; }
   .pm .pm-head { padding-inline: 6px 10px; }
   .pm .pm-head h1 { font-size: 16px; }
   .pm .pm-head > .pm-icon { width: 40px; height: 40px; }
-  .pm .pm-body { padding: 16px 16px calc(60px + env(safe-area-inset-bottom, 0px)); }
-  .pm .pm-tools { flex-wrap: wrap; }
-  .pm .pm-tools .pm-button { margin-left: auto; height: 38px; }
-  .pm .pm-find { order: 3; width: 100%; height: 40px; margin: 0; }
+  .pm .pm-body { flex: 1; width: 100%; min-height: 0; padding: 14px 14px calc(var(--ph-foot, 0px) + 84px); overflow: hidden auto; overscroll-behavior: contain; }
+  .pm .pm-tools { margin-bottom: 8px; }
+  .pm .pm-tools .pm-button { height: 40px; border-radius: 12px; font-size: 14.5px; }
+  .pm .pm-find { flex: 1; width: auto; min-width: 0; height: 40px; margin: 0; border-radius: 12px; }
   /* 16px, or iOS zooms into the input. */
   .pm .pm-find input, .pm .pm-line input { font-size: 16px; }
-  .pm .pm-row { grid-template-columns: minmax(0, 1fr) auto; padding: 12px; }
-  .pm .pm-heads, .pm .pm-num, .pm .pm-more, .pm .pm-when { display: none; }
-  .pm .pm-chevron { display: block; color: var(--dk-muted); }
-  .pm .pm-counts { display: flex; flex-wrap: wrap; gap: 0 9px; margin-top: 3px; font-size: 13px; line-height: 19px; color: var(--dk-muted); }
+  .pm .pm-row:not(.pm-deleted) { display: flex; gap: 10px; min-height: 58px; padding: 7px 4px; }
+  .pm .pm-row > .pm-open { flex: 1; }
+  .pm .pm-open:active::after { background: rgb(128 128 128 / 12%); }
+  .pm .pm-row b { font-size: 16px; font-weight: 500; }
+  .pm .pm-row .pm-sub { font-size: 13px; line-height: 18px; }
+  .pm .pm-works { display: flex; flex: none; align-items: center; gap: 5px; font-size: 13.5px; color: var(--text-2); }
+  .pm .pm-waits { flex: none; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 6px; background: #f7e6c3; color: #8f5e00; font-size: 12.5px; line-height: 20px; font-weight: 600; text-align: center; }
+  [data-theme='dark'] .pm .pm-waits { background: rgb(225 166 58 / 20%); color: #ecb54e; }
+  .crd.dk.pm .pm-waits.red { background: var(--red-fill); color: var(--red); }
+  .pm .pm-row > .pm-when { flex: none; width: 42px; font-size: 13px; }
+  .pm .pm-row.pm-deleted { padding-inline: 4px; gap: 0 14px; }
+  .pm .pm-fold { min-height: 40px; padding-inline: 4px; }
+  .pm .pm-none { padding: 10px 4px; font-size: 14.5px; }
   .pm .pm-settings { padding: 20px 16px calc(40px + env(safe-area-inset-bottom, 0px)); }
   .pm .pm-line input, .pm .pm-settings .pm-button { height: 42px; }
   .pm-ask .pm-acts { flex-direction: column-reverse; }

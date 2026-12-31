@@ -187,7 +187,7 @@ describe('what stands where on any page', () => {
         expect(ids(shown).sort()).toEqual(ids(items).sort());
         const texts = [...returned.flatMap(({ said }) => said), ...whole, ...gone].map(({ text }) => text);
         expect(texts.sort()).toEqual(comments.map(({ text }) => text).sort());
-      })
+      }),
     );
   });
 });
@@ -237,19 +237,28 @@ describe('what no Worker looked at of an item', () => {
     expect(markLines(pair, [mark('C1', 'before', 'image'), mark('C1', 'now', 'image')])).toEqual([
       'Worker 没有打开看过这两张图',
     ]);
-    expect(markLines(alone, [mark('C1', 'now', 'text')])).toEqual([
-      'Worker 运行过的命令和读过的文件里，都没有找到这段文字',
-    ]);
+    expect(markLines(item('C1', 'done', { now: { text: 'words' } }), [mark('C1', 'now', 'text')])).toEqual([]);
   });
 
-  it('has a line for each of a picture and a text, and none for another item', () => {
+  it('shows just the picture warning when the text on the other side is missing too', () => {
     const mixed = item('C1', 'done', { before: both, now: { text: 'words' } });
     expect(markLines(mixed, [mark('C1', 'now', 'text'), mark('C1', 'before', 'image')])).toEqual([
       'Worker 没有打开看过「以前」这张图',
-      'Worker 运行过的命令和读过的文件里，都没有找到「现在」这段文字',
     ]);
-    expect(markLines(mixed, [mark('C10', 'now', 'text')])).toEqual([]);
+    expect(markLines(mixed, [mark('C10', 'now', 'image')])).toEqual([]);
     expect(markLines(mixed, [])).toEqual([]);
+  });
+
+  it('adding any text checks leaves the picture notices unchanged', () => {
+    const pair = item('C1', 'done', { before: both, now: both });
+    const sides = fc.constantFrom('before' as const, 'now' as const);
+    fc.assert(
+      fc.property(fc.uniqueArray(sides), fc.array(sides), (images, texts) => {
+        const pictures = images.map((side) => mark('C1', side, 'image'));
+        const words = texts.map((side) => mark('C1', side, 'text'));
+        expect(markLines(pair, [...words, ...pictures])).toEqual(markLines(pair, pictures));
+      }),
+    );
   });
 
   it('names the sides of a plan page as that page does', () => {
@@ -346,8 +355,8 @@ describe('the strip over a page', () => {
     const [first, second, third] = [artifact(1), artifact(0, 2), artifact(0, 3)];
     const words = (state: CoordinatorReview['state'], version: number, list = [first, second, third], shown = third) =>
       pageAsk(shown, review(state, version), list).words;
-    const AGAIN = '这一版没有要你判断的了，看过点 LGTM 就行';
-    const NEVER = '没有要你判断的，看过点 LGTM 就行';
+    const AGAIN = '这一版没有要你判断的了，看完点已读就行';
+    const NEVER = '没有要你判断的，看完点已读就行';
     // Asked for as this version, or as one before: what the versions before had for them says which.
     for (const version of [1, 2, 3]) expect(words('waiting', version)).toBe(AGAIN);
     for (const version of [2, 3]) expect(words('waiting', version, [second, third])).toBe(NEVER);
@@ -355,7 +364,13 @@ describe('the strip over a page', () => {
     // An older version cannot be given it, and one that was has no need of the words.
     expect(words('waiting', 3, [second, third], second)).toBe('');
     expect(words('lgtm', 3)).toBe('');
-    for (const [state, version] of [['lgtm', 1], ['comments', 3], ['shelved', 3], ['withdrawn', 3]] as const)
+    expect(words('read', 3)).toBe('');
+    for (const [state, version] of [
+      ['lgtm', 1],
+      ['comments', 3],
+      ['shelved', 3],
+      ['withdrawn', 3],
+    ] as const)
       expect(words(state, version), state).toBe('没有要你判断的');
   });
 

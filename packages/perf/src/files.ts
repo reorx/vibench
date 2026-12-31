@@ -151,10 +151,15 @@ export class PerfFiles {
     if (this.today !== today) await this.scan(today);
     if (this.profiles.size) await this.expireProfiles(now);
     const day = Math.floor(row.at / DAY) * DAY;
-    if (day < today - 29 * DAY || day > today) return;
+    // A clock correction can move today behind the start of an in-flight operation.
+    if (day < today - 29 * DAY) return;
     const group = row.kind === 'minute' || row.kind === 'sql' ? 'minutes' : 'slow';
     const entry = this.days.get(day) ?? daily();
-    if ('ms' in row && entry.bytes >= 10_000_000 && row.ms < 1000) return;
+    if ('ms' in row && entry.bytes >= 10_000_000 && row.ms < 1000 && row.kind !== 'stallHit') {
+      if (row.kind !== 'stall' || row.source !== 'server' || row.ms < 400) return;
+      const { at, v, ms } = row;
+      row = { source: 'server', kind: 'stallHit', at, v, ms };
+    }
     const path = join(this.options.dir, `${row.source}-${group}-${dateOf(day)}.jsonl`);
     const line = (await separator(path, entry.paths.get(path) ?? 0)) + JSON.stringify(row) + '\n';
     const size = Buffer.byteLength(line);

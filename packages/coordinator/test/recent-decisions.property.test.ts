@@ -1,3 +1,4 @@
+import { configureAdvisor } from './support/advisor.ts';
 import { describe, expect, it } from '@vibench/test-kit';
 import { boardStatus } from '../src/board.ts';
 import { routerBrief, workerBrief } from '../src/composer/brief.ts';
@@ -134,6 +135,7 @@ describe('the Decisions in the Status', () => {
   it('a budget far too small: all 20 are still in the first input of a new Router and of a new advisor', async () => {
     const w = await seam();
     const id = w.create();
+    configureAdvisor(w, id);
     w.say(id, 'go');
     await w.settle();
     await w.started(id);
@@ -164,6 +166,9 @@ describe('where a Decision stays one line', () => {
       '自动驾驶代定：\n1. 路由用 TanStack Router。',
     ]);
     const lines = [...Array.from({ length: 24 }, (_, n) => `D${n + 1} Choice ${n + 1}.`), 'D25 自动驾驶代定：'];
-    expect(w.call(w.router.sent[0]!, 'list', { what: 'decisions' })).toMatchObject({ ok: true, text: lines.join('\n') });
+    expect(w.call(w.router.sent[0]!, 'list', { what: 'decisions' })).toMatchObject({
+      ok: true,
+      text: lines.join('\n'),
+    });
   });
 });

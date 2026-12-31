@@ -14,7 +14,7 @@ import '@/pages/CoordinatorPage.tsx';
 const holding = (url: string, world = managed()) => ({ url, world: atNoon(world) });
 
 const meta = {
-  title: '页面/Project 管理',
+  title: '页面/项目',
   id: 'page-project-management',
   component: ProjectManagementPage,
   parameters: holding(paths.projects()),
@@ -29,35 +29,46 @@ const phone = { viewport: { value: 'phone', isRotated: false } };
 const body = () => within(document.body);
 const where = () => storyRouter.current!.state.location;
 const fits = () => expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
+/** 「设置」 in a row's ⋯. */
+async function openSettings(name: string) {
+  await userEvent.click(await body().findByRole('button', { name: `「${name}」的操作` }));
+  await userEvent.click(await body().findByRole('menuitem', { name: '设置' }));
+}
 const settingsOf = (name: string) => body().findByRole('dialog', { name });
 
 export const List: Story = {
-  name: '列表：每个 Project 的情况，按名字或路径找',
+  name: '表：每个项目在哪、在做什么、等你几件，按名字或路径找，点一行到它的页面',
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await canvas.findByText('5 个 Project');
-    const row = (await canvas.findByRole('link', { name: /^vibench/ })).closest<HTMLElement>('[role=row]')!;
-    await expect(within(row).getByText('Atlas · ~/Code/vibench · main')).toBeVisible();
-    await expect(canvas.getByRole('link', { name: /^recipe-box/ })).toHaveTextContent('找不到文件夹 · Atlas');
-    await expect(canvas.getByRole('link', { name: /^周报/ })).toHaveTextContent('不是 git 仓库');
-    await expect(canvas.getByRole('link', { name: /^mobile-app/ })).toHaveTextContent('Orbit（离线）');
+    const row = (name: string) => canvas.getByRole('row', { name: new RegExp(`^${name}`) });
+    await canvas.findByRole('link', { name: 'vibench' });
+    await expect(canvas.getAllByRole('row')).toHaveLength(6);
+    await expect(within(row('vibench')).getByText('Atlas · ~/Code/vibench')).toBeVisible();
+    await waitFor(() => {
+      const numbers = [...row('vibench').querySelectorAll('.pm-num')].map((each) => Number(each.textContent));
+      // At work and the rest: every Coordinator of it that goes on.
+      expect(numbers[0]! + numbers[1]!).toBe(2);
+    });
+    await expect(row('recipe-box')).toHaveTextContent('找不到文件夹 · Atlas');
+    await expect(row('mobile-app')).toHaveTextContent('Orbit（离线）');
     fits();
-    const find = canvas.getByRole('searchbox', { name: '按名字或路径找 Project' });
+    const find = canvas.getByRole('searchbox', { name: '搜索项目' });
     await userEvent.type(find, 'documents');
     await waitFor(() => expect(canvas.queryByRole('link', { name: /^vibench/ })).toBeNull());
     await expect(canvas.getByRole('link', { name: /^周报/ })).toBeVisible();
     await userEvent.type(find, 'x');
-    await canvas.findByText('没有对得上的 Project。');
+    await canvas.findByText('没有对得上的项目。');
     await userEvent.clear(find);
-    await canvas.findByRole('link', { name: /^vibench/ });
+    await userEvent.click(await canvas.findByRole('link', { name: 'vibench' }));
+    await waitFor(() => expect(where().pathname).toBe(paths.deck('p-vibench')));
   },
 };
 
 export const Rename: Story = {
-  name: '设置：从列表打开，改名，关上回到列表',
+  name: '设置：从 ⋯ 打开，改名，关上回到列表',
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await userEvent.click(await canvas.findByRole('link', { name: /^notes-site/ }));
+    await openSettings('notes-site');
     const settings = within(await settingsOf('notes-site'));
     const name = await settings.findByRole('textbox', { name: '名字' });
     await expect(settings.queryByRole('button', { name: '保存' })).toBeNull();
@@ -74,21 +85,21 @@ export const Rename: Story = {
 };
 
 export const MoveFolder: Story = {
-  name: '换文件夹：有进行中的 Coordinator 时不能换；已经是别的 Project 的不能选',
+  name: '换文件夹：有进行中的 Coordinator 时不能换；已经是别的项目的不能选',
   parameters: holding(paths.projectSettings('p-vibench')),
-  play: async ({ canvasElement }) => {
+  play: async () => {
     const busy = within(await settingsOf('vibench'));
     await expect(await busy.findByRole('button', { name: '换文件夹…' })).toBeDisabled();
     await expect(busy.getByText('2 个进行中的 Coordinator 在用它，都结束了才能换。')).toBeVisible();
     await userEvent.click(busy.getByRole('button', { name: '关上设置' }));
-    await userEvent.click(await within(canvasElement).findByRole('link', { name: /^notes-site/ }));
+    await openSettings('notes-site');
     const settings = within(await settingsOf('notes-site'));
     await userEvent.click(await settings.findByRole('button', { name: '换文件夹…' }));
     const picker = within(await body().findByRole('dialog', { name: '「notes-site」现在在哪个文件夹' }));
     await picker.findByText('选它现在所在的文件夹。');
     await expect(picker.queryByRole('button', { name: '最近用过' })).toBeNull();
     await userEvent.click(await picker.findByRole('option', { name: /^vibench/ }));
-    await picker.findByText('已经是另一个 Project「vibench」的文件夹了。');
+    await picker.findByText('已经是另一个项目「vibench」的文件夹了。');
     await userEvent.click(await picker.findByRole('option', { name: 'landing-page' }));
     await picker.findByText('git 仓库，main 分支。');
     await userEvent.click(picker.getByRole('button', { name: '换成这个文件夹' }));
@@ -133,7 +144,6 @@ export const DeleteAndRestore: Story = {
     await userEvent.click(ask.getByRole('button', { name: '结束 1 个 Coordinator 并删除' }));
 
     await waitFor(() => expect(canvas.queryByRole('link', { name: /^vibench/ })).toBeNull());
-    await canvas.findByText('4 个 Project');
     await userEvent.click(await canvas.findByRole('button', { name: '恢复「vibench」' }));
     await canvas.findByRole('link', { name: /^vibench/ });
     await expect(canvas.queryByRole('button', { name: '恢复「vibench」' })).toBeNull();
@@ -144,21 +154,21 @@ export const DeleteAndRestore: Story = {
 };
 
 export const Phone: Story = {
-  name: '手机：设置是单独一页，删除后回到列表',
+  name: '手机：点一行进项目，设置是单独一页，删除后回到列表',
   globals: phone,
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     const row = await canvas.findByRole('link', { name: /^vibench/ });
-    await expect(row).toHaveTextContent('个 Coordinator');
     fits();
     await userEvent.click(row);
+    await waitFor(() => expect(where().pathname).toBe(paths.deck('p-vibench')));
+    await userEvent.click(await canvas.findByRole('link', { name: '这个项目的设置' }));
     await canvas.findByRole('heading', { level: 1, name: 'vibench' });
     await expect(canvas.queryByRole('link', { name: /^notes-site/ })).toBeNull();
     fits();
-    await userEvent.click(await canvas.findByRole('button', { name: '删除 Project…' }));
+    await userEvent.click(await canvas.findByRole('button', { name: '删除项目…' }));
     const ask = within(await body().findByRole('alertdialog'));
     await userEvent.click(await ask.findByRole('button', { name: /并删除$/ }));
-    await canvas.findByRole('heading', { level: 1, name: 'Project 管理' });
     await expect(await canvas.findByRole('button', { name: '恢复「vibench」' })).toBeVisible();
   },
 };
@@ -175,7 +185,7 @@ export const OldLink: Story = {
   })(),
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    const notice = await canvas.findByText(/^这个 Project 已经删除/);
+    const notice = await canvas.findByText(/^这个项目已经删除/);
     await expect(canvas.queryByRole('button', { name: 'Reopen' })).toBeNull();
     await expect(within(notice).getByRole('link', { name: '去恢复' })).toHaveAttribute(
       'href',

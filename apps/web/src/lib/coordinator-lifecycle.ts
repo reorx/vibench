@@ -266,7 +266,7 @@ export function heldSwitchWords(
 export function checkTitle(text: string): string | null {
   const title = text.trim();
   if (title === '') return '名字不能是空的';
-  if (/[\r\n]/.test(title)) return '名字只能写一行';
+  if (/[\r\n\u0085\u2028\u2029]/u.test(title)) return '名字只能写一行';
   if ([...title].length > 80) return '名字最多 80 个字';
   return null;
 }

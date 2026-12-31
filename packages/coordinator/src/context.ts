@@ -1,5 +1,7 @@
 import { eq } from 'drizzle-orm';
-import type { Clock } from './clocks/index.ts';
+import type { Clock, HostClock } from './clocks/index.ts';
+import { hoursFromDay, type DayPart } from './autopilot/day.ts';
+import { crdSettings } from './schema.ts';
 import { DEFAULT_WORK_HOURS, type WorkTime } from './clocks/work-hours.ts';
 import type { RouterRun } from './control/router.ts';
 import { type CoordinatorsHost, type CoordinatorsLog, DEFAULTS, type Tx } from './host.ts';
@@ -82,6 +84,7 @@ export interface Limits {
   waitCheckMs: number;
   waitRepeatMs: number;
   idleRemindMs: number;
+  btwArchiveMs: number;
   conversationIdleMs: number;
   questionRemindMs: number;
   noticeGraceMs: number;
@@ -130,6 +133,7 @@ const SPANS = [
   'waitCheckMs',
   'waitRepeatMs',
   'idleRemindMs',
+  'btwArchiveMs',
   'conversationIdleMs',
   'questionRemindMs',
   'noticeGraceMs',
@@ -187,10 +191,10 @@ export function taskCheckLimits({ limits }: Pick<Ctx, 'limits'>, row: Pick<Coord
 }
 
 /** When the user of this Coordinator works. */
-const workTime = ({ host }: Pick<Ctx, 'host'>, row: Pick<CoordinatorRow, 'preference'>): WorkTime => ({
-  workHours: row.preference?.router.workHours ?? DEFAULT_WORK_HOURS,
-  timeZone: host.timeZone(),
-});
+const workTime = ({ host, day }: Pick<Ctx, 'host' | 'day'>, row: Pick<CoordinatorRow, 'preference'>): WorkTime => {
+  const legacy = !host.installed ? row.preference?.router.workHours : null;
+  return { workHours: day ? hoursFromDay(day) : (legacy ?? DEFAULT_WORK_HOURS), timeZone: host.timeZone() };
+};
 
 export interface FlagCheckLimits extends WorkTime {
   flagCheckMs: number;
@@ -201,7 +205,7 @@ export interface FileCheckLimits extends WorkTime {
 
 /** What the check of the Flags goes by, from the same places as taskCheckLimits. */
 export const flagCheckLimits = (
-  ctx: Pick<Ctx, 'limits' | 'host'>,
+  ctx: Pick<Ctx, 'limits' | 'host' | 'day'>,
   row: Pick<CoordinatorRow, 'preference'>,
 ): FlagCheckLimits => ({
   flagCheckMs: row.preference?.router.checks?.flagEveryMs ?? ctx.limits.flagCheckMs,
@@ -210,15 +214,15 @@ export const flagCheckLimits = (
 
 /** The same for the files submitted for the user. */
 export const fileCheckLimits = (
-  ctx: Pick<Ctx, 'limits' | 'host'>,
+  ctx: Pick<Ctx, 'limits' | 'host' | 'day'>,
   row: Pick<CoordinatorRow, 'preference'>,
 ): FileCheckLimits => ({
   fileCheckMs: row.preference?.router.checks?.fileEveryMs ?? ctx.limits.fileCheckMs,
   ...workTime(ctx, row),
 });
 
-/** Both as `work_hours` and `checks` of the file would have them, for showing them. */
-export function checksInForce(ctx: Pick<Ctx, 'limits' | 'host'>, row: Pick<CoordinatorRow, 'preference'>) {
+/** The shared day and the file's check limits, for showing them. */
+export function checksInForce(ctx: Pick<Ctx, 'limits' | 'host' | 'day'>, row: Pick<CoordinatorRow, 'preference'>) {
   const { taskCheckMs, muteTaskMaxMs, muteFlagMaxMs } = taskCheckLimits(ctx, row);
   const { flagCheckMs, workHours } = flagCheckLimits(ctx, row);
   return {
@@ -239,6 +243,8 @@ export const worktreeRecycleLimit = (
 ): number => row?.preference?.worktrees?.recycleAfterMs ?? limits.worktreeRecycleMs;
 
 export interface Ctx {
+  /** Committed host day. null until settings exist, so dev can still read old files. */
+  day: DayPart[] | null;
   globalChecks: Set<(id?: string) => void>;
   host: CoordinatorsHost;
   db: Tx;
@@ -261,6 +267,7 @@ export interface Ctx {
   router: RouterRun;
   /** The clocks of 10b, in the order they run (clocks/index.ts CLOCKS; a test's own). */
   clocks: readonly Clock[];
+  hostClocks: readonly HostClock[];
   /**
    * When the clocks last ran a round (ms since the epoch); null: not yet. In memory, this instance's own: lost
    * on a restart, which only runs a round early (the clocks keep their next times in the data, K12).
@@ -273,6 +280,7 @@ export interface Ctx {
   fullContextTools: Map<string, ToolDef>;
   /** Its judgements, and the reads of an advisor: nothing else that writes. */
   deputyTools: Map<string, ToolDef>;
+  btwTools: Map<string, ToolDef>;
   /** Now, as stored. */
   now(): string;
 }
@@ -291,6 +299,8 @@ interface Pending {
 }
 
 interface WorktreesAtWork {
+  /** Leave a full hour to review the backlog after starting a new Server. */
+  startedAt: number;
   /** The end of what is asked of the device about one: the next waits for it. Never rejects. */
   queues: Map<string, Promise<void>>;
   /** Being removed: nobody may begin to use it. */
@@ -306,11 +316,12 @@ const unavailable = async () =>
   ({ ok: false, error: { code: 'unavailable', retryable: false, message: 'no device files' } }) as const;
 const NO_FILES: DeviceFiles = { deliverFiles: unavailable, statFile: unavailable, readFile: unavailable };
 
-export function makeCtx(host: CoordinatorsHost): Omit<Ctx, 'kick' | 'changed' | 'router' | 'clocks'> {
+export function makeCtx(host: CoordinatorsHost): Omit<Ctx, 'kick' | 'changed' | 'router' | 'clocks' | 'hostClocks'> {
   return {
     host,
     globalChecks: new Set(),
     db: host.db,
+    day: host.db.select({ day: crdSettings.day }).from(crdSettings).get()?.day ?? null,
     log: host.log ?? silent,
     limits: checkLimits({
       truncate: host.truncateLimit ?? DEFAULTS.truncateLimit,
@@ -337,6 +348,7 @@ export function makeCtx(host: CoordinatorsHost): Omit<Ctx, 'kick' | 'changed' | 
       waitCheckMs: host.waitCheckMs ?? DEFAULTS.waitCheckMs,
       waitRepeatMs: host.waitRepeatMs ?? DEFAULTS.waitRepeatMs,
       idleRemindMs: host.idleRemindMs ?? DEFAULTS.idleRemindMs,
+      btwArchiveMs: host.btwArchiveMs ?? DEFAULTS.btwArchiveMs,
       conversationIdleMs: host.conversationIdleMs ?? DEFAULTS.conversationIdleMs,
       questionRemindMs: host.questionRemindMs ?? DEFAULTS.questionRemindMs,
       noticeGraceMs: host.noticeGraceMs ?? DEFAULTS.noticeGraceMs,
@@ -361,13 +373,20 @@ export function makeCtx(host: CoordinatorsHost): Omit<Ctx, 'kick' | 'changed' | 
     quotaLookedAt: new Map(),
     files: NO_FILES,
     pending: { deliveries: new Map(), lookups: new Set(), lookupAfter: new Map(), generation: 0 },
-    worktrees: { queues: new Map(), removing: new Set(), lookedAt: new Map(), recycling: false },
+    worktrees: {
+      startedAt: host.now().getTime(),
+      queues: new Map(),
+      removing: new Set(),
+      lookedAt: new Map(),
+      recycling: false,
+    },
     closed: false,
     afterCommit: (effect) => effect(),
     tools: new Map(),
     workerTools: new Map(),
     fullContextTools: new Map(),
     deputyTools: new Map(),
+    btwTools: new Map(),
     now: () => host.now().toISOString(),
   };
 }

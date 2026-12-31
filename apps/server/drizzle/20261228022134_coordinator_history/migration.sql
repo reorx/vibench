@@ -1,0 +1,3 @@
+CREATE INDEX `crd_entries_hand_back` ON `crd_entries` (`coordinator_id`,`seq`) WHERE kind = 'system.event' and json_extract(content, '$.event') = 'handed_back';--> statement-breakpoint
+CREATE INDEX `crd_entries_review` ON `crd_entries` (`coordinator_id`,`seq`,`links`,`rejected`,`held`) WHERE (kind = 'user.message' or (kind = 'router.call' and json_extract(content, '$.tool') in ('request_review', 'withdraw_review')));--> statement-breakpoint
+CREATE INDEX `crd_tasks_unfinished` ON `crd_tasks` (`coordinator_id`,`n`,`status`,`check_muted_until`) WHERE status in ('todo', 'doing', 'submitted');

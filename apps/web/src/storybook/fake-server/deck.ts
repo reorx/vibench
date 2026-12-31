@@ -3,6 +3,7 @@ import type { DeckIssueWriteResponse, Issue, IssueState } from '@/lib/api/types.
 import { record } from './activities.ts';
 import { previewPreference, startDeck } from './coordinators.ts';
 import { attentionList, coordinatorList, eventList, issueDetail, issueList, projectList, stats } from './deck-views.ts';
+import { layoutOf } from './list-layout.ts';
 import { applyEdit, createIssue } from './projects.ts';
 import { withdraw } from './queue.ts';
 import { apiError, type Stage } from './stage.ts';
@@ -53,7 +54,10 @@ function setState(stage: Stage, issue: Issue, state: IssueState) {
   return saved(stage, issue);
 }
 
-type Calls = Pick<ApiClient, Extract<keyof ApiClient, `${string}Deck${string}`>>;
+type Calls = Pick<
+  ApiClient,
+  Extract<keyof ApiClient, `${string}Deck${string}`> | 'getStartSettings' | 'saveStartSettings'
+>;
 export function deckCalls(stage: Stage): Calls {
   return {
     getDeckProjects: () => stage.answer('getDeckProjects', () => projectList(stage)),
@@ -71,6 +75,27 @@ export function deckCalls(stage: Stage): Calls {
           throw error;
         }
       }),
+    getDeckLayout: () => stage.answer('getDeckLayout', () => layoutOf(stage)),
+    getStartSettings: () =>
+      stage.answer('getStartSettings', () => ({ dateName: stage.world.startSettings?.dateName ?? true })),
+    saveStartSettings: (settings) =>
+      stage.answer('saveStartSettings', () => {
+        if (typeof settings?.dateName !== 'boolean' || Object.keys(settings).length !== 1) throw invalid();
+        stage.world.startSettings = { ...settings };
+        stage.push({ type: 'deck.start_settings.updated', settings: { ...settings } });
+        return { ...settings };
+      }),
+    saveDeckLayout: (input) => {
+      stage.layoutWrites.push(structuredClone(input));
+      return stage.answer('saveDeckLayout', () => {
+        const lists = [input.pinned, input.projects].filter((list) => list !== undefined);
+        if (!lists.length || lists.some((list) => new Set(list).size !== list.length)) throw invalid();
+        stage.world.deckLayout = { ...stage.world.deckLayout, ...structuredClone(input), updatedAt: stage.now() };
+        const layout = layoutOf(stage);
+        stage.push({ type: 'deck.layout.updated', layout: structuredClone(layout) });
+        return layout;
+      });
+    },
     getDeckIssue: (id, q) => stage.answer('getDeckIssue', () => issueDetail(stage, id, q)),
     startDeck: (input) => {
       stage.deckStarts.push(structuredClone(input));

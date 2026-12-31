@@ -6,7 +6,7 @@ import { itemsOf } from '@/storybook/coordinator/build.ts';
 import type { World } from '@/storybook/fake-server.ts';
 import { server, stream } from '@/storybook/runtime.ts';
 import { coordinatorWorld, LONG_ID, longCoordinator } from '@/storybook/scenes/coordinators.ts';
-import { CoordinatorsPage } from './CoordinatorsPage.tsx';
+import { CoordinatorPage } from './CoordinatorPage.tsx';
 
 // A Worker's session read from its newest messages back: the first stretch shows at once, the next
 // goes in front by itself, and more follows as the reader scrolls up, the line they read staying put.
@@ -15,10 +15,10 @@ import { CoordinatorsPage } from './CoordinatorsPage.tsx';
 const meta = {
   title: 'Coordinator/Worker 会话分段加载',
   id: 'coordinator-session-paging',
-  component: CoordinatorsPage,
+  component: CoordinatorPage,
   parameters: { url: `${paths.coordinator(LONG_ID)}?worker=long` },
   globals: { viewport: { value: 'wide', isRotated: false } },
-} satisfies Meta<typeof CoordinatorsPage>;
+} satisfies Meta<typeof CoordinatorPage>;
 export default meta;
 type Story = StoryObj<typeof meta>;
 

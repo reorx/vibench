@@ -1,3 +1,6 @@
+import { readSettings, writeDeputyPreferences } from '../autopilot/settings.ts';
+import { preferenceLengthError, preferencePassageError } from '@vibench/prompts';
+import { CoordinatorsError } from '../host.ts';
 import { ROUTER_AGENTS } from '../preference/router-agents.ts';
 import {
   editGuidelines,
@@ -33,6 +36,10 @@ import { ToolRejection, type ToolDef } from './table.ts';
 const args = patchSchema
   .extend({
     reload: z.literal(true).optional().describe(preferenceFields.reload),
+    deputy_preferences: z
+      .strictObject({ old: z.string().min(1).optional(), new: z.string().optional() })
+      .optional()
+      .describe(preferenceFields.deputy_preferences),
     guideline: z
       .strictObject({ n: z.int().min(1).optional(), text: z.string() })
       .optional()
@@ -51,7 +58,8 @@ const args = patchSchema
     (a) =>
       a.reload
         ? Object.keys(a).length === 1
-        : a.guideline !== undefined ||
+        : a.deputy_preferences !== undefined ||
+          a.guideline !== undefined ||
           !!a.roles?.length ||
           !!a.worker?.models ||
           !!a.deputy?.models ||
@@ -72,6 +80,18 @@ function editOwn(ctx: Ctx, tx: Tx, row: CoordinatorRow, edit: GuidelineEdit): st
   if (problem) return refuse(problem);
   writeGuidelines(ctx, tx, row, { lines, was, by: 'router' });
   return lines;
+}
+
+function editPreferences(ctx: Ctx, tx: Tx, coordinatorId: string, edit: { old?: string; new?: string }) {
+  const { preferences: was } = readSettings(tx);
+  if (edit.old === undefined && edit.new === undefined) return was;
+  const old = edit.old ?? '';
+  const replacement = edit.new ?? '';
+  const at = old ? was.indexOf(old) : was.length;
+  if (at < 0 || (old && was.lastIndexOf(old) !== at)) throw new ToolRejection(preferencePassageError);
+  const text = was.slice(0, at) + replacement + was.slice(at + old.length);
+  writeDeputyPreferences(ctx, tx, text, was, { coordinatorId, old, new: replacement });
+  return text;
 }
 
 export function preferenceTools(ctx: Ctx): ToolDef[] {
@@ -104,7 +124,7 @@ export function preferenceTools(ctx: Ctx): ToolDef[] {
     },
     handler(tx, { coordinator }, a, value) {
       try {
-        const { guideline, ...input } = a;
+        const { guideline, deputy_preferences, ...input } = a;
         const parts: string[] = [];
         // A guideline alone leaves the settings: a Coordinator from before config files keeps having none.
         if (Object.keys(input).length) {
@@ -113,9 +133,12 @@ export function preferenceTools(ctx: Ctx): ToolDef[] {
           const own = guideline ? [] : (coordinator.ownGuidelines ?? []);
           parts.push(preferenceResult(preference, dropped, Object.keys(input), own));
         }
+        if (deputy_preferences) parts.push(editPreferences(ctx, tx, coordinator.id, deputy_preferences));
         if (guideline) parts.push(ownGuidelinesResult(editOwn(ctx, tx, coordinator, guideline)));
         return { text: parts.join('\n\n') };
       } catch (error) {
+        if (error instanceof CoordinatorsError && error.code === 'invalid_deputy_preferences')
+          throw new ToolRejection(preferenceLengthError);
         if (error instanceof PreferenceError) throw new ToolRejection(error.message);
         throw error;
       }

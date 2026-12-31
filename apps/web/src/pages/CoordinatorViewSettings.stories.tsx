@@ -6,15 +6,15 @@ import { playCoordinator } from '@/storybook/fake-server/coordinators.ts';
 import { storyRouter } from '@/storybook/route.ts';
 import { server } from '@/storybook/runtime.ts';
 import { coordinatorWorld } from '@/storybook/scenes/coordinators.ts';
-import { CoordinatorsPage } from './CoordinatorsPage.tsx';
+import { CoordinatorPage } from './CoordinatorPage.tsx';
 
 const meta = {
   title: 'Coordinator/界面设置',
   id: 'coordinator-view-settings',
-  component: CoordinatorsPage,
-  parameters: { url: paths.coordinator('c-search'), world: coordinatorWorld() },
+  component: CoordinatorPage,
+  parameters: { url: paths.coordinator('c-search'), world: coordinatorWorld(), rails: ['workers'] },
   globals: { viewport: { value: 'wide', isRotated: false } },
-} satisfies Meta<typeof CoordinatorsPage>;
+} satisfies Meta<typeof CoordinatorPage>;
 
 export default meta;
 type Story = StoryObj<typeof meta>;

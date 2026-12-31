@@ -300,16 +300,23 @@ it('同毫秒纯评论、Worker 通知都推进项目水位，入批不再推进
   const { db, project, server } = await bench();
   const { id } = light(db, project.id);
   const other = (await createProject(server, '/projects/other')).id;
-  const title = light(db, other);
+  const title = createDeckIssue(
+    db,
+    { projectId: other, title: '后建', description: '' },
+    'user',
+    new Date(stamp(1)),
+  ).issue;
   recordComment(db, title.id, { author: { type: 'user' }, text: '先' }, stamp(1));
   const first = () => deckProjects(db, now).rows[0]!;
   expect(first().id).toBe(other);
   const revision = issueView(db, id).revision;
   recordComment(db, id, { author: { type: 'user' }, text: '甲' }, stamp(2));
-  const a = first();
+  const own = () => deckProjects(db, now).rows.find((row) => row.id === project.id)!;
+  const a = own();
   recordComment(db, id, { author: { type: 'user' }, text: '乙' }, stamp(2));
-  expect(first().id).toBe(project.id);
-  expect(first().watermark.commentPosition!).toBeGreaterThan(a.watermark.commentPosition!);
+  expect(first().id).toBe(other);
+  expect((await server.api.get('/api/deck/project-list')).body.projects[0].id).toBe(project.id);
+  expect(own().watermark.commentPosition!).toBeGreaterThan(a.watermark.commentPosition!);
   expect(issueView(db, id).revision).toBe(revision);
   for (const c of ['z', 'a']) {
     seedCoordinator(db, project.id, c);
@@ -326,14 +333,21 @@ it('同毫秒纯评论、Worker 通知都推进项目水位，入批不再推进
         content: { text: '秘密' },
       })
       .run();
-    expect(first().watermark.entryKey).toBe(c === 'z' ? 'z:1' : 'a:1,z:1');
+    expect(own().watermark.entryKey).toBe(c === 'z' ? 'z:1' : 'a:1,z:1');
   }
-  const b = first();
+  expect(first().id).toBe(other);
+  const b = own();
   db.update(crdEntries).set({ inBatch: 2 }).run();
-  expect(first()).toEqual(b);
+  expect(own()).toEqual(b);
   expect(b.lastActivityAt).toBe(stamp(3));
   expect(b.waitingCount).toBe(0);
   expect(JSON.stringify(b)).not.toContain('秘密');
+  db.update(crdCoordinators)
+    .set({ reopenedAt: stamp(2) })
+    .where(eq(crdCoordinators.id, 'z'))
+    .run();
+  expect(first().id).toBe(project.id);
+  expect(deckCoordinators(db, {}, now).rows[0]).toMatchObject({ id: 'z', lastUserAt: stamp(2) });
 });
 
 it('所有关注原因对照 Web 轮到你，排除搁置、草稿和已结束执行，保留外部关后的关注', async () => {
@@ -364,7 +378,7 @@ it('所有关注原因对照 Web 轮到你，排除搁置、草稿和已结束�
   expect(deckStats(db, {}, now).totals).toMatchObject({ waitingCount: 0, issueWaitingCount: expected.length });
 });
 
-it('与原首页对照，取消首题就写第一道还在等的题、只数还在等的，超过 20 不截断，排除已结束、自动重试及非阻塞', async () => {
+it('与原首页对照，取消首题就写第一道还在等的题、只数还在等的，超过 20 不截断，排除已结束、自动重试及现在做不了的 Flag', async () => {
   const { db, project, server } = await bench();
   const other = (await createProject(server, '/projects/other')).id;
   for (const id of ['a', 'b', 'c', 'd', 'e', 'f']) {
@@ -406,8 +420,9 @@ it('与原首页对照，取消首题就写第一道还在等的题、只数还�
         n,
         title: '旗' + n,
         impact: '影响',
-        blocking: n !== 23,
-        blockingSince: n === 21 ? stamp(-5) : null,
+        blocking: n !== 21,
+        blockingSince: n === 21 ? null : stamp(-6),
+        canActSince: n === 21 ? stamp(-5) : n === 23 ? null : at,
         status: n === 22 ? 'closed' : 'open',
         statusSince: at,
         links: [],

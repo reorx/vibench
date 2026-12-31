@@ -79,28 +79,30 @@ function watchStandIns() {
 
 const body = () => within(document.body);
 const themeColor = () => document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')!.content;
-const list = () => body().findByRole('complementary', { name: '所有 Coordinator' }, LONG);
+const list = () => body().findByRole('tabpanel', { name: 'Coordinators' }, LONG);
 const thread = () => body().findByRole('main', { name: 'Thread' }, LONG);
-const projectsDrawn = async () =>
-  within(await body().findByRole('navigation', { name: 'Project' }, LONG)).findByRole('link', { name: /notes-site/ }, LONG);
+const homeDrawn = async () =>
+  within(await body().findByRole('complementary', { name: '侧栏' }, LONG)).findByRole('link', { name: /Issue 全文搜索/ }, LONG);
 
 // The first test of the file: the Coordinator pages' code has not been fetched yet.
-it('第一次进 Coordinator 首页：代码到达之前只有 Coordinator 的占位', async () => {
-  open(paths.deck());
-  await projectsDrawn();
+it('手机上第一次进工作页：代码到达之前只有 Coordinator 的占位', async () => {
+  await page.viewport(390, 844);
+  open(paths.account());
+  await body().findByRole('heading', { name: '账号', level: 1 }, LONG);
   const seen = watchStandIns();
 
-  await router!.navigate(paths.newCoordinator());
-  await list();
+  await router!.navigate(paths.coordinator('c-search'));
+  await thread();
   expect(themeColor()).toBe('#ffffff');
 
   expect(seen).toEqual({ page: false, coordinator: true });
 });
 
-it('首页的代码到了，打开和新建都直接是工作页，不经过任何占位', async () => {
-  open(paths.newCoordinator());
-  const home = await list();
-  const row = await within(home).findByRole('button', { name: /Issue 全文搜索/ }, LONG);
+it('工作页的代码到了，从手机的列表打开和新开都直接是工作页，不经过任何占位', async () => {
+  await page.viewport(390, 844);
+  open(paths.coordinators());
+  const row = await within(await list()).findByRole('link', { name: /Issue 全文搜索/ }, LONG);
+  expect(themeColor()).toBe('#f2f2f1');
   const seen = watchStandIns();
 
   await userEvent.click(row);
@@ -109,12 +111,12 @@ it('首页的代码到了，打开和新建都直接是工作页，不经过任�
   expect(seen).toEqual({ page: false, coordinator: false });
 
   await router!.navigate(paths.newCoordinator());
-  await userEvent.click(within(await list()).getByRole('button', { name: '新建 Coordinator' }));
-  const menu = await body().findByRole('menu', { name: '选项目' });
-  const pick = await within(menu).findByRole('menuitem', { name: /notes-site/ });
-  await waitFor(() => expect(pick).toBeEnabled(), LONG);
-  await userEvent.click(pick);
-  await body().findByText('对 Coordinator 说要做的事', undefined, LONG);
+  const dialog = within(await body().findByRole('dialog', { name: '新开一个 Coordinator' }, LONG));
+  await userEvent.click(await dialog.findByRole('button', { name: '选项目' }, LONG));
+  await userEvent.click(await body().findByRole('menuitem', { name: /notes-site/ }, LONG));
+  await userEvent.type(dialog.getByRole('textbox', { name: '写一句话开工' }), '给页脚加上日期');
+  await userEvent.click(dialog.getByRole('button', { name: '开工' }));
+  await thread();
   expect(seen).toEqual({ page: false, coordinator: false });
 });
 
@@ -130,11 +132,12 @@ it('页面画出来之前代码已经到了（打开时就下载）：直接是�
 // first-reads.ts says by itself which page an address opens: it and the routes must agree.
 it.each([
   [1280, '/', 'deck'],
-  [1280, '/?new=1', 'coordinators'],
+  [1280, '/?new=1', 'deck'],
   [1280, '/projects/:project', 'deck'],
   [1280, '/coordinators/:coordinator', 'coordinator'],
-  [390, '/', 'coordinators'],
-  [390, '/projects/:project', 'coordinators'],
+  [390, '/', 'lists'],
+  [390, '/deck', 'deck'],
+  [390, '/projects/:project', 'deck'],
   [390, '/coordinators/:coordinator', 'coordinator'],
 ])('宽 %i 打开 %s：抢先读的每一份都是画出来的页面在用的', async (width, address, kind) => {
   await page.viewport(width, 844);
@@ -143,7 +146,7 @@ it.each([
   const url = address.replace(':project', project!.id).replace(':coordinator', coordinators[0]!.id);
   const first = firstPage(new URL(url, location.origin), width < 768);
   expect(first.kind).toBe(kind);
-  startFirstReads(first, { queryClient, api, sync, stream });
+  startFirstReads(first, width < 768, { queryClient, api, sync, stream });
   const cache = queryClient.getQueryCache();
   const ahead = cache.getAll().map((query) => query.queryKey);
   expect(ahead.length).toBeGreaterThan(1);
@@ -154,7 +157,7 @@ it.each([
   await waitFor(() => expect(unused()).toEqual([]), LONG);
 });
 
-it('PWA 标题栏跟随 Deck 的主题、窄屏旧首页和 Coordinator，新版下的共用页也是灰的，切回旧页面恢复原色', async () => {
+it('PWA 标题栏跟随主题，主要页面是侧栏的灰，新版下的共用页也是灰的，切回旧页面恢复原色', async () => {
   const me = server.api.me;
   let release!: () => void;
   const pending = new Promise<void>((resolve) => {
@@ -166,18 +169,18 @@ it('PWA 标题栏跟随 Deck 的主题、窄屏旧首页和 Coordinator，新版
   });
   open(paths.deck());
   await waitFor(() => expect(login).toHaveBeenCalled(), LONG);
-  expect(themeColor()).toBe('#ffffff');
+  expect(themeColor()).toBe('#f2f2f1');
   release();
-  await projectsDrawn();
-  expect(themeColor()).toBe('#ffffff');
+  await homeDrawn();
+  expect(themeColor()).toBe('#f2f2f1');
   await userEvent.click(body().getByRole('button', { name: '导航与账号' }));
   await userEvent.click(await body().findByRole('menuitemradio', { name: '深色' }));
   await userEvent.keyboard('{Escape}');
-  expect(themeColor()).toBe('#1b1b1b');
+  expect(themeColor()).toBe('#151515');
 
   await page.viewport(390, 844);
-  await list();
-  expect(themeColor()).toBe('#1b1b1b');
+  await body().findByRole('tabpanel', { name: 'Coordinators' }, LONG);
+  expect(themeColor()).toBe('#151515');
 
   await router!.navigate(v1.home());
   await body().findByRole('region', { name: '轮到你' }, LONG);
@@ -193,17 +196,18 @@ it('PWA 标题栏跟随 Deck 的主题、窄屏旧首页和 Coordinator，新版
   expect(getComputedStyle(document.body).backgroundColor).not.toBe('rgb(27, 27, 27)');
   await page.viewport(1280, 800);
   await router!.navigate(paths.home());
-  await projectsDrawn();
-  expect(themeColor()).toBe('#1b1b1b');
+  await homeDrawn();
+  expect(themeColor()).toBe('#151515');
 });
 
 // The stand-ins (the code's and the data's) stand in CoordinatorFrame, whose ground is a second writing of
 // coordinator.css's --bg.
 it('占位所在的外框和 Coordinator 页面同一个底色，浅色和深色', async () => {
-  open(paths.newCoordinator());
-  await list();
-  const sheet = document.querySelector<HTMLElement>('.crd')!;
-  const frame = sheet.parentElement!.parentElement!;
+  await page.viewport(390, 844);
+  open(paths.coordinator('c-search'));
+  await thread();
+  const sheet = document.querySelector<HTMLElement>('.crd:not([data-kept-hidden] *)')!;
+  const frame = sheet.closest<HTMLElement>('[data-tall-headers]')!;
   const ground = (element: HTMLElement) => getComputedStyle(element).backgroundColor;
   const grounds: string[] = [];
 
@@ -218,7 +222,7 @@ it('占位所在的外框和 Coordinator 页面同一个底色，浅色和深色
 
 it('别的页面照旧：代码到达之前是带顶栏的占位', async () => {
   open(paths.deck());
-  await projectsDrawn();
+  await homeDrawn();
   const seen = watchStandIns();
 
   await router!.navigate(v1.project('p-notes'));
@@ -339,6 +343,8 @@ function checkContent(old: boolean) {
 }
 
 async function menuLinks(phone: boolean, old: boolean) {
+  // The menu beside the phone's own way to the projects does not repeat it.
+  const beside = document.querySelector('.ph-top') !== null;
   await userEvent.click(body().getByRole('button', { name: '导航与账号' }));
   const menu = phone && old
     ? await body().findByRole('dialog', { name: '导航与账号' })
@@ -351,7 +357,8 @@ async function menuLinks(phone: boolean, old: boolean) {
     ]);
   } else {
     expect(urls).toEqual([
-      ...[paths.projects(), paths.account(), paths.notifications(), paths.devices(), paths.models(), paths.storage()],
+      ...(phone && !beside ? [paths.projects()] : []),
+      ...[paths.account(), paths.notifications(), paths.devices(), paths.models(), paths.autopilot(), paths.storage()],
       paths.connection(),
       v1.home(),
     ]);
@@ -371,7 +378,7 @@ for (const width of [390, 1440]) {
     await page.viewport(width, 840);
     open(paths.home());
     if (phone) await list();
-    else await projectsDrawn();
+    else await homeDrawn();
     checkContent(false);
     const menu = await menuLinks(phone, false);
     await userEvent.click(within(menu).getByText('旧版'));
@@ -387,13 +394,11 @@ for (const width of [390, 1440]) {
         await router!.navigate(paths.coordinator('c-search'));
         await thread();
         checkContent(false);
-        if (!phone) {
-          await router!.navigate(paths.deck('p-notes'));
-          await body().findByRole('textbox', { name: '筛选 Issue' }, LONG);
-          checkContent(false);
-        }
+        await router!.navigate(paths.deck('p-notes'));
+        await body().findByRole('textbox', { name: '搜索 Issue' }, LONG);
+        checkContent(false);
         await router!.navigate(paths.projects());
-        await body().findByRole('searchbox', { name: '按名字或路径找 Project' }, LONG);
+        await body().findByRole('searchbox', { name: '搜索项目' }, LONG);
         checkContent(false);
       }
       for (const [path, title] of [[side.account(), '账号'], [side.notifications(), '通知'], [side.connection(), '连接']] as const) {
@@ -460,10 +465,10 @@ for (const width of [390, 1440]) {
   }
 }
 
-it('手机没有项目时从首页直接添加 Project', async () => {
+it('手机没有项目时从列表直接添加项目', async () => {
   await page.viewport(390, 844);
   server.reset(coordinatorWorld({ projects: [], coordinators: [] }));
   open(paths.home());
-  await userEvent.click(await body().findByRole('button', { name: '添加 Project' }, LONG));
-  await body().findByRole('dialog', { name: '添加 Project' }, LONG);
+  await userEvent.click(await body().findByRole('button', { name: '添加项目' }, LONG));
+  await body().findByRole('dialog', { name: '添加项目' }, LONG);
 });

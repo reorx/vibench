@@ -60,6 +60,121 @@ const refused = (what: () => unknown) => {
   return null;
 };
 
+describe('shelving', () => {
+  for (const shelved of [true, false]) {
+    it(`keeps the Flag on dependencies and both kinds of assignment (shelved: ${shelved})`, async () => {
+      const t = await world();
+      expect(t.call('create_task', { title: 'Release', content: 'Ship', depends_on: ['T1'] }).ok).toBe(true);
+      expect(
+        t.call('open_flag', {
+          title: 'Review',
+          impact: 'Release waits',
+          blocking: true,
+          links: ['T2'],
+          can_act_now: shelved,
+        }).ok,
+      ).toBe(true);
+      if (shelved) t.w.coordinators.say(t.id, '', { shelve: { flag: 'F2', on: true } });
+      await t.busy();
+      const ready = t.call('set_task_status', { id: 'T1', status: 'done', approval_entry: 'E:1' });
+      expect(ready).toMatchObject({ ok: true, text: expect.stringContaining('T2 (held up by F2') });
+      const args = { task: 'T2', message: 'Prepare release notes' };
+      const warning = 'T2 is still held up by F2' + (shelved ? ' (shelved by the user)' : '');
+      expect(t.call('open_worker', { name: 'maker', ...args })).toMatchObject({
+        ok: true,
+        text: expect.stringContaining(warning),
+      });
+      expect(t.call('message_worker', { name: NAME, ...args })).toMatchObject({
+        ok: true,
+        text: expect.stringContaining(warning),
+      });
+    });
+  }
+
+  it('leaves the Task waiting, with no wake, no change to the clock and no live notice', async () => {
+    const t = await world();
+    const { updatedAt, canActSince } = t.flag();
+    const shelf = (on: boolean) => t.w.coordinators.say(t.id, '', { shelve: { flag: 'F1', on } });
+    await t.w.tick(MIN);
+    const seq = shelf(true);
+    await t.w.settle();
+    expect(t.entry(seq)).toMatchObject({ expects: 'info', content: { shelved: { flag: 'F1', on: true } } });
+    expect(t.router.unplayed()).toHaveLength(0);
+    expect(t.flag()).toMatchObject({ blocking: true, updatedAt, shelved: { entry: seq }, canActSince });
+    expect(t.live()).toBe(0);
+    expect(refused(() => shelf(true))).toBe('flag_not_waiting');
+    t.w.coordinators.cancelMessage(t.id, seq);
+    expect(t.flag()).toMatchObject({ blocking: true, shelved: null, canActSince });
+    expect(refused(() => shelf(false))).toBe('flag_not_shelved');
+    shelf(true);
+    await t.busy();
+    expect(t.lastInput()).toContain('T1 still waits for it');
+    expect(t.call('list', { what: 'tasks' })).toMatchObject({
+      ok: true,
+      text: expect.stringContaining('held up by F1 (shelved by the user)'),
+    });
+    expect(t.call('list', { what: 'flags' })).toMatchObject({
+      ok: true,
+      text: expect.stringContaining('shelved by the user'),
+    });
+    shelf(false);
+    expect(t.flag()).toMatchObject({ blocking: true, shelved: null, canActSince });
+    expect(t.notices()).toHaveLength(1);
+    await t.answer();
+    await t.busy();
+    expect(t.lastInput()).toContain('took F1');
+  });
+
+  it('delivers a note verbatim, comes back only on request and notifies once even without a blocker', async () => {
+    const t = await world({ blocking: false });
+    expect(t.update({ state: 'Now' })).toMatchObject({
+      ok: true,
+      text: expect.stringContaining('can_act_now to true'),
+    });
+    expect(t.update({ can_act_now: true })).toMatchObject({ ok: true, text: 'F1' });
+    expect(t.update({ state: 'Now' })).toMatchObject({
+      ok: true,
+      text: expect.stringContaining('can_act_now to false'),
+    });
+    const before = t.flag().canActSince;
+    const note = '  明天再说。\n ';
+    t.w.coordinators.say(t.id, note, { shelve: { flag: 'F1', on: true } });
+    await t.w.settle();
+    expect(t.lastInput()).toContain(note + '\n\n[System: the user shelved F1');
+    expect(t.lastInput()).not.toContain('T1 still waits');
+    await t.w.tick(MIN);
+    expect(t.update({ state: 'Later' })).toMatchObject({ ok: true, text: 'F1' });
+    expect(t.flag().shelved).toBeTruthy();
+    expect(t.live()).toBe(0);
+    for (let i = 0; i < 2; i++) expect(t.update({ can_act_now: true }).ok).toBe(true);
+    expect(t.flag().canActSince).not.toBe(before);
+    expect(t.flag()).toMatchObject({ blocking: false, shelved: null });
+    expect(t.notices()).toHaveLength(2);
+    expect(t.live()).toBe(1);
+  });
+
+  it('clears a shelf on a report, no action, and close, and rejects a late shelf atomically', async () => {
+    const t = await world();
+    const shelf = () => t.w.coordinators.say(t.id, '', { shelve: { flag: 'F1', on: true } });
+    shelf();
+    const seq = t.report();
+    expect(t.flag().shelved).toBeNull();
+    expect(refused(shelf)).toBe('flag_not_waiting');
+    t.w.coordinators.cancelMessage(t.id, seq);
+    shelf();
+    t.update({ can_act_now: false });
+    expect(t.flag()).toMatchObject({ blocking: true, canActSince: null, shelved: null });
+    expect(refused(shelf)).toBe('flag_not_waiting');
+    t.update({ blocking: true });
+    shelf();
+    t.update({ status: 'closed' });
+    expect(t.flag()).toMatchObject({ status: 'closed', canActSince: null, shelved: null });
+    const before = t.thread().length;
+    expect(refused(shelf)).toBe('flag_not_waiting');
+    expect(t.thread()).toHaveLength(before);
+  });
+});
+
 describe('reporting', () => {
   it('is a message of the user that names the Flag, which stays open and waits for the user no more', async () => {
     const t = await world();

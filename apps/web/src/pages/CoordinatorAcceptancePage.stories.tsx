@@ -5,7 +5,7 @@ import { PreviewLoader } from '@/lib/tunnel/preview.ts';
 import { storyRouter } from '@/storybook/route.ts';
 import { artifacts, server } from '@/storybook/runtime.ts';
 import { CLEARED, MODELS, PAGES_ID, pagesWorld, REVISED, SPEED, WRAP } from '@/storybook/scenes/coordinator-acceptance-page.ts';
-import { CoordinatorsPage } from './CoordinatorsPage.tsx';
+import { CoordinatorPage } from './CoordinatorPage.tsx';
 
 // Acceptance pages (kb/docs/coordinator/ui/02-work.md「结果页」), through the app's routes and data layer: in the
 // viewer, a Task's details, the Thread and the left column, on the desktop and the phone.
@@ -16,10 +16,10 @@ const phone = { viewport: { value: 'phone', isRotated: false } };
 const meta = {
   title: 'Coordinator/结果页',
   id: 'coordinator-acceptance-page',
-  component: CoordinatorsPage,
-  parameters: { url: paths.coordinator(PAGES_ID), world: pagesWorld('all') },
+  component: CoordinatorPage,
+  parameters: { url: paths.coordinator(PAGES_ID), world: pagesWorld('all'), rails: ['components'] },
   globals: wide,
-} satisfies Meta<typeof CoordinatorsPage>;
+} satisfies Meta<typeof CoordinatorPage>;
 export default meta;
 type Story = StoryObj<typeof meta>;
 
@@ -67,8 +67,22 @@ const say = async (page: HTMLElement, id: string, words: string) => {
   await userEvent.click(body.getByRole('button', { name: '保存意见' }));
 };
 
+/** The Thread and the Worker's session both stand at the reply, lit; the session has more after it. */
+const atReply = async () => {
+  await waitFor(() => {
+    for (const [place, words] of [['.th', '独立验证通过'], ['.session-scroll', '没验的']] as const) {
+      const pane = document.querySelector<HTMLElement>(place)!;
+      const lit = pane.querySelector<HTMLElement>('[data-lit]');
+      expect(lit).toHaveTextContent(words);
+      const [reply, seen] = [lit!.getBoundingClientRect(), pane.getBoundingClientRect()];
+      expect(reply.top).toBeGreaterThanOrEqual(seen.top);
+      expect(reply.top).toBeLessThan(seen.bottom);
+    }
+  }, LONG);
+};
+
 export const Quiet: Story = {
-  name: '没有要你看的：没验到的在结果前面，只有「写意见」；图点开能看大图；Task 详情最上面也能打开，再从最后一行到验的人的回复',
+  name: '没有要你看的：没验到的在结果前面，只有「写意见」；图点开能看大图；Task 详情最上面也能打开，再从最后一行到验的人的回复：Thread 停在那一行，右栏打开会话、停在全文',
   parameters: { world: pagesWorld('quiet') },
   play: async () => {
     const line = await waitFor(() => row(WRAP), LONG);
@@ -105,18 +119,18 @@ export const Quiet: Story = {
     await userEvent.click(within(await viewer(WRAP)).getByRole('button', { name: 'label-wrap-check 的回复' }));
     await noViewer();
     await waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull(), LONG);
-    const reply = body.getByText(/^独立验证通过/).getBoundingClientRect();
-    expect(reply.top).toBeGreaterThan(0);
-    expect(reply.bottom).toBeLessThan(window.innerHeight);
+    await atReply();
   },
 };
 
 export const Asked: Story = {
-  name: '有要你看的：上方多一行，打开是蓝底，写着要你看几项、是哪几项；对两项各提一条，和别的意见一样发出；取消后放回，点 LGTM 从上方消失',
+  name: '有要你看的：上方多一行，打开是蓝底，写着要你看几项、是哪几项；对两项各提一条，和别的意见一样发出；取消后放回，点已读从上方消失',
   parameters: { world: pagesWorld('asked') },
   play: async () => {
     await waitFor(() => expect(row(MODELS)).toHaveTextContent('等你审阅'), LONG);
-    expect(await body.findByRole('group', { name: 'model-page-dev 这一回合交的文件' }, LONG)).toHaveTextContent('要你看 1 项');
+    expect(await body.findByRole('group', { name: 'model-page-dev 这一回合交的文件' }, LONG)).toHaveTextContent(
+      '要你看 1 项',
+    );
     await userEvent.click(within(await asks()).getByRole('button', { name: /模型页面能看到/ }));
     let page = await viewer(MODELS);
     expect(page.querySelector('.rv-ask')).toHaveClass('on');
@@ -124,8 +138,9 @@ export const Asked: Story = {
     expect(order(page)).toEqual(['C6', 'C7', 'C1', 'C5', 'C2', 'C3', 'C4']);
     // Told on the item, also where its picture is folded.
     expect(item(page, 'C3')).toHaveTextContent('没有打开看过这张图');
-    expect(item(page, 'C5')).toHaveTextContent('都没有找到这段文字');
-    expect(page.querySelectorAll('.ap-mark')).toHaveLength(2);
+    expect(item(page, 'C5')).toHaveTextContent('不知道更新有没有成功');
+    expect(item(page, 'C5').querySelector('.ap-mark')).toBeNull();
+    expect(page.querySelectorAll('.ap-mark')).toHaveLength(1);
     await say(page, 'C5', '「不知道」改成「没法确认」');
     await say(page, 'C6', '上线前找一台真机试');
     const panel = within(page).getByRole('complementary', { name: '意见' });
@@ -144,10 +159,12 @@ export const Asked: Story = {
     await waitFor(() => expect(row(MODELS)).toHaveTextContent(/等你审阅.*2 条意见没发/), LONG);
     page = await open(MODELS);
     expect(item(page, 'C5')).toHaveTextContent('「不知道」改成「没法确认」');
-    for (const button of within(item(page, 'C5')).getAllByRole('button', { name: '删除' })) await userEvent.click(button);
+    for (const button of within(item(page, 'C5')).getAllByRole('button', { name: '删除' }))
+      await userEvent.click(button);
     await userEvent.click(within(item(page, 'C6')).getByRole('button', { name: '删除' }));
-    await userEvent.click(await within(page).findByRole('button', { name: 'LGTM' }));
-    await userEvent.click(within(page).getByRole('button', { name: 'Send' }));
+    expect(within(page).queryByRole('button', { name: /LGTM|搁置/ })).toBeNull();
+    await userEvent.click(await within(page).findByRole('button', { name: '已读' }));
+    expect(sent()[1]).toMatchObject({ review: [{ artifact: MODELS, verdict: 'read' }] });
     await noViewer();
     await waitFor(() => expect(body.queryByRole('group', { name: '需要你审阅' })).toBeNull(), LONG);
   },

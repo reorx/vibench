@@ -1,4 +1,4 @@
-import { entryId } from '../entry-id.ts';
+import { entryId, entrySeq } from '../entry-id.ts';
 import {
   WORKER_BRIEF_TITLES,
   WORKER_HANDBACK,
@@ -26,7 +26,7 @@ import {
   workerIntro,
   type BriefSection,
 } from '@vibench/prompts';
-import { and, asc, eq, inArray, lt } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gt, inArray, lt, sql } from 'drizzle-orm';
 import { boardRecord, boardStatus } from '../board.ts';
 import { allDecisions } from '../components/decisions.ts';
 import { allFlags } from '../components/flags.ts';
@@ -276,7 +276,10 @@ function wholeEntry(
   if (row.kind === 'system.event' && row.content.event === 'models_changed')
     return { ...summary, text: modelsChanged(row.content as unknown as ModelsChanged, true) };
   if (row.kind === 'system.event' && row.content.event === 'autopilot_switched')
-    return { ...summary, text: autopilotSwitchedText(row.content.on === true, true) };
+    return {
+      ...summary,
+      text: autopilotSwitchedText(row.content.level as Parameters<typeof autopilotSwitchedText>[0], true),
+    };
   if (row.kind === 'system.event' && row.content.event === 'question_decided')
     return { ...summary, text: decidedText(row, questions) };
   const text = entryBody(tx, row, limit, names, true);
@@ -301,27 +304,136 @@ export function routerBrief(
   coordinator: CoordinatorRow,
   /** deputy: for the deputy, which is sent the same brief but is not the Router. */
   options: { before?: number; deputy?: true } = {},
+  initialSize = 500,
 ): string {
-  const status = boardStatus(ctx, tx, coordinator, false, undefined, { entries: false }).text;
-  const where = eq(crdEntries.coordinatorId, coordinator.id);
-  const visible = tx
-    .select()
-    .from(crdEntries)
-    .where(options.before === undefined ? where : and(where, lt(crdEntries.seq, options.before)))
-    .orderBy(asc(crdEntries.seq))
-    .all()
-    .filter(forRouter);
+  const status = boardStatus(ctx, tx, coordinator, false, undefined, {
+    entries: false,
+    allDecisions: options.deputy,
+    asOf: options.deputy ? options.before : undefined,
+  }).text;
+  const names = fullContextNames(tx, coordinator.id);
+  const head = options.deputy ? deputyBriefHead(status) : routerBriefHead(status);
+  const e = crdEntries;
+  const where = and(
+    eq(e.coordinatorId, coordinator.id),
+    options.before === undefined ? undefined : lt(e.seq, options.before),
+  );
+  // A count from the covering kind index, including entries not eligible for the brief.
+  const total = () =>
+    tx
+      .select({ n: count() })
+      .from(e)
+      .where(
+        and(
+          where,
+          inArray(e.kind, [
+            'user.message',
+            'user.answer',
+            'system.event',
+            'router.call',
+            'router.turn_end',
+            'worker.message',
+            'worker.turn_end',
+          ]),
+        ),
+      )
+      .get()!.n;
+  for (let size = initialSize; ; size *= 2) {
+    const window = briefWindow(tx, coordinator.id, where, names, size);
+    const text = fitRouter(ctx, tx, window, { head, statusLength: points(status), deputy: options.deputy, total });
+    if (text !== undefined)
+      return options.deputy && points(text) > ctx.limits.briefBudgetChars
+        ? [...text].slice(0, ctx.limits.briefBudgetChars).join('')
+        : text;
+  }
+}
+
+function briefWindow(tx: Tx, id: string, where: ReturnType<typeof and>, names: Set<string>, size: number) {
+  const e = crdEntries;
+  const tail = tx.select().from(e).where(where).orderBy(desc(e.seq)).limit(size).all().reverse();
+  const partial = tail.length === size;
+  const first = partial ? tail[0]!.seq : 0;
+  const prefix = partial
+    ? tx
+        .select()
+        .from(e)
+        .where(and(where, lt(e.seq, first)))
+        .orderBy(asc(e.seq))
+        .limit(32)
+        .all()
+    : [];
+  const through = prefix.at(-1)?.seq ?? 0;
+  const gap = and(where, gt(e.seq, through), lt(e.seq, first));
+  const middle: EntryRow[] = [];
+  const traces: EntryRow[] = [];
+  if (partial && through + 1 < first) {
+    // Sorting by +seq prevents SQLite from walking the primary key for a kind lookup.
+    middle.push(
+      ...tx
+        .select()
+        .from(e)
+        .where(and(gap, inArray(e.kind, ['user.message', 'user.answer'])))
+        .orderBy(sql`+${e.seq}`)
+        .all(),
+    );
+    if (names.size)
+      middle.push(
+        ...tx
+          .select()
+          .from(e)
+          .where(and(gap, eq(e.kind, 'worker.turn_end'), inArray(e.from, [...names])))
+          .orderBy(sql`+${e.seq}`)
+          .all(),
+      );
+    middle.sort((a, b) => a.seq - b.seq);
+    // Complete batches crossing either edge for commandTraces. +seq keeps the
+    // bounds as filters: otherwise SQLite walks the entire gap by primary key.
+    const batches = [...new Set([...prefix, ...tail].flatMap((row) => row.byBatch ?? []))];
+    if (batches.length) {
+      for (const col of [e.inBatch, e.byBatch]) {
+        for (const row of tx
+          .select()
+          .from(e)
+          .where(
+            and(eq(e.coordinatorId, id), inArray(col, batches), sql`+${e.seq} > ${through} AND +${e.seq} < ${first}`),
+          )
+          .all())
+          if (!kept(row, names) && forRouter(row)) traces.push(row);
+      }
+    }
+  }
+  const visible = [...prefix, ...middle, ...tail].filter(forRouter);
   // set_task_status is omitted too, but its side effect matters for the closing reply.
-  const hidden = commandTraces(visible);
+  const hidden = commandTraces([...visible, ...traces]);
   const rows = visible.filter(
     (row) =>
       !hidden.has(row.seq) &&
       !(row.kind === 'router.call' && !isBuiltinCall(row.content) && row.content.tool === 'set_task_status'),
   );
+  return { id, names, rows, first, through };
+}
+
+function fitRouter(
+  ctx: BriefCtx,
+  tx: Tx,
+  { id, names, rows, first, through }: ReturnType<typeof briefWindow>,
+  {
+    head,
+    statusLength,
+    deputy,
+    total,
+  }: { head: string[]; statusLength: number; deputy: boolean | undefined; total: () => number },
+): string | undefined {
   const limit = ctx.limits.truncate;
   // Built-in calls one after another are one group.
   const groups: (EntryRow | EntryRow[])[] = [];
   for (const row of rows) {
+    if (
+      deputy &&
+      row.kind === 'system.event' &&
+      ['autopilot_switched', 'autopilot_report'].includes(String(row.content.event))
+    )
+      continue;
     const last = groups.at(-1);
     if (!isBuiltinCall(row.content)) groups.push(row);
     else if (Array.isArray(last)) last.push(row);
@@ -332,15 +444,15 @@ export function routerBrief(
     const titles = tx
       .select({ n: crdQuestions.n, question: crdQuestions.question })
       .from(crdQuestions)
-      .where(eq(crdQuestions.coordinatorId, coordinator.id))
+      .where(eq(crdQuestions.coordinatorId, id))
       .all();
     for (const q of titles) questions.set('Q' + q.n, q.question);
   }
-  const names = fullContextNames(tx, coordinator.id);
   const counted = groups.filter((g): g is EntryRow => !Array.isArray(g));
   const recent = new Set(counted.slice(-ctx.limits.briefRecentEntries));
+  if (first && (recent.size < ctx.limits.briefRecentEntries || [...recent].some((row) => row.seq < first))) return;
   const history: Part = {
-    title: routerBriefHistoryTitle(options.deputy ? 'advisor' : 'router'),
+    title: routerBriefHistoryTitle(deputy ? 'advisor' : 'router'),
     pieces: [],
     omitted: (count) => briefOmitted({ what: 'entries', count }),
   };
@@ -382,7 +494,7 @@ export function routerBrief(
     else advisors.push(p);
   }
   // Reserve a contiguous suffix, counting even user entries against its allowance.
-  let remaining = (ctx.limits.briefBudgetChars - points(status)) / 2;
+  let remaining = (ctx.limits.briefBudgetChars - statusLength) / 2;
   let start = latest.length;
   while (start > 0) {
     remaining -= points(latest[start - 1]!.forms[0]!);
@@ -405,8 +517,30 @@ export function routerBrief(
     ),
     ...each(history, [...users], 'gone'),
   ];
-  const head = options.deputy ? deputyBriefHead(status) : routerBriefHead(status);
-  return fit(head, [history], steps, ctx.limits.briefBudgetChars).text;
+  const fitHistory = () => fit(head, [history], steps, ctx.limits.briefBudgetChars).text;
+  const text = fitHistory();
+  const omitted = history.pieces.find((p) => p.gone);
+  if (!first && !omitted) return text;
+  // A regular line from the tail has gone: all earlier ordinary lines and calls
+  // must go too. The prefix pins down the exact position of the first omission.
+  if (first && (!lines.some((p) => p.gone && entrySeq(p.id)! >= first) || !omitted || entrySeq(omitted.id)! > through))
+    return;
+  const n = total();
+  if (first) {
+    // The old count is between the number dropped here and n. If even the longest
+    // possible note leaves the same pieces, no unread row can change the cut.
+    const forms = history.pieces.map((p) => (p.gone ? -1 : p.form));
+    for (const p of history.pieces) {
+      p.gone = false;
+      p.form = 0;
+    }
+    history.omitted = () => briefOmitted({ what: 'entries', count: n });
+    fitHistory();
+    if (history.pieces.some((p, i) => (p.gone ? -1 : p.form) !== forms[i])) return;
+  }
+  const shown = history.pieces.reduce((sum, p) => sum + (p.gone ? 0 : p.count), 0);
+  history.omitted = () => briefOmitted({ what: 'entries', count: n - shown });
+  return composeBrief({ head, sections: [{ title: history.title, items: items(history) }] });
 }
 
 // ---- a Worker's ----

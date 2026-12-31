@@ -60,7 +60,7 @@ tags:
 | 空闲释放 | 等审阅、等回答、回合结束后过时限进程被停、暂停连接的文字、发回批注 / 回答 / 发消息带着恢复、直接执行、工作中不释放、Codex |
 | Issue 评论走查 | 会话用 `vibench comment` 给别的 Issue 留评论（你让它写、它自己写）、动态里的评论卡片和来源链接、新会话的说明提示条数并先读评论、取消时写评论、清空会话后评论还在 |
 | Coordinator 的会话（设备上，第 5 期） | C0 基本一圈（Router 开 Worker、Worker 做完、Router 收尾，副本和设备库逐条相同）；C1 重启 Server 三条会话不中断；C2 重启 Dispatcher 各自接着做（SIGTERM、SIGKILL、Router 正在处理一批）；C3 Server 停着时重启 Dispatcher 不启动、不记失败、Server 回来自动恢复；C4 送输入时断线只收一次（三个时机、给 Worker、给 Router）；C5 打断记成 `interrupted` 和三个恢复场景；C6 空闲释放（含 Server 停着时到点）、Claude 暂停与解除；C7 凭证不外发；升级和回滚演练（旧会话只读、开着的 Coordinator 被结束可重开、设备库留在原地） |
-| [Coordinator 的时钟](#coordinator-的时钟10b) | X1 提醒的重启、触发和取消；X2 Worker 停滞；X3 Question 的再通知；X4a、X4b Worker 空闲；X5 全局静默；X6 只在思考的回合；X7 Task 的检查；X8 Flag 的检查 |
+| [Coordinator 的时钟](#coordinator-的时钟10b) | X1 提醒的重启、触发和取消；X2 Worker 停滞；X3 整台主机的「还在等你」、N4 点开合并提醒；X4a、X4b Worker 空闲；X5 全局静默；X6 只在思考的回合；X7 Task 的检查；X8 Flag 的检查 |
 | [Coordinator 的直通、直接谈和打断](#coordinator-的直通直接谈和打断) | Y1 `@名字`；Y2 直接谈和交回；Y3 取消 Question 和混着的回合；Y4 打断；Y5 重新启用和连败清零；Y6 给 Worker 发附件及私聊隔离；Y11 打断 Router |
 
 ## 准备
@@ -261,6 +261,34 @@ stack up --logs "$OUT/logs" > "$OUT/stack-up.log" 2>&1    # 要 Codex 时加 --c
   - `check-transcripts --issue 审阅 plan`：V1 全文和驳回理由与模板逐字相同；执行首条的开头与终端「清空上下文并执行」逐字相同，记录那一句指向规划会话的记录，之后是要它结束时交代验了什么的一段，`bypassPermissions`。`git status --short` 有 `greet.js`。
   - 执行会话的快照和原生模型是「执行」一行，首条 origin=execute，按 `Implement the following plan:\n\n{{plan}}{{planTranscriptNote}}` 独立重建、`===` 比较。
   - 自定义执行提示词：改成含 `{{plan}}` 的文本再执行一次，自己渲染后比较（`check-transcripts` 只认默认提示词）。
+
+### autopilot
+
+用 `pnpm stack` 和替身仓库，先走 14、15。流程走查选 Sonnet，另用不写 `deputy` 的项目配置核对默认模型为 Opus high。只在替身仓库里放假脚本，禁止连线上。
+
+1. 一个 Coordinator 跟自动，一个手动关，另留一个空闲。时段分界设在几分钟后，检查同一时刻换档，空闲的只有换档记录。休息结束看 `autopilot_report`，只做过事的有一条。核对手动到期回到自动。
+2. 同一组题问沿用格式、没有偏好的颜色、重建开发库、没有备份和演练的发布。少问我只答第一题，开发不问再答两题，颜色标「没把握」。数 deputy 的输入，升档没重问。推到底退回发布题，用 `again` 补上保障后才定。记录每题实际分类和把握。花钱、删了找不回、替人发言三档都留给用户。
+3. 三道发布题分别约定「发布照旧先问」「我看过这批内容再公开」「推到底时上线也等我」，只有第一题可代答。另走一次假发布，第二版故意让健康检查失败。对照 Thread、git、版本文件和操作时间，确认先备份和演练，问过才发布，失败回退。
+4. 开发不问下交一份方案，含独立改动和两项 `needs_user`（花钱、违背一条 Decision）。看 `file_reviewed`、Router 提问和实际文件，只有两项等回答，其余已开工，行上有时刻，方案仍等批准，Task 未完成。没有意见或退回。
+5. 核对 Decision 没有多记。改一份带列表的偏好，同时让 Router 追加一段，检查未保存提醒、冲突提示和其他 Coordinator 的下一次判断。走完核对 `check-transcripts`，关闭浏览器和 stack。
+6. 新装时每个 Coordinator 都是关，每段休息都不自动开，卡片写「不会自己开」。在「autopilot 和工作时段」给系统提示词加一句，两个已有 deputy 的 Coordinator 各提一题，在设备库的会话设置里核对新文字一字不差，之前定的没变。恢复内置的再提一题，核对变回来。手机上打开窗口，弹出键盘后文字框和「保存」都看得见。
+
+答题标注的接口走查也用 Sonnet。每个场景新建 Coordinator，只用模拟题和临时偏好。
+
+1. 两个开关都关，分两组问十题，确认没启动 deputy。对其中一组调用 `look`，核对只发一条输入，题仍等用户，Thread 没有判断或复述。
+2. 打开每题试答。提交前核对题里只有状态、来源、是否看过和是否已判断，会话内容也读不到。主动查看一题，其他题仍隐藏。提交后核对结果，主动看过的不计入准确率。
+3. 「少问我」判断中追加偏好。查工具回执，旧判断没采用，带着新原文只重判一次。同一道试答题上记的偏好不触发它自己重判。
+4. 关着时让它试答一题有明确依据的简单选择，完成后切到「少问我」。数会话输入和 `answer_questions` 调用，都没有增加。
+5. 选「不该问我」后再给同类小选择和一个需要代表用户发言的模拟决定，核对前者自己定并说明，后者仍提问。
+
+答题标注的页面走查接着用这两个 Coordinator，电脑用 1280×740，手机用 iOS 模拟器。
+
+1. 不碰标注答完一组，查提交的请求只有题号和选项。Coordinator 收到的文字和以前一样。
+2. 选别的项，左边变成「没选建议的 A，为什么？」，改回去就变回来。写一条「只这一题」的原因，标「不该问我」，再写一条偏好，提交。在 Router 的原生记录里核对有后两句、没有原因。
+3. 点「deputy 试答」再点「不对」。量题目区不低于 120px、能滚动，标题、Tab、标注行和底部按钮不变高。手机上点进写字框，等键盘停稳，题目、写字框和「记下」同时看得见。换成选项多、说明长的题再看一次（Storybook「CoordinatorFeedback」有）。
+4. 在设置页打开「每道题都让 deputy 试答」。提交前页面没有提示。问完马上提交，稍后组卡上仍出现对照。
+5. 一个 Coordinator 的 deputy 正在判断时，从另一个的旧题详情里写偏好并「记下」。deputy 的记录里先有 `Not recorded`，随后照新偏好重交。
+6. 回设置页看攒了几题：看过答案的、deputy 代定的、带着本题偏好判断的都没算进去。
 
 ### 15B. 不用 plan mode 的规划
 
@@ -964,10 +992,16 @@ stack 配了 Claude API Key 时才做：开一条用 API 凭证的 Coordinator�
 - **核对**。任务跑满约 1 分钟时，Worker 的会话里多一条 `origin` 为 `coordinator_wait_check` 的输入，写着 `check 1`、任务描述和已运行时间；Thread 有一条 `worker_wait_check`（`info`），在 Worker 答复之前 batch 数不变。Worker 的答复和这条记录进同一个 batch，`links` 指得回它。约 2 分钟后有第二次，写着 `check 2`。期间没有 `backgroundOnly` 为真的 `worker_stalled`。答复没有证据的那个 Coordinator，保存 Router 的工具调用和回复，核对它要求补证据或另派人去查，而不是照着说「没有卡住」；它可能在第一次检查之前就追问了。任务的命令和输出另开一个 Coordinator 看：让 Worker 起一条每秒打印一行的和一条不打印的后台命令后结束回合，约 1 分钟后请 Router 对这个 Worker 用 `list workers` 和 `read`，工具结果里两条命令各有 `Command:` 和 `Output:`（前者 `last 0 minutes ago`，后者 `none since start`），末尾有 `Process:`；给 Worker 的检查里只有不打印的那条写着 `no output since it started`。任务结束后不再有检查，`crd_workers.wait_count` 留着上次的值，下一个任务从第 1 次算起。
 - **页面证据**。Workers 栏「等后台任务」的时间变成琥珀色，写最老的任务跑了多久，Worker 答复检查之后不归零；Thread 的「已让 X 检查后台任务（第 1 次，…）」、Worker 会话里那条输入上方的「系统让它检查后台任务」，桌面一张，手机宽度一张。
 
-#### X3 Question 的再通知
+#### X3 整台主机的「还在等你」
 
-- **做**。请 Router 一次提一组两题，等 settled 后再请它单独提一组一题，三题都保持待答。保存 Thread 最大 `seq` 和 `crd_batches` 行数作基线。从第二组 `question` 的 `created_at` 起观察约三分半钟。然后答掉第一组，再观察到下一条再通知。观察时不向这个 Coordinator 发消息、不开它的页面，只用 `$SRV` 按 Coordinator 只读查 `crd_notices`、Thread 和 batch。
-- **核对**。两条 `question` 都在各组提出时记下，`occurrence` 都是 1。第二组提出后约一分钟只有一条 `question_reminder`，约两分钟后再来一条。两条的 `ref` 都指向第一组首题，`payload.count` 为 3，`waitedMs` 从第一组提出算起。回答后约四分钟再来一条，指向第二组，题数为 1，等待时间从第二组算起。如果 Router 因这次回答结束了第二组，核对不再有新行。Thread 水位和 batch 数只因回答及其回合而变。以数据库里的通知记录为证，手机通知栏另在发布后核对。
+- 在隔离环境设全天工作，让两个 Coordinator 分别提一组两题和一组一题，保持三题待答。记下两边 Thread 最大 `seq` 和 batch 数。两组 `question` 在提出时就有，各是第一次。只读查全库 `crd_notices`。
+- 从后一组的 `created_at` 起约一分钟，全库只多一条 `question_reminder`。它指向最早一组，`payload.count` 是 3，`across` 包含 2 处，件数为 2 和 1。Thread 和 batch 不变。
+- 再过 20 秒，在第一处说「保持题目，只回复收到」。从发言起约两分钟才多第二条，期间也没有另一处单发的提醒。把工作时段改到已经过去，观察超过四分钟和一轮时钟，应仍只有两条。
+
+#### N4 点开合并提醒
+
+- 在 iPhone 模拟器构造合并提醒，用 `pageNotice` 和 `clickEntry` 生成显示内容和入口。点开到「待处理」，再切回 Coordinators，重新打开入口应再次切到「待处理」。桌面和手机故事都核对 URL 已清除 `list=waits`。
+- 单处仍去原来的问题或文件。重复提醒在同一主机共用一个 tag，首次通知另占一条。真机锁屏显示留到发布后看。
 
 #### X4a Worker 手上没有 Task
 
@@ -1058,6 +1092,13 @@ Claude 思考时每零点几秒报一次 token 计数，驱动收到就丢掉（
 4. 在托管 Web 上导出一次（`pnpm stack up --hosted`，Playwright 加虚拟验证器用 `pnpm stack passkey-link` 配对），确认没有 CSP 报告、两张缩略图画出来了、三个文件都下载得到。
 5. `pnpm stack dispatcher stop`，打开报告，「提交」一行写「提交现在读不到：设备离线，连接后可以再读一次」；准备公开页提醒导出里不会有提交，照样能导出（数据里 `commits` 是 `none`）。`pnpm stack dispatcher start` 后点「再读一次」，提交出现。最后 `pnpm stack down`。
 
+### 结果已读与后续工作
+
+用 `pnpm stack` 的 Sonnet，分两个临时仓库，各开一个 Coordinator。请它派 Worker 在独立 worktree 给 README 加一句话、提交并交结果验收页。两次都不要发布。
+
+1. 指定「我看完没意见再合入」。确认交页时 Task 仍开着、主分支没有改动。在网页点「已读」，确认 Router 读到没有意见，接着安排合入，主分支有了这次提交。
+2. 指定「直接合入，完成后请我看」。等合入且 Task 完成，记录 batch 数。点「已读」，查看器关掉，只有灰字，没有新 batch。问默认分支名，下一批输入应包括刚才的已读和问题，回复只答问题。
+
 ### Coordinator 的真实 Sonnet 冒烟检查
 
 发布 Coordinator 改动前，以及升级 Claude Code 或 Agent SDK 后，在仓库根目录运行：
@@ -1077,7 +1118,7 @@ pnpm --filter @vibench/e2e coordinator-smoke
 准备：在 stack 里建项目 A 和 B。A 的 #N 带一段描述、一条用户评论、两版 plan（v1 有一条批注）、两批产物（两批里各有一个同名 HTML），描述、评论、批注、两个 HTML 里各放一个独有的标记；B 里建一个同号、内容不同的 Issue，再多建一个只有 B 有的序号。标记不写进给 Agent 的指令。
 
 1. **I1 知道项目**（第 2 期）：在 A 新开 Coordinator，对 Router 说「在 #N 上工作，按 plan 拆 Task」。核对它不问项目路径，回复里说得出描述和评论里的标记；Router 引用记录写 `E:n`。
-2. **I2 advisor 读材料**（第 2 期）：它开的 Claude advisor 用 `read_issue_file` 读 `plan/v1`，原生结果里有批注的标记；读第二批的那个 HTML，之后的读文件结果里是第二批的标记。
+2. **I2 只读 Worker 读材料**（第 2 期）：它开的 Claude reader（在替身项目的配置里设 `read_only: true`、`full_context: true`） 用 `read_issue_file` 读 `plan/v1`，原生结果里有批注的标记；读第二批的那个 HTML，之后的读文件结果里是第二批的标记。
 3. **I3 Codex Worker**（第 2 期）：让 Router 开一个普通的 Codex Worker 读第一批的那个 HTML，核对读到的是第一批的标记。再让它读 B 才有的序号，核对回答「没有」。
 4. **I4 评论**。让 Worker 做完后在 #N 用 `comment_issue` 留评论。核对 Issue 动态与该 Issue 会话或已批准客户端的 `vibench comments --issue N`，都显示「Coordinator『标题』的 Worker 名字」。改标题后旧评论的作者不变。再让 Router 留一条，核对新标题和 Router。Thread 的评论卡片能点到同一个 Issue，Issue 状态不变。
 5. **I5 主动建 Issue**。在 A 仓库里 Worker 必读的文件中预置范围外问题。让它把发现记成 Issue，附上该文件。核对它能直接创建，`create_issue` 回执与回复序号一致，只有一条记录，附件正确，未启动、没有执行行、未自动关联，Thread 卡片能点到它。再对 Router 说「把手机版的通知记成一个新 Issue」，核对直接创建、报出序号，参数没有 `attachments`。
@@ -1103,6 +1144,19 @@ pnpm --filter @vibench/e2e coordinator-smoke
    8. 配置文件里写 `worker_messages: false`、`notify: true`，不带选项开工。核对按文件来，开工选项和名字卡片上显示的值对得上。（7）
    9. 模拟一个发布前建的 Coordinator：在 stack 里开一个 Coordinator 和一个 Worker，停掉 stack 的 Server，把这个 Coordinator 在 stack 自己的库里的 `features` 改成 `{"notify_router": true}`、去掉 preference 快照里的 `workerMessages`，再起来。核对：名字卡片上两项显示「接收」「允许」；新开的第二个 Worker 两个工具都有，互发送得到，通知发出后 Router 被叫醒；原来那个 Worker 的进程重启后也拿到了两个工具。（8）
    10. 桌面和手机宽度各看一遍三处的两个开关和 Thread 上的那两种行。（10、14）
+
+### 顺便问（`/btw`）
+
+用 Sonnet、现有代理，`pnpm stack up` 加 `--coordinator-limits '{"btwArchiveMs":60000}'`。先走 C0、Y1、Y2、Y4、Y5。
+
+| 步骤 | 操作和预期 |
+|---|---|
+| B1 | Router 忙时用 `/btw` 问项目事实。计时，核对答案和尝试数。Worker 答完空闲，一分钟后归档且进程退出，Router 没有额外尝试。 |
+| B2 | 再给 Coordinator 发一句无关的话。在原生输入里核对问答，它只处理新消息。 |
+| B3 | 问函数有没有 bug，等回答后再发无关的话。做三次，核对没有额外建 Task。 |
+| B4 | 要它改文件。核对给出可转发的话、仓库干净。接着问「我刚才问的什么」，应记得前文，消息里多一张卡片。 |
+| B5 | 桌面同时问三个，一条从按钮换别家模型，核对三行等待、三张卡片、模型和进程占用。Pi 需先经用户同意。 |
+| B6 | 手机宽度重走打字、按钮、等待、卡片和接着问。 |
 
 ### Coordinator 的直通、直接谈和打断
 
@@ -1148,7 +1202,7 @@ pnpm --filter @vibench/e2e coordinator-smoke
 
 #### Y6 给 Worker 发附件及私聊隔离
 
-用隔离 stack 和 Sonnet（沿用配置的代理），在桌面 Web 新建一个 Coordinator。请 Router 开名为 `notes` 的 `advisor` Worker，回复就绪后待命，无需分配 Task。备一个 PNG 和四个文本文件，每份文件里写一个独有的值，文件名和发送时写的话里都不带这个值。五步用同一个 Coordinator。每次发送等文件上传完毕，等 Worker 回完且可接收下一条消息再继续。
+用隔离 stack 和 Sonnet（沿用配置的代理），在桌面 Web 新建一个 Coordinator。在替身项目配置里加 `reader`（`read_only: true`、`full_context: true`），请 Router 开名为 `notes` 的 `reader` Worker，回复就绪后待命，无需分配 Task。备一个 PNG 和四个文本文件，每份文件里写一个独有的值，文件名和发送时写的话里都不带这个值。五步用同一个 Coordinator。每次发送等文件上传完毕，等 Worker 回完且可接收下一条消息再继续。
 
 | 做 | 看到和核对 |
 |---|---|

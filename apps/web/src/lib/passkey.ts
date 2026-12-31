@@ -26,6 +26,13 @@ export interface WebAuthn {
   forget(rpId: string, credentialId: string): Promise<void>;
 }
 
+/** Only the paired login page can direct the user to disconnect. Other SecurityErrors need not involve the RP. */
+export function passkeySiteMismatch(error: unknown): boolean {
+  return (
+    error instanceof Error && error.name === 'SecurityError' && 'code' in error && error.code === 'ERROR_INVALID_RP_ID'
+  );
+}
+
 /** Why the system's passkey sheet failed, as far as the page cares. */
 export type PasskeyFailure = 'cancelled' | 'already_registered' | 'unsupported' | 'other';
 

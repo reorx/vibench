@@ -71,13 +71,15 @@ function open(url: string) {
 }
 
 const body = () => within(document.body);
+/** The sidebar, which stands beside the home page alone here. */
+const HOME = 'nav[aria-label="页面"]';
 /** What each part of the home page says once it has been read. */
 const parts = () => {
   const said = (selector: string) => document.querySelector(selector)?.textContent ?? '';
   return {
-    projects: said('nav[aria-label="Project"]').includes('notes-site'),
-    coordinators: said('[aria-label="进行中的 Coordinator"]').includes('Issue 全文搜索'),
-    waiting: said('[aria-label="等你处理"] .rows') !== '',
+    projects: said('aside[aria-label="统计"]').includes('notes-site'),
+    coordinators: said('.sb-list').includes('Issue 全文搜索'),
+    waiting: /\d/.test(said('#sb-tab-waits')),
     issues: said('[aria-label="Issue"]').includes('搜索要认拼音'),
     reading: document.body.textContent!.includes('正在读取'),
   };
@@ -114,13 +116,13 @@ it('离开首页 6 分钟再回来：第一次画出来就有内容，没有加�
 
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
   await router!.navigate(paths.account());
-  await until(() => document.querySelector('nav[aria-label="Project"]') === null);
+  await until(() => document.querySelector(HOME) === null);
   await vi.advanceTimersByTimeAsync(AWAY_MS);
 
   const reads = LISTS.map((name) => vi.spyOn(server.api, name));
   const drawn: ReturnType<typeof parts>[] = [];
   observer = new MutationObserver(() => {
-    if (document.querySelector('nav[aria-label="Project"]')) drawn.push(parts());
+    if (document.querySelector(HOME)) drawn.push(parts());
   });
   observer.observe(document.body, { subtree: true, childList: true, characterData: true });
 
@@ -189,7 +191,7 @@ it('登录过期后换一个账号登录：上一个账号读过的都不留', a
     return { ...user, id: 'user_another' };
   });
   await userEvent.click(body().getByRole('button', { name: '登录' }));
-  await body().findByRole('navigation', { name: 'Project' }, LONG);
+  await waitFor(() => expect(document.querySelector(HOME)).not.toBeNull(), LONG);
   const left = queryClient
     .getQueryCache()
     .getAll()

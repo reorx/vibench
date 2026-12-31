@@ -1,3 +1,6 @@
+import { fc } from '../../../packages/connection/test/support/property.ts';
+import { workerMessage } from '../src/storybook/coordinator/build.ts';
+import { peerRuns, splitRun, isPeerMessage } from '../src/lib/coordinator-fold.ts';
 import { describe, expect, it } from 'vitest';
 import { type CallFold, foldActions, foldPieces, foldWrites, isFold } from '../src/lib/coordinator-fold.ts';
 import {
@@ -259,5 +262,41 @@ describe('property（固定种子）：任意一段记录', () => {
     }
     // The samples do hold what the rules are about.
     expect(Math.min(...Object.values(seen))).toBeGreaterThan(100);
+  });
+});
+
+describe('连续互发', () => {
+  const from = { who: 'a', id: 'as_a', n: 1 };
+  const to = { who: 'b', id: 'as_b', n: 1 };
+  const peers = (n: number) =>
+    Array.from({ length: n }, (_, i) => workerMessage(i + 1, AT, from, 1, '收到', to)).filter(isPeerMessage);
+
+  it('交回、知会和缺页分开计数，9 条起只留首尾各三条', () => {
+    const [first] = peers(1);
+    const stop = workerMessage(2, AT, from, 1, '完成');
+    for (const boundary of [
+      stop,
+      workerReply(2, AT, 'a', '完成'),
+      { kind: 'gap' as const, after: 1 },
+      userSays(2, AT, '继续', 1),
+    ]) {
+      expect(peerRuns([first!, boundary, first!]).map((row) => row.kind)).toEqual(['peers', boundary.kind, 'peers']);
+    }
+    for (const n of [8, 9, 22]) expect(splitRun(peers(n)).middle).toHaveLength(n > 8 ? n - 6 : 0);
+  });
+
+  it('顺序不变，保护展开的结尾，新增一条不挤掉开头', () => {
+    fc.assert(
+      fc.property(fc.integer({ min: 1, max: 90 }), fc.nat(), (n, seed) => {
+        const entries = peers(n);
+        const keep = entries[seed % n]!.seq;
+        const { head, middle, tail } = splitRun(entries, keep);
+        expect([...head, ...middle, ...tail]).toEqual(entries);
+        expect(middle.every((e) => e.seq < keep)).toBe(true);
+        expect(splitRun(entries).middle.length).toBe(n > 8 ? n - 6 : 0);
+        if (n > 8) expect(splitRun(peers(n + 1), keep).head).toEqual(head);
+      }),
+      { seed: 326 },
+    );
   });
 });

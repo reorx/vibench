@@ -16,7 +16,7 @@ import {
   windowLeft,
 } from '@/storybook/scenes/coordinator-quota.ts';
 import { alerting } from '@/storybook/scenes/quota-alerts.ts';
-import { CoordinatorsPage } from './CoordinatorsPage.tsx';
+import { CoordinatorPage } from './CoordinatorPage.tsx';
 
 // 工作页顶栏的额度按钮和面板（kb/docs/coordinator/ui/02-work.md「额度」），画面照
 // kb/plans/2026-12-16-topbar-quota 的原型第 2 到 7 节。怎么判断在 test/coordinator-quota.test.ts，
@@ -28,10 +28,10 @@ const URL = paths.coordinator(CALLS_ID);
 const meta = {
   title: 'Coordinator/额度',
   id: 'coordinator-quota',
-  component: CoordinatorsPage,
+  component: CoordinatorPage,
   parameters: { url: URL, world: quotaWorld() },
   globals: { viewport: { value: 'wide', isRotated: false } },
-} satisfies Meta<typeof CoordinatorsPage>;
+} satisfies Meta<typeof CoordinatorPage>;
 
 export default meta;
 type Story = StoryObj<typeof meta>;

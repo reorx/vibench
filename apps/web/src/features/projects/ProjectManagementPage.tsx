@@ -1,24 +1,26 @@
-import { ChevronLeft, House } from 'lucide-react';
-import { useEffect, useState } from 'react';
-import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
+import { FolderPlus } from 'lucide-react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
+import { useGoingTo } from '@/app/coordinator-switch.ts';
+import { useEntryScroll } from '@/app/entry-memory.ts';
 import { paths } from '@/app/paths.ts';
 import { useProjectList } from '@/app/queries.ts';
-import { useWorkPageColor } from '@/app/theme.tsx';
-import { usePhone } from '@/features/coordinator/CoordinatorFrame.tsx';
-import { CoordinatorMenu } from '@/features/deck/DeckHeader.tsx';
+import { CoordinatorFrame, usePhone } from '@/features/coordinator/CoordinatorFrame.tsx';
 import { FolderPicker } from '@/features/folder-picker/FolderPicker.tsx';
+import { FROM_LIST } from '@/lib/project-management.ts';
 import { DeleteProject } from './DeleteProject.tsx';
-import { FROM_LIST, ProjectList } from './ProjectList.tsx';
+import { FindProject, ProjectList } from './ProjectList.tsx';
 import { ProjectSettingsDrawer, ProjectSettingsPage } from './ProjectSettings.tsx';
+import '@/features/coordinator/coordinator.css';
+import '@/features/deck/deck.css';
 import './projects.css';
 
 /**
- * Project 管理 (`/projects`): every Project, and the deleted ones. The settings of one (`/projects/:id/settings`)
- * lie over the list on a desktop and are a page of their own on a phone. One component for both addresses, so
+ * 项目 (`/projects`): every Project, and the deleted ones. The settings of one (`/projects/:id/settings`)
+ * lie over the list on a desktop and are a page of their own on a phone, opened from the project's page. One component for both addresses, so
  * that the list keeps its words, its folds and its place while one is opened and closed.
  */
 export function ProjectManagementPage() {
-  useWorkPageColor();
   const { projectId } = useParams();
   const { state } = useLocation();
   const navigate = useNavigate();
@@ -47,32 +49,37 @@ export function ProjectManagementPage() {
   };
 
   const settings = projectId !== undefined && { id: projectId, onClose: close, onDelete: setDeleting };
+  const body = (
+    <ProjectList
+      phone={phone}
+      query={list}
+      opened={projectId}
+      words={words}
+      onWords={setWords}
+      deleted={{ shown: showDeleted, toggle: () => setShowDeleted(!showDeleted), wanted }}
+      onAdd={() => setAdding(true)}
+      onDelete={setDeleting}
+    />
+  );
   return (
-    <div className="crd dk pm">
-      {settings && phone ? (
-        <ProjectSettingsPage key={projectId} {...settings} />
-      ) : (
+    <Page look={!phone ? 'of-desk' : settings ? 'of-page' : 'of-list'}>
+      {!phone ? (
         <>
           <header className="pm-head">
-            <Link to={paths.home()} aria-label="回到首页" title="回到首页" className="pm-icon">
-              {phone ? <ChevronLeft size={20} /> : <House size={18} />}
-            </Link>
-            <h1>Project 管理</h1>
-            <CoordinatorMenu />
+            <h1>项目</h1>
+            <FindProject words={words} onWords={setWords} label="搜索项目" hint="搜索名字或路径" />
+            <button type="button" className="pm-button go" onClick={() => setAdding(true)}>
+              <FolderPlus aria-hidden size={15} />
+              新增项目
+            </button>
           </header>
-          <main className="pm-body">
-            <ProjectList
-              query={list}
-              opened={projectId}
-              words={words}
-              onWords={setWords}
-              deleted={{ shown: showDeleted, toggle: () => setShowDeleted(!showDeleted), wanted }}
-              onAdd={() => setAdding(true)}
-              onDelete={setDeleting}
-            />
-          </main>
+          <Scroll>{body}</Scroll>
           {settings && <ProjectSettingsDrawer key={projectId} {...settings} />}
         </>
+      ) : settings ? (
+        <ProjectSettingsPage key={projectId} {...settings} />
+      ) : (
+        <Scroll>{body}</Scroll>
       )}
       {deleting && (
         <DeleteProject
@@ -82,7 +89,10 @@ export function ProjectManagementPage() {
           onDeleted={({ restorable }) => {
             setDeleting(null);
             if (restorable) setShowDeleted(true);
-            if (projectId === deleting.id) close();
+            if (projectId !== deleting.id) return;
+            // On a phone the settings were come to from the page of the project that is gone.
+            if (phone) void navigate(paths.projects(restorable ? { deleted: deleting.id } : {}), { replace: true });
+            else close();
           }}
         />
       )}
@@ -93,10 +103,34 @@ export function ProjectManagementPage() {
           onDone={(id, how) => {
             if (how === 'done') return closeAdd();
             setAdding(false);
-            void navigate(paths.projectSettings(id), { state: FROM_LIST, preventScrollReset: true });
+            if (phone) void navigate(paths.deck(id));
+            else void navigate(paths.projectSettings(id), { state: FROM_LIST, preventScrollReset: true });
           }}
         />
       )}
-    </div>
+    </Page>
+  );
+}
+
+/** The list fills the sheet it is on; the settings on a phone (`of-page`) scroll with the window. */
+function Page({ look, children }: { look: 'of-desk' | 'of-list' | 'of-page'; children: ReactNode }) {
+  const leaving = useGoingTo(undefined, look === 'of-desk') !== undefined;
+  if (look === 'of-page') return <div className="crd dk pm">{children}</div>;
+  return (
+    <CoordinatorFrame>
+      <div className={`crd dk pm ${look}`} data-leaving={leaving ? '' : undefined} inert={leaving}>
+        {children}
+      </div>
+    </CoordinatorFrame>
+  );
+}
+
+function Scroll({ children }: { children: ReactNode }) {
+  const scroll = useRef<HTMLElement>(null);
+  useEntryScroll(scroll, 'projects');
+  return (
+    <main ref={scroll} className="pm-body">
+      {children}
+    </main>
   );
 }

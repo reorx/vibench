@@ -6,12 +6,17 @@ import { deckExample } from '../../../packages/http/test/fixtures/deck.ts';
 import matrix from '../../server/test/fixtures/deck-issue-matrix.json';
 import { queueUp } from '../src/storybook/fake-server/queue.ts';
 import { FakeServer } from '../src/storybook/fake-server.ts';
-import { issue, PROJECT_ID, world } from '../src/storybook/fixtures.ts';
+import { issue, project, PROJECT_ID, world } from '../src/storybook/fixtures.ts';
 import { ALIAS_FILE, modelsWorld } from '../src/storybook/scenes/models.ts';
 import { ServerSync } from '../src/lib/sync.ts';
 import { queryKeys } from '../src/lib/query-keys.ts';
 import type { Issue } from '../src/lib/api/types.ts';
-import { deckContract, expectedDeckContract } from './support/deck-contract.ts';
+import {
+  deckContract,
+  expectedDeckContract,
+  expectedProjectOrder,
+  projectOrderContract,
+} from './support/deck-contract.ts';
 
 const otherAgents = { codex: { 'gpt-6.1-sol': ['medium'] }, agy: { 'gemini-4-neon': ['low', 'high'] } };
 const sample = deckExample(PROJECT_ID);
@@ -128,6 +133,11 @@ it('启动时选的模型消失后重新读取，回到文件模型并列出取�
   expect(result.dropped).toEqual(['router.models']);
   expect(result.meta.defaults.router.model).toBe('claude-sonnet-5-5');
   expect(result.meta.preference?.overrides).toEqual([]);
+});
+
+it('侧栏项目首次出现、拖动、全部结束再打开的顺序和真实接口一致', async () => {
+  const server = new FakeServer(world({ projects: [project(), project({ id: 'other' })] }));
+  expect(await answer(projectOrderContract(server.api, PROJECT_ID, 'other'))).toEqual(expectedProjectOrder);
 });
 
 it('同一条 Deck 操作序列，薄响应、冲突、开工原文和截断、评论分页、两向关系、聚合', async () => {

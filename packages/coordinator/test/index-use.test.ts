@@ -1,5 +1,11 @@
 import { StatementSync } from 'node:sqlite';
 import { expect, it, vi } from '@vibench/test-kit';
+import { directWorld } from './support/direct.ts';
+import { entriesAbout } from '../src/components/reviews.ts';
+import { unfinishedTasks } from '../src/components/tasks.ts';
+import { lastHandBacks } from '../src/workers/direct.ts';
+import { doneCalls } from '../src/composer/attempt.ts';
+import { retryImages } from '../src/composer/batch.ts';
 import { scripted } from './support/world.ts';
 
 it('详情、列表、推送摘要、Thread 首页和时钟不按主键翻整条 Thread', async () => {
@@ -107,6 +113,41 @@ function executedDuring(run: () => void): string[] {
   return [...texts];
 }
 
+it('时钟只重读写过的表，没人闲着时不查空闲起点', async () => {
+  const { w, id } = await directWorld({ task: true, checkKept: false, idleRemindMs: 10_000 });
+  const round = () =>
+    executedDuring(() => w.coordinators.tick())
+      .flatMap((sql) => {
+        if (sql.includes('max("crd_tasks"."status_since")')) return ['closed'];
+        if (sql.includes('max("status_since")') && sql.includes('from "crd_questions"')) return ['settled'];
+        if (sql.includes('order by "crd_reviews"."state_entry"')) return ['reviewed'];
+        if (sql.startsWith('select "n", "status", "status_since", "parent", "depends_on", "check_count"'))
+          return ['tasks'];
+        return [];
+      })
+      .sort();
+  expect(round()).toEqual([]);
+  w.clock.advance(11_000);
+  expect(round()).toEqual(['closed', 'reviewed', 'settled']);
+  expect(round()).toEqual([]);
+  w.client.prepare('update crd_assignments set worker=worker where coordinator_id=?').run(id);
+  expect(round()).toEqual(['closed']);
+  w.client.prepare('update crd_tasks set check_count=check_count where coordinator_id=?').run(id);
+  expect(round()).toEqual(['closed', 'tasks']);
+  w.client
+    .prepare(`insert into crd_questions
+    (coordinator_id,n,question,impact,options,recommend,links,asked_entry,status,status_since,created_at,updated_at)
+    values (?,1,'?','','[]','','[]',1,'cancelled','','','')`)
+    .run(id);
+  expect(round()).toEqual(['settled']);
+  w.client
+    .prepare(`insert into crd_artifacts
+    (coordinator_id,n,version,worker,session_id,entry,title,path,name,mime,size,sha256,file_id,created_at)
+    values (?,1,1,'notes','s',1,'file','/a','a','text/plain',0,'','f','')`)
+    .run(id);
+  expect(round()).toEqual(['reviewed']);
+});
+
 // tick runs every second on the Server's only thread. What it looks for is next to nothing, and an index that holds
 // only that is of use only when SQLite picks it for the query as it is sent.
 it('每秒的检查只从索引里取要处理的条目，不把 Thread 读一遍', async () => {
@@ -134,4 +175,150 @@ it('每秒的检查只从索引里取要处理的条目，不把 Thread 读一�
       query,
       reads: [expect.stringMatching(/^SEARCH crd_entries USING (COVERING )?INDEX crd_entries_(held|unsent|files) /)],
     });
+});
+
+it('交回、静音、审阅、输入和批次按绑定后的条件查索引，和原顺序一致', async () => {
+  const t = await directWorld({ task: true, idleRemindMs: 10_000 });
+  const { w, id } = t;
+  w.say(id, 'mute');
+  await w.settle();
+  expect(w.call(id, 'mute_check', { id: 'T1', minutes: 5, reason: 'Later' }).ok).toBe(true);
+  t.take();
+  t.release();
+  const reads: { query: string; args: (string | number | null)[] }[] = [];
+  const all = StatementSync.prototype.all;
+  const spy = vi.spyOn(StatementSync.prototype, 'all').mockImplementation(function (
+    this: StatementSync,
+    ...args: (string | number | null)[]
+  ) {
+    if (this.sourceSQL.includes('order by')) reads.push({ query: this.sourceSQL, args });
+    return all.apply(this, args as never);
+  } as never);
+  try {
+    await t.answer();
+    w.say(id, '@notes first');
+    await t.reply('one');
+    await t.answer();
+    w.say(id, '@notes second');
+    w.say(id, '@notes third');
+    await w.settle();
+    await t.reply('two', {
+      inputs: w
+        .inputs(id, t.session())
+        .slice(-2)
+        .reverse()
+        .map((x) => x.inputId),
+    });
+    await t.answer();
+    await w.tick(3000);
+    await w.tick(60_000);
+    entriesAbout(w.db, id, 1);
+    doneCalls(w.db, id, 1);
+    retryImages(w.db, id, 1);
+  } finally {
+    spy.mockRestore();
+  }
+  const plans = new Set<string>();
+  const inputCounts = new Set<number>();
+  for (const { query, args } of reads) {
+    if (!/from "crd_(entries|tasks)"/.test(query)) continue;
+    const plan = w.client.prepare('EXPLAIN QUERY PLAN ' + query).all(...args);
+    for (const { detail } of plan) plans.add(String(detail).split('INDEX ')[1]?.split(' ')[0] ?? '');
+    const input = query.match(/"input_id" in \(([^)]+)\)/);
+    if (input) inputCounts.add(input[1]!.split(',').length);
+    const target = input
+      ? 'crd_entries_input'
+      : query.includes('"in_batch" = ?')
+        ? 'crd_entries_batch'
+        : query.includes('"by_batch" = ?')
+          ? 'crd_entries_by_batch'
+          : null;
+    if (target) {
+      expect({ query, plan }).toMatchObject({
+        plan: expect.arrayContaining([
+          expect.objectContaining({ detail: expect.stringContaining('INDEX ' + target + ' ') }),
+        ]),
+      });
+      const original = query.replaceAll('+"crd_entries"', '"crd_entries"');
+      // Separate statements: Drizzle's cached ones return arrays.
+      expect(w.client.prepare('/* new */ ' + query).all(...args)).toEqual(
+        w.client.prepare('/* old */ ' + original).all(...args),
+      );
+    }
+  }
+  expect(inputCounts).toEqual(new Set([1, 2]));
+  expect([...plans]).toEqual(
+    expect.arrayContaining([
+      'crd_entries_hand_back',
+      'crd_tasks_unfinished',
+      'crd_entries_review',
+      'crd_entries_input',
+      'crd_entries_batch',
+      'crd_entries_by_batch',
+    ]),
+  );
+});
+
+it('乱序时间、重新接管、任务重开和各版审阅在事务中与逐条读取相同，回滚不留结果', async () => {
+  const w = await scripted();
+  const id = w.create();
+  let seed = 188;
+  const pick = <T>(values: T[]) => values[(seed = (seed * 16807) % 2147483647) % values.length]!;
+  const db = w.client;
+  db.exec('savepoint history');
+  const add = db.prepare(`insert into crd_entries
+    (coordinator_id,seq,at,kind,"from",links,content,rejected,held) values (?,?,?,?,'x',?,?,?,?)`);
+  const task = db.prepare(`insert into crd_tasks
+    (coordinator_id,n,title,content,depends_on,status,status_since,created_by,created_entry,created_at,updated_at,check_muted_until)
+    values (?,?,'','','[]',?,'','',0,'','',?)`);
+  for (let n = 1; n <= 120; n++) {
+    const kind = pick(['system.event', 'router.call', 'user.message']);
+    const content = {
+      worker: pick(['a', 'b']),
+      event: pick(['handed_back', 'taken_over']),
+      tool: pick(['request_review', 'withdraw_review', 'read']),
+    };
+    add.run(
+      id,
+      n,
+      pick(['a', 'b']),
+      kind,
+      JSON.stringify([pick(['A1-1', 'A1-2', 'A10-1'])]),
+      JSON.stringify(content),
+      pick([0, 0, 1]),
+      pick([null, null, 'dropped']),
+    );
+    task.run(id, n, pick(['todo', 'doing', 'submitted', 'done', 'dropped']), pick([null, '2026-01-01', '2028-01-01']));
+  }
+  db.exec("update crd_tasks set status='todo' where n < 10 and status='done'");
+  const rows = w.thread(id);
+  expect(lastHandBacks(w.db, id)).toEqual(
+    new Map(
+      rows
+        .filter((e) => e.kind === 'system.event' && e.content.event === 'handed_back')
+        .map((e) => [e.content.worker, e.at]),
+    ),
+  );
+  expect(entriesAbout(w.db, id, 1)).toEqual(
+    rows
+      .filter(
+        (e) =>
+          !e.rejected &&
+          e.held !== 'dropped' &&
+          e.links.some((link) => link.startsWith('A1-')) &&
+          (e.kind === 'user.message' ||
+            (e.kind === 'router.call' && ['request_review', 'withdraw_review'].includes(String(e.content.tool)))),
+      )
+      .map(({ seq, at, kind, content }) => ({ seq, at, kind, content })),
+  );
+  expect(unfinishedTasks(w.db, id)).toEqual(
+    db
+      .prepare(`select n,status,check_muted_until as checkMutedUntil
+    from crd_tasks where coordinator_id=? and status not in ('done','dropped') order by n`)
+      .all(id),
+  );
+  db.exec('rollback to history; release history');
+  expect(unfinishedTasks(w.db, id)).toEqual([]);
+  expect(entriesAbout(w.db, id, 1)).toEqual([]);
+  expect(lastHandBacks(w.db, id).size).toBe(0);
 });

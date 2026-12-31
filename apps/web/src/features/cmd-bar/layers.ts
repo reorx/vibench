@@ -2,3 +2,4 @@
 // that a key finds it here and the first page does not wait for it.
 export { StartDialog } from '@/features/coordinator/StartDialog.tsx';
 export { CmdBar } from './CmdBar.tsx';
+export { Switcher } from './Switcher.tsx';

@@ -161,6 +161,7 @@ const SERVER_MESSAGE: Record<string, { sent: string; sending: string; failed: st
   coordinator_handback: coordinatorInput('交回时程序发的'),
   coordinator_wait_check: coordinatorInput('系统让它检查后台任务'),
   coordinator_questions: coordinatorInput('交给它判断的 Question'),
+  coordinator_btw: coordinatorInput('你顺便问的问题'),
 };
 
 function coordinatorInput(what: string): { sent: string; sending: string; failed: string } {

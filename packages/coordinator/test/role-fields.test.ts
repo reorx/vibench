@@ -1,3 +1,4 @@
+import { configureAdvisor } from './support/advisor.ts';
 import { expect, it } from '@vibench/test-kit';
 import { eq } from 'drizzle-orm';
 import { taskWorkers } from '../src/components/tasks.ts';
@@ -12,6 +13,7 @@ import { testCtx } from './support/worker.ts';
 async function setup() {
   const w = await seam();
   const id = w.create();
+  configureAdvisor(w, id);
   w.say(id, 'start');
   await w.settle();
   await w.started(id);

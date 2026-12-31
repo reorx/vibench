@@ -1,3 +1,4 @@
+import { configureAdvisor } from './support/advisor.ts';
 import { describe, expect, it } from '@vibench/test-kit';
 import { entryBody } from '../src/composer/batch.ts';
 import { routerBrief } from '../src/composer/brief.ts';
@@ -309,6 +310,7 @@ describe('the Router’s reminders', () => {
   it('keeps reminders out of Worker tools, reads, and Status, including for advisors', async () => {
     const w = await seam({ clockEveryMs: 0 });
     const id = w.create();
+    configureAdvisor(w, id);
     w.say(id, 'Check on CI later.');
     await w.settle();
     await w.started(id);

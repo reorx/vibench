@@ -9,6 +9,49 @@ export interface HandledFlag {
   title: string;
 }
 
+export interface ShelvedFlag extends HandledFlag {
+  on: boolean;
+  tasks?: string[];
+}
+
+export function shelvedLabel({ flag, title, on, tasks = [] }: ShelvedFlag) {
+  const name = flag + ' “' + title.replace(/\s+/gu, ' ').trim() + '”';
+  if (!on) return '[System: the user took ' + name + ' off the shelf: it waits for them again]';
+  const held = tasks.length ? tasks.join(', ') + ' still ' + (tasks.length === 1 ? 'waits' : 'wait') + ' for it. ' : '';
+  return (
+    '[System: the user shelved ' +
+    name +
+    ': they will not act on it now. ' +
+    held +
+    'It comes back to them only when you set can_act_now to true]'
+  );
+}
+
+export const shelfSummary = ({ flag, on }: ShelvedFlag) => '[' + (on ? 'shelved ' : 'took off the shelf ') + flag + ']';
+
+export const flagAttention = {
+  waiting: 'waits for the user',
+  later: 'the user cannot act yet',
+  shelved: 'shelved by the user',
+  reported: 'reported as handled by the user',
+};
+
+export type Blocker = { id: string; shelved: boolean };
+
+export const heldBy = (flags: Blocker[]) =>
+  'held up by ' + flags.map((f) => f.id + (f.shelved ? ' (shelved by the user)' : '')).join(', ');
+
+export const assignmentWarning = (task: string | undefined, flags?: Blocker[]) =>
+  task && flags?.length ? ' ' + task + ' is still ' + heldBy(flags) + '. Leave out what needs its outcome.' : '';
+
+export function flagResult(id: string, waiting: boolean, blockingGiven: boolean) {
+  if (waiting)
+    return blockingGiven
+      ? id
+      : id + '. It still waits for the user. If they cannot act on it now, set can_act_now to false.';
+  return id + '. It is not put in front of the user. If they can act on it now, set can_act_now to true.';
+}
+
 /** After the user's note: which Flag it is about. */
 export const handledLabel = ({ flag, title }: HandledFlag) =>
   `[System: the user reports ${flag} “${title.replace(/\s+/gu, ' ').trim()}” as handled]`;

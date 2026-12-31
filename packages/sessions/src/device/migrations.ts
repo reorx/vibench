@@ -81,5 +81,16 @@ export const DEVICE_MIGRATIONS: readonly DeviceMigration[] = [
       "CREATE INDEX `as_items_running` ON `as_items` (`session_id`,`kind`,`id`) WHERE \"as_items\".\"kind\" = 'tool_call' AND json_extract(\"as_items\".\"data\", '$.state') = 'running';",
       "CREATE INDEX `as_items_pending` ON `as_items` (`session_id`,`kind`,`id`) WHERE \"as_items\".\"kind\" = 'request' AND json_extract(\"as_items\".\"data\", '$.state') = 'pending';"
     ]
+  },
+  {
+    "name": "20261227005811_tick_indexes",
+    "statements": [
+      "DROP INDEX `as_sessions_recovering`;",
+      "CREATE INDEX `as_sessions_recovering` ON `as_sessions` (`device_id`,`recovering`) WHERE recovering IS NOT NULL;",
+      "CREATE INDEX `as_sessions_status` ON `as_sessions` (`status`);",
+      "CREATE INDEX `as_sessions_usage` ON `as_sessions` (`id`) WHERE usage IS NOT NULL;",
+      "CREATE INDEX `as_sessions_dead` ON `as_sessions` (`id`) WHERE dead = 1;",
+      "CREATE INDEX `as_sessions_offline` ON `as_sessions` (`id`) WHERE offline IS NOT NULL;"
+    ]
   }
 ];

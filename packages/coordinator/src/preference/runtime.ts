@@ -70,6 +70,7 @@ export async function inspectPreference(
     },
     (device, file, options) => ctx.files.readFile(device, file, options),
     10000,
+    ctx.host.installed,
   );
   const ask: Asking = async (only) => {
     if (typeof from === 'function') return from(only);
@@ -236,7 +237,7 @@ function followFile(current: Preference, inspection: Inspection) {
   return {
     preference: {
       ...current,
-      router: { ...current.router, models },
+      router: { ...current.router, fileModels: undefined, models },
       appliedAt: inspection.appliedAt,
       overrides: current.overrides.filter((o) => o.path !== 'router.models'),
     },

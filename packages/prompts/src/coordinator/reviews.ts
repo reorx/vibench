@@ -2,7 +2,7 @@
 // what the two calls return, the reminder to ask, and the facts the program adds where the Router reads of a file:
 // where it stands, what else waits for the user, what came after the version they saw (K8: facts here, no advice).
 
-export type ReviewState = 'waiting' | 'lgtm' | 'comments' | 'shelved' | 'withdrawn';
+export type ReviewState = 'waiting' | 'lgtm' | 'read' | 'comments' | 'shelved' | 'withdrawn';
 
 const one = (ids: readonly string[], single: string, several: string) => (ids.length === 1 ? single : several);
 const list = (ids: readonly string[]) => ids.join(', ');
@@ -52,6 +52,7 @@ export function reviewStateText(state: ReviewState, version?: string): string {
   const text = {
     waiting: 'waiting for the user',
     lgtm: 'LGTM from the user',
+    read: 'read by the user',
     comments: 'commented on by the user',
     shelved: 'shelved by the user',
     withdrawn: 'review withdrawn',
@@ -118,13 +119,15 @@ export const shelvedText = (files: readonly { id: string; task: string | null }[
 
 /** A message of the user in one line of a list, when there is more to it than its text. */
 export function pointedSummary(
-  review: readonly { artifact: string; verdict: 'lgtm' | 'shelved' }[],
+  review: readonly { artifact: string; verdict: 'lgtm' | 'read' | 'shelved' }[],
   comments: ReadonlyMap<string, number>,
 ): string {
-  const of = (verdict: 'lgtm' | 'shelved') => review.filter((r) => r.verdict === verdict).map((r) => r.artifact);
-  const [lgtm, shelved] = [of('lgtm'), of('shelved')];
+  const of = (verdict: 'lgtm' | 'read' | 'shelved') =>
+    review.filter((r) => r.verdict === verdict).map((r) => r.artifact);
+  const [lgtm, shelved, read] = [of('lgtm'), of('shelved'), of('read')];
   const counted = [...comments].map(([id, count]) => id + (count > 1 ? ` (${count})` : ''));
   return [
+    read.length ? 'read ' + list(read) : '',
     lgtm.length ? 'LGTM on ' + list(lgtm) : '',
     shelved.length ? 'shelved ' + list(shelved) : '',
     counted.length ? 'comments on ' + list(counted) : '',

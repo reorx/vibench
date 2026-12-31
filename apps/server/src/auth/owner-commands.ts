@@ -28,6 +28,7 @@ export function runHostCommand(command: HostCommand, passkeys: PasskeyService, a
   if (
     command.command === 'stop_session' ||
     command.command === 'pair_code' ||
+    command.command === 'worktree_scan' ||
     command.command === 'permission_check' ||
     command.command === 'perf_record' ||
     command.command === 'perf_memory' ||

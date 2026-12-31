@@ -1,6 +1,8 @@
+export { waitsForUser as flagWaitsForUser } from './components/flags.ts';
 export type { GlobalPreview } from './host.ts';
 import { artifactByFile, artifactFileId } from './components/artifacts.ts';
-import { questionRow, questions } from './components/questions.ts';
+import { deputyAccuracy } from './components/deputy-accuracy.ts';
+import { annotateQuestion, showQuestion, questionRow, questions } from './components/questions.ts';
 import { readReviews, reviewRequests } from './components/reviews.ts';
 import {
   readTasks,
@@ -58,6 +60,8 @@ import {
 } from './tools/work-tools.ts';
 import { artifactTool } from './tools/artifact-tool.ts';
 import { type ProjectMove, projectMoved } from './worktrees/moved.ts';
+export type { WorktreeScan } from './worktrees/recycle.ts';
+import { scanWorktrees, type WorktreeScan } from './worktrees/recycle.ts';
 import { restoreWorkerWorktree, restoreWorktrees } from './worktrees/restore.ts';
 import { createWorktreeTool, removeWorktreeTool, useWorktreeTool } from './tools/worktree-tools.ts';
 import { scheduleDeliveries } from './control/attachments.ts';
@@ -75,6 +79,8 @@ import { and, eq } from 'drizzle-orm';
 import { markActive, markDeputySeen, markRead, openArtifact, sentEntrySeq } from './store.ts';
 import {
   answerGroup,
+  lookAtQuestions,
+  cancelQuestions,
   create,
   type CreateInput,
   type CoordinatorTransaction,
@@ -90,6 +96,7 @@ import {
   type SayOptions,
   retryRouter,
   say,
+  command,
   switchRouterModel,
   type RouterModelInput,
   type RouterThresholdInput,
@@ -103,7 +110,7 @@ import {
   setGuidelines,
   setNoticeMute,
   setQuotaAlerts,
-  type AutopilotChange,
+  setAutopilotDay,
   setAutopilot,
 } from './commands.ts';
 import { nextInputSwitch, workerCounts } from './workers/sessions.ts';
@@ -111,7 +118,7 @@ import { checksInForce, type Ctx, type DeviceFiles, makeCtx, routerContextLimit 
 import { createReports, deviceConnected, pump } from './control/delivery.ts';
 import { remember } from './kept.ts';
 import { makeKick, tick } from './control/kick.ts';
-import { CLOCKS, type Clock } from './clocks/index.ts';
+import { CLOCKS, HOST_CLOCKS, type Clock, type HostClock } from './clocks/index.ts';
 import { createHarness, type Harness } from './control/router-harness.ts';
 import type { RouterFactory } from './control/router.ts';
 import { onSessionEvent } from './events.ts';
@@ -150,6 +157,7 @@ import type {
   EndCause,
   NoticeSettlement,
   QuestionAnswerInput,
+  FeedbackChange,
   RouterSwitched,
   SwitchReason,
 } from './types.ts';
@@ -162,7 +170,7 @@ import {
   searchThread,
 } from './search.ts';
 import { routerTools } from './tools/router-tools.ts';
-import { answerQuestionsTool } from './tools/deputy-tool.ts';
+import { answerQuestionsTool, reviewFileTool } from './tools/deputy-tool.ts';
 import { overviewTools } from './tools/overview-tools.ts';
 import { overviewCard } from './components/overview-card.ts';
 import { workReport } from './components/work-report.ts';
@@ -179,10 +187,12 @@ import {
 } from './tools/table.ts';
 
 export { routerNeedsUser, routerRowNeedsUser } from './attention.ts';
+export { btwQuestion } from './components/btw.ts';
 export { workerIsWorking } from './workers/sessions.ts';
+export { workerState } from './workers/state.ts';
 export { lastActivityAt } from './workers/stall.ts';
 export { featureOn } from './features.ts';
-export type { Clock, ClockName } from './clocks/index.ts';
+export type { Clock, ClockName, HostClock } from './clocks/index.ts';
 export { ROUTER_MCP } from './composer/launch.ts';
 export {
   checkDefaults,
@@ -194,7 +204,14 @@ export {
 export type { DeliverableFile, DeliveredFile, DeviceFiles, FileError, FilesResult } from './context.ts';
 export { pageCounts, planMember } from './files/acceptance-page.ts';
 export { mentionedPaths } from './files/mentions.ts';
-export { deputyUnseenOf, isDeputy, notDeputy, waitsForUser } from './components/deputy.ts';
+export {
+  settle,
+  deputyUnseenOf,
+  isDeputy,
+  isProgramWorker,
+  notProgramWorker,
+  waitsForUser,
+} from './components/deputy.ts';
 export { type ReviewRequest, reviewRequestsOf } from './components/reviews.ts';
 export { resolvePath } from './files/paths.ts';
 export type {
@@ -239,6 +256,19 @@ export {
   UNSEARCHED_CALLS,
 } from './search.ts';
 export { markArtifactsCleared } from './store.ts';
+import { dayFromHours, type AutopilotChange, type DayPart } from './autopilot/day.ts';
+import { deputyPrompt, keepBuiltinPrompt, writeDeputyPrompt } from './autopilot/prompt.ts';
+import {
+  autopilotSettings,
+  readSettings,
+  writeDeputyPreferences,
+  addDeputyPassage,
+  removeDeputyPassage,
+  setDeputyAlways,
+} from './autopilot/settings.ts';
+import { currentAutopilot } from './clocks/autopilot.ts';
+export { removeWorkHours } from './preference/remove-work-hours.ts';
+import { insertDay } from './store.ts';
 export * from './schema.ts';
 export { ToolRejection, toolJsonSchema } from './tools/table.ts';
 export type {
@@ -277,6 +307,7 @@ export interface CoordinatorsOptions {
   deviceFiles?: DeviceFiles;
   /** The clocks of 10b other than the package's five (the tests'), in the order they run. */
   clocks?: readonly Clock[];
+  hostClocks?: readonly HostClock[];
 }
 
 /** By Coordinator, how far a user got: read up to an entry, and looked at what the deputy took. Null: not yet. */
@@ -305,6 +336,7 @@ export interface Coordinators {
   create(input: CreateInput, scope?: CoordinatorTransaction): string;
   question(id: string, n: number): ReturnType<typeof questionRow>;
   questions(id: string): ReturnType<typeof questions>;
+  cancelQuestions(id: string, group: number, numbers: readonly number[], reason?: string): number;
   /** change: only the Questions listed, which the deputy took, and the others of the group stay as they are. */
   answerGroup(
     id: string,
@@ -324,14 +356,28 @@ export interface Coordinators {
   setNoticeMute(id: string, mute: NoticeMuteInput, scope?: CoordinatorTransaction): void;
   /** Turns the quota alerts of the Coordinator on or off (kb/plans/2026-12-23-quota-alert.md). by: the user. */
   setQuotaAlerts(id: string, on: boolean, by: string, scope?: CoordinatorTransaction): void;
-  /** Autopilot of the Coordinator, and how long a file waits while it is on (kb/plans/2026-12-24-autopilot). by: the user. */
-  setAutopilot(id: string, change: AutopilotChange, by: string, scope?: CoordinatorTransaction): void;
+  setAutopilot(id: string, change: AutopilotChange, scope?: CoordinatorTransaction): void;
+  currentAutopilot(row: CoordinatorRow): ReturnType<typeof currentAutopilot>;
+  autopilotSettings(): ReturnType<typeof autopilotSettings>;
+  importWorkHours(hours: string[]): void;
+  setAutopilotDay(day: DayPart[], was: DayPart[]): void;
+  setDeputyPreferences(text: string, was: string): void;
+  deputyPrompt(): ReturnType<typeof deputyPrompt>;
+  setDeputyPrompt(text: string, was: string): void;
+  setDeputyAlways(on: boolean): void;
+  addDeputyPassage(id: string, n: number, text: string, project: string | null): number;
+  removeDeputyPassage(version: number): void;
+  deputyAccuracy(): ReturnType<typeof deputyAccuracy>;
+  lookAtQuestions(id: string, group: number): void;
+  showQuestion(id: string, n: number): void;
+  setQuestionFeedback(id: string, n: number, change: FeedbackChange): void;
   /** The user's own guidelines for the Coordinator (kb/plans/2026-12-24-autopilot/guidelines.md). was: the list they saw. */
   setGuidelines(id: string, lines: readonly string[], was: readonly string[]): void;
   /** cause: the host ends it by itself, for this reason; the record on the Thread keeps it. */
   end(id: string, cause?: EndCause, scope?: CoordinatorTransaction): { at: string; seq: number };
   /** After restoreWorktrees: the Router is told of a worktree that did not come back. */
   reopen(id: string, scope?: CoordinatorTransaction): { at: string; seq: number };
+  scanWorktrees(apply: boolean): Promise<WorktreeScan[]>;
   /** Before reopen: the worktrees that the sessions of its Workers run in and that were recycled, brought back. Never rejects. */
   restoreWorktrees(id: string): Promise<void>;
   /**
@@ -361,7 +407,7 @@ export interface Coordinators {
    * for an Agent never, nor what is hidden from it. start: the entry the host began with words of its own, of which
    * only the user's are searched.
    */
-  search(id: string, input: SearchInput, viewer: SearchViewer, start?: SearchStart): SearchResult;
+  search(id: string, input: SearchInput, viewer: SearchViewer, start?: SearchStart): Promise<SearchResult>;
   blockPlacement(id: string, n: number): ReturnType<typeof blockPlacement>;
   blockPlacements(id: string, ns: number[]): ReturnType<typeof blockPlacements>;
   artifactFileId(id: string, key: string, path: string): string | undefined;
@@ -526,6 +572,8 @@ export function createCoordinators(host: CoordinatorsHost, options: Coordinators
   };
   const kept = remember(host, options.checkKept ?? false, changed, host.sessions?.recheckStates);
   ctx.clocks = options.clocks ?? CLOCKS;
+  ctx.hostClocks = options.hostClocks ?? (options.clocks ? [] : HOST_CLOCKS);
+  keepBuiltinPrompt(host.db, ctx.now());
   const kicks = makeKick(ctx, (coordinatorId) => pump(ctx, coordinatorId), changed);
   ctx.kick = (id) => ctx.afterCommit(() => kicks.kick(id));
   ctx.changed = (id) => ctx.afterCommit(() => kicks.changed(id));
@@ -536,6 +584,7 @@ export function createCoordinators(host: CoordinatorsHost, options: Coordinators
       db: host.db,
       now: ctx.now,
       reports,
+      transaction: (write) => command(ctx, undefined, write),
       afterCommit: (effect) => ctx.afterCommit(effect),
     });
   else if (host.sessions) ctx.router = harness = createHarness(ctx, reports, host.sessions);
@@ -574,10 +623,11 @@ export function createCoordinators(host: CoordinatorsHost, options: Coordinators
     ...workerTaskTools(ctx),
   ])
     ctx.workerTools.set(tool.name, tool);
-  for (const tool of [...ctx.workerTools.values(), ...routerTools(ctx, true, true).filter((t) => !t.sideEffect)])
-    ctx.fullContextTools.set(tool.name, tool);
-  for (const tool of [answerQuestionsTool(ctx), ...routerTools(ctx, true, true).filter((t) => !t.sideEffect)])
-    ctx.deputyTools.set(tool.name, tool);
+  const reads = routerTools(ctx, true, true).filter((t) => !t.sideEffect);
+  for (const tool of [...ctx.workerTools.values(), ...reads]) ctx.fullContextTools.set(tool.name, tool);
+  for (const tool of [answerQuestionsTool(ctx), reviewFileTool(ctx), ...reads]) ctx.deputyTools.set(tool.name, tool);
+  for (const tool of reads) ctx.btwTools.set(tool.name, tool);
+  ctx.btwTools.set('submit_artifact', artifactTool(ctx));
   for (const { tool, for: audience } of options.tools ?? []) {
     if (
       tool.scope === 'global' &&
@@ -588,7 +638,10 @@ export function createCoordinators(host: CoordinatorsHost, options: Coordinators
     if (audience !== 'router') {
       ctx.workerTools.set(tool.name, tool);
       ctx.fullContextTools.set(tool.name, tool);
-      if (!tool.sideEffect) ctx.deputyTools.set(tool.name, tool);
+      if (!tool.sideEffect) {
+        ctx.deputyTools.set(tool.name, tool);
+        if (tool.name === 'read_issue' || tool.name === 'list_issues') ctx.btwTools.set(tool.name, tool);
+      }
     }
   }
   const sessions = host.sessions;
@@ -621,6 +674,7 @@ export function createCoordinators(host: CoordinatorsHost, options: Coordinators
     question: (id, n) => questionRow(ctx.db, id, n),
     questions: (id) => questions(ctx.db, id),
     answerGroup: (id, group, items, by, note, change) => answerGroup(ctx, id, group, items, by, note, change),
+    cancelQuestions: (id, group, numbers, reason) => cancelQuestions(ctx, id, group, numbers, reason),
     markActive: (id, user, at) => markActive(ctx.db, id, user, at),
     markRead: (id, user, seq) => markRead(ctx.db, id, user, seq, ctx.now()),
     markDeputySeen: (id, user, seq) => markDeputySeen(ctx.db, id, user, seq),
@@ -635,10 +689,37 @@ export function createCoordinators(host: CoordinatorsHost, options: Coordinators
     rename: (id, title, scope) => rename(ctx, id, title, scope),
     setNoticeMute: (id, mute, scope) => setNoticeMute(ctx, id, mute, scope),
     setQuotaAlerts: (id, on, by, scope) => setQuotaAlerts(ctx, id, on, by, scope),
-    setAutopilot: (id, change, by, scope) => setAutopilot(ctx, id, change, by, scope),
+    setAutopilot: (id, change, scope) => setAutopilot(ctx, id, change, scope),
+    currentAutopilot: (row) => currentAutopilot(ctx, row),
+    autopilotSettings: () => autopilotSettings(ctx),
+    importWorkHours: (hours) => {
+      insertDay(ctx.db, dayFromHours(hours));
+      ctx.day = readSettings(ctx.db).day;
+    },
+    setAutopilotDay: (day, was) => setAutopilotDay(ctx, day, was),
+    setDeputyAlways: (on) => command(ctx, undefined, (tx) => setDeputyAlways(ctx, tx, on)),
+    addDeputyPassage: (id, n, text, project) =>
+      command(ctx, undefined, (tx) => addDeputyPassage(ctx, tx, id, n, text, project)),
+    removeDeputyPassage: (version) => command(ctx, undefined, (tx) => removeDeputyPassage(ctx, tx, version)),
+    deputyAccuracy: () => deputyAccuracy(ctx.db),
+    lookAtQuestions: (id, group) => lookAtQuestions(ctx, id, group),
+    showQuestion: (id, n) =>
+      command(ctx, undefined, (tx) => {
+        showQuestion(tx, id, n, ctx.now());
+        ctx.changed(id);
+      }),
+    setQuestionFeedback: (id, n, change) =>
+      command(ctx, undefined, (tx) => {
+        annotateQuestion(tx, id, n, change, ctx.now());
+        ctx.changed(id);
+      }),
+    setDeputyPreferences: (text, was) => command(ctx, undefined, (tx) => writeDeputyPreferences(ctx, tx, text, was)),
+    deputyPrompt: () => deputyPrompt(ctx.db),
+    setDeputyPrompt: (text, was) => command(ctx, undefined, (tx) => writeDeputyPrompt(ctx, tx, text, was)),
     setGuidelines: (id, lines, was) => setGuidelines(ctx, id, lines, was),
     end: (id, cause, scope) => end(ctx, id, cause, scope),
     reopen: (id, scope) => reopen(ctx, id, scope),
+    scanWorktrees: (apply) => scanWorktrees(ctx, apply),
     restoreWorktrees: (id) => restoreWorktrees(ctx, id),
     projectMoved,
     restoreWorkerWorktree: (id, name) => restoreWorkerWorktree(ctx, id, name),

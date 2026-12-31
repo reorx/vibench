@@ -8,7 +8,7 @@ import {
   SIGNALS_KEY,
   SIGNALS_STYLE_ID,
 } from '../src/lib/signal-cache.ts';
-import { paletteAt, THEME_COLOR, THEME_KEY } from '../src/lib/theme.ts';
+import { chromeColor, greyAt, paletteAt, THEME_COLOR, THEME_KEY } from '../src/lib/theme.ts';
 
 // The signal colours this browser last applied (kb/plans/2026-11-10-theme-settings/appearance-settings.md 决策 5):
 // the CSS the Web made, kept so that index.html's first-frame script can put it in before React
@@ -170,8 +170,10 @@ function firstFrame(
   doc = fakeDocument(),
   pathname = '/',
   desktop = false,
+  name = '',
 ) {
   const window = {
+    name,
     location: { pathname },
     get localStorage() {
       return storage();
@@ -191,12 +193,14 @@ describe('首帧脚本', () => {
       for (const desktop of [false, true]) {
         const frame = (path: string) => firstFrame(storage, fakeDocument(), path, desktop);
         const color = (path: string) => frame(path).theme.content;
+        // The main pages have the sidebar's grey at the top on a desktop, but in a window opened for one Coordinator.
+        for (const path of ['/', '/deck', '/coordinators/abc', '/projects', '/projects/p', '/projects/p/settings']) {
+          expect(greyAt(path)).toBe(true);
+          expect(color(path)).toBe(chromeColor('coordinator', theme, desktop ? 'grey' : 'page'));
+          const own = firstFrame(storage, fakeDocument(), path, desktop, 'coordinator-1');
+          expect(own.theme.content).toBe(work);
+        }
         for (const path of [
-          '/',
-          '/coordinators/abc',
-          '/projects',
-          '/projects/p',
-          '/projects/p/settings',
           '/storage',
           '/devices',
           '/devices/d1',
@@ -207,6 +211,7 @@ describe('首帧脚本', () => {
           '/login',
           '/nothing-here',
         ]) {
+          expect(greyAt(path)).toBe(false);
           expect(color(path)).toBe(work);
         }
         for (const path of [

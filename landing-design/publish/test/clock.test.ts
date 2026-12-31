@@ -49,14 +49,11 @@ test('retired clock path returns 404 without sampling, reflecting the nonce or u
   assert.equal(now.mock.callCount(), 0);
 });
 
-test('only the eleven business paths precede assets', async () => {
+test('only the eight business paths precede assets', async () => {
   const config = JSON.parse(readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8'));
   const business = [
     '/survey/submit',
     '/survey/resend',
-    '/survey/lookup',
-    '/survey/status',
-    '/survey/act',
     '/survey/capacity',
     '/access/claim',
     '/access/ack',

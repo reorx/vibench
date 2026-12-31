@@ -1,6 +1,6 @@
 import { createContext, useContext, useRef } from 'react';
 import type { CoordinatorDetail } from '../../lib/api/types.ts';
-import { canCancel, onlyShelved, type ThreadEntry } from '../../lib/coordinator-thread.ts';
+import { canCancel, silentReview, type ThreadEntry } from '../../lib/coordinator-thread.ts';
 import { RetryLine } from './RetryLine.tsx';
 
 // The user stops the turn the Router is on (kb/plans/2026-12-23-router-interrupt/index.md): 「打断」 where the page says
@@ -41,7 +41,7 @@ function InterruptButton() {
 }
 
 /** The last line of the block the Router is on. */
-export function RouterAtWork({ router }: { router: CoordinatorDetail['router'] }) {
+export function RouterAtWork({ router }: { router: Pick<CoordinatorDetail['router'], 'retrying' | 'session'> }) {
   const stopping = useStopping();
   return (
     <div className="th-row th-live" role="status">
@@ -79,7 +79,7 @@ export function CardAtWork({ words }: { words: string }) {
 /** Under the user's words that wait for the Router: all that waits goes, whichever it is pressed under. */
 export function SendNowButton({ entry }: { entry: ThreadEntry }) {
   const interrupt = useInterrupt();
-  if (!interrupt || !canCancel(entry) || onlyShelved(entry)) return null;
+  if (!interrupt || !canCancel(entry) || silentReview(entry)) return null;
   if (entry.to !== null && entry.to !== 'router') return null;
   return (
     <button type="button" className="ub-cancel" onClick={interrupt}>

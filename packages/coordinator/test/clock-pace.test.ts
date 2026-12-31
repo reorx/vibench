@@ -76,7 +76,7 @@ async function begin(every: number, atEnd: (run: () => void) => void) {
 
 // Worked out by hand for the story: slow stalls with no output at 2 and 6 minutes, after its words at 8
 // minutes again at 10, then past its turn's length at 11; done idles at 3; the two groups are noted together
-// at 3 and 9 and answered before the next; the reminders fire at 4 and 7; still is quiet at 3, stirred by
+// at 3, then postponed by the other Coordinator at 8.5 and answered at 10.5; the reminders fire at 4 and 7; still is quiet at 3, stirred by
 // the user at 8.5 and quiet again three minutes after the Router's answer (between 11.5 and 13 minutes,
 // with the pace); its two Tasks are checked at 4 and 12.
 //
@@ -102,7 +102,7 @@ const STAGES: { to: number; adds: [ClockKind, string][] }[] = [
       ['reminder_due', 'crd_1'],
     ],
   },
-  { to: 9.5, adds: [['question_reminder', 'crd_1']] },
+  { to: 9.5, adds: [] },
   {
     to: 13.5,
     adds: [

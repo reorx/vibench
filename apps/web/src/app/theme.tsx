@@ -3,6 +3,7 @@ import { FeedbackProvider } from '@/components/Feedback.tsx';
 import { useMediaQuery } from '@/components/use-media-query.ts';
 import {
   chromeColor,
+  type Ground,
   type Palette,
   paletteAt,
   readThemeChoice,
@@ -15,6 +16,7 @@ const SYSTEM_DARK = '(prefers-color-scheme: dark)';
 
 const ThemeContext = createContext<{ choice: ThemeChoice; setChoice: (choice: ThemeChoice) => void } | null>(null);
 const PaletteContext = createContext<(palette: Palette) => void>(() => {});
+const GroundContext = createContext<(ground: Ground) => void>(() => {});
 
 /**
  * The theme of the whole app, the login page's too. The CSS reads only `<html data-theme>`: auto is
@@ -28,13 +30,15 @@ export function ThemeProvider({ initial, children }: { initial?: ThemeChoice; ch
   const [choice, setShown] = useState(() => initial ?? readThemeChoice());
   const theme = resolveTheme(choice, useMediaQuery(SYSTEM_DARK));
   const [palette, setPalette] = useState(firstPalette);
+  const [ground, setGround] = useState<Ground>('page');
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
   useLayoutEffect(() => {
     document.documentElement.dataset.palette = palette;
-    showThemeColor(chromeColor(palette, theme));
-  }, [theme, palette]);
+    document.documentElement.dataset.ground = ground;
+    showThemeColor(chromeColor(palette, theme, ground));
+  }, [theme, palette, ground]);
   const setChoice = (next: ThemeChoice) => {
     saveThemeChoice(next);
     setShown(next);
@@ -42,7 +46,9 @@ export function ThemeProvider({ initial, children }: { initial?: ThemeChoice; ch
   return (
     <ThemeContext value={{ choice, setChoice }}>
       <PaletteContext value={setPalette}>
-        <FeedbackProvider>{children}</FeedbackProvider>
+        <GroundContext value={setGround}>
+          <FeedbackProvider>{children}</FeedbackProvider>
+        </GroundContext>
       </PaletteContext>
     </ThemeContext>
   );
@@ -52,6 +58,18 @@ export function ThemeProvider({ initial, children }: { initial?: ThemeChoice; ch
 export function usePalette(palette: Palette) {
   const setPalette = useContext(PaletteContext);
   useLayoutEffect(() => setPalette(palette), [setPalette, palette]);
+}
+
+/**
+ * What the page has at the top of the window: a phone's status bar and an app window's title bar are of its colour, and
+ * so is what Chrome puts behind the window's buttons where the title bar is put away.
+ */
+export function useGround(ground: Ground) {
+  const setGround = useContext(GroundContext);
+  useLayoutEffect(() => {
+    setGround(ground);
+    return () => setGround('page');
+  }, [setGround, ground]);
 }
 
 /** The Coordinator's frame, also while the login check holds back its layout. */
@@ -79,4 +97,6 @@ function showThemeColor(color: string) {
     document.head.append(chrome);
   }
   chrome.content = color;
+  // For what the page draws up against it (app/window-frame.css).
+  document.documentElement.style.setProperty('--chrome', color);
 }

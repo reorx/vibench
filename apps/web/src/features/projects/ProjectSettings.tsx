@@ -35,7 +35,7 @@ export function ProjectSettingsDrawer({ id, onClose, onDelete }: ProjectSettings
         }}
       >
         <header>
-          <Dialog.Title>{query.data?.project.name ?? 'Project'}</Dialog.Title>
+          <Dialog.Title>{query.data?.project.name ?? '项目'}</Dialog.Title>
           <Dialog.Close className="pm-icon" aria-label="关上设置" title="关上设置">
             <X aria-hidden size={18} />
           </Dialog.Close>
@@ -54,10 +54,10 @@ export function ProjectSettingsPage({ id, onClose, onDelete }: ProjectSettingsPr
   return (
     <>
       <header className="pm-head">
-        <button type="button" className="pm-icon" aria-label="回到 Project 管理" onClick={onClose}>
+        <button type="button" className="pm-icon" aria-label="返回" onClick={onClose}>
           <ChevronLeft aria-hidden size={20} />
         </button>
-        <h1>{query.data?.project.name ?? 'Project'}</h1>
+        <h1>{query.data?.project.name ?? '项目'}</h1>
       </header>
       <main className="pm-settings">
         <Settings id={id} query={query} onDelete={onDelete} />
@@ -75,7 +75,7 @@ function Settings({
   if (error instanceof ApiError && error.code === 'project_deleted')
     return (
       <p>
-        这个 Project 已经删除，它的记录都留着。
+        这个项目已经删除，它的记录都留着。
         <Link to={paths.projects({ deleted: id })} className="pm-link">
           去恢复
         </Link>
@@ -83,7 +83,7 @@ function Settings({
     );
   return (
     <>
-      <ReadNotice query={query} name="这个 Project" />
+      <ReadNotice query={query} name="这个项目" />
       {data && <Facts data={data} onDelete={onDelete} />}
     </>
   );
@@ -151,10 +151,10 @@ function Facts({ data, onDelete }: { data: ProjectDetailsResponse; onDelete: Pro
       </dl>
       <div className="pm-end">
         <Link to={paths.deck(id)} className="pm-button">
-          在首页打开
+          打开这个项目
         </Link>
         <button type="button" className="pm-button quiet red" onClick={() => onDelete({ id, name })}>
-          删除 Project…
+          删除项目…
         </button>
       </div>
       {moving && (

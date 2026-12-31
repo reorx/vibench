@@ -20,8 +20,9 @@ const sample = {
     sandbox: 'none',
   },
 };
-test('v7 requires fresh consent and distinct option IDs', () => {
-  assert.equal(form.version, 7);
+test('v8 requires fresh consent and distinct option IDs', () => {
+  assert.equal(form.version, 8);
+  assert.deepEqual(validate({ ...sample, version: 7 }), ['form']);
   assert.deepEqual(validate({ ...sample, version: 6 }), ['form']);
   assert.deepEqual(validate({ ...sample, version: 5 }), ['form']);
   assert.deepEqual(validate({ ...sample, version: 3 }), ['form']);

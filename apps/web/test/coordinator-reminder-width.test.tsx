@@ -62,10 +62,10 @@ afterEach(async () => {
   await page.viewport(1280, 800);
 });
 
-test('一条 30 字的提醒，桌面宽窄不同：看得全就没有「展开」，被截就能展开看全文', async () => {
+test('一条三十来字的提醒，桌面宽窄不同：看得全就没有「展开」，被截就能展开看全文', async () => {
   await page.viewport(1024, 768);
   await composeStory(EndedWithReminders, meta).run();
-  const text = '核对发布清单里的全部检查项目并把结果写进记录，只检查，不发布';
+  const text = '核对发布清单里的全部检查项目并把每一项的结果都写进记录，只检查，不发布';
   remind(text);
   await check(1024, text, 'opens');
   await check(1920, text, 'whole');

@@ -10,6 +10,101 @@ import { reviewWorld } from './support/reviews.ts';
 
 const refusal = (code: string) => expect.objectContaining({ refusal: code });
 
+describe('reading results', () => {
+  it.each(['none', 'todo', 'doing', 'submitted', 'done', 'dropped'])(
+    'only wakes for the last file of open work (%s)',
+    async (status) => {
+      const t = await reviewWorld({ task: status !== 'none' });
+      const a = await t.submit('a.md', { kind: 'result' });
+      const b = await t.submit('b.md', { kind: 'result' });
+      const other = await t.submit('plan.md', { kind: 'plan' });
+      t.asked([other]);
+      t.asked([a, b]);
+      if (status !== 'none') t.w.client.prepare('UPDATE crd_tasks SET status = ?').run(status);
+      const before = t.attempts();
+      const first = t.markRead(a);
+      await t.w.settle();
+      expect(t.entry(first).expects).toBe('info');
+      expect(t.attempts()).toBe(before);
+      t.w.coordinators.cancelMessage(t.id, first);
+      expect(t.waiting()).toEqual([[other], [a, b]]);
+      t.markRead(a);
+      const last = t.markRead(b);
+      const wake = ['todo', 'doing', 'submitted'].includes(status);
+      expect(t.entry(last).expects).toBe(wake ? 'reply' : 'info');
+      await t.w.settle();
+      expect(t.attempts()).toBe(before + Number(wake));
+      expect(t.waiting()).toEqual([[other]]);
+      if (!wake) t.say({}, 'Next');
+      await t.w.settle();
+      expect(t.router.unplayed()[0]!.text).toContain('[System: the user read A1-1 and had no comments]');
+    },
+  );
+
+  it('delivers a result and a plan together in the one batch started by Send', async () => {
+    const t = await reviewWorld({ task: true });
+    const result = await t.submit('timings.md', { kind: 'result' });
+    const plan = await t.submit('plan.md', { kind: 'plan' });
+    t.asked([result, plan]);
+    const before = t.attempts();
+    t.markRead(result);
+    await t.w.settle();
+    expect(t.attempts()).toBe(before);
+    expect(t.waiting()).toEqual([[plan]]);
+    t.lgtm(plan);
+    await t.w.settle();
+    expect(t.attempts()).toBe(before + 1);
+    const message = t.router.unplayed()[0]!.text;
+    expect(message).toContain(`[System: the user read ${result} and had no comments]`);
+    expect(message).toContain(`[System: LGTM on ${plan}]`);
+    expect(t.waiting()).toEqual([]);
+  });
+
+  it('uses the named kind and refuses stale, unrequested and mixed reads', async () => {
+    const t = await reviewWorld();
+    const a = await t.submit('a.md', { kind: 'result' });
+    const b = await t.submit('b.md', { kind: 'plan' });
+    const c = await t.submit('c.md');
+    const closed = refusal('review_not_open');
+    const invalid = expect.objectContaining({ code: 'invalid_message' });
+    expect(() => t.markRead(a)).toThrow(closed);
+    t.asked([a, b, c]);
+    const one = { artifact: a, verdict: 'read' } as const;
+    for (const act of [
+      () => t.markRead(b),
+      () => t.markRead(c),
+      () => t.lgtm(a),
+      () => t.shelve(a),
+      () => t.say({ review: [one] }, 'yes'),
+      () => t.say({ review: [one], refs: [{ to: b, text: 'x' }] }),
+      () => t.say({ review: [one], attachments: [t.files.keep(t.id, 'x.md', 'bytes')] }),
+      () => t.say({ review: [one, { artifact: b, verdict: 'lgtm' }] }),
+    ])
+      expect(act).toThrow(invalid);
+    const latest = await t.submit('a.md', { kind: 'plan' });
+    expect(() => t.markRead(a)).toThrow(closed);
+    expect(() => t.markRead(latest)).toThrow(invalid);
+    t.lgtm(latest);
+    const result = await t.submit('b.md', { kind: 'result' });
+    t.markRead(result);
+    expect(() => t.markRead(result)).toThrow(closed);
+    t.asked([result]);
+    expect(t.state(2)?.state).toBe('waiting');
+    t.withdraw([result]);
+    expect(() => t.markRead(result)).toThrow(closed);
+  });
+
+  it('accepts the version as evidence of the Task', async () => {
+    const t = await reviewWorld({ task: true });
+    const a = await t.submit('a.md', { kind: 'result' });
+    t.asked([a]);
+    const seq = t.markRead(a);
+    await t.answer();
+    expect(t.w.call(t.id, 'set_task_status', { id: 'T1', status: 'done', approval_entry: 'E:' + seq }).ok).toBe(true);
+    expect(t.w.coordinators.tasksWithNotes(t.id)[0]!.evidence).toEqual([a]);
+  });
+});
+
 describe('the request', () => {
   it('puts each file before the user with the note and one notice, and says the reply waits for them', async () => {
     const { w, id, submit, asked, state, waiting, notices, entry } = await reviewWorld();
@@ -30,6 +125,8 @@ describe('the request', () => {
       },
     ]);
     expect(state(1)).toEqual({
+      deputy: null,
+      started: null,
       n: 1,
       state: 'waiting',
       version: 1,
@@ -118,7 +215,14 @@ describe('what the user does with a file', () => {
     expect(entry(later)).toMatchObject({ expects: 'reply', links: ['A4-1'] });
     expect(waiting()).toEqual([]);
     const of = (n: number) => ({ ...state(n), at: undefined });
-    const base = { version: 1, request: expect.objectContaining({ entry: request }), at: undefined, reason: null };
+    const base = {
+      deputy: null,
+      started: null,
+      version: 1,
+      request: expect.objectContaining({ entry: request }),
+      at: undefined,
+      reason: null,
+    };
     expect([1, 2, 3, 4].map(of)).toEqual([
       { ...base, n: 1, state: 'lgtm', entry: ok, comments: 0 },
       { ...base, n: 2, state: 'comments', entry: words, comments: 1 },

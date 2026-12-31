@@ -194,71 +194,176 @@ function post(path, body) {
     signal: AbortSignal.timeout(15000),
   });
 }
-async function requestResend(email) {
-  if (resend.disabled) return;
-  resend.disabled = retry.disabled = true;
-  resend.textContent = text('resending');
-  feedback.textContent = '';
+const copy = form.recovery;
+const recovery = $('#recovery');
+const recover = $('#recover');
+const recipient = $('#recipient');
+let capacity = 'checking';
+let late = false;
+let received;
+let requested = false;
+const gettingCode = () => ['#code', '#status'].includes(location.hash);
+
+function show() {
+  const code = gettingCode();
+  const receipt = !code && received;
+  const full = capacity === 'full';
+  $('#get-code').hidden = code || !!receipt;
+  $('#support').hidden = !code && !receipt;
+  recovery.hidden = !code;
+  $('section').hidden = !receipt;
+  page.hidden = code || !!receipt || (full && !late);
+  button.disabled = full || submitting;
+  $('#intro').hidden = full && !code && !receipt;
+  $('#capacity').hidden = !!receipt || capacity === 'open';
+  $('#capacity p').textContent = full ? (code ? copy.fullCode : copy.full + (late ? copy.late : '')) : copy.checking;
+  $('#recheck').hidden = !full || code;
+  if (code) headingForCode();
+  else if (receipt) {
+    heading(
+      receipt.paused ? 'recorded' : 'success',
+      receipt.paused ? text('paused') : text('sent').replace('{email}', () => receipt.email),
+    );
+    $('#again').hidden = receipt.paused;
+  } else heading('title', text('intro'));
+}
+
+function headingForCode() {
+  const title = requested ? copy.received : copy.title;
+  document.title = title + ' · Vibench';
+  $('h1').textContent = title;
+  $('#intro').textContent = requested ? copy.result : copy.intro;
+}
+
+async function checkCapacity() {
+  $('#recheck').disabled = true;
+  try {
+    const response = await post('/survey/capacity', {});
+    capacity = response.ok ? (await response.json()).state : 'checking';
+  } catch {
+    capacity = 'checking';
+  }
+  $('#recheck').disabled = false;
+  if (capacity !== 'full') late = false;
+  show();
+}
+
+async function requestResend(email, submit, output) {
+  if (submit.disabled) return;
+  submit.disabled = true;
+  if (submit === resend) retry.disabled = true;
+  else recipient.readOnly = true;
+  submit.textContent = text('pending');
+  output.textContent = '';
   try {
     const response = await post('/survey/resend', { email });
-    const messages = { 204: 'requested', 429: 'limited', 503: 'resendPaused' };
-    feedback.textContent = text(messages[response.status] ?? 'resendFailed');
+    if (response.status === 204 && submit !== resend) {
+      requested = true;
+      show();
+      if (gettingCode()) $('h1').focus();
+    } else if (response.status === 400 && submit !== resend) {
+      invalidRecipient();
+    } else {
+      const messages = { 204: 'requested', 429: 'limited', 503: 'resendPaused' };
+      output.textContent = text(messages[response.status] ?? 'resendFailed');
+    }
   } catch {
-    feedback.textContent = text('resendFailed');
+    output.textContent = text('resendFailed');
   } finally {
-    resend.disabled = retry.disabled = false;
-    resend.textContent = text('resend');
+    submit.disabled = false;
+    if (submit === resend) retry.disabled = false;
+    else recipient.readOnly = false;
+    submit.textContent = submit === resend ? text('resend') : copy.submit;
   }
 }
-function receipt(email, paused, queue = 'open') {
-  page.hidden = true;
-  $('#queue').hidden = true;
-  const sentence = { full: form.status.receiptFull, checking: form.status.receiptChecking }[queue];
-  heading(
-    paused ? 'recorded' : 'success',
-    paused ? text('paused') : (sentence ?? text('sent').replace('{email}', () => email)),
-  );
-  $('section').hidden = false;
-  $('#again').hidden = paused;
-  $('#check').hidden = paused;
-  $('#check').textContent = form.status.open;
-  $('#check').onclick = () => openStatus(email);
-  $('#upgrade').textContent = sentence ? form.status.upgrade : '';
-  feedback.textContent = '';
-  resend.onclick = () => requestResend(email);
+
+function invalidRecipient() {
+  $('#issue').textContent = text('badEmail');
+  recipient.setAttribute('aria-invalid', 'true');
+  recipient.focus();
+}
+
+function navigate() {
+  requested = false;
+  show();
   $('h1').focus();
   window.scrollTo(0, 0);
 }
-retry.onclick = () => {
-  $('section').hidden = true;
-  heading('title', text('intro'));
-  $('#queue').hidden = false;
-  page.hidden = false;
-  $('[name=consent]').checked = false;
-  const email = $('input[type=email]');
-  email.focus();
-  email.select();
-};
+
+function setupRecovery() {
+  $('#get-code').textContent = copy.entry;
+  $('#recheck').textContent = copy.check;
+  $('#recheck').onclick = checkCapacity;
+  $('#recover label').textContent = copy.label;
+  $('#recover button').textContent = copy.submit;
+  $('#apply').textContent = copy.back;
+  $('#apply').onclick = () => {
+    if (received) {
+      received = undefined;
+      $('[name=consent]').checked = false;
+    }
+  };
+  $('#limit').textContent = copy.limit;
+  $('#legacy').textContent = copy.legacy;
+  recipient.oninput = () => {
+    requested = false;
+    recipient.removeAttribute('aria-invalid');
+    $('#issue').textContent = '';
+    headingForCode();
+  };
+  recover.onsubmit = (event) => {
+    event.preventDefault();
+    const email = recipient.value.trim();
+    if (!recipient.validity.valid || !/@[^@]+\./.test(email)) return invalidRecipient();
+    requested = false;
+    headingForCode();
+    requestResend(email, $('#recover button'), $('#issue'));
+  };
+  resend.onclick = () => requestResend(received.email, resend, feedback);
+  retry.onclick = () => {
+    received = undefined;
+    show();
+    $('[name=consent]').checked = false;
+    const email = page.querySelector('input[type=email]');
+    email.focus();
+    email.select();
+  };
+  window.addEventListener('hashchange', navigate);
+  show();
+  checkCapacity();
+}
+
+let submitting = false;
 page.onsubmit = async (event) => {
   event.preventDefault();
   if (button.disabled) return;
   alertBox.textContent = '';
   const { missing, body } = read();
   if (missing.length) return errors(missing);
-  button.disabled = true;
+  submitting = button.disabled = true;
   button.textContent = text('pending');
   try {
     const response = await post('/survey/submit', body);
-    if (response.status === 204 || response.status === 503)
-      receipt(body.email, response.status === 503, response.headers.get('x-queue') ?? 'open');
-    else if (response.status === 400) errors((await response.json()).fields);
+    if (response.status === 204 || response.status === 503) {
+      received = { email: body.email, paused: response.status === 503 };
+      feedback.textContent = '';
+      if (!gettingCode()) navigate();
+    } else if (response.status === 409) {
+      late = true;
+      capacity = 'full';
+      show();
+      if (!gettingCode()) window.scrollTo(0, 0);
+    } else if (response.status === 400) errors((await response.json()).fields);
     else alertBox.textContent = text(response.status === 429 ? 'limited' : 'failed');
   } catch {
     alertBox.textContent = text('failed');
   } finally {
-    button.disabled = false;
+    submitting = false;
+    button.disabled = capacity === 'full';
     button.textContent = text('submit');
   }
 };
-if ($('#consent input')) render();
-else heading('title', text('refresh'));
+if ($('#consent input') && recover) {
+  render();
+  setupRecovery();
+} else heading('title', text('refresh'));

@@ -26,7 +26,13 @@ it('lists devices with their agents and quota, the same as the detail has them',
 it('always sends the device hints and exposes pairing status without secrets', () => {
   expectTypeOf<Device['autoUpdate']>().toEqualTypeOf<boolean>();
   expectTypeOf<Device['sshTargetSuggestion']>().toEqualTypeOf<string | null>();
-  expectTypeOf<Device['upgrade']>().toEqualTypeOf<{ state: 'upgrading' | 'incomplete'; from: string; since: string } | null>();
+  expectTypeOf<Device['updateProxyAllowed']>().toEqualTypeOf<boolean>();
+  expectTypeOf<Device['upgrade']>().toEqualTypeOf<{
+    state: 'upgrading' | 'incomplete';
+    from: string;
+    since: string;
+    downloadFailed: 'direct' | 'proxy' | null;
+  } | null>();
   expectTypeOf<PairingCode>().toEqualTypeOf<{ id: string; code: string; expiresAt: string; installCommand: string }>();
   expectTypeOf<PairingStatus>().toEqualTypeOf<{
     id: string;

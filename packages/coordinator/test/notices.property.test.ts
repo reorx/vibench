@@ -220,6 +220,7 @@ it('only later actions suppress a reply, while unrelated events bypass both wait
 });
 
 it('only the latest reminder across all refs holds if any Question remains open', async () => {
+  let sequence = 0;
   const w = await scripted();
   await fc.assert(
     fc.asyncProperty(
@@ -240,7 +241,7 @@ it('only the latest reminder across all refs holds if any Question remains open'
               coordinatorId: id,
               event: 'question_reminder',
               ref: 'Q' + n,
-              occurrence: i + 1,
+              occurrence: sequence + i + 1,
               payload: { question: q.question, forWorker: null, count: 2, askedEntry: q.askedEntry, waitedMs: 600000 },
               at: w.clock.now().toISOString(),
             });
@@ -254,8 +255,9 @@ it('only the latest reminder across all refs holds if any Question remains open'
         expect(reminders).toHaveLength(refs.length);
         for (const row of reminders)
           expect(w.coordinators.notices.check(id, row.id, w.clock.now())).toBe(
-            !close && row.occurrence === refs.length ? 'live' : 'obsolete',
+            !close && row.occurrence === sequence + refs.length ? 'live' : 'obsolete',
           );
+        sequence += refs.length;
         w.coordinators.end(id);
       },
     ),

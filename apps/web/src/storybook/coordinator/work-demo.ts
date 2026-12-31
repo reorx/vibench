@@ -40,7 +40,8 @@ import {
   workerReply,
   working,
 } from './build.ts';
-import { overviewReviews } from './reviews.ts';
+import { continuingTask } from '../../lib/coordinator-reviews.ts';
+import { overviewReviews, reviewsOf } from './reviews.ts';
 
 // The Coordinator work page's story: one piece of work already going (Issue 全文搜索), and the user
 // carrying on with one more thing. The fixture holds the interaction: what the user sends is queued
@@ -279,11 +280,14 @@ export function demoSend(
   const seq = nextSeq(demo);
   // The Server marks what it takes for a Recap or an Overview by this rule (packages/coordinator commands.ts say).
   const at = demo.now.toISOString();
+  const read =
+    review[0]?.verdict === 'read' && demo.work.artifacts.find((a) => `A${a.n}-${a.version}` === review[0]!.artifact);
+  const resumes = !!read && !!continuingTask(read, reviewsOf(demo.work.entries), demo.work.tasks);
   const said = /^\/recap(?:\s|$)/.test(text)
     ? userRecap(seq, at, text)
     : /^\/overview(?:\s|$)/.test(text)
       ? userOverview(seq, at, text)
-      : userReviews(userPoints(userSays(seq, at, text), refs), review);
+      : userReviews(userPoints(userSays(seq, at, text), refs), review, resumes);
   if (said.kind === 'user.message' && /^\/broadcast_model\s+\S/u.test(text)) said.content.broadcastModel = true;
   return {
     ...demo,
@@ -291,6 +295,33 @@ export function demoSend(
     work: {
       ...demo.work,
       entries: sentAs([...demo.work.entries, attachments.length > 0 ? { ...said, attachments } : said], sendId),
+    },
+  };
+}
+
+export function demoShelf(
+  demo: WorkDemo,
+  { n, title }: CoordinatorFlag,
+  on: boolean,
+  text: string,
+  sendId?: string,
+): WorkDemo {
+  const seq = nextSeq(demo);
+  const at = demo.now.toISOString();
+  const said = userSays(seq, at, text);
+  const flag = 'F' + n;
+  if (said.kind === 'user.message') {
+    said.content.shelved = { flag, title, on };
+    said.links = [flag];
+    if (isBlank(text)) said.expects = 'info';
+  }
+  return {
+    ...demo,
+    fresh: [],
+    work: {
+      ...demo.work,
+      entries: sentAs([...demo.work.entries, said], sendId),
+      flags: demo.work.flags.map((f) => (f.n === n ? { ...f, shelved: on ? { entry: seq, at } : null } : f)),
     },
   };
 }
@@ -307,7 +338,9 @@ export function demoReport(demo: WorkDemo, { n, title }: CoordinatorFlag, note: 
     work: {
       ...demo.work,
       entries: sentAs([...demo.work.entries, said], sendId),
-      flags: demo.work.flags.map((held) => (held.n === n && held.status === 'open' ? { ...held, reported } : held)),
+      flags: demo.work.flags.map((held) =>
+        held.n === n && held.status === 'open' ? { ...held, reported, shelved: null } : held,
+      ),
     },
   };
 }
@@ -324,7 +357,16 @@ export function demoAnswer(
   change = false,
 ): WorkDemo {
   const iso = demo.now.toISOString();
-  const given = new Map(answers.map(({ n, ...answer }) => [n, answer]));
+  const given = new Map(
+    answers.map(({ n, needless: _needless, differs: _differs, why: _why, ...answer }) => [n, answer]),
+  );
+  // Said with the answer; what was said before stays.
+  const said = new Map(
+    answers.map(({ n, needless, differs, why }) => [
+      n,
+      { ...(needless && { needless }), ...(differs && { differs }), ...(why && { why }) },
+    ]),
+  );
   // Not answered, those the deputy has stay with it; `change`: all of them stay as they are.
   const closes = (each: CoordinatorQuestion) =>
     given.has(each.n)
@@ -350,6 +392,9 @@ export function demoAnswer(
               ...each,
               status: given.has(each.n) ? 'answered' : 'skipped',
               answer: given.get(each.n) ?? null,
+              ...(Object.keys(said.get(each.n) ?? {}).length > 0 && {
+                feedback: { ...each.feedback, at: iso, ...said.get(each.n) },
+              }),
               answeredBy: 'demo',
               statusSince: iso,
               updatedAt: iso,

@@ -10,7 +10,9 @@ import flowMeta, { LongThread } from '@/pages/CoordinatorMobileFlow.stories.tsx'
 import pagesMeta from '@/pages/CoordinatorPages.stories.tsx';
 import questionsMeta, { History, LongSource } from '@/pages/CoordinatorQuestions.stories.tsx';
 import { storyRouter } from '@/storybook/route.ts';
-import { queryClient } from '@/storybook/runtime.ts';
+import { queryClient, sync } from '@/storybook/runtime.ts';
+import { LONG_THREAD_ID } from '@/storybook/scenes/coordinator-long-thread.ts';
+import { open, grow, frame, cache } from './fixtures/growing-thread.ts';
 import { coordinatorWorld, LONG_ID, longCoordinator } from '@/storybook/scenes/coordinators.ts';
 
 // The page takes the reader somewhere (a group card, a block, a reply) by setting the pane's `scrollTop`; the
@@ -112,7 +114,7 @@ const atEnd = (selector: string) => {
 test('从回答的气泡回到提问的组卡', async () => {
   await page.viewport(1440, 900);
   await composeStory({ ...History, play: undefined }, questionsMeta).run();
-  const note = await button('回答 Q1');
+  const note = await button(/^回答 Q1/);
   await canvas().findByRole('region', { name: '问题组 Q1' }, LONG);
   await frames();
   await readAt(pane(THREAD), 0);
@@ -212,4 +214,52 @@ test('从答题面板到 Worker 会话里的那条回复', async () => {
     () => source.click(),
     () => near(below(SESSION, '.reply'), 16),
   );
+});
+
+test('读着旧消息、展开步骤，离开后又来新消息，回来和盒子变高、变矮都停在那一行', async () => {
+  const thread = await open(1440, 100);
+  await readAt(thread, 0);
+  for (let n = 0; n < 6; n++) await sync.coordinators.loadOlder(LONG_THREAD_ID);
+  await waitFor(() => expect(cache().entries.size).toBe(350), LONG);
+  await frame();
+  document.querySelector<HTMLElement>('[aria-label="收起调用细节"]')?.click();
+  await frame();
+  const folds = thread.querySelectorAll<HTMLElement>('.th-fold[aria-expanded="false"]');
+  const fold = folds[Math.floor(folds.length / 2)]!;
+  fold.scrollIntoView({ block: 'center' });
+  await frame();
+  fold.click();
+  await frame();
+  expect(fold.getAttribute('aria-expanded')).toBe('true');
+  const top = () => fold.getBoundingClientRect().top - thread.getBoundingClientRect().top;
+  const before = top();
+  expect(before).toBeGreaterThan(0);
+  await storyRouter.current!.navigate('/');
+  await waitFor(() => expect(thread.checkVisibility()).toBe(false), LONG);
+  expect(cache().entries.size).toBeLessThan(200);
+  await grow(185);
+  await storyRouter.current!.navigate(-1);
+  await waitFor(() => expect(thread.checkVisibility()).toBe(true), LONG);
+  await frame();
+  expect(fold.getAttribute('aria-expanded')).toBe('true');
+  expect(thread.closest('main')!.querySelector('.latest.news')).toBeTruthy();
+  for (const height of [740, 845, 675]) {
+    await page.viewport(1440, height);
+    await frame();
+    // scrollTop is quantized to CSS pixels here. Removing blocks with fractional line heights
+    // can change the fractional part of the line's offset even at the nearest scroll position.
+    expect(Math.abs(top() - before)).toBeLessThanOrEqual(0.5);
+  }
+});
+
+test('在末尾切走，回来跟到离开期间的新消息', async () => {
+  const thread = await open(1440);
+  await storyRouter.current!.navigate('/');
+  await waitFor(() => expect(thread.checkVisibility()).toBe(false), LONG);
+  await grow(110);
+  await storyRouter.current!.navigate(-1);
+  await waitFor(() => expect(thread.checkVisibility()).toBe(true), LONG);
+  await frame();
+  expect(thread.querySelector('[data-block="110"]')).toBeTruthy();
+  expect(thread.scrollHeight - thread.clientHeight - thread.scrollTop).toBeLessThanOrEqual(2);
 });

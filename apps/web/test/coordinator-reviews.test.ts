@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { fc } from '../../../packages/connection/test/support/property.ts';
+import { ApiError } from '../src/lib/api/client.ts';
+import { readFailure } from '../src/lib/coordinator-error.ts';
 import type { CoordinatorArtifact, CoordinatorMessageReview, CoordinatorReview } from '../src/lib/api/types.ts';
 import { type AnnotationDraft, isHandled } from '../src/lib/coordinator-annotations.ts';
 import { artifactId } from '../src/lib/coordinator-artifacts.ts';
@@ -7,13 +9,15 @@ import {
   aboutWords,
   dealtLine,
   dealtWords,
+  deputyOnFile,
   filesSaid,
   filesSaidText,
-  filesWait,
   groupTitle,
   heldTask,
   leaveWords,
   liveDraft,
+  nextStep,
+  shownState,
   nextUndone,
   notOpenWords,
   pastReviews,
@@ -39,7 +43,7 @@ import {
   waitingFiles,
   workerReview,
 } from '../src/lib/coordinator-reviews.ts';
-import { onlyShelved, type ThreadEntry } from '../src/lib/coordinator-thread.ts';
+import { isQueuedInput, onlyShelved, type ThreadEntry } from '../src/lib/coordinator-thread.ts';
 import { artifact, routerCall, userPoints, userSays } from '../src/storybook/coordinator/build.ts';
 
 const clock = (hour: number, minute: number) => new Date(2026, 11, 22, hour, minute).toISOString();
@@ -67,7 +71,7 @@ const review = (
   at: clock(15, 30),
   comments: state === 'comments' ? 2 : 0,
   reason: null,
-  due: null,
+  deputy: null,
   started: null,
   ...fields,
 });
@@ -83,6 +87,27 @@ const PLAN_2 = { ...PLAN, version: 2, entry: 60, createdAt: clock(15, 20) };
 const PAGE = file(5, '结果页设计稿', { worker: 'search-web', about: { task: null, text: '画一版结果页' } });
 const CLI = file(8, 'CLI 的用法', { worker: 'search-cli', about: { task: 'T5', text: 'CLI' } });
 const LIST = [PLAN, PAGE, CLI];
+
+it('等你看的文件写明 deputy 在看、没看成，还是已经先开工', () => {
+  const looked = (state: 'looking' | 'done' | 'failed', started: string | null = null) =>
+    deputyOnFile(
+      review(3, 'waiting', { deputy: { state, since: clock(15, 0), version: 1, choices: [] }, started }),
+      new Date(clock(16, 30)),
+    );
+  expect(looked('looking')).toBe('deputy 在看');
+  expect(looked('done', clock(16, 20))).toMatch(/^\d\d:20 已先开工$/);
+  expect(looked('failed', clock(16, 20))).toMatch(/^deputy 没看成，\d\d:20 已先开工$/);
+  expect(looked('failed')).toBe('deputy 没看成');
+  expect(looked('done')).toBeNull();
+  expect(deputyOnFile(review(3, 'waiting'), new Date(clock(16, 30)))).toBeNull();
+});
+
+it('reports a replacement at either Read button even when the list catches up after the refusal', () => {
+  const refusal = { key: 'A3-1', error: new ApiError(409, 'review_not_open', 'gone') };
+  expect(readFailure(refusal, LIST)).toBe('这份文件已经不在等你审阅');
+  expect(readFailure(refusal, [...LIST, PLAN_2])).toBe('A3-2 刚交上来，看看新的这一版');
+  expect(readFailure({ ...refusal, error: new Error('断线') }, LIST)).toContain('断线');
+});
 
 const NO_DRAFT: AnnotationDraft = {
   verdict: null,
@@ -113,6 +138,50 @@ const written = (words: string, count = 0): AnnotationDraft => ({
 });
 const drafts = (held: Record<string, AnnotationDraft>) => (id: string) => held[id] ?? NO_DRAFT;
 
+describe('结果的下一步', () => {
+  const result = { ...CLI, kind: 'result' as const };
+  const plan = { ...PLAN, kind: 'plan' as const };
+  const list = [plan, result];
+  const waits = [review(3, 'waiting'), review(8, 'waiting')];
+  const task = [{ n: 5, status: 'doing' }];
+  const step = (shown: CoordinatorArtifact, held: Record<string, AnnotationDraft>, reviews = waits, tasks = task) => {
+    const pile = reviewPile({ shown, group: list, list, reviews, draft: drafts(held) });
+    const actions = reviewActions(shown, { reviews, list });
+    return nextStep({ pile, actions, shown, reviews, tasks, review: reviews.find((r) => r.n === shown.n) ?? null });
+  };
+  it('不替同组方案发 LGTM，已读也不计入 Send 的份数', () => {
+    const accepted = { 'A3-1': LGTM };
+    const done = [waits[0]!, review(8, 'read')];
+    expect(step(result, {})).toMatchObject({ act: 'read', tip: '看完了就点它，不会给 Coordinator 发消息' });
+    expect(step(plan, accepted, done).words).toBe('Send 1 份');
+    expect(step(result, accepted).act).toBe('read');
+    expect(step(result, accepted, done)).toMatchObject({ act: 'send', words: 'Send 1 份' });
+    expect(step(result, { ...accepted, 'A8-1': written('改') }).words).toBe('Send 2 份');
+    expect(step(plan, accepted).words).toBe('Send 1 份');
+    expect(step(result, {}, [review(3, 'lgtm'), waits[1]!]).tip).toContain('T5 接着往下做');
+    expect(step(result, {}, [waits[1]!], [{ n: 5, status: 'done' }]).tip).toContain('不会');
+    expect(step(result, {}, done)).toMatchObject({ act: null, words: '已读' });
+    expect(step(result, { 'A8-1': written('再改') }, done).act).toBe('send');
+  });
+  it('写意见、删掉，升级以前未发的表态失效', () => {
+    expect(reviewActions(result, { reviews: waits, list })).toEqual({ read: true, lgtm: false, shelve: false });
+    for (const draft of [LGTM, shelved(), written('')]) expect(step(result, { 'A8-1': draft }).act).toBe('read');
+    expect(step(result, { 'A8-1': { ...LGTM, words: '改一下' } }).act).toBe('send');
+    for (const reviews of [[], [review(8, 'withdrawn')], [review(8, 'comments')]])
+      expect(step(result, {}, reviews).act).toBeNull();
+    for (const kind of ['plan', 'result', null] as const)
+      expect(shownState(review(8, 'lgtm'), kind)).toBe(kind === 'result' ? 'read' : 'lgtm');
+    expect(reviewMark(review(8, 'lgtm'), result)?.words).toBe('看过');
+    const newer = { ...result, version: 2, entry: 60, kind: 'plan' as const };
+    const old = review(8, 'lgtm');
+    expect(reviewMark(old, newer, [newer, result])?.words).toBe('看过 A8-1');
+    expect(reviewMark(old, { ...newer, kind: 'result' }, [CLI])?.words).toBe('LGTM A8-1');
+    expect(tabWords(review(8, 'read'), result, result)).toBe('看过');
+    expect(versionNote(review(8, 'read'), result)).toBe('你看过了');
+    expect(dealtLine([{ artifact: 'A8-1', verdict: 'read' }], [])).toBe('看过了 A8-1');
+  });
+});
+
 describe('哪些文件在等用户', () => {
   it('等得最久的在前；一次请看的几个按编号；写的是最新版', () => {
     const reviews = [review(3, 'waiting', { request: requestAt(120) }), review(5, 'waiting'), review(8, 'waiting')];
@@ -136,7 +205,6 @@ describe('哪些文件在等用户', () => {
         artifacts: [{ id: 'A3-1', title: '搜索接口的 plan', kind: null, forUser: '分页的取舍' }],
         note: '看完就开工',
         since: clock(15, 0),
-        due: null,
       },
       {
         kind: 'review',
@@ -144,19 +212,16 @@ describe('哪些文件在等用户', () => {
         artifacts: [{ id: 'A8-1', title: 'CLI 的用法', kind: null, forUser: null }],
         note: null,
         since: clock(15, 10),
-        due: null,
       },
     ]);
   });
 
-  it('Worker 那一行、答题面板那一行', () => {
+  it('Worker 那一行', () => {
     const files = waitingFiles([review(3, 'waiting'), review(5, 'waiting')], LIST);
     expect(workerReview('search-api', files)).toEqual({ words: '等你审阅它交的 A3-1', since: clock(15, 0) });
     expect(workerReview('search-cli', files)).toBeNull();
     const all = files.map((each) => ({ ...each, artifact: { ...each.artifact, worker: 'search-api' } }));
     expect(workerReview('search-api', all)!.words).toBe('等你审阅它交的 2 个文件');
-    expect(filesWait(files)).toBe('还有 2 个文件等你审阅：A3-1 搜索接口的 plan');
-    expect(filesWait([])).toBeNull();
   });
 
   it('文件是给哪件事的：有 Task 写编号和标题，没有就写派给它的那句话；做完的 Task 不算在等', () => {
@@ -212,12 +277,9 @@ describe('左栏的标记', () => {
     expect(told(PLAN)).toEqual([]);
   });
 
-  it('先后：等你审阅、已搁置、没看过、其余；处理过旧版的新版没打开过，也算其余', () => {
-    const rank = (state: CoordinatorReview['state'] | null, latest = UNOPENED) =>
-      reviewRank(state && review(3, state), latest);
-    expect([rank('waiting'), rank('shelved'), rank(null), rank('withdrawn')]).toEqual([0, 1, 2, 2]);
-    expect([rank('lgtm'), rank('comments')]).toEqual([3, 3]);
-    expect([rank(null, PLAN), rank('withdrawn', PLAN), rank('shelved', PLAN)]).toEqual([3, 3, 1]);
+  it('先后：等你审阅、已搁置、其余', () => {
+    const states = ['waiting', 'shelved', null, 'withdrawn', 'lgtm', 'comments'] as const;
+    expect(states.map((state) => reviewRank(state && review(3, state)))).toEqual([0, 1, 2, 2, 2, 2]);
   });
 });
 
@@ -715,7 +777,9 @@ describe('查看器', () => {
     expect(standing(plan, lgtm, { list: [plan] })).toEqual({ ...NONE, tone: 'plain' });
     expect(standing(next, lgtm, { list: [plan, next] }).words).toBe('这是后来交的 A3-2');
     const [result] = typed('result') as [CoordinatorArtifact];
-    expect(standing(result, lgtm, { list: [result] }).words).toBe('你 LGTM 的是 A3-1 · 15:30');
+    expect(standing(result, lgtm, { list: [result] }).words).toBeNull();
+    const later = { ...next, kind: 'result' as const };
+    expect(standing(later, [review(3, 'read')], { list: [result, later] }).words).toContain('你看过的是 A3-1');
     expect(standing(plan, [review(3, 'comments')], { list: [plan] }).words).toBe('你给 A3-1 提过 2 条意见 · 15:30');
   });
 
@@ -914,12 +978,17 @@ describe('Thread 上', () => {
     ]);
     expect(filesSaid(says(111, [], [{ to: 'E:4' }]))).toEqual([]);
     const title = (id: string) => LIST.find((each) => id === `A${each.n}-1`)?.title;
-    expect(filesSaidText(said, title)).toBe(
-      'LGTM A3-1 搜索接口的 plan\nA3-1　改了就行\nA5-1　颜色太深',
-    );
+    expect(filesSaidText(said, title)).toBe('LGTM A3-1 搜索接口的 plan\nA3-1　改了就行\nA5-1　颜色太深');
     expect(filesSaidText(says(112, [], [{ to: 'A5-1', text: '颜色太深' }]), title)).toBe('颜色太深');
     // Not in the list yet: the ID alone.
     expect(filesSaidText(says(113, [{ artifact: 'A9-1', verdict: 'shelved' }]), title)).toBe('搁置了 A9-1');
+  });
+
+  it('排队等 Coordinator 回应的只有会叫醒它的已读', () => {
+    const read = says(110, [{ artifact: 'A3-1', verdict: 'read' }]);
+    expect(isQueuedInput(read)).toBe(true);
+    expect(isQueuedInput({ ...read, expects: 'info' })).toBe(false);
+    expect(isQueuedInput(cancelled(read))).toBe(false);
   });
 
   it('只搁置、一个字没写：是一行字，不是气泡', () => {

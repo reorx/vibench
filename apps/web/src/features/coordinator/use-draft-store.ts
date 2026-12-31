@@ -1,4 +1,4 @@
-import { useState, useSyncExternalStore } from 'react';
+import { type RefObject, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { MESSAGE_PLACE } from '../../lib/attachments.ts';
 import { type ComposerDraft, createDraftStore, type DraftStore } from '../../lib/coordinator-draft.ts';
 import type { Outbox } from '../../lib/coordinator-outbox.ts';
@@ -18,8 +18,22 @@ export function useDraftStore(shared?: DraftStore): DraftStore {
  * One draft of the store, redrawing only the component that reads it as it changes: a key typed in an input
  * redraws that input, not the page around it. The store gives the same object while the draft is unchanged.
  */
-export function useDraft(store: DraftStore, key: string): ComposerDraft {
-  return useSyncExternalStore(store.subscribe, () => store.get(key));
+export function useDraft(store: DraftStore, key: string, field: RefObject<HTMLTextAreaElement | null>): ComposerDraft {
+  const draft = useSyncExternalStore(store.subscribe, () => store.get(key));
+  const previous = useRef<HTMLTextAreaElement | null>(null);
+  // A React value prop also replaces the textarea's default text node on each keystroke,
+  // invalidating :has() up to body. Only write external edits, before useComposerFiles
+  // restores the selection. Leave typing, composition and undo to the browser.
+  useLayoutEffect(() => {
+    const input = field.current;
+    if (input && input.value !== draft.text) {
+      input.value = draft.text;
+      // A newly mounted textarea with initial text starts with the caret at the front.
+      if (previous.current !== input) input.setSelectionRange(0, 0);
+    }
+    previous.current = input;
+  }, [field, draft.text]);
+  return draft;
 }
 
 /**

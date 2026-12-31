@@ -91,7 +91,10 @@ it('only a human Web login sees a pending request and can wake its caller once',
   expect(card).toMatchObject({ phase: 'pending', instruction: 'E:12', text: '/broadcast_model 恢复' });
   expect(parts.summary.pendingToolConfirmations).toBe(1);
   expect((await api.get('/api/coordinators')).body.coordinators[0].pendingToolConfirmations).toBe(1);
-  expect((await api.get('/api/deck/coordinators')).body.rows[0].pendingToolConfirmations).toBe(1);
+  expect((await api.get('/api/deck/coordinators')).body.rows[0]).toMatchObject({
+    pendingToolConfirmations: 1,
+    phase: { kind: 'waiting' },
+  });
   expect(JSON.stringify(host.updated(id))).not.toContain(card.key);
   const decide = path + '/tool-confirmations/' + card.key;
   const body = { decision: 'approve' };

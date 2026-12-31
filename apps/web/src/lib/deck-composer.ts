@@ -12,9 +12,12 @@ import type {
   DeckProject,
   DeckProjectRow,
   DeckStartInput,
+  StartSettings,
 } from './api/types.ts';
 import { claudeApiAvailable, directoryEntry } from './claude-provider.ts';
 import { sendHold } from './coordinator-draft.ts';
+import { checkTitle } from './coordinator-lifecycle.ts';
+import { dateName } from './coordinator-name.ts';
 import { errorWords } from './coordinator-error.ts';
 import { issueTag } from './deck-issues.ts';
 import { SIGNAL_BOX_AGENTS } from './device-error.ts';
@@ -29,6 +32,7 @@ type Target = {
   /** Where nothing written yet starts from, when the composer was opened for a project of 全部. */
   initialProjectId?: string;
   apiBlock?: string;
+  settings?: StartSettings;
   now?: number;
 };
 type Tag = Pick<DeckIssueRow, 'id' | 'number' | 'projectId' | 'title'>;
@@ -42,6 +46,8 @@ type Tag = Pick<DeckIssueRow, 'id' | 'number' | 'projectId' | 'title'>;
 export const COORDINATOR_PROVIDER_CHOICE: boolean = false;
 
 export interface StartDraft {
+  /** Absent follows the account and today's date. Empty means explicitly cleared. */
+  name?: string;
   projectId: string | null;
   tags: Tag[];
   text: string;
@@ -68,7 +74,17 @@ export function startDraft(scope: string | null): StartDraft {
   };
 }
 
-const CROSS_PROJECT = '请先移除原 Project 的 Issue 标签，再换 Project。';
+const CROSS_PROJECT = '请先移除原来那个项目的 Issue 标签，再换项目。';
+
+export function shownName(draft: StartDraft, settings: StartSettings, now = Date.now()) {
+  return draft.name ?? (settings.dateName ? dateName(now) : '');
+}
+
+export function toggleDateName(draft: StartDraft, enabled: boolean, now = Date.now()): StartDraft {
+  if (!enabled && draft.name === undefined) return { ...draft, name: dateName(now) };
+  if (enabled && isBlank(draft.name ?? '')) return { ...draft, name: undefined };
+  return draft;
+}
 export const TAGGED_NOTE = '带着 Issue 标签时只能开工。要记成新 Issue，请先移除标签。';
 
 export function chooseProject(draft: StartDraft, id: string): StartDraft {
@@ -81,10 +97,13 @@ export function chooseProject(draft: StartDraft, id: string): StartDraft {
  * else starts in the Coordinator's. A draft without words is left by a word taken back or another project
  * tried.
  */
-export function openIn(draft: StartDraft, projectId: string): StartDraft {
+export function openIn(draft: StartDraft, projectId?: string): StartDraft {
   const { pending, unknown, text, attachments, tags } = draft;
+  if (pending || unknown) return draft;
   const written = !isBlank(text) || attachments.length > 0 || tags.length > 0;
-  if (pending || unknown || draft.projectId === projectId || (written && draft.projectId)) return draft;
+  if (!written && draft.name !== undefined && (isBlank(draft.name) || /^\d{2}-\d{2}$/.test(draft.name)))
+    draft = { ...draft, name: undefined };
+  if (projectId === undefined || draft.projectId === projectId || (written && draft.projectId)) return draft;
   return chooseProject(draft, projectId);
 }
 
@@ -125,7 +144,7 @@ export function apiProblem(credentials: ClaudeApiCredentialsView | undefined, en
     return credentials.unreadable
       ? `Claude API Key 无法读取，请到 ${SIGNAL_BOX_AGENTS}替换。`
       : `请到 ${SIGNAL_BOX_AGENTS}配置 Claude API Key。`;
-  if (!entries) return '正在检查这个 Project 的 Claude API…';
+  if (!entries) return '正在检查这个项目的 Claude API…';
   const api = directoryEntry(entries, { agent: 'claude', provider: 'api' });
   const error = api?.error ?? api?.inspection?.error;
   if (error) return 'Claude API 不可用，' + error.message;
@@ -166,14 +185,14 @@ export function composerProject(
 
 export function composerRequest(draft: StartDraft, action: Action, target: Target): Request {
   const { projectId, text, tags, provider } = draft;
-  if (!projectId) return { kind: 'error', reason: '请先选一个 Project。' };
+  if (!projectId) return { kind: 'error', reason: '请先选一个项目。' };
   if ((target.scope !== null && projectId !== target.scope) || tags.some((t) => t.projectId !== projectId))
     return { kind: 'error', reason: CROSS_PROJECT };
   if (!composerProject(projectId, target)) {
-    if (target.scope !== null) return { kind: 'error', reason: '尚未确认当前 Project，请重新读取项目列表或统计。' };
+    if (target.scope !== null) return { kind: 'error', reason: '还没读到这个项目，请重新读取统计。' };
     return {
       kind: 'error',
-      reason: target.projects ? '所选 Project 已不存在，请重新选择。' : '暂时没有 Project 列表，请先在左栏重新读取。',
+      reason: target.projects ? '选的项目已经不在了，请重新选择。' : '还没读到项目列表，请刷新页面再试。',
     };
   }
   const hold = sendHold(draft) ?? expiredFile(draft, target.now);
@@ -190,10 +209,14 @@ export function composerRequest(draft: StartDraft, action: Action, target: Targe
   if (!tags.length && !attachments.length && isBlank(text))
     return { kind: 'error', reason: '请写一句话、带上 Issue 或加附件再开工。' };
   if (provider === 'api' && target.apiBlock) return { kind: 'error', reason: target.apiBlock };
+  const title = shownName(draft, target.settings ?? { dateName: true }, target.now).trim();
+  const problem = title && checkTitle(title);
+  if (problem) return { kind: 'error', reason: problem };
   return {
     kind: 'start',
     input: {
       ...base,
+      ...(title && { title }),
       text,
       issueIds: tags.map((t) => t.id),
       ...routerOverrides(draft),
@@ -285,6 +308,7 @@ const model = z.object({
   effort: z.string().nullable(),
 });
 const kept = z.object({
+  name: z.string().optional(),
   projectId: z.string().nullable(),
   text: z.string(),
   expanded: z.boolean(),

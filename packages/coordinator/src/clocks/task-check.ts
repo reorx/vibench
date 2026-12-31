@@ -1,4 +1,5 @@
 import { and, eq, gt, min, notInArray, or, type SQL, sql } from 'drizzle-orm';
+import { taskInHand } from '../components/artifact-about.ts';
 import { holdsUp } from '../components/flags.ts';
 import { anyOpenQuestion, sendersOf } from '../components/questions.ts';
 import { lastReviewed, reviewsWaitingSince } from '../components/reviews.ts';
@@ -8,10 +9,20 @@ import { appendEntry } from '../control/thread.ts';
 import { workersWithWaitingInputs } from '../entries.ts';
 import { entrySeq } from '../entry-id.ts';
 import type { Tx } from '../host.ts';
-import { crdEntries, crdFlags, crdQuestions, crdReminders, crdTasks, type TaskRow } from '../schema.ts';
+import {
+  crdArtifacts,
+  crdEntries,
+  crdFlags,
+  crdQuestions,
+  crdReminders,
+  crdReviews,
+  crdTasks,
+  type TaskRow,
+} from '../schema.ts';
 import { NOT_MUTED, setTaskCheck } from '../store.ts';
 import type { TaskCheckContent } from '../types.ts';
 import { lastHandBacks } from '../workers/direct.ts';
+import { kept } from '../kept.ts';
 import type { RoundReads } from './round.ts';
 
 // kb/plans/2026-12-22-coordinator-self-check.md. Every unfinished Task on its own: when nobody has worked on it for
@@ -49,7 +60,7 @@ export interface TaskCheckFacts {
    */
   asks: readonly { tasks: number[]; workers: string[]; open: boolean; at: string }[];
   /** at: when the Flag was last updated. One that blocks no longer cannot be told from one that never did. */
-  flags: readonly { tasks: number[]; blocks: boolean; at: string }[];
+  flags: readonly { tasks: number[]; text?: string; blocks: boolean; at: string }[];
   /** at: when it was due or cancelled. */
   reminders: readonly { text: string; pending: boolean; at: string }[];
 }
@@ -132,7 +143,7 @@ export function taskCheckOf(
 
     const names = new Set(workers.map((w) => w.name));
     const asks = facts.asks.filter((ask) => ask.tasks.includes(n) || ask.workers.some((name) => names.has(name)));
-    const flags = facts.flags.filter((flag) => flag.tasks.includes(n));
+    const flags = facts.flags.filter((flag) => flag.tasks.includes(n) || (flag.text && namesTask(flag.text, n)));
     const reminders = facts.reminders.filter((reminder) => namesTask(reminder.text, n));
     if (asks.some((ask) => ask.open) || flags.some((f) => f.blocks) || reminders.some((r) => r.pending)) return [];
 
@@ -226,7 +237,8 @@ function workerFacts(
   return { name, state: free, since: state!.since, turnStartedAt };
 }
 
-const taskNumbers = (links: readonly string[]) => links.flatMap((ref) => (/^T[1-9]\d*$/.test(ref) ? Number(ref.slice(1)) : []));
+const taskNumbers = (links: readonly string[]) =>
+  links.flatMap((ref) => (/^T[1-9]\d*$/.test(ref) ? Number(ref.slice(1)) : []));
 
 /** The Questions chosen, each with the Workers it is about: whom it is for, whose name or entry it links to. */
 function questionAsks(tx: Tx, coordinatorId: string, chosen: SQL | undefined, open: boolean): TaskCheckFacts['asks'] {
@@ -253,13 +265,46 @@ type Blockers = Pick<TaskCheckFacts, 'asks' | 'flags' | 'reminders'>;
 const byWorker = (times: ReadonlyMap<string, string>, open: boolean): TaskCheckFacts['asks'] =>
   [...times].map(([name, at]) => ({ tasks: [], workers: [name], open, at }));
 
+/** Shelving is about the Task at submission, even if the Worker has taken other Tasks since. */
+function shelvedAsks(tx: Tx, id: string): TaskCheckFacts['asks'] {
+  const a = crdArtifacts;
+  const r = crdReviews;
+  const files = tx
+    .select({ worker: a.worker, entry: a.entry, at: a.createdAt })
+    .from(r)
+    .innerJoin(a, and(eq(a.coordinatorId, r.coordinatorId), eq(a.n, r.n), eq(a.version, r.version)))
+    .where(and(eq(r.coordinatorId, id), eq(r.state, 'shelved')))
+    .all();
+  if (!files.length) return [];
+  const taskOf = taskInHand(tx, id);
+  return files.flatMap(({ worker, entry, at }) => {
+    const task = taskOf(worker, entry, at);
+    return task ? [{ tasks: [task.n], workers: [], open: true, at }] : [];
+  });
+}
+
+/** Match the same Tasks when a Flag is settled, so their time starts again then. */
+function checkFlags(tx: Tx, id: string, after?: string): TaskCheckFacts['flags'] {
+  const f = crdFlags;
+  const chosen =
+    after === undefined
+      ? holdsUp()
+      : and(or(eq(f.status, 'closed'), eq(f.blocking, false), eq(f.reportChecking, true)), gt(f.updatedAt, after));
+  return tx
+    .select({ links: f.links, title: f.title, impact: f.impact, state: f.state, at: f.updatedAt })
+    .from(f)
+    .where(and(eq(f.coordinatorId, id), chosen))
+    .all()
+    .map(({ links, title, impact, state, at }) => ({
+      tasks: taskNumbers(links),
+      text: [title, impact, state].join('\n'),
+      blocks: after === undefined,
+      at,
+    }));
+}
+
 /** What is open and says what a Task waits for. */
 function openBlockers(tx: Tx, coordinatorId: string): Blockers {
-  const flags = tx
-    .select({ links: crdFlags.links, at: crdFlags.updatedAt })
-    .from(crdFlags)
-    .where(and(eq(crdFlags.coordinatorId, coordinatorId), holdsUp()))
-    .all();
   const reminders = tx
     .select({ text: crdReminders.text, at: crdReminders.createdAt })
     .from(crdReminders)
@@ -271,25 +316,15 @@ function openBlockers(tx: Tx, coordinatorId: string): Blockers {
         ? questionAsks(tx, coordinatorId, eq(crdQuestions.status, 'open'), true)
         : []),
       ...byWorker(reviewsWaitingSince(tx, coordinatorId), true),
+      ...shelvedAsks(tx, coordinatorId),
     ],
-    flags: flags.map(({ links, at }) => ({ tasks: taskNumbers(links), blocks: true, at })),
+    flags: checkFlags(tx, coordinatorId),
     reminders: reminders.map((reminder) => ({ ...reminder, pending: true })),
   };
 }
 
 /** What was open and is not any more, since `after`: from then on the time counts again. */
 function settledBlockers(tx: Tx, coordinatorId: string, after: string): Blockers {
-  const flags = tx
-    .select({ links: crdFlags.links, at: crdFlags.updatedAt })
-    .from(crdFlags)
-    .where(
-      and(
-        eq(crdFlags.coordinatorId, coordinatorId),
-        or(eq(crdFlags.status, 'closed'), eq(crdFlags.blocking, false), eq(crdFlags.reportChecking, true)),
-        gt(crdFlags.updatedAt, after),
-      ),
-    )
-    .all();
   const reminders = tx
     .select({ text: crdReminders.text, at: crdReminders.settledAt })
     .from(crdReminders)
@@ -302,14 +337,18 @@ function settledBlockers(tx: Tx, coordinatorId: string, after: string): Blockers
       ...byWorker(lastReviewed(tx, coordinatorId), false),
       ...byWorker(lastHandBacks(tx, coordinatorId), false),
     ],
-    flags: flags.map(({ links, at }) => ({ tasks: taskNumbers(links), blocks: false, at })),
+    flags: checkFlags(tx, coordinatorId, after),
     reminders: reminders.map(({ text, at }) => ({ text, pending: false, at: at! })),
   };
 }
 
-export function taskCheckClock(ctx: Ctx, tx: Tx, coordinatorId: string, now: string, reads: RoundReads): void {
+/** What the check needs of every Task, without its text. */
+export function checkedTasks(tx: Tx, coordinatorId: string) {
+  return kept(tx, coordinatorId, 'tasksChecked', ['crdTasks'], () => readCheckedTasks(tx, coordinatorId));
+}
+function readCheckedTasks(tx: Tx, coordinatorId: string) {
   const t = crdTasks;
-  const tasks = tx
+  return tx
     .select({
       n: t.n,
       status: t.status,
@@ -324,6 +363,10 @@ export function taskCheckClock(ctx: Ctx, tx: Tx, coordinatorId: string, now: str
     .where(eq(t.coordinatorId, coordinatorId))
     .orderBy(t.n)
     .all();
+}
+
+export function taskCheckClock(ctx: Ctx, tx: Tx, coordinatorId: string, now: string, reads: RoundReads): void {
+  const tasks = reads.tasks(tx);
   const open = tasks.filter(isUnfinished).map(({ n }) => n);
   if (!open.length) return;
 

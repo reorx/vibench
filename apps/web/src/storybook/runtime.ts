@@ -92,7 +92,7 @@ export const sendReview = createCommentSender({
 
 /** The notes on Flags reported as handled, until they are sent: with the page. */
 export const flagReports = createFlagReports({
-  say: (id, n, note, sendId) => sync.coordinators.reportFlag(id, n, note, sendId),
+  say: (id, n, note, sendId, action) => sync.coordinators.reportFlag(id, n, note, sendId, action),
   newId: localId,
 });
 

@@ -337,6 +337,8 @@ export const devices = sqliteTable('devices', {
   autoUpdate: integer({ mode: 'boolean' }).notNull().default(false),
   upgradeFrom: text(),
   upgradeSince: text(),
+  updateProxyAllowedAt: text(),
+  upgradeFailed: text().$type<NonNullable<Hello['dispatcher']['downloadFailed']>>(),
   permissionReport: text('permission_report', { mode: 'json' }).$type<
     import('@vibench/protocol').PermissionCheck & { checkedAt: string }
   >(),
@@ -1468,6 +1470,19 @@ export const appearanceSettings = sqliteTable('appearance_settings', {
 });
 
 /**
+ * An account's own order of its lists (domain/list-layout.ts): the Coordinators pinned at the top and the Projects.
+ * Pins survive ending. A Project loses its saved position when its last Coordinator ends.
+ */
+export const listLayouts = sqliteTable('list_layouts', {
+  userId: text()
+    .primaryKey()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  pinned: text({ mode: 'json' }).$type<string[]>().notNull(),
+  projects: text({ mode: 'json' }).$type<string[]>().notNull(),
+  updatedAt: text().notNull(),
+});
+
+/**
  * Which types of a Coordinator's notices an account wants, and the sound of each (通知类型,
  * domain/notification-settings.ts). No row: every type on, with its default sound.
  */
@@ -1476,6 +1491,14 @@ export const notificationSettings = sqliteTable('notification_settings', {
     .primaryKey()
     .references(() => users.id, { onDelete: 'cascade' }),
   settings: text({ mode: 'json' }).$type<NotificationSettings>().notNull(),
+  updatedAt: text().notNull(),
+});
+
+export const startSettings = sqliteTable('start_settings', {
+  userId: text()
+    .primaryKey()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  dateName: integer({ mode: 'boolean' }).notNull(),
   updatedAt: text().notNull(),
 });
 
@@ -1682,6 +1705,8 @@ export const storageSamples = sqliteTable(
  * (domain/config-notation.ts). One row, made by the migration.
  */
 export const coordinatorConfigRewrite = sqliteTable('coordinator_config_rewrite', {
+  /** Work hours move independently of the earlier model notation rewrite. */
+  hoursRemaining: text('hours_remaining', { mode: 'json' }).$type<{ path: string; error: string }[]>(),
   id: integer().primaryKey(),
   /** null: not done yet. Otherwise what could not be written, to be tried again at the next start; []: all is done. */
   remaining: text({ mode: 'json' }).$type<{ path: string; error: string }[]>(),
@@ -1708,11 +1733,11 @@ const storageTables = {
     issue_dependencies logins usage_daily projects users issue_item_versions issue_items categories agent_presets
     device_access device_agents pairing_codes project_workspaces devices issue_worktrees prompts session_templates
     side_agent_settings follow_up_agent_settings passkey_links passkeys push_vapid_keys push_subscriptions
-    claude_runtime_settings agent_quota submissions session_reports appearance_settings notification_settings notification_sounds setup_guide issue_choices issue_queue
+    claude_runtime_settings agent_quota submissions session_reports appearance_settings list_layouts start_settings notification_settings notification_sounds setup_guide issue_choices issue_queue
     device_samples cli_clients crd_assignments crd_batch_attempts crd_batches crd_coordinators crd_decisions
     crd_entries crd_flags crd_router_sessions crd_tasks crd_worker_sessions crd_workers crd_task_notes crd_notices
     crd_questions claude_api_credentials crd_artifacts crd_artifact_files crd_attachments crd_reply_files removed_plan_requests
-    crd_reminders crd_read_marks crd_reviews issue_revisions issue_runs kanban_placements issues issue_attention_spans
+    crd_reminders crd_read_marks crd_reviews crd_settings crd_deputy_preferences crd_deputy_prompts issue_revisions issue_runs kanban_placements issues issue_attention_spans
     issue_run_activities issue_timeline_counter issue_activities coordinator_issues coordinator_notice_deliveries
     coordinator_report_labels coordinator_report_rewrites crd_worktrees crd_worktree_uses coordinator_config_rewrite`,
 } as const;

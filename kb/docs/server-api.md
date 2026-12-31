@@ -1,6 +1,6 @@
 ---
 created: 2026-10-03
-updated: 2026-12-26
+updated: 2026-12-30
 tags:
   - server
   - web
@@ -221,10 +221,14 @@ Server 按本机日期、入口、来源在 `usage_daily` 累加次数。入口�
 | 接口 | 请求 | 成功响应 |
 |---|---|---|
 | `GET /api/push` | — | `200 PushSettings { publicKey, subscriptions }` |
+| `POST /api/push/notices` | `{ endpoint }` | `200 PushNotices { notices: { key, event, entry }[] }` |
+| `POST /api/push/notices/opened` | `{ endpoint, key }` | 204 |
 | `POST /api/push/subscriptions` | `PushSubscribeInput { endpoint, keys: { p256dh, auth }, name }` | `200 { subscription }`；通行密钥登录新建（endpoint 主机上没有）要新近验证，重交同一订阅的钥匙不要（API 7，「登录」的「敏感操作与补验」） |
 | `PATCH /api/push/subscriptions/:id` | `{ name }` | `200 { subscription }` |
 | `DELETE /api/push/subscriptions/:id` | — | 204；已不存在也成功 |
 | `POST /api/push/subscriptions/:id/test` | — | `200 { subscription }` |
+
+API 234 起，`notices` 只列当前账号这个订阅最近 24 小时已送出的 Coordinator 通知，包括由页面弹出的，最多 100 条，最新的在后。找不到或不属于当前账号就回空列表。`key` 是 `noticeId`，`event` 是通知类型，`entry` 是本站的通知入口，不返回文字。页面从后台回来后自行打开一条时调用 `notices/opened`。主机只记录能核对到该订阅近期投递的编号和时间。两个接口都把 endpoint 放在请求体里，地址和日志里没有 endpoint。
 
 设备视图 `PushSubscriptionView` 是 `id, name, endpoint, createdAt, lastSuccessAt, lastFailureAt, lastFailure, deliveryScope, hostId, requiresReenable, goneAt`；`last*` 初始为 null，`goneAt`（API 208）是推送服务说它不存在了的时间，非空时 `requiresReenable` 为 true，不返回加密 keys、VAPID 私钥、订阅用的通行密钥和授权版本。GET 首次生成并持久保存 VAPID 密钥，重启公钥不变，两种入口用同一把。列表是当前账号的全部订阅（两种入口看到的一样），按创建时间及 id 排序。名字不能为空或只有空白，最多 60 个 Unicode 字符，校验后原样保存。
 
@@ -268,7 +272,7 @@ endpoint 只接受无凭据、无 fragment、默认端口的 HTTPS URL，主机�
 
 Issue 的新一次关注在事务提交后触发，持久化 `attentionPushedSince` 去重，同一次关注的原因升级不重复通知；`interrupted`、`reopened`、`merge_ready` 不发送也不标记，随后升级到其他原因可以发送。draft/done/cancelled 和过时事件跳过。重启保留标记，不补发历史等待。每条该发的订阅各发一条，TTL 为 0（API 208 起，所有推送都一样：推送服务只送给此刻连着的设备，不替离线的存着，D26）、urgency 为 high、`aes128gcm`、沿用推送代理。
 
-每条推送的正文是固定信封 `PushNotice`：
+每条推送都有一个固定信封 `PushNotice`。
 
 ```json
 { "apiVersion": 5, "hostId": "rh_…", "notice": { "kind": "attention", "...": "..." } }
@@ -276,11 +280,28 @@ Issue 的新一次关注在事务提交后触发，持久化 `attentionPushedSin
 
 三个字段的类型和含义永远不变：`apiVersion` 是主机的 API_VERSION（正安全整数），`hostId` 是这条订阅的 `hostId`（hosted 是订阅时的主机 ID，local 是 null，即使主机已加入中转），`notice` 是 `PushNoticeContent`（`enabled`、`test`、`attention`、`herdr`、`coordinator` 五种），只在接收方的 API_VERSION 与 `apiVersion` 相等时才按它解读。信封里没有 URL、中转地址、token、cookie 或公钥。`readPushEnvelope`（`@vibench/connection/push`）读入最多 8 KiB，只认恰好这三个字段；版本不同时照样交出外壳和原样的 notice。
 
+API 223 起，发往 `*.push.apple.com` 且配置了网页地址时，正文用声明式推送。其余仍直接发信封。`readPush` 对整个正文执行 8 KiB 上限检查，读出两种格式里的同一份信封。
+
+```json
+{
+  "web_push": 8030,
+  "mutable": true,
+  "notification": {
+    "title": "Vibench",
+    "body": "Vibench 有新的待处理事项。",
+    "navigate": "https://app.vibench.dev/notification?host=rh_…&version=233&page=notifications",
+    "data": { "apiVersion": 233, "hostId": "rh_…", "notice": { "kind": "test" } }
+  }
+}
+```
+
+API 233 起，`navigate` 是配置的网页源加上这条通知的 `/notification` 入口，读不懂目标时用首页。`data` 是原信封。3000 字节的上限只计算信封。支持声明式推送的 Safari 在脚本没有及时显示通知时，直接显示自带的通用通知。脚本能处理时自行核对主机、版本，生成文字和入口。版本不同时仍显示通用文字，仅在同源入口的主机和版本与信封相符、主机仍是当前这台且通知开着时沿用该入口。页面先完成连接、版本核对和登录，再检查主机和入口版本。
+
 验证通知的 verification 字段为 `{ number, confirmCount } | null`，number 是第几次验证，confirmCount 是待确认项数，只有最终回报结果产生关注和通知，整理中不先发 turn_end。
 
-attention 的 notice 包含项目名、Issue id/number/title/attention、当前原因需要的错误或会话字段（error 带错误的第一行；resume_needed 带 note 和 `errorText` 的第一行，自动恢复被预检拒绝时才有原文，另带会话所在设备的名字 `deviceName`（最多 64 个字符，设备没了是 null）和会话的 `agent`，API 50，service worker 没有设备列表，所以带名字不带 id；别的原因这两项是 null），以及 question/plan/lastText 摘要。长字段最多 200 个字符，lastText 最多 300；再按最终信封（含外壳、按托管的主机 ID 长度算）的 UTF-8 大小缩短，保证每条最终 JSON 不超过 3000 字节（`PUSH_PAYLOAD_LIMIT`）。enabled、test 没有 topic；attention 的 topic 是 `base64url(SHA256(UTF8('vibench-push-topic-v1\0' + deliveryScope + '\0' + (hostId ?? 'local') + '\0' + issueId))).slice(0, 32)`，按入口和主机隔开。通知的 tag、文案和点开去哪由 Web 的 service worker 决定，见 `kb/docs/web/notifications.md`「通知里显示什么」。
+attention 的 notice 包含项目名、Issue id/number/title/attention、当前原因需要的错误或会话字段（error 带错误的第一行；resume_needed 带 note 和 `errorText` 的第一行，自动恢复被预检拒绝时才有原文，另带会话所在设备的名字 `deviceName`（最多 64 个字符，设备没了是 null）和会话的 `agent`，API 50，service worker 没有设备列表，所以带名字不带 id；别的原因这两项是 null），以及 question/plan/lastText 摘要。长字段最多 200 个字符，lastText 最多 300；再按信封（按托管的主机 ID 长度算）的 UTF-8 大小缩短，保证每条信封的 JSON 不超过 3000 字节（`PUSH_PAYLOAD_LIMIT`）。enabled、test 没有 topic；attention 的 topic 是 `base64url(SHA256(UTF8('vibench-push-topic-v1\0' + deliveryScope + '\0' + (hostId ?? 'local') + '\0' + issueId))).slice(0, 32)`，按入口和主机隔开。通知的 tag 和文案由 Web 生成，点击入口由 Web 与 Server 共用，见 `kb/docs/web/notifications.md`「通知里显示什么」。
 
-herdr 的 notice 包含 `{ kind: 'herdr', device: { id, name }, showDevice, agent: { paneId, kind, name, workspace, tab } }`。Agent 名字按 name、title、tab 名回退；有多台启用 herdr 的设备时 showDevice 为 true（包括离线设备）。设备名、Agent 种类和名字、workspace、tab 先限制为 200 个 Unicode 字符，再按含托管外壳的最终 JSON 缩短到 3000 字节。路由用的 device id、pane id 不裁剪；标识本身超出预算时跳过该通知，目录更新照常完成。
+herdr 的 notice 包含 `{ kind: 'herdr', device: { id, name }, showDevice, agent: { paneId, kind, name, workspace, tab } }`。Agent 名字按 name、title、tab 名回退；有多台启用 herdr 的设备时 showDevice 为 true（包括离线设备）。设备名、Agent 种类和名字、workspace、tab 先限制为 200 个 Unicode 字符，再按托管信封的 JSON 缩短到 3000 字节。路由用的 device id、pane id 不裁剪；标识本身超出预算时跳过该通知，目录更新照常完成。
 
 herdr 复用现有的有效订阅、授权复查、代理、失败重试和发送参数。topic 使用同一个哈希算法，最后一项换成 `herdr:<deviceId>:<paneId>`，所以每个 pane 独占一条，不与 Issue 通知相互覆盖。是否进入在等你、何时静默的规则见下文「herdr Agent 目录」；不再等待之后不会撤回已发送通知。
 
@@ -289,23 +310,25 @@ herdr 复用现有的有效订阅、授权复查、代理、失败重试和发�
 Coordinator 包在让一件事成立的那个事务里记下一条通知（`crd_notices`，`event` 见术语表「要告诉用户的事」），Server 到投递时先告诉开着的页面（见「页面提醒」），再把它发给账号当时的每个有效订阅。notice 是：
 
 ```json
-{ "kind": "coordinator", "noticeId": "crd_…:3", "coordinator": { "id": "crd_…", "title": "结账页改版" },
+{ "kind": "coordinator", "noticeId": "crd_…:3", "coordinator": { "id": "crd_…", "title": "结账页改版", "project": "vibench" },
   "event": "question_reminder", "ref": "Q2", "occurrence": 2, "text": "支付先接 Stripe 还是 Adyen？",
-  "question": { "forWorker": "checkout", "count": 2, "files": 1, "askedEntry": 41, "waitedMinutes": 35 } }
+  "question": { "forWorker": "checkout", "count": 2, "files": 1, "filesKind": null, "across": null, "askedEntry": 41, "waitedMinutes": 35 } }
 ```
 
+- API 229 增加 `coordinator.project`（项目名称）。日期名和带序号的日期名前显示项目。旧通知没有这个字段时只显示名称。
 - `noticeId` 是 `<Coordinator ID>:<通知的 id>`，同一条通知每次发都一样。`coordinator.title` 是发的时候的标题，没起名是 null。`question` 在提问时每组立即记一次，`occurrence` 为 1。旧的按组再通知（`question` 且 `occurrence` 大于 1）仍能投递，不参与新时钟计数。
-- `question` 和 `question_reminder` 都带 `question { forWorker, count, files, filesKind, askedEntry, waitedMinutes }`，`ref` 为目标组第一题的短 ID。首次通知写该组第一题、替哪个 Worker 问、组内题数、提问的 entry，`files` 为 0，等待分钟数为 null。
+- `question` 和 `question_reminder` 都带 `question { forWorker, count, files, filesKind, askedEntry, waitedMinutes, across }`，`ref` 为目标组第一题的短 ID。首次通知写该组第一题、替哪个 Worker 问、组内题数、提问的 entry，`files` 为 0，等待分钟数和 `across` 为 null。
 - API 214 的 `review.kind` 是请求时这些文件共同的报告类型，`question.filesKind` 是提醒时仍在等的文件共同的类型。没有文件、类型混合或有文件没有类型时为 `null`。
 - `review`（API 178）在 Router 请用户审阅时立即记一次，`ref` 是那条 `request_review` 的 `E:<seq>`，`text` 是第一个文件的标题，`review { count, artifact, forUser, kind }` 写文件数、第一个文件的版本和要用户看什么。
-- `question_reminder` 每个 Coordinator 每次只发一条，`occurrence` 跨组递增。目标是最早还有待答题的那一组，`text`、`forWorker` 取该组第一道待答题，`askedEntry` 和等待的整分钟数取该组，`count` 数整个 Coordinator 的待答题，`files` 数等用户审阅的文件（API 178）。等得最久的是文件时，`ref` 是请求的 `E:<seq>`，`text` 是文件标题，`forWorker` 是交它的 Worker，`askedEntry` 是请求的 entry，`count` 可以是 0。投递时仍有题待答或文件在等、且没有更新的再通知才有效。
+- `question_reminder` （API 239）每台主机每次只发一条，`occurrence` 全机递增。只在主机设置的工作时段记录，休息时到期的等下次开工只记一次。目标是最早还有待答题的那一组，`text`、`forWorker` 取该组第一道待答题，`askedEntry` 和等待的整分钟数取该组，`count` 数全机进行中、未静音的 Coordinator 里等用户回答的题，`files` 数同一范围内等用户审阅的文件（不含搁置或已经先开工的）。等得最久的是文件时，`ref` 是请求的 `E:<seq>`，`text` 是文件标题，`forWorker` 是交它的 Worker，`askedEntry` 是请求的 entry，`count` 可以是 0。投递时再看整台主机有没有在等的事，只有最新一条有效。
+- 只有一个 Coordinator 时 `across` 为 null，仍打开那组题或那次审阅。涉及多个时为 `{ coordinators, top: [{ title, project?, things }] }`，分别是总处数和件数最多的两处，件数相同时最近新增的在前。每道题和每份文件各算一件。标题和项目名在发送时读。点开经 `/notification?host=…&version=239&page=waits` 到 `/?list=waits`，切到「待处理」。
 - `reply` 带 `reply { why, worker }`，`text` 是回复的开头（最多 500 个字符），这条回复所在的那次尝试里 Router 提了 Question 的不另记回复通知（同一个 batch 前一次出错的尝试提的不算）；`flag` 的 `text` 是 Flag 的标题；`router_stopped` 带 `router { code, waiting }`（`waiting` 为 true 是在等额度、要人继续），`text` 是错误的第一行，没有就是空的。
-- 截短：对着托管的信封（最长的外壳）算，标题先截到 80 个字符，再把 `text` 截到放得下的最多整字符；ID 和 `ref` 不截，连空的 `text` 都放不下就不发。
+- 截短：对着托管的信封（最长的外壳）算，标题（含 `top`）先截到 80 个字符，必要时舍去可选的项目名，再把 `text` 截到放得下的最多整字符；ID 和 `ref` 不截，连空的 `text` 都放不下就不发。
 - topic 用同一个哈希算法，最后一项是 `crd:<Coordinator ID>:<event>:<ref>`：同一件事的推送互相替换，不同的事各占一条。只有再通知省去 `ref`，用 `crd:<Coordinator ID>:question_reminder`，不替换各组首次推送。
-- **何时发**（API 145）。只有 `question`、`review` 和 `reply` 先等 5 秒。通知前 60 秒内有动作的，等到通知后 60 秒。只要投递前发现通知之后有动作，就按 `seen` 了结。动作包括这个 Coordinator 工作页的实际输入、未取消的发言和答题，取所有用户中最近一次。仅打开页面或推进已读位置不算。再通知的计时会因工作页操作顺延，已经记下的再通知、阻塞 Flag 和 Router 停下仍直接投递。
-- **发几次**：开始投递时给当时的每个订阅各建一行投递（`coordinator_notice_deliveries`），之后新加的订阅收不到这一条；开始后不再等待在场确认，后来发现已看到就停止重试，不撤回已发的通知。发出之前那件事不成立了（答了、取消了、文件处理了或撤回了、Flag 不挡了或已报告处理、Router 又动了、Coordinator end 了）就不发；回复过一小时、别的过一天还没发出的也不发。暂时失败（网络错误、超时、429、5xx）30 秒后再试一次，还不成就算了；被拒（别的 4xx）不再试；404/410 把订阅标成失效。**错过的不补**（D26，API 208）：该投递的那一刻过去 2 分钟还没发的那一行不发了（主机睡过去、网络断了一阵），通知在记下 2 分钟之后才第一次轮到投递的直接按 `expired` 了结，等代答的时间不算在内。2 分钟容得下一次升级重启。Server 在发出之后、记下结果之前停了，重启后会再发一次，内容、topic 和 tag 都一样，所以手机上还是一条。
+- **何时发**（API 145）。只有 `question`、`review` 和 `reply` 先等 5 秒。通知前 60 秒内有动作的，等到通知后 60 秒。只要投递前发现通知之后有动作，就按 `seen` 了结。动作包括这个 Coordinator 工作页的实际输入、未取消的发言和答题，取所有用户中最近一次。仅打开页面或推进已读位置不算。再通知的计时会因工作页操作顺延，已经记下的再通知、等用户动手的 Flag 和 Router 停下仍直接投递。
+- **发几次**：开始投递时给当时的每个订阅各建一行投递（`coordinator_notice_deliveries`），之后新加的订阅收不到这一条；开始后不再等待在场确认，后来发现已看到就停止重试，不撤回已发的通知。发出之前那件事不成立了（答了、取消了、文件处理了或撤回了、Flag 已关闭、现在做不了、已搁置或已报告处理、Router 又动了、Coordinator end 了）就不发；回复过一小时、别的过一天还没发出的也不发。暂时失败（网络错误、超时、429、5xx）30 秒后再试一次，还不成就算了；被拒（别的 4xx）不再试；404/410 把订阅标成失效。**错过的不补**（D26，API 208）：该投递的那一刻过去 2 分钟还没发的那一行不发了（主机睡过去、网络断了一阵），通知在记下 2 分钟之后才第一次轮到投递的直接按 `expired` 了结，等代答的时间不算在内。2 分钟容得下一次升级重启。Server 在发出之后、记下结果之前停了，重启后会再发一次，内容、topic 和 tag 都一样，所以手机上还是一条。
 - **发给谁**（API 209）：只发给开着这一类的账号，页面事件和订阅都是，见「通知类型和提示音」。没有账号开着就按 `off` 了结，之后再打开也不补发。
-- **静音着的 Coordinator**（API 213）：它的六类通知都不发，没有页面事件，也没有 Web Push，轮到投递时当场按 `muted` 了结，到期或取消以后不补发。先看那件事还成不成立，已经不成立的仍是 `obsolete`。别的 Coordinator 不受影响。怎么设见「Coordinator 的 HTTP 接口」的 `noticeMute`。
+- **静音着的 Coordinator**（API 213）：它的事不计入全机的「还在等你」，其他五类通知都不发，没有页面事件，也没有 Web Push，轮到投递时当场按 `muted` 了结，到期或取消以后不补发。先看那件事还成不成立，已经不成立的仍是 `obsolete`。别的 Coordinator 不受影响。怎么设见「Coordinator 的 HTTP 接口」的 `noticeMute`。
 - 了结的原因（`delivered`、`seen`、`obsolete`、`expired`、`no_targets`、`off`、`muted`）见术语表「通知了结」；了结一周后连同投递行删掉，每个 Coordinator 最新的那条留着，所以 `noticeId` 不会重复出现。升级前已经攒在表里的通知，第一次扫到时按同样的规则了结或发出。
 
 #### 页面提醒（API 208）
@@ -479,11 +502,11 @@ Server 只向 `wss://relay.vibench.dev/ws` 尝试一次。成功表示登记已�
 | 409 | `already_joined` | 包括已关闭或已撤销的旧登记。刷新状态，不覆盖或自动退出。 |
 | 409 | `invite_used` | 码已用，不能据此判断哪台主机加入。 |
 | 410 | `invite_revoked` | 码已撤销，查看本机状态并联系维护者。 |
-| 409 | `relay_full` | 官方中转已满，这次没有用掉准入码，申请已在排队，轮到时发邮件。可指向调查页「查看申请」。 |
-| 409 | `relay_waiting` | 有空位但正留给排在前面的人，同样没用掉码、已排队。可指向「查看申请」。 |
-| 409 | `relay_full_manual` | 已满，没用掉码，但这枚码没有申请记录（手工发的）：不说已排队，请联系发码人。 |
+| 409 | `relay_full` | 兼容旧中转。已满，未扣码，在有效期内稍后再试。 |
+| 409 | `relay_waiting` | 兼容旧中转。暂时没有空位，未扣码，在有效期内稍后再试。 |
+| 409 | `relay_full_manual` | 所有码满额时均未扣码，可在有效期内再试。手工码联系发码人。 |
 | 410 | `invite_expired` | 码已过期（手工码或自建中转）：请联系发码人。 |
-| 410 | `invite_expired_linked` | 官方申请发的码已过期：到「查看申请」用原邮箱验证换新码，不用重填调查，换码不恢复优先。 |
+| 410 | `invite_expired_linked` | 申请码已过期，用原邮箱获取新的七天准入码。 |
 | 413 | `request_too_large` | 正文超过 1024 字节。 |
 | 429 | `rate_limited` | 每台主机的网页在最近 60 秒最多提交 5 次，含格式错误。中转也可独立限流。 |
 | 503 | `relay_state_error` | 本机状态不可用或发送前写入检查失败，检查配置和存储权限。 |
@@ -492,7 +515,7 @@ Server 只向 `wss://relay.vibench.dev/ws` 尝试一次。成功表示登记已�
 | 503 | `relay_unavailable` | 服务繁忙、关闭中或不支持当前中转协议（也是不声明新结果的旧中转的通用拒绝）。 |
 | 502 | `join_unknown` | 发出后断线、超时、回包异常或登记保存失败，结果未确认。 |
 
-API 160 起细分上面五个中转拒绝。Server 向中转发 join 时在 WebSocket 子协议里同时提供 `vibench-relay-v1` 和 `vibench-relay-join-outcomes-v1`（`RELAY_JOIN_OUTCOMES`）；中转仍回 `vibench-relay-v1`，只对提供了后者的客户端发 `relay_full`、`relay_waiting`、`relay_full_manual`、`invite_expired_linked`、`relay_checking`（`@vibench/connection/relay`），对其他客户端（包括只认旧回复的稳定版）沿用 `capacity`、`service_unavailable` 等旧的通用拒绝。旧中转不认识这个提议，照常工作。这些码都没有用掉准入码；中转发来不认识的码或畸形回复仍是 `join_unknown`，不当成可重兑。网页和终端的文案相同：只有 `relay_full`、`relay_waiting`、`invite_expired_linked` 附「查看申请」（`https://vibench.dev/survey#status`），其余不说已排队也不指向调查页。`join_unknown` 先读本机状态，仍未确认才联系 vibench-support@intake.llc，不要发送准入码。
+API 160 起细分上面五个中转拒绝。Server 向中转发 join 时在 WebSocket 子协议里同时提供 `vibench-relay-v1` 和 `vibench-relay-join-outcomes-v1`（`RELAY_JOIN_OUTCOMES`）；中转仍回 `vibench-relay-v1`，只对提供了后者的客户端发 `relay_full_manual`、`invite_expired_linked`、`relay_checking`（`@vibench/connection/relay`），对其他客户端（包括只认旧回复的稳定版）沿用 `capacity`、`service_unavailable` 等旧的通用拒绝。旧中转不认识这个提议，照常工作。这些码都没有用掉准入码；中转发来不认识的码或畸形回复仍是 `join_unknown`，不当成可重兑。API 219 起只在 `invite_expired_linked` 附「获取准入码」（`https://vibench.dev/survey#code`）。`join_unknown` 先读本机状态，仍未确认才联系 vibench-support@intake.llc，不要发送准入码。
 
 **不自动重兑**。遇到 `invite_used`、`invite_revoked`、`join_unknown` 或浏览器未收到 HTTP 回应，先读 `GET /api/relay/status`。本机确认已加入就继续连接，无法确认时联系维护者核对。即使本机没有登记，码也可能已被消耗。
 
@@ -654,7 +677,7 @@ API 61 起，`write` 和 `start` 可上传附件、建草稿、在指定项目�
 |---|---|---|
 | POST /api/devices/pairings | { name? }，省略名称时用目标主机名 | 201 PairingCode { id, code, expiresAt, installCommand }；通行密钥登录要新近验证（「登录」的「敏感操作与补验」） |
 | GET /api/devices/pairings/:id | — | 200 PairingStatus { id, expiresAt, usedAt: string或null, deviceId: string或null } |
-| PATCH /api/devices/:id | { sshTarget: string或null } | 200 { device } |
+| PATCH /api/devices/:id | { sshTarget?: string或null, updateProxyAllowed?: boolean }，至少一项 | 200 { device } |
 | DELETE /api/devices/:id | — | 204 |
 
 配对查询使用创建时返回的 id（不是明文配对码），不存在返回 404，未登录返回 401。未兑换时 usedAt/deviceId 为 null；兑换后指向准确的设备，即使设备未上线、已移除或码已过期也保留关联。响应不含码、码哈希或设备凭据。页面怎么用它认出新设备，见 `kb/docs/web/devices-and-worktrees.md`「设备页」。
@@ -936,7 +959,7 @@ interface ProjectCategoryCount {
 | GET /projects | 无 | 200，各项目计数、活动水位和总计 |
 | GET /issues | 范围、必填 `group`（open、recent 或 closed）、可选 `q`、`cursor` 和 `limit` | 200，组内列表、三组计数、`nextCursor` 和 `nextChangeAt` |
 | GET /issues/:id | 可选 `before` 和 `limit` | 200，`{asOf, issue, activities, nextBefore}`，找不到时 404 |
-| GET /coordinators | 范围 | 200，进行中和最近结束的 Coordinator、`nextChangeAt`。每行的 `quotaAlerts`（API 189）是额度提醒的开关：`on`、`off`，配置里没有规则是 `null`。`autopilot`、`deputyUnseen`（API 200）和 `noticeMute`（API 213）见「Coordinator 的 HTTP 接口」。`GET /attention` 的每行也带它所属 Coordinator 的 `noticeMute` |
+| GET /coordinators | 范围 | 200，进行中和最近结束的 Coordinator、`nextChangeAt`。每行的 `quotaAlerts`（API 189）是额度提醒的开关：`on`、`off`，配置里没有规则是 `null`。`autopilot`（API 232）、`deputyUnseen`（API 200）和 `noticeMute`（API 213）见「Coordinator 的 HTTP 接口」。`GET /attention` 的每行也带它所属 Coordinator 的 `noticeMute` |
 | GET /attention | 范围 | 200，全部 Coordinator 待处理项，提问组带定位用的 `n`，`firstN` 和 `lastN` 是第一道和最后一道还在等的题（API 190），请用户审阅的一次请求一行（API 178） |
 | GET /issue-events | 范围 | 200，等用户处理的执行，行上带 `reason` 和 `since` |
 | GET /stats | 范围 | 200，含 `totals`、`weekStart` 和 `nextChangeAt`，指定项目时 rows 为空 |
@@ -945,7 +968,9 @@ interface ProjectCategoryCount {
 | PATCH /issues/:id | `expectedUpdatedAt` 和 `title, description, attachments, dependsOn` 中至少一项 | 200，数组给完整选择，省略的字段保留 |
 | PUT /issues/:id/planned | `expectedUpdatedAt, planned` | 200，设置「准备做」 |
 | PUT /issues/:id/state | `expectedUpdatedAt, state` | 200，状态为 open、done 或 dropped |
-| POST /start | `projectId, text, issueIds`，可选 `attachments, provider, routerMode, routerModel, features` | 201，`{coordinator, firstSeq}`，已提交首条并交给调度，设备可能尚未收到 |
+| GET /start-settings | 无 | 200，`{dateName: boolean}`，当前账号开工时是否自动填日期，没设置过为 true |
+| PUT /start-settings | `{dateName: boolean}` | 200，返回保存的整份设置。未知字段或缺字段返回 400 |
+| POST /start | `projectId, text, issueIds`，可选 `title, attachments, provider, routerMode, routerModel, features` | 201，`{coordinator, firstSeq}`，已提交首条并交给调度，设备可能尚未收到 |
 
 `GET /issues` 的 `q` 去掉首尾空白后为空时不筛选。数字或 `#` 加数字精确匹配编号，其他文字按标题子串匹配，忽略大小写，`%` 和 `_` 按原文匹配。三个组的 `counts` 和 `nextChangeAt` 都只按匹配项计算。
 
@@ -953,11 +978,13 @@ interface ProjectCategoryCount {
 
 `GET /api/deck/projects` 的每行都带 `watermark`。API 110 增加必填的 `activityTotal`，用十进制字符串传精确非负整数，空项目为 `"0"`。每条 Issue 取 `updatedAt` 的 Unix 毫秒数加一，逐条累加，再加上项目的 Coordinator 总数（含已结束）、所有 Thread 的条目总数和评论的最大 `position`（没有评论加零）。只改执行配置、给已有条目分批、改 Coordinator 名称或标为已读都不增加该值。
 
-判断未读时比较全部六项，除累计值外还包括 `issueUpdatedAt`、`commentPosition`、`coordinatorCreatedAt`、`entryAt` 和 `entryKey`。这样即使两条 Issue 同毫秒更新，或第二次编辑的时间早于项目的最大更新时间，也能区分两次变化。项目仍按实际 `lastActivityAt` 排序。两个响应的 `asOf` 相同时，累计值或评论位置倒退的响应不能覆盖已读记录。累计值用 BigInt 比较，旧记录缺该字段时重新建立基线。
+判断未读时比较全部六项，除累计值外还包括 `issueUpdatedAt`、`commentPosition`、`coordinatorCreatedAt`、`entryAt` 和 `entryKey`。这样即使两条 Issue 同毫秒更新，或第二次编辑的时间早于项目的最大更新时间，也能区分两次变化。API 225 起，首页项目按该项目所有 Coordinator 的 `lastUserAt`（含已结束）和所有 Issue 创建时间中的最晚时间倒排，无记录的在最后，同时间按 ID 升序。`lastActivityAt` 和水位仍记录实际活动，Project 管理的 `/api/deck/project-list` 保持按活动排序。两个响应的 `asOf` 相同时，累计值或评论位置倒退的响应不能覆盖已读记录。累计值用 BigInt 比较，旧记录缺该字段时重新建立基线。
 
 四个 Issue 写入口直接返回 `{id, projectId, number, state, planned, updatedAt, endedAt}`。按 ID 重读，保留完整视图的缓存结构。沿用原上传和评论入口。依赖无效或成环分别报 400 `invalid_dependency`、`dependency_cycle`，附件不可用报 409 `attachments_invalid`。从打开改为关闭时，尚在预检的排队项撤掉一次。已占用准入但尚未提交时报 409 `issue_admission_in_progress`，原状态和队列都保留。先提交则只关 Issue，正在进行的执行继续。重开不自动执行。普通移列沿用原参数，目标失效报 409 `issue_not_movable`。
 
 开工按标签顺序传本项目的 Issue ID。重复、缺失、跨项目或既无标签和附件又无有效文字时返回 400。附件为当前用户的上传 ID，最多 20 个。创建 Coordinator、绑定、首条消息和关联动态一起提交。成功后不再补发 messages，连接中断时先重读确认结果，禁止自动重发。
+
+API 229 起，`POST /api/deck/start` 的 `title` 是用户指定的名称，Router 写 Status 时保留。规则和改名相同，去掉首尾空白后必须是非空单行，最多 80 个 Unicode 码点，否则回 400。四位数字中间带短横线的名字（如 `12-30`）在创建事务里按项目编号。只看进行中或最近 30 天新建的 Coordinator，已有同名或同名加数字后缀时用最大序号加一，原名算 0。其他名称允许重复。省略 `title` 时只带一个 Issue 就用它的标题，否则留给 Router 起名。`POST /api/coordinators` 仍不接受 `title`。
 
 `provider` 只管 Router，缺省或 null 用 subscription。`routerModel` 为 `{agent: "claude", model, effort}`，和 `routerMode`、`features.notify_router`、`features.worker_messages` 一样仅在显式选择时提交，未传的从文件取。两个创建入口相同。
 
@@ -2600,7 +2627,7 @@ claude 在 plan mode 里写完 plan、请求退出 plan mode（`ExitPlanMode`）
 
 量尺寸的脚本在页面加载时、`html` 或 `body` 尺寸变了时、框改了尺寸时（窗口 `resize`），给父窗口发 `{vibenchPageSize: {w, h, vw, vh}}`（目标源 `*`：沙箱里的页面没有自己的源），尺寸和视口都不变不重发。框每改一次都会带着新视口报一次，量的已经是新视口下的页面（高度跟着视口走的页面，这一条就是新高度），页面高度没变也报；它在改框后的下一帧到（实测 Chromium、WebKit 1–25 毫秒，WebKit 刚启动后打开的第一个页面 70–150 毫秒），比页面之后自己长高的报告早。`w` 是 `html`、`body` 里更大的 `scrollWidth`；`h` 在有东西比视口高时（`html` 或自己滚动的 `body`）是 `scrollHeight`，否则是文档的实际高度（`html` 的 `getBoundingClientRect().height` 向上取整，`body` 的内容溢出它时取 `body.scrollHeight`），可以小于视口；`vw`、`vh` 是框的视口。收的一方用 `readPageSize` 认（四个数都是有限的非负数）。超出 `html` 盒子、又没让它变高的内容（矮页面下方的绝对定位块）不算；没有 doctype 的完整文档在怪异模式下 `h` 是视口高。响应头和 `?view=page` 一样（`sandbox allow-scripts; frame-ancestors 'self'` 等）。托管页面不用这个参数，读进原文件后用同一个 `embedDocument` 拼（`kb/docs/web/hosted.md`）。
 
-**能标注的页面（`?view=mark`，API 195）**：Coordinator 的查看器用这个地址看 HTML。正文和 `?view=page` 一样，只是去掉页面自带的 CSP 和 refresh meta，末尾加上标注脚本（`@vibench/connection/mark-document` 的 `markDocument`）。脚本平时不做事，查看器说开始标注才响应，消息见 `packages/connection/AGENTS.md`。读法、响应头、`ETag` 的算法和 `?view=embed` 一样，超过 10 MiB（`MARK_LIMIT`）的不报错，和 `?view=page` 完全相同，那时不能标注。只对 `text/html` 起作用。
+**能标注的页面（`?view=mark`，API 195）**：Coordinator 的查看器用这个地址看 HTML。正文和 `?view=page` 一样，只是去掉页面自带的 CSP 和 refresh meta，从 API 221 起在 `<!doctype>` 后加上标注脚本，没有声明时放开头（`@vibench/connection/mark-document` 的 `markDocument`）。脚本也会放进允许脚本的 `srcdoc`，查看器说开始标注才接管操作，消息见 `packages/connection/AGENTS.md`。读法、响应头、`ETag` 的算法和 `?view=embed` 一样，超过 10 MiB（`MARK_LIMIT`）的不报错，和 `?view=page` 完全相同，那时不能标注。只对 `text/html` 起作用。
 
 类型按扩展名识别，不区分大小写；未知扩展名和无扩展名的文件按 `application/octet-stream` 存储和返回，`Content-Disposition: attachment` 强制下载，Web 只显示文件名和下载入口，不预览。已知类型带 `Content-Disposition: inline`，`text/*` 加 UTF-8。所有文件带 `Content-Length` 和 `X-Content-Type-Options: nosniff`。文件名非 ASCII 时另外使用 RFC 6266 的 `filename*`。HTML、SVG 的 CSP 是 `sandbox allow-scripts; frame-ancestors 'self'`，并带 `X-Frame-Options: SAMEORIGIN`；其余类型保持 `sandbox`。Web 怎么嵌入见 `kb/docs/web/follow-ups.md`「产物」。新标签页仍受响应 CSP 约束。live 浏览器入口的默认 `DENY` 只补给没有这个响应头的响应（`deployment.md`「浏览器入口做了什么」）。响应头在 `http/file-headers.ts`。
 
@@ -3039,6 +3066,24 @@ Server 在打开会话时按设备能否使用命令行决定 `launch.cliEnv`。
 
 ## Coordinator 的 HTTP 接口（API 133）
 
+API 225 起，`CoordinatorSummary`（含推送）和 `DeckCoordinatorRow` 带必填时间 `lastUserAt`。在创建时间、重新打开时间、按 seq 取的最后一条 `user.message` 和最后一条 `user.answer` 的时间中取最晚的。`GET /api/coordinators` 和 `GET /api/deck/coordinators` 里进行中的行按它倒排，同时间按 ID 升序。右侧时间仍取 `lastActivityAt`。已结束的顺序不变，Deck 按结束时间倒排。
+
+API 227 起，`GET /api/deck/coordinators` 的行再带三个必填字段，侧栏按它们分组和排序（`kb/plans/2026-12-29-main-ui-redesign/index.md`）。
+
+| 字段 | 含义 |
+|---|---|
+| `phase` | `{ kind, since }`，结束的为 `null`。按次序取第一个符合的：`waiting`（有等你处理的事，含 Router 停下和等你确认的广播，`since` 是最早一件的时间）、`working`（有 Worker 在工作，`since` 是其中最早的开工时间）、`idle`（`since` 是 `lastUserAt` 和 Worker 停下的时间里较晚的） |
+| `unread` | 最后一次做完的回复（`settledReply`），这个账号还没读到。已读报告越过它时，推一次 `deck.changed`，只给这个账号的连接 |
+| `progress` | Status 的 `summary` 前 280 个字符，没写过为 `null` |
+
+Worker 停下的时间：在场的取会话的 `quietSince`，没有取 `endedAt`，已归档的取 Thread 里最后一条 `worker.turn_end`。不逐条查历史会话，开得久的 Coordinator 有几百条。
+
+`GET /api/deck/layout` 返回 `{ pinned, projects, updatedAt }`，包括账号自己固定的 Coordinator 和项目的先后。表是 `list_layouts`，服务是 `domain/list-layout.ts`。
+
+- API 228 起，项目从没有进行中的 Coordinator 变成有一个时排在最上，最后一个结束时清掉这个项目的位置。固定的也算进行中。新建和重新打开走同一条规则。会话变动和排序在同一事务里保存，提交后向各账号推自己的 `deck.layout.updated`。
+- 以前存过的先后沿用。还没存过的账号按各项目仍在进行的 Coordinator 中最早一次开工或重新打开的时间倒排。同一项目有其他 Coordinator 开着时，结束、再开都不换位。响应把没有排位的项目按创建时间补在最后，供项目页列出。固定的 Coordinator 结束后仍在 `pinned` 里，重新打开时回到固定区原位。
+- `PUT /api/deck/layout` 至少给 `pinned`、`projects` 之一，给了的整个换掉，ID 重复回 400。后到的为准，每次保存推 `deck.layout.updated`。
+
 **全局工具确认（API 218）**
 
 在发给 Router 的消息开头写 `/broadcast_model` 并附要求，原文保留，Thread 的 `user.message` 带 `broadcastModel: true`。工具 `broadcast_models` 只在当前批次接受这条指令。每次从主机当前全局文件生成副本，临时调整只替换点名的模型列表，恢复则原样使用。确认后一起替换所有开着的 Coordinator 的配置并预约换会话。旧 Worker、项目和全局文件不改。
@@ -3054,32 +3099,55 @@ API 201：一个 Coordinator 有自己的几条 guidelines，一条一条加减�
 - **`set_preference`** 去掉了整段的 `guidelines`，新增 `guideline: { n?, text }`，一次一条：不带 `n` 加在末尾，带 `n` 换掉第 n 条，带 `n` 且 `text` 为空去掉第 n 条。可以和别的设置一起传，不能和 `reload` 一起传。以前整段换掉的（`overrides` 里的 `guidelines`）照旧有效，重新读取时换回文件里的。
 - **`system.event guidelines_changed`** 见下文的记录。
 
-API 200：autopilot 的开关、deputy 替用户答的题、没回应就先开工的文件（[规划](../plans/2026-12-24-autopilot/index.md)）。类型一次写全，**没回应就先开工的几个字段先返回空值**，列在最后。页面上还没有开关，用下面的 PATCH 切。
+API 232 的 autopilot 按主机时段或手动选择切换档位（[规划](../plans/2026-12-30-autopilot-levels/index.md)）。档位为 `off`、`low`、`mid`、`high`。未配置 `deputy.models` 时只用 `opus:high`，没有可用模型就不能开启。显式给出列表时，用列表里第一个可用的模型。
 
-- **切换**：`PATCH /api/coordinators/:id` 的 `autopilot: { on?, reviewMinutes? }`，至少写一项，没写的不动。`reviewMinutes` 是 1 到 1440 的整数，`null` 是一直等。不合规则返回 400，已结束返回 409 `coordinator_ended`。和现在一样时什么都不改。开着时改时间，从改的那一刻重新算，只改时间不记进 Thread。打开、关掉各记一条 `autopilot_switched`。打开时没有 deputy 能用的模型返回 409 `deputy_unavailable`，同一个请求里别的改动也不生效。
-- **读**：全貌的 `meta.autopilot` 是 `{ on, reviewMinutes }`，新建的和以前的都是关着、30 分钟。End 时关掉，时间留着，Reopen 不会再打开。汇总和 `GET /deck/coordinators` 的行带 `autopilot`，是开没开。
+API 241 起三档都能开（[规划](../plans/2026-12-31-autopilot-launch/index.md)），去掉 API 237 的 `locked` 和 409 `autopilot_locked`。每个 Coordinator、每段休息默认都是 `off`。
 
-- **打开和关掉时的题**：打开时，等着的题里 deputy 没判断过的交给它。关掉或 End 时，它手里的变回普通的题（`deputy` 变回 `null`），没通知过的补上通知，它选过的保留，它归档。
-- **`questions[].deputy`**：`{ state, why, sure, entry } | null`，规则见 [foundation/10](coordinator/foundation/10-components.md#deputy-先看)。`judging` 是还在 deputy 手里：题还是 `open`，能照常回答，不在 `attention` 里，不通知，后面三项是 `null`。`left` 是留给用户，`why`、`sure` 是它的判断，都是 `null` 的是没看成。`decided` 是它选了推荐的那一项，题是 `answered`、`answeredBy: "deputy"`，`entry` 是那条 `question_decided`。`null` 是它没有看过。用户自己答了以后原样留着，所以 `answered` 的题也可能是 `judging`：先看 `status` 和 `answeredBy`。
+- **读主机设置**用 `GET /api/autopilot`，返回 `{ day, timeZone, always, preferences, preferencesBy, coordinators, deputy }`。时区取自 Server。判断偏好是 Markdown 原文，默认空。最后修改者 `preferencesBy` 是 `{ by: 'user' | 'router', coordinatorId, at }` 或 `null`，用户改的没有 Coordinator ID。`coordinators` 只列手动尚未到期的 `{ id, title, level, until }`。任一进行中的 Coordinator 有 deputy 可用的模型时 `deputy.ready` 为真，否则 `deputy.reason` 说明原因。
+- **改时段**用 `PUT /api/autopilot/day`，传 `{ day, was }`。一天至少一段，按起点从早到晚排列且不重复。每段 `{ from: 'HH:MM', rest }` 延续到下一段，最后一段跨午夜。`rest: null` 表示工作，其余是休息时的档位。相邻相同的段会合并。默认 09–13、15–23 工作，休息时也关着。保存后立即重算，手动的到期时间不变。
+- **改判断偏好**用 `PUT /api/autopilot/preferences`，传 `{ text, was }`，最多 10,000 个 Unicode 码点。两种 PUT 都带打开时的原值 `was`，不匹配返回 409 `autopilot_day_changed` 或 `deputy_preferences_changed`。成功返回与 GET 相同的结构，有改动才推送 `autopilot.updated`。
+- **看和改系统提示词**（API 241）用 `GET`、`PUT /api/autopilot/prompt`，都返回 `{ text, builtin, fixed, changedAt, outdated }`。`text` 是正在用的模板，`builtin` 是这一版 Vibench 内置的，`fixed` 是两段不能改的。`changedAt` 为 `null` 表示用内置的，`outdated` 表示用户改过以后内置的又更新过。PUT 传 `{ text, was }`，和内置的逐字相同就是恢复内置的。`was` 对不上返回 409 `deputy_prompt_changed`，空白或超过 20,000 个 Unicode 码点返回 400 `invalid_deputy_prompt`。有改动才推送 `autopilot.updated`，各 Coordinator 的 deputy 从下一次送题起换会话。
+- **临时切换**用 `PATCH /api/coordinators/:id` 的 `autopilot: { level, minutes? }`，立即生效。可选 30、60、120 分钟，默认到本段结束。选回自动档或传 `{ follow: true }` 立即恢复自动。旧的 `on`、`reviewMinutes` 和非法参数返回 400。已结束返回 409 `coordinator_ended`，打开时没有模型返回 409 `deputy_unavailable`，同一请求的其他修改也不生效。
+- **读当前档**看全貌的 `meta.autopilot`，其中 `level` 是当前档，`by` 是 `user` 或 `schedule`，`until` 是到期时刻，`part` 是 `work` 或 `rest`，`next` 是到期后的自动档。End 时关掉并清除手动选择，Reopen 按当下时段算。汇总和 Deck 的 `autopilot` 仍是布尔值。
+- **换档时的题**。升档重算留下的题，缺判断的才交给 deputy。关掉或 End 时，在看的题变回等用户，保留重问的原题号，没通知过的补通知。已选过的保留，deputy 归档。
+- **`questions[].deputy`**：`{ state, why, sure, entry, touches, missing, again? } | null`，规则见 [foundation/10](coordinator/foundation/10-components.md#deputy-先看)。`judging` 是还在 deputy 手里：题还是 `open`，能照常回答，不在 `attention` 里，不通知，判断结果是 `null`。`left` 是留给用户，`why`、`sure` 是它的判断，都是 `null` 的是没看成。`decided` 是它选了推荐的那一项，题是 `answered`、`answeredBy: "deputy"`，`entry` 是那条 `question_decided`。`null` 是它没有看过。用户自己答了以后原样留着，所以 `answered` 的题也可能是 `judging`：先看 `status` 和 `answeredBy`。
 - **汇总的 `deputySeenSeq`、`deputyUnseen`**：读的这个用户看到哪一条，之后它又定了几道还没被改的。没看过的前者是 `null`，没有的后者是 0。共享的推送里两个都是 `null`。Deck 的行里有 `deputyUnseen`。
 - **`PUT /api/coordinators/:id/deputy-seen`** 只往后推，见下表。
 - **答题的 `change: true`**：改 deputy 选的题，End 之前随时能改，autopilot 关着也行。只动列出来的题，其余的原样，不算跳过。用户自己答过的不能再改。不带它时，没列出来的照旧算跳过，还在 deputy 手里的除外；列出来的题在提交前刚被 deputy 选了，也以用户的为准，算改。选了和 deputy 一样的，只把 `answeredBy` 换成用户，不记进 `changed`。什么都没答、没写整组补充，而只剩 deputy 手里的题时返回 400。
 - **`user.answer` 的 `changed`**：`[{ n, from }]`，这次回答改掉了 deputy 选的哪几道、它原来选的是哪一项。没有就不写。
 - **`meta.preference.deputy`**：`{ models }`，它的模型列表。文件里没写 `deputy` 的是内置的那份，以前存的快照没有这个字段。`set_preference` 可以传 `deputy`，和各个 role 一样写模型。`deputy` 是保留名：role 和 Worker 都不能叫它。
-- **deputy 这个 Worker**：第一次有题时出现在 `workers` 里，`role` 是 `deputy`，关掉就归档，再打开还是它。不计入汇总的 `activeWorkerCount`、`workingWorkerCount`。接管、归档、打断、重新启用都拒绝，`interruptible` 总是 `false`。能换会话，能在它的会话里说话，归档以后都不能。它的回合记录带 `deputy: true`，`to` 和 `expects` 是 `null`。
-- **记录**：`autopilot_switched`（`on`、`by`，End 关掉的 `by` 是 `system`）和 `question_decided`（`group`、`decided: [{ n, option, why, sure }]`、`left: [n]`）。后者一道都没定时 `to`、`expects` 是 `null`，只在 Thread 上。交给它判断的那条输入，`origin` 是 `coordinator_questions`。
+- **deputy 这个 Worker**：第一次有题或方案要看时出现在 `workers` 里，`role` 是 `deputy`，关掉且没有试答在看时归档，再打开还是它。不计入汇总的 `activeWorkerCount`、`workingWorkerCount`。接管、归档、打断、重新启用都拒绝，`interruptible` 总是 `false`。能换会话，能在它的会话里说话，归档以后都不能。它的回合记录带 `deputy: true`，`to` 和 `expects` 是 `null`。
+- **记录**有 `autopilot_switched { level, by, until, reason? }`，End 关掉的 `by` 是 `system`，自动开不了的 `reason` 是 `deputy_unavailable`。Router 改判断偏好记 `deputy_preferences_changed { old, new }`。答题记 `question_decided { group, decided: [{ n, option, why, sure }], left: [n], returned?: [{ n, missing }] }`，没有代定或退回时 `to`、`expects` 是 `null`，只在 Thread 上。交给它判断的输入带 `origin: coordinator_questions`。
+- **退回和开工**。退回的题用 `state: returned`、`cancelledBy: deputy`，`missing` 说明缺什么。文件的 `deputy` 按版记录 `{ state, since, version, choices }`，`looking` 在看，`done` 看过，`failed` 没看成。后两者都按 `file_reviewed { id, leave, failed? }` 的时间给 `started`，`leave` 只列要用户决定的项。自动休息的清单用 `autopilot_report { unsure, live, started, taken }`，其中 `started` 是文件版本，其余是题号。
 
-还是空的，方案的第 5 步填：
+API 235 加[答题标注和试答](../plans/2026-12-30-deputy-data/index.md)。API 236 在准确率明细里加题面和标题，API 238 是它和 237 的锁合在一起。以下题号和组号都是正整数，组号取 `askedEntry`。
 
-- **`reviews[].due`、`started`** 和请用户审阅的关注的 **`due`**：几点先开工、哪个时刻已经开工。现在总是 `null`。
-- **记录**：`review_due`。
+| 接口 | 请求和返回 |
+|---|---|
+| `POST /api/coordinators/:id/questions/:group/look` | 无正文，返回 `{ questions }`。只给仍等回答、没有判断的题发一次，全部关闭后返回 409。 |
+| `POST /api/coordinators/:id/questions/:n/shown` | 无正文，返回这道题。已有判断且还在等用户时记录首次查看时间，未完成时不算看过。 |
+| `PATCH /api/coordinators/:id/questions/:n/feedback` | 传 `{ needless?, differs?, why?, deputy? }`，返回这道题。省略不动，`needless: false` 或其他字段传 `null` 清除。不能评价尚未看见的判断。 |
+| `POST /api/autopilot/preferences/passages` | 传 `{ text, projectOnly, coordinatorId, question }`，追加原文和来源，限当前项目时附项目名。返回 `{ version }`。全文最多 10,000 个 Unicode 码点。 |
+| `DELETE /api/autopilot/preferences/passages/:version` | 只撤回该段，成功返回 204。改过、找不到或无法确认是同一段时返回 409 `deputy_preferences_changed`。 |
+| `PUT /api/autopilot/always` | 传 `{ on: boolean }`，返回主机设置。默认关，和档位无关，改动后推送 `autopilot.updated`。 |
+| `GET /api/autopilot/accuracy` | 返回 `{ counted, since, levels }`。取最近 100 道盲答，API 241 起只算用现在这版系统提示词判断的，改过或换回内置的都从 0 开始。`since` 为其中最早的回答时间，没有时为 `null`。每档 `{ level, taken, differs, excused, questions }`，每道会代答的题含 `coordinatorId, n, result`。API 236 同时返回题面 `question` 和 Coordinator 标题 `title`（可为 `null`），已结束的 Coordinator 也保留，结果为 `same`、`differs` 或 `excused`。 |
+
+整组提交 `answers[]` 可带 `needless: true`、`differs`（`advice`、`idea` 或 `unclear`）、`why`。题的 `feedback` 无内容时为 `null`，有时还可含评价 `deputy`（`right`、`wrong`）、来自本题的 `preferences[]`（`text, project, version`）及时间 `at`。只有「不该问我」和本题偏好原文随提交进入 `user.answer`，补标不重发。
+
+试答的 `deputy` 带 `look`（`asked` 或 `always`）、`shown` 和 `ready`。正在看是 `looking`，完成是 `left`。用户提交或主动看过前只返回这四个字段。原始会话可能复述整组判断，有未揭晓的试答时，会话条目和上下文读取返回 404，暂停该会话的条目推送。试答不生成代答记录，也不把回合复述写入 Thread。计数规则见 [Question](coordinator/foundation/10-components.md#试答和标注这道题)。
+
+API 224 把 Flag 是否挡着工作和用户能否动手分开。见 [Flag 搁置](../plans/2026-12-29-flag-attention/index.md)。
+
+- 全貌的 `flags[]` 增加 `canActSince: string | null` 和 `shelved: { entry, at } | null`。开着、有 `canActSince`、没有 `reported` 和 `shelved` 才进 `attention`，`since` 取 `canActSince`。升级时只给开着且挡工作的 Flag 填原来的 `blockingSince`。
+- `POST /api/coordinators/:id/messages` 可带 `shelve: { flag: "F13", on: true }`，只与 `text`、`sendId` 同用。空附言只记 `info`，有附言原样交给 Router。消息和搜索结果的 `shelved` 还带标题。未读时取消原消息，已读时发 `on: false`、空正文。用户取消延续等待时间，不通知。
+- 不能混发或给取消加附言（400 `invalid_message`）。找不到是 404。已不在等用户或没搁置是 409 `flag_not_waiting` 或 `flag_not_shelved`。重复的 `sendId` 返回原消息。
 
 API 199：用户能报告一个 Flag 已处理（[规划](../plans/2026-12-24-flag-handled/index.md)）。规则见 [foundation/10](coordinator/foundation/10-components.md#flag)。
 
 - **发送**：发消息时带 `handled: "F13"`，只能和 `text`、`sendId` 一起给，带了别的返回 400 `invalid_message`。没有这个 Flag 返回 404 `not_found`。已经关闭或已经报告过的照收。`text` 是附言，原样保存，开头的 `@名字`、`/recap`、`/overview` 都不当命令。空的或只有空白时，存下的是默认的一句「请先验证一下，再决定要不要关。」（`@vibench/prompts` 的 `HANDLED_DEFAULT_NOTE`）。
 - **`user.message`** 的内容增加 `handled?: { flag, title }`，`title` 是当时的标题。截短的预览和搜索命中也有，`links` 里有这个 Flag。
 - **全貌的 `flags[]`** 增加 `reported: { entry, at, checking } | null`：`entry` 是报告它的消息，`checking` 为真是 Router 正在验证。`status` 和 `blocking` 不变。Router 读到报告之后关掉它、不带 `checking` 地更新它、两个回合都没处理它，或用户取消了那条消息，就变回 `null`。报告还在排队时 Router 对它的更新不算答复，标记留着。
-- **关注**：有 `reported` 的 Flag 不列，不计入任何「等你」，没发出的通知不再发。变回 `null` 时仍开着、挡着工作的重新列出，再通知一次。用户自己取消的不通知。
+- **关注**：有 `reported` 的 Flag 不列，不计入任何「等你」，没发出的通知不再发。变回 `null` 时仍开着、用户现在能做的重新列出，再通知一次。用户自己取消的不通知。
 - **系统记录**增加 `flag_reminder`（`act`），`links` 是读了报告却没处理的 Flag，一次报告只记一条。
 
 API 195：能在文件上标注（[规划](../plans/2026-12-23-viewer-annotation/index.md)）。
@@ -3087,7 +3155,7 @@ API 195：能在文件上标注（[规划](../plans/2026-12-23-viewer-annotation
 - **发送**：`refs` 增加 `{ to, spot, text, images? }`，`spot` 是文件上的一处（`CoordinatorSpot`）：
   - `file`：标在哪个附带文件上，写它在那一版 `files` 里的路径，主文件不带。`picture: { item, side }`：标在验收页或 plan 页哪一项的哪张图上，那一版要有这张图。
   - `element: { words, selector }`：网页上选中的元素的字和选择器，最多 120 和 300 个字符。图上没有。
-  - `rect`：图上是占宽高的比例（0–1），网页上是相对元素左上角的 CSS 像素。`pageWidth` 是网页当时的宽度。
+  - `rect`：图上是占宽高的比例（0–1），网页上是相对元素左上角的 CSS 像素。`pageWidth` 是网页当时的宽度。API 221 起，标在 `srcdoc` 里面时用内层宽度，`element.selector` 在前面加上框的选择器，用 ` >>> ` 分隔，如 `iframe#view >>> button#title`。超过 300 个字符时从最外层起省去。
   - `shot`：截图是 `attachments` 里的第几个，从 0 数，规则和 `images` 相同，一张只能用一次。没截成是 `null`。
   - `text` 为空时要有 `images`，只有截图不算。不合规返回 400 `invalid_request`，整条不写入。
 - **读取**：`GET …/artifacts/:key/annotations` 的每项和读一页的 `said` 每句增加 `spot`，不是标注的为 `null`。其中 `shot` 是那张图，结构同 `entry.attachments` 的一项。标在一项的图上时，`item` 也是那一项。
@@ -3139,12 +3207,19 @@ API 212 新增「用户打开过没有」（[规划](../plans/2026-12-25-unrevie
 
 API 178 新增请用户审阅文件（[规划](../plans/2026-12-21-worker-questions-and-artifact-loop/artifact-review.md)）。规则见 [foundation/10](coordinator/foundation/10-components.md#请用户审阅)。
 
-- **处理**：发消息时带 `review: [{ artifact: "A3-2", verdict: "lgtm" | "shelved" }]`，至少一项，一个文件最多一项，版本须存在，`text` 可以为空。只给 Router，限制同 `refs`。LGTM 要有请求且没撤回，搁置要文件仍在等，否则整条返回 409 `review_not_open`。只搁置、没有话、意见和附件时 `expects` 是 `info`，不叫醒 Router。取消这条消息，文件回到之前的状态。
+- **处理**：发消息时带 `review: [{ artifact: "A3-2", verdict: "lgtm" | "read" | "shelved" }]`，至少一项，一个文件最多一项，版本须存在，`text` 可以为空。只给 Router，限制同 `refs`。方案和无类型文件的 LGTM 要有请求且没撤回，搁置要文件仍在等。API 231 起，结果只能写意见或用 `read` 单独认可等用户看的最新版。类型按指定版本判断。`read` 混发正文、附件、`refs` 或其他表态，以及表态的类型用错，整条返回 400 `invalid_message`。已读只有在关联 Task 未 `done`、未 `dropped` 且同一请求没有别的文件在等时才记 `reply`，其余记 `info`。文件和版本必须满足上述审阅条件，否则整条返回 409 `review_not_open`。只搁置、没有话、意见和附件时 `expects` 是 `info`，不叫醒 Router。取消这条消息，文件回到之前的状态。
 - **整体意见**：`refs` 里没有 `quote` 的 `{ to: "A3-2", text }`，任何文件都能写，长度同批注。读已发批注的接口里它的 `quote` 是 `null`。
-- **全貌的 `reviews`**：请用户看过或用户提过意见的文件，按编号排，每个 `{ n, state, version, request: { entry, at, note } | null, entry, at, comments, reason, due, started }`（最后两个见上文 API 200）。`state` 是 `waiting`、`lgtm`、`comments`、`shelved`、`withdrawn`。`version` 在等的时候是请用户看的那一版，之后是处理或撤回的那一版，最新版看 `artifacts`。`entry`、`at` 是让它变成这样的那条记录，`comments` 是那条消息里对这个文件的意见条数。能不能 LGTM 看 `request` 是否为 `null` 和是否撤回。
+- **全貌的 `reviews`**：请用户看过或用户提过意见的文件，按编号排，每个 `{ n, state, version, request: { entry, at, note } | null, entry, at, comments, reason, due, started }`（最后两个见上文 API 200）。`state` 是 `waiting`、`lgtm`、`read`、`comments`、`shelved`、`withdrawn`。`version` 在等的时候是请用户看的那一版，之后是处理或撤回的那一版，最新版看 `artifacts`。`entry`、`at` 是让它变成这样的那条记录，`comments` 是那条消息里对这个文件的意见条数。方案和无类型文件能不能 LGTM 看 `request` 是否为 `null` 和是否撤回。
 - **`artifacts[]`** 增加 `forUser`（要用户看什么，Worker 原话）和 `about: { task, text } | null`：交它时 Worker 手上的 Task 和标题，没有 Task 时 `task` 为 `null`，`text` 是那一回合收到的第一句。
 - **关注**：`{ kind: "review", entry, artifacts: [{ id, title, forUser, kind }], note, since, due }`，一次请求一条，只列还在等的文件的最新版。和 Question 按等待时间混排，在 Router 之后、Flag 之前。搁置的不计入任何「等你」。
-- **其他**：`waitingFor` 增加 `review`（它交的文件在等，且没有替它问的题在等）。`write_overview` 的卡片带 `reviews`，是写卡片时在等和搁置的文件。搜索命中的 `user.message` 带 `review`。系统记录增加 `review_reminder`，`quiet` 带 `shelved`。用户认可的 Task，`evidence` 是标 `done` 之前用户给过 LGTM、为它交的每一份文件的那一版，分几次点也列全（见 [Task 的证据](coordinator/foundation/10-components.md#请用户审阅)）。
+- **其他**：`waitingFor` 增加 `review`（它交的文件在等，且没有替它问的题在等）。`write_overview` 的卡片带 `reviews`，是写卡片时在等和搁置的文件。搜索命中的 `user.message` 带 `review`。系统记录增加 `review_reminder`，`quiet` 带 `shelved`。用户认可的 Task，`evidence` 是标 `done` 之前用户给过 LGTM 或点过已读、为它交的每一份文件的那一版，分几次点也列全（见 [Task 的证据](coordinator/foundation/10-components.md#请用户审阅)）。
+
+**顺便问（API 230）**　`POST /api/coordinators/:id/messages` 的 `text` 从第一个字符起匹配 `/^\/btw(?:\s|$)/i` 时，为这个问题新开一个只读 Worker。只有这里可带 `model?: CoordinatorModelChoice`，省略时用默认 Worker 配置。允许附件和回复引用。空问题、同时指定接收者、批注、裁定或模型不可用返回 `400 invalid_message`。
+
+- 问题保留完整原文，`content.btw: true`，`expects: null`。在会话里接着问用 `to` 和 `via: "session"`，归档后自动启用，不能接管或交回。
+- `worker.turn_end.content.btw.asked` 是问题的 `E:` 编号数组。成功时随下一批作参考（`info`），失败或中断只给用户。等额度自动恢复的回合先不带 `btw`。没有回合结束记录的失败用 `system.event` 的 `btw_failed`，带 `worker`、`asked`、`reason`（`start_failed`、`dead`、`ended`）和可选 `error`。
+- 答完的问答等着随下一批送时，不算进 `router.pending.count`。
+- 空闲 10 分钟后自动归档。走查可在 `VIBENCH_COORDINATOR_LIMITS` 里改 `btwArchiveMs`，不影响普通 Worker 的提醒。
 
 **重复发送同一条消息**（API 185）：`POST /api/coordinators/:id/messages` 可带 `sendId`，调用方自己起，1–64 个字符，在一个 Coordinator 里不重复。没收到答复时用同一个 `sendId` 原样再发：已经存下就返回那一条（同样 201），不再写入，也不再检查附件、接管状态和 Coordinator 是否已结束，正文和第一次不同也不看。被拒绝的没有存下，同一个 `sendId` 可以再用。`user.message` 带着它（`entry.sendId`，截短的预览里也有），页面靠它认出推送来的是自己发的哪一条。不带 `sendId` 时每次都写一条新的。
 
@@ -3170,7 +3245,13 @@ API 143 支持工作报告公开标题。两条写接口都返回 `CoordinatorWo
 
 API 142 单独读取工作报告的 Git 提交。按项目目录和 Worker 工作目录去重，忽略已删除的目录。任一仓库读取失败或超过 5000 条时整份提交不可用，工作报告仍可读。范围从创建到结束或本次读取，写成时间和标题相同只算一次。
 
-归属按同一设备上全部会话的 Git 命令起止时间判断，两端各放宽 1 秒。多条会话命中或作者邮箱不同，要有唯一一条会话的输出含哈希前七位。确认 Worker 后，按写成时刻找工作段，允许 5 秒时差，仍找不到时取此前最近一段。中途加派按生效时间算，最多取到段尾。认不出的只保留本人在有 Worker 工作时写成的提交，`worker` 和 `title` 为 null，`tasks` 为空，不计入成果。
+归属按同一设备上全部会话的 Git 命令起止时间判断，两端各放宽 1 秒。直接提交读 `input.command` 或 Antigravity 的 `input.CommandLine`。先接上反斜杠续行，再按换行、`;`、`&` 和 `|` 分段，避免把 `git diff` 和后面命令里的 `merge` 拼成一次提交。这是启发式判断，没有解析完整的 shell 语法。
+
+同一提交的任一副本在命令输出里出现哈希前七位，且只有一个候选会话有这样的输出时，优先归给它。旧清理规则保留的命令中，脚本名或参数提及 `commit`、`release` 的间接提交也可用这条证据。只在摘要或说明里提到提交，不能据此把提交归给它。
+
+没有哈希证据时，只为本人写成的提交按时间认领。原来按摘要和整个输入匹配到多条会话的，排除其中一条也不能让另一条自动认领。原来只命中一个会话且它有直接提交命令时，新认出的命令如果写明了别的提交标题，或只做 `merge --ff-only`，保留原来的归属。其他情况下，直接提交命令只命中一条会话才能认领。
+
+确认 Worker 后，按写成时刻找工作段，允许 5 秒时差，仍找不到时取此前最近一段。中途加派按生效时间算，最多取到段尾。认不出的只保留本人在有 Worker 工作时写成的提交，`worker` 和 `title` 为 null，`tasks` 为空，不计入成果。
 
 API 141 新增工作报告。读取只查主机记录，设备离线也可用，不调用 Agent，不向 Thread 写记录。时间均为 ISO 时间。没有标题时 `title` 为空字符串。回放终点为 `endedAt ?? asOf`，Worker 的 `open` 和 `spans` 中 `to: null` 表示到该时刻仍未关闭或交回。`spans.tasks` 是开始时最近一次指派的全部 Task 编号，中途加派从各 Task 的 `assigned` 取生效时间，同一工作段只计一次。用户每次提交回答只记一条 `you`，不含消息和回答正文。
 
@@ -3188,11 +3269,10 @@ Task 和 Flag 带 `checkMute: { until, reason } | null`（API 180）：Router �
 
 在 `coordinator.yaml` 的 `coordinator` 段可写 `context_limit: 350000`（1,000 到 10,000,000 的整数，单位 token）。只影响 Router。详情的 `meta.preference.router.contextLimit` 是创建或重新读取时的文件值，文件未写或旧快照缺键时为 null。删键后重新读取恢复主机或内置默认值。`set_preference` 只可重新读取，不能直接设置此项。
 
-同一段还可写 `work_hours` 和 `checks`，管 Task、Flag 和文件的检查（API 180，`work_hours` 和 `flag_every` 是 API 184，`file_every` 是 API 212，规则见 [foundation/12](coordinator/foundation/12-sessions-clock-faults.md#时钟)）：
+同一段还可写 `checks`，管 Task、Flag 和文件的检查（规则见 [foundation/12](coordinator/foundation/12-sessions-clock-faults.md#时钟)）。
 
 ```yaml
 coordinator:
-  work_hours: ["09:00-13:00", "15:00-23:00"]  # 只在这些时段查 Flag 和文件
   checks:
     task_after: 20m      # 一个 Task 没人做多久提醒 Coordinator，5 分钟到 24 小时
     flag_every: 3h       # 工作时段里隔多久看一遍开着的 Flag，1 到 24 小时
@@ -3201,7 +3281,7 @@ coordinator:
     mute_flag_max: 7d    # 一个 Flag 的检查一次最多静音多久，最长 30 天
 ```
 
-时长写成数字加 `m`、`h`、`d`。没写的取主机的默认值（上面这几个）。写错时整份文件不用，问题列进诊断。`work_hours` 每段写成 `HH:MM-HH:MM`，可以跨午夜（`22:00-02:00`），到半夜写 `24:00`，开始和结束不能相同，`[]` 表示不查 Flag 和文件，时区是运行 Server 的那台电脑的。
+时长写成数字加 `m`、`h`、`d`。没写的取主机的默认值（上面这几个）。写错时整份文件不用，问题列进诊断。安装版确认升级后只搬一次 `work_hours`。主机还没有设置时沿用全局文件的工作时段，休息一律不自动开。项目的时段不搬。两处都去掉该项，保留注释和其他内容。以后请在「autopilot 和工作时段」设置，文件里再写会报错。dev 只读，不改文件。
 
 `meta.preference.router.checks` 是 `{ taskAfterMs, flagEveryMs, fileEveryMs, muteTaskMaxMs, muteFlagMaxMs }`，`meta.preference.router.workHours` 是字符串数组。没写的是 null，旧快照没有这两项，或 `checks` 里没有 `flagEveryMs`、`fileEveryMs`。现在按什么在查看 `meta.checks`：`{ workHours, taskAfterMs, flagEveryMs, fileEveryMs, muteTaskMaxMs, muteFlagMaxMs, worktreeAfterMs }`（最后一项从 API 204 起），文件没写的已经换成默认值。`set_preference` 同样不能设置这两项。重新读取配置后，正在计时的 Task 按新值算。
 
@@ -3217,14 +3297,14 @@ quota_alerts:
 
 最多 10 条。同一个 `agent` 可以写几条不同的线，`agent` 和 `below` 都相同的算写错。规则里有不认识的键（比如 `window`）也算写错。写错时整份文件不用，问题列进诊断。`meta.preference.quotaAlerts` 是 `{ agent, below, instructions }[]`，没写是空数组，旧快照没有这个键。`set_preference` 不能设置它，重新读取时取文件的新值。开关是 `meta.features.quota_alerts`，不来自文件，缺键算开，重新读取和改设置都不动它，经 `PATCH /api/coordinators/:id` 改。
 
-顶层的 `worktrees` 管没人用的 worktree 留多久（API 204，规则见 [foundation/12](coordinator/foundation/12-sessions-clock-faults.md#时钟)）：
+顶层的 `worktrees` 管闲置提醒期限、从未派过 Worker 或有进程占用时的回收期限。其他已提交并合入的在最后一个 Worker 归档或 Coordinator 结束约 1 小时后回收（API 226，规则见 [foundation/12](coordinator/foundation/12-sessions-clock-faults.md#时钟)）：
 
 ```yaml
 worktrees:
   recycle_after: 7d        # 1 小时到 90 天，写法和上面的时长一样
 ```
 
-`meta.preference.worktrees` 是 `{ recycleAfterMs }`，没写是 null，旧快照没有这个键。`set_preference` 不能设置它。
+`meta.preference.worktrees` 是 `{ recycleAfterMs }`，没写是 null，旧快照没有这个键。`set_preference` 不能设置它。`meta.checks.worktreeAfterMs` 是实际生效的长时限。
 
 `POST /api/coordinators` 和 Deck 开工可各自指定 `features.notify_router` 和 `features.worker_messages`，省略按 `coordinator.yaml` 的 `coordinator.notify`、`coordinator.worker_messages`。Worker 中途通知默认不接收，Worker 互发消息默认允许。`meta.features` 总是返回每一项的实际值，已有值保留，缺键按默认。`preference.router.notify`、`preference.router.workerMessages` 记录配置，单次覆盖记 `by: start`，重新读取时保留。中途调整只保证新开的 Worker 生效。
 
@@ -3251,9 +3331,10 @@ worktrees:
 | `POST /api/coordinators/:id/preference/reload`，正文 `{}` | 200，`{ rev, summary, meta, dropped }`。保留启动选择，模型已不可用时回到文件。`dropped` 列出丢弃的覆盖路径。写 `preference_changed` 供 Router 下一批参考。两份都没有返回 404 `coordinator_preference_missing`，任一文件出错返回 422 `coordinator_preference_invalid`（中文提示只列出错文件和原因，格式错误标明行号），Router 无可用模型返回 422 `coordinator_model_unavailable`，已结束返回 409 `coordinator_ended`，离线返回 503 `dispatcher_offline`。失败保留原配置。 |
 | `GET /api/coordinators/:id/question-groups/:group` | API 183。200，`{ askedAt, answer }`，打开一组的详情时才读。组标记是 `askedEntry`，待发的组也能读。`askedAt` 是发给用户的时间，从没发出是 `null`。`answer` 是提交回答的那条 `user.answer`，`{ seq, note }`，`note` 是整组补充，没写是 `null`；没提交过、全被取消是 `null`。组不存在返回 404。 |
 | `POST /api/coordinators/:id/question-groups/:group/answer`，正文 `{ answers: [{ n, option?, text? }], note?: string, change?: true }`（`change` 见上文 API 200） | 200，`{ rev, questions, entry }`。组标记是提问时的 `askedEntry`，回执中的 `questions` 含该组所有题。每题可选一项、给自由文字或两样都给。整组补充 `note` 全为空白时省略，否则与逐题答案原样保存在同一条 `user.answer` 的 `content` 中，只唤醒一次 Router。请求内的题号必须来自该组且各出现一次，忽略非开放题的内容。漏填的开放题转成 `skipped`，允许提交空数组跳过全组。组不存在返回 404 `not_found`，没有开放题返回 409 `question_not_open`，已结束返回 409 `coordinator_ended`。 |
-| `POST /api/coordinators/:id/messages`，正文 `{ text, sendId?, handled?, refs?, review?, attachments?, to?, via?, takenOver?, reactivate? }` | 201，`{ rev, entry }`。逐字保存，`entry.to` 给出接收者。`sendId` 见「重复发送同一条消息」，`handled` 见上文 API 199。`to` 是 Worker 的名字，优先于开头的 `@名字`。`via` 只接受 `session`，表示在 Worker 的会话里发话，此时必须带页面显示的 `takenOver` 布尔值，归档时为 `false`。其他入口不带它。`reactivate` 为布尔值，明确给出 `to` 和 `reactivate: true` 才能重新启用归档的 Worker。`via` 和 `reactivate` 都须同时指定 `to`。Worker 会话中发送时用 `{ text, to: 名字, via: "session", takenOver, attachments }`；从 Router 输入框点名时用 `{ text: "@名字 …", attachments }`。遇到 `coordinator_worker_archived` 时保留草稿与上传 ID，用户确认后原样重发，补 `to` 和 `reactivate: true`。`attachments` 是 `POST /api/attachments` 的上传 ID（API 92）：最多 20 个、不重复、同一个登录上传的、没过期、名字不重复，否则整条 `409 attachments_invalid`、什么都不写；带了附件时 `text` 可以是空白。收下时上传的字节搬进 `coordinator_files`，entry 的 `placement.held` 是 `attachments`，附件放到设备上之后才放行（它和它后面的话都等着）；放不上去的记 `dropped` 和一条 `attachment_delivery_failed`，给 Worker 发的新记录带 `worker` 名字，在会话里发的还带 `via: "session"`。后面的话照常走。给 Worker 的话还可处于 `placement.held: "worker"`，表示在等同一 Worker 的先前输入或会话记录；真正交付后 `inputSession` 才指向接收输入的会话。见「Coordinator 的文件（API 92）」。 |
+| `POST /api/coordinators/:id/question-groups/:group/cancel`，正文 `{ numbers: number[], reason?: string }` | API 220。按 `askedEntry` 一次取消 1 至 6 道已发出的开放题，包括 deputy 正在看的题。非本组、重复、非正整数或额外字段返回 400，组不存在返回 404，选中题已处理返回 409 `question_not_open`，整批不写。成功返回 200 `{ rev, questions, entry }`，含整组题和一条 `system.event`。`cancelledBy` 为 `user`，空白原因存 null，其余原样保留。未选题不变。 |
+| `POST /api/coordinators/:id/messages`，正文 `{ text, sendId?, handled?, refs?, review?, attachments?, to?, via?, takenOver?, reactivate?, model? }` | 201，`{ rev, entry }`。逐字保存，`entry.to` 给出接收者。`sendId` 见「重复发送同一条消息」，`handled` 见上文 API 199。`to` 是 Worker 的名字，优先于开头的 `@名字`。`via` 只接受 `session`，表示在 Worker 的会话里发话，此时必须带页面显示的 `takenOver` 布尔值，归档时为 `false`。其他入口不带它。`reactivate` 为布尔值，明确给出 `to` 和 `reactivate: true` 才能重新启用归档的 Worker。`via` 和 `reactivate` 都须同时指定 `to`。Worker 会话中发送时用 `{ text, to: 名字, via: "session", takenOver, attachments }`；从 Router 输入框点名时用 `{ text: "@名字 …", attachments }`。遇到 `coordinator_worker_archived` 时保留草稿与上传 ID，用户确认后原样重发，补 `to` 和 `reactivate: true`。`attachments` 是 `POST /api/attachments` 的上传 ID（API 92）：最多 20 个、不重复、同一个登录上传的、没过期、名字不重复，否则整条 `409 attachments_invalid`、什么都不写；带了附件时 `text` 可以是空白。收下时上传的字节搬进 `coordinator_files`，entry 的 `placement.held` 是 `attachments`，附件放到设备上之后才放行（它和它后面的话都等着）；放不上去的记 `dropped` 和一条 `attachment_delivery_failed`，给 Worker 发的新记录带 `worker` 名字，在会话里发的还带 `via: "session"`。后面的话照常走。给 Worker 的话还可处于 `placement.held: "worker"`，表示在等同一 Worker 的先前输入或会话记录；真正交付后 `inputSession` 才指向接收输入的会话。见「Coordinator 的文件（API 92）」。 |
 | `POST /api/coordinators/:id/messages/:seq/cancel`，正文 `{}`（API 121） | 200，`{ rev, entry }`。取消用户还没交给任何人的话：发给 Router 的 `placement.inBatch` 为空，且 `held` 为空或 `attachments`；发给 Worker 的 `held` 是 `attachments` 或 `worker`。entry 变成 `held: "dropped"`、`heldDetail: { kind: "cancelled", at }`，不再计入 `router.pending`，Router 和 Worker 读不到。重复取消返回同一条，`at` 不变。没有这条或不是 `user.message`，返回 404 `entry_not_found`。已结束返回 409 `coordinator_ended`。 |
-| `PATCH /api/coordinators/:id`，正文 `{ title?, quotaAlerts?, autopilot?, noticeMute? }` | 200，`{ rev, summary, meta }`。至少给一项，未知键或空正文返回 400。`title` 去掉首尾空白后为非空单行，最多 80 个 Unicode 码点。`quotaAlerts`（API 189）是布尔值，打开或关闭这个 Coordinator 的额度提醒，和现在一样就什么都不记。`autopilot` 见上文 API 200。`noticeMute`（API 213）是 `{ until }` 或 `null`：不再提醒用户这个 Coordinator 的事，直到 `until`（带时区的 ISO 时间），`until` 为 `null` 是一直到取消；整个是 `null` 就是取消。时间由页面按用户那台设备的时区算好，不晚于现在的返回 400 `invalid_request`，几项里有一项不成就都不改。不写 Thread，不叫醒 Router，发 `coordinator.updated` 和 `deck.changed`。summary 里的 `noticeMute` 是 `{ until, since }` 或 `null`，`since` 是 Server 记下的设置时间；**过了期照原样给，到期也没有推送**，读的人自己和现在比。已结束返回 409 `coordinator_ended`。 |
+| `PATCH /api/coordinators/:id`，正文 `{ title?, quotaAlerts?, autopilot?, noticeMute? }` | 200，`{ rev, summary, meta }`。至少给一项，未知键或空正文返回 400。`title` 去掉首尾空白后为非空单行，最多 80 个 Unicode 码点。`quotaAlerts`（API 189）是布尔值，打开或关闭这个 Coordinator 的额度提醒，和现在一样就什么都不记。`autopilot` 见上文 API 232。`noticeMute`（API 213）是 `{ until }` 或 `null`：不再提醒用户这个 Coordinator 的事，直到 `until`（带时区的 ISO 时间），`until` 为 `null` 是一直到取消；整个是 `null` 就是取消。时间由页面按用户那台设备的时区算好，不晚于现在的返回 400 `invalid_request`，几项里有一项不成就都不改。不写 Thread，不叫醒 Router，发 `coordinator.updated` 和 `deck.changed`。summary 里的 `noticeMute` 是 `{ until, since }` 或 `null`，`since` 是 Server 记下的设置时间；**过了期照原样给，到期也没有推送**，读的人自己和现在比。已结束返回 409 `coordinator_ended`。 |
 | `PUT /api/coordinators/:id/guidelines`，正文 `{ lines, was }` | 200，和 `PATCH` 一样。`lines` 是改完后的整个列表，逐字保存，和现在一样就什么都不记。`was` 是用户开始改时看到的列表，和库里的不一样返回 409 `guidelines_changed`，什么都不写。超过 20 条、一共超过 4,000 个 Unicode 码点，或有一条只有空白，返回 400。已结束返回 409 `coordinator_ended`。 |
 | `POST /api/coordinators/:id/end`、`…/reopen`，空正文 | 200，`{ rev, summary, meta, router }`。End 写入 `endedAt` 并请求停止 Router 和 active Worker，保留历史。Reopen 清除结束时间，恢复处理；没归档的 Worker 所在的 worktree 已经回收的，先在原处接回来，接不回来不影响这次请求（API 204）。Thread 上各记一条 `system.event`（`coordinator_ended`、`coordinator_reopened`）；程序自己结束的那条多带 `cause: 'system_upgrade'`（API 93），这个接口结束的不带。 |
 | `POST /api/coordinators/:id/router/retry` | 200，`{ rev, summary, router }`。 |
@@ -3261,7 +3342,7 @@ worktrees:
 | `POST /api/coordinators/:id/router/switch-threshold` | API 156。正文 `{ sessionId, expectedOverrideTokens, windowTokens, tokens }`，前三项取自开始编辑时的当前会话 ID、显式覆盖和窗口容量，后两种读数可以为 null。成功返回 200 和 `{ rev, summary, router }`。只更新当前会话的阈值，通过 `coordinator.updated` 通知补读，不发消息、不重试、不写 Thread。 |
 | `POST /api/coordinators/:id/router/switch-model` | API 148。正文为 `{ model: { agent, model, effort } }` 或 `{ followFile: true }`。后者只采用文件中的 Coordinator 模型，移除这项覆盖。设置与换会话请求一起提交，返回同 switch-session。每次修改记一条 `switch_requested`，带 `model`，回到文件时另带 `followsFile: true`。相同选择不写入。不可用 422，离线 503，已结束 409，不存在 404。 |
 | `POST /api/coordinators/:id/router/switch-session` | 200，`{ rev, summary, router, switched }`。`none` 表示第一条会话尚未开。`next` 表示已记下要求，等下一批输入且会话满足切换条件时换；第一次记下时 Thread 末尾多一条 `switch_requested`（API 113），已经要求过的不再多。`now` 表示 Router 停在未处理完的批次上，已当场发起一次新会话的尝试：新会话开不出来（例如隔离目录给不出）时，响应里 `router.switchRequested` 仍是真、`router.reason.code` 是 `start_failed`，要求留到之后第一条开出来的会话，Web 据此说没换成。 |
-| `POST /api/coordinators/:id/workers/:name/switch-session` | 200，`{ rev }`。给活跃的 `advisor` 记下换会话的请求，在它空着且收到下一条输入时生效。 |
+| `POST /api/coordinators/:id/workers/:name/switch-session` | 200，`{ rev }`。给已开启 `full_context` 的活跃 Worker 记下换会话的请求，在它空着且收到下一条输入时生效。 |
 | `POST /api/coordinators/:id/workers/:name/interrupt` | 200，`{ rev, entry }`。记下 `interrupt_requested` 并请求打断当前回合。回合结果由后续的 `worker.turn_end` 给出。 |
 | `POST /api/coordinators/:id/workers/:name/archive` | API 154。空请求体，200 返回 `{ rev, entry }`。用户归档 active Worker，停止当前会话，清除接管和置顶，保留历史与颜色。尚未送到的输入标为 `dropped`，原因是 `worker_archived`。同一事务记入唤醒 Router 的系统消息。 |
 | `PATCH /api/coordinators/:id/workers/:name`，正文 `{ pinned?: boolean, color?: WorkerColor \| null }` | API 151。至少一项，200 返回 `{ worker }`。归档时置顶返回 409 `worker_archived`。未知颜色或空修改返回 400，找不到 Worker 返回 404。Coordinator 结束后仍可修改。只通知页面，不记入 Thread。 |
@@ -3279,7 +3360,7 @@ Worker 专用分页、通用分页、单条详情和 `session.item.created`、`s
 
 API 172 起，Question 按编号升序在全貌中返回，状态为 `proposed`（还没发给你）、`open`、`answered`、`skipped`、`cancelled`。`proposedEntry` 为 Worker 提题的 `worker.call` 编号，Router 自写题和历史数据为 `null`。待发时 `askedEntry` 暂用 `proposedEntry`，不可回答、没有通知或关注。`worker.turn_end` 可带 `proposed` 题号数组。批次结束仍待发的题号放在 `proposal_reminder` 的 `links` 里。放行或新写后 `askedEntry` 是 `ask_user` 的编号，同组 1 到 6 题，只能回答 `open` 的题。等待从放行或新写起算。`links` 优先指向提题的可见回合，缺失时取提问时最近送达的 Worker 回复。`sources` 由读取时计算，列出有正文的回复 ID（`E:n`）。优先取 `links` 指向的 Worker 回复，没指定就按序取唤醒这轮 Router 的同批 Worker 回复（`inBatch` 等于提问的 `byBatch`），最后加上这轮 Router 已经写出的回复。全貌和回答结果都给出该字段，原文按 seq 读单条 entry。答题提交在同一事务收束组里全部开放题，记录登录账号，写一条 `user.answer` 并交给 Router。Entry 的 `content.answers` 按题号排序，每项为 `{ n, option?, text? }` 或 `{ n, skipped: true }`，`links` 含提交前仍开放的题。旧 entry 的 `{ option?, text? }` 仍可读。
 
-API 173 起，全貌和单条 Task 都带 `approval`。仅 `done` 返回对象，其余为 `null`。`kind` 是 `independent`、`user`、`self` 或 `coordinator`（见 [Task 的认可规则](coordinator/foundation/09-task.md#status)）。`by` 是认可回合的 Worker 名，没有则为 `null`。`approvalEntry` 指向认可记录，`staleSince` 指向认可后第一个对 Router 可见的实现者交回记录，两者都是 Thread 序号，没有时为 `null`。后续交回会更新全貌的 Task 摘要指纹，不要求 Task 自身的 `updatedAt` 变化。`evidence` 是 Artifact 版本编号的列表：Worker 的回合认可的，是那个回合交的；用户认可的，是用户给过 LGTM 的那几份（见 [Task 的证据](coordinator/foundation/10-components.md#请用户审阅)）。
+API 173 起，全貌和单条 Task 都带 `approval`。仅 `done` 返回对象，其余为 `null`。`kind` 是 `independent`、`user`、`self` 或 `coordinator`（见 [Task 的认可规则](coordinator/foundation/09-task.md#status)）。`by` 是认可回合的 Worker 名，没有则为 `null`。`approvalEntry` 指向认可记录，`staleSince` 指向认可后第一个对 Router 可见的实现者交回记录，两者都是 Thread 序号，没有时为 `null`。后续交回会更新全貌的 Task 摘要指纹，不要求 Task 自身的 `updatedAt` 变化。`evidence` 是 Artifact 版本编号的列表：Worker 的回合认可的，是那个回合交的；用户认可的，是用户给过 LGTM 或点过已读的那几份（见 [Task 的证据](coordinator/foundation/10-components.md#请用户审阅)）。
 
 全貌和返回 `router` 的命令响应带 `router.authSource`、`router.authMismatch`。全貌的 `workerStates[]` 也带这两个字段，按 `name` 对应 `workers[]`。来源为当前会话本次运行观测到的字符串。没有当前会话或未观测到时是 `null`、`false`。历史 Provider 未知时不判不一致。Router 与 Worker 的历史 `auth_mismatch` 条目都可按实际会话 ID 从通用会话 items 路径读取，Worker 也可按原专用路径读取。
 
@@ -3331,7 +3412,9 @@ API 99 起每条 entry 带 `inputSession`：这条 entry 的话实际进了 Work
 
 `workerStates[].stalled` 是 `{ line, since }` 或 `null`。`silent` 从最近一次动静算（包括 Codex 查看命令），`turn` 只用于回合已结束、仅剩后台任务的 Worker：最老的后台任务过了第一次等待检查的时间才有，`since` 是那个任务的开始时间（API 177，之前从回合结束算 60 分钟）；这时没有 `silent`。`longTurnSince` 是仍在跑且超过总时长阈值的回合开始时间，否则为 `null`。两者独立。当前步骤优先显示最晚开始且仍在运行的调用，全部完成后保留最后完成的一条。全貌的 `reminders` 是待触发的 `{ id, dueAt, text, createdAt }[]`，按到点时间升序，同一时间按提醒编号升序，`id` 为 `R<n>`。已触发和已取消的提醒不在其中。两个字段都由 Coordinator 包计算。
 
-Thread 的分页与单条读取会带回九种时钟的 `system.event`：`reminder_due` 的 `reminders` 包含 `{ id, text, dueAt }`。`worker_stalled` 带 `worker`、会话编号 `session`、`line`、`count`、`since`、`lastOutputAt`、`activity`、`usedTokens`、`tasks` 和 `backgroundOnly`（API 177 起只有旧记录为真）。`worker_wait_check`（API 177，`expects` 为 `info`）带 `worker`、`session`、`count`（这次等待里的第几次，从 1 起）、`oldestSince`、`tasks` 和 `backgroundTaskDetails`，它的 `inputSession` 是收到检查的会话，那条输入在 items 中带 `origin: 'coordinator_wait_check'`。`worker_idle` 和 `conversation_idle`（接管时等待用户）带 `worker`、`since`、`tasks`。`quiet` 带 `count`、`tasks: { id, status }[]` 和 `workers: { name, state }[]`。`task_check`（API 180，`expects` 为 `act`）带 `tasks: { id, status, since, count, workers, assigned, dependsOn }[]`：`since` 是最后一次有人管它的时刻，`count` 是从那以后第几次提（从 1 起），`workers` 是分派到它的在用 Worker 和状态（`idle`、`error`，或 `waiting`：在等后台任务而没应系统的检查），`assigned` 为假是从没分派过，`dependsOn` 是它依赖的、都已做完的 Task。`flag_check`（API 184，`expects` 为 `act`）带 `everyMs`（当时隔多久看一遍）和 `flags: { id, openedAt, updatedAt, stale, finished }[]`：`stale` 是满 `everyMs` 的工作时间没有更新，`finished` 是 `{ id, status }[]`，它写明的 Task 全都结束了才列，否则是空的。`file_check`（API 212，`expects` 为 `act`）带 `everyMs`（交了多久没打开才列）和 `files: { id, page, task, submittedAt, dealt }[]`：`id` 带版本，`page` 同 `artifacts[].page`，`task` 是交它时手上的 Task 和当时的状态 `{ id, status }`，没有是 `null`，`dealt` 是用户最近处理过的旧版 `{ id, state }`（`lgtm` 或 `comments`），没有是 `null`。这些记录不计入关注。
+Thread 的分页与单条读取会带回九种时钟的 `system.event`：`reminder_due` 的 `reminders` 包含 `{ id, text, dueAt }`。`worker_stalled` 带 `worker`、会话编号 `session`、`line`、`count`、`since`、`lastOutputAt`、`activity`、`usedTokens`、`tasks` 和 `backgroundOnly`（API 177 起只有旧记录为真）。`worker_wait_check`（API 177，`expects` 为 `info`）带 `worker`、`session`、`count`（这次等待里的第几次，从 1 起）、`oldestSince`、`tasks` 和 `backgroundTaskDetails`，它的 `inputSession` 是收到检查的会话，那条输入在 items 中带 `origin: 'coordinator_wait_check'`。`worker_idle` 和 `conversation_idle`（接管时等待用户）带 `worker`、`since`、`tasks`。`quiet` 带 `count`、`tasks: { id, status }[]` 和 `workers: { name, state }[]`。`task_check`（API 180，`expects` 为 `act`）带 `tasks: { id, status, since, count, workers, assigned, dependsOn }[]`：`since` 是最后一次有人管它的时刻，`count` 是从那以后第几次提（从 1 起），`workers` 是分派到它的在用 Worker 和状态（`idle`、`error`，或 `waiting`：在等后台任务而没应系统的检查），`assigned` 为假是从没分派过，`dependsOn` 是它依赖的、都已做完的 Task。`flag_check`（API 184，`expects` 为 `act`）带 `everyMs`（当时隔多久看一遍）和 `flags: { id, openedAt, updatedAt, stale, finished }[]`：`stale` 是满 `everyMs` 的工作时间没有更新，`finished` 是 `{ id, status }[]`，它写明的 Task 全都结束了才列，否则是空的。`file_check`（API 212，`expects` 为 `act`）带 `everyMs`（交了多久没打开才列）和 `files: { id, page, task, submittedAt, dealt }[]`：`id` 带版本，`page` 同 `artifacts[].page`，`task` 是交它时手上的 Task 和当时的状态 `{ id, status }`，没有是 `null`，`dealt` 是用户最近处理过的旧版 `{ id, state }`（`lgtm`、`read` 或 `comments`），没有是 `null`。这些记录不计入关注。
+
+主会话明确报 `usage_limit` 且有可接手的模型时，Server 在原批次登记新尝试。`session_switched` 的 `who` 为 `router`，`reason` 为 `usage_limit`，`fromModel`、`toModel` 各带 `agent`、`model` 和 `effort`。`to` 和 `expects` 在条目外层均为空。切换不增加 `autoRetries`，不发 `router_waiting`。`router.session.choice` 是接手模型，`meta.defaults.router` 仍是配置首选。手选覆盖时，`preference.router.fileModels` 保存覆盖前的有序列表。旧手选缺少此字段时需重新读取配置才能自动切换。
 
 额度提醒另有三种 `system.event`（API 189），`window` 是额度窗口的名字，和设备额度里的相同：
 
@@ -3342,16 +3425,16 @@ Thread 的分页与单条读取会带回九种时钟的 `system.event`：`remind
 worktree 有三种 `system.event`（API 204）：
 
 - `worktree_recycled`（`expects` 为 `info`）：系统回收了一个。带 `name`、`path`、`branch`、`target`、`branchDeleted`、`preservedPath`（`tmp/` 存到哪，没有是 `null`）和 `since`（从什么时候起没人用）。
-- `worktree_idle`（`expects` 为 `act`）：没人用满了时间、但有东西没合入或没提交，系统没有回收。带 `name`、`path`、`branch`、`target`、`since` 和 `seen: { exists, branchExists, ahead, dirty, integrated }`（git 答不出来的是 `null`）。
+- `worktree_idle`（`expects` 为 `act`）：没人用满了时间、但有东西没合入或没提交，系统没有回收。API 226 增加 `madeBy: { id, title } | null`，提醒其他 Coordinator 时注明创建者，旧事件可缺省。带 `name`、`path`、`branch`、`target`、`since` 和 `seen: { exists, branchExists, ahead, dirty, integrated }`（git 答不出来的是 `null`）。
 - `worktree_restore_failed`（`expects` 为 `act`）：重新打开时没能接回来。带 `name`、`path`、`workers`（会话开在里面的 Worker）和 `problem`。
 
 `guidelines_changed`（API 201）带 `by`（`user` 或 `router`）、改完后的 `lines` 和 `changes: { kind, n, text, from? }[]`。`kind` 是 `added`、`changed`、`removed`，`n` 是第几条（去掉的写它原来的编号），`from` 是改之前的文字。用户改的发给 Router（`expects` 为 `info`）；Router 自己改的 `to` 和 `expects` 都是 `null`，只在 Thread 上显示，工具的返回里已经有整个列表。
 
 API 132 起，`worker.turn_end` 和 `worker_stalled` 可带 `backgroundTaskDetails` 数组（`worker_wait_check` 一定带），每项是 `{ description: string | null, startedAt: string, timedOut: boolean }`。描述限首行 200 个字符，接管期间或 Worker 收过私聊附件时为 `null`。开始时间是 ISO 字符串，包含转入后台之前的前台运行时间。只有确认从前台超时转入才标 `timedOut: true`。API 179 起每项还可以有 `taskType`（claude 的 `task_type`）、`command`（命令首行，200 个字符）、`outputPath`（设备上的输出文件）、`outputBytes` 和 `outputAt`（写记录时文件的大小和最后变长的时间，`outputBytes` 为 0 时没有 `outputAt`），不知道的缺省，`description` 为 `null` 时没有 `command` 和 `outputPath`。页面不显示它们。旧记录没有该字段。Thread 在只剩后台任务的提醒里追加前五个任务的可见描述，另报剩余数量。
 
-走查和调阈值可在 Server 启动时设置 `VIBENCH_COORDINATOR_LIMITS`。它接受一个 JSON 对象，Router 与 advisor 共用的主机阈值键为 `contextLimit`，advisor 的缓存阈值键为 `advisorCacheContextLimit`（默认 30,000，必须小于主机阈值）。不指定主机阈值时 advisor 默认 400,000。其他键见[选项表](../plans/coordinator/clocks-and-recovery.md#方案)、等待检查的 `waitCheckMs`（默认 1200000）和 `waitRepeatMs`（默认 1800000，要短于会话缓存的寿命）、Task 检查的 `taskCheckMs`（默认 1200000）、`muteTaskMaxMs`（默认 86400000）和 `muteFlagMaxMs`（默认 604800000，配置文件写了 `checks` 的以文件为准）、worktree 没人用多久算到期的 `worktreeRecycleMs`（默认 604800000，配置文件写了 `worktrees` 的以文件为准）和同一个多久看一次的 `worktreeLookMs`（默认 3600000）、隔多久看一次额度的 `quotaAlertEveryMs`（默认 60000）、deputy 多久没判断就算没看成的 `deputyJudgeMs`（默认 300000）、打断 Router 之后等用户说话的 `interruptHoldMs`（默认 300000）和停不下来多久换会话的 `interruptGraceMs`（默认 15000），以及通知的 `noticeGraceMs`（默认 5000，可为 0）、`noticePresenceMs`（默认 60000）、`noticeConfirmMs`（默认 60000），值为数，时间以毫秒计。省略的键采用 Coordinator 包的默认值。未知键、非数字或不满足包校验的值会使启动失败，错误会指出相应选项。live 保持未设置。
+走查和调阈值可在 Server 启动时设置 `VIBENCH_COORDINATOR_LIMITS`。它接受一个 JSON 对象，Router 与有完整上下文的 Worker 共用的主机阈值键为 `contextLimit`，有完整上下文的 Worker 的缓存阈值键为 `advisorCacheContextLimit`（默认 30,000，必须小于主机阈值）。不指定主机阈值时，有完整上下文的 Worker 默认 400,000。其他键见[选项表](../plans/coordinator/clocks-and-recovery.md#方案)、等待检查的 `waitCheckMs`（默认 1200000）和 `waitRepeatMs`（默认 1800000，要短于会话缓存的寿命）、Task 检查的 `taskCheckMs`（默认 1200000）、`muteTaskMaxMs`（默认 86400000）和 `muteFlagMaxMs`（默认 604800000，配置文件写了 `checks` 的以文件为准）、worktree 没人用多久算到期的 `worktreeRecycleMs`（默认 604800000，配置文件写了 `worktrees` 的以文件为准）和同一个多久看一次的 `worktreeLookMs`（默认 3600000）、隔多久看一次额度的 `quotaAlertEveryMs`（默认 60000）、deputy 多久没判断就算没看成的 `deputyJudgeMs`（默认 300000）、打断 Router 之后等用户说话的 `interruptHoldMs`（默认 300000）和停不下来多久换会话的 `interruptGraceMs`（默认 15000），以及通知的 `noticeGraceMs`（默认 5000，可为 0）、`noticePresenceMs`（默认 60000）、`noticeConfirmMs`（默认 60000），值为数，时间以毫秒计。省略的键采用 Coordinator 包的默认值。未知键、非数字或不满足包校验的值会使启动失败，错误会指出相应选项。live 保持未设置。
 
-Thread 的 `router_stopped` 可带 `batch`、`attempt`。`session_switched` 带 `who`、`reason`、旧、新会话编号 `from`、`to`，可带旧会话的 `error`。API 126 起，Router 换会话时有实测用量就带 `usedTokens`，旧会话缺少回顾工具而换时 `reason` 为 `recap`。API 192 起，用户打断的回合没能停下而换时 `reason` 为 `interrupted`。API 207 起，Project 换了文件夹而换时 `reason` 为 `moved`。`switch_requested`（API 113）带 `who`（只会是 `router`）：用户要求换 Router 会话、要等下一批才生效时记的，`from: 'system'`、`expects` 为空，只给用户看（不送 Router、不进简报、不推送、不算等你处理），Agent 用工具读到的是一句英文；`now`、`none` 和 advisor 的换会话不记。还没生效时页面在这一行后面接「· 下一批话生效」，看的是 `router.switchRequested`。内置工具的 `router.call` 带 `builtin: true`、`tool`、关键参数 `args`、原始调用时间 `at` 和会话条目编号 `item`。API 96 起，`worker.turn_end`、Worker 会话的系统记录和 `session_switched` 可带 `settlingRefused`（`E:seq` 列表）：这条会话的记录还在路上时被拒（`worker_settling`）的 `message_worker` 调用，只在之后第一条要 Router 处理或回复的记录上出现一次；带它的 `session_switched` 的 `expects` 是 `act`。Worker 换会话后，含简报的第一条输入在会话条目上带 `origin: 'coordinator_brief'`。Router 回合超时的原因码是 `turn_timeout`。
+Thread 的 `router_stopped` 可带 `batch`、`attempt`。`session_switched` 带 `who`、`reason`、旧、新会话编号 `from`、`to`，可带旧会话的 `error`。API 126 起，Router 换会话时有实测用量就带 `usedTokens`，旧会话缺少回顾工具而换时 `reason` 为 `recap`。API 192 起，用户打断的回合没能停下而换时 `reason` 为 `interrupted`。API 207 起，Project 换了文件夹而换时 `reason` 为 `moved`。`switch_requested`（API 113）带 `who`（只会是 `router`）：用户要求换 Router 会话、要等下一批才生效时记的，`from: 'system'`、`expects` 为空，只给用户看（不送 Router、不进简报、不推送、不算等你处理），Agent 用工具读到的是一句英文；`now`、`none` 和有完整上下文的 Worker 的换会话不记。还没生效时页面在这一行后面接「· 下一批话生效」，看的是 `router.switchRequested`。内置工具的 `router.call` 带 `builtin: true`、`tool`、关键参数 `args`、原始调用时间 `at` 和会话条目编号 `item`。API 96 起，`worker.turn_end`、Worker 会话的系统记录和 `session_switched` 可带 `settlingRefused`（`E:seq` 列表）：这条会话的记录还在路上时被拒（`worker_settling`）的 `message_worker` 调用，只在之后第一条要 Router 处理或回复的记录上出现一次；带它的 `session_switched` 的 `expects` 是 `act`。Worker 换会话后，含简报的第一条输入在会话条目上带 `origin: 'coordinator_brief'`。Router 回合超时的原因码是 `turn_timeout`。
 
 `router.reason.errorCode` 在底层提供错误码时返回，Thread 对应系统条目的 `content.reason` 也带此字段。恢复已有 API Worker 时如果凭证缺失或连接不受保护，本次输入失败，`workerStates[].state.reason.kind` 为 `recovery_failed`，`returnsOnMessage` 为 `true`。重复遇到同一个前置错误时，Thread 仍记录失败和输入引用，条目的 `expects` 为 `null`，避免再次唤醒 Router。前置条件恢复后，Router 再调用 `message_worker` 可以继续同一原生会话。错误种类变化或恢复成功后再遇到前置错误，会照常唤醒 Router。
 
@@ -3359,7 +3442,7 @@ Coordinator 的列表、全貌、Thread 读接口、命令响应和 `coordinator
 
 `GET /api/stream` 向所有已认证流发送 `coordinator.updated { rev, summary }`。同一 Coordinator 的变化在 40 ms 窗口合并并尾发，只有详情变化时仍发送。它的会话只是多收了事件（`lastSeq`、`updatedAt` 变了），别的都没变时不发。会话 item 事件只发给订阅实际 `sessionId` 的流，工具详情经单条 GET 获取。
 
-无效参数和空白正文返回 `400 invalid_request`。单条 Thread entry 不存在返回 `404 entry_not_found`。项目、Coordinator、块、Worker、会话或会话 item 不存在或归属不符时返回 `404 not_found`。已结束时写入返回 `409 coordinator_ended`，对 open 的 Coordinator 重开返回 `409 coordinator_not_ended`，Router 拒绝重试返回 `409 coordinator_retry_refused`。手动换 Worker 会话时，Worker 已归档或 role 不是 `advisor` 返回 `409 coordinator_switch_refused`，`message` 给出原因。找不到 Worker 的 `404 not_found` 指明是 Worker。
+无效参数和空白正文返回 `400 invalid_request`。单条 Thread entry 不存在返回 `404 entry_not_found`。项目、Coordinator、块、Worker、会话或会话 item 不存在或归属不符时返回 `404 not_found`。已结束时写入返回 `409 coordinator_ended`，对 open 的 Coordinator 重开返回 `409 coordinator_not_ended`，Router 拒绝重试返回 `409 coordinator_retry_refused`。手动换 Worker 会话时，Worker 已归档或未开启 `full_context` 返回 `409 coordinator_switch_refused`，`message` 给出原因。找不到 Worker 的 `404 not_found` 指明是 Worker。
 
 发话、取消发送、打断和交回的下列 409 拒绝均发生在发设备命令之前，Thread 不写入这次操作的记录。
 
@@ -3405,9 +3488,9 @@ Coordinator 的列表、全貌、Thread 读接口、命令响应和 `coordinator
 - `key` 是 `S:<会话 ID>:<item ID>`，`from` 是 Worker 的名字，`session` 是 `{ worker, n, item, turn }`（第几条会话、哪个 item、第几个回合），`links` 是空的。
 - `seq` 是同一条会话、同一回合的 `worker.turn_end`。它紧跟在那条交回后面。Thread 上没有那一回合的交回时（还没结束，或中途停掉了）`seq` 是 `null`，按它自己的时间排：在第一条比它晚的条目后面，没有更晚的就在最前面（API 171）。
 - 那一回合只是用户和 Worker 直接谈时带 `viaSession: true`。
-- 只给用户的搜索。Router 和 advisor 的 `search` 工具没有这一种。
+- 只给用户的搜索。Router 和有完整上下文的 Worker 的 `search` 工具没有这一种。
 
-`hits` 从新到旧。Thread 条目的 `key` 是 `E:<seq>`。`before` 是取下一页的游标，原样传回来取更早的，没有更早的为 `null`。后面各页只看第一页时已有的条目，`totals` 也是（API 171），翻页时来了新的交回也不漏、不重复。有词时 `text` 从第一处命中前 20 个字起取 300 个字，没有词时取开头 300 个字，`cutStart`、`cutEnd` 说明两头有没有截掉。`hits[].hits` 是命中在 `text` 里的 `[起, 止)`，按 UTF-16 码元计，`hitCount` 是整条里的处数。`tool` 只有调用才有。`viaSession: true` 表示在 Worker 会话里直接谈的：用户在那里说的话，和只由这些话引起的回合结束。`files` 是用户的话带了几个附件。
+`hits` 从新到旧。Thread 条目的 `key` 是 `E:<seq>`。`before` 是取下一页的游标，原样传回来取更早的，没有更早的为 `null`。后面各页只看第一页时已有的条目，`totals` 也是（API 171），翻页时来了新的交回也不漏、不重复。有词时 `text` 从第一处命中前 20 个字起取 300 个字，没有词时取开头 300 个字，`cutStart`、`cutEnd` 说明两头有没有截掉。`hits[].hits` 是命中在 `text` 里的 `[起, 止)`，按 UTF-16 码元计，`hitCount` 是整条里的处数。`tool` 只有调用才有。`btw: true` 是顺便问的问题和对它的回答，问题（接着问的也算）进 `mine`。`viaSession: true` 表示在 Worker 会话里直接谈的：用户在那里说的话，和只由这些话引起的回合结束。`files` 是用户的话带了几个附件。
 
 ### Coordinator 的文件（API 92）
 
@@ -3429,7 +3512,7 @@ API 131 的 Artifact 编号按 Coordinator 和路径分配，跨 Worker 沿用�
 
 Server 启动时和此后每 24 小时检查一次。Coordinator 结束满 `VIBENCH_ARTIFACT_RETENTION_DAYS` 天（默认 60，0 关闭）后，清掉它所有版本的主文件和同组文件的内容，保留编号、记录和文件清单，写入 `clearedAt`。用户附件、Issue 文件和 Worker 设备上的原文件不受影响。重新打开停止计时，再次结束重新起算。已清理的内容无法恢复，同一路径再交时沿用编号、增加版本，旧版清理时间不变。
 
-读模型：全貌多 `artifacts`（各版按提交顺序，旧的在前：`n`、`version`（从 1 起）、`clearedAt`（清理时间，未清理为 `null`）、`title`、`worker`、`sessionNumber`、`turn`、`turnEndEntry`（回合没结束是 `null`）、`entry`（交它的 `worker.call`）、`path`、`name`、`mime`、`size`、`fileId`、`createdAt`、`files`）。`size` 是主文件大小，`files` 列出另带的文件（`path` 相对主文件目录、`fileId`、`name`、`mime`、`size`），旧版和单文件为 `[]`。存储统计将整组文件的字节及个数计入 Artifact。`questions[].materials` 是 Artifact 的 ID（按来源回合交的路径取提问时最新的一版，显式链接的回合即使没有正文也保留提交。题目、影响、选项名称和说明中指定了版本的路径以指定的为准，写了多个版本就都保留。只在 Worker 或 Router 回复正文中提到的编号不计入）；`tasks[].evidence` 是认可它的那条 Worker 回复交的 Artifact，用户认可的是用户给过 LGTM 的那几份。Thread 的 entry：`placement.held`、`heldDetail`（`retrying`、`attachments_failed` 或 `worker_archived`，带 `code`、`at`，重试时另带 `tries`；`cancelled` 只带 `at`）；带附件的 `user.message` 在顶层有 `attachments`（`fileId`、`name`、`mime`、`size`、`width`、`height`、`delivered`），`content.attachments` 只是 ID；`worker.turn_end` 的 `content.artifacts` 是这一回合按路径保留最后一版、按提交顺序排列的 `{ id, title, path, files? }`（`files` 是另带的文件数，单文件省略），顶层有 `replyFiles`（`{ n, path, name, artifact, artifactVersion }`，后两个字段指回合结束前该路径的最新版，无提交时都为 `null`，查到是文件的才有）和 `replyFilesChecked`。回复的路径还没查完时 `stableSeq` 停在它前面。类型存法：附件沿用上传时认的。同组文件的 CSS 和 JS 分别用 `text/css`、`text/javascript`，供页面直接加载。其余 Artifact 文件先按内容认图片，再按扩展名（`FILE_TYPES`，另加 `.diff`、`.patch` 的 `text/x-diff` 和常见代码、配置后缀的 `text/plain`，只对 Coordinator 的文件），都不认得是 `application/octet-stream`。
+读模型：全貌多 `artifacts`（各版按提交顺序，旧的在前：`n`、`version`（从 1 起）、`clearedAt`（清理时间，未清理为 `null`）、`title`、`worker`、`sessionNumber`、`turn`、`turnEndEntry`（回合没结束是 `null`）、`entry`（交它的 `worker.call`）、`path`、`name`、`mime`、`size`、`fileId`、`createdAt`、`files`）。`size` 是主文件大小，`files` 列出另带的文件（`path` 相对主文件目录、`fileId`、`name`、`mime`、`size`），旧版和单文件为 `[]`。存储统计将整组文件的字节及个数计入 Artifact。`questions[].materials` 是 Artifact 的 ID（按来源回合交的路径取提问时最新的一版，显式链接的回合即使没有正文也保留提交。题目、影响、选项名称和说明中指定了版本的路径以指定的为准，写了多个版本就都保留。只在 Worker 或 Router 回复正文中提到的编号不计入）；`tasks[].evidence` 是认可它的那条 Worker 回复交的 Artifact，用户认可的是用户给过 LGTM 或点过已读的那几份。Thread 的 entry：`placement.held`、`heldDetail`（`retrying`、`attachments_failed` 或 `worker_archived`，带 `code`、`at`，重试时另带 `tries`；`cancelled` 只带 `at`）；带附件的 `user.message` 在顶层有 `attachments`（`fileId`、`name`、`mime`、`size`、`width`、`height`、`delivered`），`content.attachments` 只是 ID；`worker.turn_end` 的 `content.artifacts` 是这一回合按路径保留最后一版、按提交顺序排列的 `{ id, title, path, files? }`（`files` 是另带的文件数，单文件省略），顶层有 `replyFiles`（`{ n, path, name, artifact, artifactVersion }`，后两个字段指回合结束前该路径的最新版，无提交时都为 `null`，查到是文件的才有）和 `replyFilesChecked`。回复的路径还没查完时 `stableSeq` 停在它前面。类型存法：附件沿用上传时认的。同组文件的 CSS 和 JS 分别用 `text/css`、`text/javascript`，供页面直接加载。其余 Artifact 文件先按内容认图片，再按扩展名（`FILE_TYPES`，另加 `.diff`、`.patch` 的 `text/x-diff` 和常见代码、配置后缀的 `text/plain`，只对 Coordinator 的文件），都不认得是 `application/octet-stream`。
 
 ### 检查上下文（API 157）
 
@@ -3465,7 +3548,7 @@ Router 和 Worker 从本机主端口发 `POST /mcp/:coordinatorId/router` 和 `P
 
 `open_worker` 需要永久名字和非空白的第一段话（引用了条目时可以留空），可带已有的 Task，或用 `new_task_title` 和 `new_task_content` 一并新建，可附 `new_task_parent`、`new_task_depends_on`、`new_task_quote`。拒绝未知参数（包括旧的 `new_task` 对象），标题和正文必须成对给出。Thread 里存的参数中，`quote` 已展开进 `message`，`new_task` 建出的编号写在 `task`。归档会使 `doing` 或 `submitted` 的 Task 失去最后一位 active 实施者时，`archive_worker` 返回工具级拒绝。实施者按 role 计算，排除 `verify` 和 `review`。
 
-Router 和所有 Worker（含 advisor）都能读取本项目的 Issue、写评论、主动创建 Issue 和修改状态。Server 以 Coordinator 的项目 ID 和序号定位，其他项目独有的序号和不存在的序号同样回答本项目没有该 Issue，均不向设备发命令。Router 成功读取时只记录调用参数和返回的编号（`links` 和 `returned` 中的 `#N`），列出 Issue 时两处均为空数组。Worker 读取不记 Thread。
+Router 和所有 Worker都能读取本项目的 Issue、写评论、主动创建 Issue 和修改状态。Server 以 Coordinator 的项目 ID 和序号定位，其他项目独有的序号和不存在的序号同样回答本项目没有该 Issue，均不向设备发命令。Router 成功读取时只记录调用参数和返回的编号（`links` 和 `returned` 中的 `#N`），列出 Issue 时两处均为空数组。Worker 读取不记 Thread。
 
 | MCP 工具 | 参数 | 结果 |
 |---|---|---|
@@ -3497,7 +3580,9 @@ Deck 同时订阅 `deck.changed`、`issue.updated`、`issue.activity.updated` �
 | type | 内容 | 何时 |
 |---|---|---|
 | `ready` | `{ versions: VersionInfo, streamId: string }` | 连接建立的第一条消息，先于订阅产生的任何业务事件。`streamId`（API 91）指这一条连接，换订阅时用；浏览器自己重连是另一条连接，给新的 `streamId`。 |
-| `deck.changed` | `{ projectId, issueIds?, coordinatorId? }` | 成功提交后广播。添加项目只带项目，创建、续发和修改 Coordinator 带其 ID，开工、结束及重开还带全部关联的 Issue ID（可为空数组）。Deck 修改 Issue 或 MCP 写入时带涉及的 Issue ID。拒绝、回滚、重复设置和个人已读不发。 |
+| `deck.changed` | `{ projectId, issueIds?, coordinatorId? }` | 成功提交后广播。添加项目只带项目，创建、续发和修改 Coordinator 带其 ID，开工、结束及重开还带全部关联的 Issue ID（可为空数组）。Deck 修改 Issue 或 MCP 写入时带涉及的 Issue ID。拒绝、回滚、重复设置不发。个人已读不发，除非读到了最后一次做完的回复（API 227），只发给这个账号的连接。 |
+| `deck.layout.updated` | `{ layout }` | 固定的 Coordinator 或项目的先后保存了（API 227）。`layout` 与 `GET /api/deck/layout` 的响应相同，是整份；只发给这个账号的连接。页面重连时重新读取。 |
+| `deck.start_settings.updated` | `{ settings }` | 自动填日期的设置已保存（API 229）。`settings` 与 `GET /api/deck/start-settings` 的响应相同，只发给这个账号的连接。 |
 | `device.updated` | `{ device }` | Dispatcher 上线、离线，设备属性、检查结果、Agent 快照或额度变化。`device` 是列表的结构，带 `agents`。 |
 | `herdr.updated` | `{ device: HerdrDeviceView }` | herdr 快照、启用情况或设备在线情况变化；包含这台设备的整份目录和递增 revision。移除设备只发 device.updated。 |
 | `update.changed` | `{}` | 更新的状态变了，重新 `GET /api/update`（API 197，见「稳定版更新」）。 |
@@ -3684,7 +3769,9 @@ Claude 的会话 rateLimit 和设备额度共用原生解析。为保持 KI-84 �
 
 ### 设备升级视图
 
-设备列表、详情及 device.updated 的 Device.upgrade 为 null，或 { state: 'upgrading' | 'incomplete', from: string, since: ISO时间 }。from 是第一次不匹配 hello 的 Dispatcher 版本（缺失时用其协议版本文本），since 是首次拒绝时间；重复拒绝不重置。autoUpdate=false 时立即为 incomplete，要按原来的方式手动更新；autoUpdate=true 时先为 upgrading，达到 10 分钟仍无兼容 hello 为 incomplete，要重跑安装命令。兼容 hello 清零。状态按读取时计算，到了 10 分钟也不推送，只等 device.updated 看不到超时（页面的做法见 `kb/docs/web/devices-and-worktrees.md`「设备页」）。
+设备列表、详情及 device.updated 的 Device.upgrade 为 null，或 { state: 'upgrading' | 'incomplete', from: string, since: ISO时间, downloadFailed: 'direct' 或 'proxy' 或 null }。from 是第一次不匹配 hello 的 Dispatcher 版本（缺失时用其协议版本文本），since 是首次拒绝时间；重复拒绝不重置。autoUpdate=false 时立即为 incomplete，要按原来的方式手动更新；autoUpdate=true 时先为 upgrading，达到 10 分钟仍无兼容 hello 为 incomplete，要重跑安装命令。兼容 hello 清零。状态按读取时计算，到了 10 分钟也不推送，只等 device.updated 看不到超时（页面的做法见 `kb/docs/web/devices-and-worktrees.md`「设备页」）。
+
+API 222 起，`Device.updateProxyAllowed` 是这台设备的长期许可，默认 false。可离线修改，重连不影响，移除时清除。重复提交相同许可不重置时间也不单独推送。兼容 hello 清空本次升级状态。版本不符时收到的 `downloadFailed` 立即使状态变为 incomplete，不等 10 分钟。唯一例外是自动升级且直连失败（direct）、已允许、有代理，升级开始与允许中较晚的时间起 10 分钟内仍为 upgrading。借用也失败（proxy）后，后续直连失败不覆盖它，取消许可则回到 direct。握手缺少该字段不清除已知失败。列表、详情和 device.updated 的含义相同。
 
 GET /dispatcher/install.sh 返回 text/x-shellscript，Cache-Control: no-store。脚本先检查系统，不满足时以 1 退出，什么都不下载、不建目录：Mac 要 macOS 15 以上（读不出系统版本也算不满足），Intel 的还要主机有这个平台的程序，Rosetta 终端（`sysctl.proc_translated` 是 1）按 Apple Silicon 装；Linux 要普通用户（root 时打印怎么建一个用户）、内核 5.1 以上、glibc、需要的工具、systemd 240 以上并且这个用户的服务能用，还要主机有这个平台的程序（`--cli-only` 不查 systemd）。它接受一个配对码位置参数，下载并校验 Dispatcher 和 Agent 的命令行 `vibench`，安装后依次 pair 和 service install；连续 30 秒没有收到数据、跳转到不是 HTTPS 的地址（回环地址除外）都算下载失败；参数是 `--cli-only` 时只装命令行，给已经配对的设备补装（见"Agent 命令行"里的"CLI 的下载和安装"）。全部装在 Vibench 根目录下：执行脚本的环境里有 `VIBENCH_HOME` 就用它（绝对路径，或 `~/` 开头、按 HOME 展开），没有就是 `$HOME/.vibench`；两个二进制在它的 `bin/` 下，pair 和 service install 的环境里带 `VIBENCH_HOME=<根目录>`，结尾提示的日志在 `<根目录>/logs/`。`VIBENCH_HOME` 是别的写法（相对路径、单独的 `~`、`~user/…`）时，脚本在下载和建目录之前报错退出。脚本在用户的终端里运行，Server 不知道那台设备的根目录，所以由环境变量决定，不由 Server 填。没有登录 cookie 也可访问，但配对仍要有效码。操作说明见 [多设备接入](multi-device.md)。
 

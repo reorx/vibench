@@ -6,10 +6,9 @@ import {
   type ThreadEntry,
   type ThreadOf,
 } from '@vibench/prompts';
-import { and, asc, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { displayArtifact } from '../components/artifacts.ts';
 import { localTime } from '../components/recap.ts';
-import { listedTo } from '../entries.ts';
 import { entryId } from '../entry-id.ts';
 import type { Tx } from '../host.ts';
 import { type CoordinatorRow, crdEntries } from '../schema.ts';
@@ -104,22 +103,13 @@ export function composeHits(
     context: number;
     result: ThreadSearchResult;
     /** What a list of this Thread goes through, before the call that searches. */
-    beforeSeq?: number;
+    listed: number[];
     limit: number;
   },
 ): Composed {
-  const { coordinatorId, of, context, result, beforeSeq, limit } = input;
+  const { coordinatorId, of, context, result, listed, limit } = input;
   const hits = new Map(result.hits.map((hit) => [hit.entry.seq, hitLine(hit)]));
   const latest = [...hits.keys()];
-  const listed = context
-    ? tx
-        .select({ seq: crdEntries.seq })
-        .from(crdEntries)
-        .where(listedTo(of.reader, coordinatorId, beforeSeq))
-        .orderBy(asc(crdEntries.seq))
-        .all()
-        .map((row) => row.seq)
-    : [];
   const around = new Map<number, ThreadEntry>();
   const page = (count: number) => {
     const kept = new Set(latest.slice(0, count));

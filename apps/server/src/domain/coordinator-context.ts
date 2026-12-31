@@ -7,6 +7,7 @@ import {
   crdRouterSessions as routers,
   crdWorkerSessions as workers,
   crdWorkers,
+  crdQuestions,
   crdEntries as entries,
   OWNER,
 } from '@vibench/coordinator';
@@ -45,6 +46,24 @@ type PageOptions = {
   briefOnly?: boolean;
 };
 const unavailable = () => notFound('会话记录');
+
+/** The transcript and tool arguments can repeat every answer in a group. Hide the session until all are public. */
+export function blindSession(db: Db, sid: string) {
+  const q = crdQuestions;
+  return !!db
+    .select({ n: q.n })
+    .from(workers)
+    .innerJoin(q, eq(q.coordinatorId, workers.coordinatorId))
+    .where(
+      and(
+        eq(workers.sessionId, sid),
+        eq(q.status, 'open'),
+        sql`json_extract(${q.deputy}, '$.sessionId') = ${sid} and json_extract(${q.deputy}, '$.shownAt') is null`,
+      ),
+    )
+    .limit(1)
+    .get();
+}
 const bad = () => invalidRequest('读取位置无效，请刷新');
 const size = 32;
 
@@ -191,7 +210,7 @@ export function contextReader(
       .where(and(eq(sessions.id, sid), eq(sessions.owner, OWNER), eq(sessions.deviceId, device)))
       .get();
     const link = db.select().from(asReplicaSync).where(eq(asReplicaSync.sessionId, sid)).get();
-    if (!(r || w) || !s || (link && link.deviceId !== device)) throw unavailable();
+    if (!(r || w) || !s || (link && link.deviceId !== device) || (w && blindSession(db, sid))) throw unavailable();
     return { s, r };
   }
   function directory(): ContextDirectory {

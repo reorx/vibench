@@ -1,4 +1,9 @@
 import { expect, it, onTestFinished } from '@vibench/test-kit';
+import { crdCoordinators as c } from '@vibench/coordinator';
+import { eq } from 'drizzle-orm';
+import * as fc from 'fast-check';
+import { users } from '../src/db/schema.ts';
+import { numberedTitle } from '../src/domain/deck/start.ts';
 import { coordinatorProject, started } from './support/coordinator.ts';
 import { createIssue, createProject, getIssue, startTestServer } from './support/harness.ts';
 import { startedBy } from './support/engine.ts';
@@ -8,6 +13,109 @@ const root = '/api/deck';
 const issuePath = (id: string) => root + '/issues/' + id;
 const invalid = { status: 400, body: { error: { code: 'invalid_request' } } };
 const conflict = { status: 409, body: { error: { code: 'issue_edit_conflict' } } };
+
+it('开工按项目给日期编号，结束的计入，改名留下的缺口不补，去年结束的不计', async () => {
+  const { server, project } = await coordinatorProject();
+  const {
+    api,
+    runtime: { db },
+  } = server;
+  const other = await createProject(server, '/projects/other');
+  const start = async (title = '12-30', projectId = project.id) => {
+    const response = await api.post(root + '/start', { projectId, issueIds: [], title, text: 'go' });
+    expect(response.status).toBe(201);
+    return response.body.coordinator.summary;
+  };
+  const first = await start(' 12-30 ');
+  expect(first.title).toBe('12-30');
+  expect((await api.post('/api/coordinators/' + first.id + '/end', {})).status).toBe(200);
+  expect((await start()).title).toBe('12-30-1');
+  const third = await start();
+  expect(third.title).toBe('12-30-2');
+  expect((await start('12-30', other.id)).title).toBe('12-30');
+  expect((await api.patch('/api/coordinators/' + third.id, { title: '修登录' })).status).toBe(200);
+  expect((await start('修登录')).title).toBe('修登录');
+  expect((await start()).title).toBe('12-30-2');
+  db.update(c).set({ createdAt: '2020-12-30T00:00:00.000Z' }).where(eq(c.id, first.id)).run();
+  expect((await start()).title).toBe('12-30-3');
+  const old = await start('01-01');
+  expect((await api.post('/api/coordinators/' + old.id + '/end', {})).status).toBe(200);
+  db.update(c).set({ createdAt: '2020-01-01T00:00:00.000Z' }).where(eq(c.id, old.id)).run();
+  expect((await start('01-01')).title).toBe('01-01');
+});
+
+it('任意次开工、改名、结束后，日期序号始终超过在册的最大值', async () => {
+  const { server, project } = await coordinatorProject();
+  const { db } = server.runtime;
+  await server.api.post('/api/coordinators', { projectId: project.id });
+  const template = db.select().from(c).get()!;
+  const step = fc.record({ action: fc.constantFrom('start', 'rename', 'end'), index: fc.nat(15) });
+  fc.assert(
+    fc.property(fc.array(step, { minLength: 5, maxLength: 24 }), (steps) => {
+      db.transaction((tx) => {
+        const titles = new Map<string, number>();
+        for (const { action, index } of steps) {
+          const id = 'test-' + index;
+          if (action === 'end') tx.update(c).set({ status: 'ended' }).where(eq(c.id, id)).run();
+          else if (action === 'rename') {
+            tx.update(c).set({ title: '修登录' }).where(eq(c.id, id)).run();
+            titles.delete(id);
+          } else if (!titles.has(id)) {
+            const n = Math.max(-1, ...titles.values()) + 1;
+            const title = numberedTitle(tx, project.id, '12-30', server.clock.now());
+            expect(title).toBe(n ? '12-30-' + n : '12-30');
+            tx.insert(c)
+              .values({ ...template, id, title })
+              .onConflictDoUpdate({ target: c.id, set: { title } })
+              .run();
+            titles.set(id, n);
+          }
+        }
+        tx.delete(c).where(eq(c.hostTag, project.id)).run();
+      });
+    }),
+    { seed: 1230, numRuns: 25 },
+  );
+});
+
+it('带一个 Issue 可以指定名称，首次 Status 不能覆盖；没指定沿用 Issue 标题', async () => {
+  const { server, project, dispatcher, coordinators } = await coordinatorProject();
+  const issue = await createIssue(server, project.id);
+  const input = { projectId: project.id, issueIds: [issue.id], text: '' };
+  const named = await server.api.post(root + '/start', { ...input, title: '修登录' });
+  const coordinatorId = named.body.coordinator.summary.id;
+  const sessionId = (await dispatcher.waitForCommand('session.start')).payload.sessionId;
+  await started(dispatcher, sessionId);
+  await dispatcher.waitForCommand('session.send');
+  const status = { title: '另一件事', goal: 'plan', summary: 'plan', next: 'plan' };
+  expect(coordinators.callTool({ coordinatorId, sessionId }, 'write_status', status).ok).toBe(true);
+  expect(coordinators.get(coordinatorId)?.title).toBe('修登录');
+  const fallback = await server.api.post(root + '/start', input);
+  expect(fallback.body.coordinator.summary.title).toBe(issue.title);
+});
+
+it('自动填日期默认开，保存只推给自己的连接', async () => {
+  const {
+    api,
+    runtime: { db, bus },
+  } = await startTestServer();
+  const path = root + '/start-settings';
+  const mine = db.select().from(users).get()!;
+  db.insert(users)
+    .values({ ...mine, id: 'other', username: 'other' })
+    .run();
+  const own: unknown[] = [];
+  const others: unknown[] = [];
+  bus.subscribe((event) => own.push(event), mine.id);
+  bus.subscribe((event) => others.push(event), 'other');
+  expect((await api.get(path)).body).toEqual({ dateName: true });
+  expect(await api.put(path, { dateName: 'on' })).toMatchObject(invalid);
+  const settings = { dateName: false };
+  expect((await api.put(path, settings)).body).toEqual(settings);
+  expect((await api.get(path)).body).toEqual(settings);
+  expect(own).toEqual([{ type: 'deck.start_settings.updated', settings }]);
+  expect(others).toEqual([]);
+});
 
 it('旧编辑从打开时的版本保存，抽屉和保存接启动双向拦截过期输入', async () => {
   const { server, project, dispatcher } = await coordinatorProject();
@@ -47,6 +155,9 @@ it('严格校验各层键、模型、开关、附件和字段，拒绝时没有�
   const model = { agent: 'claude', model: 'claude-sonnet-5-5', effort: null };
   for (const fields of [
     { text: '  ' },
+    { title: ' ' },
+    { title: 'a\u2028b' },
+    { title: '🚀'.repeat(81) },
     { features: { notify_router: 'false' } },
     { features: { unknown: true } },
     { by: 'user' },

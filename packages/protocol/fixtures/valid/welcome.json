@@ -1,6 +1,6 @@
 {
   "kind": "welcome",
-  "protocolVersion": 58,
+  "protocolVersion": 59,
   "serverTime": "2026-09-28T10:15:30.123Z",
   "sync": [],
   "sessionsConfig": {

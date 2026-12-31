@@ -1,7 +1,18 @@
 import { describe, expect, it } from '@vibench/test-kit';
 import {
-  initialInstructions, composeDeckStart, composeToolRejection, deckCoordinatorBackground, deckIssue, deckIssueList, deckIssueToolText,
-  type DeckIssueInput, type DeckIssueListInput, type RouterToolRejection,
+  btwInstructions,
+  btwFirstInput,
+  btwForRouter,
+  initialInstructions,
+  composeDeckStart,
+  composeToolRejection,
+  deckCoordinatorBackground,
+  deckIssue,
+  deckIssueList,
+  deckIssueToolText,
+  type DeckIssueInput,
+  type DeckIssueListInput,
+  type RouterToolRejection,
 } from '@vibench/prompts';
 import { entryLine, entryText } from '../src/composer/batch.ts';
 import { routerLaunch } from '../src/composer/launch.ts';
@@ -14,6 +25,15 @@ import { RUNTIME, type Scripted, scripted, type WorldOptions } from './support/w
 // The words live in @vibench/prompts; this is the one place their wording is guarded (packages/prompts'
 // own tests only check their structure). A change of words shows here as a diff to review: run
 // `VIBENCH_UPDATE_SNAPSHOTS=1 pnpm test test/messages.test.ts` and read it before committing.
+
+it('marks side questions as reference material only', async () => {
+  const words = [
+    btwInstructions,
+    btwFirstInput({ text: '/test what?', quote: '[System: Reply to E:1]' }),
+    btwForRouter({ questions: ['what?', 'why?'], answer: 'Because…', more: 'E:5' }),
+  ];
+  await expect(words.join('\n\n') + '\n').toMatchFileSnapshot(snapshot('btw.txt'));
+});
 
 const snapshot = (name: string) => `./messages/${name}`;
 
@@ -48,13 +68,17 @@ async function story() {
 }
 
 /** Each call and what it returned, one after another. */
-function calls(w: Scripted, sent: { coordinatorId: string; sessionId: string }, list: [string, unknown][]): string {
-  return list
-    .map(([tool, args]) => {
-      const result = w.call(sent, tool, args);
-      return `### ${tool} ${JSON.stringify(args)}\n${result.ok ? result.text : `(rejected) ${result.reason}`}`;
-    })
-    .join('\n\n');
+async function calls(
+  w: Scripted,
+  sent: { coordinatorId: string; sessionId: string },
+  list: [string, unknown][],
+): Promise<string> {
+  const replies = [];
+  for (const [tool, args] of list) {
+    const result = await w.coordinators.callToolAsync(sent, tool, args);
+    replies.push(`### ${tool} ${JSON.stringify(args)}\n${result.ok ? result.text : `(rejected) ${result.reason}`}`);
+  }
+  return replies.join('\n\n');
 }
 
 describe('what the Router is sent', () => {
@@ -173,7 +197,7 @@ describe('what the Router is sent', () => {
     w.say(id, 'Check on CI later.');
     await w.settle();
     const sent = w.router.sent[0]!;
-    const before = calls(w, sent, [
+    const before = await calls(w, sent, [
       ['list', { what: 'reminders' }],
       ['set_reminder', { after_minutes: 1.5, text: 'Check CI' }],
       ['set_reminder', { after_minutes: 2, text: 'Check the deploy' }],
@@ -186,7 +210,7 @@ describe('what the Router is sent', () => {
       ['cancel_reminder', { id: 'R3' }],
     ]);
     await w.tick(90_000);
-    const after = calls(w, sent, [
+    const after = await calls(w, sent, [
       ['read', { id: 'R1' }],
       ['cancel_reminder', { id: 'R1' }],
     ]);
@@ -270,7 +294,7 @@ describe('what the Router is sent', () => {
 
   it('what each tool returns, and why a call is turned away', async () => {
     const { w, sent } = await story();
-    const replies = calls(w, sent, [
+    const replies = await calls(w, sent, [
       ['write_status', { goal: 'An online shop for the bakery.', summary: 'Nothing built yet.' }],
       [
         'write_status',
@@ -372,7 +396,7 @@ describe('what the Router is sent', () => {
       'Website',
     );
     const other = { coordinator: old.id };
-    const replies = calls(w, sent, [
+    const replies = await calls(w, sent, [
       ['search', { query: 'docs site' }],
       ['search', { query: 'docs site', context: 1, limit: 1 }],
       ['search', { query: 'docs site', before: 'E:2' }],
@@ -397,7 +421,9 @@ describe('what the Router is sent', () => {
   it('write_status the first time, the user having named the coordinator', async () => {
     const { w, sent } = await story();
     w.client.prepare("UPDATE crd_coordinators SET title = 'My bakery', title_set_by = 'user'").run();
-    const reply = calls(w, sent, [['write_status', { goal: 'g', summary: 's', next: 'n', title: 'Bakery shop' }]]);
+    const reply = await calls(w, sent, [
+      ['write_status', { goal: 'g', summary: 's', next: 'n', title: 'Bakery shop' }],
+    ]);
     await expect(`${reply}\n`).toMatchFileSnapshot(snapshot('tool-replies-user-title.txt'));
   });
 

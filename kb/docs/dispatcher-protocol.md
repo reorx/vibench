@@ -1,6 +1,6 @@
 ---
 created: 2026-09-28
-updated: 2026-12-26
+updated: 2026-12-29
 tags:
   - protocol
   - server
@@ -42,6 +42,12 @@ Dispatcher 主动连接 Server 的 WebSocket 地址 `/dispatcher/ws`。消息是
 
 线上没有 `session.*` 命令、`event` 和 `ack`：它们在 B10 删了（见「协议 v29」）。设备自己的 runner 调 Agent 驱动用的 `session.start` 一族和驱动产生的 `session.*` 事件还在，是设备内部的调用和事件，见「设备本地的调用和事件」。
 
+
+## 协议 v59：设备重启后只提醒重发未确认的 Codex 指令
+
+Codex 主线程的 `item/completed` 带有回合号和 `userMessage.clientId` 时，设备把这条输入记为已进对话历史。进程在回合中途结束，`ended.lastEnd.inHistory` 会列出这些尚未归属回合的输入。恢复时，Router 只收到其余输入的重发提醒。仅有 `item/started`、缺少编号或来自子线程的消息都不能确认。
+
+消息结构不变。按 D26 升版本，让子设备一起更新这条判断。
 
 ## 协议 v58：Pi，改已有的文件
 
@@ -421,7 +427,7 @@ B10 把这些从协议里拿走了，设备上的会话包还在用：会话包�
 
 ## 协议 v24：只读加 Bash 再加 Write
 
-`builtinTools` 多一个取值 `read_bash_write`：`read_bash` 的四个工具再加 `Write`，给要写 plan 的 `advisor`（D300）。写到哪里由提示词约定（Coordinator 在设备上的 `plans/` 目录），Dispatcher 不限制路径：它本来就有 Bash。示例见 `fixtures/valid/command.session.start.read-bash-write.json`。旧的 Dispatcher 会拒绝这个取值，所以升了版本。
+`builtinTools` 多一个取值 `read_bash_write`：`read_bash` 的四个工具再加 `Write`，给需要写长答复且有专用目录的只读 Worker（D300）。写到哪里由提示词约定（Coordinator 在设备上的 `plans/` 目录），Dispatcher 不限制路径：它本来就有 Bash。示例见 `fixtures/valid/command.session.start.read-bash-write.json`。旧的 Dispatcher 会拒绝这个取值，所以升了版本。
 
 ## 协议 v23：启动会话的选项、输入的 ID、MCP 服务的状态
 
@@ -699,6 +705,7 @@ v9 为 `session.start` 加了可选的 `env`：Server 交给 Agent 进程的环�
 - **只能是 `VIBENCH_` 开头的名字**（`^VIBENCH_[A-Z_]+$`），值是字符串。有别的名字（`PATH`、`HTTP_PROXY`、`NODE_OPTIONS`、小写的 `vibench_url` 等）时整条命令不合协议，Dispatcher 返回 `invalid_command`，不启动 Agent。所以 Server 不能借 env 改掉 PATH、Claude 的代理或 Dispatcher 设的其他变量。
 - **加在 Dispatcher 自己的环境上，但先去掉其中全部的 `VIBENCH_*`**：
   - Dispatcher 启动的每个 claude、codex 进程（会话和探测）都用 `apps/dispatcher/src/agents/environment.ts` 的 `agentEnvironment` 组装环境：Dispatcher 自己的环境去掉所有 `VIBENCH_` 开头的变量，再加 env。PATH、HOME 等照旧继承。
+  - 四种 Agent 还会在设备上补齐终端里的路径和语言设置。缺少的变量只给名字，放在 `VIBENCH_TERMINAL_ONLY` 里（Codex 省略）。这些变量不经协议传递，见[会话里的终端变量](dispatcher-internals.md#会话里的终端变量)。
   - 原因：这些变量是给 Dispatcher 自己的配置。dev、stack 和 e2e 通过环境变量交给 Dispatcher 的 `VIBENCH_DISPATCHER_TOKEN` 就是 Server 的 `dispatcherSecret`，拿到它就能推出任何一条会话的 CLI 凭据。在一条 Vibench 会话里启动的另一套 Dispatcher，还会带着外层会话的 `VIBENCH_SESSION` 和 `VIBENCH_SESSION_AUTH`。所以 Agent 看到的 `VIBENCH_*` 正好是 env 带来的那些，不带 env 时一个也没有。
   - Claude：合并进 SDK 的 `env`，然后才由 `claudeEnvironment` 设代理变量，所以 env 盖不掉代理（Dispatcher 内部即使拿到代理变量也一样，见 [Claude 安全调用](claude-safety.md)）。Bash 等工具的子进程继承 claude 的环境。
   - Codex：每个会话的 app-server 进程在 `spawn` 时合并进去。shell 工具拿到的环境再按用户的 `shell_environment_policy` 处理：默认不过滤，配了 `inherit = core`、`include_only` 或 `ignore_default_excludes = false` 时这些变量可能被滤掉，由 CLI 在读不到变量时说明。
@@ -715,8 +722,8 @@ v8 重写了从未被 Server 用过的 `worktree.create`、`worktree.remove`，�
 | 命令 | payload | result |
 |---|---|---|
 | `worktree.create` | `{ repoPath, branch, mode: 'new' \| 'restore', base?, path? }` | `{ path, branch, target, baseCommit, createdBranch }` |
-| `worktree.status` | `{ repoPath, path, branch, target }` | `WorktreeObservation`：`{ exists, branchExists, head, ahead, behind, mergeBase, dirty, wouldConflict, integrated }`（`mergeBase` 自 v19） |
-| `worktree.remove` | `{ repoPath, path, branch, target, force?, deleteMergedBranch, preserveTmpTo? }` | `{ branchDeleted, preserved }` |
+| `worktree.status` | `{ repoPath, path, branch, target, checkOccupancy? }` | `WorktreeObservation`：`{ exists, branchExists, head, ahead, behind, mergeBase, dirty, wouldConflict, integrated, occupied? }`（`mergeBase` 自 v19） |
+| `worktree.remove` | `{ repoPath, path, branch, target, force?, deleteMergedBranch, preserveTmpTo?, unlessOccupied?, requireMerged? }` | `{ branchDeleted, preserved }` |
 | `worktree.fast_forward`（v19） | `{ repoPath, path, branch, target }` | `{ before, head, commits }` |
 
 `worktree.create`：
@@ -732,6 +739,8 @@ v8 重写了从未被 Server 用过的 `worktree.create`、`worktree.remove`，�
 
 `worktree.status`（只读）：
 
+回收预览显式传 `checkOccupancy`，核对目录与检出分支，跳过写合并对象的 `merge-tree`（`wouldConflict` 为 null）。传 true 时返回 `occupied`，空闲为 null，占用时给进程号和程序名，检查失败给原因。
+
 - `exists`：`path` 是目录，并且是这个仓库的 worktree 根目录（`rev-parse --show-toplevel` 和 `--git-common-dir` 都对得上）。普通目录、仓库的子目录、别的仓库都算 false。
 - `dirty`：worktree 里 `git status --porcelain` 的条目数（重命名算一条），包括未跟踪的文件，不包括被忽略的文件。目录不存在时为 null。
 - 分支相关的字段在任务分支和目标分支都存在时有值，**与目录在不在无关**；两个分支有一个不存在，下面这些都为 null，命令照常成功（`branchExists` 仍如实报告任务分支）：
@@ -743,6 +752,8 @@ v8 重写了从未被 Server 用过的 `worktree.create`、`worktree.remove`，�
 - 结果里没有查看时间，由 Server 收到结果时记录（`checkedAt`）。
 
 `worktree.remove`：
+
+定期回收和命令行清理传 `requireMerged`，设备在复制 `tmp/` 前后复查分支和合入，未合入报 `worktree_unmerged`。未满长时限还传 `unlessOccupied`，检查改动后、复制前用 macOS `lsof` 或 Linux `/proc` 查进程工作目录，含子目录。占用或无法确认时拒绝，报 `worktree_occupied`，`detail` 带原因。旧设备会忽略这些可选字段。若目录还在、设备没有返回 `occupied`，自动和手动清理都等到原有的长时限。
 
 1. `path` 上有东西但不是这个仓库的 worktree：报 `path_occupied`，不复制、不删除。
 2. 目录存在且没有 `force`：有未提交的改动（同 `dirty`）报 `worktree_dirty`，`detail` 是 `git status --porcelain` 的前 20 行，`tmp/` 也不复制。
@@ -1100,9 +1111,9 @@ Server 在发授权前保存 revoking 清理意图，只有成功回执后变 au
 
 ## 版本预检与自动升级
 
-Server 在当前 hello 结构校验之前读取 JSON 的 kind 和整数 protocolVersion，因此旧结构仍能收到 4426。关闭原因固定为 `server speaks protocol version <整数>`。写入升级记录前仍校验设备凭据与 id 归属、移除状态；只更新已登记设备，不靠未校验的旧 hello 创建设备。重复 hello 不走升级路径。
+Server 在当前 hello 结构校验之前读取 JSON 的 kind 和整数 protocolVersion，因此旧结构仍能收到 4426。关闭原因是 `server speaks protocol version <整数>`。只有 hello.dispatcher 带 `downloadFailed`（直连失败 `direct` 或借用失败 `proxy`）且主机上已允许这台设备借用 Claude 代理，才追加 `; claude_proxy allowed`。该字段在版本检查前读取，形式固定，双方共用 `versionMismatchReason` 和 `parseVersionMismatch`。旧设备得到原文，新设备连旧主机时没有许可。预检只接受 `claudeProxy` 的 HTTP(S) origin 或 `none`。写入升级记录前仍校验设备凭据与 id 归属、移除状态；只更新已登记设备，不靠未校验的旧 hello 创建设备。重复 hello 不走升级路径。
 
-自动升级只在 auto_update=true 且运行编译产物时启用。Dispatcher 从自身 server_url 对应的 /dispatcher/download/<平台> 下载（平台名是 Node 的 `platform`-`arch`，名单是 `@vibench/protocol` 的 `DEVICE_PLATFORMS`：`darwin-arm64`、`darwin-x64`、`linux-x64`、`linux-arm64`），响应协议头必须与关闭原因的期望版本相同，SHA-256 必须与内容相同。Server 可以回跳转（稳定版主机上别的平台的程序在 GitHub Release）：版本、协议和 SHA-256 只认 Server 自己那次回答的头，跳转目标给的同名头不算；每一跳都要是 HTTPS（回环地址可以用 HTTP），最多 5 跳。连续 30 秒没有收到数据就算失败。校验后在 execPath 同目录写临时文件、chmod 0700、rename 原子替换；停止持有的 Agent 后以非零退出，launchd（Linux 上是 systemd）再启动。下载、校验或替换失败保留旧产物，state_dir/self-update-backoff.json 限制 10 分钟内不再下载，包括进程重启。源码模式不替换 Bun 可执行文件。
+自动升级只在 auto_update=true 且运行编译产物时启用。Dispatcher 从自身 server_url 对应的 /dispatcher/download/<平台> 下载（平台名是 Node 的 `platform`-`arch`，名单是 `@vibench/protocol` 的 `DEVICE_PLATFORMS`：`darwin-arm64`、`darwin-x64`、`linux-x64`、`linux-arm64`），响应协议头必须与关闭原因的期望版本相同，SHA-256 必须与内容相同。Server 可以回跳转（稳定版主机上别的平台的程序在 GitHub Release）：版本、协议和 SHA-256 只认 Server 自己那次回答的头，跳转目标给的同名头不算；每一跳都要是 HTTPS（回环地址可以用 HTTP），最多 5 跳。连续 30 秒没有收到数据就算失败。校验后在 execPath 同目录写临时文件、chmod 0700、rename 原子替换；停止持有的 Agent 后以非零退出，launchd（Linux 上是 systemd）再启动。下载、校验或替换失败保留旧产物，state_dir/self-update-backoff.json 限制 10 分钟内不再下载，包括进程重启。例外是这段时间内已直连发布站失败、收到带许可的 4426 且配有 Claude 代理，可以借用一次。源码模式不替换 Bun 可执行文件。
 
 设备首次不匹配记录 upgradeFrom/upgradeSince，后续失败不重置时间；兼容 hello 清除记录。Web 读取时，未启用 autoUpdate 的设备直接呈现 incomplete（需手动更新），启用的设备按 10 分钟边界呈现 upgrading/incomplete，详见 [Server API](server-api.md)。Server 下载头代表 checkout 的版本，因此部署必须同步编译产物；SHA-256 是传输完整性检查，信任仍来自正确的 Server 地址和安全网络。
 

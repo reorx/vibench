@@ -47,10 +47,10 @@ it('切换项目、关闭抽屉、变窄后重载，保留卸载后传完的附�
   const c = drafts.slot<IssueComment>('comment', 'i');
   const away = a.subscribe(() => {});
   a.bindReload(relay, composer);
-  a.set({ ...startDraft('a'), text });
+  a.set({ ...startDraft('a'), text, name: '修登录' });
   away();
   b.bindReload(relay, { ...composer, key: 'composer-b' });
-  b.set({ ...startDraft('b'), text: 'B', pending: 'note' });
+  b.set({ ...startDraft('b'), text: 'B', name: '', pending: 'note' });
   const close = [i.subscribe(() => {}), c.subscribe(() => {})];
   i.bindReload(relay, edit);
   c.bindReload(relay, comment);
@@ -69,10 +69,15 @@ it('切换项目、关闭抽屉、变窄后重载，保留卸载后传完的附�
   const fresh = new DeckDrafts();
   const restored = fresh.slot<StartDraft>('composer', 'a');
   restored.bindReload(after, composer);
-  expect(restored.get()).toMatchObject({ text, unknown: 'start', attachments: [{ upload, status: 'done' }] });
+  expect(restored.get()).toMatchObject({
+    text,
+    name: '修登录',
+    unknown: 'start',
+    attachments: [{ upload, status: 'done' }],
+  });
   expect(restored.get()?.attachments[0]).not.toHaveProperty('url');
   expect(after.peek(composer.key, restoreComposer)).toBeUndefined();
-  expect(after.peek('composer-b', restoreComposer)).toMatchObject({ text: 'B', unknown: 'note' });
+  expect(after.peek('composer-b', restoreComposer)).toMatchObject({ text: 'B', name: '', unknown: 'note' });
   expect(after.peek(edit.key, restoreEdit)).toMatchObject({
     description: text,
     unknown: true,

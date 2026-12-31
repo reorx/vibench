@@ -10,4 +10,10 @@ export const mutationKeys = {
   appearance: ['appearance'] as const,
   /** Every save of which notices the account wants and with what sound (通知类型). */
   notificationSettings: ['notification-settings'] as const,
+  /** Every pin and every change of the projects' order. */
+  deckLayout: ['deck-layout'] as const,
+  startSettings: ['start-settings'] as const,
+  /** Every save of the working hours and of what the user wrote for the deputy. */
+  autopilot: ['autopilot'] as const,
+  deputyPrompt: ['deputy-prompt'] as const,
 };

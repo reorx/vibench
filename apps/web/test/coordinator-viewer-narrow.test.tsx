@@ -8,6 +8,7 @@ import { fireEvent, waitFor, within } from 'storybook/test';
 import { paths } from '@/app/paths.ts';
 import { routes } from '@/app/routes.tsx';
 import { ThemeProvider } from '@/app/theme.tsx';
+import { keepOpen } from '@/storybook/rails.ts';
 import { annotationDrafts, openVersions, queryClient, server, stream, sync } from '@/storybook/runtime.ts';
 import { PLANS_ID, plansWorld } from '@/storybook/scenes/coordinator-plan-page.ts';
 import '@/index.css';
@@ -31,6 +32,7 @@ const settled = () =>
 beforeEach(async () => {
   await wide();
   server.reset(plansWorld('one'));
+  keepOpen('components');
   openVersions();
   stream.start();
   const router = createMemoryRouter(routes, { initialEntries: [paths.coordinator(PLANS_ID)] });
@@ -56,6 +58,7 @@ afterEach(() => {
   sync.dispose();
   queryClient.clear();
   annotationDrafts.clear();
+  keepOpen();
 });
 
 async function openFile() {

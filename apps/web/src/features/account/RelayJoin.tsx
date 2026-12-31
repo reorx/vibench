@@ -3,7 +3,7 @@ import { ExternalLink } from 'lucide-react';
 import { api, hosted, sync } from '@/app/runtime.ts';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { APPLICATION_URL, SUPPORT_ADDRESS, invalidCode, joinFailure, validRelayCode } from '@/lib/pairing/relay-join.ts';
+import { RECOVERY_URL, SUPPORT_ADDRESS, invalidCode, joinFailure, validRelayCode } from '@/lib/pairing/relay-join.ts';
 
 /** Keep the code out of drafts, mutation variables, retries and browser form submissions. */
 export function RelayJoin({ guide = false }: { guide?: boolean }) {
@@ -79,14 +79,14 @@ export function RelayJoin({ guide = false }: { guide?: boolean }) {
           {failure.text}
         </p>
       )}
-      {failure?.lookup && (
+      {failure?.recover && (
         <a
           className="inline-flex items-center gap-1 underline underline-offset-4"
-          href={APPLICATION_URL}
+          href={RECOVERY_URL}
           target="_blank"
           rel="noopener noreferrer"
         >
-          查看申请 <ExternalLink size={14} aria-hidden />
+          获取准入码 <ExternalLink size={14} aria-hidden />
         </a>
       )}
       <a
@@ -97,7 +97,7 @@ export function RelayJoin({ guide = false }: { guide?: boolean }) {
       >
         没有准入码？填写调查获取 <ExternalLink size={14} aria-hidden />
       </a>
-      <p className="text-muted-foreground">提交后请查收邮件，回到这里粘贴准入码。没收到可在调查页申请重发。</p>
+      <p className="text-muted-foreground">提交后请查收邮件，回到这里粘贴准入码。没收到可在调查页点「获取准入码」。</p>
     </div>
   );
 }

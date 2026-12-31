@@ -1,12 +1,11 @@
 import form from '../../survey/form.json' with { type: 'json' };
 import { validEmail, validate } from './validate.ts';
 import { apply, status, type Settings, type Env } from './access.ts';
-import { admit, capacity, plan, publicState } from './queue.ts';
-import { act, check, drainNotices, lookup } from './notices.ts';
+import { admit, capacity, publicState } from './capacity.ts';
 import { authorizeTrial, isPublic, reserve } from './trial.ts';
 import { ack, authenticate, claim } from './sync.ts';
 import { authorizeExport, exportAnswers } from './export-route.ts';
-import { configuredNotices, configuredTemplate, drain } from './mail.ts';
+import { configuredTemplate, drain } from './mail.ts';
 
 const max = 8192;
 
@@ -19,7 +18,7 @@ async function state(env: Env, settings: Settings) {
 async function route(request: Request, env: Env, settings: Settings) {
   const { pathname: path, search } = new URL(request.url);
   const sync = ['/access/claim', '/access/ack', '/access/admit', '/access/capacity'].includes(path);
-  const own = ['/survey/lookup', '/survey/status', '/survey/act', '/survey/capacity'].includes(path);
+  const own = path === '/survey/capacity';
   const exporting = path === '/survey/export';
   if (!sync && !own && !exporting && path !== '/survey/submit' && path !== '/survey/resend') return status(404);
   if (request.method !== 'POST') return status(405);
@@ -60,13 +59,7 @@ async function route(request: Request, env: Env, settings: Settings) {
     if (path === '/access/capacity') return capacity(env, data, settings);
     return Object.keys(data).length === 1 ? claim(env, settings) : status(400);
   }
-  if (own) {
-    if (path === '/survey/status') return check(env, settings, data);
-    if (path === '/survey/act') return act(env, settings, data);
-    if (path === '/survey/capacity') return Object.keys(data).length ? status(400) : state(env, settings);
-    if (!validEmail(data?.email) || Object.keys(data).length !== 1) return status(400);
-    return lookup(env, settings, data.email.trim());
-  }
+  if (own) return Object.keys(data).length ? status(400) : state(env, settings);
   const resend = path === '/survey/resend';
   if (resend) {
     if (!validEmail(data?.email) || Object.keys(data).length !== 1) return status(400);
@@ -83,6 +76,7 @@ async function route(request: Request, env: Env, settings: Settings) {
   } catch {
     return status(403);
   }
+  if (!resend && (await publicState(env, settings.now())) === 'full') return status(409);
   return apply(env, settings, data.email.trim(), resend ? undefined : data);
 }
 
@@ -96,15 +90,11 @@ export function createWorker(settings: Settings) {
       }
     },
     async scheduled(_event: unknown, env: Env) {
-      // Each step is independent: a failure in one must not hold back the others.
-      let failed = false;
-      for (const step of [drain, plan, drainNotices])
-        try {
-          await step(env, settings);
-        } catch {
-          failed = true;
-        }
-      if (failed) throw Error('mail maintenance failed');
+      try {
+        await drain(env, settings);
+      } catch {
+        throw Error('mail maintenance failed');
+      }
     },
   };
 }
@@ -114,5 +104,4 @@ export default createWorker({
   now: Date.now,
   send: (url, init) => fetch(url, init),
   template: configuredTemplate((form as { mail?: Parameters<typeof configuredTemplate>[0] }).mail),
-  notices: configuredNotices((form as { notices?: Parameters<typeof configuredNotices>[0] }).notices),
 });

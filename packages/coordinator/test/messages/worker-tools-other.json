@@ -177,7 +177,7 @@
   },
   {
     "name": "read",
-    "description": "Read a Task, Decision, Flag, Question, Artifact or Worker. A Question includes its options and any answer. For Artifacts, use a versioned ID like A5-1 or A5-2 to read that version and see the latest ID. You get records only; to see the file, read its original path, which gives the file as it is now.",
+    "description": "Read a Task, Decision, Flag, Question, Artifact or Worker. A Question includes its options and any answer. For Artifacts, A5 reads the latest version and A5-2 reads version 2. Both show the latest ID. You get records only; to see the file, read its original path, which gives the file as it is now.",
     "inputSchema": {
       "type": "object",
       "properties": {

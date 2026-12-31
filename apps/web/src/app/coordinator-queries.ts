@@ -65,11 +65,7 @@ function readAgain(held: boolean, read: () => Promise<void>): void {
   if (held) read().catch((error: unknown) => console.warn('could not read the Coordinator again', error));
 }
 
-/**
- * `subscribed`: false where the list is not read while `active` is false (the desktop work page's phone hook):
- * a push of any Coordinator changes the list, and a subscribed owner would be drawn again for nothing.
- */
-export function useCoordinatorList(active = true, ownClock = true, subscribed = true) {
+export function useCoordinatorList(active = true, ownClock = true) {
   useCatchUp(active && ownClock);
   useEffect(() => {
     if (!active) return;
@@ -82,23 +78,23 @@ export function useCoordinatorList(active = true, ownClock = true, subscribed = 
     queryFn: () => sync.coordinators.loadList(),
     enabled: active,
     gcTime: LIST_KEPT_MS,
-    subscribed,
     ...PUSH_ONLY,
   });
 }
 
 /** One Coordinator: its overview, and the pages of its Thread loaded so far. */
-export function useCoordinator(id: string) {
-  useCatchUp();
+export function useCoordinator(id: string, shown = true) {
+  useCatchUp(shown);
   useEffect(() => {
+    if (!shown) return;
     const release = sync.coordinators.watch(id);
-    if (!readOnTheWay(id))
-      readAgain(sync.coordinators.detail(id) !== undefined, () => sync.coordinators.refresh(id));
+    if (!readOnTheWay(id)) readAgain(sync.coordinators.detail(id) !== undefined, () => sync.coordinators.refresh(id));
     return release;
-  }, [id]);
+  }, [id, shown]);
   const overview = useQuery<CoordinatorOverview>({
     queryKey: queryKeys.coordinator(id),
     queryFn: () => sync.coordinators.loadDetail(id),
+    enabled: shown,
     gcTime: COORDINATOR_KEPT_MS,
     ...PUSH_ONLY,
   });

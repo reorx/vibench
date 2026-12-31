@@ -1,6 +1,7 @@
-import { createContext, Fragment, type ReactNode, useContext, useRef, useState } from 'react';
-import { canCancel, cancelledLine, onlyShelved, type ThreadEntry } from '@/lib/coordinator-thread.ts';
+import { createContext, Fragment, type ReactNode, useContext, useRef, useState, useSyncExternalStore } from 'react';
+import { canCancel, cancelledLine, onlyRead, onlyShelved, type ThreadEntry } from '@/lib/coordinator-thread.ts';
 import { useTakenBack } from './Artifacts.tsx';
+import { Reporting, type FlagReporting } from './FlagReport.tsx';
 import { Ic } from './parts.tsx';
 
 // Words of the user that nobody was given yet: 「取消发送」 under them, and the line they become (Q57).
@@ -20,10 +21,27 @@ export interface MessageCancelling {
 /** Null where nothing can be cancelled: an ended Coordinator. */
 export const CancelMessages = createContext<MessageCancelling | null>(null);
 
+function UndoShelf({ n, seq, reporting }: { n: number; seq: number; reporting: FlagReporting }) {
+  const report = useSyncExternalStore(reporting.subscribe, () => reporting.get(n));
+  return (
+    <>
+      <button type="button" className="ub-cancel" disabled={report.sending} onClick={() => void reporting.send(n, seq)}>
+        {report.sending && report.action === seq ? '正在取消' : '取消搁置'}
+      </button>
+      {report.action === seq && report.failure && <span role="alert">{report.failure}</span>}
+    </>
+  );
+}
+
 export function CancelButton({ entry, place }: { entry: ThreadEntry; place: CancelPlace }) {
+  const reporting = useContext(Reporting);
   const cancelling = useContext(CancelMessages);
   // The pending seqs arrive on the next render. Claim the click synchronously.
   const claimed = useRef(false);
+  if (entry.kind === 'user.message' && entry.content.shelved) {
+    const n = Number(entry.content.shelved.flag.slice(1));
+    return reporting?.shelf(n) === entry.seq ? <UndoShelf n={n} seq={entry.seq} reporting={reporting} /> : null;
+  }
   if (!cancelling || !canCancel(entry)) return null;
   const pending = cancelling.pending.includes(entry.seq);
   return (
@@ -39,7 +57,7 @@ export function CancelButton({ entry, place }: { entry: ThreadEntry; place: Canc
         });
       }}
     >
-      {pending ? '正在取消' : onlyShelved(entry) ? '取消搁置' : '取消发送'}
+      {pending ? '正在取消' : onlyRead(entry) ? '取消已读' : onlyShelved(entry) ? '取消搁置' : '取消发送'}
     </button>
   );
 }

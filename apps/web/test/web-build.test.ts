@@ -412,6 +412,7 @@ describe('探测页的 manifest', () => {
     });
     expect(probe.icons).toEqual(manifest.icons);
     expect(probe.display).toBe('standalone');
+    expect(probe).not.toHaveProperty('display_override');
     expect(manifest.start_url).toBe('/');
   });
 });

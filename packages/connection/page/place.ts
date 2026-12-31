@@ -25,7 +25,7 @@ export function wordsOf(el: Element): string {
 /** The words around it: the same button of another tab is another place. */
 const nearOf = (el: Element) => (el.parentElement ? first(lines(el.parentElement).join(' '), NEAR_LIMIT) : '');
 
-function anchorOf(el: Element): Anchor {
+export function anchorOf(el: Element): Anchor {
   const path: number[] = [];
   for (let at = el; at.parentElement; at = at.parentElement) path.unshift([...at.parentElement.children].indexOf(at));
   return { path, words: wordsOf(el), near: nearOf(el) };
@@ -39,7 +39,7 @@ export function elementAt({ path, words, near }: Anchor): Element | null {
 }
 
 /** What whoever changes the page finds it by in its source. */
-function selectorOf(el: Element): string {
+export function selectorOf(el: Element): string {
   const parts: string[] = [];
   for (let at: Element | null = el; at && at !== document.documentElement && parts.length < 3; at = at.parentElement) {
     const tag = at.localName;

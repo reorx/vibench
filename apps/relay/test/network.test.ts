@@ -414,3 +414,15 @@ it('only one of two simultaneous WS upgrades can replace the current registratio
   expect(replies.map(m => m.kind === 'error' ? m.code : m.kind).sort()).toEqual(['invite_used', 'joined']);
   expect(runtime.store.listHosts()).toHaveLength(2);
 });
+
+it('a stable client can parse a full refusal and use the same invite after capacity opens', async () => {
+  const { runtime, url } = await setup();
+  runtime.store.seedLimit(1);
+  const first = runtime.store.redeem(runtime.store.createInvite('first').invite);
+  const invite = runtime.store.createInvite('second').invite;
+  const join = { ...stable.clientMessages[0], invite };
+  const error = await (await peer(url, join)).next('error');
+  expect(stable.relayServerSchema.parse(error)).toMatchObject({ code: 'capacity' });
+  runtime.store.revokeHost(first.hostId);
+  stable.relayServerSchema.parse(await (await peer(url, join)).next('joined'));
+});

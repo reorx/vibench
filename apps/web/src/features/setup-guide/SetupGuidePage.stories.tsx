@@ -503,56 +503,54 @@ export const PhoneJoinOffline: Story = {
   },
 };
 
-// 中转拒绝时没有用掉准入码。有申请可查的指向「查看申请」，手工码不承诺排队。
-const lookup = async () => {
-  const link = await body().findByRole('link', { name: /查看申请/ });
-  expect(link).toHaveAttribute('href', 'https://vibench.dev/survey#status');
+// 中转拒绝时没有用掉准入码。仅申请码过期时指向「获取准入码」，手工码不承诺排队。
+const recover = async () => {
+  const link = await body().findByRole('link', { name: /获取准入码/ });
+  expect(link).toHaveAttribute('href', 'https://vibench.dev/survey#code');
   expect(link).toHaveAttribute('target', '_blank');
 };
 export const PhoneJoinFull: Story = {
-  name: '中转已满，已排队并可查看申请',
+  name: '中转已满，有效期内可再试',
   parameters: joinFromPhone({ relayJoin: fail(409, 'relay_full', '满') }),
   play: async () => {
     const field = await pasteAndJoin();
-    await body().findByText('中转已满，这次没有用掉准入码。你已排队，轮到你时会发邮件。');
-    await lookup();
+    await body().findByText('中转已满，这次没有用掉准入码。请在有效期内稍后再试。手工发放的码请联系发码人。');
+    expect(body().queryByRole('link', { name: /获取准入码/ })).toBeNull();
     expect(field).toHaveValue('');
   },
 };
 
 export const PhoneJoinWaiting: Story = {
   tags: ['!test'],
-  name: '窄屏 · 空位留给排在前面的人',
+  name: '窄屏 · 旧中转暂时没有空位',
   globals: phone,
   parameters: joinFromPhone({ relayJoin: fail(409, 'relay_waiting', '等') }),
   play: async () => {
     await pasteAndJoin();
-    await body().findByText(/空位正留给排在前面的人。这次没有用掉准入码/);
-    await lookup();
+    await body().findByText(/请在有效期内稍后再试/);
+    expect(body().queryByRole('link', { name: /获取准入码/ })).toBeNull();
   },
 };
 
 export const PhoneJoinFullManual: Story = {
-  tags: ['!test'],
   name: '手工码遇满额，不提排队也不指向调查页',
   parameters: joinFromPhone({ relayJoin: fail(409, 'relay_full_manual', '满') }),
   play: async () => {
     await pasteAndJoin();
     const alert = await body().findByRole('alert');
-    expect(alert).toHaveTextContent('中转已满，这次没有用掉准入码。请联系发给你准入码的人核对。');
+    expect(alert).toHaveTextContent('中转已满，这次没有用掉准入码。请在有效期内稍后再试。手工发放的码请联系发码人。');
     expect(alert).not.toHaveTextContent(/排队|邮件/);
-    expect(body().queryByRole('link', { name: /查看申请/ })).toBeNull();
+    expect(body().queryByRole('link', { name: /获取准入码/ })).toBeNull();
   },
 };
 
 export const PhoneJoinExpiredLinked: Story = {
-  tags: ['!test'],
   name: '准入码过期，用申请邮箱换码免重填',
   parameters: joinFromPhone({ relayJoin: fail(410, 'invite_expired_linked', '过期') }),
   play: async () => {
     await pasteAndJoin();
-    await body().findByText(/用申请邮箱验证后可以换新码，不用重填调查/);
-    await lookup();
+    await body().findByText(/输入填写问卷时用的邮箱即可获取新码/);
+    await recover();
   },
 };
 
@@ -563,7 +561,7 @@ export const PhoneJoinExpiredManual: Story = {
   play: async () => {
     await pasteAndJoin();
     await body().findByText('准入码已过期，请联系发给你准入码的人。');
-    expect(body().queryByRole('link', { name: /查看申请/ })).toBeNull();
+    expect(body().queryByRole('link', { name: /获取准入码/ })).toBeNull();
   },
 };
 
@@ -575,7 +573,7 @@ export const PhoneJoinChecking: Story = {
     const field = await pasteAndJoin();
     await body().findByText('暂时无法核对中转名额。这次没有用掉准入码，请稍后再试。');
     expect(field).toBeEnabled();
-    expect(body().queryByRole('link', { name: /查看申请/ })).toBeNull();
+    expect(body().queryByRole('link', { name: /获取准入码/ })).toBeNull();
   },
 };
 
@@ -593,14 +591,14 @@ export const ProjectStep: Story = {
     await waitFor(async () => expect(await next('继续')).toBeEnabled());
     oneBlack();
     await userEvent.click(await next('换一个'));
-    const picker = within(await body().findByRole('dialog', { name: /^添加 Project/ }));
+    const picker = within(await body().findByRole('dialog', { name: /^添加项目/ }));
     await expect(picker.queryByText('设备')).toBeNull();
     await userEvent.click(await picker.findByRole('option', { name: /^landing-page/ }));
     await takeIt(picker.getByRole('button', { name: '添加' }));
     await body().findByText('Atlas · ~/Code/landing-page');
     // The first one stays in the list; choosing it again goes back to it, though it was added earlier.
     await userEvent.click(await next('换一个'));
-    const again = within(await body().findByRole('dialog', { name: /^添加 Project/ }));
+    const again = within(await body().findByRole('dialog', { name: /^添加项目/ }));
     await userEvent.click(await again.findByRole('button', { name: '文稿' }));
     await userEvent.click(await again.findByRole('option', { name: /^周报/ }));
     await userEvent.click(await again.findByRole('button', { name: '打开它' }));
@@ -613,7 +611,7 @@ export const ProjectChoose: Story = {
   parameters: at('project', { disks: { dev_local: demoDisk({ recent: [] }) } }),
   play: async () => {
     await userEvent.click(await next('选文件夹…'));
-    const picker = within(await body().findByRole('dialog', { name: /^添加 Project/ }));
+    const picker = within(await body().findByRole('dialog', { name: /^添加项目/ }));
     await userEvent.click(await picker.findByRole('option', { name: 'Code' }));
     await userEvent.click(await picker.findByRole('option', { name: 'landing-page' }));
     await takeIt(picker.getByRole('button', { name: '添加' }));

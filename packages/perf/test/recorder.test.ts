@@ -21,6 +21,64 @@ function setup(source: Source = 'server') {
   return { rows, perf, watch, pass: (ms: number) => (time += ms) };
 }
 
+it('写日志时跨过截止点，停顿仍和日志共用发现时间', () => {
+  let wall = 1000,
+    mono = 0,
+    logged: unknown;
+  const watch = new StallWatch(
+    {
+      warn(_message, fields) {
+        logged = fields?.ts;
+        wall += 5;
+        mono += 5;
+      },
+    },
+    () => mono,
+  );
+  const rows: PerfRecord[] = [];
+  new Recorder({ source: 'server', version: 'dev', now: () => wall, names: [], watch, write: (r) => rows.push(r) });
+  mono = 500;
+  watch.check();
+  expect(rows[0]).toMatchObject({ kind: 'stall', at: 1000, mono: 500 });
+  expect(logged).toBe(new Date(1000).toISOString());
+});
+
+it('首日同一分钟五次超标和阈值逐次保留，抽样不重复', () => {
+  const { perf, rows, pass, watch } = setup();
+  const hits = [460, 464, 426, 455, 529, 400, 999, 1000];
+  for (const ms of [250, 399, ...hits]) {
+    pass(ms + 100);
+    watch.check();
+  }
+  expect(perf.minute().stall).toEqual([10, 649 + hits.reduce((a, b) => a + b), 1000]);
+  expect(rows.filter((r) => r.kind === 'stall').map((r) => r.ms)).toEqual([...hits, 399]);
+});
+
+it('睡醒三次和回拨后按开始时间存档，耗时只算清醒时间', async () => {
+  let wall = 86399900,
+    elapsed = 0;
+  const rows: PerfRecord[] = [];
+  const perf = new Recorder({
+    source: 'server',
+    version: 'dev',
+    names: ['read'],
+    write: (r) => rows.push(r),
+    now: () => wall,
+    monotonic: () => elapsed,
+  });
+  for (const jump of [182000, 903000, 696000, -1781000]) {
+    const at = wall;
+    const op = perf.begin('work', 'read');
+    wall += jump + 320;
+    elapsed += 320;
+    expect(op.elapsed()).toBe(320);
+    expect(op.end()).toMatchObject({ at, ms: 320 });
+    expect(perf.minute().at).toBe(at);
+  }
+  await perf.close();
+  expect(rows.filter((r) => r.kind === 'work')).toHaveLength(4);
+});
+
 it('设备启动即使不到 300 毫秒，也立刻能读到并且关机不重复写', () => {
   const { perf, rows, pass } = setup('device');
   const op = perf.begin('startup', 'read');
@@ -52,7 +110,7 @@ it('复用的语句跟着每次执行的操作、分钟和停顿窗口，结果�
       sample.perf.minute();
     }
   }
-  const queries = (row: PerfRecord) => (row.kind === 'sql' ? row.text : row.sql);
+  const queries = (row: PerfRecord) => (row.kind === 'sql' ? row.text : 'sql' in row ? row.sql : undefined);
   expect(prepared.rows.map(queries)).toEqual(direct.rows.map(queries));
 });
 
@@ -138,7 +196,7 @@ it('错误记次数和同类操作总数，正常的查无结果不算错误，�
   expect(err[1]!.message).toBe('x'.repeat(60));
 });
 
-it('每分钟和停顿只留最费时的五种 SQL，短停顿留最长的一次，一秒起全留', () => {
+it('每分钟和停顿只留最费时的五种 SQL，不足 400ms 留最长的一次，400ms 起全留', () => {
   const { perf, rows, pass } = setup();
   for (const ms of [400, 700, 500, 1000, 1200]) {
     for (let i = 1; i <= 7; i++) perf.query('select col' + i + ' from tbl', i, 2);
@@ -159,7 +217,7 @@ it('每分钟和停顿只留最费时的五种 SQL，短停顿留最长的一次
   expect(min.stall).toEqual([5, 3800, 1200]);
   expect(Object.values(min.sql).map((s) => s[1])).toEqual([35, 30, 25, 20, 15]);
   const stalls = rows.filter((r) => r.kind === 'stall');
-  expect(stalls.map((r) => r.ms).sort((a, b) => a - b)).toEqual([700, 1000, 1200]);
+  expect(stalls.map((r) => r.ms).sort((a, b) => a - b)).toEqual([400, 500, 700, 1000, 1200]);
   expect(stalls[0]!.sql.map((s) => s.slice(1))).toEqual([
     [1, 7, 2],
     [1, 6, 2],

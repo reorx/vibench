@@ -61,6 +61,7 @@ const coordinatorLimits = z
     worktreeRecycleMs: z.number(),
     worktreeLookMs: z.number(),
     idleRemindMs: z.number(),
+    btwArchiveMs: z.number(),
     interruptHoldMs: z.number(),
     interruptGraceMs: z.number(),
     conversationIdleMs: z.number(),

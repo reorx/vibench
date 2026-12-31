@@ -4,7 +4,7 @@ import { paths } from '@/app/paths.ts';
 import { playCoordinator } from '@/storybook/fake-server/coordinators.ts';
 import { server, sync } from '@/storybook/runtime.ts';
 import { LONG_THREAD_ID, longThreadWorld } from '@/storybook/scenes/coordinator-long-thread.ts';
-import { CoordinatorsPage } from './CoordinatorsPage.tsx';
+import { CoordinatorPage } from './CoordinatorPage.tsx';
 
 // 手动入口，量工作页的开销用（kb/plans/2026-12-18-coordinator-page-render-cost.md），不进故事测试。
 // 同一条约 900 条的 Thread：「约 50 条」只读进最新一页，和刚刷新时一样；「约 900 条」打开后把更早的全读进来。
@@ -38,12 +38,12 @@ function pulse(): () => void {
 const meta = {
   title: 'Coordinator/长 Thread（手动量性能）',
   id: 'coordinator-long-thread',
-  component: CoordinatorsPage,
+  component: CoordinatorPage,
   tags: ['!test'],
   globals: { viewport: { value: 'wide', isRotated: false } },
   parameters: { url: paths.coordinator(LONG_THREAD_ID), world: longThreadWorld() },
   beforeEach: pulse,
-} satisfies Meta<typeof CoordinatorsPage>;
+} satisfies Meta<typeof CoordinatorPage>;
 export default meta;
 type Story = StoryObj<typeof meta>;
 
@@ -57,5 +57,20 @@ export const All: Story = {
       if (!first()) throw new Error('the first page is not in yet');
     });
     while (first()!.from > 1) await sync.coordinators.loadOlder(LONG_THREAD_ID);
+  },
+};
+
+export const Gap: Story = {
+  name: '停在旧消息，中间一段可以从两头接着读',
+  play: async () => {
+    await waitFor(() => {
+      if (!sync.coordinators.thread(LONG_THREAD_ID).segments.length) throw new Error('还在读最新一页');
+    });
+    await sync.coordinators.loadAt(LONG_THREAD_ID, 60);
+    await waitFor(() => {
+      const gap = document.querySelector('.th-gap');
+      if (!gap) throw new Error('还在读旧消息');
+      gap.scrollIntoView({ block: 'center' });
+    });
   },
 };

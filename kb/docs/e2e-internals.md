@@ -1,6 +1,6 @@
 ---
 created: 2026-11-15
-updated: 2026-12-12
+updated: 2026-12-27
 tags:
   - e2e
   - implementation
@@ -32,6 +32,17 @@ tags:
 5. **子进程的环境**。启动子进程时去掉 `CLAUDE`、`VIBENCH_`、`VITEST` 开头的环境变量和 `NODE_ENV`、`TEST`（`src/run.ts` 的 `isForeign`），就像从终端直接启动一样。例外：外层的 `VIBENCH_CODEX_PATH` 由 `src/dispatcher.ts` 显式传给 Dispatcher（调用方在 `env` 里另给的优先）；外层的 `VIBENCH_CLAUDE_PROXY` 经第 3 步的取值传过去；设了 `VIBENCH_SKIP_CLAUDE_E2E=1` 时，Claude 路径强制指向临时目录里不存在的文件，hello 也不会隐式运行真实的 `claude --version`。
 
 第 3、5 步由 `test/dispatcher-selection.test.ts`、`test/vibench-home.test.ts`、`test/claude-proxy.test.ts` 守着（根目录、代理、根目录不在临时目录下时抛错、命名 herdr session 的链接和包装器）。
+
+## 托管检查的注意事项
+
+- 配对由 harness 写进 IndexedDB，格式与 `apps/web/src/lib/tunnel/store.ts` 一致，Web 改了布局这里要跟着改。
+- 中转对同一地址的设备连接默认突发 5 条、每分钟 10 条（`apps/relay/src/config.ts`）。托管文件默认用 `DEVICE_RATE_RAISED` 放宽，不然一条用例里的几次重连会被限流、按退避等上十几秒；测限流本身的用例自己给限额。
+- `hosted-push.test.ts` 要完整的 Chromium（无头 shell 恒拒通知权限），新机器上先在本包运行一次 `pnpm exec playwright install chromium`。
+- **通知正在显示时不要读通知**：`getNotifications()` 在 `showNotification()` 进行中到达浏览器，Chromium 会把这条通知的记录删掉，之后再也读不到（它先列出已显示的，再删掉库里不在其中的）。投递推送后只用 `push-browser.ts` 的 `shown()` 等：它先等 worker 的打点说每条推送的 `showNotification` 都返回了才读。`deliverPush` 和 `shown()` 之间不要调 `notifications()`、`clearNotifications()`、`clickNotification()`，也不要自己轮询。超时信息里的 `trace` 是 worker 的打点（`push` 收到、`show` 读完归属并调用、`shown` 返回、`read during show` 就是这种重叠）。
+- 托管检查不走真实的外网：`hosted-sandbox.test.ts` 的设计稿页面要的 cdnjs 和 Google Fonts 由 `sandbox-pages.ts` 的 `serveCdns` 代答，CSP 照样由浏览器执行。真的 CDN 通不通不在检查里。
+- 同一页面上的 CDP 会话不要 `detach()`：断开第二个会话会结束这个页面的 WebAuthn 虚拟验证器环境，页面之后再也登录不了（`push-browser.ts` 的 `deliverPush` 为此每页复用一个会话）。
+- 托管 Web 把端口写进了产物，所以一个文件只构建一次、占一组固定端口（`src/hosted/ports.ts`）；每条用例仍有自己的中转、Server 和浏览器 context，测版本的用例自己另构建。
+- `hosted-direct.test.ts` 经 Server 的 `direct set`、`direct clear` 操作每条用例自己的回环监听器。回环请求共用一个来源的 4 个匿名名额，总上限仍是 16 个。
 
 ## 代码地图
 

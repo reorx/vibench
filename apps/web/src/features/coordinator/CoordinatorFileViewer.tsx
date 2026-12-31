@@ -1,3 +1,4 @@
+import { onScreen } from './coordinator-id.ts';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { paths } from '@/app/paths.ts';
@@ -24,6 +25,7 @@ import { MarkBar, MarkBox, MarkButton, MarkHint } from './Marking.tsx';
 import { MarkingFiles } from './MarkLayer.tsx';
 import { LeaveBox, ReviewBar, ReviewSend } from './ReviewSend.tsx';
 import { KindBar, ReviewActs, ReviewAsk, ReviewTabs, ReviewTell } from './ReviewViewer.tsx';
+import { PageErrorsNote } from './PageErrorsNote.tsx';
 import { useStable, useStableOptional } from './stable.ts';
 import { type SaveBox, UnsavedWords } from './unsaved-words.ts';
 import { type AnnotatedPassages, useAnnotating } from './use-annotating.ts';
@@ -33,6 +35,9 @@ import { useMarking } from './use-marking.ts';
 import { useReviewing } from './use-reviewing.ts';
 import { ViewerHead } from './ViewerHead.tsx';
 import { isViewerWindow } from './window.ts';
+
+/** How many of the files looked at stay as they were left, with the one shown. A phone has less memory for them. */
+const KEPT = { wide: 6, phone: 3 };
 
 /**
  * The viewer of a Coordinator's stored files (kb/docs/coordinator/ui/02-work.md「看文件：查看器」): the one
@@ -44,8 +49,8 @@ import { isViewerWindow } from './window.ts';
  * one; what kind it is, what to check and what can be done with it (ReviewViewer.tsx). On a phone all that is pressed is at the
  * bottom, and a web page can have the whole screen, laid out as on a desktop (use-desk.ts). What the user says of it
  * stands beside it (意见, AnnotationPanel.tsx), and what of it they mark lies over it
- * (Marking.tsx). An acceptance page and a plan page are drawn as such (AcceptancePage.tsx). It fills the window, over the
- * work page as on a page by itself (ArtifactPage.tsx). Reads
+ * (Marking.tsx). The files looked at stay as they were left until it closes (features/files/KeptFiles.tsx). An acceptance page and a plan page are drawn as such (AcceptancePage.tsx). It lies over the work page, or
+ * over none as on a page by itself (ArtifactPage.tsx), beside the sidebar (viewer-place.tsx). Reads
  * through the runtime's `api`, so the page that holds the data gives it to the work page (pages/CoordinatorPage.tsx).
  */
 export function CoordinatorFileViewer({
@@ -58,13 +63,10 @@ export function CoordinatorFileViewer({
   member: first,
   onMember,
   review: context,
+  place = 'page',
   ...ways
 }: FileView & {
   coordinator: Pick<CoordinatorDetail, 'summary' | 'workers'>;
-  /** The file that came along with it to open over it at first, by its path. */
-  member?: string;
-  /** Told which one is open, with each file shown and whenever it changes; undefined: the main one. */
-  onMember?: (path: string | undefined) => void;
   /** Nothing more can be said to it: its files are read only. */
   ended: boolean;
 }) {
@@ -77,7 +79,7 @@ export function CoordinatorFileViewer({
   const onClose = useStable(ways.onClose);
   const onWorker = useStable(ways.onWorker);
   const onThread = useStableOptional(ways.onThread);
-  const onTurn = useStableOptional(ways.onTurn ?? ways.onThread);
+  const onTurn = useStable(ways.onTurn);
   const file = files[index]!;
   const shown = 'n' in file ? file : null;
   /** An acceptance page is drawn from what the Server read of it, not from the file (AcceptancePage.tsx). */
@@ -123,13 +125,17 @@ export function CoordinatorFileViewer({
     onThread: thread(onThread),
   });
   const area = useRef<HTMLDivElement>(null);
+  const shrink = useRef<(() => boolean) | null>(null);
   const marking = useMarking({
     annotating,
     wide,
     area,
     keep,
     onFile: (path) => toBrought({ index, paths: path === undefined ? [] : [...brought, path] }),
-    onEscape: () => (desk.on ? desk.leave() : leave()),
+    onEscape: () => {
+      if (desk.on) desk.leave();
+      else if (!shrink.current?.()) leave();
+    },
     onPanned: (left, top) => desk.now.scroller.current?.scrollBy({ left, top, behavior: 'instant' }),
   });
   const aiming = marking?.aiming ?? false;
@@ -145,7 +151,10 @@ export function CoordinatorFileViewer({
     else go();
   };
   const close = () => settled(onClose);
-  /** The phone's sheet of comments: opened to read them, or to write. */
+  /**
+   * The phone's sheet of comments: opened to read them, or to write. It lies over the file, so it is there by itself only
+   * for the comments of a message, which the viewer was opened for.
+   */
   const [listing, setListing] = useState<'read' | 'write' | null>(focus?.entry === undefined ? null : 'read');
   const reviewing = useReviewing({
     id: coordinatorId,
@@ -196,17 +205,16 @@ export function CoordinatorFileViewer({
     if (wide && annotating?.panel) return annotating.setPanel(false);
     // iOS opens the keyboard only for a field focused within the tap itself, so the field is there before it ends.
     flushSync(() => (wide ? annotating?.setPanel(true) : setListing('write')));
-    document.querySelector<HTMLElement>('textarea[data-overall]')?.focus();
+    onScreen('textarea[data-overall]')?.focus();
   };
   const read = () => (wide ? annotating?.setPanel(!annotating.panel) : setListing('read'));
   const toVersion = (id: string) => {
     if (!keep()) return;
-    // What is not sent there is why it is gone to.
-    if (reviewing?.standing.to?.artifact === id && reviewing.standing.tone !== 'old') annotating?.showPanel();
     settled(() => onVersion(id));
   };
   const toArtifact = onArtifact && ((id: string) => void (keep() && settled(() => onArtifact(id))));
   const toWorker = (name: string) => void (keep() && desk.leave(() => onWorker(name)));
+  const toTurn = (entry: number, worker: string) => void (keep() && desk.leave(() => onTurn(entry, worker)));
   /** It is a file that takes marks, whether it is read yet or not. */
   const marksExpected =
     isPage && !member
@@ -242,7 +250,12 @@ export function CoordinatorFileViewer({
       ) : null}
     </ReviewAsk>
   );
-  const lead = !wide && ask && <div className="rv-lead">{ask}</div>;
+  // With each file it comes in anew.
+  const lead = !wide && ask && (
+    <div key={shown?.n} className="rv-lead">
+      {ask}
+    </div>
+  );
   const annotated: MarkdownFrame | undefined =
     annotating?.passages === true
       ? (words, area) => (
@@ -267,11 +280,10 @@ export function CoordinatorFileViewer({
       annotating={annotating}
       wide={wide}
       now={now}
-      away={member !== undefined}
       lead={lead}
       escape={escape}
       onText={onText}
-      onChecked={({ worker, entry }) => (entry !== null && onTurn ? thread(onTurn)!(entry) : toWorker(worker))}
+      onChecked={({ worker, entry }) => (entry === null ? toWorker(worker) : toTurn(entry, worker))}
     />
   );
   const comments = annotating &&
@@ -294,10 +306,11 @@ export function CoordinatorFileViewer({
         if (wide) annotating.setPanel(false);
         else setListing(null);
       },
-      approvedBy: reviewing.review?.state === 'lgtm' ? reviewing.review.entry : null,
+      approvedBy: shown?.kind !== 'result' && reviewing.review?.state === 'lgtm' ? reviewing.review.entry : null,
     };
   /** Something can be sent: not once the Coordinator ended. */
-  const sends = !ended && (!!annotating || !!reviewing?.tabs);
+  const sends =
+    (!ended || !!reviewing?.actions.read) && (!!annotating || !!reviewing?.tabs || !!reviewing?.actions.read);
   const viewer = (
     <UnsavedWords.Provider value={boxes}>
       <SourceDialog
@@ -316,6 +329,10 @@ export function CoordinatorFileViewer({
         ]}
         onEscape={onEscape}
         bare={desk.on}
+        place={place}
+        artifact={version ?? undefined}
+        shrink={shrink}
+        most={wide ? KEPT.wide : KEPT.phone}
         head={(parts) =>
           shown && reviewing ? (
             <ViewerHead
@@ -360,7 +377,6 @@ export function CoordinatorFileViewer({
           <>
             <div className="rv-body">
               <div
-                key={shown?.n}
                 ref={area}
                 className={`file${reviewing?.way ? ` enter-${reviewing.way}` : ''}${aiming && wide ? ' aiming' : ''}`}
               >
@@ -368,6 +384,10 @@ export function CoordinatorFileViewer({
                 <Desk.Provider value={shown ? desk.now : undefined}>
                   <MarkingFiles marking={marking}>{body}</MarkingFiles>
                 </Desk.Provider>
+                {/* Not while marking: what it covers may be what the user wants to mark. */}
+                {marking && !aiming ? (
+                  <PageErrorsNote errors={marking.errors.shown} onClose={marking.errors.putAway} />
+                ) : null}
                 {marking && wide ? <MarkHint marking={marking} /> : null}
                 {marking && annotating ? <MarkBox marking={marking} annotating={annotating} now={now} wide={wide} /> : null}
               </div>

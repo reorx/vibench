@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { PAGE_SKELETON } from '../src/artifact-page.ts';
 import { markDocument, PAGE_MARKS_SCRIPT } from '../src/mark-document.ts';
 import {
+  ERROR_LIMIT,
   type PagePlace,
   type PageSays,
   pageSays,
@@ -27,21 +28,33 @@ const place: PagePlace = {
   strokes: [{ tool: 'arrow', points: [[80, 20], [60, 10]] }], // prettier-ignore
   pageWidth: 1004,
 };
+const frame = { path: [1, 1], words: '', near: '工具条' };
+const inside = { ...place, anchor: { ...place.anchor, frames: [frame, frame] } };
 const FROM_VIEWER: ViewerSays[] = [
   { type: 'aim', on: true, touch: false },
   { type: 'marks', marks: [{ id: 'm1', n: 1, sent: false, place }], open: { id: null, place, tool: 'pen' } },
   { type: 'marks', marks: [], open: null },
   { type: 'show', id: 'm1' },
   { type: 'shoot', request: 'r1', place },
+  { type: 'shoot', request: 'r2', place: inside },
+  { type: 'whole', request: 'w' },
+  { type: 'aim', on: true, touch: false, inner: true },
 ];
 const FROM_PAGE: PageSays[] = [
   { type: 'ready' },
+  { type: 'ready', started: true },
+  { type: 'spilled', box: place.rect },
   { type: 'picked', fresh: true, place, box: { x: 1, y: 2, w: 3, h: 4 } },
   { type: 'opened', id: 'm1', box: { x: 0, y: -4, w: 20, h: 10 } },
   { type: 'moved', box: null, away: ['m1'] },
   { type: 'moved', box: { x: 1, y: -2, w: 3, h: 4 }, away: [] },
   { type: 'panned', left: 12.5, top: -3 },
+  { type: 'steppedBack' },
   { type: 'escaped' },
+  { type: 'switch', by: 1, hold: 'Control' },
+  { type: 'switch', by: -1, hold: 'Meta' },
+  { type: 'letGo', hold: 'Meta' },
+  { type: 'failed', text: 'TypeError: <b>x</b> is not a function' },
   { type: 'shot', request: 'r1', png: new ArrayBuffer(3), width: 10, height: 20, partial: true },
   { type: 'shot', request: 'r1', png: null, width: 0, height: 0, partial: false },
 ];
@@ -67,6 +80,20 @@ describe('标注的消息', () => {
     const picked = (change: object) =>
       readPageSaid({ vibenchMark: { type: 'picked', fresh: true, box: place.rect, place: { ...place, ...change } } });
     expect(picked({})).toBeDefined();
+    expect(picked({ anchor: { ...place.anchor, frames: Array(8).fill(frame) } })).toBeDefined();
+    const withExtra = picked({ anchor: { ...place.anchor, frames: [withMore(frame)] } });
+    expect(withExtra?.type === 'picked' && withExtra.place.anchor.frames).toEqual([frame]);
+    for (const frames of [
+      null,
+      {},
+      [],
+      [, frame],
+      Array(9).fill(frame),
+      [{ ...frame, path: [-1] }],
+      [{ ...frame, path: Array(2) }],
+      [false],
+    ])
+      expect(picked({ anchor: { ...place.anchor, frames } })).toBeUndefined();
     for (const change of [
       { words: 'x'.repeat(121) },
       { selector: 'x'.repeat(301) },
@@ -82,6 +109,9 @@ describe('标注的消息', () => {
       { strokes: [{ tool: 'pen', points: [[0, Number.POSITIVE_INFINITY]] }] },
     ])
       expect(picked(change)).toBeUndefined();
+    const failed = (text: unknown) => readPageSaid({ vibenchMark: { type: 'failed', text } });
+    expect(failed('x'.repeat(ERROR_LIMIT))).toBeDefined();
+    for (const text of ['x'.repeat(ERROR_LIMIT + 1), '', ' \n', undefined, { toString: 'x' }]) expect(failed(text)).toBeUndefined();
     const shot = (png: unknown) =>
       readPageSaid({ vibenchMark: { type: 'shot', request: 'r', png, width: 1, height: 1, partial: false } });
     expect(shot(new ArrayBuffer(SHOT_LIMIT))).toBeDefined();
@@ -104,9 +134,12 @@ describe('标注的消息', () => {
         return copy;
       }),
     );
+    const framed = fc.anything().map((frames) => ({
+      vibenchMarks: { type: 'shoot', request: 'r', place: { ...place, anchor: { ...place.anchor, frames } } },
+    }));
     let read = 0;
     fc.assert(
-      fc.property(fc.oneof(near, fc.anything()), (data) => {
+      fc.property(fc.oneof(near, framed, fc.anything()), (data) => {
         const page = readPageSaid(data);
         if (page) expect(readPageSaid(pageSays(page))).toEqual(page);
         const viewer = readViewerSaid(data);
@@ -120,10 +153,17 @@ describe('标注的消息', () => {
 });
 
 describe('带标注脚本的网页', () => {
-  it('片段补外壳，完整的文档不补；去掉页面自己的 CSP 和跳转；脚本在末尾，只有一份', () => {
-    expect(markDocument('<title>x</title><p>1</p>')).toBe(`${PAGE_SKELETON}<title>x</title><p>1</p>${PAGE_MARKS_SCRIPT}`);
+  it('片段补外壳，完整的文档不补；去掉页面自己的 CSP 和跳转；脚本在 doctype 后，只有一份', () => {
+    expect(markDocument('<title>x</title><p>1</p>')).toBe(
+      `<!doctype html>${PAGE_MARKS_SCRIPT}${PAGE_SKELETON.slice(15)}<title>x</title><p>1</p>`,
+    );
     const page = '<!doctype html><meta http-equiv="Content-Security-Policy" content="script-src \'none\'"><p>$& 1</p>';
-    expect(markDocument(`\uFEFF${page}`)).toBe(`<!doctype html><p>$& 1</p>${PAGE_MARKS_SCRIPT}`);
+    expect(markDocument(`\uFEFF${page}`)).toBe(`<!doctype html>${PAGE_MARKS_SCRIPT}<p>$& 1</p>`);
+    const start = ' <!-- abc -->\n<!DOCTYPE html>';
+    expect(markDocument(start + '<html>1')).toBe(start + PAGE_MARKS_SCRIPT + '<html>1');
+    const short = '<!--><!doctype html>';
+    expect(markDocument(short + '<html>1')).toBe(short + PAGE_MARKS_SCRIPT + '<html>1');
+    expect(markDocument('<html>1')).toBe(PAGE_MARKS_SCRIPT + '<html>1');
   });
 
   it('脚本里没有会提前结束它的字', () => {

@@ -1,8 +1,12 @@
+import type { ThreadRestart } from './coordinator-restart.ts';
 import {
   type ActionRow,
   asksQuestion,
   asksReview,
   type DrawnPiece,
+  type ThreadCancelled,
+  type ThreadGap,
+  type ThreadInput,
   type ThreadBetween,
   type ThreadEntry,
 } from './coordinator-thread.ts';
@@ -97,4 +101,36 @@ function isCall({ entry }: ThreadBetween): boolean {
 
 export function foldWords(calls: number): string {
   return `进行了 ${calls} 次调用`;
+}
+
+export type PeerMessage = Extract<ThreadInput, { kind: 'worker.message' }> & { to: string };
+export function isPeerMessage(entry: ThreadEntry): entry is PeerMessage {
+  return entry.kind === 'worker.message' && entry.to !== null && entry.to !== 'router';
+}
+
+type InputRow = ThreadInput | ThreadCancelled | ThreadGap | ThreadRestart;
+export interface PeerGroup {
+  kind: 'peers';
+  entries: PeerMessage[];
+}
+
+export function peerRuns(rows: readonly InputRow[]): (InputRow | PeerGroup)[] {
+  const result: (InputRow | PeerGroup)[] = [];
+  for (const row of rows) {
+    const last = result.at(-1);
+    if (!('seq' in row) || !isPeerMessage(row)) result.push(row);
+    else if (last?.kind === 'peers') last.entries.push(row);
+    else result.push({ kind: 'peers', entries: [row] });
+  }
+  return result;
+}
+
+const PEERS_SHOWN = 8;
+export const PEERS_KEPT = 3;
+
+export function splitRun(entries: PeerMessage[], keptFrom?: number) {
+  const start = entries.length <= PEERS_SHOWN ? entries.length : PEERS_KEPT;
+  const keep = entries.findIndex((entry) => entry.seq === keptFrom);
+  const end = Math.max(start, Math.min(entries.length - PEERS_KEPT, keep < 0 ? entries.length : keep));
+  return { head: entries.slice(0, start), middle: entries.slice(start, end), tail: entries.slice(end) };
 }

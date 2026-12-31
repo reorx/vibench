@@ -4,7 +4,8 @@ import type { CoordinatorQuestion } from '../../lib/api/types.ts';
 import { type DraftStore, hasContent, sendButton, sendHold } from '../../lib/coordinator-draft.ts';
 import { commandFailure } from '../../lib/coordinator-error.ts';
 import {
-  INTERRUPT_TITLE,
+  asksFirst,
+  interruptTitle,
   reactivateQuestion,
   talkCancelsNote,
   talkLabel,
@@ -64,7 +65,7 @@ export function WorkerComposer({
   onInterrupt,
   questions,
 }: WorkerComposerProps) {
-  const draft = useDraft(drafts, draftKey);
+  const draft = useDraft(drafts, draftKey, field);
   const { outbox } = useOutgoing(worker.name);
   const files = useComposerFiles(
     field,
@@ -78,6 +79,7 @@ export function WorkerComposer({
   const [failure, setFailure] = useState<string | null>(null);
   const [interrupting, setInterrupting] = useState(false);
   const archived = worker.status === 'archived';
+  const confirms = asksFirst(worker);
   const cancels = archived || !worker.takeover ? null : talkCancelsNote(worker.name, questions);
   // Nothing to send, a file not uploaded, or a pasted text not put in yet.
   const held = !hasContent(draft) || sendHold(draft) !== undefined || files.asking;
@@ -90,7 +92,7 @@ export function WorkerComposer({
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (phone || !submits(event)) return;
     if (held) return;
-    if (archived) setConfirming(true);
+    if (confirms) setConfirming(true);
     else send(false);
   };
   const interrupt = () => {
@@ -133,7 +135,6 @@ export function WorkerComposer({
             aria-label={talkLabel(worker.name)}
             placeholder={talkPlaceholder(worker)}
             rows={1}
-            value={draft.text}
             onChange={(event) => {
               onDraft(event.target.value);
               files.remember();
@@ -150,7 +151,7 @@ export function WorkerComposer({
               className="mob-send"
               aria-label={'发送给 ' + worker.name}
               disabled={held || confirming}
-              onClick={() => (archived ? setConfirming(true) : send(false))}
+              onClick={() => (confirms ? setConfirming(true) : send(false))}
             >
               <ArrowUp size={21} />
             </button>
@@ -174,13 +175,13 @@ export function WorkerComposer({
                   className="send-b"
                   aria-label={'发送给 ' + worker.name}
                   disabled={held || confirming}
-                  onClick={() => (archived ? setConfirming(true) : send(false))}
+                  onClick={() => (confirms ? setConfirming(true) : send(false))}
                 >
                   发送
                 </button>
               ) : null}
               {canInterrupt ? (
-                <HoverTip tip={INTERRUPT_TITLE}>
+                <HoverTip tip={interruptTitle(worker)}>
                   <button type="button" className="wk-int" disabled={interrupting} onClick={interrupt}>
                     打断
                   </button>

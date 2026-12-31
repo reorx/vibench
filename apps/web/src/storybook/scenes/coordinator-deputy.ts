@@ -54,7 +54,7 @@ export function deputyCoordinator(change: (work: Work) => Work = (work) => work)
   const where = { project: 'vibench', device: 'Atlas', cwd: '~/code/vibench' };
   const record = freshCoordinator(DEPUTY_ID, 'p-vibench', 'dev_local', where, new Date(at(12)));
   const entries: CoordinatorEntryVNext[] = [
-    systemEvent(1, at(1), { event: 'autopilot_switched', on: true, by: 'demo' }, 1),
+    systemEvent(1, at(1), { event: 'autopilot_switched', level: 'low', by: 'user', until: at(61) }, 1),
     userSays(2, at(1), '给对话加一个导出。晚上我不在，你看着办', 1),
     routerReply(3, at(2), 1, `交给 ${EXPORTER} 了。`),
     workerReply(4, at(9), EXPORTER, '导出的格式做好了，还有三件事要定。', { inBatch: 2 }),
@@ -78,7 +78,7 @@ export function deputyCoordinator(change: (work: Work) => Work = (work) => work)
   return {
     ...record,
     script: 'none',
-    autopilot: { on: true, reviewMinutes: 30 },
+    autopilot: { level: 'low', by: 'user', until: at(61), part: 'work', next: 'off' },
     demo: {
       ...record.demo,
       sessions: {
@@ -192,7 +192,12 @@ export function overnight(work: Work): Work {
 /** Autopilot turned off: what the deputy still had waits for the user as any Question does. */
 export function turnedOff(work: Work): Work {
   const n = work.blocks.length + 1;
-  const off = systemEvent(work.entries.length + 1, at(16), { event: 'autopilot_switched', on: false, by: 'demo' }, n);
+  const off = systemEvent(
+    work.entries.length + 1,
+    at(16),
+    { event: 'autopilot_switched', level: 'off', by: 'user', until: at(61) },
+    n,
+  );
   return {
     ...work,
     questions: settle(work, { 1: { deputy: null }, 2: { deputy: null }, 3: { deputy: null } }, at(16)),

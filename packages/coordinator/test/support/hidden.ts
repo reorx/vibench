@@ -9,7 +9,7 @@ import type { TestDb } from './db.ts';
 // of private speech, cancelled words, an idle record kept on the Thread for the user, the quota alerts switched
 // with none in force, guidelines the Router changed itself, or what is said with the deputy (deputies: coordinator/name)
 // and what it made of a group of which it took none.
-function unexplainedHidden(rows: EntryRow[], deputies: ReadonlySet<string>): EntryRow[] {
+function unexplainedHidden(rows: EntryRow[], deputies: ReadonlySet<string>, side: ReadonlySet<string>): EntryRow[] {
   const taken = new Set<string>();
   const said = new Set<string>();
   const previous = new Map<string, EntryRow>();
@@ -50,6 +50,15 @@ function unexplainedHidden(rows: EntryRow[], deputies: ReadonlySet<string>): Ent
     const turn = onlySaid(e);
     if (!hiddenFromRouter(e)) return false;
     if (cancelled(e)) return e.kind !== 'user.message' || e.inBatch !== null || e.inputId !== null;
+    if (e.kind === 'user.message' && side.has(key + e.to)) return !e.content.btw || e.inBatch !== null;
+    if (e.kind === 'worker.turn_end' && side.has(key + e.from))
+      return e.content.outcome === 'completed' || e.to !== null || e.inBatch !== null;
+    if (
+      e.kind === 'system.event' &&
+      side.has(key + e.content.worker) &&
+      ['btw_failed', 'worker_archived', 'interrupt_requested'].includes(String(e.content.event))
+    )
+      return e.to !== null || e.inBatch !== null;
     if (e.kind === 'user.message' && deputies.has(key + e.to)) return !saidInSession(e) || e.inBatch !== null;
     if (e.kind === 'worker.turn_end' && deputies.has(key + e.from)) return e.to !== null || e.inBatch !== null;
     if (e.kind === 'system.event' && e.content.event === 'question_decided')
@@ -81,6 +90,14 @@ export function checkHiddenAtEnd(testDb: () => TestDb, atEnd: (run: () => void) 
         .filter(isDeputy)
         .map((worker) => worker.coordinatorId + '/' + worker.name),
     );
-    expect(unexplainedHidden(rows, deputies).map((e) => `${e.coordinatorId} E:${e.seq} ${e.kind}`)).toEqual([]);
+    const side = new Set(
+      db.db
+        .select()
+        .from(crdWorkers)
+        .all()
+        .filter((w) => w.role === 'btw' && w.roleDescription === null)
+        .map((w) => w.coordinatorId + '/' + w.name),
+    );
+    expect(unexplainedHidden(rows, deputies, side).map((e) => `${e.coordinatorId} E:${e.seq} ${e.kind}`)).toEqual([]);
   });
 }

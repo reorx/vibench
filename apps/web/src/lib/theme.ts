@@ -11,7 +11,7 @@ export const THEME_KEY = 'vibench.theme.v1';
 
 /** The colour of the browser's chrome (the address bar, the phone's status bar) in each theme: the panel's enamel. */
 export const THEME_COLOR: Record<Theme, string> = { light: '#dce8e3', dark: '#121a1e' };
-/** Every page of the Coordinator interface (coordinator.css --bg). */
+/** A page of the Coordinator interface that has the window to itself (coordinator.css --bg). */
 export const WORK_THEME_COLOR: Record<Theme, string> = { light: '#ffffff', dark: '#1b1b1b' };
 
 /**
@@ -28,9 +28,28 @@ export function paletteAt(pathname: string): Palette {
   return SIGNAL_BOX_PATH.test(pathname) ? 'signal-box' : 'coordinator';
 }
 
-/** The browser's chrome over a page of this palette. */
-export function chromeColor(palette: Palette, theme: Theme): string {
-  return (palette === 'coordinator' ? WORK_THEME_COLOR : THEME_COLOR)[theme];
+/**
+ * What of a Coordinator page reaches the top of the window: the grey around the main pages (main-layout.css,
+ * phone-shell.css), the white sheet of a Coordinator in a window of its own, or a page alone. index.html works out the
+ * grey of a desktop for the first frame: change `greyAt` and the colours there too.
+ */
+export type Ground = 'grey' | 'sheet' | 'viewer' | 'page';
+const GROUND_COLOR: Record<Ground, Record<Theme, string>> = {
+  grey: { light: '#f2f2f1', dark: '#151515' },
+  sheet: { light: '#ffffff', dark: '#1e1e1e' },
+  // A file over the whole window: its card (index.css).
+  viewer: { light: '#ffffff', dark: '#242424' },
+  page: WORK_THEME_COLOR,
+};
+
+/** The pages with the sidebar beside them on a desktop (MainLayout.tsx). */
+export function greyAt(pathname: string): boolean {
+  return /^\/($|deck\/?$|projects(\/|$)|coordinators\/[^/]+\/?$)/i.test(pathname) && paletteAt(pathname) === 'coordinator';
+}
+
+/** The browser's chrome over a page of this palette, which has `ground` at its top. */
+export function chromeColor(palette: Palette, theme: Theme, ground: Ground = 'page'): string {
+  return (palette === 'coordinator' ? GROUND_COLOR[ground] : THEME_COLOR)[theme];
 }
 
 export type ThemeStorage = Pick<Storage, 'getItem' | 'setItem'>;

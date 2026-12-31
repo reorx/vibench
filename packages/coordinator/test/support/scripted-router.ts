@@ -1,3 +1,4 @@
+import { coordinatorRow } from '../../src/context.ts';
 import type { Coordinators } from '../../src/index.ts';
 import { currentRouterSession, lastRouterSession } from '../../src/control/router.ts';
 import type { Attempt, Delivered, RouterEnv, RouterRun, TurnRef } from '../../src/control/router.ts';
@@ -124,12 +125,26 @@ export class ScriptedRouter implements RouterRun {
     return session ? { sessionId: session.sessionId, turn: (this.turns.get(session.sessionId) ?? 0) + 1 } : null;
   }
 
+  private choice(id: string) {
+    return this.sent.find((s) => s.sessionId === id)?.choice;
+  }
+
+  snapshots(_tx: Tx, ids: string[]) {
+    return new Map(
+      ids.flatMap((id) => {
+        const choice = this.choice(id);
+        return choice ? [[id, { choice }] as const] : [];
+      }),
+    );
+  }
+
   describe(tx: Tx, coordinatorId: string) {
     const session = currentRouterSession(tx, coordinatorId);
     if (!session) return null;
     const usedTokens = this.usedTokens.get(session.sessionId) ?? null;
     const contextUsage = usedTokens === null ? null : { usedTokens, windowTokens: 1_000_000, percent: null };
     return {
+      choice: this.choice(session.sessionId) ?? null,
       n: session.n,
       sessionId: session.sessionId,
       mode: session.mode,
@@ -165,7 +180,7 @@ export class ScriptedRouter implements RouterRun {
     const report = this.ending(env, sent, end, ref);
     const rolledBack = new Error('rolled back by the script');
     try {
-      env.db.transaction((tx) => {
+      env.transaction((tx) => {
         report(tx);
         if (script.rollback) throw rolledBack;
       });
@@ -219,8 +234,12 @@ export class ScriptedRouter implements RouterRun {
 
   private take(attempt: Attempt, session: number, sessionId: string): Delivered {
     const delivered = { session, sessionId, inputId: `scripted-input-${++this.items}` };
+    const choice =
+      attempt.choice ??
+      this.choice(sessionId) ??
+      coordinatorRow(this.need().db, attempt.coordinatorId)!.defaults.router;
     this.need().afterCommit(() => {
-      this.sent.push({ ...attempt, ...delivered, played: false });
+      this.sent.push({ ...attempt, ...delivered, choice, played: false });
       this.handedAt.set(delivered.inputId, Date.parse(this.now()));
     });
     return delivered;

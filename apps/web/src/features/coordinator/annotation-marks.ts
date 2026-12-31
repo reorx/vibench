@@ -33,6 +33,8 @@ export interface AnnotationMarks {
   /** Whether a passage can be selected to be written on; marks open either way. */
   setEditable: (editable: boolean) => void;
   scrollTo: (id: string) => void;
+  /** Where each mark is, anew: out of sight none of them was anywhere. */
+  measure: () => void;
   destroy: () => void;
 }
 
@@ -158,6 +160,10 @@ export function attachMarks(
     },
     setEditable: (enabled) => library.setAnnotatingEnabled(enabled),
     scrollTo: (id) => library.scrollIntoView(id),
+    measure: () => {
+      library.state.store.recalculatePositions();
+      redraw();
+    },
     destroy: () => {
       clearTimeout(redrawing);
       library.destroy();

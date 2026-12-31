@@ -24,7 +24,7 @@ async function callers({ server, project, dispatcher }: Bench, issue: number) {
   const router = await nextSession(index);
   const result = api.callTool({ coordinatorId: id, sessionId: router }, 'open_worker', {
     name: 'guide',
-    role: 'advisor',
+    role: 'verify',
     agent: 'claude',
     model: model.model,
     message: 'go',

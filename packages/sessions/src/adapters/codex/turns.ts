@@ -32,7 +32,10 @@ export const codexTurnReader: TurnReader = {
       const ids = run.turns.get(turnId) ?? new Set<string>();
       ids.add(item.clientId);
       run.turns.set(turnId, ids);
-      return { ...empty, mentioned: [item.clientId] };
+      // Codex records the completed UserMessage with this client_id in its history.
+      // The start proves delivery, but a restart may still lose the input.
+      const recorded = method === 'item/completed' && turnId.length > 0;
+      return { mentioned: [item.clientId], inHistory: recorded ? [item.clientId] : [] };
     }
     if (method === 'turn/completed' && isRecord(turn) && typeof turn.id === 'string') {
       const ids = run.turns.get(turn.id);

@@ -9,6 +9,7 @@ import { waitFor, within } from 'storybook/test';
 import { API_VERSION } from '@vibench/connection/version';
 import { paths } from '@/app/paths.ts';
 import { noticeEntryUrl } from '@/lib/notice-intent.ts';
+import { SIDEBAR_KEY } from '@/lib/sidebar-list.ts';
 import { routes } from '@/app/routes.tsx';
 import { ThemeProvider } from '@/app/theme.tsx';
 import type { World } from '@/storybook/fake-server.ts';
@@ -16,13 +17,13 @@ import { playCoordinator } from '@/storybook/fake-server/coordinators.ts';
 import { demoAnswer, demoEnd, demoSend } from '@/storybook/coordinator/work-demo.ts';
 import { flag, question } from '@/storybook/coordinator/build.ts';
 import { coordinatorDrafts, openVersions, queryClient, server, stream, sync } from '@/storybook/runtime.ts';
+import { sidebarParts } from '@/storybook/sidebar-parts.ts';
 import { answeredWorld, ASKING_ID, askingCoordinator, askingWorld } from '@/storybook/scenes/coordinator-questions.ts';
 import { coordinatorWorld, queuedWorld } from '@/storybook/scenes/coordinators.ts';
 import '@/index.css';
 
-// From the home page back to a work page already read: the Thread is drawn from the cache as it
-// mounts, so what places the view runs with it, and what the address names may not be in the cache
-// yet. The app is mounted as main.tsx mounts it, under a
+// Back from home: an explicit target gets a fresh page, a plain return resumes the one left behind.
+// What the address names may not be in the cache yet. The app is mounted as main.tsx mounts it, under a
 // StrictMode at the root, which runs every effect of a mounting page twice; a story cannot (a
 // StrictMode below the root does not). The same walk without it stands for a built page.
 
@@ -77,27 +78,40 @@ afterEach(() => {
   sync.dispose();
   queryClient.clear();
   coordinatorDrafts.clear();
+  localStorage.removeItem(SIDEBAR_KEY);
 });
 
 type Canvas = Awaited<ReturnType<typeof openApp>>;
 
-/** Clicks a row of 「等你处理」 and returns the Thread's column once the work page is there. */
+/** Clicks a row of 「待处理」 and returns the Thread's column once the work page is there. */
 async function fromHome(canvas: Canvas, row: RegExp) {
-  const inbox = await canvas.findByRole('region', { name: '等你处理' }, LONG);
-  await userEvent.click(await within(inbox).findByRole('link', { name: row }, LONG));
+  return fromSide(canvas, 'waits', row);
+}
+
+/** The same from the list of the Coordinators. */
+const fromList = (canvas: Canvas, row: RegExp) => fromSide(canvas, 'coordinators', row);
+
+async function fromSide(canvas: Canvas, tab: 'waits' | 'coordinators', row: RegExp) {
+  await atHome(canvas);
+  const side = sidebarParts(mounted!.host);
+  await waitFor(() => expect(side.tab(tab)).not.toBeNull(), LONG);
+  side.tab(tab).click();
+  await userEvent.click(await within(side.list()).findByRole('link', { name: row }, LONG));
   return canvas.findByRole('main', { name: 'Thread' }, LONG);
 }
 
+const atHome = (canvas: Canvas) => canvas.findByRole('heading', { name: '首页' }, LONG);
+
 /** To the work page with an address naming Q1, as an old link or a bookmark has it. */
 async function toFirst(canvas: Canvas) {
-  await canvas.findByRole('region', { name: '等你处理' }, LONG);
+  await atHome(canvas);
   await router.navigate(paths.coordinator(ASKING_ID, { target: { kind: 'question', n: 1 } }));
   return canvas.findByRole('main', { name: 'Thread' }, LONG);
 }
 
 async function home(canvas: Canvas) {
-  await userEvent.click(canvas.getByRole('button', { name: 'Home' }));
-  await canvas.findByRole('region', { name: '等你处理' }, LONG);
+  await userEvent.click(canvas.getByRole('link', { name: '首页' }));
+  await atHome(canvas);
 }
 
 const scroller = (thread: HTMLElement) => thread.querySelector<HTMLElement>('.scroll')!;
@@ -111,7 +125,7 @@ function watchCard() {
   let watching = true;
   const tick = () => {
     if (!watching) return;
-    const thread = mounted!.host.querySelector<HTMLElement>('main[aria-label="Thread"]');
+    const thread = mounted!.host.querySelector<HTMLElement>('main[aria-label="Thread"]:not([data-kept-hidden] *)');
     const card = thread?.querySelector(FIRST);
     if (card) seen.push(`${Math.round(offset(thread!, FIRST))} ${document.activeElement === card}`);
     requestAnimationFrame(tick);
@@ -128,7 +142,9 @@ function watchNotice() {
   const { host } = mounted!;
   const seen = new Set<string>();
   const look = () => {
-    for (const each of host.querySelectorAll('main[aria-label="Thread"] .th-more[role=status]'))
+    for (const each of host.querySelectorAll(
+      'main[aria-label="Thread"]:not([data-kept-hidden] *) .th-more[role=status]',
+    ))
       seen.add(each.textContent);
   };
   const watch = new MutationObserver(look);
@@ -171,7 +187,6 @@ for (const [name, strict] of [
         scroll.scrollTop = leftAt === 'end' ? scroll.scrollHeight : (scroll.scrollHeight - scroll.clientHeight) / 2;
         await frames();
         await home(canvas);
-        expect(router.state.location.pathname).toBe(paths.deck('p-vibench'));
         const frameStates = watchCard();
         const thread = await toFirst(canvas);
         const card = await onCard(thread);
@@ -186,7 +201,7 @@ for (const [name, strict] of [
       }
     });
 
-    test('点开问题的通知：经通知入口到那一组的回答卡，Home 回 Coordinator 所在的项目', async () => {
+    test('点开问题的通知：经通知入口到那一组的回答卡，再去首页', async () => {
       const target = { kind: 'coordinator' as const, coordinatorId: ASKING_ID, focus: { kind: 'question' as const, n: 1 } };
       const canvas = await openApp(answeredWorld(), strict, noticeEntryUrl({ host: 'local', version: API_VERSION, target }));
       const thread = await canvas.findByRole('main', { name: 'Thread' }, LONG);
@@ -195,10 +210,10 @@ for (const [name, strict] of [
       );
       await onCard(thread);
       await home(canvas);
-      expect(router.state.location.pathname).toBe(paths.deck('p-vibench'));
+      expect(router.state.location.pathname).toBe(paths.deck());
     });
 
-    test('手机上点开待答组的通知：答题层打开、正是那一组；回待办首页到所有 Coordinator 的待办', async () => {
+    test('手机上点开待答组的通知：答题层打开、正是那一组；返回到列表', async () => {
       // Q2 waits, a group of its own (the scene asks Q2–Q4 one call each); the notice names the group's first.
       const target = { kind: 'coordinator' as const, coordinatorId: ASKING_ID, focus: { kind: 'question' as const, n: 2 } };
       const entry = noticeEntryUrl({ host: 'local', version: API_VERSION, target });
@@ -215,8 +230,8 @@ for (const [name, strict] of [
       await userEvent.keyboard('{Escape}');
       await waitFor(() => expect(canvas.queryByRole('dialog', { name: '答题' })).toBeNull(), LONG);
       expect(router.state.location.pathname).toBe(paths.coordinator(ASKING_ID));
-      await userEvent.click(canvas.getByRole('button', { name: '回待办首页' }));
-      await canvas.findByRole('region', { name: '等你处理' }, LONG);
+      await userEvent.click(canvas.getByRole('button', { name: '返回' }));
+      await canvas.findByRole('tab', { name: /^Coordinators/, selected: true }, LONG);
       expect(router.state.location.pathname).toBe(paths.coordinators());
     });
 
@@ -275,7 +290,7 @@ for (const [name, strict] of [
       await waitFor(() => expect(router.state.location.search).toBe(''), LONG);
 
       await router.navigate(paths.coordinator(ASKING_ID, { target: { kind: 'flag', n: 1 } }));
-      await waitFor(() => expect(mounted!.host.querySelector('[data-flag=F1]')!.classList).toContain('fresh'), LONG);
+      await within(document.body).findByRole('dialog', { name: 'Flag F1' }, LONG);
       playCoordinator(server, ASKING_ID, (demo) => ({
         ...demo,
         work: { ...demo.work, flags: demo.work.flags.map((each) => ({ ...each, status: 'closed' as const })) },
@@ -321,13 +336,20 @@ for (const [name, strict] of [
     });
 
     // These two are asked of the development page alone, the stricter of the two: its effects run twice.
-    test.runIf(strict)('回到缓存里的工作页、没点哪一题：照旧停在末尾，跟着新内容走', async () => {
+    test.runIf(strict)('回到工作页、没点哪一题：留在读到的题，滚到末尾再回来才跟着新内容走', async () => {
       const canvas = await openApp(answeredWorld(), strict);
-      await onCard(await toFirst(canvas));
+      const first = await toFirst(canvas);
+      await onCard(first);
       await home(canvas);
-      const list = canvas.getByRole('region', { name: '进行中的 Coordinator' });
-      await userEvent.click(await within(list).findByRole('link', { name: /要你定几件事/ }, LONG));
-      const thread = await canvas.findByRole('main', { name: 'Thread' }, LONG);
+      const returned = await fromList(canvas, /要你定几件事/);
+      expect(returned).toBe(first);
+      await frames();
+      expect(Math.abs(offset(returned, FIRST) - 24)).toBeLessThanOrEqual(1);
+      scroller(returned).scrollTop = scroller(returned).scrollHeight;
+      await frames();
+      await home(canvas);
+      const thread = await fromList(canvas, /要你定几件事/);
+      expect(thread).toBe(first);
       await waitFor(() => expect(below(scroller(thread))).toBeLessThanOrEqual(2), LONG);
       playCoordinator(server, ASKING_ID, (demo) => demoSend(demo, '末尾的新一句'));
       await within(thread).findByText('末尾的新一句', undefined, LONG);
@@ -337,9 +359,7 @@ for (const [name, strict] of [
 
     test('停在末尾的人点靠近末尾的回答：视图动不了，焦点到组卡，之后的新内容照样跟', async () => {
       const canvas = await openApp(askingWorld(), strict);
-      const list = await canvas.findByRole('region', { name: '进行中的 Coordinator' }, LONG);
-      await userEvent.click(await within(list).findByRole('link', { name: /要你定几件事/ }, LONG));
-      const thread = await canvas.findByRole('main', { name: 'Thread' }, LONG);
+      const thread = await fromList(canvas, /要你定几件事/);
       // The last card of the last turn: with the view at the end there is nowhere further to scroll.
       const last = await within(thread).findByRole('region', { name: '问题组 Q4' }, LONG);
       const scroll = scroller(thread);
@@ -350,7 +370,7 @@ for (const [name, strict] of [
       const asked = server.world.coordinators![0]!.demo.work.questions[3]!.askedEntry;
       playCoordinator(server, ASKING_ID, (demo) => demoAnswer(demo, asked, [{ n: 4, option: '是' }]));
       // Everything the answer brought is drawn and its scrolls are done: nothing is left to move the view.
-      const note = await within(thread).findByRole('button', { name: '回答 Q4' }, LONG);
+      const note = await within(thread).findByRole('button', { name: /^回答 Q4/ }, LONG);
       await frames();
       await waitFor(() => expect(below(scroll)).toBeLessThanOrEqual(2), LONG);
       await userEvent.click(note);

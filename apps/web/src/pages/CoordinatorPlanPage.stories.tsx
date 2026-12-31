@@ -14,7 +14,7 @@ import {
   SEARCH,
   SQLITE,
 } from '@/storybook/scenes/coordinator-plan-page.ts';
-import { CoordinatorsPage } from './CoordinatorsPage.tsx';
+import { CoordinatorPage } from './CoordinatorPage.tsx';
 
 // Plan pages (kb/docs/coordinator/ui/02-work.md「方案页」), and annotations in the Markdown files that came along with
 // an Artifact (「写意见」), through the app's routes and data layer, on the desktop and the phone. The rest of the viewer
@@ -26,10 +26,10 @@ const phone = { viewport: { value: 'phone', isRotated: false } };
 const meta = {
   title: 'Coordinator/方案页',
   id: 'coordinator-plan-page',
-  component: CoordinatorsPage,
-  parameters: { url: paths.coordinator(PLANS_ID), world: plansWorld('all') },
+  component: CoordinatorPage,
+  parameters: { url: paths.coordinator(PLANS_ID), world: plansWorld('all'), rails: ['components'] },
   globals: wide,
-} satisfies Meta<typeof CoordinatorsPage>;
+} satisfies Meta<typeof CoordinatorPage>;
 export default meta;
 type Story = StoryObj<typeof meta>;
 
@@ -76,7 +76,8 @@ const told = (page: HTMLElement) =>
   );
 const strip = (page: HTMLElement) => page.querySelector<HTMLElement>('.rv-ask')!;
 const sent = () => server.coordinatorWrites.filter((write) => write.call === 'send');
-const marks = () => document.querySelectorAll('.r6o-span-highlight-layer .r6o-annotation');
+/** Of the file shown: those looked at before are there still, out of sight. */
+const marks = () => document.querySelectorAll('.r6o-span-highlight-layer .r6o-annotation:not([hidden] *)');
 
 /** The file that came along is drawn, and the page behind it is out of sight. */
 const reading = (heading: string) =>
@@ -96,7 +97,7 @@ const back = (to: string) => userEvent.click(within(dialog()).getByRole('button'
 /** Selects a passage as the browser does: a press, the selection, the release; then writes on it. */
 async function annotate(quote: string, words: string) {
   const text = await waitFor(() => {
-    const found = document.querySelector<HTMLElement>('.an-text > div');
+    const found = document.querySelector<HTMLElement>('.an-text:not([hidden] *) > div');
     expect(found).toHaveTextContent(quote);
     return found!;
   }, LONG);

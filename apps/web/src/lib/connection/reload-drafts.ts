@@ -1,5 +1,5 @@
-// What the user has written and not sent yet, handed over across a reload that a version change
-// asks for (api-version spec「Web 对接与草稿」). The pages that hold such drafts say what they hold
+// What the user has written and not sent yet, handed over across a reload or full-page navigation
+// (api-version spec「Web 对接与草稿」). The pages that hold such drafts say what they hold
 // (`keep`); just before reloading everything held is written to this tab's storage at once
 // (`flush`), and after the reload each page takes its own back, once: read while rendering (`peek`)
 // and dropped once the page showing it is in place (`drop`), since React may throw a render away
@@ -23,7 +23,7 @@ export type ReloadDrafts = ReturnType<typeof createReloadDrafts>;
  * on its way failed and the page shows the failure instead) writes its draft down as it goes.
  */
 export function createReloadDrafts(storage: HandoverStorage | undefined, blocked: () => boolean = () => false) {
-  const keepers = new Map<symbol, { key: string; current: () => unknown }>();
+  const keepers = new Map<symbol, { key: string; current: () => unknown; lifetime: 'login' | 'app' }>();
 
   function read(): Record<string, unknown> {
     try {
@@ -60,13 +60,13 @@ export function createReloadDrafts(storage: HandoverStorage | undefined, blocked
   return {
     /**
      * A page holds a draft under `key`; `current` says it as it is now, undefined when there is
-     * nothing to keep. Returns the release, for when the page goes away.
+     * nothing to keep. Only stores that reset their own contents on logout may live as long as the app.
      */
-    keep(key: string, current: () => unknown): () => void {
+    keep(key: string, current: () => unknown, lifetime: 'login' | 'app' = 'login'): () => void {
       const id = Symbol(key);
-      keepers.set(id, { key, current });
+      keepers.set(id, { key, current, lifetime });
       return () => {
-        keepers.delete(id);
+        if (!keepers.delete(id)) return;
         const draft = blocked() ? current() : undefined;
         if (draft !== undefined) write({ ...read(), [key]: draft });
       };
@@ -81,8 +81,10 @@ export function createReloadDrafts(storage: HandoverStorage | undefined, blocked
       let any = false;
       for (const { key, current } of keepers.values()) {
         const draft = current();
-        if (draft === undefined) continue;
-        held[key] = draft;
+        if (draft === undefined) {
+          if (!Object.hasOwn(held, key)) continue;
+          delete held[key];
+        } else held[key] = draft;
         any = true;
       }
       if (!any) return true;
@@ -105,6 +107,8 @@ export function createReloadDrafts(storage: HandoverStorage | undefined, blocked
 
     /** Logging out: nothing written for this login is handed to the next. */
     clear(): void {
+      // pagehide or a late unmount must not write a previous login's inputs back.
+      for (const [id, keeper] of keepers) if (keeper.lifetime === 'login') keepers.delete(id);
       write({});
     },
   };

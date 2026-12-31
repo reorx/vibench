@@ -121,101 +121,60 @@ async function apply(page: import('playwright').Page, email: string) {
   await page.locator('input[name=personal_agents][value=none]').check();
   await page.locator('input[name=personal_agent_intent][value=no]').check();
   await page.locator('[name=linux][value="1"]').check();
-  await page.locator('[type=email]').fill(email);
+  await page.locator('[type=email]:visible').fill(email);
   await page.locator('[name=consent]').check();
-  await page.locator('button[type=submit]').click();
+  await page.locator('button[type=submit]:visible').click();
 }
 const shot = async (page: import('playwright').Page, name: string) => {
   if (!evidence) return;
   mkdirSync(evidence, { recursive: true });
   await page.screenshot({ path: join(evidence, name + '.png'), fullPage: true });
 };
-const proofCode = (a: A, email: string) =>
-  a.sent
-    .filter((s) => s.body.subject === 'proof' && s.body.to[0] === email)
-    .at(-1)!
-    .body.text.split(' ')[1] as string;
 const codeMail = (a: A, email: string) =>
   a.sent
     .filter((s) => s.body.subject === 'test' && s.body.to[0] === email)
     .at(-1)!
     .body.text.split('\n')[0] as string;
 
-async function look(page: import('playwright').Page, a: A, email: string) {
-  await page.locator('#check:visible, #open-status:visible').first().click();
-  await page.locator('#who').fill(email);
-  await page.locator('#lookup button[type=submit]').click();
-  await page.locator('#otp').waitFor();
-  await a.tick();
-  await page.locator('#otp').fill(proofCode(a, email));
-  await page.locator('#verify button[type=submit]').click();
-}
-
-test('application to redemption: full relay, exact rank, expansion notice, join, and nobody else is told anything', async (t) => {
+test('two applicants compete for one seat, the other can recover the code while full', async (t) => {
   const a = setup();
-  const r = await relay(a, 2, 2);
+  const r = await relay(a, 2, 1);
   await r.sync();
   const page = await browser(a, t);
-  await page.getByText('官方中转已满').waitFor();
-  await shot(page, '01-survey-full-desktop');
-
-  // First applicant: the receipt for a full relay, a place in the line, and a code that cannot join yet.
-  await apply(page, 'first@example.org');
-  await page.getByText('官方中转已满。符合条件的申请已排队').waitFor();
-  assert.match(await page.innerText('main'), /vb_.*升级到最新版/);
-  await shot(page, '02-receipt-full-desktop');
+  await apply(page, 'one@example.org');
+  await page.getByText('已收到申请').waitFor();
+  await shot(page, 'receipt');
+  await page.goto('https://survey.invalid/survey#status');
+  await page.locator('#apply').click();
+  await page.locator('[name=consent]').waitFor();
+  assert.equal(await page.locator('[name=consent]').isChecked(), false);
+  await a.submit({ email: 'two@example.org' });
   await r.sync();
   await a.tick();
-  const firstCode = codeMail(a, 'first@example.org');
-  assert.equal((await r.join(firstCode)).code, 'relay_full');
-  assert.equal(r.runtime.store.capacity()!.used, 2);
-
-  // Second applicant, from another browser session of the same page.
-  const page2 = await browser(a, t);
-  await apply(page2, 'second@example.org');
-  await page2.getByText('官方中转已满。符合条件的申请已排队').waitFor();
+  const emails = ['one@example.org', 'two@example.org'];
+  const replies = await Promise.all(emails.map((email) => r.join(codeMail(a, email))));
+  assert.equal(replies.filter((x) => x.kind === 'joined').length, 1);
+  const email = emails[replies.findIndex((x) => x.code === 'relay_full_manual')];
+  assert.ok(email);
+  const code = codeMail(a, email);
+  a.advance(5 * minute);
   await r.sync();
-  await a.tick();
-
-  // View my application: the rank comes only after the mailbox is verified.
-  await look(page, a, 'first@example.org');
-  await page.getByText('你排在第').waitFor();
-  assert.match(await page.innerText('h1'), /第\s*1\s*位/);
-  assert.match(await page.innerText('main'), /优先排队/);
-  await shot(page, '03-rank-priority-desktop');
-  await look(page2, a, 'second@example.org');
-  await page2.getByText('你排在第').waitFor();
-  assert.match(await page2.innerText('h1'), /第\s*2\s*位/);
-  assert.doesNotMatch(await page2.innerText('main'), /first@example\.org/);
-
-  // One seat is added: exactly one person is notified, the other keeps waiting.
-  a.advance(minute);
-  r.runtime.store.raiseLimit(2, 3);
-  await r.sync();
-  await a.tick();
-  assert.deepEqual(
-    a.sent.filter((s) => s.body.subject === 'offer').map((s) => s.body.to[0]),
-    ['first@example.org'],
-  );
-  // The second applicant, with a perfectly valid code, still cannot take the seat reserved for the first.
-  assert.equal((await r.join(codeMail(a, 'second@example.org'))).code, 'relay_waiting');
-  const joined = await r.join(firstCode);
-  assert.equal(joined.kind, 'joined');
-  assert.equal(r.runtime.store.capacity()!.used, 3);
-  await r.sync();
-  assert.equal(a.all(`SELECT m.recipient e FROM queue q JOIN members m ON m.id=q.member_id`).length, 1);
-  assert.equal(a.all(`SELECT relay_state s FROM members WHERE recipient='first@example.org'`)[0].s, 'redeemed');
-  // The joined member sees a plain statement; the other is now first in line.
   await page.reload();
-  a.advance(2 * minute);
-  await look(page, a, 'first@example.org');
-  await page.getByText('这台 Mac 已加入中转').waitFor();
-  a.advance(2 * minute);
-  await page2.reload();
-  await look(page2, a, 'second@example.org');
-  await page2.getByText('你排在第').waitFor();
-  assert.match(await page2.innerText('h1'), /第\s*1\s*位/);
-  for (const mail of a.sent) assert.equal(mail.body.to.length, 1);
+  await page.getByText(/暂不接受新申请/).waitFor();
+  assert.equal(await page.locator('#intro').isVisible(), false);
+  await shot(page, 'full');
+  await page.locator('a[href="#code"]').click();
+  await page.getByText(/不会另发通知/).waitFor();
+  await page.locator('#recover input').fill(email);
+  await page.locator('#recover button').click();
+  await page.getByText('已收到请求').waitFor();
+  await r.sync();
+  await a.tick();
+  assert.equal(a.sent.length, 3);
+  assert.equal(codeMail(a, email), code);
+  r.runtime.store.revokeHost('seed0');
+  assert.equal((await r.join(code)).kind, 'joined');
+  assert.deepEqual(a.all('SELECT * FROM queue'), []);
 });
 
 test('the relay cannot reach the survey site: new joins pause without spending the code, and recover in order', async (t) => {
@@ -237,127 +196,92 @@ test('the relay cannot reach the survey site: new joins pause without spending t
   void t;
 });
 
-test('an expired code is replaced from the page without refilling the survey and without restoring priority', async (t) => {
+test('legacy links open recovery without sending, expired codes renew without another answer', async (t) => {
   const a = setup();
-  const r = await relay(a, 1, 1);
+  const r = await relay(a, 2, 1);
   await r.sync();
-  const page = await browser(a, t);
-  await apply(page, 'late@example.org');
+  const page = await browser(a, t, 390, 844);
+  const email = 'late@example.org';
+  await shot(page, 'survey-mobile');
+  await apply(page, email);
   await page.getByText('已收到申请').waitFor();
+  await shot(page, 'receipt-mobile');
   await r.sync();
   await a.tick();
-  const firstExpires = a.all(`SELECT first_expires_at f FROM members`)[0].f;
+  const old = codeMail(a, email);
   a.advance(7 * day + minute);
   await r.sync();
-  await a.tick();
-  assert.equal((await r.join(codeMail(a, 'late@example.org'))).code, 'invite_expired_linked');
-  await look(page, a, 'late@example.org');
-  await page.getByText('你排在第').waitFor();
-  assert.match(await page.innerText('main'), /普通队尾|已从优先队列转到普通队尾|旧码已失效/);
-  await shot(page, '04-rank-lost-desktop');
-  const before = a.sent.length;
-  await page.getByRole('button', { name: '申请新准入码' }).click();
-  await page.locator('#flash').getByText('已受理').waitFor();
+  assert.equal((await r.join(old)).code, 'invite_expired_linked');
+  await page.goto('https://survey.invalid/survey#status');
+  await page.reload();
+  await page.locator('#recover input').fill(email);
+  assert.equal(a.all('SELECT * FROM mail_jobs').length, 1);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await shot(page, 'code-mobile');
+  await page.locator('#recover button').click();
+  await page.getByText('已收到请求').waitFor();
+  await shot(page, 'requested-mobile');
   await r.sync();
   await a.tick();
-  assert.equal(a.sent.length > before, true);
-  assert.equal(a.all(`SELECT first_expires_at f FROM members`)[0].f, firstExpires);
-  assert.equal(a.all(`SELECT count(*) n FROM answers WHERE email='late@example.org' COLLATE NOCASE`)[0].n, 1);
-  assert.match(await page.innerText('h1'), /第\s*1\s*位/);
-  assert.match(await page.innerText('main'), /普通排队/);
+  const fresh = codeMail(a, email);
+  assert.notEqual(old, fresh);
+  assert.notEqual((await r.join(old)).kind, 'joined');
+  assert.equal((await r.join(fresh)).kind, 'joined');
+  assert.equal(a.all('SELECT * FROM answers').length, 3);
+});
+
+test('navigation and a late full response preserve answers', async (t) => {
+  const a = setup();
+  const page = await browser(a, t);
+  await shot(page, 'survey');
+  await page.locator('[name=message]').fill('keep');
+  await page.locator('a[href="#code"]').click();
+  await page.locator('#recover input').waitFor();
+  await shot(page, 'code');
+  await page.goBack();
+  await page.locator('[name=message]').waitFor();
+  await page.goForward();
+  await page.locator('#recover input').waitFor();
+  await page.goBack();
+  await page.locator('[name=message]').waitFor();
+  await a.capacity(300, 300);
+  await apply(page, 'late@example.org');
+  await page.getByText(/本次未提交/).waitFor();
+  assert.equal(await page.locator('[name=message]').inputValue(), 'keep');
+  await a.capacity(300, 299);
+  await page.getByText('重新检查').click();
+  await page.locator('#capacity').waitFor({ state: 'hidden' });
+  assert.equal(await page.locator('[name=message]').inputValue(), 'keep');
+  assert.equal(a.all('SELECT * FROM members').length, 0);
 });
 
 test('an old page and an old script keep working against the new Worker and are told to refresh', async (t) => {
   const a = setup();
   await a.capacity(300, 300);
   // A stale shell posting the previous questionnaire version is refused with the same refresh hint as before.
-  for (const version of [5, 4]) {
+  for (const version of [7, 6, 5, 4]) {
     const stale = await a.submit({ version });
     assert.equal(stale.status, 400);
     assert.deepEqual(await stale.json(), { fields: ['form'] });
   }
-  // The old receipt code path only ever looked at 204; the new queue hint rides in a header an old page never reads.
-  const ok = await a.submit({ email: 'old@example.org' });
-  assert.equal(ok.status, 204);
-  assert.equal(await ok.text(), '');
-  assert.equal((await a.resend('old@example.org')).status, 204);
   void t;
 });
 
-test('narrow phone width, receipts and the verification form fit without sideways scrolling', async (t) => {
-  const a = setup();
-  const r = await relay(a, 1, 1);
-  await r.sync();
-  const page = await browser(a, t, 390, 844);
-  await page.getByText('官方中转已满').waitFor();
-  await shot(page, '05-survey-full-mobile');
-  await apply(page, 'phone@example.org');
-  await page.getByText('已收到申请').waitFor();
-  await shot(page, '06-receipt-full-mobile');
-  await r.sync();
-  await a.tick();
-  await look(page, a, 'phone@example.org');
-  await page.getByText('你排在第').waitFor();
-  await shot(page, '07-rank-mobile');
-  const overflow = await page.evaluate(
-    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-  );
-  assert.equal(overflow <= 0, true, 'horizontal overflow ' + overflow);
-});
-
-test('a held seat is shown with its deadline, a missed one offers to continue, and continuing queues once at the tail', async (t) => {
-  for (const [width, tag] of [
-    [1100, 'desktop'],
-    [390, 'mobile'],
-  ] as const) {
-    const a = setup();
-    const r = await relay(a, 1, 1);
-    await r.sync();
-    const page = await browser(a, t, width, 900);
-    await apply(page, 'hold@example.org');
-    await page.getByText('已收到申请').waitFor();
-    await r.sync();
-    await a.tick();
-    assert.equal((await r.join(codeMail(a, 'hold@example.org'))).code, 'relay_full');
-    a.advance(minute);
-    r.runtime.store.raiseLimit(1, 2);
-    await r.sync();
-    await a.tick();
-    assert.equal(a.sent.filter((s) => s.body.subject === 'offer').length, 1);
-    await page.reload();
-    await look(page, a, 'hold@example.org');
-    await page.getByText('轮到你了').waitFor();
-    const until = a.all('SELECT hold_until h FROM queue')[0].h;
-    assert.match(await page.innerText('main'), /名额为你保留 48 小时/);
-    await shot(page, `08-ready-${tag}`);
-    // Time passes with nobody joining; the seat goes to the line and the person is offered a way back.
-    a.advance(until - a.settings.now());
-    await r.sync();
-    await a.tick();
-    await page.reload();
-    a.advance(2 * minute);
-    await look(page, a, 'hold@example.org');
-    await page.getByText('这次名额已让给下一位').waitFor();
-    await shot(page, `09-timeout-${tag}`);
-    await page.getByRole('button', { name: '继续排队' }).click();
-    await page.getByText('你排在第').waitFor();
-    assert.equal(a.all('SELECT * FROM queue').length, 1);
-    assert.equal(a.all('SELECT state FROM queue')[0].state, 'waiting');
-  }
-});
-
 test('a page cached before this release posts the old questionnaire and is told to refresh, then works after it', async (t) => {
-  // The previous release's real files (questionnaire v4, published as 82dea2102), running against the new Worker.
-  const previousRelease = '82dea2102';
+  // The previous release's real files (questionnaire v7), running against the new Worker.
+  const previousRelease = '5cacdda99';
   try {
     execFileSync('git', ['cat-file', '-e', previousRelease], { cwd: new URL('../../..', import.meta.url).pathname });
   } catch {
     return t.skip('git history of the previous release is not available');
   }
   const old = (path: string) =>
-    execFileSync('git', ['show', previousRelease + ':landing-design/' + path], { encoding: 'utf8', cwd: new URL('../../..', import.meta.url).pathname });
+    execFileSync('git', ['show', previousRelease + ':landing-design/' + path], {
+      encoding: 'utf8',
+      cwd: new URL('../../..', import.meta.url).pathname,
+    });
   const oldForm = JSON.parse(old('survey/form.json'));
-  assert.equal(oldForm.version, 4);
+  assert.equal(oldForm.version, 7);
   const a = setup();
   const page = await shared.newPage({ viewport: { width: 390, height: 844 } });
   page.setDefaultTimeout(3000);
@@ -366,19 +290,28 @@ test('a page cached before this release posts the old questionnaire and is told 
     const request = route.request();
     const { pathname } = new URL(request.url());
     if (request.method() === 'GET') {
-      if (pathname === '/survey') return route.fulfill({ contentType: 'text/html', body: old('survey/src/index.html') });
+      if (pathname === '/survey')
+        return route.fulfill({ contentType: 'text/html', body: old('survey/src/index.html') });
       if (pathname === '/survey.css') return route.fulfill({ contentType: 'text/css', body: dist('survey.css') });
       if (pathname === '/survey.js') {
         delete oldForm.mail;
-        return route.fulfill({ contentType: 'text/javascript', body: 'const form = ' + JSON.stringify(oldForm) + ';\n' + old('survey/src/page.js') });
+        delete oldForm.notices;
+        return route.fulfill({
+          contentType: 'text/javascript',
+          body: 'const form = ' + JSON.stringify(oldForm) + ';\n' + old('survey/src/page.js') + '\n' + old('survey/src/status.js'),
+        });
       }
       return route.abort();
     }
     const body = request.postDataJSON();
     if (pathname === '/survey/submit') body.elapsed_ms = Math.max(body.elapsed_ms, 4000);
     const response = await a.post(pathname, body);
-    seen.push(response.status);
-    return route.fulfill({ status: response.status, headers: Object.fromEntries(response.headers), body: Buffer.from(await response.arrayBuffer()) });
+    if (pathname === '/survey/submit') seen.push(response.status);
+    return route.fulfill({
+      status: response.status,
+      headers: Object.fromEntries(response.headers),
+      body: Buffer.from(await response.arrayBuffer()),
+    });
   });
   await page.goto('https://survey.invalid/survey');
   await apply(page, 'stale@example.org');

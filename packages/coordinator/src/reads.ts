@@ -1,3 +1,4 @@
+import { BTW, isBtw } from './components/btw.ts';
 import { kept, keeping, perEntry } from './kept.ts';
 import { questions as allQuestions } from './components/questions.ts';
 import { mutedNow } from './components/tasks.ts';
@@ -19,25 +20,20 @@ import { lastSaid, pageAt, pageCheck, shownSpot, taskPages } from './components/
 import { approvedByUser, approvedVersions, reviewsWaitingSince } from './components/reviews.ts';
 import { latestVersions, unopened } from './components/unopened.ts';
 import { pendingReminders, reminderId } from './components/reminders.ts';
-import {
-  inputFailStreak,
-  nextSwitch,
-  replyInFlight,
-  sessionStates,
-  sessionWorkerState,
-  workerRow,
-} from './workers/sessions.ts';
+import { inputFailStreak, nextSwitch, replyInFlight, sessionStates, sessionWorkerState } from './workers/sessions.ts';
 import { blockedReader, stalledOf, stallReading, workersWithHiddenText } from './workers/stall.ts';
 import { backgroundInput } from './composer/clocks.ts';
 import { lastPrivateSpeeches } from './workers/direct.ts';
 import { workerWorktree } from './worktrees/lines.ts';
-import { projectWorktrees } from './worktrees/records.ts';
 import {
   crdRouterSessions,
   crdTaskNotes,
   crdTasks,
   crdAssignments,
   crdWorkers,
+  crdWorktreeUses,
+  crdWorktrees,
+  type WorktreeRow,
   crdWorkerSessions,
   type WorkerRow,
   type WorkerSessionRow,
@@ -59,7 +55,7 @@ import {
 import { attachmentRows, picturesOf } from './components/attachments.ts';
 import type { Ctx } from './context.ts';
 import { and, asc, count, desc, eq, gt, inArray, isNull, lt, max, min, or, sql } from 'drizzle-orm';
-import { isDeputy } from './components/deputy.ts';
+import { isDeputy, isProgramWorker } from './components/deputy.ts';
 import { among } from '@vibench/sessions';
 import { visibleToRouter, waitingEntry } from './entries.ts';
 import { pendingPredicate } from './control/thread.ts';
@@ -187,12 +183,12 @@ export function threadState(db: Tx, id: string) {
       .from(crdEntries)
       .where(of)
       .get()?.n ?? null;
-  // The record of a stopped batch waits like the others, but is not one of the messages waiting: the page has no row
-  // for it.
+  // The record of a stopped batch and an answer to a side question wait like the others, but are none of the messages
+  // waiting: the page has no row for the one and a card of its own for the other.
   const pending = db
     .select({
       first: min(crdEntries.seq),
-      count: sql<number>`count(*) filter (where coalesce(json_extract(${crdEntries.content}, '$.event'), '') <> 'router_interrupted')`,
+      count: sql<number>`count(*) filter (where coalesce(json_extract(${crdEntries.content}, '$.event'), '') <> 'router_interrupted' and json_extract(${crdEntries.content}, '$.btw') is null)`,
     })
     .from(crdEntries)
     .where(pendingPredicate(id))
@@ -550,13 +546,27 @@ type ReadCtx = Pick<Ctx, 'host' | 'limits'>;
 
 /** now: the time it is read at (ISO; the host's now when not given), the clocks' own when they read. */
 export function readWorker(ctx: ReadCtx, tx: Tx, id: string, name: string, now?: string) {
-  const row = workerRow(tx, id, name);
+  const [row] = readWorkerRows(tx, id, true, name);
   return row ? readRows(ctx, tx, id, [row], now)[0]!.worker : null;
 }
 
-/** Without the deputy, which is nobody's to give work to or to wait for. */
+export function activeBtwRows(tx: Tx, id: string) {
+  return tx
+    .select()
+    .from(crdWorkers)
+    .where(and(eq(crdWorkers.coordinatorId, id), eq(crdWorkers.role, BTW), eq(crdWorkers.status, 'active')))
+    .all()
+    .filter(isBtw)
+    .map((row) => ({ row, worktree: null }));
+}
+
+export function readBtwWorkers(ctx: ReadCtx, tx: Tx, id: string, now: string) {
+  return readRows(ctx, tx, id, activeBtwRows(tx, id), now);
+}
+
+/** Without program Workers, which are nobody's to give work to or to wait for. */
 export function readWorkers(ctx: ReadCtx, tx: Tx, id: string, archived = false, now?: string) {
-  const rows = workerRows(tx, id, archived).filter((row) => !isDeputy(row));
+  const rows = workerRows(tx, id, archived).filter(({ row }) => !isProgramWorker(row));
   return readRows(ctx, tx, id, rows, now).map(({ worker }) => worker);
 }
 
@@ -565,7 +575,7 @@ export function readWorkers(ctx: ReadCtx, tx: Tx, id: string, archived = false, 
  * deputy has a clock of its own.
  */
 export function readActiveWorkers(ctx: ReadCtx, tx: Tx, id: string, now: string) {
-  const rows = workerRows(tx, id, false).filter((row) => !isDeputy(row));
+  const rows = workerRows(tx, id, false).filter(({ row }) => !isProgramWorker(row));
   return readRows(ctx, tx, id, rows, now).map(({ worker, reading, facts }) => ({
     worker,
     reading,
@@ -589,26 +599,51 @@ export function workerViews(ctx: ReadCtx & Pick<Ctx, 'now'>, tx: Tx, id: string)
 }
 
 function workerRows(tx: Tx, id: string, archived: boolean) {
-  return kept(tx, id, 'workers:' + archived, ['crdWorkers'], () => readWorkerRows(tx, id, archived));
+  return kept(tx, id, 'workers:' + archived, ['crdWorkers', 'crdWorktreeUses', 'crdWorktrees'], () =>
+    readWorkerRows(tx, id, archived),
+  );
 }
-function readWorkerRows(tx: Tx, id: string, archived: boolean) {
+// Each Worker has a single session directory. The opened use carries the repository key even
+// when its name is also in use in the Coordinator's own project.
+function readWorkerRows(tx: Tx, id: string, archived: boolean, name?: string) {
+  const u = crdWorktreeUses;
+  const tree = crdWorktrees;
   return tx
-    .select()
+    .select({ row: crdWorkers, worktree: tree })
     .from(crdWorkers)
-    .where(and(eq(crdWorkers.coordinatorId, id), archived ? undefined : eq(crdWorkers.status, 'active')))
+    .leftJoin(u, and(eq(u.coordinatorId, crdWorkers.coordinatorId), eq(u.worker, crdWorkers.name), eq(u.how, 'opened')))
+    .leftJoin(tree, and(eq(tree.deviceId, u.deviceId), eq(tree.repoPath, u.repoPath), eq(tree.name, u.worktree)))
+    .where(
+      and(
+        eq(crdWorkers.coordinatorId, id),
+        archived ? undefined : eq(crdWorkers.status, 'active'),
+        name === undefined ? undefined : eq(crdWorkers.name, name),
+      ),
+    )
     .orderBy(crdWorkers.name)
     .all();
 }
 
 /** These Workers of one Coordinator, each with its current session and the facts of it. now: as readWorker's. */
-function readRows(ctx: ReadCtx, tx: Tx, id: string, rows: WorkerRow[], now = ctx.host.now().toISOString()) {
+function readRows(
+  ctx: ReadCtx,
+  tx: Tx,
+  id: string,
+  rows: ReturnType<typeof readWorkerRows>,
+  now = ctx.host.now().toISOString(),
+) {
   if (!rows.length) return [];
-  const sources = workerSources(ctx, tx, id, rows);
-  return rows.map((row) => {
+  const sources = workerSources(
+    ctx,
+    tx,
+    id,
+    rows.map(({ row }) => row),
+  );
+  return rows.map(({ row, worktree }) => {
     const history = sources.registrations.get(row.name) ?? [];
     const session = history.findLast(({ endedAt }) => endedAt === null);
     const facts = session && sources.states.get(session.sessionId);
-    return { row, session, facts, ...workerDetails(ctx, row, history, session, sources, now) };
+    return { row, session, facts, ...workerDetails(ctx, row, worktree, history, session, sources, now) };
   });
 }
 
@@ -658,18 +693,6 @@ function workerSources({ host }: ReadCtx, tx: Tx, id: string, rows: WorkerRow[])
     reviews: reviewsWaitingSince(tx, id),
     hidden: workersWithHiddenText(tx, id, withBackground),
     blocked: blockedReader(host),
-    worktrees: kept(
-      tx,
-      id,
-      'worktrees:' + rows.some((row) => row.worktree !== null),
-      ['crdWorktrees', 'crdCoordinators'],
-      () =>
-        new Map(
-          rows.some((row) => row.worktree !== null)
-            ? projectWorktrees(tx, coordinatorRow(tx, id)!, true).map((row) => [row.name, row])
-            : [],
-        ),
-    ),
   };
 }
 
@@ -680,6 +703,7 @@ function workerSources({ host }: ReadCtx, tx: Tx, id: string, rows: WorkerRow[])
 function workerDetails(
   ctx: ReadCtx,
   row: WorkerRow,
+  worktree: WorktreeRow | null,
   history: WorkerSessionRow[],
   current: WorkerSessionRow | undefined,
   sources: ReturnType<typeof workerSources>,
@@ -689,7 +713,7 @@ function workerDetails(
   const session = row.status === 'active' ? current : undefined;
   const facts = session && sources.states.get(session.sessionId);
   // What the next input will see, failures the session shows before their events included (workers/sessions.ts).
-  const failStreak = inputFailStreak(row, session, facts);
+  const failStreak = isBtw(row) ? 0 : inputFailStreak(row, session, facts);
   const failing = row.status === 'active' && failStreak >= ctx.limits.workerFailureCap;
   let state = last ? sessionWorkerState(last, sources.states.get(last.sessionId), failing) : null;
   const speech = sources.speeches.get(row.name) ?? null;
@@ -725,7 +749,6 @@ function workerDetails(
     : null;
   const stalled = stalledOf(reading);
   const longTurnSince = reading?.duration.kind === 'stalled' && !reading.backgroundOnly ? reading.duration.since : null;
-  const worktree = row.worktree === null ? undefined : sources.worktrees.get(row.worktree);
   const worker = {
     ...row,
     /** How the worktree stands that its session runs in (worktree has its name). */

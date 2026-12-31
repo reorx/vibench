@@ -1,5 +1,15 @@
 This is a new session of the Router. Your earlier session's context is not here; this brief rebuilds it from the Coordinator's data: the Status, then the Thread before what you are sent now. What is already decided, created or opened stands; do not do it again.
 
+## Preference
+Config file: none, built-in
+Worker roles:
+- design: Deliver a design for the user to review, with any planning it requires.
+- plan: Investigate the assigned request or problem, then deliver the findings and a plan page for the user to review, without implementing it.
+- execute: Implement the assigned code changes.
+- review: Review the changes for defects.
+- verify: Verify the result against its requirements.
+- advisor: Answer the Router’s questions about the project and advise it on difficulties.
+
 ## Status of this Coordinator
 Title: Shop
 Goal: A shop that takes card payments.
@@ -20,23 +30,13 @@ coder T1, T2 · /work/app · claude · active · working
 guide advisor · /work/app · claude · active · working
 
 ## flags
-F1 open · Card data must not touch our server.
+F1 open · the user cannot act yet · Card data must not touch our server.
 
 ## questions
 None.
 
 ## artifacts
 None.
-
-## Role defaults
-- router: claude/claude-opus-5-5:high
-- default: claude
-- advisor: claude
-- design: claude
-- plan: claude
-- execute: claude
-- review: claude
-- verify: claude
 
 ## The Thread before this, oldest first
 ROUTER is you. Unnamed tool calls are yours. In tools write entry 12 as E:12. Indented lines belong to the entry above. Use read for text ending in " …" or marked "chars omitted". Calls to set_task_status, read, read_status, list, search and initial_instructions are omitted:

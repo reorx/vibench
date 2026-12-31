@@ -1,6 +1,6 @@
 ---
 created: 2026-11-15
-updated: 2026-12-21
+updated: 2026-12-27
 tags:
   - cli
   - implementation
@@ -14,6 +14,26 @@ tags:
 - 管理命令对用户的行为（setup 的步骤、升级的事务、签名规则表、后台服务、配置）：[部署说明](deployment.md)「安装版」。
 
 文中的路径没写前缀的都相对 `apps/cli/`。
+
+## 文件索引
+
+| 文件 | 作用 |
+|---|---|
+| `src/main.ts` | 先分管理命令，再解析参数、读环境变量、请求、按需升级重跑、输出。仅此处处理普通命令错误，`CliError` 原样发 stderr，沿用退出码 |
+| `src/args.ts` | 参数和 `--help`（`USAGE`）。与 `skill` 共用 `@vibench/prompts` 的 `READ_COMMANDS`、`READ_OTHER_ISSUE`，有 `help` 用全文。下载的 `--force` 只列入 CLI 帮助（`test/args.test.ts`）。写命令和限制在此说明，不发请求或读文件 |
+| `src/client.ts`、`src/render.ts` | 三个环境变量、直连、超时、Server 错误说明。给 Agent 的纯文本由后者生成，`--json` 绕过它 |
+| `src/create-issue.ts`、`src/attachments.ts` | 两种身份共用。图片本地全检、依次上传成功后才建 Issue |
+| `src/report-form.ts`、`src/legacy.ts` | 前者检查 `report` 文件、类型、SHA-256 和 multipart，后者回退旧路由与旧字段 |
+| `src/version.ts`、`src/update.ts` | 版本与自我升级 |
+| `src/host-refusal.ts`、`src/flock.ts` | Linux 只能当设备，拒绝主机管理命令。后者管文件锁 |
+| `src/admin/commands.ts` | 管理命令、隐藏入口、会话内拒绝。`main.ts` 在此目录只静态引入它 |
+| `src/entries.ts` | `__server`、`__db-tools`、`__server-cli` 运行 `apps/server` 模块，`__service-plist` 打印本版 plist |
+| `src/admin/cli.ts` | `runAdmin` 管参数、根目录、创建 `AdminContext`、锁、升级中断时拒绝改动。`ADMIN_USAGE`、`OPS_USAGE` |
+| `src/admin/direct.ts` | 安装版 Tailscale 直连和离开中转后的转发清理 |
+| `src/admin/` 其余 | 一事一文件。`context.ts`（`AdminContext`：路径、终端、包的运行方式、服务、Mac 的事实，测试换成假的）、`launcher.ts`（`service-run`）、`underway.ts`、`recovery.ts`（升级中断后等待和自动恢复）、`package.ts`（解包、核对）、`state.ts`（`run/state.json`、`run/upgrade.json`、`current`/`previous`、锁）、`node-admin.ts`（跑版本目录自己的 `db-tools` 和当前版本的 Server 脚本：它的 `bin/vibench`，带 `node/` 的旧版本是它的 Node）、`owner.ts`（owner socket）、`ops.ts`（user、relay、logs、service、运维命令）、`unattended.ts`（`status` 的无人值守检查）、`io.ts`（问答、确认）。 |
+| `scripts/install.ts`、`install-local.ts` | 原子安装 `installLocal` 和手动安装入口。正式目录始终拒绝，由安装版的升级命令管理。 |
+| `test/support/` | 假 Server（`/agent/v1` 和 `/cli/download`）、用 `@vibench/http` 类型写的示例数据、在独立进程里运行 CLI 的辅助函数。 |
+| `test/admin/support/` | 假发布包（`fake-package.ts`）、`testContext()`（临时根目录、预先写好的回答、假 `launchctl`、固定的 Mac 事实，服务是真的 `service-run` 进程）、`installedHost()`（setup 之后的样子）、`instantInstalled()`（同样的主机，不起进程，新用例用它）。 |
 
 ## 工作报告
 

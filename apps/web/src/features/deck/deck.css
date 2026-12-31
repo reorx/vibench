@@ -2,6 +2,7 @@
 .crd.dk:not(.home) {
   --dk-item: #3d3d3d;
   --dk-muted: #707070;
+  --dk-faint: #a6a6a6;
   --dk-selected: #c2c2c2;
   --text-2: #555;
   --text-3: var(--dk-muted);
@@ -11,6 +12,7 @@
 [data-theme='dark'] .crd.dk {
   --dk-item: #cdcdcd;
   --dk-muted: #8e8e8e;
+  --dk-faint: #6a6a6a;
   --dk-selected: #5a5a5a;
   --text-2: #b4b4b4;
 }
@@ -28,67 +30,46 @@
 .dk .dk-empty, .dk .dk-read { font-size: 13px; line-height: 20px; color: var(--dk-muted); padding-block: 4px 8px; }
 .dk .dk-read { color: var(--red); }
 .dk .dk-read button { margin-left: 6px; text-decoration: underline; }
-.dk .dk-divider, .dk .dk-rule { background: var(--line); }
-.dk .dk-rule { height: 1px; margin: 12px -20px 16px; }
-.dk .dk-center, .dk .dk-side { position: relative; min-width: 0; min-height: 0; }
-.dk .dk-content, .dk .dk-panel {
-  height: 100%;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: 52px minmax(0, 1fr);
-  background: var(--bg);
-}
-.dk .dk-content { grid-template-rows: 52px auto minmax(0, 1fr); }
+/* The home page and a project's own (DeckLayout.tsx): what to begin and what there is to do, the numbers beside it. */
+.crd.dk:has(> .dk-page) { display: grid; grid-template-columns: minmax(0, 1fr) clamp(270px, 22vw, 320px); grid-template-rows: minmax(0, 1fr); background: none; }
+.crd.dk.folded:has(> .dk-page) { grid-template-columns: minmax(0, 1fr) 53px; }
+/* As the Coordinator page's (coordinator/work-rails.css): the line under the heads and the one between, the distances,
+   and the room for the window's own buttons at the end of the head (--head-end, sidebar/main-layout.css). */
+.crd.dk:not(.of-phone) { --head: calc(var(--sb-box) + 2 * var(--sb-row-gap)); }
+.dk :is(.dk-center, .dk-right) { position: relative; min-width: 0; min-height: 0; }
+.dk .dk-content, .dk .dk-panel { height: 100%; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: var(--head) minmax(0, 1fr); }
+.dk .dk-content { grid-template-rows: var(--head) auto minmax(0, 1fr); }
 .dk .dk-dock:not(:empty) {
-  width: 100%;
-  max-width: 760px;
+  width: min(100% - 48px, 700px);
+  max-height: calc(100dvh - var(--top-banners-height, 0px) - var(--head) - 96px);
   margin-inline: auto;
-  padding: 18px 32px 6px;
-  max-height: calc(100dvh - var(--top-banners-height, 0px) - 132px);
+  padding: 24px 0 14px;
   overflow-y: auto;
 }
-.dk .dk-panel { position: absolute; inset-block: 0; width: 300px; }
-.dk .dk-panel[inert] { visibility: hidden; }
-.dk .dk-left .dk-panel { left: 0; }
-.dk .dk-right .dk-panel { right: 0; }
-.dk .dk-panel[data-raised=true] { z-index: 30; box-shadow: var(--shadow); }
+.dk .dk-panel[inert] { display: none; }
+.dk .dk-panel[data-raised] { position: absolute; inset: 0 0 0 auto; z-index: 30; width: 300px; background: var(--bg); box-shadow: var(--shadow); }
 .dk .dk-shade { position: absolute; inset: 0; z-index: 29; background: rgb(0 0 0 / 15%); }
-.dk .dk-head {
-  height: 52px;
-  padding-inline: 20px 12px;
-  border-bottom: 1px solid var(--line);
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 15px;
-  white-space: nowrap;
-  min-width: 0;
-}
-.dk .dk-head h1 { font-weight: 500; max-width: 65%; flex-shrink: 0; }
-.dk .dk-location { flex: 1; color: var(--dk-muted); font-size: 13px; }
-.dk .dk-head h1, .dk .dk-location, .dk .dk-name, .dk .dk-stat-scope, .dk .dk-table span:first-child {
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  overflow: hidden;
-}
-.dk .dk-side .dk-head { color: var(--text-2); justify-content: space-between; }
-.dk .dk-left .dk-head { padding-inline: 14px; }
-.dk .dk-head > a, .dk .dk-side .dk-head button, .dk .dk-rail {
-  display: grid;
-  place-items: center;
-  width: 30px;
-  height: 30px;
-  border-radius: 7px;
-}
-.dk .dk-head > a { color: var(--text-1); }
-.dk .dk-rail { margin: 11px auto; color: var(--text-2); }
-.dk .dk-head > a:hover, .dk .dk-side .dk-head button:hover, .dk .dk-rail:hover { background: var(--row-hover); }
+.dk .dk-head { display: flex; align-items: center; gap: 6px; height: var(--head); min-width: 0; padding: 0 12px 0 18px; box-shadow: inset 0 -1px var(--line); font-size: 14.5px; white-space: nowrap; }
+.dk .dk-head:has(> a:first-child) { padding-left: 12px; }
+.dk .dk-head h1 { flex-shrink: 0; max-width: 65%; font-weight: 600; }
+.dk .dk-panel .dk-head { justify-content: space-between; padding: 0 var(--head-end, 12px) 0 12px; }
+.dk .dk-right { border-left: 1px solid var(--line); }
+/* Folded, the button is where the panel's own is once it is out: beside the window's buttons that is over the page's
+   head, which leaves it the room, and the line begins under that. */
+.folded .dk-right { border-left: 0; }
+.folded .dk-right::before { content: ''; position: absolute; inset: calc(min(1px, var(--win-r)) * 40) auto 0 0; border-left: 1px solid var(--line); }
+.folded .dk-right::after { content: ''; position: absolute; inset: calc(var(--head) - 1px) 0 auto; border-top: 1px solid var(--line); }
+.folded .dk-content > .dk-head { padding-right: max(12px, var(--head-end) + var(--sb-box) + var(--sb-in) - 53px); }
+.folded .dk-issue-sheet > .dk-head { padding-right: max(12px, var(--head-end) - 53px); }
+.dk .dk-panel .dk-head h2 { font-size: 13px; font-weight: 600; }
+.dk .dk-location { flex: 1; margin-left: 2px; color: var(--dk-muted); font-size: 12.5px; }
+.dk .dk-head h1, .dk .dk-location, .dk .dk-table span:first-child { text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+.dk .dk-head > a, .dk .dk-panel .dk-head button, .dk .dk-rail { display: grid; flex: none; place-items: center; width: 28px; height: 28px; border-radius: 7px; color: var(--text-2); }
+.dk .dk-rail { position: absolute; z-index: 1; top: var(--sb-row-gap); right: var(--head-end); }
+:is(.dk .dk-head > a, .dk .dk-panel .dk-head button, .dk .dk-rail):hover { background: var(--row-hover); color: var(--text-1); }
 
 .dk .dk-scroll { min-height: 0; overflow: auto; overscroll-behavior: contain; }
-.dk .dk-side .dk-scroll { padding: 12px 20px 48px; }
-.dk .dk-right .dk-scroll { padding-top: 16px; }
-.dk .dk-execution { max-width: 760px; margin-inline: auto; padding: 18px 32px 56px; }
-.dk .dk-execution > * + * { margin-top: 36px; }
+.dk .dk-panel .dk-scroll { padding: 12px 12px 20px; }
 .dk .dk-zero { margin-inline: auto; padding: min(120px, 15vh) 32px 24px; max-width: 560px; }
 .dk .dk-zero h2 { font-size: 20px; line-height: 28px; font-weight: 500; margin-bottom: 10px; }
 .dk .dk-zero p { color: var(--text-2); font-size: 14.5px; line-height: 24px; }
@@ -104,65 +85,53 @@
 }
 .dk .dk-zero a + a { margin-left: 8px; }
 
-/* Project cells */
-.dk .dk-cells { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-inline: -6px; }
-.dk .dk-cell {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  padding: 7px 9px 8px;
-  background: var(--fill);
-  border: 1px solid transparent;
-  border-radius: 10px;
-}
-.dk .dk-cell:hover { background: var(--fill-hover); }
-.dk .dk-cell[aria-current] { background: var(--bg); border-color: var(--dk-selected); box-shadow: 0 1px 2px rgb(0 0 0 / 6%); }
-.dk .dk-name { font-weight: 500; line-height: 20px; padding-right: 12px; }
+/* The dot on the menu's button: the connection, or something new */
 .dk .dk-dot { position: absolute; top: 10px; right: 9px; width: 7px; height: 7px; border-radius: 50%; background: var(--amber); }
-.dk .dk-counts, .dk .dk-counts > span {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 7px;
-  font-size: 12px;
-  line-height: 17px;
-  font-variant-numeric: tabular-nums;
-}
-.dk .dk-counts { color: var(--dk-muted); }
-.dk .dk-counts > span { gap: 3px; }
-.dk .dk-grid-actions { display: flex; gap: 2px; align-items: center; margin: 6px -6px 0; }
-.dk .dk-grid-actions :is(button, a) {
-  display: inline-flex;
-  align-items: center;
-  padding: 4px 6px;
-  border-radius: 6px;
-  gap: 4px;
-  font-size: 12.5px;
-  color: var(--dk-muted);
-}
-.dk .dk-grid-actions :is(button, a):hover { color: var(--text-1); background: var(--row-hover); }
 
-/* Workload */
-.dk .dk-stat-scope { margin-left: auto; font-size: 12px; font-weight: 400; max-width: 70%; }
-.dk .dk-nums { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 12px; }
+/* On a phone (PhoneShell.tsx is around it): one column, which scrolls as a whole. */
+.dk .dk-page { display: contents; }
+.crd.dk.of-phone:has(> .dk-page) { display: block; position: relative; }
+.of-phone > .dk-page { display: block; height: 100%; overflow: hidden auto; overscroll-behavior: contain; padding: 14px 14px calc(var(--ph-foot, 0px) + 84px); }
+.of-phone :is(.dk-content, .dk-panel) { display: block; height: auto; }
+.of-phone .dk-scroll { overflow: visible; }
+.of-phone .dk-dock:not(:empty) { width: 100%; max-height: none; padding: 0 0 20px; overflow: visible; }
+.dk.of-phone .dk-head { height: 44px; box-shadow: none; }
+.of-phone .dk-right { border-left: 0; }
+.of-phone .dk-content > .dk-head { gap: 0; margin: -8px -8px 6px; padding: 0; font-size: 16.5px; }
+.of-phone .dk-content > .dk-head.of-home { display: none; }
+.of-phone .dk-content > .dk-head > h1 { flex: 1; max-width: none; }
+.of-phone .dk-content > .dk-head > .dk-location { display: none; }
+.of-phone .dk-content > .dk-head > a { width: 40px; height: 40px; border-radius: 20px; }
+.dk.of-phone .dk-page .dk-issues { width: 100%; padding-bottom: 0; }
+.of-phone .dk-panel .dk-head { padding: 0 4px; margin-top: 22px; }
+.of-phone .dk-panel .dk-head h2 { font-size: 16px; }
+.of-phone .dk-panel .dk-scroll { padding: 0; }
+.of-phone .dk-nums { padding: 8px 4px 14px; }
+.of-phone .dk-nums dt { font-size: 13px; }
+.of-phone .dk-table > * { grid-template-columns: minmax(0, 1fr) 44px 48px 56px; height: 44px; padding: 0 4px; font-size: 15px; }
+.of-phone .dk-table > div { height: 28px; font-size: 12.5px; }
+.of-phone .dk-zero { padding: 40px 10px 0; }
+.ph-list .dk-zero { padding: 12vh 14px 0; }
+
+/* 统计 */
+.dk .dk-nums { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 12px; padding: 0 0 18px; }
 .dk .dk-nums > div { display: flex; flex-direction: column-reverse; justify-content: flex-end; }
-.dk .dk-nums dd { font-size: 24px; font-weight: 500; line-height: 30px; font-variant-numeric: tabular-nums; }
-.dk .dk-nums dt { color: var(--text-2); font-size: 12.5px; line-height: 18px; }
-.dk .dk-table { margin: 22px -8px 0; }
+.dk .dk-nums dd { font-size: 19px; font-weight: 500; line-height: 26px; font-variant-numeric: tabular-nums; }
+.dk .dk-nums dt { color: var(--dk-muted); font-size: 12px; line-height: 18px; }
 .dk .dk-table > * {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 40px 44px 52px;
-  align-items: baseline;
+  grid-template-columns: minmax(0, 1fr) 36px 36px 46px;
+  align-items: center;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 7px;
   text-align: right;
-  padding: 6px 8px;
-  border-radius: 8px;
-  font-variant-numeric: tabular-nums;
   font-size: 13px;
+  font-variant-numeric: tabular-nums;
   color: var(--text-2);
 }
-.dk .dk-table > div { color: var(--dk-muted); font-size: 12px; padding-block: 0 4px; }
-.dk .dk-table a:hover { background: var(--row-hover); }
+.dk .dk-table > div { height: 24px; color: var(--dk-muted); font-size: 12px; }
+.dk .dk-table a:hover { background: var(--fill); }
 .dk .dk-table span:first-child { text-align: left; }
 .dk .dk-table a span:first-child { color: var(--text-1); }
 

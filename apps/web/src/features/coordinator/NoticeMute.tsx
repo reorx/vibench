@@ -1,5 +1,5 @@
 import { useMutation } from '@tanstack/react-query';
-import { BellOff, Check, ChevronRight } from 'lucide-react';
+import { Bell, BellOff, Check, ChevronRight } from 'lucide-react';
 import { DropdownMenu as Drop } from 'radix-ui';
 import { type ReactNode, useEffect, useReducer, useState } from 'react';
 import type { CoordinatorNoticeMute, UpdateCoordinatorInput } from '@/lib/api/types.ts';
@@ -45,18 +45,6 @@ function Mark({ state: { tip }, size = 13 }: { state: MuteState; size?: number }
 export function MuteMark({ mute, size }: { mute: Mute; size?: number }) {
   const state = useMute(mute);
   return state && <Mark state={state} size={size} />;
-}
-
-/** A name with the mark after it. Where there is no room the name is cut, then never the mark. */
-export function MutedName({ mute, children }: { mute: Mute; children: ReactNode }) {
-  const state = useMute(mute);
-  if (!state) return children;
-  return (
-    <span className="muted-name">
-      <span className="mute-cut">{children}</span>
-      <Mark state={state} />
-    </span>
-  );
 }
 
 /** In one line: a name and what goes on after it, of which the end is cut first, then the name, never the mark. */
@@ -129,6 +117,48 @@ export function MuteItem({ mute, disabled, choose }: { mute: Mute; disabled: boo
         <p>不弹、不响、不推送。它的事照样列在「等你处理」里。</p>
       </Drop.SubContent>
     </Drop.Sub>
+  );
+}
+
+/** The same choices in the phone's menu of a row, one under another. `children`: the way back from them. */
+export function MutePicks({
+  mute,
+  disabled,
+  choose,
+  children,
+}: {
+  mute: Mute;
+  disabled: boolean;
+  choose: Choose;
+  children: ReactNode;
+}) {
+  const state = useMute(mute);
+  return (
+    <>
+      {children}
+      {state && (
+        <button type="button" disabled={disabled} onClick={() => choose(null)}>
+          <Bell aria-hidden size={19} />
+          取消静音
+        </button>
+      )}
+      {mutePresets(new Date()).map(({ id, name, until, ends }) => (
+        <button
+          key={id}
+          type="button"
+          aria-pressed={id === state?.preset}
+          disabled={disabled}
+          onClick={() => choose({ until })}
+        >
+          <span className="tick" aria-hidden>
+            {id === state?.preset && <Check size={19} />}
+          </span>
+          {name}
+          <small>{id === state?.preset ? state.ends : ends}</small>
+        </button>
+      ))}
+      <p>不弹、不响、不推送。它的事照样列在「待处理」里。</p>
+    </>
   );
 }
 

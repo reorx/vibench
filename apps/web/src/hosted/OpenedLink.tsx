@@ -24,7 +24,7 @@ export function SafariFirst({
 }) {
   const [copied, setCopied] = useState<'yes' | 'failed'>();
   return (
-    <main className="mx-auto flex min-h-dvh w-full max-w-sm flex-col justify-center px-5 py-10">
+    <main className="mx-auto flex min-h-[calc(100dvh-var(--win-h))] w-full max-w-sm flex-col justify-center px-5 py-10">
       <div className="mb-10">
         <Wordmark />
       </div>
@@ -75,7 +75,7 @@ export function PairedAlready({ hostName, onContinue }: { hostName: string | nul
   const host = hostName ?? '一台 Mac';
   const spaced = /^[A-Za-z0-9]/.test(host) ? ` ${host}` : host;
   return (
-    <main className="mx-auto flex min-h-dvh w-full max-w-sm flex-col justify-center px-5 py-10">
+    <main className="mx-auto flex min-h-[calc(100dvh-var(--win-h))] w-full max-w-sm flex-col justify-center px-5 py-10">
       <div className="mb-10">
         <Wordmark />
       </div>

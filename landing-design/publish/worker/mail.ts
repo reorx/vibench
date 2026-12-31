@@ -10,7 +10,6 @@ import {
   unseal,
   type Env,
   type Settings,
-  type Notice,
   type Template,
 } from './access.ts';
 import { cleanup } from './sync.ts';
@@ -35,29 +34,6 @@ export function configuredTemplate(mail?: { version: number; subject: string; te
       text: mail.text.replace('{{code}}', code).replace('{{expiresAt}}', expiresAt),
     }),
   };
-}
-
-type NoticeText = { version: number; subject: string; text: string };
-/** The verification code is the only placeholder, and only the proof mail has one. */
-export function configuredNotices(mail?: { proof?: NoticeText; offer?: NoticeText }) {
-  const make = (text: NoticeText | undefined, code: boolean): Notice | undefined => {
-    if (
-      !text ||
-      !Number.isSafeInteger(text.version) ||
-      !text.subject?.trim() ||
-      /[\r\n{}]/.test(text.subject) ||
-      text.text.split('{{code}}').length !== (code ? 2 : 1) ||
-      /{{|}}/.test(text.text.replace('{{code}}', ''))
-    )
-      return;
-    return {
-      version: text.version,
-      render: ({ code }) => ({ subject: text.subject, text: text.text.replace('{{code}}', code ?? '') }),
-    };
-  };
-  const proof = make(mail?.proof, true);
-  const offer = make(mail?.offer, false);
-  return proof && offer ? { proof, offer } : undefined;
 }
 
 export const sendTimeout = 10000;

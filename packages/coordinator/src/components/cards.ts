@@ -1,4 +1,5 @@
-import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
+import { matchedKind, matchedSeq } from '../entries.ts';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import type { Tx } from '../host.ts';
 import { crdBatches, crdEntries as e } from '../schema.ts';
 import type { OverviewCard } from '../types.ts';
@@ -9,10 +10,11 @@ import type { OverviewCard } from '../types.ts';
 export type CardKind = 'recap' | 'overview';
 
 /** The calls of a Coordinator that wrote a card of this kind; one refused wrote none. */
-export function wroteCard(id: string, kind: CardKind) {
+export function wroteCard(id: string, kind: CardKind, batch?: number) {
   return and(
     eq(e.coordinatorId, id),
-    eq(e.kind, 'router.call'),
+    batch === undefined ? undefined : eq(e.byBatch, batch),
+    batch === undefined ? eq(e.kind, 'router.call') : eq(matchedKind, 'router.call'),
     eq(e.rejected, false),
     sql`json_extract(${e.content}, '$.tool') = ${`write_${kind}`} and json_extract(${e.content}, ${`$.${kind}`}) is not null`,
   );
@@ -33,12 +35,12 @@ function recapsAsked(tx: Tx, id: string, batches: number[]) {
     .where(
       and(
         eq(e.coordinatorId, id),
-        eq(e.kind, 'user.message'),
+        eq(matchedKind, 'user.message'),
         inArray(e.inBatch, batches),
         sql`json_extract(${e.content}, '$.recap') = 1`,
       ),
     )
-    .orderBy(asc(e.seq))
+    .orderBy(matchedSeq)
     .all();
   return new Map(rows.map(({ batch, at }) => [batch, at]));
 }

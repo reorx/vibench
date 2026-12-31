@@ -13,7 +13,7 @@ import { nextVersion, noteProblems, policyAt, registeredStable, withNotes } from
 import { publicBefore, lists, type T } from './private-release-fixture.ts';
 import { releaseCli } from './public-release-fixture.ts';
 import { cliPackage, write } from './release-fixture.ts';
-import { WORKSPACE } from './relay-workspace.ts';
+import { browsers, WORKSPACE } from './relay-workspace.ts';
 
 const repo = resolve(import.meta.dirname, '../..');
 const SAMPLE = 'packages/connection/fixtures/stable-relay.ts';
@@ -50,6 +50,7 @@ const places = ['apps/', 'packages/', 'README.md', '.gitignore', 'pnpm-lock.yaml
 
 function world(t: T) {
   const f = publicBefore(t, files, places);
+  const cache = browsers(f.at('world/browsers'));
   const { git, commit, at } = f;
   f.set('policy', POLICY);
   f.set('may-push', 'true\n');
@@ -63,8 +64,11 @@ function world(t: T) {
   f.set('calls', '');
   const run = (args: string[], extra: Record<string, string> = {}) =>
     new Promise<{ status: number; stdout: string; stderr: string }>((done) =>
-      execFile(process.execPath, [releaseCli, 'prepare', ...args], { cwd: f.cwd, env: { ...f.env, ...extra } }, (error, stdout, stderr) =>
-        done({ status: error ? Number(error.code) : 0, stdout, stderr }),
+      execFile(
+        process.execPath,
+        [releaseCli, 'prepare', ...args],
+        { cwd: f.cwd, env: { ...f.env, PLAYWRIGHT_BROWSERS_PATH: cache, ...extra } },
+        (error, stdout, stderr) => done({ status: error ? Number(error.code) : 0, stdout, stderr }),
       ),
     );
   const notes = (text: string) => {
@@ -78,6 +82,19 @@ function world(t: T) {
 }
 
 describe('pnpm release prepare', { concurrency: 4 }, () => {
+  test('missing Playwright browsers stop preparation before any online check or version commit', async (t) => {
+    const w = world(t);
+    const before = w.state();
+    const result = await w.run(w.notes('- 新功能。'), { PLAYWRIGHT_BROWSERS_PATH: w.at('world/empty') });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /chromium-\d+[^]*chromium_headless_shell-\d+[^]*webkit-\d+/);
+    assert.match(
+      result.stderr,
+      /PLAYWRIGHT_SKIP_BROWSER_GC=1 pnpm --dir apps\/e2e exec playwright install chromium webkit/,
+    );
+    assert.deepEqual(w.calls(), []);
+    assert.deepEqual(w.state(), before);
+  });
   test('没有 live 或量到一半失败也能准备发布，失败不留下基准', async (t) => {
     const w = world(t);
     const args = w.notes('- 新功能。');

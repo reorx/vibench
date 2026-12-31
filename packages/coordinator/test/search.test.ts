@@ -1,3 +1,4 @@
+import { configureAdvisor } from './support/advisor.ts';
 import { describe, expect, it } from '@vibench/test-kit';
 import type { SaidText } from '@vibench/sessions';
 import { claude } from '@vibench/sessions/testing';
@@ -11,6 +12,7 @@ import {
   SEARCHED_CALLS,
   type NarrowedInput,
   searchHistory,
+  searchSlices,
   type SearchHit,
   type SearchInput,
   type SearchScope,
@@ -25,7 +27,7 @@ import { insertEntry, type NewEntry } from '../src/store.ts';
 import { currentSession } from '../src/workers/sessions.ts';
 import { memoryDb } from './support/db.ts';
 import { directWorld, NAME } from './support/direct.ts';
-import { fc } from './support/property.ts';
+import { fc, runs } from './support/property.ts';
 import { scripted, seam } from './support/world.ts';
 
 // The search of a Thread (kb/plans/2026-12-22-message-search/thread-search.md「测试与验证」): what of each entry
@@ -74,7 +76,8 @@ function thread(...entries: Written[]): string {
 
 const search = (id: string, input: Partial<NarrowedInput> = {}, start?: SearchStart) =>
   searchThread(db, { coordinatorId: id, input: { query: '', scope: 'all', ...input }, viewer: 'user', start });
-const seqs = (id: string, input: Partial<NarrowedInput> = {}) => search(id, input).hits.map((hit) => hit.entry.seq);
+const seqs = async (id: string, input: Partial<NarrowedInput> = {}) =>
+  (await search(id, input)).hits.map((hit) => hit.entry.seq);
 
 const said = (text: string, more: Partial<Written> = {}): Written => ({
   kind: 'user.message',
@@ -112,6 +115,16 @@ describe('what of an entry can be searched', () => {
       'another',
       said('/overview', { content: { text: '/overview', overview: true } }),
       { scope: 'all', text: '/overview' },
+    ],
+    [
+      'a question on the side',
+      said('/btw 端口是多少', { to: 'btw', expects: null, content: { text: '/btw 端口是多少', btw: true } }),
+      { scope: 'mine', text: '/btw 端口是多少' },
+    ],
+    [
+      'one asked again in its session',
+      said('为什么', { to: 'btw', expects: null, content: { text: '为什么', via: 'session', btw: true } }),
+      { scope: 'mine', text: '为什么' },
     ],
     ['cancelled words', said('算了', CANCELLED), null],
     [
@@ -170,7 +183,12 @@ describe('what of an entry can be searched', () => {
     ['an opened Worker', call('open_worker', { name: 'build', message: '做 T1' }), { scope: 'all', text: '做 T1' }],
     [
       'one opened on a new Task',
-      call('open_worker', { name: 'build', message: '开始', task: 'T1', new_task: { title: '补测试', content: '三条' } }),
+      call('open_worker', {
+        name: 'build',
+        message: '开始',
+        task: 'T1',
+        new_task: { title: '补测试', content: '三条' },
+      }),
       { scope: 'all', text: '开始\n补测试\n三条' },
     ],
     [
@@ -192,7 +210,9 @@ describe('what of an entry can be searched', () => {
     [
       'Questions a Worker proposes',
       workerCall('propose_questions', {
-        questions: [{ question: '用哪种', impact: '影响首页', options: [{ name: '左' }, { name: '右' }], recommend: '左' }],
+        questions: [
+          { question: '用哪种', impact: '影响首页', options: [{ name: '左' }, { name: '右' }], recommend: '左' },
+        ],
       }),
       { scope: 'all', text: '用哪种\n影响首页\n左\n左\n右' },
     ],
@@ -264,7 +284,7 @@ describe('what of an entry can be searched', () => {
       expect(found(entry)).toEqual(expected);
     });
 
-  it('says what belongs to a direct talk in a Worker’s session, taken over or not', () => {
+  it('says what belongs to a direct talk in a Worker’s session, taken over or not', async () => {
     const id = thread(
       said('路过说一句', { to: 'build', expects: 'info', content: { text: '路过说一句', via: 'session' } }),
       said('只对你说', { to: 'build', expects: null, content: { text: '只对你说', via: 'session' } }),
@@ -273,21 +293,23 @@ describe('what of an entry can be searched', () => {
       said('@build go', { to: 'build', expects: 'info' }),
       call('create_task', { title: 'a', content: 'b' }),
     );
-    const { hits, totals } = search(id);
+    const { hits, totals } = await search(id);
     expect(hits.map((hit) => hit.inSession)).toEqual([false, false, false, true, true, true]);
     expect(totals).toEqual({ mine: 2, received: 2, all: 6 });
   });
 
-  it('of the first words of a Coordinator started from Issues, only what the user wrote', () => {
+  it('of the first words of a Coordinator started from Issues, only what the user wrote', async () => {
     const prefix = 'Work on #12.\n\n';
     const id = thread(said(prefix + '先看方案 Work'), said(prefix + '别的'));
     const start = { seq: 1, userTextStart: prefix.length };
-    expect(search(id, {}, start).hits.map((hit) => hit.text)).toEqual([prefix + '别的', '先看方案 Work']);
-    expect(search(id, { query: 'work' }, start).hits.at(-1)).toMatchObject({ hits: [[5, 9]], hitCount: 1 });
-    expect(search(id, { query: '#12' }, start).totals).toEqual({ mine: 1, received: 0, all: 1 });
+    expect((await search(id, {}, start)).hits.map((hit) => hit.text)).toEqual([prefix + '别的', '先看方案 Work']);
+    expect((await search(id, { query: 'work' }, start)).hits.at(-1)).toMatchObject({ hits: [[5, 9]], hitCount: 1 });
+    expect((await search(id, { query: '#12' }, start)).totals).toEqual({ mine: 1, received: 0, all: 1 });
     // Started without a word: it is listed all the same, as words with only files are.
     const silent = thread(said('Work on #12.'));
-    expect(search(silent, {}, { seq: 1, userTextStart: 12 }).hits).toMatchObject([{ text: '', cutStart: false, cutEnd: false }]);
+    expect((await search(silent, {}, { seq: 1, userTextStart: 12 })).hits).toMatchObject([
+      { text: '', cutStart: false, cutEnd: false },
+    ]);
   });
 });
 
@@ -301,7 +323,7 @@ describe('the words looked for', () => {
     expect(terms('\ud83d')).toEqual(['\ufffd']);
   });
 
-  it('are all in one entry, in any order, in what was written and not in the fields around it', () => {
+  it('are all in one entry, in any order, in what was written and not in the fields around it', async () => {
     const id = thread(
       said('先做 Search 再发布'),
       { kind: 'router.turn_end', content: { reply: '发布了，SEARCH 也好了' } },
@@ -309,35 +331,35 @@ describe('the words looked for', () => {
       { kind: 'worker.turn_end', content: { reply: '好', cwd: '/search/发布' } },
       { kind: 'user.answer', content: { answers: [{ n: 12, option: '发布' }], note: '小心' } },
     );
-    expect(seqs(id, { query: '发布 search' })).toEqual([2, 1]);
-    expect(seqs(id, { query: '发布' })).toEqual([5, 3, 2, 1]);
-    expect(search(id, { query: '发布', scope: 'received' })).toMatchObject({
+    expect(await seqs(id, { query: '发布 search' })).toEqual([2, 1]);
+    expect(await seqs(id, { query: '发布' })).toEqual([5, 3, 2, 1]);
+    expect(await search(id, { query: '发布', scope: 'received' })).toMatchObject({
       totals: { mine: 2, received: 1, all: 4 },
     });
     // The number of a Question is not in what is stored: the text of an answer is put together.
-    for (const query of ['q12', '整组补充']) expect(seqs(id, { query })).toEqual([5]);
-    expect(seqs(id, { query: 'reply' })).toEqual([]);
+    for (const query of ['q12', '整组补充']) expect(await seqs(id, { query })).toEqual([5]);
+    expect(await seqs(id, { query: 'reply' })).toEqual([]);
   });
 
-  it('are found through the escapes of the stored JSON', () => {
+  it('are found through the escapes of the stored JSON', async () => {
     const id = thread(said('say "hi" at C:\\tmp'), said('\\n is not a line'));
-    expect(seqs(id, { query: '"HI"' })).toEqual([1]);
-    expect(seqs(id, { query: 'c:\\TMP' })).toEqual([1]);
-    expect(seqs(id, { query: '\\n' })).toEqual([2]);
-    expect(seqs(id, { query: '%' })).toEqual([]);
+    expect(await seqs(id, { query: '"HI"' })).toEqual([1]);
+    expect(await seqs(id, { query: 'c:\\TMP' })).toEqual([1]);
+    expect(await seqs(id, { query: '\\n' })).toEqual([2]);
+    expect(await seqs(id, { query: '%' })).toEqual([]);
   });
 
-  it('bring up the Status, which is not listed without any', () => {
+  it('bring up the Status, which is not listed without any', async () => {
     const id = thread(
       said('开始'),
       call('write_status', { summary: '在写后端' }),
       call('create_task', { title: 'a', content: 'b' }),
     );
-    expect(search(id)).toMatchObject({
+    expect(await search(id)).toMatchObject({
       totals: { mine: 1, received: 0, all: 2 },
       hits: [{ entry: { seq: 3 } }, { entry: { seq: 1 } }],
     });
-    expect(search(id, { query: '后端' })).toMatchObject({
+    expect(await search(id, { query: '后端' })).toMatchObject({
       totals: { mine: 0, received: 0, all: 1 },
       hits: [{ entry: { seq: 2 } }],
     });
@@ -345,26 +367,26 @@ describe('the words looked for', () => {
 });
 
 describe('the stretch shown', () => {
-  it('is the beginning without words, 300 characters at most', () => {
+  it('is the beginning without words, 300 characters at most', async () => {
     const id = thread(said('短'), said('😀'.repeat(301)));
-    expect(search(id).hits).toMatchObject([
+    expect((await search(id)).hits).toMatchObject([
       { text: '😀'.repeat(300), cutStart: false, cutEnd: true, hits: [], hitCount: 0 },
       { text: '短', cutStart: false, cutEnd: false, hits: [], hitCount: 0 },
     ]);
   });
 
-  it('starts 20 characters before the first place, and counts the places beyond it', () => {
+  it('starts 20 characters before the first place, and counts the places beyond it', async () => {
     const id = thread(said('😀'.repeat(50) + 'Plan' + '字'.repeat(400) + 'plan'));
-    const [hit] = search(id, { query: 'plan' }).hits;
+    const [hit] = (await search(id, { query: 'plan' })).hits;
     expect(hit).toMatchObject({ cutStart: true, cutEnd: true, hits: [[40, 44]], hitCount: 2 });
     expect(hit!.text).toBe('😀'.repeat(20) + 'Plan' + '字'.repeat(276));
   });
 
-  it('holds the whole first place, and marks no character twice', () => {
+  it('holds the whole first place, and marks no character twice', async () => {
     const long = 'x'.repeat(256);
     const id = thread(said('字'.repeat(100) + long), said('abcab'));
-    expect(search(id, { query: long }).hits[0]).toMatchObject({ hits: [[20, 276]], hitCount: 1 });
-    expect(search(id, { query: 'b ab bc' }).hits[0]).toMatchObject({
+    expect((await search(id, { query: long })).hits[0]).toMatchObject({ hits: [[20, 276]], hitCount: 1 });
+    expect((await search(id, { query: 'b ab bc' })).hits[0]).toMatchObject({
       hits: [
         [0, 2],
         [3, 5],
@@ -375,21 +397,27 @@ describe('the stretch shown', () => {
 });
 
 describe('a page', () => {
-  it('is what is older than the cursor, which need not be there any more', () => {
+  it('is what is older than the cursor, which need not be there any more', async () => {
     const id = thread(said('1'), said('2', CANCELLED), said('3'), said('4'));
-    const first = search(id, { limit: 1 });
+    const first = await search(id, { limit: 1 });
     expect(first).toMatchObject({ hits: [{ entry: { seq: 4 } }], before: 'E:4' });
-    expect(search(id, { limit: 1, before: 'E:4' })).toMatchObject({ hits: [{ entry: { seq: 3 } }], before: 'E:3' });
-    expect(search(id, { limit: 1, before: 'E:3' })).toMatchObject({ hits: [{ entry: { seq: 1 } }], before: null });
-    expect(search(id, { before: 'E:2' })).toMatchObject({
+    expect(await search(id, { limit: 1, before: 'E:4' })).toMatchObject({
+      hits: [{ entry: { seq: 3 } }],
+      before: 'E:3',
+    });
+    expect(await search(id, { limit: 1, before: 'E:3' })).toMatchObject({
+      hits: [{ entry: { seq: 1 } }],
+      before: null,
+    });
+    expect(await search(id, { before: 'E:2' })).toMatchObject({
       hits: [{ entry: { seq: 1 } }],
       before: null,
       totals: { all: 3 },
     });
-    expect(search(id, { before: 'E:1' })).toMatchObject({ hits: [], before: null });
+    expect(await search(id, { before: 'E:1' })).toMatchObject({ hits: [], before: null });
   });
 
-  it('is refused for a cursor, a size or a query that is none', () => {
+  it('is refused for a cursor, a size or a query that is none', async () => {
     const id = thread(said('1'));
     for (const input of [
       { before: '4' },
@@ -399,7 +427,7 @@ describe('a page', () => {
       { limit: 1.5 },
       { query: 'x'.repeat(257) },
     ])
-      expect(() => search(id, input), JSON.stringify(input)).toThrow(RangeError);
+      expect(await search(id, input).catch((e) => e), JSON.stringify(input)).toBeInstanceOf(RangeError);
   });
 });
 
@@ -503,11 +531,48 @@ const asked = (most: number) =>
 
 const lowered = (text: string) => text.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
 
+it('分段搜索与一次读完的结果、顺序、计数和游标相同', async () => {
+  await fc.assert(
+    fc.asyncProperty(asked(24), async ({ entries, query }) => {
+      const coordinatorId = thread(...entries);
+      const input = { query, scope: 'all' as const, limit: 2 };
+      const scan = (size: number) => searchThread(db, { coordinatorId, input, viewer: 'router' }, searchSlices(size));
+      const whole = await scan(Infinity);
+      for (const size of [1, 7, 200]) expect(await scan(size)).toEqual(whole);
+    }),
+    { numRuns: runs(40) },
+  );
+});
+
+it('没有命中的段也让出主线程，搜索中写入的回复留到下一次', async () => {
+  const { id, of, sessions } = history(
+    [said('one'), said('two'), said('three')],
+    [{ session: 'as_1', turn: 1, text: 'needle' }],
+  );
+  let yields = 0,
+    time = 0;
+  const slices = searchSlices(
+    1,
+    () => (time += 20),
+    async () => {
+      if (++yields === 1) insertEntry(db, id, { ...WRITTEN, ...handedBack('needle', of('as_1'), 1) } as NewEntry);
+    },
+  );
+  const result = await searchHistory(
+    db,
+    sessions,
+    { coordinatorId: id, input: { query: 'needle', scope: 'all' } },
+    slices,
+  );
+  expect(yields).toBeGreaterThanOrEqual(6);
+  expect(result.hits).toMatchObject([{ seq: null, text: 'needle' }]);
+});
+
 describe('for any Thread and any query', () => {
-  it('the search finds what reading every entry finds, and shows where', () => {
+  it('the search finds what reading every entry finds, and shows where', async () => {
     let matched = 0;
-    fc.assert(
-      fc.property(asked(12), ({ entries, query }) => {
+    await fc.assert(
+      fc.asyncProperty(asked(12), async ({ entries, query }) => {
         const id = thread(...entries);
         const words = terms(query);
         // Slowly: every entry read, its text looked at, nothing left out by the database.
@@ -520,7 +585,11 @@ describe('for any Thread and any query', () => {
               ? [{ seq: row.seq, ...part }]
               : [];
           });
-        const by = Object.fromEntries(SCOPES.map((scope) => [scope, search(id, { query, scope, limit: 100 })]));
+        const by = Object.fromEntries(
+          await Promise.all(
+            SCOPES.map(async (scope) => [scope, await search(id, { query, scope, limit: 100 })] as const),
+          ),
+        );
         const numbers = (scope: SearchScope) => by[scope]!.hits.map((hit) => hit.entry.seq);
         expect(numbers('all')).toEqual(slow.map((hit) => hit.seq));
         for (const scope of ['mine', 'received'] as const)
@@ -546,18 +615,18 @@ describe('for any Thread and any query', () => {
     expect(matched).toBeGreaterThan(100);
   });
 
-  it('its pages put together are the whole, once each', () => {
-    fc.assert(
-      fc.property(
+  it('its pages put together are the whole, once each', async () => {
+    await fc.assert(
+      fc.asyncProperty(
         asked(12),
         fc.constantFrom(...SCOPES),
         fc.integer({ min: 1, max: 7 }),
-        ({ entries, query }, scope, limit) => {
+        async ({ entries, query }, scope, limit) => {
           const id = thread(...entries);
-          const whole = search(id, { query, scope, limit: 100 });
+          const whole = await search(id, { query, scope, limit: 100 });
           const pages = [];
           for (let before: string | undefined, more = true; more; ) {
-            const page = search(id, { query, scope, limit, before });
+            const page = await search(id, { query, scope, limit, before });
             expect(page.totals).toEqual(whole.totals);
             expect(page.hits.length).toBeLessThanOrEqual(limit);
             pages.push(...page.hits);
@@ -571,18 +640,18 @@ describe('for any Thread and any query', () => {
     );
   });
 
-  it('cancelled words are in no result', () => {
+  it('cancelled words are in no result', async () => {
     const MARK = 'qzx';
-    fc.assert(
-      fc.property(
+    await fc.assert(
+      fc.asyncProperty(
         asked(12),
         fc.array(fc.boolean(), { minLength: 12, maxLength: 12 }),
         fc.boolean(),
-        ({ entries, query: other }, gone, marked) => {
+        async ({ entries, query: other }, gone, marked) => {
           const query = marked ? MARK : other;
           const id = thread(...entries.map((entry, n) => (gone[n] ? said(MARK + ' aB 方案', CANCELLED) : entry)));
           for (const scope of SCOPES) {
-            const result = search(id, { query, scope, limit: 100 });
+            const result = await search(id, { query, scope, limit: 100 });
             expect(result.hits.filter((hit) => hit.text.includes(MARK))).toEqual([]);
             if (query === MARK) expect(result.totals).toEqual({ mine: 0, received: 0, all: 0 });
           }
@@ -607,7 +676,11 @@ interface Passage {
 function history(entries: Written[], passages: Passage[]) {
   const id = thread(...entries);
   const of = (session: string) => `${id}-${session}`;
-  const registered = [['build', 1, 'as_1'], ['build', 2, 'as_2'], ['web', 1, 'as_3']] as const;
+  const registered = [
+    ['build', 1, 'as_1'],
+    ['build', 2, 'as_2'],
+    ['web', 1, 'as_3'],
+  ] as const;
   for (const [name, n, session] of registered)
     db.insert(crdWorkerSessions)
       .values({ coordinatorId: id, name, n, sessionId: of(session), startedAt: WRITTEN.at })
@@ -631,9 +704,9 @@ function history(entries: Written[], passages: Passage[]) {
   const find = (input: Partial<SearchInput> = {}) =>
     searchHistory(db, sessions, { coordinatorId: id, input: { query: '', scope: 'all', limit: 100, ...input } });
   /** Each result in a word: an entry by its seq, a passage by its text. */
-  const names = (input: Partial<SearchInput> = {}) =>
-    find(input).hits.map((hit) => ('entry' in hit ? hit.entry.seq : hit.text));
-  return { id, of, items, find, names };
+  const names = async (input: Partial<SearchInput> = {}) =>
+    (await find(input)).hits.map((hit) => ('entry' in hit ? hit.entry.seq : hit.text));
+  return { id, of, items, find, names, sessions };
 }
 const handedBack = (reply: string, session: string, turn: number, more: Partial<Written> = {}): Written => ({
   kind: 'worker.turn_end',
@@ -648,7 +721,7 @@ const handedBack = (reply: string, session: string, turn: number, more: Partial<
 const hour = (n: number) => `2026-12-22T${String(n).padStart(2, '0')}:00:00.000Z`;
 
 describe('what the Workers wrote in their sessions', () => {
-  it('is found by its words, in 「all」 only, each with the reply of its turn', () => {
+  it('is found by its words, in 「all」 only, each with the reply of its turn', async () => {
     const { of, find, names } = history(
       [said('plan'), handedBack('done', 'as_1', 1), handedBack('plan done', 'as_3', 1), said('plan again')],
       [
@@ -659,13 +732,13 @@ describe('what the Workers wrote in their sessions', () => {
       ],
     );
     const totals = { mine: 2, received: 1, all: 5 };
-    expect(find({ query: 'plan' }).totals).toEqual(totals);
-    expect(find({ query: 'plan', scope: 'mine' }).totals).toEqual(totals);
-    expect(names({ query: 'plan', scope: 'mine' })).toEqual([4, 1]);
-    expect(names({ query: 'plan', scope: 'received' })).toEqual([3]);
+    expect((await find({ query: 'plan' })).totals).toEqual(totals);
+    expect((await find({ query: 'plan', scope: 'mine' })).totals).toEqual(totals);
+    expect(await names({ query: 'plan', scope: 'mine' })).toEqual([4, 1]);
+    expect(await names({ query: 'plan', scope: 'received' })).toEqual([3]);
     // Under the reply of its turn, whether that is found too or not.
-    expect(names({ query: 'plan' })).toEqual([4, 3, 'the plan holds', 'my PLAN: read first', 1]);
-    expect(find({ query: 'plan' }).hits[3]).toEqual({
+    expect(await names({ query: 'plan' })).toEqual([4, 3, 'the plan holds', 'my PLAN: read first', 1]);
+    expect((await find({ query: 'plan' })).hits[3]).toEqual({
       said: { worker: 'build', n: 1, sessionId: of('as_1'), item: 1, turn: 1, at: '2026-12-22T01:00:00.000Z' },
       seq: 2,
       inSession: false,
@@ -677,13 +750,13 @@ describe('what the Workers wrote in their sessions', () => {
     });
   });
 
-  it('is not listed without any words, nor counted', () => {
+  it('is not listed without any words, nor counted', async () => {
     const { find, names } = history([said('plan')], [{ session: 'as_1', turn: 1, text: 'my plan' }]);
-    expect(names()).toEqual([1]);
-    expect(find({ query: ' \n' }).totals).toEqual({ mine: 1, received: 0, all: 1 });
+    expect(await names()).toEqual([1]);
+    expect((await find({ query: ' \n' })).totals).toEqual({ mine: 1, received: 0, all: 1 });
   });
 
-  it('is left out where it is what the Worker replied with: that is in the Thread', () => {
+  it('is left out where it is what the Worker replied with: that is in the Thread', async () => {
     const { names } = history(
       [handedBack('the plan is done', 'as_1', 1), handedBack('the plan is done', 'as_1', 2)],
       [
@@ -692,10 +765,10 @@ describe('what the Workers wrote in their sessions', () => {
         { session: 'as_1', turn: 3, text: 'the plan is done' },
       ],
     );
-    expect(names({ query: 'plan' })).toEqual(['the plan is done', 2, 1, 'the plan']);
+    expect(await names({ query: 'plan' })).toEqual(['the plan is done', 2, 1, 'the plan']);
   });
 
-  it('stands by its own time among the rest while its turn has no reply in the Thread', () => {
+  it('stands by its own time among the rest while its turn has no reply in the Thread', async () => {
     const { find, names } = history(
       [
         said('plan 1', { at: hour(1) }),
@@ -729,69 +802,87 @@ describe('what the Workers wrote in their sessions', () => {
       1,
       'plan at 0',
     ];
-    expect(names({ query: 'plan' })).toEqual(listed);
-    expect(find({ query: 'plan at' }).hits.map((hit) => ('said' in hit ? hit.seq : 'entry'))).toEqual([
-      null, null, 3, null, 2, null, 2, null,
+    expect(await names({ query: 'plan' })).toEqual(listed);
+    expect((await find({ query: 'plan at' })).hits.map((hit) => ('said' in hit ? hit.seq : 'entry'))).toEqual([
+      null,
+      null,
+      3,
+      null,
+      2,
+      null,
+      2,
+      null,
     ]);
   });
 
-  it('keeps the order of the Thread where the clock went back in it', () => {
+  it('keeps the order of the Thread where the clock went back in it', async () => {
     const { names } = history(
       [5, 4, 3, 6].map((at, n) => said(`plan ${n + 1}`, { at: hour(at) })),
       [2, 3, 4, 5, 6].map((at) => ({ session: 'as_1', turn: 1, text: `plan at ${at}`, at: hour(at) })),
     );
     // Those of 2 to 4 are older than entry 1, so than all after it as well.
-    expect(names({ query: 'plan' })).toEqual([
-      'plan at 6', 4, 'plan at 5', 3, 2, 1, 'plan at 4', 'plan at 3', 'plan at 2',
+    expect(await names({ query: 'plan' })).toEqual([
+      'plan at 6',
+      4,
+      'plan at 5',
+      3,
+      2,
+      1,
+      'plan at 4',
+      'plan at 3',
+      'plan at 2',
     ]);
   });
 
-  it('says when its turn was only talk between the user and the Worker', () => {
+  it('says when its turn was only talk between the user and the Worker', async () => {
     const { find } = history(
       [handedBack('told', 'as_1', 1, { expects: null })],
       [{ session: 'as_1', turn: 1, text: 'my plan' }],
     );
-    expect(find({ query: 'plan' }).hits).toMatchObject([{ seq: 1, inSession: true }]);
+    expect((await find({ query: 'plan' })).hits).toMatchObject([{ seq: 1, inSession: true }]);
   });
 
-  it('is neither missed nor listed twice when its turn gets its reply between two pages', () => {
+  it('is neither missed nor listed twice when its turn gets its reply between two pages', async () => {
     const passages = [1, 3, 4].map((at) => ({ session: 'as_1', turn: 1, text: `plan at ${at}`, at: hour(at) }));
     const { id, of, items, find, names } = history(
       [said('plan 1', { at: hour(0) }), said('plan 2', { at: hour(2) }), said('plan 3', { at: hour(5) })],
       passages,
     );
     const listed = [3, 'plan at 4', 'plan at 3', 2, 'plan at 1', 1];
-    expect(names({ query: 'plan' })).toEqual(listed);
-    const firsts = listed.map((_, n) => find({ query: 'plan', limit: n + 1 }));
+    expect(await names({ query: 'plan' })).toEqual(listed);
+    const firsts = await Promise.all(listed.map((_, n) => find({ query: 'plan', limit: n + 1 })));
     // It says again what was in one of them, after more that the words are in.
     insertEntry(db, id, { ...WRITTEN, ...said('plan 4', { at: hour(6) }) } as NewEntry);
     insertEntry(db, id, { ...WRITTEN, ...handedBack('plan at 3', of('as_1'), 1, { at: hour(7) }) } as NewEntry);
     items.push({ sessionId: of('as_1'), id: 9, turn: 2, at: hour(8), text: 'plan at 8' });
     for (const [n, first] of firsts.entries()) {
       if (n === listed.length - 1) expect(first.before).toBeNull();
-      else expect(names({ query: 'plan', before: first.before! })).toEqual(listed.slice(n + 1));
+      else expect(await names({ query: 'plan', before: first.before! })).toEqual(listed.slice(n + 1));
     }
     // Asked anew, they are where the reply is, which the one it repeats is not listed beside.
-    expect(names({ query: 'plan' })).toEqual(['plan at 8', 5, 'plan at 4', 'plan at 1', 4, 3, 2, 1]);
+    expect(await names({ query: 'plan' })).toEqual(['plan at 8', 5, 'plan at 4', 'plan at 1', 4, 3, 2, 1]);
   });
 
-  it('is not missed when what it stood under is cancelled between two pages', () => {
+  it('is not missed when what it stood under is cancelled between two pages', async () => {
     const { id, find, names } = history(
       [said('plan 1', { at: hour(0) }), said('plan 2', { at: hour(5) })],
       [1, 2].map((at) => ({ session: 'as_1', turn: 1, text: `plan at ${at}`, at: hour(at) })),
     );
-    const { before } = find({ query: 'plan', limit: 2 });
-    db.update(crdEntries).set(CANCELLED).where(and(eq(crdEntries.coordinatorId, id), eq(crdEntries.seq, 2))).run();
-    expect(names({ query: 'plan', before: before! })).toEqual(['plan at 1', 1]);
+    const { before } = await find({ query: 'plan', limit: 2 });
+    db.update(crdEntries)
+      .set(CANCELLED)
+      .where(and(eq(crdEntries.coordinatorId, id), eq(crdEntries.seq, 2)))
+      .run();
+    expect(await names({ query: 'plan', before: before! })).toEqual(['plan at 1', 1]);
   });
 
-  it('refuses a cursor that is none', () => {
+  it('refuses a cursor that is none', async () => {
     const { find } = history([said('plan')], [{ session: 'as_1', turn: 1, text: 'my plan' }]);
     for (const before of ['', '~', '@1', 'E:1~', 'E:1@', 'E:1@x', 'E:1~a~b', 'S:1', '~a~b~0'])
-      expect(() => find({ query: 'plan', before }), before).toThrow(RangeError);
+      expect(await find({ query: 'plan', before }).catch((e) => e), before).toBeInstanceOf(RangeError);
   });
 
-  it('for any Thread, passages and query: what looking at each finds, in pages that put together are the whole', () => {
+  it('for any Thread, passages and query: what looking at each finds, in pages that put together are the whole', async () => {
     const words = text.filter((text) => text.trim() !== '');
     const work = fc.record({
       session: fc.constantFrom('as_1', 'as_2', 'as_3', 'as_4'),
@@ -801,16 +892,21 @@ describe('what the Workers wrote in their sessions', () => {
       at: fc.nat(5),
     });
     let [found, dropped, among, late] = [0, 0, 0, 0];
-    fc.assert(
-      fc.property(
+    await fc.assert(
+      fc.asyncProperty(
         asked(8),
-        fc.uniqueArray(work, { minLength: 1, maxLength: 6, size: 'max', selector: (work) => `${work.session} ${work.turn}` }),
+        fc.uniqueArray(work, {
+          minLength: 1,
+          maxLength: 6,
+          size: 'max',
+          selector: (work) => `${work.session} ${work.turn}`,
+        }),
         fc.option(fc.record({ from: fc.nat(17), at: fc.nat(60), length: fc.integer({ min: 1, max: 3 }) }), { freq: 5 }),
         fc.constantFrom(...SCOPES, 'all' as const, 'all' as const),
         fc.integer({ min: 1, max: 5 }),
         fc.array(fc.constantFrom(0, 0, 1, 1, -1), { minLength: 22, maxLength: 22 }),
         fc.boolean(),
-        ({ entries, query: other }, works, cut, scope, limit, steps, back) => {
+        async ({ entries, query: other }, works, cut, scope, limit, steps, back) => {
           let clock = 1;
           const times = steps.map((step) => hour((clock = Math.max(0, clock + (back ? step : Math.abs(step))))));
           const passages = works.flatMap(({ texts, at, ...rest }) =>
@@ -830,19 +926,21 @@ describe('what the Workers wrote in their sessions', () => {
           }));
           const { id, of, items, find } = history(thread, passages);
           const words = terms(query);
-          const whole = find({ query, scope });
+          const whole = await find({ query, scope });
           const inThread = whole.hits.filter((hit) => 'entry' in hit);
-          expect(inThread).toEqual(search(id, { query, scope, limit: 100 }).hits);
+          expect(inThread).toEqual((await search(id, { query, scope, limit: 100 })).hits);
           const rows = readThread(db, id);
           const expected = items.flatMap((item) => {
-            const end = rows.find((row) => row.kind === 'worker.turn_end' && row.sessionId === item.sessionId && row.turn === item.turn);
+            const end = rows.find(
+              (row) => row.kind === 'worker.turn_end' && row.sessionId === item.sessionId && row.turn === item.turn,
+            );
             if (!words.length || item.sessionId.endsWith('as_4')) return [];
             if (!words.every((word) => lowered(item.text).includes(word))) return [];
             const repeated = end?.content.reply === item.text;
             if (repeated) dropped++;
             return repeated ? [] : [{ item: item.id, seq: end?.seq ?? null }];
           });
-          expect(whole.totals.all).toBe(search(id, { query, limit: 100 }).totals.all + expected.length);
+          expect(whole.totals.all).toBe((await search(id, { query, limit: 100 })).totals.all + expected.length);
           const listed = whole.hits.flatMap((hit) => ('said' in hit ? [{ item: hit.said.item, seq: hit.seq }] : []));
           expect([...listed].sort((a, b) => a.item - b.item)).toEqual(scope === 'all' ? expected : []);
           // By the entry each stands at; those with none by their time, so with all of these in their order by it.
@@ -868,7 +966,7 @@ describe('what the Workers wrote in their sessions', () => {
             reply === null && turn !== null && session !== 'as_4' ? [handedBack(texts[0]!, of(session), turn)] : [],
           );
           for (let before: string | undefined, more = true; more; ) {
-            const page = find({ query, scope, limit, before });
+            const page = await find({ query, scope, limit, before });
             expect(page.totals).toEqual(whole.totals);
             pages.push(...page.hits);
             expect(pages.length).toBeLessThanOrEqual(whole.hits.length);
@@ -893,10 +991,15 @@ describe('what the Workers wrote in their sessions', () => {
 
 describe('for the Router and the advisors', () => {
   const all = (id: string, input: Partial<NarrowedInput>, viewer: SearchViewer, beforeSeq?: number) =>
-    searchThread(db, { coordinatorId: id, input: { query: '', scope: 'all', limit: 100, ...input }, viewer, beforeSeq });
-  const numbers = (...args: Parameters<typeof all>) => all(...args).hits.map((hit) => hit.entry.seq);
+    searchThread(db, {
+      coordinatorId: id,
+      input: { query: '', scope: 'all', limit: 100, ...input },
+      viewer,
+      beforeSeq,
+    });
+  const numbers = async (...args: Parameters<typeof all>) => (await all(...args)).hits.map((hit) => hit.entry.seq);
 
-  it('the search finds what the user’s does, but for what is hidden from each of them', () => {
+  it('the search finds what the user’s does, but for what is hidden from each of them', async () => {
     let [found, hidden, reminders] = [0, 0, 0];
     const reminder = text.chain((text) =>
       fc.constantFrom(
@@ -905,15 +1008,15 @@ describe('for the Router and the advisors', () => {
         call('create_task', { title: text, content: 'aB 方案' }, { links: ['T1', 'R2'] }),
       ),
     );
-    fc.assert(
-      fc.property(asked(12), fc.array(reminder, { maxLength: 6 }), ({ entries, query }, more) => {
+    await fc.assert(
+      fc.asyncProperty(asked(12), fc.array(reminder, { maxLength: 6 }), async ({ entries, query }, more) => {
         const id = thread(...entries, ...more);
         const rows = new Map(readThread(db, id).map((row) => [row.seq, row]));
-        const user = numbers(id, { query }, 'user');
+        const user = await numbers(id, { query }, 'user');
         const router = user.filter((seq) => !hiddenFromRouter(rows.get(seq)!));
         const advisor = router.filter((seq) => !isReminderEntry(rows.get(seq)!));
-        expect(numbers(id, { query }, 'router')).toEqual(router);
-        expect(numbers(id, { query }, 'advisor')).toEqual(advisor);
+        expect(await numbers(id, { query }, 'router')).toEqual(router);
+        expect(await numbers(id, { query }, 'advisor')).toEqual(advisor);
         found += router.length;
         hidden += user.length - router.length;
         reminders += router.length - advisor.length;
@@ -924,19 +1027,19 @@ describe('for the Router and the advisors', () => {
     expect(reminders).toBeGreaterThan(20);
   });
 
-  it('and on a Thread with nothing hidden, exactly what the user’s does', () => {
+  it('and on a Thread with nothing hidden, exactly what the user’s does', async () => {
     let found = 0;
-    fc.assert(
-      fc.property(asked(12), ({ entries, query }) => {
+    await fc.assert(
+      fc.asyncProperty(asked(12), async ({ entries, query }) => {
         const id = thread(...entries.map((entry) => ({ ...entry, expects: entry.expects ?? ('info' as const) })));
-        expect(numbers(id, { query }, 'router')).toEqual(numbers(id, { query }, 'user'));
-        found += numbers(id, { query }, 'router').length;
+        expect(await numbers(id, { query }, 'router')).toEqual(await numbers(id, { query }, 'user'));
+        found += (await numbers(id, { query }, 'router')).length;
       }),
     );
     expect(found).toBeGreaterThan(100);
   });
 
-  it('is narrowed by who and when, and counts by who', () => {
+  it('is narrowed by who and when, and counts by who', async () => {
     const at = (day: number, hour = 12) => new Date(2026, 11, day, hour, 30, 45).toISOString();
     const id = thread(
       said('plan 1', { at: at(1) }),
@@ -948,28 +1051,41 @@ describe('for the Router and the advisors', () => {
       { kind: 'user.answer', content: { answers: [{ n: 1, option: 'plan 7' }] }, at: at(6) },
     );
     const by = (input: Partial<NarrowedInput>) => numbers(id, { query: 'plan', ...input }, 'router');
-    expect(by({ from: 'user' })).toEqual([7, 1]);
-    expect(by({ from: 'router' })).toEqual([6, 2]);
-    expect(by({ from: 'build' })).toEqual([5, 3]);
-    expect(by({ from: 'web' })).toEqual([4]);
-    expect(by({ from: 'nobody' })).toEqual([]);
+    expect(await by({ from: 'user' })).toEqual([7, 1]);
+    expect(await by({ from: 'router' })).toEqual([6, 2]);
+    expect(await by({ from: 'build' })).toEqual([5, 3]);
+    expect(await by({ from: 'web' })).toEqual([4]);
+    expect(await by({ from: 'nobody' })).toEqual([]);
     const span = (day: string) => localSpan(day)!;
-    expect(by({ since: span('2026-12-03').from, until: span('2026-12-03').to })).toEqual([4, 3]);
-    expect(by({ since: span('2026-12-03T12:30').from })).toEqual([7, 6, 5, 4, 3]);
+    expect(await by({ since: span('2026-12-03').from, until: span('2026-12-03').to })).toEqual([4, 3]);
+    expect(await by({ since: span('2026-12-03T12:30').from })).toEqual([7, 6, 5, 4, 3]);
     // The minute given is in, with its seconds.
-    expect(by({ until: span('2026-12-03 12:30').to })).toEqual([3, 2, 1]);
-    expect(by({ until: span('2026-12-03 12:29').to })).toEqual([2, 1]);
-    const speakers = new Map([['user', 2], ['router', 2], ['build', 2], ['web', 1]]);
-    expect(all(id, { query: 'plan' }, 'router').speakers).toEqual(speakers);
-    expect(all(id, { query: 'plan', before: 'E:4', since: span('2026-12-02').from }, 'router')).toMatchObject({
+    expect(await by({ until: span('2026-12-03 12:30').to })).toEqual([3, 2, 1]);
+    expect(await by({ until: span('2026-12-03 12:29').to })).toEqual([2, 1]);
+    const speakers = new Map([
+      ['user', 2],
+      ['router', 2],
+      ['build', 2],
+      ['web', 1],
+    ]);
+    expect((await all(id, { query: 'plan' }, 'router')).speakers).toEqual(speakers);
+    expect(await all(id, { query: 'plan', before: 'E:4', since: span('2026-12-02').from }, 'router')).toMatchObject({
       speakers: speakers.set('user', 1),
       hits: [{ entry: { seq: 3 } }, { entry: { seq: 2 } }],
     });
-    expect(numbers(id, { query: 'plan' }, 'router', 3)).toEqual([2, 1]);
+    expect(await numbers(id, { query: 'plan' }, 'router', 3)).toEqual([2, 1]);
   });
 
   it('takes a local day or minute, as the entries’ times are shown, and nothing else', () => {
-    for (const text of ['2026-02-30', '2026-13-01', '2026-12-18T24:01', '2026-12-18T10', '12-18', 'today', '2026-12-18T10:00Z'])
+    for (const text of [
+      '2026-02-30',
+      '2026-13-01',
+      '2026-12-18T24:01',
+      '2026-12-18T10',
+      '12-18',
+      'today',
+      '2026-12-18T10:00Z',
+    ])
       expect(localSpan(text), text).toBeUndefined();
     fc.assert(
       fc.property(fc.date({ min: new Date(2020, 0, 1), max: new Date(2035, 0, 1), noInvalidDate: true }), (date) => {
@@ -994,7 +1110,7 @@ describe('Coordinators.search', () => {
     await w.settle();
     w.coordinators.end(id);
     const before = w.thread(id);
-    const result = w.coordinators.search(id, { query: 'plan', scope: 'mine' }, 'user');
+    const result = await w.coordinators.search(id, { query: 'plan', scope: 'mine' }, 'user');
     expect(result.hits.map((hit) => hit.text)).toEqual(['find the plan']);
     expect(w.thread(id)).toEqual(before);
   });
@@ -1013,29 +1129,39 @@ describe('Coordinators.search', () => {
       claude.toolResult('tool-1', 'qzx-working'),
     ]);
     await w.settle();
-    const find = (viewer: SearchViewer) =>
-      w.coordinators.search(id, { query: 'qzx-working', scope: 'all' }, viewer);
+    const find = (viewer: SearchViewer) => w.coordinators.search(id, { query: 'qzx-working', scope: 'all' }, viewer);
     const { n, sessionId } = sessions().at(-1)!;
-    expect(find('user').hits).toMatchObject([{ seq: null, text: 'halfway: qzx-working', said: { worker: NAME, n, sessionId } }]);
+    expect((await find('user')).hits).toMatchObject([
+      { seq: null, text: 'halfway: qzx-working', said: { worker: NAME, n, sessionId } },
+    ]);
     w.device.emitAll(t.session(), [claude.text('All done.'), claude.result({ inputs: [input], reply: 'All done.' })]);
     await w.settle();
     const end = t.turnEnds().at(-1)!;
     expect(end.content.reply).toBe('All done.');
-    expect(find('user').hits).toMatchObject([{ seq: end.seq, said: { turn: end.turn } }]);
-    expect(find('user').totals).toEqual({ mine: 0, received: 0, all: 1 });
-    for (const viewer of ['router', 'advisor'] as const) expect(find(viewer).totals.all).toBe(0);
-    expect(w.coordinators.search(id, { query: 'All done.', scope: 'all' }, 'user').hits).toMatchObject([{ entry: { seq: end.seq } }]);
+    expect((await find('user')).hits).toMatchObject([{ seq: end.seq, said: { turn: end.turn } }]);
+    expect((await find('user')).totals).toEqual({ mine: 0, received: 0, all: 1 });
+    for (const viewer of ['router', 'advisor'] as const) expect((await find(viewer)).totals.all).toBe(0);
+    expect((await w.coordinators.search(id, { query: 'All done.', scope: 'all' }, 'user')).hits).toMatchObject([
+      { entry: { seq: end.seq } },
+    ]);
   });
 
   it('leaves out for the Router what is hidden from it', async () => {
     const w = await scripted();
     const id = w.create();
     w.say(id, 'find the plan');
-    insertEntry(w.db, id, { ...WRITTEN, ...said('the private plan', { to: 'build', expects: null, content: { text: 'the private plan', via: 'session' } }) } as NewEntry);
-    const texts = (viewer: SearchViewer) =>
-      w.coordinators.search(id, { query: 'plan', scope: 'all' }, viewer).hits.map((hit) => hit.text);
-    expect(texts('user')).toEqual(['the private plan', 'find the plan']);
-    expect(texts('router')).toEqual(['find the plan']);
+    insertEntry(w.db, id, {
+      ...WRITTEN,
+      ...said('the private plan', {
+        to: 'build',
+        expects: null,
+        content: { text: 'the private plan', via: 'session' },
+      }),
+    } as NewEntry);
+    const texts = async (viewer: SearchViewer) =>
+      (await w.coordinators.search(id, { query: 'plan', scope: 'all' }, viewer)).hits.map((hit) => hit.text);
+    expect(await texts('user')).toEqual(['the private plan', 'find the plan']);
+    expect(await texts('router')).toEqual(['find the plan']);
     // Not one of the talk the world's end knows about.
     w.db.delete(crdEntries).where(eq(crdEntries.seq, 2)).run();
   });
@@ -1050,6 +1176,7 @@ describe('Coordinators.search', () => {
       router: new Set(w.coordinators.routerTools().map((tool) => tool.name)),
       worker: new Set<string>(),
     };
+    configureAdvisor(w, id);
     for (const name of ['plan', 'advisor']) {
       expect(w.call(id, 'open_worker', { name, role: name, message: 'go', can_write_tasks: true }).ok).toBe(true);
       const sessionId = currentSession(w.db, id, name)!.sessionId;

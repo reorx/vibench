@@ -4,6 +4,9 @@ import {
   applyRead,
   emptyThreadCache,
   hasNewer,
+  keepAround,
+  letGoOfTail,
+  applyEntry,
   newGeneration,
   nextRead,
   resumeRound,
@@ -487,3 +490,140 @@ function rng(seed: number) {
     return s / 2 ** 32;
   };
 }
+
+describe('只留在读的和最新的', () => {
+  const add = (cache: Cache, from: number, to: number, last = to) =>
+    applyRead(
+      cache,
+      read({
+        gen: 0,
+        rev: last,
+        lastSeq: last,
+        stableSeq: last,
+        entries: fillers(from, to),
+        covers: [from, to],
+        tail: to === last,
+      }),
+    );
+  const initial = (last: number) => add(emptyThreadCache<Shown, BlockRef>(), 1, last);
+  const view = { from: 40, to: 60, atEnd: false, leftAt: 120 };
+
+  it('末尾超过 200 才收，保住可见范围、排队消息和单条回执', () => {
+    const short = initial(200);
+    expect(keepAround(short, undefined, { open: true })).toBe(short);
+    const cache = applyEntry(initial(201), { gen: 0, rev: 202, entry: filler(202), blocks: [] });
+    expect(keepAround(cache, undefined, { open: true }).entries.size).toBe(51);
+    expect(keepAround(cache, { ...view, atEnd: true }, { open: true }).segments[0]?.from).toBe(15);
+    expect(keepAround(cache, undefined, { open: false, queued: [10] }).segments[0]?.from).toBe(10);
+  });
+
+  it('历史不单独回收，缺口两边可以再读，离开才放掉翻出来的', () => {
+    const history = add(emptyThreadCache<Shown, BlockRef>(), 1, 120, 400);
+    expect(keepAround(history, view, { open: false })).toBe(history);
+    const cache = keepAround(initial(400), view, { open: true });
+    expect(cache.segments).toEqual([
+      { from: 1, to: 120, tail: false },
+      { from: 351, to: 400, tail: true },
+    ]);
+    expect(keepAround(cache, view, { open: true })).toBe(cache);
+    expect(keepAround(cache, view, { open: false }).segments[0]).toEqual({ from: 15, to: 110, tail: false });
+    expect(letGoOfTail(cache, view, true).segments).toEqual([{ from: 1, to: 120, tail: false }]);
+    const both = add(add(cache, 121, 170, 400), 301, 350, 400);
+    expect(keepAround(both, { ...view, to: 165 }, { open: true }).entries.size).toBe(270);
+    expect(add(both, 171, 300).segments).toHaveLength(1);
+  });
+
+  it('跨着缺口时两边都留，按下半屏算阈值，离开或补最新页也保住整个画面', () => {
+    const split = keepAround(initial(400), view, { open: true });
+    const across = { from: 110, to: 360, leftAt: 120, atEnd: false };
+    const before = add(split, 401, 610);
+    expect(keepAround(before, across, { open: true })).toBe(before);
+    const more = add(before, 611, 700);
+    const visible = [
+      { from: 1, to: 120, tail: false },
+      { from: 351, to: 410, tail: false },
+    ];
+    const left = [{ from: 85, to: 120, tail: false }, visible[1]!];
+    const tail = { from: 651, to: 700, tail: true };
+    expect(keepAround(more, across, { open: true }).segments).toEqual([...visible, tail]);
+    expect(keepAround(more, across, { open: false }).segments).toEqual([...left, tail]);
+    expect(letGoOfTail(more, across, true).segments).toEqual(visible);
+    expect(letGoOfTail(more, across, false).segments).toEqual(left);
+  });
+
+  it('读到缺口下面，真正回收时才释放上一段，排队的单独留下', () => {
+    const split = keepAround(initial(400), view, { open: true });
+    const lower = { from: 365, to: 375, leftAt: 120, atEnd: false };
+    expect(keepAround(split, lower, { open: true })).toBe(split);
+    const more = add(split, 401, 700);
+    const expected = [
+      { from: 351, to: 425, tail: false },
+      { from: 651, to: 700, tail: true },
+    ];
+    expect(keepAround(more, lower, { open: true }).segments).toEqual(expected);
+    const pending = { from: 25, to: 40, tail: false };
+    expect(keepAround(more, lower, { open: true, queued: [40, 25] }).segments).toEqual([pending, ...expected]);
+    expect(letGoOfTail(more, lower, true, [40, 25]).segments).toEqual([pending, expected[0]]);
+  });
+
+  it('正在核对时只免掉被放掉的范围，余下的仍要读', () => {
+    const round = startRound(initial(300), { gen: 0, rev: 301, stableSeq: 300, lastSeq: 300 });
+    const trimmed = keepAround(round, undefined, { open: false });
+    expect(nextRead(trimmed)).toEqual({ after: 250, through: 300 });
+    expect(trimmed.verified).toBe(0);
+    expect(add(trimmed, 251, 300, 301).verified).toBe(300);
+  });
+
+  it('固定种子，交替读和收都保住画面、以前读过的、排队的；补齐后和不收的一致', () => {
+    let seed = 314159;
+    const pick = (n: number) => (seed = (seed * 16807) % 2147483647) % n;
+    let full = initial(60);
+    let cut = full;
+    let last = 60;
+    let across = 0;
+    for (let i = 0; i < 60; i++) {
+      const index = pick(cut.segments.length);
+      const first = cut.segments[index]!;
+      const bottom = cut.segments[index + pick(Math.min(2, cut.segments.length - index))]!;
+      if (bottom !== first) across++;
+      const from = first.from + pick(first.to - first.from + 1);
+      const to = Math.min(bottom.to, Math.max(from, bottom.from) + pick(15));
+      const leftAt = first.to;
+      const queued = pick(3) ? [] : [cut.segments[0]!.from];
+      const end = last + 1 + pick(25);
+      full = add(full, last + 1, end);
+      cut = add(cut, last + 1, end);
+      last = end;
+      const open = !!pick(2);
+      const before = cut;
+      cut = keepAround(
+        before,
+        { from, to, leftAt, atEnd: false },
+        { open, queued, over: 12, latest: 6, above: 2, below: 4 },
+      );
+      const ordinary = cut.segments.filter(
+        (s) => !queued.some((n) => s.from <= n && n <= s.to) || s.tail || (s.to >= from && s.from <= to),
+      );
+      expect(ordinary.length).toBeLessThanOrEqual(bottom === first ? 2 : 3);
+      expect(
+        [...before.entries.keys()].every(
+          (n) =>
+            !((open && n >= first.from && n <= leftAt) || (n >= from && n <= to) || queued.includes(n)) ||
+            cut.entries.has(n),
+        ),
+      ).toBe(true);
+      const marks = { gen: 0, rev: last, lastSeq: last, stableSeq: last };
+      const checked = cut.verified;
+      cut = startRound(cut, marks);
+      for (const segment of cut.segments) cut = add(cut, segment.from, segment.to, last);
+      expect(cut.verified).toBeGreaterThanOrEqual(checked);
+      expect(
+        [...cut.entries].every(
+          ([seq, entry]) => JSON.stringify(entry.value) === JSON.stringify(full.entries.get(seq)?.value),
+        ),
+      ).toBe(true);
+      if (pick(3) === 0) cut = add(cut, 1, last);
+    }
+    expect(across).toBeGreaterThan(0);
+  });
+});

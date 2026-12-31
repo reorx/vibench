@@ -729,7 +729,7 @@ const backPrompt = `Without using any tool, reply with exactly the word BACK.`;
 async function recoveryScenario(agent: AgentId, kind: 'kill' | 'restart' | 'agent'): Promise<void> {
   const name = `${agent}.${kind}`;
   const owner = `real-${name}`;
-  const verifyHistory = agent === 'claude' && kind !== 'agent';
+  const verifyHistory = (agent === 'claude' || agent === 'codex') && kind !== 'agent';
   const wordsAfterRestart = verifyHistory ? 'Continue.' : RESUME_WORDS;
   const expectedReply = verifyHistory ? `DONE-${randomUUID()}` : 'RESUMED';
   // A separate tool after the interrupted one distinguishes resumed work from the pre-restart call.
@@ -839,9 +839,20 @@ async function recoveryScenario(agent: AgentId, kind: 'kill' | 'restart' | 'agen
     if (state && state.status !== 'ended') runtime.db.transaction((tx) => sessions.stop(tx, id));
     await waitFor('the session ended', () => sessions.get(id)?.status === 'ended', 60_000).catch(() => undefined);
     const record = keepTranscript(agent, state?.agentSessionId ?? harnessId, cwd, name);
-    if (verifyHistory) {
-      check(name, 'native record: only Continue. after restart, then the requested tool and exact reply',
-        resumedClaudeWork(record, opener, wordsAfterRestart, expectedReply));
+    if (verifyHistory && agent === 'codex') {
+      // Only the opening input has this random marker. A resend would make the exact reply inconclusive.
+      check(
+        name,
+        'native record: original instruction received once',
+        inputsInRecord(agent, record, expectedReply) === 1,
+      );
+    }
+    if (verifyHistory && agent === 'claude') {
+      check(
+        name,
+        'native record: only Continue. after restart, then the requested tool and exact reply',
+        resumedClaudeWork(record, opener, wordsAfterRestart, expectedReply),
+      );
     }
     const words = kind === 'agent' ? backPrompt : wordsAfterRestart;
     check(name, 'the native record has the words it was sent after', record.includes(JSON.stringify(words).slice(1, -1)), { found: record.length > 0 });

@@ -62,7 +62,6 @@ R2 · 2026-12-01T10:02:00.000Z · Check the deploy
 ## Role defaults
 - router: claude/claude-opus-5-5:high
 - default: claude
-- advisor: claude
 - design: claude
 - plan: claude
 - execute: claude

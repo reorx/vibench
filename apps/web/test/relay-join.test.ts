@@ -18,24 +18,23 @@ it('区分未发出与可能已兑换，未知错误也先读状态，不展示�
   expect(joinFailure(new ApiError(410, 'invite_expired', '')).text).toBe('准入码已过期，请联系发给你准入码的人。');
 });
 
-// The relay's refusals, as the page words them: which ones leave a queued application to look up, which never promise
-// an email, and that none of them reads the status (the code was not consumed) or retries by itself.
+// Only expired linked codes offer recovery. No refusal triggers a replay.
 it.each([
-  ['relay_full', '中转已满，这次没有用掉准入码。你已排队，轮到你时会发邮件。', true],
-  ['relay_waiting', '中转的空位正留给排在前面的人。这次没有用掉准入码。你已排队，轮到你时会发邮件。', true],
-  ['invite_expired_linked', '准入码已过期，不能再用。到调查页「查看申请」，用申请邮箱验证后可以换新码，不用重填调查。', true],
-  ['relay_full_manual', '中转已满，这次没有用掉准入码。请联系发给你准入码的人核对。', false],
+  ['relay_full', '中转已满，这次没有用掉准入码。请在有效期内稍后再试。手工发放的码请联系发码人。', false],
+  ['relay_waiting', '中转已满，这次没有用掉准入码。请在有效期内稍后再试。手工发放的码请联系发码人。', false],
+  ['invite_expired_linked', '准入码已过期。打开「获取准入码」，输入填写问卷时用的邮箱即可获取新码。', true],
+  ['relay_full_manual', '中转已满，这次没有用掉准入码。请在有效期内稍后再试。手工发放的码请联系发码人。', false],
   ['invite_expired', '准入码已过期，请联系发给你准入码的人。', false],
   ['relay_checking', '暂时无法核对中转名额。这次没有用掉准入码，请稍后再试。', false],
   ['relay_unreachable', '未能连接中转，准入码尚未发送。请检查网络后再试。', false],
-])('%s 的提示，查看申请=%s', (code, text, lookup) => {
+])('%s 的提示，获取准入码=%s', (code, text, recover) => {
   const failure = joinFailure(new ApiError(409, code, 'sensitive'));
-  expect(failure).toEqual({ text, check: false, retry: false, lookup });
+  expect(failure).toEqual({ text, check: false, retry: false, recover });
 });
 
 it('未确认可再提交，已使用只允许原机', () => {
   const failure = joinFailure(new ApiError(502, 'join_unknown', 'sensitive'));
-  expect(failure).toEqual({ text: '加入结果未确认。请再提交一次同一枚准入码。', check: true, retry: true, lookup: false });
+  expect(failure).toEqual({ text: '加入结果未确认。请再提交一次同一枚准入码。', check: true, retry: true, recover: false });
   expect(joinFailure(new ApiError(409, 'invite_used', '')).text).toBe('这枚准入码已用过，中转没有认出这台 Mac。只有当初用它加入的那台 Mac 可以再用。');
   expect(joinFailure(new ApiError(409, 'relay_future_code', '')).check).toBe(true);
 });

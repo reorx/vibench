@@ -110,7 +110,10 @@ async function toolTables() {
       const sessionId = coordinators.worker(coordinatorId, args.name as string)!.sessions.at(-1)!.sessionId;
       return { coordinatorId, sessionId };
     };
+    coordinators.say(coordinatorId, '/btw List the tools.');
+    const btw = { coordinatorId, sessionId: coordinators.worker(coordinatorId, 'btw')!.sessions.at(-1)!.sessionId };
     const callers = {
+      btw,
       router,
       worker: worker({ name: 'worker' }),
       plan: worker({ name: 'plan', role: 'plan', can_write_tasks: true }),
@@ -133,6 +136,7 @@ async function toolTables() {
     const inProject = composeRouter(row, 'in-project', repo, undefined, undefined, true).launch!;
     return {
       tables,
+      btwLaunch: launches.get(btw.sessionId)!,
       inProject,
       options: (name: keyof typeof callers) => launches.get(callers[name].sessionId)!.claudeTools,
     };
@@ -201,7 +205,7 @@ function workerUses(rows: { path: string | null }[]): Uses {
 
 // ---------- counting ----------
 
-const { tables, options, inProject } = await toolTables();
+const { tables, options, inProject, btwLaunch } = await toolTables();
 const server = Bun.serve({
   port: 0,
   hostname: '127.0.0.1',
@@ -307,6 +311,8 @@ const text = (systemPrompt: string) => ({
 });
 const projectLaunch = { ...routerBase, ...inProject };
 const cases = {
+  btw: () => usage(btwLaunch, 'btw', repo),
+  oldBtw: () => usage(btwLaunch, 'btw-before', repo),
   router: () => usage(routerLaunch, 'router', empty),
   worker: () => usage(workerLaunch, 'worker', repo),
   plan: () => usage(planLaunch, 'plan', repo),
@@ -321,7 +327,8 @@ const cases = {
 const samples = Object.fromEntries(
   await pool(Object.entries(cases), 6, async ([name, run]) => [name, await run()]),
 ) as Record<keyof typeof cases, Usage>;
-const { router, worker, plan, oldRouter, oldWorker, oldPlan, project, oldProject, append, agentsMd } = samples;
+const { btw, oldBtw, router, worker, plan, oldRouter, oldWorker, oldPlan, project, oldProject, append, agentsMd } =
+  samples;
 const without = await pool(BUILT_IN, 6, (name) => usage(planLaunch, 'plan', repo, [name]));
 await server.stop(true);
 rmSync(empty, { recursive: true });
@@ -410,6 +417,7 @@ const previous = new Map([
   [router, oldRouter],
   [worker, oldWorker],
   [plan, oldPlan],
+  [btw, oldBtw],
   [project, oldProject],
 ]);
 const names = (of: Usage) => category(of, 'messages') - category(previous.get(of) ?? of, 'messages');
@@ -424,7 +432,7 @@ const parts: [string, (of: Usage) => number, boolean][] = [
   ['用户自己接的 MCP 服务', others, true],
 ];
 const start = (of: Usage, inRepo: boolean) => parts.map(([, tokens, both]) => (both || inRepo ? tokens(of) : 0));
-const columns = [start(router, false), start(worker, true), start(plan, true)];
+const columns = [start(router, false), start(worker, true), start(plan, true), start(btw, true)];
 const total = (tokens: number[]) => tokens.reduce((a, b) => a + b, 0);
 const before = {
   router: total(start(oldRouter, false)),
@@ -438,7 +446,7 @@ const report = [
   '',
   '### 开工前就占着的',
   '',
-  table('部分 | Router | Worker | plan 的 Worker', [
+  table('部分 | Router | Worker | plan 的 Worker | /btw 的 Worker', [
     ...parts.map(([name], i) =>
       [name, ...columns.map((column) => (column[i] ? thousands(column[i]!) : '—'))].join(' | '),
     ),
@@ -463,6 +471,16 @@ const report = [
   table(
     '工具 | 加载 | token | 用过的会话 | 调用次数',
     toolRows(plan, uses.worker, (name) => PREFIX + name),
+  ),
+  '',
+  `### /btw 的 ${own(btw).length} 个 Vibench 工具（${counts(btw)}）`,
+  '',
+  table(
+    '工具 | 加载 | token',
+    own(btw).map(
+      ({ name, tokens, isLoaded }) =>
+        `\`${name.slice(PREFIX.length)}\` | ${isLoaded === false ? '按需' : '常驻'} | ${thousands(tokens)}`,
+    ),
   ),
   '',
   '### Worker 的内置工具（Claude）',

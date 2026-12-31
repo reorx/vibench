@@ -40,7 +40,7 @@ export function FileIcon({ of, waits }: { of: CoordinatorArtifact; waits?: boole
  * kept while there is none. That in words is the tip.
  */
 function Tab({
-  tab: { artifact, review, draft, words, waits, shown },
+  tab: { artifact, review, reviewedKind, draft, words, waits, shown },
   wide,
   onPress,
 }: {
@@ -48,7 +48,7 @@ function Tab({
   wide: boolean;
   onPress: () => void;
 }) {
-  const mark = pileMark(draft, review);
+  const mark = pileMark(draft, review, reviewedKind);
   const done = mark?.unsent ? mark.state : null;
   // The mark moves only as something is done, not as the tabs are first drawn.
   const [first] = useState(done);
@@ -94,14 +94,20 @@ export function ReviewTabs({ reviewing: { tabs, asked, go }, wide }: { reviewing
     row.style.setProperty('--after', left > 1 ? '44px' : '0px');
   };
   useLayoutEffect(fade);
+  // The one shown is in sight, and a piece of what is on either side of it, also when the row gets another width.
+  const none = !tabs;
   useEffect(() => {
-    window.addEventListener('resize', fade);
-    return () => window.removeEventListener('resize', fade);
-  }, []);
-  // The one shown is in sight, and a piece of what is on either side of it.
-  useEffect(() => {
-    tray.current?.children[at ?? -1]?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  }, [at]);
+    const row = tray.current;
+    if (!row) return;
+    const inSight = () => {
+      row.children[at ?? -1]?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      fade();
+    };
+    inSight();
+    const width = new ResizeObserver(inSight);
+    width.observe(row);
+    return () => width.disconnect();
+  }, [at, none]);
   if (!tabs) return null;
   return (
     <div className="rv-strip">
@@ -436,7 +442,7 @@ export function ReviewActs({
           tip={
             draft.verdict === 'lgtm'
               ? '再点一次撤掉'
-              : `${artifact.kind ? REPORT_KINDS[artifact.kind].lgtm : '认可这一版'}，点 Send 才发出去`
+              : `${artifact.kind === 'plan' ? REPORT_KINDS.plan.lgtm : '认可这一版'}，点 Send 才发出去`
           }
           align="end"
         >

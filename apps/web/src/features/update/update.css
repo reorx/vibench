@@ -60,9 +60,6 @@
 .u.u-chip:hover { border-color: var(--u-blue); }
 .u.u-chip .u-i { width: 14px; height: 14px; color: var(--u-blue); }
 .u.u-chip.busy { border-color: var(--u-line); background: var(--u-fill); font-weight: 400; color: var(--u-ink2); }
-/* 手机首页的页头两端对齐：提示挨着菜单按钮 */
-.home > .left > .head .u-chip { margin-left: auto; }
-.crumbs > .u.u-chip { height: 26px; margin-left: 2px; padding: 0 8px 0 6px; gap: 4px; font-size: 12px; }
 .u-chip .u-shortest { display: none; }
 
 /* 首页卡片：标题那一截是浅蓝底，前面一个蓝色圆标；更新说明在白底上，和标题对齐。没有说明的几个状态整张浅蓝 */

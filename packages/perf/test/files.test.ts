@@ -2,7 +2,7 @@ import { appendFile, mkdir, mkdtemp, readdir, rm, stat, writeFile } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from '@vibench/test-kit';
-import { PerfFiles, readRecords, type SlowRecord, type Source } from '../src/index.ts';
+import { Recorder, PerfFiles, readRecords, type SlowRecord, type Source } from '../src/index.ts';
 
 const dirs: string[] = [];
 afterEach(async () => {
@@ -82,6 +82,34 @@ it('当天已有 10 MB，只收至少一秒的明细，隔日恢复；坏行跳�
   expect(await readRecords(dir, { from: from + 20, to: now() })).toEqual([rows[1]!]);
 });
 
+it('10 MB 起 Server 超标只写一行，精简记录和秒级明细在截断后仍可读', async () => {
+  const { dir, files, now } = await setup();
+  await mkdir(dir);
+  const path = join(dir, 'server-slow-2026-01-02.jsonl');
+  await writeFile(path, ' '.repeat(9_999_999) + '{');
+  const perf = new Recorder({ source: 'server', names: [], version: 'dev', now, write: files.write });
+  for (const ms of [399, 400, 999, 1000]) {
+    perf.stall({
+      ms,
+      cpuMs: 0,
+      coreWaitMs: null,
+      diskReadMb: null,
+      pageReads: 0,
+      load: 0,
+      work: [],
+      open: [],
+      unnamedMs: ms,
+    });
+  }
+  await perf.close();
+  await files.flush();
+  const rows = await readRecords(dir);
+  expect(rows.filter((r) => r.kind !== 'minute')).toEqual([
+    ...[400, 999].map((ms) => ({ at: now(), source: 'server', kind: 'stallHit', v: 'dev', ms })),
+    expect.objectContaining({ kind: 'stall', ms: 1000 }),
+  ]);
+});
+
 it('写入失败只通知一次，排队的和之后的都停写', async () => {
   const { dir, files, errors, row } = await setup();
   await writeFile(dir, 'not a directory');
@@ -93,6 +121,30 @@ it('写入失败只通知一次，排队的和之后的都停写', async () => {
   await files.flush();
   expect(errors).toHaveLength(1);
   expect(await readdir(dir).catch(() => null)).toBeNull();
+});
+
+it('跨 UTC 日回拨后按开始时间归档，超过保留期的迟到样本不重建旧文件', async () => {
+  for (const owner of ['server', 'device'] as const) {
+    const { dir, now, row, pass } = await setup();
+    const files = new PerfFiles({
+      dir,
+      owner,
+      now,
+      maxBytes: 10000,
+      onError: (e) => {
+        throw e;
+      },
+    });
+    const start = row(owner);
+    pass(-1);
+    files.write(start);
+    await files.flush();
+    expect(await readRecords(dir)).toEqual([start]);
+    pass(31 * day);
+    files.write(start);
+    await files.flush();
+    expect(await readRecords(dir)).toEqual([]);
+  }
 });
 
 it('重启后追加时隔开上次写到一半的行，设备只管理自己的文件', async () => {

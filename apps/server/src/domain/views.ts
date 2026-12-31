@@ -89,6 +89,7 @@ export function toDeviceView(row: DeviceRow, online: boolean): DeviceView {
     removed: row.removedAt !== null,
     sshTarget: row.sshTarget,
     autoUpdate: row.autoUpdate,
+    updateProxyAllowed: row.updateProxyAllowedAt !== null,
     upgrade: null,
     sshTargetSuggestion: suggestSshTarget(row.home, row.hostname),
     claudeProxy: row.claudeProxy,

@@ -18,7 +18,7 @@ export const Add: StoryObj<typeof meta> = {
   parameters: { world: world({ projects: [] }) },
   play: async ({ canvasElement }) => {
     await userEvent.click(await within(canvasElement).findByRole('button', { name: '添加项目' }));
-    const picker = within(await within(document.body).findByRole('dialog', { name: /^添加 Project/ }));
+    const picker = within(await within(document.body).findByRole('dialog', { name: /^添加项目/ }));
     await userEvent.click(await picker.findByRole('option', { name: /^周报/ }));
     await picker.findByText(/^不是 git 仓库：可以开 Coordinator/);
     await userEvent.click(await picker.findByRole('button', { name: '添加' }));

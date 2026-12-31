@@ -10,7 +10,7 @@ export const deviceId = hello.dispatcher.id;
 export const reportedHome = '/Volumes/vibench/test-home';
 export const claudeModels: AgentInspection['models'] = [
   { id: 'claude-sonnet-5-5', displayName: 'Sonnet', isDefault: true, efforts: ['high'] },
-  { id: 'claude-opus-5-5', displayName: 'Opus', isDefault: false, efforts: ['low', 'xhigh', 'max'] },
+  { id: 'claude-opus-5-5', displayName: 'Opus', isDefault: false, efforts: ['low', 'high', 'xhigh', 'max'] },
 ];
 export const codexModels: AgentInspection['models'] = [
   { id: 'gpt-6.1-sol', displayName: 'Sol', isDefault: true, efforts: ['high'] },
@@ -22,7 +22,12 @@ export const piModels: AgentInspection['models'] = [
   { id: 'google/gemini-4-flash', displayName: 'Flash', isDefault: false, efforts: ['off', 'low'] },
   { id: 'openrouter/google/gemini-4-flash', displayName: 'Flash', isDefault: false, efforts: ['off', 'low'] },
 ];
-export const pi: Partial<AgentInspection> = { installed: true, authenticated: true, models: piModels, error: undefined };
+export const pi: Partial<AgentInspection> = {
+  installed: true,
+  authenticated: true,
+  models: piModels,
+  error: undefined,
+};
 
 /** The device has no Pi unless one is given; silent: it never says whether it has. */
 export function inspect(
@@ -32,23 +37,35 @@ export function inspect(
   onPi: Partial<AgentInspection> | 'silent' = noPi,
   agy: Partial<AgentInspection> = {},
 ): void {
-  dispatcher.on('agent.inspect', ({ name, payload: { agent } }) => agent === 'pi' && onPi === 'silent' ? undefined : ({
-    kind: 'result',
-    name,
-    ok: true,
-    payload: {
-      agent,
-      installed: true,
-      authenticated: true,
-      models:
-        agent === 'claude'
-          ? claudeModels
-          : agent === 'agy'
-            ? [{ id: 'gemini-4-neon', displayName: 'Gemini 4 Neon', isDefault: true, efforts: ['low', 'high'] }]
-            : codexModels,
-      ...(agent === 'claude' ? claude : agent === 'codex' ? codex : agent === 'agy' ? agy : onPi !== 'silent' ? onPi : {}),
-    },
-  }));
+  dispatcher.on('agent.inspect', ({ name, payload: { agent } }) =>
+    agent === 'pi' && onPi === 'silent'
+      ? undefined
+      : {
+          kind: 'result',
+          name,
+          ok: true,
+          payload: {
+            agent,
+            installed: true,
+            authenticated: true,
+            models:
+              agent === 'claude'
+                ? claudeModels
+                : agent === 'agy'
+                  ? [{ id: 'gemini-4-neon', displayName: 'Gemini 4 Neon', isDefault: true, efforts: ['low', 'high'] }]
+                  : codexModels,
+            ...(agent === 'claude'
+              ? claude
+              : agent === 'codex'
+                ? codex
+                : agent === 'agy'
+                  ? agy
+                  : onPi !== 'silent'
+                    ? onPi
+                    : {}),
+          },
+        },
+  );
 }
 
 export const userId = (server: TestServer) => server.runtime.db.select({ id: users.id }).from(users).get()!.id;

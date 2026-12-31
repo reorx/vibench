@@ -23,8 +23,7 @@ import { apiError, notFound, type Stage } from './stage.ts';
 import type { StoredPreset } from './world.ts';
 import { savedOverride } from './claude-runtime.ts';
 import { providerFailure } from './claude-api.ts';
-import { directoryEntries } from './agent-directory.ts';
-import { recheckAgents } from './coordinators.ts';
+import { listAgents } from './agent-directory.ts';
 import { check } from './folders.ts';
 import { restoreProject } from './project-management.ts';
 import { setStep } from './setup-guide.ts';
@@ -121,11 +120,7 @@ export function projectCalls(
     },
     me: () => stage.answer('me', () => stage.world.user),
 
-    listAgents: (deviceId, _projectId, refresh, agent) =>
-      stage.answer('listAgents', () => {
-        if (refresh) recheckAgents(stage, deviceId, agent);
-        return directoryEntries(stage, deviceId).filter((entry) => agent === undefined || entry.agent === agent);
-      }),
+    listAgents: (deviceId, _projectId, refresh = false, agent) => listAgents(stage, deviceId, refresh, agent),
     listDevices: () => {
       stage.deviceReads++;
       // A removed device is no longer listed.

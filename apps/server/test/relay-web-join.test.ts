@@ -405,17 +405,17 @@ it('内部 CLI 的不确定结果提示重新提交，不回显准入码', async
   expect(result.stderr + result.stdout).not.toContain(code);
 });
 
-// Each outcome is a refusal before anything is consumed (except join_unknown) and says what to do next: wait for the
-// email, ask whoever gave the code, renew from the application or try later. Nothing is queued by this host.
+// Each outcome is a refusal before anything is consumed (except join_unknown) and says what to do next: try later,
+// ask whoever gave the code, renew from the application. Nothing is queued by this host.
 const outcomes = [
-  ['relay_full', 409, '你已排队，轮到你时会发邮件'],
-  ['relay_waiting', 409, '你已排队，轮到你时会发邮件'],
-  ['relay_full_manual', 409, '请联系发给你准入码的人核对'],
-  ['invite_expired_linked', 410, '用申请邮箱验证后可以换新码，不用重填调查'],
+  ['relay_full', 409, '请在有效期内稍后再试'],
+  ['relay_waiting', 409, '请在有效期内稍后再试'],
+  ['relay_full_manual', 409, '手工发放的码请联系发码人'],
+  ['invite_expired_linked', 410, '输入填写问卷时用的邮箱即可获取新码'],
   ['relay_checking', 503, '暂时无法核对中转名额'],
 ] as const;
 
-it('向中转声明能读加入结果，满额、等待、可换码过期和无法核对各有区别', async () => {
+it('向中转声明能读加入结果，兼容旧满额回复，区分过期和核对失败', async () => {
   let error = '';
   const { post, joins, offers, machines, uuid, url, server } = await fixture((ws) => ws.send(JSON.stringify({ kind: 'error', code: error })));
   const messages = new Set<string>();
@@ -427,7 +427,7 @@ it('向中转声明能读加入结果，满额、等待、可换码过期和无�
     expect(result.body.error.message).toContain(hint);
     messages.add(result.body.error.message);
   }
-  expect(messages.size).toBe(outcomes.length);
+  expect(messages.size).toBe(3);
   expect(joins).toHaveLength(outcomes.length);
   expect(machines).toEqual(outcomes.map(() => fingerprint(url, uuid)));
   expect(offers).toEqual(outcomes.map(() => [RELAY_SUBPROTOCOL, RELAY_JOIN_OUTCOMES]));
@@ -440,8 +440,8 @@ it('手工码满额和过期不说已排队，也不指向调查页', async () =
     error = name;
     server.clock.advance(60000);
     const text = JSON.stringify((await post()).body);
-    expect(text).toContain('联系发给你准入码的人');
-    expect(text).not.toMatch(/排队|邮件|查看申请|survey/);
+    expect(text).toContain(name === 'invite_expired' ? '联系发给你准入码的人' : '手工发放的码请联系发码人');
+    expect(text).not.toMatch(/排队|邮件|获取准入码|survey/);
   }
 });
 
@@ -461,10 +461,10 @@ it('中转发来不认识的错误或畸形回复，按结果未知处理，不�
 
 const terminal: [string, RegExp[], RegExp[]][] = [
   ['invite_used', [/这枚准入码已用过，中转没有认出这台 Mac。只有当初用它加入的那台 Mac 可以再用。/], [/不要重试/]],
-  ['relay_full', [/中转已满，这次没有用掉准入码。你已排队，轮到你时会发邮件。/, /查看申请 {2}https:\/\/vibench\.dev\/survey#status/], []],
-  ['relay_waiting', [/空位正留给排在前面的人.*你已排队/s, /查看申请 {2}https:\/\/vibench\.dev\/survey#status/], []],
-  ['relay_full_manual', [/请联系发给你准入码的人核对/], [/排队|邮件|survey/]],
-  ['invite_expired_linked', [/用申请邮箱验证后可以换新码，不用重填调查/, /查看申请 {2}https:\/\/vibench\.dev\/survey#status/], []],
+  ['relay_full', [/请在有效期内稍后再试。手工发放的码请联系发码人/], [/排队|邮件|survey/]],
+  ['relay_waiting', [/请在有效期内稍后再试。手工发放的码请联系发码人/], [/排队|邮件|survey/]],
+  ['relay_full_manual', [/请在有效期内稍后再试。手工发放的码请联系发码人/], [/排队|邮件|survey/]],
+  ['invite_expired_linked', [/输入填写问卷时用的邮箱即可获取新码/, /获取准入码 {2}https:\/\/vibench\.dev\/survey#code/], []],
   ['invite_expired', [/准入码已过期，请联系发给你准入码的人/], [/排队|邮件|survey/]],
   ['relay_checking', [/暂时无法核对中转名额。这次没有用掉准入码，请稍后再试/], [/survey/]],
 ];

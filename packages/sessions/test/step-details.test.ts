@@ -39,7 +39,7 @@ const STEPS: Record<string, { detail: ItemDetail | null; summary?: string; stays
     detail: { input: { CommandLine: commit }, result: { text: '1a2b3c4', truncated: false } },
     stays: true,
   },
-  // As the work report reads a step: its line and its whole input.
+  // The original work report used the line and the whole input. Clearing still keeps these steps.
   described: {
     detail: { input: { command: 'git show 1a2b3c4', description: 'Show the commit' } },
     stays: true,
@@ -321,21 +321,47 @@ describe('the commands that make commits', () => {
       expect([text, makesCommit(text)]).toEqual([text, false]);
   });
 
-  it('commandText is what the work report reads: the line and the input of a step that ran a command', async () => {
+  it('the work report reads only the command, including newlines, in either spelling', async () => {
     const s = new Store(await deviceDb());
     const session = s.open();
-    for (const name of ['committed', 'agyCommitted', 'written', 'none']) s.step(session, name);
+    for (const name of ['committed', 'agyCommitted', 'onItsLine', 'described', 'inTheLine', 'written', 'none'])
+      s.step(session, name);
     expect(
       s.test.db
         .select({ text: commandText(asItems) })
         .from(asItems)
+        .orderBy(asItems.id)
         .all(),
     ).toEqual([
-      { text: `committed {"command":"${commit}"}` },
-      { text: `agyCommitted {"CommandLine":"${commit}"}` },
+      { text: commit },
+      { text: commit },
+      { text: 'cd /w\ngit commit -q --amend' },
+      { text: 'git show 1a2b3c4' },
+      { text: 'git  \\\n  status' },
       { text: null },
       { text: null },
     ]);
+  });
+
+  it('JSON escaping and tool descriptions cannot change which commands make commits', async () => {
+    const s = new Store(await deviceDb());
+    s.step(s.open(), 'inTheLine');
+    const db = s.test.db;
+    fc.assert(
+      fc.property(fc.constantFrom('command', 'CommandLine'), fc.string(), fc.boolean(), (key, prefix, commits) => {
+        const command = commits ? `echo "${prefix}"\ngit commit -m 'ok'` : 'git log --stat';
+        db.update(asItems)
+          .set({ detail: { input: { [key]: command, description: 'Show commit history' } } })
+          .run();
+        const { text } = db
+          .select({ text: commandText(asItems) })
+          .from(asItems)
+          .get()!;
+        expect(text).toBe(command);
+        expect(makesCommit(text!)).toBe(commits);
+      }),
+      { seed: 20261229 },
+    );
   });
 });
 

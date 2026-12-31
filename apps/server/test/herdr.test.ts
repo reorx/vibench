@@ -6,7 +6,7 @@ import { afterEach, expect, it, vi } from '@vibench/test-kit';
 import type { HerdrAgent, HerdrStateMessage, Hello } from '@vibench/protocol';
 import type { HerdrDeviceView, PushNotice } from '@vibench/http';
 import { API_VERSION } from '@vibench/connection/version';
-import { PUSH_PAYLOAD_LIMIT } from '@vibench/connection/push';
+import { PUSH_PAYLOAD_LIMIT, readPush } from '@vibench/connection/push';
 import type { WebEvent } from '../src/bus.ts';
 import { pushTopic, type PushSender } from '../src/domain/push.ts';
 import { DeviceService } from '../src/domain/devices.ts';
@@ -341,11 +341,8 @@ it('同一 herdr 通知发送到本机和当前托管订阅，信封符合契约
   sender.mockClear();
   s.runtime.push.notifyHerdr(pushEnvelopes.localHerdr.notice);
   expect(sender).toHaveBeenCalledTimes(2);
-  const actual = sender.mock.calls.map(([, payload]) => JSON.parse(payload));
-  expect(actual).toEqual([
-    pushEnvelopes.localHerdr,
-    { ...pushEnvelopes.hostedHerdr, hostId: HOST_ID },
-  ]);
+  const actual = sender.mock.calls.map(([, payload]) => readPush(payload));
+  expect(actual).toEqual([pushEnvelopes.localHerdr, { ...pushEnvelopes.hostedHerdr, hostId: HOST_ID }]);
   expect(sender.mock.calls[0]![2].topic).not.toBe(sender.mock.calls[1]![2].topic);
   const passkey = s.runtime.db.$client.prepare('SELECT id FROM passkeys').get()!;
   expect((await s.api.delete('/api/passkeys/' + passkey.id)).status).toBe(204);

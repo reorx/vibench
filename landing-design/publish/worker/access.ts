@@ -1,5 +1,4 @@
 import { TypeID } from 'typeid-js';
-import { enqueueArgs, enqueueFor, publicState } from './queue.ts';
 
 export type DBValue = string | number;
 interface Statement {
@@ -29,15 +28,9 @@ export interface Template {
   version: number;
   render(input: { code: string; expiresAt: string }): { subject: string; text: string };
 }
-/** The two messages that carry no access code: the verification code and the "your turn" notice. */
-export interface Notice {
-  version: number;
-  render(input: { code?: string }): { subject: string; text: string };
-}
 export type Settings = {
   version: number;
   template?: Template;
-  notices?: { proof: Notice; offer: Notice };
   /** Most messages of any kind in 24 hours: a flood guard, not a quota. */
   ceiling?: number;
   now: () => number;
@@ -96,15 +89,6 @@ export async function issue(env: Env, id: string) {
   );
   return { hash: await digest('vibench-relay:invite:v1\0' + code), sealed: hex(iv.buffer) + hex(encrypted) };
 }
-export async function seal(env: Env, id: string, clear: string) {
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const encrypted = await crypto.subtle.encrypt(
-    { name: 'AES-GCM', iv, additionalData: utf8(id) },
-    await encryptionKey(env),
-    utf8(clear),
-  );
-  return hex(iv.buffer) + hex(encrypted);
-}
 export async function unseal(env: Env, id: string, sealed: string) {
   const clear = await crypto.subtle.decrypt(
     { name: 'AES-GCM', iv: bytes(sealed.slice(0, 24)), additionalData: utf8(id) },
@@ -122,18 +106,46 @@ const grantSQL = `INSERT INTO grants(id,member_id,answer_id,expected_revision,to
   FROM members WHERE email_key=? AND relay_state IN ('open','registered','unknown')
   AND NOT EXISTS(SELECT 1 FROM grants WHERE member_id=members.id AND state!='closed')`;
 
-/** A new code for an application whose code ran out: same member, same first deadline, no new answer. */
-export async function replaceGrant(env: Env, settings: Settings, key: string, email: string, now: number) {
+// Only the last confirmed registration at this revision proves eligibility.
+async function replaceGrant(env: Env, settings: Settings, key: string, now: number) {
   const grant = crypto.randomUUID();
   const code = await issue(env, grant);
   await env.DB.batch([
     expire(env, now),
-    query(env, grantSQL, grant, email, code.hash, code.sealed, env.ACCESS_KEY_VERSION!, now + 7 * day, key),
+    enqueue(env, settings, key, now),
+    query(
+      env,
+      `INSERT INTO grants(id,member_id,answer_id,expected_revision,token_hash,sealed_code,key_version,expires_at,state)
+      SELECT ?,m.id,g.answer_id,m.relay_revision,?,?,?,?,'pending'
+      FROM members m JOIN grants g ON g.member_id=m.id
+      WHERE m.email_key=? AND m.relay_state='registered' AND m.relay_revision=g.expected_revision+1
+      AND g.state='closed' AND g.expires_at<=?
+      AND NOT EXISTS(SELECT 1 FROM grants newer WHERE newer.member_id=m.id
+        AND (newer.rowid>g.rowid OR newer.state!='closed'))
+      AND NOT EXISTS(SELECT 1 FROM survey_trial_all WHERE grant_id=g.id)
+      AND NOT EXISTS(SELECT 1 FROM withdrawn WHERE email_key=m.email_key)`,
+      grant,
+      code.hash,
+      code.sealed,
+      env.ACCESS_KEY_VERSION!,
+      now + 7 * day,
+      key,
+      now,
+    ),
     enqueue(env, settings, key, now, grant),
-    query(env, `DELETE FROM grants WHERE id=? AND NOT EXISTS(SELECT 1 FROM mail_jobs WHERE grant_id=?)`, grant, grant),
+    discardUnscheduled(env, grant),
   ]);
-  return grant;
 }
+
+function discardUnscheduled(env: Env, grant: string) {
+  return query(
+    env,
+    'DELETE FROM grants WHERE id=? AND NOT EXISTS(SELECT 1 FROM mail_jobs WHERE grant_id=?)',
+    grant,
+    grant,
+  );
+}
+
 export type Answer = { version: number; email: string; answers: object; website: string; elapsed_ms: number };
 export async function apply(env: Env, settings: Settings, email: string, answer?: Answer) {
   const now = settings.now();
@@ -165,75 +177,50 @@ export async function apply(env: Env, settings: Settings, email: string, answer?
     if (statements.length) await env.DB.batch(statements);
     return status((settings.version === 1 && answer) || active ? 204 : 503);
   }
+  if (!answer) {
+    await replaceGrant(env, settings, key, now);
+    return status(204);
+  }
   const grant = crypto.randomUUID();
-  if (answer) {
-    // Capture the inserted answer by email within this batch, never across D1 calls.
-    const code = await issue(env, grant);
-    statements.push(
-      expire(env, now),
-      query(
-        env,
-        `INSERT INTO members(id,email_key,recipient,consent_version,apply_seq,first_expires_at)
-        SELECT ?,?,?,?,(SELECT next_seq FROM queue_meta),? WHERE NOT EXISTS(SELECT 1 FROM withdrawn WHERE email_key=?)
+  // Capture the inserted answer by email within this batch, never across D1 calls.
+  const code = await issue(env, grant);
+  statements.push(
+    expire(env, now),
+    query(
+      env,
+      `INSERT INTO members(id,email_key,recipient,consent_version)
+        SELECT ?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM withdrawn WHERE email_key=?)
         AND NOT EXISTS(SELECT 1 FROM answers WHERE email=? COLLATE NOCASE AND invited_at IS NOT NULL)
         ON CONFLICT(email_key) DO NOTHING`,
-        crypto.randomUUID(),
-        key,
-        email,
-        answer.version,
-        now + 7 * day,
-        key,
-        email,
-      ),
-      // The arrival number is used up only when this very statement took it.
-      query(
-        env,
-        `UPDATE queue_meta SET next_seq=next_seq+1 WHERE EXISTS(SELECT 1 FROM members WHERE apply_seq=queue_meta.next_seq)`,
-      ),
-      query(
-        env,
-        grantSQL,
-        grant,
-        email,
-        code.hash,
-        code.sealed,
-        env.ACCESS_KEY_VERSION!,
-        now + 7 * day,
-        key,
-      ),
-    );
-  }
+      crypto.randomUUID(),
+      key,
+      email,
+      answer.version,
+      key,
+      email,
+    ),
+    query(env, grantSQL, grant, email, code.hash, code.sealed, env.ACCESS_KEY_VERSION!, now + 7 * day, key),
+  );
   // A duplicate application cannot enqueue another delivery. Only explicit resend can.
-  statements.push(enqueue(env, settings, key, now, answer ? grant : undefined));
-  if (answer)
-    statements.push(
-      query(
-        env,
-        `UPDATE answers SET review='budget'
+  statements.push(enqueue(env, settings, key, now, grant));
+  statements.push(
+    query(
+      env,
+      `UPDATE answers SET review='budget'
     WHERE id=(SELECT answer_id FROM grants WHERE id=?) AND NOT EXISTS(SELECT 1 FROM mail_jobs WHERE grant_id=?)`,
-        grant,
-        grant,
-      ),
-      query(
-        env,
-        `DELETE FROM grants WHERE id=? AND NOT EXISTS(SELECT 1 FROM mail_jobs WHERE grant_id=?)`,
-        grant,
-        grant,
-      ),
-      // Last, so a code that was withdrawn again above never leaves a place in the line behind it.
-      query(env, enqueueFor, ...enqueueArgs(now, key)),
-    );
+      grant,
+      grant,
+    ),
+    discardUnscheduled(env, grant),
+  );
   await env.DB.batch(statements);
-  if (!answer) return status(204);
-  const response = status(204);
-  response.headers.set('x-queue', await publicState(env, now));
-  return response;
+  return status(204);
 }
 
 export function enqueue(env: Env, settings: Settings, key: string, now: number, grant?: string) {
   const eligible = grant
     ? 'g.id=?'
-    : `(g.state='registered' OR (g.state='pending' AND EXISTS(
+    : `((g.state='registered' AND m.relay_state='registered' AND m.relay_revision=g.expected_revision+1) OR (g.state='pending' AND m.relay_revision=g.expected_revision AND EXISTS(
     SELECT 1 FROM mail_jobs WHERE grant_id=g.id AND error_class='disabled')))`;
   return query(
     env,

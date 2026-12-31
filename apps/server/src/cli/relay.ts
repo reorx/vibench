@@ -4,13 +4,14 @@ import { relayCommandSchema, safeError } from '../relay/rpc.ts';
 import { endPasskeyLoginsOffline, pairLink, printPairLink } from './owner.ts';
 import { relayStateDir, DEFAULT_RELAY_URL } from '../relay/state.ts';
 
-const LOOKUP = '\n查看申请  https://vibench.dev/survey#status';
+const RECOVER = '\n获取准入码  https://vibench.dev/survey#code';
+const fullMessage = '中转已满，这次没有用掉准入码。请在有效期内稍后再试。手工发放的码请联系发码人。';
 const messages: Record<string, string> = {
   join_unknown:
     '加入结果未确认。请再提交一次同一枚准入码。',
-  relay_full: '中转已满，这次没有用掉准入码。你已排队，轮到你时会发邮件。' + LOOKUP,
-  relay_waiting: '中转的空位正留给排在前面的人。这次没有用掉准入码。你已排队，轮到你时会发邮件。' + LOOKUP,
-  relay_full_manual: '中转已满，这次没有用掉准入码。请联系发给你准入码的人核对。',
+  relay_full: fullMessage,
+  relay_waiting: fullMessage,
+  relay_full_manual: fullMessage,
   relay_checking: '暂时无法核对中转名额。这次没有用掉准入码，请稍后再试。',
   relay_unreachable: '未能连接中转，准入码尚未发送。请检查网络后再试。',
   state_error: '无法使用本机中转配置，请检查主机状态和存储权限。',
@@ -22,7 +23,7 @@ const messages: Record<string, string> = {
   confirmation_required: '需要 leave --yes：主机 ID 将改变，所有设备须重新配对；管理员仍需另行撤销旧主机。',
   invite_invalid: '准入码无效，请重新复制完整的准入码。',
   invite_expired: '准入码已过期，请联系发给你准入码的人。',
-  invite_expired_linked: '准入码已过期，不能再用。到调查页「查看申请」，用申请邮箱验证后可以换新码，不用重填调查。' + LOOKUP,
+  invite_expired_linked: '准入码已过期。打开「获取准入码」，输入填写问卷时用的邮箱即可获取新码。' + RECOVER,
   invite_used: '这枚准入码已用过，中转没有认出这台 Mac。只有当初用它加入的那台 Mac 可以再用。仍无法加入，请联系维护者，不要发送准入码。',
   invite_revoked: '准入码已撤销。先运行 ~/.vibench/bin/vibench relay status 查看本机状态，未确认请联系维护者，不要重试。',
   relay_unjoined: '这台 Mac 还没有加入中转，请先运行 ~/.vibench/bin/vibench relay join 并输入准入码。',

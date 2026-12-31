@@ -410,7 +410,8 @@ export type MessageOrigin =
   | 'coordinator_brief'
   | 'coordinator_handback'
   | 'coordinator_wait_check'
-  | 'coordinator_questions';
+  | 'coordinator_questions'
+  | 'coordinator_btw';
 
 /** unfinished: the call never got to the end, e.g. its turn, process or session ended or the user interrupted it. */
 export type ToolCallState = 'running' | 'done' | 'error' | 'unfinished';

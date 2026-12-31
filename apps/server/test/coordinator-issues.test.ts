@@ -16,6 +16,12 @@ import { seedMaterials } from './support/materials.ts';
 
 async function setup() {
   const { server, dispatcher, project, host, user, coordinators } = await coordinatorProject();
+  dispatcher.files.set(project.path + '/.agents/coordinator.yaml', {
+    modifiedAt: new Date().toISOString(),
+    bytes: new TextEncoder().encode(
+      'roles: [{name: advisor, description: Advice, read_only: true, full_context: true}]',
+    ),
+  });
   const db = server.runtime.db;
   async function open(projectId: string) {
     const id = await host.create(projectId, user);

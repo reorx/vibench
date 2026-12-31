@@ -1,7 +1,37 @@
-import type { AgentEntry } from '@/lib/api/types.ts';
+import type { AgentEntry, AgentId } from '@/lib/api/types.ts';
 import { providerOf } from '@/lib/claude-provider.ts';
 import { apiReadiness } from './claude-api.ts';
+import { recheckAgents } from './coordinators.ts';
 import type { Stage } from './stage.ts';
+import type { World } from './world.ts';
+
+/** The refreshes of a world with agentChecks 'held', each until the checks end. */
+const waiting = new WeakMap<World, (() => void)[]>();
+
+/** GET /api/devices/:id/agents. */
+export async function listAgents(stage: Stage, deviceId: string, refresh: boolean, agent?: AgentId): Promise<AgentEntry[]> {
+  stage.agentReads.push({ refresh });
+  const { world } = stage;
+  if (refresh && world.agentChecks === 'held')
+    await new Promise<void>((resolve) => waiting.set(world, [...(waiting.get(world) ?? []), resolve]));
+  return stage.answer('listAgents', () => {
+    if (refresh) recheckAgents(stage, deviceId, agent);
+    return directoryEntries(stage, deviceId).filter((entry) => agent === undefined || entry.agent === agent);
+  });
+}
+
+/** The device answers for each agent in turn, each pushed by itself; then whoever waited for them all is answered. */
+export function endHeldChecks(stage: Stage, deviceId: string): void {
+  const device = stage.device(deviceId);
+  for (const { agent } of stage.deviceView(device).agents) {
+    recheckAgents(stage, deviceId, agent);
+    const details = stage.world.deviceDetails?.[deviceId];
+    const checkedAt = stage.now();
+    if (details) details.agents = details.agents.map((held) => (held.agent === agent ? { ...held, checkedAt } : held));
+    stage.setDevice(device);
+  }
+  for (const answer of waiting.get(stage.world)?.splice(0) ?? []) answer();
+}
 
 /** The same directory serves the picker and the Coordinator's role checks. */
 export function directoryEntries(stage: Stage, deviceId: string): AgentEntry[] {

@@ -51,15 +51,46 @@ const important = (el: Element, styles: Record<string, string>) => {
 };
 
 /** `over`: what the marks are drawn in, which is no part of the page. */
-export async function shoot(el: Element, place: PagePlace, over: Element | null): Promise<Shot | null> {
+export async function shoot(el: Element, place: PagePlace, over: Element | null, inner: Inner): Promise<Shot | null> {
   const box = boxAt(el, place);
   const strokes = strokesAt(el, place);
-  const area = cutAround(box, strokes);
+  return drawnPart(cutAround(box, strokes), { box, strokes }, over, inner);
+}
+
+/** What a frame shows now: its own script draws it. Null: it has none. */
+export type Inner = (frame: HTMLIFrameElement) => Promise<{ png: ArrayBuffer; partial: boolean } | null>;
+
+export const whole = (over: Element | null, inner: Inner) =>
+  drawnPart({ x: 0, y: 0, w: window.innerWidth, h: window.innerHeight }, null, over, inner);
+
+async function drawnPart(
+  area: Box,
+  marked: { box: Box; strokes: Stroke[] } | null,
+  over: Element | null,
+  inner: Inner,
+): Promise<Shot | null> {
   const lost = { some: false };
-  const { copy, css } = copied(over, lost);
+  // Copy the page before waiting for its children. Ask all of them at once, even if one doesn't answer.
+  const pending: Promise<void>[] = [];
+  const { copy, css } = copied(over, lost, (frame, img) => {
+    const r = frame.getBoundingClientRect();
+    if (
+      !r.width ||
+      !r.height ||
+      r.right <= area.x ||
+      r.bottom <= area.y ||
+      r.left >= area.x + area.w ||
+      r.top >= area.y + area.h ||
+      getComputedStyle(frame).visibility === 'hidden'
+    )
+      return;
+    pending.push(fillPicture(frame, img, inner, lost));
+  });
   const [w, h] = [window.innerWidth, window.innerHeight];
   // Read once: the page may be scrolled on while it is being drawn.
   const [sx, sy] = [window.scrollX, window.scrollY];
+  if (!w || !h) return null;
+  await Promise.all(pending);
   const scale = Math.min(2, SIDE_LIMIT / Math.max(area.w, area.h), Math.sqrt(AREA_LIMIT / (area.w * area.h)));
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(1, Math.floor(area.w * scale));
@@ -74,9 +105,22 @@ export async function shoot(el: Element, place: PagePlace, over: Element | null)
   }
   pen.lineCap = 'round';
   pen.lineJoin = 'round';
-  const [x, y, r, b] = [box.x, box.y, box.x + box.w, box.y + box.h];
-  const corners = { tool: 'box', points: [[x, y], [r, b]] } as const;
-  for (const [stroke, thin] of [[corners, 0.7], ...strokes.map((each) => [each, 1])] as [Stroke, number][])
+  const drawnOn: [Stroke, number][] = [];
+  if (marked) {
+    const { x, y, w, h } = marked.box;
+    drawnOn.push([
+      {
+        tool: 'box',
+        points: [
+          [x, y],
+          [x + w, y + h],
+        ],
+      },
+      0.7,
+    ]);
+    for (const each of marked.strokes) drawnOn.push([each, 1]);
+  }
+  for (const [stroke, thin] of drawnOn)
     for (const { color, width } of INK) {
       pen.strokeStyle = color;
       pen.lineWidth = width * thin;
@@ -175,10 +219,30 @@ function styles(sheets: Iterable<CSSStyleSheet>, lost: Lost): string {
   }).join('\n');
 }
 
+/** WebKit takes an SVG to be on a light screen: what the page asks about it is answered beforehand. */
+const scheme = (value: string) =>
+  value.replace(
+    /\b(?:light\s+dark|dark\s+light)\b/gi,
+    matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light',
+  );
+
+function schemed(css: string): string {
+  const dark = matchMedia('(prefers-color-scheme: dark)').matches;
+  return css
+    .replace(/\(\s*prefers-color-scheme\s*:\s*(dark|light)\s*\)/gi, (_, asked: string) =>
+      (asked.toLowerCase() === 'dark') === dark ? '(min-width: 0px)' : '(max-width: 0px)',
+    )
+    .replace(/\bcolor-scheme\s*:\s*(?:light\s+dark|dark\s+light)\b/gi, scheme);
+}
+
 /** The document as it is now: what was typed, scrolled, opened and drawn is not in its markup. */
-function copied(over: Element | null, lost: Lost): { copy: Element; css: string } {
+function copied(
+  over: Element | null,
+  lost: Lost,
+  framePicture: (frame: HTMLIFrameElement, img: HTMLImageElement) => void,
+): { copy: Element; css: string } {
   const root = document.documentElement;
-  const css = `${styles([...document.styleSheets, ...document.adoptedStyleSheets], lost)}\n${STILL}`;
+  const css = schemed(`${styles([...document.styleSheets, ...document.adoptedStyleSheets], lost)}\n${STILL}`);
   const copy = root.cloneNode(true) as Element;
   const from = [root, ...root.querySelectorAll('*')];
   const to = [copy, ...copy.querySelectorAll('*')];
@@ -187,7 +251,7 @@ function copied(over: Element | null, lost: Lost): { copy: Element; css: string 
   const stuck = stuckBy(from);
   for (const [el, at] of copyOf) {
     typed(el, at);
-    if (el.shadowRoot || el instanceof HTMLIFrameElement) lost.some = true;
+    if (el.shadowRoot) lost.some = true;
     if (el !== document.scrollingElement && el !== root && (el.scrollTop || el.scrollLeft))
       for (const child of el.children)
         important(copyOf.get(child)!, { translate: `${-el.scrollLeft}px ${-el.scrollTop}px` });
@@ -199,18 +263,59 @@ function copied(over: Element | null, lost: Lost): { copy: Element; css: string 
   }
   const real = getComputedStyle(root);
   important(copy, {
-    ...Object.fromEntries(GIVEN.map((name) => [name, real.getPropertyValue(name)])),
+    ...Object.fromEntries(
+      GIVEN.map((name) => [
+        name,
+        name === 'color-scheme' ? scheme(real.getPropertyValue(name)) : real.getPropertyValue(name),
+      ]),
+    ),
     display: 'block',
     'box-sizing': 'border-box',
     width: `${root.clientWidth}px`,
     height: `${root.getBoundingClientRect().height}px`,
   });
   // Whatever a picture is made of becomes one written into the document; last, as it takes elements out.
-  for (const [el, at] of copyOf) pictured(el, at, lost);
+  for (const [el, at] of copyOf) {
+    if (el instanceof HTMLIFrameElement) framePicture(el, framed(el, at));
+    else pictured(el, at, lost);
+  }
   if (over) copyOf.get(over)?.remove();
   for (const gone of copy.querySelectorAll('script, link, style, noscript, base, meta, title, template')) gone.remove();
   for (const at of [copy, ...copy.querySelectorAll('*')]) spelled(at);
   return { copy, css };
+}
+
+async function fillPicture(frame: HTMLIFrameElement, img: HTMLImageElement, inner: Inner, lost: Lost): Promise<void> {
+  const got = await inner(frame);
+  if (!got || got.partial) lost.some = true;
+  if (!got) {
+    const svg = `<svg xmlns="${SVG}" width="${frame.clientWidth}" height="${frame.clientHeight}">
+      <pattern id="lines" width="14" height="14" patternUnits="userSpaceOnUse">
+        <rect width="14" height="14" fill="#e4e6ea"/><path d="M0 14 14 0" stroke="#c2c7ce"/>
+      </pattern><rect width="100%" height="100%" fill="url(#lines)"/>
+      <text x="50%" y="50%" text-anchor="middle" fill="#404857" font-size="14">这里的网页截不到</text></svg>`;
+    img.src = `data:image/svg+xml,${encodeURIComponent(svg)}`;
+    return;
+  }
+  img.src = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(new Blob([got.png], { type: 'image/png' }));
+  });
+}
+
+/** An SVG draws no frame at all: a picture takes its place, with everything of how the frame is laid out. */
+function framed(el: Element, at: Element): HTMLImageElement {
+  const img = at.ownerDocument.createElement('img');
+  const now = getComputedStyle(el);
+  important(img, Object.fromEntries(Array.from(now, (name) => [name, now.getPropertyValue(name)])));
+  important(img, { 'object-fit': 'fill' });
+  const own = (at as HTMLElement).style;
+  for (const name of ['translate', 'position', 'left', 'top'])
+    if (own.getPropertyPriority(name)) important(img, { [name]: own.getPropertyValue(name) });
+  at.replaceWith(img);
+  return img;
 }
 
 function typed(el: Element, at: Element): void {

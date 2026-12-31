@@ -1,4 +1,6 @@
 import { type Ref, useState } from 'react';
+import { Link } from 'react-router';
+import { paths } from '@/app/paths.ts';
 import type { AgentEntry, CoordinatorGuidelinesInput, CoordinatorMeta } from '@/lib/api/types.ts';
 import { commandFailure } from '@/lib/coordinator-error.ts';
 import {
@@ -77,8 +79,8 @@ export function PreferenceSection({
   const about = useNote(
     '配置文件',
     <ConfigNote why={source?.why ?? ''}>
-      改了文件，点「重新读取」才用上。Coordinator 的模型和读项目从它的下一条会话起生效，Worker
-      的只影响之后新开的。这个 Coordinator 自己的 Guidelines、开工时选的和你用「换个模型」选的会保留，中途改的会取消。
+      改了文件，点「重新读取」才用上。Coordinator 的模型和读项目从它的下一条会话起生效，Worker 的只影响之后新开的。这个
+      Coordinator 自己的 Guidelines、开工时选的和你用「换个模型」选的会保留，中途改的会取消。
     </ConfigNote>,
   );
   const [result, setResult] = useState<{ text: string; failed: boolean } | null>(null);
@@ -101,7 +103,7 @@ export function PreferenceSection({
       )
       .finally(() => setPending(false));
   };
-  const { hours, checks, files, mute, worktree } = checkWords(meta.checks);
+  const { checks, files, mute, worktree } = checkWords(meta.checks);
   const alertRules = preference?.quotaAlerts ?? [];
   const model = coordinatorModel(modelRow(settings.router.models), {
     session,
@@ -148,11 +150,13 @@ export function PreferenceSection({
         about={COORDINATOR_ABOUT}
         note={
           <CoordinatorNote>
-            <b>定期检查</b>：系统定时看一遍没做完的 Task、开着的 Flag 和交给你看的文件，把停了太久的、你一直没打开过的告诉
-            Coordinator。Flag 和文件只在工作时段里看，时间按运行 Vibench 的那台电脑算。<b>额度提醒</b>：Agent 的 7
-            天额度低于你定的线时，把你写的要求告诉 Coordinator，配置文件里写了才有。<b>worktree 回收</b>：这个 Coordinator
-            建的 worktree 太久没人用，系统就删掉它的目录和分支，里面的 tmp/ 会留一份。想改这几项，改配置文件里的{' '}
-            <code>work_hours</code>、<code>checks</code>、<code>quota_alerts</code> 和 <code>worktrees</code>
+            <b>定期检查</b>：系统定时看一遍没做完的 Task、开着的 Flag
+            和交给你看的文件，把停了太久的、你一直没打开过的告诉 Coordinator。Flag 和文件只在工作时段里看，时间按运行
+            Vibench 的那台电脑算。<b>额度提醒</b>：Agent 的 7 天额度低于你定的线时，把你写的要求告诉
+            Coordinator，配置文件里写了才有。<b>worktree 回收</b>：这个 Coordinator 建的 worktree，最后一个 Worker
+            归档或 Coordinator 结束约 1 小时后，系统会删掉已提交、已合入的目录和分支，先把 tmp/
+            存回仓库。想改这几项，改配置文件里的 <code>checks</code>、<code>quota_alerts</code> 和{' '}
+            <code>worktrees</code>
             ，再点「重新读取」。其他几项直接告诉 Coordinator 就行。
           </CoordinatorNote>
         }
@@ -182,17 +186,21 @@ export function PreferenceSection({
           own={!!mark('router.workerMessages')}
           hint={mark('router.workerMessages')}
         />
-        <Row name="工作时段">
-          {hours ? <span className="pf-value">{hours}</span> : <Hint words={['没有设，不检查 Flag 和文件']} />}
-        </Row>
         <Row name="定期检查">
           <span className="pf-value">{checks}</span>
           {files && <span className="pf-value">{files}</span>}
           <Hint words={[mute]} />
+          <span className="pf-hint">
+            Flag 和文件只在工作时段里看，{!files && '现在没有工作时段，'}在「
+            <Link to={paths.autopilot()} className="pf-link">
+              autopilot 和工作时段
+            </Link>
+            」里改
+          </span>
         </Row>
         <Row name="worktree 回收">
           <span className="pf-value">{worktree}</span>
-          <Hint words={['还有没合入的提交或没提交的文件就不回收，让 Coordinator 处理']} />
+          <Hint words={['有没提交或没合入的内容就保留，等到配置的期限再提醒 Coordinator']} />
         </Row>
         {alertRules.length > 0 && <QuotaAlertRules rules={alertRules} on={features.quota_alerts} />}
         {preference && (!legacy || preference.guidelines) && (
@@ -201,7 +209,8 @@ export function PreferenceSection({
             mark={mark('guidelines')}
             note={
               <GuidelinesNote>
-                这里的来自配置文件，用同一份文件的 Coordinator 都照着做。只想改这一个 Coordinator，用上面的「只在这个 Coordinator 的 Guidelines」；都要改，就改配置文件，再点「重新读取」。
+                这里的来自配置文件，用同一份文件的 Coordinator 都照着做。只想改这一个 Coordinator，用上面的「只在这个
+                Coordinator 的 Guidelines」；都要改，就改配置文件，再点「重新读取」。
               </GuidelinesNote>
             }
           />
@@ -209,6 +218,7 @@ export function PreferenceSection({
       </Group>
       <WorkerGroup
         preference={settings}
+        deputy={preference?.deputy ?? null}
         entries={entries}
         mark={mark}
         note={<WorkerNote>想换的话，直接告诉 Coordinator。只影响之后新开的 Worker，正在跑的不变。</WorkerNote>}

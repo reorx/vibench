@@ -1,0 +1,248 @@
+/* The left of every main page (kb/plans/2026-12-29-main-ui-redesign/): grey ground, no lines; what is lit is the white
+   of the sheet beside it. The switcher (features/cmd-bar/Switcher.tsx) has the same icons and numbers. */
+.crd.sb, .crd.sb-card, .crd.sw {
+  --sb-row: #e7e7e6;
+  --sb-sel: #fff;
+  --sb-sel-shadow: 0 1px 2px rgb(0 0 0 / 9%), 0 0 1px rgb(0 0 0 / 12%);
+  --sb-hover: rgb(0 0 0 / 5%);
+  --sb-faint: #a3a3a1;
+  --sb-amber-fill: #f7e6c3;
+  --sb-blue: #2a6bd1;
+  --sb-blue-fill: #e9f0fc;
+}
+.crd.dk:is(.sb, .sb-card, .sw) {
+  container-type: normal;
+  --text-2: #555;
+  --text-3: #6a6a6a;
+  --dk-muted: #6a6a6a;
+  --amber: #8f5e00;
+  --red: #c93636;
+}
+[data-theme='dark'] :is(.crd.sb, .crd.sb-card, .crd.sw) {
+  --sb-row: #262626;
+  --sb-sel: #333;
+  --sb-sel-shadow: none;
+  --sb-hover: rgb(255 255 255 / 7%);
+  --sb-faint: #666;
+  --sb-amber-fill: rgb(225 166 58 / 20%);
+  --sb-blue: #8ab4f8;
+  --sb-blue-fill: rgb(138 180 248 / 14%);
+}
+[data-theme='dark'] .crd.dk:is(.sb, .sb-card, .sw) {
+  --text-2: #b4b4b4;
+  --text-3: #969696;
+  --dk-muted: #969696;
+  --amber: #ecb54e;
+  --red: #ef6b6b;
+}
+/* Its distances are the page's too: main-layout.css. */
+.crd.dk.sb {
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: visible;
+  background: none;
+  user-select: none;
+}
+.sb .f { display: flex; align-items: center; }
+.crd:is(.sb, .sb-card) .cut { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.sb-top { display: flex; flex: none; align-items: center; gap: var(--sb-in); padding: max(var(--sb-row-gap), var(--win-h)) var(--sb-out) 0; }
+.crd :is(.sb-nv, .sb-ib) { position: relative; display: grid; flex: none; place-items: center; width: var(--sb-box); height: var(--sb-box); border-radius: 8px; color: var(--text-2); }
+.crd :is(.sb-nv, .sb-ib):is(:hover, [data-state='open']) { background: var(--sb-hover); color: var(--text-1); }
+.crd .sb-nv.on { background: var(--sb-sel); box-shadow: var(--sb-sel-shadow); color: var(--text-1); }
+.crd .sb-ib.small { border-radius: 7px; }
+.sb-ib.small + .sb-ib.small { margin-left: var(--sb-in); }
+.crd .sb-ib .dk-dot { top: 2px; right: 2px; }
+.crd .sb-ib .dk-dot[data-level='danger'] { background: var(--red); }
+
+.sb-tabs { display: flex; flex: none; align-items: center; margin-top: var(--sb-row-gap); padding: 0 var(--sb-out); }
+/* Names, not buttons: nothing around them, so that they begin where the groups do. One weight,
+   open or not: the words keep their width. */
+.crd .sb-tab { position: relative; display: flex; align-items: center; gap: var(--sb-in); height: var(--sb-box); font-size: 13px; font-weight: 600; color: var(--text-3); white-space: nowrap; }
+.crd .sb-tab + .sb-tab { margin-left: var(--sb-out); }
+.crd .sb-tab:hover { color: var(--text-1); }
+.crd .sb-tab[aria-selected='true'] { color: var(--text-1); }
+.crd .sb-tab[aria-selected='true']::after { content: ''; position: absolute; inset: auto 0 0; height: 2px; border-radius: 2px; background: var(--text-1); }
+
+.sb-list {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden auto;
+  padding: 0 var(--sb-out);
+  /* The row scrolled into sight stops short of the fades. */
+  scroll-padding: 8px 0 20px;
+  scrollbar-width: none;
+  overflow-anchor: none;
+  -webkit-mask: linear-gradient(transparent, #000 8px calc(100% - 18px), transparent);
+  mask: linear-gradient(transparent, #000 8px calc(100% - 18px), transparent);
+}
+.sb-list::-webkit-scrollbar { display: none; }
+/* The whole height answers to the mouse: below the last row it is still in the list. */
+.sb-rows { display: flow-root; box-sizing: border-box; min-height: 100%; padding: var(--sb-out) 0 18px; }
+/* What the list itself says begins where the names of the groups do. */
+.sb-none { padding: 4px 0; font-size: 13px; line-height: 20px; color: var(--text-3); }
+.crd .sb-none .lnk { color: var(--sb-blue); }
+.sb-err { padding: 4px var(--sb-in) 8px; font-size: 12.5px; line-height: 18px; color: var(--red); overflow-wrap: anywhere; }
+.sb-rows > .sb-err { padding-inline: 0; }
+.sb .dk-read { padding: 4px 0; }
+
+.sb-n { flex: none; min-width: 18px; height: 16px; padding: 0 5px; border-radius: 6px; background: var(--sb-amber-fill); color: var(--amber); font-size: 11.5px; line-height: 16px; font-weight: 600; text-align: center; font-variant-numeric: tabular-nums; }
+.crd .sb-st { display: grid; flex: none; place-items: center; width: 16px; height: 16px; }
+.crd .sb-st .si { vertical-align: 0; }
+.crd .sb-st .kd { display: grid; place-items: center; }
+.sb-new { width: 7px; height: 7px; border-radius: 50%; background: var(--sb-blue); }
+.crd .sb-st .si-idle { color: var(--sb-faint); }
+
+.sb-sec { position: relative; display: flex; align-items: center; height: var(--sb-box); margin-top: var(--sb-out); border-radius: 6px; font-size: 12px; font-weight: 600; color: var(--text-2); }
+.sb-rows > section:first-child .sb-sec { margin-top: 0; }
+.crd .sb-fold { display: flex; flex: 1; align-items: center; gap: var(--sb-in); min-width: 0; height: 100%; padding: 0 var(--sb-in) 0 0; border-radius: 6px; }
+.crd .sb-fold:hover { color: var(--text-1); }
+.sb-fold > svg { flex: none; color: var(--text-3); opacity: 0; transition: transform 0.12s; }
+:is(.sb-sec:hover, .sb-sec.shut, .sb-fold:focus-visible) .sb-fold > svg, .sb-fold:focus-visible > svg { opacity: 1; }
+.sb-sec:not(.shut) .sb-fold > svg { transform: rotate(90deg); }
+.sb-fold :is(.k, .of) { font-weight: 400; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.crd .sb-fold .of { flex: none; max-width: 45%; margin-left: auto; padding-left: var(--sb-in); }
+/* Where the numbers of the rows are: beside the time (33) with --sb-in around it. The pen has room beyond it. */
+.sb-sec > .sb-n { margin-right: 45px; }
+.crd .sb-plus { position: absolute; top: 0; right: 0; display: grid; place-items: center; width: var(--sb-box); height: var(--sb-box); border-radius: 7px; color: var(--text-2); opacity: 0; }
+.crd .sb-plus:hover { background: var(--sb-hover); color: var(--text-1); }
+:is(.sb-sec:hover, .sb-sec:has(:focus-visible)) .sb-plus { opacity: 1; }
+
+/* A Coordinator, one line high. The link is the whole row; ⋯ lies over its end. */
+.sb-r { position: relative; height: var(--sb-box); border-radius: 7px; font-size: 13px; color: var(--text-2); }
+.crd .sb-r > .sb-hit { display: flex; align-items: center; gap: var(--sb-in); height: 100%; padding: 0 var(--sb-in); border-radius: inherit; }
+.sb-r .nm { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sb-r:is(.run, .fresh) .nm { color: var(--text-1); }
+.sb-r .mute-mark { flex: none; color: var(--sb-faint); }
+.sb :is(.sb-r, .sb-td) .when { flex: none; width: 33px; margin-left: auto; text-align: right; font-size: 11.5px; color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sb-r .sb-hit > .sb-n { margin-left: auto; }
+.sb-r .sb-hit > .sb-n + .when { margin-left: 0; }
+.sb-r:is(:hover, :has(:focus-visible), .busy) { background: var(--sb-row); }
+.sb-r.cur { background: var(--sb-sel); box-shadow: var(--sb-sel-shadow); }
+.sb-r.cur .nm { color: var(--text-1); font-weight: 500; }
+.sb-ops {
+  --back: var(--sb-row);
+  position: absolute;
+  inset: 0 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--sb-in);
+  max-width: calc(100% - 64px);
+  padding-left: var(--sb-in);
+  border-radius: 0 7px 7px 0;
+  background: var(--back);
+  font-size: 12px;
+  color: var(--text-3);
+  opacity: 0;
+  pointer-events: none;
+}
+.sb-r.cur .sb-ops { --back: var(--sb-sel); }
+.sb-ops::before { content: ''; position: absolute; inset: 0 100% 0 calc(-1 * var(--sb-out)); background: linear-gradient(to right, transparent, var(--back)); }
+.sb-r:is(:hover, :has(:focus-visible), .busy) .sb-ops { opacity: 1; }
+.sb-r:is(:hover, :has(:focus-visible), .busy) .sb-ops > button { pointer-events: auto; }
+/* As wide as the time under it and what is right of that, so that the number stands still. */
+.crd .sb-dots { position: relative; display: grid; flex: none; place-items: center; width: var(--sb-box); height: var(--sb-box); margin-left: 11px; border-radius: 7px; color: var(--text-2); }
+.crd .sb-dots::before { content: ''; position: absolute; inset: 0 0 0 -11px; }
+.crd .sb-dots:is(:hover, [data-state='open']) { background: var(--sb-hover); color: var(--text-1); }
+.crd .sb-act { flex: none; height: var(--sb-box); padding: 0 var(--sb-in); border-radius: 7px; font-size: 12px; line-height: var(--sb-box); color: var(--text-2); white-space: nowrap; }
+.crd .sb-act:hover:not([aria-disabled='true']) { background: var(--sb-hover); color: var(--text-1); }
+.crd .sb-act[aria-disabled='true'] { cursor: default; }
+.sb-r.ended .nm { color: var(--text-3); }
+.sb-r.ended:is(.just, .busy) .when { width: auto; }
+.sb-r.just > .sb-hit { padding-right: 70px; }
+.sb-r.just > .sb-ops { opacity: 1; background: none; }
+.sb-r.just > .sb-ops::before { display: none; }
+.sb-r.just > .sb-ops > button { pointer-events: auto; }
+@media (hover: none) {
+  .sb-r:not(.ended) .sb-ops { display: none; }
+}
+
+/* A thing that waits */
+.sb-td { position: relative; border-radius: 7px; font-size: 13px; line-height: 18px; color: var(--text-1); }
+.crd .sb-td > .sb-hit { display: flex; align-items: flex-start; gap: var(--sb-in); padding: 5px var(--sb-in); border-radius: inherit; }
+.sb-td .sb-st { margin-top: 1px; }
+.sb-td .what { flex: 1; min-width: 0; gap: inherit; }
+.sb-td .top { display: flex; align-items: flex-start; gap: inherit; }
+.sb-td .sb-ask { flex: 1; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.crd .sb-td .who { display: flex; align-items: center; gap: 4px; font-size: 12px; line-height: 17px; color: var(--text-3); }
+.sb-td .who > .mute-mark { flex: none; }
+/* The project at the right, under the time, as over a Coordinator's group. */
+.crd .sb-td .who > .of { flex: none; max-width: 45%; margin-left: auto; padding-left: var(--sb-in); }
+.sb-td .mute-mark { color: var(--sb-faint); }
+.sb-td:is(:hover, :has(:focus-visible)) { background: var(--sb-row); }
+.sb-td.cur { background: var(--sb-sel); box-shadow: var(--sb-sel-shadow); }
+.crd .sb-td > .sb-act { position: absolute; top: 0; right: 0; opacity: 0; }
+.crd .sb-td:is(:hover, .off, :has(:focus-visible)) > .sb-act { opacity: 1; }
+.sb .sb-td:is(:hover, .off, :has(:focus-visible)):has(> .sb-act) .when { visibility: hidden; }
+.sb-td.off, .crd .sb-td.off .sb-st { color: var(--text-3); }
+@media (hover: none) {
+  .crd .sb-td:not(.off) > .sb-act { display: none; }
+}
+
+/* Dragging */
+.sb .dragged { opacity: 0.35; }
+.sb-into { position: relative; }
+.sb-into::before { content: ''; position: absolute; z-index: 1; inset: -1px 8px auto; height: 2px; border-radius: 2px; background: var(--sb-blue); }
+.sb-into.after::before { inset: auto 8px -1px; }
+section.sb-into:not(.after)::before { top: 4px; }
+section.sb-into.after::before { bottom: -7px; }
+.sb-zone { display: grid; place-items: center; height: var(--sb-box); border-radius: 7px; background: var(--sb-blue-fill); color: var(--sb-blue); font-size: 12px; }
+
+.sb-foot { display: flex; flex: none; flex-wrap: wrap; gap: var(--sb-in); padding: var(--sb-out); }
+.sb-foot:not(:has(button, a)) { display: none; }
+/* The box of a row: with the border, --sb-in to the icon. Its round end needs more. */
+.crd .sb-foot :is(.nt-chip, .u-chip) { gap: var(--sb-in); height: var(--sb-box); padding: 0 11px 0 5px; }
+.crd .sb-foot :is(.nt-chip, .u-chip) svg { width: 16px; height: 16px; }
+.sb-grip { right: -4px; }
+
+/* Before the first read, once it takes long enough to see */
+.sb-wait { display: flex; flex-direction: column; gap: 14px; padding: 6px 0; opacity: 0; animation: sb-show 0.2s 0.15s forwards; }
+.sb-wait span { height: 10px; border-radius: 5px; background: var(--sb-row); }
+@keyframes sb-show { to { opacity: 1; } }
+
+/* The card beside a row */
+.crd.dk.sb-card {
+  position: fixed;
+  z-index: 40;
+  display: block;
+  width: 300px;
+  min-width: 0;
+  max-height: calc(100dvh - 24px);
+  height: auto;
+  min-height: 0;
+  padding: 13px 18px;
+  overflow: auto;
+  border-radius: 12px;
+  background: var(--pop);
+  box-shadow: var(--shadow), 0 0 0 1px rgb(0 0 0 / 4%);
+  font-size: 13px;
+  line-height: 21px;
+}
+[data-theme='dark'] .crd.dk.sb-card { background: #292929; box-shadow: 0 12px 32px rgb(0 0 0 / 55%); }
+.sb-card .ttl { font-size: 14px; font-weight: 600; line-height: 20px; overflow-wrap: anywhere; }
+.sb-card .sub { margin: 2px 0 9px; font-size: 12px; line-height: 18px; color: var(--text-3); }
+.sb-card .now { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 6px; }
+.sb-card .now .sb-st { margin-top: 2.5px; }
+.sb-card .txt { margin-bottom: 6px; color: var(--text-2); overflow-wrap: anywhere; white-space: pre-line; }
+.sb-card > :last-child { margin-bottom: 0; }
+.crd .sb-card .txt.c3, .sb-card .txt.c3 { color: var(--text-3); }
+.crd.sb-card .sb-it { display: flex; gap: 9px; margin: 0 -8px; padding: 5px 8px; border-radius: 7px; line-height: 20px; }
+.crd.sb-card .sb-it:hover { background: var(--sb-hover); }
+.sb-it .sb-st { margin-top: 2px; }
+
+/* What ⋯ opens: the Deck's menu, narrower, and the title menu's End confirmation, placed by Radix. */
+.dk .dk-menu.of-row { width: auto; min-width: 128px; }
+.crd .menu.confirm.at-row { position: relative; width: 340px; }
+.crd .menu.confirm.at-row .cb {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+/* Several things can be cut short, each as dark as the first; only the last line is a step lighter. */
+.crd .menu.confirm.at-row .cb:not(:last-of-type) { font-size: 13.5px; color: var(--text-2); }

@@ -1,3 +1,6 @@
+import { beginReviews, reviewsPlans } from '../autopilot/files.ts';
+import { reviewed } from '../components/reviews.ts';
+import { askDeputy } from '../workers/deputy.ts';
 import {
   artifactParam,
   artifactRefusalText,
@@ -150,7 +153,7 @@ export function artifactTool(ctx: Ctx): ToolDef {
           : { ok: false, reason: pageRefused(problems, kind) };
       });
     },
-    handler(tx, { caller, worker, seq, turn }, a, prepared) {
+    handler(tx, { caller, worker, seq, turn, coordinator }, a, prepared) {
       const snapshot = prepared as Snapshot;
       const id = caller.coordinatorId;
       const follows = snapshot.page?.follows;
@@ -243,6 +246,11 @@ export function artifactTool(ctx: Ctx): ToolDef {
           size,
           sha256,
         });
+      }
+      if (last) reviewed(tx, id, { seq, kind: 'worker.call', content: { tool: 'submit_artifact' } }, [key]);
+      if (last && reviewsPlans(coordinator.autopilotLevel)) {
+        const files = beginReviews(tx, id, ctx.now(), [n]);
+        if (files.length) askDeputy(ctx, tx, id, [], seq, files);
       }
       ctx.changed(id);
       return result();

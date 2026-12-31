@@ -1,14 +1,15 @@
+import { configureAdvisor } from './support/advisor.ts';
 import { boardGroups } from '@vibench/prompts';
 import { describe, expect, it } from '@vibench/test-kit';
 import { routerBrief, workerBrief, type BriefCtx } from '../src/composer/brief.ts';
 import { boardStatus } from '../src/board.ts';
 import { type Ctx, makeCtx, type Limits } from '../src/context.ts';
 import { crdEntries, crdWorkers } from '../src/schema.ts';
-import { insertEntry, recordWorkerInput, type NewEntry } from '../src/store.ts';
+import { insertDecision, insertEntry, recordWorkerInput, type NewEntry } from '../src/store.ts';
 import { currentSession } from '../src/workers/sessions.ts';
 import { type Seam, type Scripted, scripted, seam } from './support/world.ts';
 import { and, eq } from 'drizzle-orm';
-import { fc } from './support/property.ts';
+import { fc, runs } from './support/property.ts';
 import * as briefs from '../src/composer/brief.ts';
 
 it('leaves all 30 recent slots and omission counts unchanged after four Recap entries', async () => {
@@ -140,6 +141,33 @@ function ctxOf(w: { host: BriefCtx['host'] }, limits: Partial<Limits> = {}): Bri
 }
 
 type World = Seam | Scripted;
+it('only the deputy gets all Decisions, within the brief budget', async () => {
+  const w = await scripted(),
+    id = w.create();
+  const add = (n: number, size = 0) =>
+    insertDecision(w.db, {
+      coordinatorId: id,
+      n,
+      chose: 'Choice ' + n + '.' + 'x'.repeat(size),
+      why: 'User chose it.',
+      by: 'user',
+      links: [],
+      createdEntry: n,
+      createdAt: w.clock.now().toISOString(),
+    });
+  for (let n = 1; n <= 25; n++) add(n);
+  const ctx = ctxOf(w);
+  const brief = (deputy?: true) => routerBrief(ctx, w.db, w.coordinator(id), { deputy });
+  expect(brief(true)).toContain('Choice 1.');
+  expect(brief(true)).toContain('User chose it.');
+  expect(brief()).not.toContain('Choice 1.');
+  expect(boardStatus(ctx, w.db, w.coordinator(id), false).text).not.toContain('Choice 1.');
+  await expect(brief()).toMatchFileSnapshot('./messages/router-decisions.txt');
+  await expect(brief(true)).toMatchFileSnapshot('./messages/deputy-decisions.txt');
+  for (let n = 26; n <= 125; n++) add(n, 380);
+  expect([...brief(true)].length).toBeLessThanOrEqual(ctx.limits.briefBudgetChars);
+  expect(brief(true)).toContain('Choice 125.');
+});
 it('pairs each answer with its own question in whole and compressed Router briefs', async () => {
   const w = await scripted();
   const id = w.create();
@@ -221,6 +249,7 @@ function reply(w: World, id: string, name: string, text: string, sessionId: stri
 async function story() {
   const w = await seam();
   const id = w.create();
+  configureAdvisor(w, id);
   w.say(id, '  Build the shop: {{title}} and $& stay as written.\n\nPayments first.  ');
   await w.settle();
   await w.started(id);
@@ -291,10 +320,10 @@ describe('the three briefs, word for word', () => {
     const brief = routerBrief(ctxOf(w), w.db, w.coordinator(id), { before: lastUserMessage(w, id) });
     await expect(brief).toMatchFileSnapshot('./messages/brief-router.txt');
     expect(headings(brief)).toEqual([
+      'Preference',
       'Status of this Coordinator',
       'Recent Decisions',
       ...boardGroups,
-      'Role defaults',
       'The Thread before this, oldest first',
     ]);
     expect(brief).toContain('1 USER:\n    Build the shop: {{title}} and $& stay as written.\n  \n  Payments first.  ');
@@ -474,6 +503,44 @@ describe("the Router's brief over the budget", () => {
     return { w, id, ids, make };
   }
 
+  it('只读最近一段与读完再裁剪相同，包括开头的省略提示位置', async () => {
+    const w = await scripted();
+    await fc.assert(
+      fc.asyncProperty(
+        fc.array(fc.constantFrom('user', 'reply', 'call', 'read', 'builtin'), { minLength: 70, maxLength: 100 }),
+        fc.integer({ min: 600, max: 4500 }),
+        fc.boolean(),
+        async (kinds, budget, deputy) => {
+          const id = w.create();
+          for (const [n, kind] of kinds.entries()) {
+            const text = String(n) + '例'.repeat(110);
+            if (kind === 'user')
+              entry(w, id, { kind: 'user.message', from: 'user', expects: 'reply', content: { text } });
+            else if (kind === 'reply')
+              entry(w, id, { kind: 'router.turn_end', from: 'router', content: { reply: text } });
+            else if (kind === 'builtin') builtins(w, id, [['Read', { path: '/file' }]]);
+            else
+              entry(w, id, {
+                kind: 'router.call',
+                from: 'router',
+                content: { tool: kind === 'read' ? 'read' : 'write_status', args: { goal: text } },
+              });
+          }
+          const make = (size: number) =>
+            routerBrief(
+              ctxOf(w, { briefBudgetChars: budget, briefRecentEntries: 3 }),
+              w.db,
+              w.coordinator(id),
+              { before: kinds.length, deputy: deputy ? true : undefined },
+              size,
+            );
+          expect(make(12)).toBe(make(Number.MAX_SAFE_INTEGER));
+        },
+      ),
+      { numRuns: runs(16) },
+    );
+  });
+
   it('without pressure: recent entries and the kept kinds whole, the rest one line, the user-only ones left out', async () => {
     const { ids, make } = await history();
     const brief = make(Number.MAX_SAFE_INTEGER);
@@ -499,7 +566,9 @@ describe("the Router's brief over the budget", () => {
       expect(brief.startsWith(head)).toBe(true);
       const all = order.map((seq) => formOf(brief, `E:${seq}`));
       if (length(brief) > budget) expect(all.every((f) => f === 'gone')).toBe(true);
-      const count = all.filter((f) => f === 'gone').length + Number(all[order.indexOf(ids.builtin)] === 'gone');
+      const dropped = all.filter((f) => f === 'gone').length + Number(all[order.indexOf(ids.builtin)] === 'gone');
+      // The unlisted event and dropped message count too. Worker calls never do.
+      const count = dropped ? dropped + 2 : 0;
       if (count)
         expect(brief).toContain(`${count} ${count === 1 ? 'entry' : 'entries'} omitted. IDs have gaps. Use list`);
       const now = all.map((f) => ranks[f]);
@@ -574,6 +643,7 @@ describe("a Worker's brief over the budget", () => {
   async function workers() {
     const w = await seam();
     const id = w.create();
+    configureAdvisor(w, id);
     w.say(id, 'go');
     await w.settle();
     await w.started(id);

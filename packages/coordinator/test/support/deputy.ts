@@ -29,7 +29,8 @@ export const question = (n: number) => ({
 export interface Judged {
   id: string;
   why?: string;
-  leave?: boolean;
+  touches?: 'easy' | 'dev' | 'live' | 'yours';
+  missing?: string;
   sure?: number;
 }
 
@@ -69,8 +70,7 @@ export async function deputyWorld({ off, ...options }: DeputyOptions = {}) {
     return texts;
   };
   await answer();
-  const set = (change: { on?: boolean; reviewMinutes?: number | null }) =>
-    w.coordinators.setAutopilot(id, change, 'user-1');
+  const set = (change: Parameters<typeof w.coordinators.setAutopilot>[1]) => w.coordinators.setAutopilot(id, change);
   const rows = () =>
     w.db
       .select()
@@ -115,10 +115,11 @@ export async function deputyWorld({ off, ...options }: DeputyOptions = {}) {
   };
   const judge = (judged: Judged[], sessionId = session()) =>
     w.coordinators.callTool({ coordinatorId: id, sessionId }, 'answer_questions', {
-      answers: judged.map(({ id: n, why = `Because of ${n}.`, leave = false, sure = 90 }) => ({
+      answers: judged.map(({ id: n, why = `Because of ${n}.`, touches = 'easy', sure = 90, missing }) => ({
         id: n,
         why,
-        leave,
+        touches,
+        missing,
         sure,
       })),
     });
@@ -146,12 +147,15 @@ export async function deputyWorld({ off, ...options }: DeputyOptions = {}) {
   const questionNotices = () => notices().filter(({ event }) => event === 'question');
   /** Of the notices of Questions: the first Question and how many. */
   const told = () =>
-    questionNotices().map(({ payload }) => [(payload as { question: string }).question, (payload as { count: number }).count]);
+    questionNotices().map(({ payload }) => [
+      (payload as { question: string }).question,
+      (payload as { count: number }).count,
+    ]);
   const speak = (text: string, more: object = {}) =>
     w.coordinators.say(id, text, { to: deputy()!.name, via: 'session', takenOver: false, ...more });
   /** The package's warnings and errors. */
   const logged = () => w.logs.filter(({ level }) => level !== 'info').map(({ message }) => message);
-  if (!off) set({ on: true });
+  if (!off) set({ level: 'low' });
   await w.settle();
   if (!off) await answer();
   const only = () => {
@@ -160,7 +164,22 @@ export async function deputyWorld({ off, ...options }: DeputyOptions = {}) {
   };
   return {
     ...{ w, id, other, router, catalog, set, answer, call, did, ask, up, begin, judge, finish, look, speak },
-    ...{ rows, deputy, only, sessions, session, inputs, start, questions, states, records, notices, questionNotices, told, logged },
+    ...{
+      rows,
+      deputy,
+      only,
+      sessions,
+      session,
+      inputs,
+      start,
+      questions,
+      states,
+      records,
+      notices,
+      questionNotices,
+      told,
+      logged,
+    },
   };
 }
 

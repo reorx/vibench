@@ -18,9 +18,9 @@ export interface PagePort {
 }
 
 export interface Markable {
-  /** A page is shown, or shown anew; null: no more. What it says goes to `heard`. */
+  /** A page is shown, or shown anew; null: no more. What it says goes to `heard`, with its frame. */
   page: (port: PagePort | null) => void;
-  heard: (said: PageSays) => void;
+  heard: (said: PageSays, frame: HTMLIFrameElement) => void;
   /** The marks of a picture, to stand beside it in the positioned element it is in. */
   over: (on: MarkedOn) => ReactNode;
 }
@@ -51,6 +51,13 @@ export function useMarksOver(mime: string, file: string | undefined): ReactNode 
   return markable && isPicture(mime) ? markable.over({ file }) : null;
 }
 
+/** Goes on back when a step of a page's own took it (packages/connection page/history.ts). Whether that was what it said. */
+export function goOnBack(said: PageSays): boolean {
+  if (said.type !== 'steppedBack') return false;
+  window.history.back();
+  return true;
+}
+
 /** Brings what the page in a frame of ours says to the marks, and what they say to it. To be called as it has loaded. */
 export function usePageMarks(frame: RefObject<HTMLIFrameElement | null>): () => void {
   const markable = useContext(Markable);
@@ -64,9 +71,10 @@ export function usePageMarks(frame: RefObject<HTMLIFrameElement | null>): () => 
   useLayoutEffect(() => {
     if (!markable) return;
     const listen = (event: MessageEvent) => {
-      if (event.source === null || event.source !== frame.current?.contentWindow) return;
+      const { current } = frame;
+      if (event.source === null || event.source !== current?.contentWindow) return;
       const said = readPageSaid(event.data);
-      if (said) markable.heard(said);
+      if (said) markable.heard(said, current);
     };
     window.addEventListener('message', listen);
     shown();

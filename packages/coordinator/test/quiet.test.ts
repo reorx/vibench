@@ -72,9 +72,46 @@ async function still(options: WorldOptions = {}) {
 }
 
 describe('the quiet', () => {
+  it.each([true, false])('a blocked Task is mentioned once, never scheduled blindly (shelved %s)', async (shelved) => {
+    const { call, w, id, quiets, answer, router } = await still({ taskCheckMs: QUIET });
+    expect(call('create_task', { title: 'Third', content: 'Wait', depends_on: ['T1'] }).ok).toBe(true);
+    expect(
+      call('open_flag', {
+        title: 'Try',
+        impact: 'Release',
+        links: ['T3'],
+        blocking: true,
+        can_act_now: shelved,
+      }).ok,
+    ).toBe(true);
+    if (shelved) w.coordinators.say(id, '', { shelve: { flag: 'F1', on: true } });
+    const done = (id: string) => call('set_task_status', { id, status: 'done', approval_entry: 'E:1' });
+    done('T2');
+    expect(done('T1')).toMatchObject({ ok: true, text: expect.stringContaining('T3 (held up by F1') });
+    await w.tick(0);
+    await w.tick(QUIET);
+    expect(quiets()[0]?.content.flags).toEqual([{ id: 'F1', shelved, tasks: ['T3'] }]);
+    expect(router.unplayed()[0]?.text).toContain('T3 is held up by F1');
+    await answer();
+    await w.tick(0);
+    await w.tick(QUIET * 3);
+    expect(quiets()).toHaveLength(1);
+    expect(w.thread(id).some((e) => e.content.event === 'task_check')).toBe(false);
+    expect(call('open_worker', { name, task: 'T3', message: 'Inspect' })).toMatchObject({
+      ok: true,
+      text: expect.stringContaining('T3 is still held up by F1'),
+    });
+    expect(call('message_worker', { name, task: 'T3', message: 'Inspect' })).toMatchObject({
+      ok: true,
+      text: expect.stringContaining('T3 is still held up by F1'),
+    });
+  });
+
   it('an open blocking Flag holds the quiet clock', async () => {
     const { call, w, quiets } = await still();
-    expect(call('open_flag', { title: 'Enable access', impact: 'Blocked', blocking: true, links: ['T1'] }).ok).toBe(true);
+    expect(call('open_flag', { title: 'Enable access', impact: 'Blocked', blocking: true, links: ['T1'] }).ok).toBe(
+      true,
+    );
     await w.tick(0);
     await w.tick(QUIET);
     expect(quiets()).toEqual([]);
@@ -82,8 +119,10 @@ describe('the quiet', () => {
 
   it('closing the blocking Flag starts a fresh span even with a nonblocking Flag open', async () => {
     const { call, w, quiets } = await still();
-    expect(call('open_flag', { title: 'Enable access', impact: 'Blocked', blocking: true, links: ['T1'] }).ok).toBe(true);
-    expect(call('open_flag', { title: 'Notice', impact: 'Minor', blocking: false }).ok).toBe(true);
+    expect(call('open_flag', { title: 'Enable access', impact: 'Blocked', blocking: true, links: ['T1'] }).ok).toBe(
+      true,
+    );
+    expect(call('open_flag', { title: 'Notice', impact: 'Minor', blocking: false, can_act_now: true }).ok).toBe(true);
     await w.tick(0);
     await w.tick(QUIET / 2);
     expect(call('update_flag', { id: 'F1', status: 'closed' }).ok).toBe(true);

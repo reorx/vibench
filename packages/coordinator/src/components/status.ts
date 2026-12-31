@@ -2,7 +2,7 @@ import { and, desc, eq, lt, ne } from 'drizzle-orm';
 import type { Tx } from '../host.ts';
 import { type CoordinatorRow, crdEntries, type DecisionRow, type EntryRow } from '../schema.ts';
 import { updateCoordinator } from '../store.ts';
-import { recentDecisions } from './decisions.ts';
+import { allDecisions, recentDecisions } from './decisions.ts';
 import { visibleToRouter } from '../entries.ts';
 
 // The Status (kb/plans/coordinator/coordinator-loop.md「这一期的工具」write_status, read_status): three
@@ -73,9 +73,11 @@ export interface StatusView {
 export function statusView(
   tx: Tx,
   coordinator: CoordinatorRow,
-  options: { before?: number; entries?: boolean } = {},
+  options: { before?: number; entries?: boolean; allDecisions?: boolean } = {},
 ): StatusView {
-  const decisions = recentDecisions(tx, coordinator.id, RECENT_DECISIONS);
+  const decisions = options.allDecisions
+    ? allDecisions(tx, coordinator.id)
+    : recentDecisions(tx, coordinator.id, RECENT_DECISIONS);
   const view = {
     title: coordinator.title,
     goal: coordinator.goal,
@@ -87,7 +89,11 @@ export function statusView(
   };
   if (options.entries === false) return { ...view, entries: null };
   // Taken from those there for the tools: the words said in a Worker's session are not (entries.ts).
-  const where = and(eq(crdEntries.coordinatorId, coordinator.id), ne(crdEntries.kind, 'worker.call'), visibleToRouter());
+  const where = and(
+    eq(crdEntries.coordinatorId, coordinator.id),
+    ne(crdEntries.kind, 'worker.call'),
+    visibleToRouter(),
+  );
   const entries = tx
     .select()
     .from(crdEntries)

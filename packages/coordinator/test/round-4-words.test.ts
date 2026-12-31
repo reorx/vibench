@@ -1,3 +1,4 @@
+import { configureAdvisor } from './support/advisor.ts';
 import { expect, it } from '@vibench/test-kit';
 import type { LocalCommandPayload } from '@vibench/sessions';
 import { workRefusalText } from '@vibench/prompts';
@@ -19,6 +20,7 @@ it.each([
   const message = role === 'plan' ? 'Plan the change.' : '  Assess the project.\n ';
   const w = await seam();
   const id = w.create();
+  configureAdvisor(w, id);
   w.say(id, 'Plan');
   await w.settle();
   const call = (tool: string, args: unknown) => w.call(id, tool, args);
@@ -38,8 +40,8 @@ it.each([
   const input = w.inputs(id, sessionId)[0]!.text;
   expect(input).toContain('Router message:\n' + message);
   for (const text of [launch, input]) {
-    expect(text.includes('Keep verification in the Task being verified.')).toBe(role === 'plan' && canWrite);
-    expect(text.includes('When asked to create Tasks')).toBe(role === 'plan' && canWrite);
+    expect(text.includes('Keep verification in the Task being verified.')).toBe(canWrite);
+    expect(text.includes('When asked to create Tasks')).toBe(canWrite);
   }
   const mode = canWrite ? 'write' : 'read';
   await expect(launch).toMatchFileSnapshot(`./messages/worker-${role}-${mode}-append.txt`);

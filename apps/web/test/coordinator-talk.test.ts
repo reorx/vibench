@@ -1,11 +1,13 @@
 import { fc } from '../../../packages/connection/test/support/property.ts';
 import { describe, expect, it } from 'vitest';
 import {
+  asksFirst,
   handBackProgress,
   HAND_BACK_LINE,
   takeoverRow,
   updateOffer,
   INTERRUPT_TITLE,
+  interruptTitle,
   PAST_SESSION_NOTE,
   pastSessionTarget,
   reactivateQuestion,
@@ -18,6 +20,7 @@ import {
 } from '../src/lib/coordinator-talk.ts';
 import type { ThreadEntry } from '../src/lib/coordinator-thread.ts';
 import {
+  idle,
   itemsOf,
   systemEvent,
   workerReply,
@@ -25,6 +28,7 @@ import {
   userMentions,
   userSays,
   userTalks,
+  worker,
 } from '../src/storybook/coordinator/build.ts';
 
 // Talking with a Worker in its session (web.md P5–P7): the state line and the hand-back, what the input
@@ -39,6 +43,23 @@ function talked() {
   delete said.origin;
   return { items, held: [said, items.text(AT(2), '跑过了'), items.end(AT(2))] };
 }
+
+describe('顺便问的 Worker（/btw）', () => {
+  const btw = worker('btw', idle(AT(1)), { role: 'btw' });
+  const docs = worker('docs', idle(AT(1)));
+
+  it('只能接着问，不接管；归档了也不用确认，占位文字不提重新启用', () => {
+    expect(takeoverRow(btw, true, false, null)).toEqual({ action: null, title: expect.stringContaining('在这里接着问') });
+    const archived = { ...btw, status: 'archived' } as const;
+    expect([asksFirst(archived), asksFirst({ ...docs, status: 'archived' }), asksFirst(docs)]).toEqual([false, true, false]);
+    expect(talkPlaceholder(archived)).toBe('接着问 btw，它记得前面的问答');
+  });
+
+  it('打断它不说 Coordinator 会知道', () => {
+    expect(interruptTitle(btw)).toContain('这个问题就不再回答');
+    expect(interruptTitle(docs)).toBe(INTERRUPT_TITLE);
+  });
+});
 
 describe('pastSessionTarget：看的是以前的会话时，说话、交回和打断都去当前会话（审阅 B B1）', () => {
   const held = (n: number, ended = false) => ({

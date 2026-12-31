@@ -65,14 +65,24 @@ export function useFollowEnd(
     return () => observer.disconnect();
   }, [scroll, content]);
 
+  // An Activity reconnects effects on return. Only a first load starts at the end.
+  const began = useRef(false);
   useLayoutEffect(() => {
-    if (!loaded) return;
+    if (!loaded) {
+      began.current = false;
+      return;
+    }
+    if (began.current && !near.current) return;
+    began.current = true;
     near.current = true;
     toEnd(scroll.current, placed);
   }, [loaded, scroll]);
 
+  const previous = useRef(lastId);
   useLayoutEffect(() => {
-    if (lastId !== undefined && (near.current || ownLast)) {
+    const newOwn = ownLast && previous.current !== lastId;
+    previous.current = lastId;
+    if (lastId !== undefined && (near.current || newOwn)) {
       near.current = true;
       toEnd(scroll.current, placed);
     }

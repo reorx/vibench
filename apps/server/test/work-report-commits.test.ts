@@ -23,6 +23,7 @@ const commit = { commit: 'abcdef1234567', authoredAt: time(15), code: true, own:
 const call = {
   session: 's',
   worker: 'builder',
+  retained: true,
   command: 'git -C repo commit -m test',
   output: '',
   start: 16000,
@@ -74,6 +75,51 @@ it('requires output evidence for a different author and never draws them as unkn
   const theirs = { ...commit, own: false };
   expect(attributeCommits(report, [theirs], [call])).toEqual({ state: 'none' });
   expect(attributeCommits(report, [theirs], [named])).toMatchObject({ commits: [known] });
+});
+
+it('does not join git diff to a merge test name in another shell command', () => {
+  for (const separator of ['\n', '; ', ' && ']) {
+    const command = `git diff --stat${separator}pnpm test worktree-merge`;
+    expect(attributeCommits(report, [commit], [{ ...call, command }])).toMatchObject({ commits: [unknown] });
+  }
+});
+
+it('keeps a quiet commit when a concurrent script commits something else and runs tests', () => {
+  const quiet = { ...call, command: 'git commit -q -F message.txt' };
+  for (const command of [
+    'cd repo\ngit commit -qam "other change"\npnpm test',
+    "cd repo\ngit commit -q -m 'other change'\ngit merge --no-edit main\npnpm test",
+    'cd repo\ngit merge --ff-only main\npnpm test',
+  ]) {
+    const long = { ...other, retained: false, start: 0, end: 360000, command };
+    expect(attributeCommits(report, [commit], [long, quiet])).toMatchObject({ commits: [known] });
+    expect(attributeCommits(report, [commit], [quiet, { ...long, output: named.output }])).toMatchObject({
+      commits: [],
+      elsewhere: 1,
+    });
+  }
+});
+
+it('never breaks an existing tie by eliminating a command without positive evidence', () => {
+  const quiet = { ...call, command: 'git commit -q -F message.txt' };
+  for (const command of ['git commit -qm "wip" && git rebase main', 'git log --stat']) {
+    const rival = { ...other, command };
+    expect(attributeCommits(report, [commit], [quiet, rival])).toMatchObject({ commits: [unknown] });
+    expect(attributeCommits(report, [commit], [rival, named])).toMatchObject({ commits: [known] });
+  }
+});
+
+it('requires a matching hash for commits made indirectly by a script', () => {
+  for (const command of ['bash scripts/commit23.sh && git log -1', 'pnpm release prepare && git log -1']) {
+    const script = { ...call, command, retained: true };
+    expect(attributeCommits(report, [commit], [script])).toMatchObject({ commits: [unknown] });
+    expect(attributeCommits(report, [commit], [other, { ...script, output: named.output }])).toMatchObject({
+      commits: [known],
+    });
+  }
+  expect(attributeCommits(report, [commit], [{ ...named, command: 'git log --stat', retained: true }])).toMatchObject({
+    commits: [unknown],
+  });
 });
 
 it('rejects partial history, ignores deleted worktrees and leaves the offline report readable', async () => {

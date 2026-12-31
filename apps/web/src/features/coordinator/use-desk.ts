@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import type { DeskNow } from '@/features/files/DeskView.tsx';
 import { useStable } from './stable.ts';
+import { useStepBack } from './use-step-back.ts';
 
 // 「电脑宽度」 of a web page on a phone (kb/docs/coordinator/ui/02-work.md「电脑宽度」): whether the page takes the whole
 // screen, laid out as on a desktop, and how much of it is in sight. Drawn by features/files/DeskView.tsx, with its bar in
@@ -51,15 +52,12 @@ export function useDesk(takes: boolean): DeskWidth {
   });
   const press = useStable(() => zoom());
 
-  /** The step already being left: it is there until the browser has gone back. */
-  const left = useRef<string | null>(null);
+  const back = useStepBack();
   const after = useRef<(() => void) | null>(null);
   const leave = useStable((run?: () => void) => {
     if (!stepped) return run?.();
     if (run) after.current = run;
-    if (left.current === location.key) return;
-    left.current = location.key;
-    void navigate(state?.marking ? -2 : -1);
+    back(state?.marking ? 2 : 1);
   });
   // Not before the page around has the address it came back to: what is run goes on from there.
   useEffect(() => {

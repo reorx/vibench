@@ -5,7 +5,7 @@ import { userSays, userTalks } from '@/storybook/coordinator/build.ts';
 import { SAMPLE_IMAGE } from '@/storybook/fake-server/files.ts';
 import { storyRouter } from '@/storybook/route.ts';
 import { coordinatorWorld, LONG_ID, longCoordinator } from '@/storybook/scenes/coordinators.ts';
-import { CoordinatorsPage } from './CoordinatorsPage.tsx';
+import { CoordinatorPage } from './CoordinatorPage.tsx';
 
 const steps = [
   '先检查窄屏下的工作页。打开 Worker，向上翻到上一轮，再回到最新一条。',
@@ -63,9 +63,9 @@ const url = paths.coordinator(LONG_ID);
 const meta = {
   title: 'Coordinator/长消息',
   id: 'coordinator-messages',
-  component: CoordinatorsPage,
+  component: CoordinatorPage,
   parameters: { url: url + '?worker=long', world: messages() },
-} satisfies Meta<typeof CoordinatorsPage>;
+} satisfies Meta<typeof CoordinatorPage>;
 export default meta;
 type Story = StoryObj<typeof meta>;
 

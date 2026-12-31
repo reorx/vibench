@@ -50,6 +50,7 @@ export async function reviewWorld(options: DirectOptions = {}) {
   const withdraw = (artifacts: string[], reason = 'Settled in the chat.') =>
     w.call(id, 'withdraw_review', { artifacts, reason });
   const say = (options: SayOptions, text = '') => w.coordinators.say(id, text, options);
+  const markRead = (artifact: string) => say({ review: [{ artifact, verdict: 'read' }] });
   const lgtm = (artifact: string, refs?: SayOptions['refs']) =>
     say({ review: [{ artifact, verdict: 'lgtm' }], ...(refs && { refs }) });
   const shelve = (artifact: string, words?: string) =>
@@ -68,7 +69,23 @@ export async function reviewWorld(options: DirectOptions = {}) {
   const before = noticesAfter(0).at(-1)?.id ?? 0;
   /** Those recorded since the world was ready. */
   const notices = () => noticesAfter(before);
-  return { ...t, device, files, submit, request, asked, withdraw, say, lgtm, shelve, comment, state, waiting, notices };
+  return {
+    ...t,
+    device,
+    files,
+    submit,
+    request,
+    asked,
+    withdraw,
+    say,
+    markRead,
+    lgtm,
+    shelve,
+    comment,
+    state,
+    waiting,
+    notices,
+  };
 }
 
 export type ReviewWorld = Awaited<ReturnType<typeof reviewWorld>>;

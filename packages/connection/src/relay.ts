@@ -49,8 +49,8 @@ export const relayErrorCodes = [
   'invalid_message', 'unsupported_relay_protocol', 'invite_invalid', 'invite_expired', 'invite_used', 'invite_revoked',
   'host_unauthorized', 'host_revoked', 'host_offline', 'attach_invalid', 'host_replaced', 'rate_limited', 'capacity',
   'service_unavailable', 'timeout',
-  // Join outcomes (RELAY_JOIN_OUTCOMES): full and queued, full with a queued place ahead, full for a code with no
-  // application behind it, expired but renewable from its application, capacity could not be checked.
+  // Join outcomes: the first two are legacy refusals. relay_full_manual now covers all full-capacity
+  // refusals so older clients never infer a place in line. Only an expired linked code is renewable.
   'relay_full', 'relay_waiting', 'relay_full_manual', 'invite_expired_linked', 'relay_checking',
 ] as const;
 export type RelayErrorCode = typeof relayErrorCodes[number];

@@ -1,3 +1,4 @@
+import { configureAdvisor } from './support/advisor.ts';
 import { describe, expect, it } from '@vibench/test-kit';
 import { claude } from '@vibench/sessions/testing';
 import { windows } from '../src/composer/search.ts';
@@ -40,9 +41,9 @@ async function router(w: Scripted, entries: NewEntry[], title?: string) {
   const caller = w.router.unplayed().at(-1)!;
   if (title) w.client.prepare('UPDATE crd_coordinators SET title = ? WHERE id = ?').run(title, id);
   for (const each of entries) insertEntry(w.db, id, each);
-  const call = (tool: string, args: unknown) => w.coordinators.callTool(caller, tool, args);
-  const text = (tool: string, args: unknown) => {
-    const result = call(tool, args);
+  const call = (tool: string, args: unknown) => w.coordinators.callToolAsync(caller, tool, args);
+  const text = async (tool: string, args: unknown) => {
+    const result = await call(tool, args);
     if (!result.ok) throw new Error(result.reason);
     return result.text;
   };
@@ -68,7 +69,7 @@ describe('search', () => {
       entry('worker.call', { tool: 'create_task', args: { title: '再改文档站' } }, { links: ['build', 'T41'] }),
       entry('router.turn_end', { reply: 'nothing about it' }),
     ]);
-    const found = text('search', { query: '文档站' });
+    const found = await text('search', { query: '文档站' });
     expect(found).toContain('Found 4 entries with "文档站": 1 USER, 1 ROUTER, 1 @build, 1 @docs.');
     expect(rows(found)).toEqual(['2', '3', '4', '5']);
     expect(found).toMatch(/^2 \d\d-\d\d \d\d:\d\d USER: … 字+文档站字+ …$/m);
@@ -77,19 +78,19 @@ describe('search', () => {
     expect(found).toMatch(/^5 .* @build create_task\(再改文档站\) → T41$/m);
     const line = found.split('\n').find((each) => each.startsWith('2 '))!;
     expect(Array.from(line).length).toBeLessThan(160);
-    expect(rows(text('search', { query: '文档站', limit: 2 }))).toEqual(['4', '5']);
-    expect(rows(text('search', { query: '文档站', limit: 2, before: 'E:4' }))).toEqual(['2', '3']);
-    expect(rows(text('search', { query: '文档站', from: '@docs' }))).toEqual(['3']);
-    expect(rows(text('search', { query: '文档站', from: 'USER' }))).toEqual(['2']);
-    expect(text('search', { query: '没有这个' })).toContain('No entries match "没有这个"');
+    expect(rows(await text('search', { query: '文档站', limit: 2 }))).toEqual(['4', '5']);
+    expect(rows(await text('search', { query: '文档站', limit: 2, before: 'E:4' }))).toEqual(['2', '3']);
+    expect(rows(await text('search', { query: '文档站', from: '@docs' }))).toEqual(['3']);
+    expect(rows(await text('search', { query: '文档站', from: 'USER' }))).toEqual(['2']);
+    expect(await text('search', { query: '没有这个' })).toContain('No entries match "没有这个"');
   });
 
   it('does not find its own calls, nor the words of the one being made', async () => {
     const w = await scripted();
     const { text } = await router(w, [said('the glossary')]);
-    for (let n = 0; n < 3; n++) expect(rows(text('search', { query: 'glossary' }))).toEqual(['2']);
+    for (let n = 0; n < 3; n++) expect(rows(await text('search', { query: 'glossary' }))).toEqual(['2']);
     // They are in the Thread like every call.
-    expect(text('list', { what: 'entries' })).toContain('search({"query":"glossary"}) → E:2');
+    expect(await text('list', { what: 'entries' })).toContain('search({"query":"glossary"}) → E:2');
   });
 
   it('shows what is around each hit once, with a mark on the hits and a break between stretches', async () => {
@@ -99,7 +100,7 @@ describe('search', () => {
       w,
       Array.from({ length: 14 }, (_, n) => said(at.has(n + 2) ? 'the hit' : 'word ' + (n + 2))),
     );
-    expect(rows(text('search', { query: 'hit', context: 1 }))).toEqual([
+    expect(rows(await text('search', { query: 'hit', context: 1 }))).toEqual([
       '3',
       '> 4',
       '> 5',
@@ -114,7 +115,7 @@ describe('search', () => {
       '15',
     ]);
     // Touching stretches are one; the search before is an entry after the last.
-    expect(rows(text('search', { query: 'hit', context: 2 }))).toEqual([
+    expect(rows(await text('search', { query: 'hit', context: 2 }))).toEqual([
       '2',
       '3',
       '> 4',
@@ -148,7 +149,7 @@ describe('search', () => {
       [{ query: 'a', project: true, context: 1 }, 'project'],
       [{ query: 'a', project: true, before: 'E:3' }, 'project'],
     ] as const)
-      expect(refusal(call('search', args)), JSON.stringify(args)).toContain(reason);
+      expect(refusal(await call('search', args)), JSON.stringify(args)).toContain(reason);
   });
 
   it('for any Thread: in order, once each, every hit marked, nothing far from one, never too long, none lost by paging', async () => {
@@ -189,7 +190,7 @@ describe('search', () => {
             // The searches made so far are entries too, after all the others.
             const last = w.thread(id).at(-1)!.seq;
             const calls = Array.from({ length: last - kinds.length - 1 }, (_, n) => kinds.length + 2 + n);
-            const page = text('search', { query: 'hit', context, limit, ...(before ? { before } : {}) });
+            const page = await text('search', { query: 'hit', context, limit, ...(before ? { before } : {}) });
             const lines = rows(page).filter((row) => row !== '--');
             const seqs = lines.map((row) => Number(row.replace('> ', '')));
             const marked = lines.flatMap((row) =>
@@ -259,7 +260,7 @@ describe('search in the project', () => {
     const none = await router(w, [said('other things')], 'Nothing here');
     const open = await router(w, [said('docs site', { at: '2026-12-20T04:00:00.000Z' })]);
     const mine = await router(w, [said('the docs site')], 'Mine');
-    const text = mine.text('search', { query: 'docs site', project: true });
+    const text = await mine.text('search', { query: 'docs site', project: true });
     expect(text).toContain('"docs site" in this project: 6 entries in 3 Coordinators.');
     const places = ['This Coordinator: 1', `${open.id} (untitled) (open): 1`, `${old.id} "发布 1.0" (ended 12-15): 4`];
     expect(places.map((place) => text.indexOf(place))).toEqual(
@@ -271,28 +272,28 @@ describe('search in the project', () => {
     // The calls of this Coordinator keep the numbers of its own entries only.
     expect(w.thread(mine.id).at(-1)!.links).toEqual(['E:2']);
 
-    const alone = mine.text('search', { query: 'docs site', coordinator: old.id, limit: 1, context: 1 });
+    const alone = await mine.text('search', { query: 'docs site', coordinator: old.id, limit: 1, context: 1 });
     expect(rows(alone)).toEqual(['4', '> 5']);
     expect(alone).toContain(old.id);
     expect(alone).toContain(`search with before "E:5", coordinator "${old.id}"`);
     expect(w.thread(mine.id).at(-1)!.links).toEqual([]);
-    expect(rows(mine.text('list', { what: 'entries', around: 'E:3', limit: 3, coordinator: old.id }))).toEqual([
+    expect(rows(await mine.text('list', { what: 'entries', around: 'E:3', limit: 3, coordinator: old.id }))).toEqual([
       '2',
       '> 3',
       '4',
     ]);
-    expect(mine.text('read', { id: 'E:5', coordinator: old.id })).toContain('docs site 4');
+    expect(await mine.text('read', { id: 'E:5', coordinator: old.id })).toContain('docs site 4');
     expect(w.thread(mine.id).at(-1)!.links).toEqual([]);
     // Nothing was written there.
     expect(w.thread(old.id)).toHaveLength(5);
-    expect(refusal(mine.call('search', { query: 'a', coordinator: 'crd_none' }))).toContain('crd_none');
+    expect(refusal(await mine.call('search', { query: 'a', coordinator: 'crd_none' }))).toContain('crd_none');
   });
 
   it('stays within a page however many Coordinators have the words, and says how many are left', async () => {
     const w = await scripted();
     for (let n = 0; n < 45; n++) await router(w, [said('a hit'), said('a hit'), said('a hit')], 'Work ' + n);
     const { text } = await router(w, []);
-    const found = text('search', { query: 'hit', project: true });
+    const found = await text('search', { query: 'hit', project: true });
     expect(found.split('\n').length).toBeLessThanOrEqual(60);
     expect(found).toContain('135 entries in 45 Coordinators');
     const named = found.match(/^crd_\d+ /gm)!.length;
@@ -309,30 +310,30 @@ describe('list around an entry', () => {
       cancelled('hidden'),
       said('word 12'),
     ]);
-    const around = (ref: string, limit?: number) =>
-      rows(text('list', { what: 'entries', around: ref, ...(limit ? { limit } : {}) }));
+    const around = async (ref: string, limit?: number) =>
+      rows(await text('list', { what: 'entries', around: ref, ...(limit ? { limit } : {}) }));
     // The last entry before any call: all the others come from before it.
-    expect(around('E:12', 5)).toEqual(['7', '8', '9', '10', '> 12']);
-    expect(around('E:5', 5)).toEqual(['3', '4', '> 5', '6', '7']);
-    expect(around('E:5', 4)).toEqual(['4', '> 5', '6', '7']);
-    expect(around('E:1', 5)).toEqual(['> 1', '2', '3', '4', '5']);
-    expect(around('E:9', 1)).toEqual(['> 9']);
+    expect(await around('E:12', 5)).toEqual(['7', '8', '9', '10', '> 12']);
+    expect(await around('E:5', 5)).toEqual(['3', '4', '> 5', '6', '7']);
+    expect(await around('E:5', 4)).toEqual(['4', '> 5', '6', '7']);
+    expect(await around('E:1', 5)).toEqual(['> 1', '2', '3', '4', '5']);
+    expect(await around('E:9', 1)).toEqual(['> 9']);
     // The calls made so far are entries too.
-    expect(around('E:12', 3)).toEqual(['10', '> 12', '13']);
-    const page = text('list', { what: 'entries', around: 'E:5', limit: 3 });
+    expect(await around('E:12', 3)).toEqual(['10', '> 12', '13']);
+    const page = await text('list', { what: 'entries', around: 'E:5', limit: 3 });
     expect(page).toContain('list with before "E:4"');
     expect(page).toContain('list with around "E:6"');
-    expect(text('list', { what: 'entries', around: 'E:1', limit: 2 })).not.toContain('before');
+    expect(await text('list', { what: 'entries', around: 'E:1', limit: 2 })).not.toContain('before');
     for (const ref of ['E:11', 'E:9999'])
-      expect(refusal(call('list', { what: 'entries', around: ref }))).toBe(
-        refusal(call('list', { what: 'entries', around: 'E:8888' }))!.replace('E:8888', ref),
+      expect(refusal(await call('list', { what: 'entries', around: ref }))).toBe(
+        refusal(await call('list', { what: 'entries', around: 'E:8888' }))!.replace('E:8888', ref),
       );
     for (const args of [
       { what: 'entries', around: 'E:2', before: 'E:4' },
       { what: 'tasks', around: 'E:2' },
       { what: 'tasks', coordinator: 'crd_1' },
     ])
-      expect(refusal(call('list', args)), JSON.stringify(args)).toContain('around');
+      expect(refusal(await call('list', args)), JSON.stringify(args)).toContain('around');
   });
 
   it('lists the calls of Workers only when one is asked for, and reads it', async () => {
@@ -342,10 +343,10 @@ describe('list around an entry', () => {
       entry('worker.call', { tool: 'create_task', args: { title: 'Docs' } }, { links: ['build', 'T1'] }),
       said('and then'),
     ]);
-    expect(rows(text('list', { what: 'entries' }))).toEqual(['1', '2', '4']);
-    expect(rows(text('list', { what: 'entries', around: 'E:3', limit: 3 }))).toEqual(['2', '> 3', '4']);
-    expect(rows(text('list', { what: 'entries', around: 'E:2', limit: 3 }))).toEqual(['1', '> 2', '4']);
-    expect(text('read', { id: 'E:3' })).toContain('Docs');
+    expect(rows(await text('list', { what: 'entries' }))).toEqual(['1', '2', '4']);
+    expect(rows(await text('list', { what: 'entries', around: 'E:3', limit: 3 }))).toEqual(['2', '> 3', '4']);
+    expect(rows(await text('list', { what: 'entries', around: 'E:2', limit: 3 }))).toEqual(['1', '> 2', '4']);
+    expect(await text('read', { id: 'E:3' })).toContain('Docs');
   });
 });
 
@@ -376,6 +377,7 @@ it('reads of another Coordinator its entries and records, and nothing else', asy
 it('is for the Router and the advisors, not for the other Workers', async () => {
   const w = await seam();
   const id = w.create();
+  configureAdvisor(w, id);
   w.say(id, 'go');
   await w.settle();
   await w.started(id);
@@ -419,14 +421,24 @@ it('never finds what a Worker wrote in its session on the way to its reply', asy
     [other, { project: true }],
     [other, { coordinator: id }],
   ] as const) {
-    expect(w.call(caller, 'search', { query: 'qzx-working', ...args })).toMatchObject({
+    expect(
+      await w.coordinators.callToolAsync({ coordinatorId: caller, sessionId: w.current(caller) }, 'search', {
+        query: 'qzx-working',
+        ...args,
+      }),
+    ).toMatchObject({
       ok: true,
       text: expect.stringContaining('No entries match'),
     });
-    expect(w.call(caller, 'search', { query: 'All done.', ...args })).toMatchObject({
+    expect(
+      await w.coordinators.callToolAsync({ coordinatorId: caller, sessionId: w.current(caller) }, 'search', {
+        query: 'All done.',
+        ...args,
+      }),
+    ).toMatchObject({
       ok: true,
       text: expect.not.stringContaining('No entries match'),
     });
   }
-  expect(w.coordinators.search(id, { query: 'qzx-working', scope: 'all' }, 'router').totals.all).toBe(0);
+  expect((await w.coordinators.search(id, { query: 'qzx-working', scope: 'all' }, 'router')).totals.all).toBe(0);
 });

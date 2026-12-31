@@ -1,3 +1,4 @@
+import { configureAdvisor } from './support/advisor.ts';
 import { expect, it } from '@vibench/test-kit';
 import { entryText } from '../src/composer/batch.ts';
 import { currentSession } from '../src/workers/sessions.ts';
@@ -16,6 +17,7 @@ async function start() {
   const router = new ScriptedRouter();
   const w = await seam({ clockEveryMs: 0, questionRemindMs: 10000, deviceHome: '/Users/me' }, router);
   const id = w.create();
+  configureAdvisor(w, id);
   w.say(id, 'go');
   await w.settle();
   const call = (tool: string, args: unknown) => w.call(id, tool, args, router.sent.at(-1)!.sessionId);
@@ -150,7 +152,10 @@ it('says when Questions name a device path the user cannot open, and still recor
   ];
   const asked = call('ask_user', { questions: withPath, for_worker: 'maker' });
   const proposed = propose(withPath);
-  expect(asked).toMatchObject({ ok: true, text: expect.stringMatching(/^Q5, Q6, Q7, Q8, Q9\. .*Q6, Q7, Q8, Q9\b.*Worker submit/) });
+  expect(asked).toMatchObject({
+    ok: true,
+    text: expect.stringMatching(/^Q5, Q6, Q7, Q8, Q9\. .*Q6, Q7, Q8, Q9\b.*Worker submit/),
+  });
   expect(proposed).toMatchObject({
     ok: true,
     text: expect.stringMatching(/^Q10, .*Q14\. The Router will receive.*Q11, Q12, Q13, Q14\b.*in this turn/),

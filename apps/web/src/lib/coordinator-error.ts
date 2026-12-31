@@ -1,5 +1,7 @@
 import { CancelledError } from '@tanstack/react-query';
 import { ApiError } from './api/client.ts';
+import type { CoordinatorArtifact } from './api/types.ts';
+import { artifactId, namedArtifact, newerThan } from './coordinator-artifacts.ts';
 import { deviceErrorWords, SIGNAL_BOX_AGENTS } from './device-error.ts';
 
 /** The refusals of talking with Workers and interrupting them (web.md P5), said by their code. */
@@ -52,6 +54,16 @@ export function annotationFailure(error: unknown): string {
 /** One of the files sent was withdrawn meanwhile, or dealt with somewhere else: none went. */
 export const reviewNotOpen = (error: unknown) => error instanceof ApiError && error.code === 'review_not_open';
 
+export type ReadRefusal = { key: string; error: unknown };
+
+/** Resolve against the current list even if the refusal arrived before the new version. */
+export function readFailure({ key, error }: ReadRefusal, list: readonly CoordinatorArtifact[]): string {
+  if (!reviewNotOpen(error)) return annotationFailure(error);
+  const file = namedArtifact(key, list);
+  const newer = file && newerThan(file, list);
+  return newer ? `${artifactId(newer)} 刚交上来，看看新的这一版` : '这份文件已经不在等你审阅';
+}
+
 /** Why a file was not shelved; it waits as before. */
 export function shelveFailure(error: unknown): string {
   if (error instanceof CancelledError) return '没有搁置：连接换过了，可以再点一次';
@@ -66,6 +78,23 @@ export function muteFailure(error: unknown, off: boolean): string {
   const why = errorWords(error).replace(/。$/, '');
   if (!answerLost(error)) return `没有${name}：${why}`;
   return `不确定${name}了没有：${why}。${off ? '静音标记还在' : '名字后面没出现静音标记'}再点一次`;
+}
+
+/** Why autopilot is not on another level; it stands as before. */
+export function autopilotFailure(error: unknown): string {
+  if (error instanceof CancelledError) return '没有改：连接换过了，可以再试一次';
+  if (error instanceof ApiError && error.code === 'deputy_unavailable') return '没有打开：没有能运行 deputy 的模型';
+  const why = errorWords(error).replace(/。$/, '');
+  return answerLost(error) ? `不确定改了没有：${why}。看看现在是哪一档，不对再试一次` : `没有改：${why}`;
+}
+
+/** Why the working hours or what the user wrote for the deputy were not saved. */
+export function autopilotSaveFailure(error: unknown): string {
+  if (error instanceof CancelledError) return '没有保存：连接换过了，可以再试一次';
+  if (error instanceof ApiError && error.code === 'autopilot_day_changed')
+    return '没有保存：工作时段刚在别处改过，上面已经换成最新的，请再改一次';
+  const why = errorWords(error).replace(/。$/, '');
+  return answerLost(error) ? `不确定保存了没有：${why}` : `没有保存：${why}`;
 }
 
 /** Why the report on a Flag did not go; its note stays where it was written. */
@@ -92,6 +121,7 @@ export type CoordinatorCommand =
   | 'archive'
   | 'quotaAlerts'
   | 'guidelines'
+  | 'feedback'
   | 'cancel';
 
 /** As each reads before 「没成功」: an English name with its space. */
@@ -110,6 +140,7 @@ const NAMES = {
   archive: '归档',
   quotaAlerts: '改额度提醒',
   guidelines: '改 Guidelines ',
+  feedback: '标注',
   cancel: '取消发送',
 } as const;
 

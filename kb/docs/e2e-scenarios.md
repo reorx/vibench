@@ -1,6 +1,6 @@
 ---
 created: 2026-10-03
-updated: 2026-12-14
+updated: 2026-12-29
 tags:
   - e2e
   - testing
@@ -18,6 +18,7 @@ tags:
 - `pnpm test:hosted`（根目录也有）：只跑托管 Web 和隧道的浏览器检查，不要 Agent。只跑一个文件：`pnpm test:hosted test/<文件>`。根目录的 `pnpm test:hosted --changed [<基准>]` 按改动挑文件（基准默认 `HEAD`，含未提交、未跟踪的文件），规则在 `apps/e2e/src/hosted-changes.ts`：只有托管专属的代码挑检查。发布前（`deploy_all.sh`）默认跑全部，可按组跳过，见[部署文档](deployment.md#一次发布全部)。
 - Codex 的场景要 `VIBENCH_CODEX_E2E=1`。没有 Claude 额度时加 `VIBENCH_SKIP_CLAUDE_E2E=1`，跳过所有用到 Claude 的场景；这样通过不代表 Claude 的路径通过。
 - `pnpm test` 不带这些开关，只跑不用 Agent 的单元测试（`check-transcripts`、Agent 选择、产物、PNG、中继等，看文件名）。
+- `test/ui-renders.test.ts` 用无头 Chromium 跑小页面，核对重画计数和原因，随 `pnpm test` 一起跑。拿真实数据查页面用 [ui-bench](ui-bench.md)，单独约时间。
 - 全程用 Sonnet 时运行 `VIBENCH_E2E_REPORTER_MODEL=claude-sonnet-5 pnpm e2e`。主场景和托管检查的做事会话都用 Sonnet。这个变量只覆盖 `configureReporter` 的默认模型，S19 仍单独指定 Sonnet 5.5。
 
 「要」一列：Claude、Codex 是真实 Agent；托管是 `pnpm test:hosted` 就能跑；两者都写的要 `pnpm e2e`。

@@ -8,21 +8,23 @@ import { routes } from '../src/app/routes.tsx';
 import { ThemeProvider } from '../src/app/theme.tsx';
 import { VIEW_SETTINGS_KEY } from '../src/features/coordinator/ViewSettings.tsx';
 import { CMD_BAR_KEY } from '../src/lib/cmd-bar.ts';
-import { ANNOTATION_PANEL_KEY } from '../src/lib/coordinator-annotations.ts';
-import { COORDINATOR_LIST_KEY } from '../src/lib/coordinator-list.ts';
-import { DECK_COORDINATORS_KEY } from '../src/lib/deck-coordinators.ts';
-import { DECK_WAITS_KEY } from '../src/lib/deck-waits.ts';
 import { NEXT_DISMISSED_KEY } from '../src/lib/next-dismissal.ts';
 import { DONE_CLOSED_KEY } from '../src/lib/setup-guide.ts';
 import { forgetEmbedSizes } from '../src/lib/embed-size.ts';
 import { SIGNALS_KEY, SIGNALS_STYLE_ID } from '../src/lib/signal-cache.ts';
+import { SIDEBAR_KEY } from '../src/lib/sidebar-list.ts';
 import { THEME_KEY, type ThemeChoice } from '../src/lib/theme.ts';
 import { ALERT_PREFS_KEY } from '../src/lib/page-alerts.ts';
 import { UPDATE_MARKS_KEY } from '../src/lib/update-marks.ts';
 import { RESTART_KEY } from '../src/lib/update-watch.ts';
+import { RAILS_KEY, type RailSide } from '../src/lib/work-rails.ts';
+import { keepOpen } from '../src/storybook/rails.ts';
 import { LAYOUT_KEY } from '../src/lib/workbench-layout.ts';
 import type { World } from '../src/storybook/fake-server.ts';
 import { world } from '../src/storybook/fixtures.ts';
+import { later, SidebarTimer, UndoDuration } from '../src/features/sidebar/timers.ts';
+import { SwitcherTimer } from '../src/features/cmd-bar/RecentSwitcher.tsx';
+import { RECENT_KEY } from '../src/lib/recent-coordinators.ts';
 import { storyRouter } from '../src/storybook/route.ts';
 import {
   annotationDrafts,
@@ -50,11 +52,12 @@ import '../src/index.css';
 //   globals: { viewport: { value: 'tablet' } }   (or desktop, wide, laptop, small for the Workbench)
 // which Storybook and the story tests (test/stories.test.tsx) both follow. The theme global
 // (auto, light, dark; the toolbar's 主题) is what the menu would have picked: auto follows the
-// system, so a screenshot taken with `agent-browser set media dark` is dark. Two parameters of a story:
+// system, so a screenshot taken with `agent-browser set media dark` is dark. Parameters of a story:
 //   world  World        what the pretend server holds when the story opens (src/storybook/scenes.ts)
 //   url    InitialEntry  the story is a page: the whole app opened at this address, so that links
 //                        and navigation work as in the browser. Without it the story's own
 //                        component is rendered.
+//   rails  RailSide[]    the columns open beside a Coordinator's Thread (src/storybook/rails.ts); narrow without it.
 
 function Routed({ url, Story }: { url: InitialEntry | undefined; Story: ComponentType }) {
   const [router] = useState(() => {
@@ -115,7 +118,6 @@ const preview: Preview = {
     answerDrafts.clearAll();
     annotationDrafts.clear();
     flagReports.clear();
-    window.localStorage.removeItem(ANNOTATION_PANEL_KEY);
     permissionAsks.clear();
     panelClock.clear();
     userClock.reset();
@@ -134,10 +136,11 @@ const preview: Preview = {
     // remembered layout writes it in its own beforeEach, which runs after this one.
     window.localStorage.removeItem(LAYOUT_KEY);
     window.localStorage.removeItem(VIEW_SETTINGS_KEY);
-    window.localStorage.removeItem(COORDINATOR_LIST_KEY);
+    window.localStorage.removeItem(RAILS_KEY);
+    if (parameters.rails) keepOpen(...(parameters.rails as RailSide[]));
     window.localStorage.removeItem(CMD_BAR_KEY);
-    window.localStorage.removeItem(DECK_WAITS_KEY);
-    window.localStorage.removeItem(DECK_COORDINATORS_KEY);
+    window.localStorage.removeItem(SIDEBAR_KEY);
+    window.localStorage.removeItem(RECENT_KEY);
     // And the next-item line a story before closed on a Coordinator for an hour.
     window.localStorage.removeItem(NEXT_DISMISSED_KEY);
     // And the theme a story before picked in the menu.
@@ -169,7 +172,13 @@ const preview: Preview = {
         <QueryClientProvider client={queryClient}>
           {/* Auto reads what this browser kept, which a story may write in its own beforeEach. */}
           <ThemeProvider key={theme} initial={theme === 'auto' ? undefined : theme}>
-            <Routed url={parameters.url as InitialEntry | undefined} Story={Story} />
+            <UndoDuration value={parameters.shelfUndoMs ?? 5000}>
+              <SidebarTimer value={parameters.sidebarTimer ?? later}>
+                <SwitcherTimer value={parameters.switcherTimer ?? later}>
+                  <Routed url={parameters.url as InitialEntry | undefined} Story={Story} />
+                </SwitcherTimer>
+              </SidebarTimer>
+            </UndoDuration>
           </ThemeProvider>
         </QueryClientProvider>
       );

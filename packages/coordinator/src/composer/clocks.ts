@@ -15,8 +15,11 @@ import {
   worktreeRecycledText,
   worktreeRestoreFailedText,
 } from '@vibench/prompts';
+import { and, eq, inArray, lt, sql } from 'drizzle-orm';
+import { visibleToRouter } from '../entries.ts';
 import { entryId } from '../entry-id.ts';
-import type { EntryRow } from '../schema.ts';
+import type { Tx } from '../host.ts';
+import { crdEntries, type EntryRow } from '../schema.ts';
 import type { ClockRecordContent, WorkerStalledContent } from '../types.ts';
 
 // The records the clocks write (kb/plans/coordinator/clocks-and-recovery.md「四种系统记录」, 10b) as the
@@ -38,8 +41,38 @@ export function backgroundInput(tasks: unknown, at: string) {
   };
 }
 
+/** A full check, including a later read, sees only successful mutes before its own entry. Zero cancels a mute. */
+function previousMutes(tx: Tx | undefined, entry: EntryRow, items: { id: string }[]) {
+  const history = new Map<string, { count: number; reason: string }>();
+  if (!tx) return history;
+  const e = crdEntries;
+  const id = sql<string>`json_extract(${e.content}, '$.args.id')`;
+  const calls = tx
+    .select({ id, reason: sql<string>`json_extract(${e.content}, '$.args.reason')` })
+    .from(e)
+    .where(
+      and(
+        eq(e.coordinatorId, entry.coordinatorId),
+        eq(e.kind, 'router.call'),
+        lt(e.seq, entry.seq),
+        eq(e.rejected, false),
+        sql`json_extract(${e.content}, '$.tool') = 'mute_check'`,
+        sql`json_extract(${e.content}, '$.args.minutes') > 0`,
+        inArray(
+          id,
+          items.map((item) => item.id),
+        ),
+        visibleToRouter(),
+      ),
+    )
+    .orderBy(e.seq)
+    .all();
+  for (const { id, reason } of calls) history.set(id, { count: (history.get(id)?.count ?? 0) + 1, reason });
+  return history;
+}
+
 /** A clock's record's text; null: the entry is no clock's record. */
-export function clockRecordText(entry: EntryRow): string | null {
+export function clockRecordText(entry: EntryRow, tx?: Tx): string | null {
   if (entry.kind !== 'system.event') return null;
   const content = entry.content as unknown as ClockRecordContent;
   switch (content.event) {
@@ -63,18 +96,26 @@ export function clockRecordText(entry: EntryRow): string | null {
       return workerIdleText({ ...content, lastedMs: lasted(entry, content.since) });
     case 'quiet':
       return quietText(content);
-    case 'task_check':
-      return taskCheckText(content.tasks.map((task) => ({ ...task, lastedMs: lasted(entry, task.since) })));
-    case 'flag_check':
+    case 'task_check': {
+      const mutes = previousMutes(tx, entry, content.tasks);
+      return taskCheckText(
+        content.tasks.map((task) => ({ ...task, mute: mutes.get(task.id), lastedMs: lasted(entry, task.since) })),
+      );
+    }
+    case 'flag_check': {
+      const mutes = previousMutes(tx, entry, content.flags);
       return flagCheckText({
         everyMs: content.everyMs,
-        flags: content.flags.map(({ id, openedAt, updatedAt, finished }) => ({
+        flags: content.flags.map(({ id, openedAt, updatedAt, finished, attention }) => ({
           id,
+          mute: mutes.get(id),
+          attention,
           openMs: lasted(entry, openedAt),
           updatedMs: updatedAt === openedAt ? null : lasted(entry, updatedAt),
           finished,
         })),
       });
+    }
     case 'file_check':
       return fileCheckText({
         everyMs: content.everyMs,

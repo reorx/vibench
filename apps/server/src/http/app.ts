@@ -7,7 +7,7 @@ import { CHALLENGE_TTL_MS } from '../auth/challenges.ts';
 import type { CoordinatorNotices } from '../domain/coordinator-notices.ts';
 import type { PageAlerts } from '../domain/page-alerts.ts';
 import type { PushOwner, PushService } from '../domain/push.ts';
-import { pushRenameBody, pushSubscribeBody } from './schemas.ts';
+import { pushNoticesBody, pushNoticeOpenedBody, pushRenameBody, pushSubscribeBody } from './schemas.ts';
 import { CUSTOM_SOUND_LIMITS } from '@vibench/connection/notification-sounds';
 import type { CliClientService } from '../auth/cli-clients.ts';
 import { cliApproveBody, cliPollBody, cliRequestBody, cliUpdateBody } from './schemas.ts';
@@ -43,6 +43,8 @@ import type { HostPairingState } from '../relay/host.ts';
 import { passkeyLinkBody, passkeyRegisterBody, passkeyRenameBody, webAuthnBody } from './schemas.ts';
 import type { FollowUpAgentSettingsService } from '../domain/follow-up-agent-settings.ts';
 import type { AppearanceSettingsService } from '../domain/appearance.ts';
+import type { ListLayoutService } from '../domain/list-layout.ts';
+import type { StartSettingsService } from '../domain/start-settings.ts';
 import type { NotificationSettingsService } from '../domain/notification-settings.ts';
 import type { NotificationSoundsService } from '../domain/notification-sounds.ts';
 import type { SetupGuideService } from '../domain/setup-guide/service.ts';
@@ -91,6 +93,8 @@ import {
   deckPlannedBody,
   deckStateBody,
   deckStartBody,
+  saveDeckLayoutBody,
+  startSettingsBody,
 } from './schemas.ts';
 import { getConnInfo } from '@hono/node-server/conninfo';
 import type { IncomingMessage } from 'node:http';
@@ -204,6 +208,7 @@ import {
   coordinatorCardsQuery,
   coordinatorQuestionGroupParam,
   coordinatorGroupAnswerBody,
+  coordinatorGroupCancelBody,
   coordinatorPresenceBody,
   coordinatorRouterInterruptBody,
   coordinatorRouterModelBody,
@@ -213,6 +218,12 @@ import {
   coordinatorSearchBody,
   coordinatorThreadQuery,
   coordinatorOverviewQuery,
+  autopilotDayBody,
+  deputyPreferencesBody,
+  deputyPromptBody,
+  deputyPassageBody,
+  deputyAlwaysBody,
+  coordinatorQuestionFeedbackBody,
   coordinatorGuidelinesBody,
   coordinatorSettingsBody,
   coordinatorWorkerItemsQuery,
@@ -229,6 +240,7 @@ import {
   updateProjectBody,
   foldersQuery,
   createFolderBody,
+  patchDeviceBody,
   openFolderDialogBody,
   resumeBody,
   continueBody,
@@ -293,6 +305,8 @@ export interface HttpDeps {
   claudeRuntimeSettings: ClaudeRuntimeSettingsService;
   claudeApiCredentials: ClaudeApiCredentialsService;
   appearanceSettings: AppearanceSettingsService;
+  listLayout: ListLayoutService;
+  startSettings: StartSettingsService;
   notificationSettings: NotificationSettingsService;
   notificationSounds: NotificationSoundsService;
   setupGuide: SetupGuideService;
@@ -677,6 +691,15 @@ export function createHttpApp(deps: HttpDeps): Hono<Env> {
     return c.json(await deps.passkeys.verify(c.get('authenticated'), await readBody(c, webAuthnBody)));
   });
   app.get('/api/push', (c) => c.json(deps.push.settings(c.get('user').id)));
+  app.post('/api/push/notices', async (c) => {
+    const { endpoint } = await readBody(c, pushNoticesBody);
+    return c.json(deps.coordinatorNotices.sentNotices(c.get('user').id, endpoint));
+  });
+  app.post('/api/push/notices/opened', async (c) => {
+    const { endpoint, key } = await readBody(c, pushNoticeOpenedBody);
+    deps.coordinatorNotices.openedOnReturn(c.get('user').id, endpoint, key);
+    return c.body(null, 204);
+  });
   app.post('/api/push/subscriptions', async (c) => {
     const body = await readBody(c, pushSubscribeBody);
     // A new endpoint is a new receiver that outlives the login (decision 46); new keys for one this
@@ -813,8 +836,8 @@ export function createHttpApp(deps: HttpDeps): Hono<Env> {
     return c.json(deps.pairing.createCode(body.name), 201);
   });
   app.patch('/api/devices/:id', async (c) => {
-    const body = await readBody(c, z.object({ sshTarget: z.string().max(300).nullable() }));
-    return c.json({ device: await devices.setSshTarget(c.req.param('id'), body.sshTarget) });
+    const body = await readBody(c, patchDeviceBody);
+    return c.json({ device: await devices.patch(c.req.param('id'), body) });
   });
   app.delete('/api/devices/:id', async (c) => {
     await devices.remove(c.req.param('id'));
@@ -947,12 +970,18 @@ export function createHttpApp(deps: HttpDeps): Hono<Env> {
   app.get('/api/deck/coordinators', (c) => {
     const query = parse(deckScopeQuery, c.req.query());
     const deck = deckCoordinators(deps.db, query, deps.now(), failureCap, c.get('user').id);
-    if (humanWeb(c)) deck.rows = deck.rows.map((row) => confirmations.withCount(row));
+    if (humanWeb(c)) deck.rows = deck.rows.map((row) => confirmations.onDeck(row));
     return c.json(deck);
   });
   app.get('/api/deck/attention', (c) =>
     c.json(deckAttention(deps.db, parse(deckScopeQuery, c.req.query()), deps.now())),
   );
+  // The account's pinned Coordinators and the order of its Projects; every save is pushed as deck.layout.updated.
+  app.get('/api/deck/layout', (c) => c.json(deps.listLayout.get(c.get('user').id)));
+  app.put('/api/deck/layout', async (c) => {
+    const input = await readBody(c, saveDeckLayoutBody);
+    return c.json(deps.listLayout.save(c.get('user').id, input));
+  });
   app.get('/api/deck/issue-events', (c) =>
     c.json(deckIssueEvents(deps.db, parse(deckScopeQuery, c.req.query()), deps.now())),
   );
@@ -990,6 +1019,12 @@ export function createHttpApp(deps: HttpDeps): Hono<Env> {
     const input = await readBody(c, deckStateBody);
     return c.json(writeDeckIssue((tx) => setDeckState(tx, id, input, deps.now(), sessions.isAdmitting)));
   });
+  app.get('/api/deck/start-settings', (c) => c.json(deps.startSettings.get(c.get('user').id)));
+  app.put('/api/deck/start-settings', async (c) => {
+    const settings = await readBody(c, startSettingsBody);
+    return c.json(deps.startSettings.save(c.get('user').id, settings));
+  });
+
   app.post('/api/deck/start', async (c) => {
     const input = await readBody(c, deckStartBody);
     return c.json(await deps.coordinator.startDeck(input, c.get('user').id), 201);
@@ -1070,9 +1105,50 @@ export function createHttpApp(deps: HttpDeps): Hono<Env> {
     const group = parse(coordinatorQuestionGroupParam, c.req.param('group'));
     return c.json(deps.coordinator.questionGroup(c.req.param('id'), group));
   });
+  app.post('/api/coordinators/:id/questions/:group/look', (c) => {
+    const group = parse(coordinatorQuestionGroupParam, c.req.param('group'));
+    return c.json(deps.coordinator.lookAtQuestions(c.req.param('id'), group));
+  });
+  app.post('/api/coordinators/:id/questions/:n/shown', (c) => {
+    const n = parse(coordinatorQuestionGroupParam, c.req.param('n'));
+    return c.json(deps.coordinator.showQuestion(c.req.param('id'), n));
+  });
+  app.patch('/api/coordinators/:id/questions/:n/feedback', async (c) => {
+    const n = parse(coordinatorQuestionGroupParam, c.req.param('n'));
+    const input = await readBody(c, coordinatorQuestionFeedbackBody);
+    return c.json(deps.coordinator.setQuestionFeedback(c.req.param('id'), n, input));
+  });
   app.get('/api/coordinators/:id/cards', (c) => {
     const { kind } = parse(coordinatorCardsQuery, c.req.query());
     return c.json(deps.coordinator.cards(c.req.param('id'), kind));
+  });
+  app.get('/api/autopilot', (c) => c.json(deps.coordinator.autopilot()));
+  app.put('/api/autopilot/day', async (c) => {
+    const input = await readBody(c, autopilotDayBody);
+    return c.json(deps.coordinator.setAutopilotDay(input));
+  });
+  app.put('/api/autopilot/preferences', async (c) => {
+    const input = await readBody(c, deputyPreferencesBody);
+    return c.json(deps.coordinator.setDeputyPreferences(input));
+  });
+  app.get('/api/autopilot/prompt', (c) => c.json(deps.coordinator.deputyPrompt()));
+  app.put('/api/autopilot/prompt', async (c) => {
+    const input = await readBody(c, deputyPromptBody);
+    return c.json(deps.coordinator.setDeputyPrompt(input));
+  });
+  app.put('/api/autopilot/always', async (c) => {
+    const input = await readBody(c, deputyAlwaysBody);
+    return c.json(deps.coordinator.setDeputyAlways(input));
+  });
+  app.get('/api/autopilot/accuracy', (c) => c.json(deps.coordinator.deputyAccuracy()));
+  app.post('/api/autopilot/preferences/passages', async (c) => {
+    const input = await readBody(c, deputyPassageBody);
+    return c.json(deps.coordinator.addDeputyPassage(input));
+  });
+  app.delete('/api/autopilot/preferences/passages/:version', (c) => {
+    const version = parse(coordinatorQuestionGroupParam, c.req.param('version'));
+    deps.coordinator.removeDeputyPassage(version);
+    return c.body(null, 204);
   });
   app.patch('/api/coordinators/:id', async (c) => {
     const input = await readBody(c, coordinatorSettingsBody);
@@ -1107,6 +1183,11 @@ export function createHttpApp(deps: HttpDeps): Hono<Env> {
   app.post('/api/coordinators/:id/reopen', async (c) => {
     await readBody(c, coordinatorLifecycleBody);
     return c.json(await deps.coordinator.reopen(c.req.param('id'), c.get('user').id));
+  });
+  app.post('/api/coordinators/:id/question-groups/:group/cancel', async (c) => {
+    const group = parse(coordinatorQuestionGroupParam, c.req.param('group'));
+    const input = await readBody(c, coordinatorGroupCancelBody);
+    return c.json(deps.coordinator.cancelQuestions(c.req.param('id'), group, input));
   });
   app.post('/api/coordinators/:id/question-groups/:group/answer', async (c) => {
     const group = parse(coordinatorQuestionGroupParam, c.req.param('group'));
@@ -1182,7 +1263,7 @@ export function createHttpApp(deps: HttpDeps): Hono<Env> {
   });
   app.post('/api/coordinators/:id/search', async (c) => {
     const input = await readBody(c, coordinatorSearchBody);
-    return c.json(deps.coordinator.search(c.req.param('id'), input));
+    return c.json(await deps.coordinator.search(c.req.param('id'), input));
   });
   app.get('/api/coordinators/:id/blocks/:n', (c) => {
     const n = parse(coordinatorOrdinalParam, c.req.param('n'));
@@ -1753,7 +1834,9 @@ export function createHttpApp(deps: HttpDeps): Hono<Env> {
     let subscribed = new Set(parse(streamQuerySessionIds, c.req.queries('sessionId') ?? []));
     const streamId = randomUUID();
     // The content of a session is only sent to clients that are looking at it.
-    const wanted = (event: WebEvent) => !event.type.startsWith('session.item.') || subscribed.has(sessionIdOf(event));
+    const wanted = (event: WebEvent) =>
+      !event.type.startsWith('session.item.') ||
+      (subscribed.has(sessionIdOf(event)) && !deps.coordinator.blindSession(sessionIdOf(event)));
 
     const body = createEventStream({
       ready: { type: 'ready', versions, streamId } satisfies PushEvent,

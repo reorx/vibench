@@ -1,17 +1,18 @@
 import { lazy, Suspense, useState, type ComponentType, type ReactNode } from 'react';
 import { PageLoading, type PageLoadingWidth } from './PageLoading.tsx';
-import { Navigate, type RouteObject, useLocation } from 'react-router';
+import { Navigate, Outlet, type RouteObject, useLocation } from 'react-router';
 import { CoordinatorFrame, usePhone } from '@/features/coordinator/CoordinatorFrame.tsx';
-import { deckEntry } from '@/lib/deck-shell.ts';
 import { LoginPage } from '@/pages/LoginPage.tsx';
 import { NotFoundPage } from '@/pages/NotFoundPage.tsx';
 import { ProjectsPage } from '@/pages/ProjectsPage.tsx';
 import { legacyRoutes, signalBox } from './legacy-routes.ts';
 import { AppLayout, CoordinatorLayout, SignalBoxLayout } from './AppLayout.tsx';
 import { coordinatorLoader, shouldRevalidate } from './coordinator-switch.ts';
-import { coordinatorCode, deckCode, pageCode, type PageCode } from './first-reads.ts';
+import { KeptCoordinators } from '@/pages/CoordinatorPages.tsx';
+import { deckCode, pageCode, type PageCode, phoneCode, sidebarCode } from './first-reads.ts';
 import { paths } from './paths.ts';
 import { CoordinatorLoading } from '@/features/coordinator/CoordinatorLoading.tsx';
+import { MainLayout, PhoneSpace, SidebarSpace } from '@/features/sidebar/MainLayout.tsx';
 import { SetupOpens } from '@/features/setup-guide/SetupOpens.tsx';
 
 const HomePage = lazyPage(
@@ -86,14 +87,12 @@ const WorkbenchPage = lazyPage(
   'full',
 );
 
-const coordinatorPage = lazyPages(coordinatorCode, <CoordinatorLoading />);
-const CoordinatorsPage = coordinatorPage('CoordinatorsPage');
 const ContextPage = lazyPages(() => import('@/pages/ContextPage.tsx'), <CoordinatorLoading />)('ContextPage');
-const CoordinatorPage = coordinatorPage('CoordinatorPage');
 const SetupGuidePage = lazyPages(
   () => import('@/features/setup-guide/SetupGuidePage.tsx'),
   <CoordinatorLoading />,
 )('SetupGuidePage');
+const AutopilotPage = lazyPages(() => import('@/pages/AutopilotPage.tsx'), <CoordinatorLoading />)('AutopilotPage');
 const ModelsPage = lazyPages(() => import('@/pages/ModelsPage.tsx'), <CoordinatorLoading />)('ModelsPage');
 const NotificationsPage = lazyPages(() => import('@/pages/NotificationsPage.tsx'), <CoordinatorLoading />)(
   'NotificationsPage',
@@ -113,14 +112,34 @@ const HerdrAgentPage = lazyPage(
   'full',
 );
 
+const Sidebar = lazyPages(sidebarCode, <SidebarSpace />)('Sidebar');
+const PhoneShell = lazyPages(phoneCode, <PhoneSpace />)('PhoneShell');
+
+/** The pages with the two lists: beside them on a desktop, one tap away on a phone. */
+function MainPages() {
+  return (
+    <MainLayout sidebar={<Sidebar />} phone={<PhoneShell />}>
+      <KeptCoordinators>
+        <Outlet />
+      </KeptCoordinators>
+    </MainLayout>
+  );
+}
+
+/** `/`: the home page; on a phone the two lists, which are the shell's own. */
 function Entry() {
-  const Home = deckEntry(usePhone(), useLocation().search) === 'deck' ? DeckPage : CoordinatorsPage;
+  const phone = usePhone();
   return (
     <>
       <SetupOpens />
-      <Home />
+      {!phone && <DeckPage />}
     </>
   );
+}
+
+/** `/deck`: the home page of a phone. */
+function PhoneHome() {
+  return usePhone() ? <DeckPage /> : <Bookmark target={paths.home} />;
 }
 
 function Bookmark({ target }: { target: (pathname: string) => string }) {
@@ -131,7 +150,7 @@ function Bookmark({ target }: { target: (pathname: string) => string }) {
 function ProjectEntry() {
   // The old project's status links are the only unambiguous bookmarks at this address.
   if (new URLSearchParams(useLocation().search).has('state')) return <Bookmark target={signalBox} />;
-  return <Entry />;
+  return <DeckPage />;
 }
 
 const shared = [
@@ -188,24 +207,32 @@ export const routes: RouteObject[] = [
         Component: CoordinatorLayout,
         children: [
           ...shared,
-          { index: true, Component: Entry },
-          // One page for both: the settings lie over the list.
-          { path: 'projects', Component: ProjectManagementPage },
-          { path: 'projects/:projectId/settings', Component: ProjectManagementPage },
-          { path: 'projects/:projectId', Component: ProjectEntry },
-          { path: 'coordinators/:coordinatorId/context', Component: ContextPage },
           {
-            path: 'coordinators/:coordinatorId',
-            Component: CoordinatorPage,
-            loader: coordinatorLoader,
-            shouldRevalidate,
-            // The first page of all: its loader does not wait, so this is there for no longer than the router takes.
-            HydrateFallback: () => <CoordinatorFrame>{null}</CoordinatorFrame>,
+            Component: MainPages,
+            children: [
+              { index: true, Component: Entry },
+              { path: 'deck', Component: PhoneHome },
+              // One page for both: the settings lie over the list.
+              { path: 'projects', Component: ProjectManagementPage },
+              { path: 'projects/:projectId/settings', Component: ProjectManagementPage },
+              { path: 'projects/:projectId', Component: ProjectEntry },
+              {
+                path: 'coordinators/:coordinatorId',
+                id: 'coordinator',
+                element: null,
+                loader: coordinatorLoader,
+                shouldRevalidate,
+                // The first page of all: its loader does not wait, so this is there for no longer than the router takes.
+                HydrateFallback: () => <CoordinatorFrame>{null}</CoordinatorFrame>,
+              },
+            ],
           },
+          { path: 'coordinators/:coordinatorId/context', Component: ContextPage },
           { path: 'coordinators/:coordinatorId/report', Component: WorkReportPage },
           { path: 'coordinators/:coordinatorId/report/publish', Component: WorkReportPublishPage },
           { path: 'welcome', Component: SetupGuidePage },
           { path: 'models', Component: ModelsPage },
+          { path: 'autopilot', Component: AutopilotPage },
           { path: 'storage', Component: StoragePage },
           { path: '*', Component: NotFoundPage },
         ],

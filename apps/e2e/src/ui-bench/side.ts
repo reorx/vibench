@@ -56,12 +56,14 @@ export async function checkoutOf(run: Run, asked: string): Promise<string> {
 }
 
 /** `pnpm build` of a checkout, into the run's directory: its own dist/ stays as it is. */
-export async function buildWeb(run: Run, checkout: string, name: string): Promise<string> {
+export async function buildWeb(run: Run, checkout: string, name: string, profiling = false): Promise<string> {
   const out = join(run.root, name);
   const web = join(checkout, 'apps', 'web');
   const vite = join(web, 'node_modules', 'vite', 'bin', 'vite.js');
   if (!existsSync(vite)) throw new Error(`${checkout} 里没有装依赖，先在那里运行 pnpm install`);
-  const args = [vite, 'build', '--outDir', out, '--emptyOutDir', '--logLevel', 'warn'];
+  const args = profiling
+    ? [join(import.meta.dirname, 'profile.ts'), out]
+    : [vite, 'build', '--outDir', out, '--emptyOutDir', '--logLevel', 'warn'];
   await finish(run.spawn(name, process.execPath, args, childEnv({}), web));
   return out;
 }

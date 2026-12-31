@@ -58,7 +58,7 @@ it('the page’s data: what to check, what it was submitted for, where each file
       at: request.at,
       comments: 0,
       reason: null,
-      due: null,
+      deputy: null,
       started: null,
     },
     expect.objectContaining({ n: 2, state: 'waiting' }),
@@ -340,7 +340,6 @@ it('what waits for the user: one item a request, in the order of waiting with th
     ],
     note: 'Then phase one.',
     since: first!.at,
-    due: null,
   });
   const deck = () => deckAttention(db, {}, clock.now()).rows.filter((row) => row.coordinatorId === id);
   // The Deck orders by waiting alone.

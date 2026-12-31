@@ -156,6 +156,26 @@ describe('the notices', () => {
     expect(notices().map((n) => n.event)).toEqual(['review', 'review', 'reply']);
   });
 
+  it.each(['lgtm', 'comment'] as const)('%s postpones the other Coordinator’s Questions too', async (action) => {
+    const t = await reviewWorld({ questionRemindMs: REMIND });
+    const { w, submit, asked } = t;
+    const other = w.create();
+    w.say(other, 'Start');
+    await w.settle();
+    await submit('a.md');
+    asked(['A1-1']);
+    expect(w.call(other, 'ask_user', { questions: [question] }).ok).toBe(true);
+    const reminders = () => w.coordinators.notices.open().filter((n) => n.event === 'question_reminder');
+    await w.tick(REMIND);
+    expect(reminders()[0]?.payload).toMatchObject({ count: 1, files: 1, across: { coordinators: 2 } });
+    await w.tick(MIN);
+    t[action]('A1-1');
+    await w.tick(2 * REMIND - 1);
+    expect(reminders()).toHaveLength(1);
+    await w.tick(1);
+    expect(reminders()[1]?.payload).toMatchObject({ count: 1 });
+  });
+
   it('one reminder for files and Questions, naming the oldest', async () => {
     const t = await reviewWorld({ questionRemindMs: REMIND });
     const { w, id, submit, asked, notices, shelve } = t;

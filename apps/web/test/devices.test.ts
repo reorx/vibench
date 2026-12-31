@@ -1,4 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  proxyPermissionChanges,
+  expectedProxyChanges,
+} from '../../../packages/http/test/fixtures/device-update-proxy.ts';
+import { FakeServer } from '../src/storybook/fake-server.ts';
+import { world } from '../src/storybook/fixtures.ts';
 import type { DeviceAgentQuota, DeviceCheck, PairingStatus, QuotaWindow } from '../src/lib/api/types.ts';
 import {
   AGENT_NAMES,
@@ -28,9 +34,31 @@ import {
   sshTargetPrefill,
   thisMachine,
   upgradeAdvice,
+  canBorrowProxy,
+  upgradeMessage,
   upgradeRefreshAt,
 } from '../src/lib/devices.ts';
 import { at, device } from './support/items.ts';
+
+it('故事中的设备与 Server 一样，重复授权不改变失败原因，取消后可以再借用', async () => {
+  vi.useFakeTimers();
+  try {
+    const failed = device({
+      os: 'linux',
+      autoUpdate: true,
+      online: false,
+      claudeProxy: 'http://127.0.0.1:7890',
+      updateProxyAllowed: true,
+      upgrade: { state: 'incomplete', since: at(0), from: '1.7.1', downloadFailed: 'proxy' },
+    });
+    const { api } = new FakeServer(world({ devices: [failed] }));
+    const changes = proxyPermissionChanges((allowed) => api.setUpdateProxyAllowed(failed.id, allowed));
+    await vi.runAllTimersAsync();
+    expect(await changes).toEqual(expectedProxyChanges);
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 // What the devices page says about a device (PRD 设备管理页, 最近一次已知额度): the name told apart
 // from devices of the same name, the readiness, the upgrade, the agents' accounts and their last known
@@ -95,16 +123,57 @@ describe('升级未完成时怎么办，看这台 Dispatcher 会不会自己升�
   });
 });
 
+describe('设备页和设备列表共用升级原因', () => {
+  const linux = { os: 'linux', arch: 'x64', autoUpdate: true, claudeProxy: 'http://localhost:7890' };
+  it.each([
+    ['linux', 'x64', true],
+    ['linux', 'arm64', true],
+    ['darwin', 'x64', true],
+    ['darwin', 'arm64', false],
+    ['win32', 'x64', false],
+  ] as const)('只在能借用的设备上显示开关 %s-%s', (os, arch, expected) => {
+    expect(canBorrowProxy(device({ ...linux, os, arch }))).toBe(expected);
+    expect(canBorrowProxy(device({ ...linux, os, arch, autoUpdate: false }))).toBe(false);
+    expect(canBorrowProxy(device({ ...linux, os, arch, claudeProxy: 'none' }))).toBe(false);
+  });
+
+  it.each([
+    ['upgrading', null, false, 'normal', '升级中'],
+    ['incomplete', null, false, 'normal', '升级未完成'],
+    ['incomplete', 'direct', false, 'ask', '连不上 GitHub，没下载到新程序'],
+    ['incomplete', 'direct', true, 'timeout', '连不上 GitHub，没下载到新程序'],
+    ['upgrading', 'direct', true, 'borrowing', '升级中'],
+    ['incomplete', 'proxy', true, 'failed', '直连和借用代理都没下载到新程序'],
+  ] as const)('%s %s 允许=%s', (state, downloadFailed, updateProxyAllowed, kind, title) => {
+    const upgrade = { state, downloadFailed, from: '1.7.1', since: at(0) };
+    const message = upgradeMessage(device({ ...linux, upgrade, updateProxyAllowed }));
+    expect(message).toMatchObject({ kind, title });
+    if (downloadFailed && state === 'incomplete') expect(message?.line).toBe('升级未完成 · 连不上 GitHub');
+  });
+
+  it('没有 Claude 代理时只给手动办法', () => {
+    expect(
+      upgradeMessage(
+        device({
+          ...linux,
+          claudeProxy: null,
+          upgrade: { state: 'incomplete', downloadFailed: 'direct', from: '1', since: at(0) },
+        }),
+      )?.kind,
+    ).toBe('unconfigured');
+  });
+});
+
 describe('升级中：10 分钟的边界由页面自己定时读取', () => {
   it('升级中时，在 since 之后 10 分钟再读一次', () => {
     const since = at(0);
-    expect(upgradeRefreshAt({ state: 'upgrading', from: '0.1.0', since })).toBe(
+    expect(upgradeRefreshAt({ state: 'upgrading', from: '0.1.0', downloadFailed: null, since })).toBe(
       Date.parse(since) + UPGRADE_DEADLINE_MS,
     );
   });
 
   it('升级未完成、没有升级：不用定时', () => {
-    expect(upgradeRefreshAt({ state: 'incomplete', from: '0.1.0', since: at(0) })).toBeNull();
+    expect(upgradeRefreshAt({ state: 'incomplete', from: '0.1.0', downloadFailed: null, since: at(0) })).toBeNull();
     expect(upgradeRefreshAt(null)).toBeNull();
   });
 });

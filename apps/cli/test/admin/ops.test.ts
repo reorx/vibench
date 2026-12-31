@@ -218,7 +218,7 @@ describe.concurrent('vibench user', () => {
 describe.concurrent('the Server’s scripts', () => {
 
   test.each([
-    ['REFUSED-FULL', ['你已排队，轮到你时会发邮件。', '查看申请  https://vibench.dev/survey#status']],
+    ['REFUSED-FULL', ['中转已满，这次没有用掉准入码。请在有效期内稍后再试。手工发放的码请联系发码人。']],
     ['REFUSED-UNKNOWN', ['加入结果未确认。请再提交一次同一枚准入码。']],
   ])('relay join: a refusal prints the Server’s whole message, on its own lines, without the invite (%s)', async (invite, lines) => {
     const host = await installedHost(root(), { running: false, answers: [invite] });

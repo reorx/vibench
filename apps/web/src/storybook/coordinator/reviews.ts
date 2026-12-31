@@ -99,7 +99,7 @@ export function reviewsOf(entries: Entries): CoordinatorReview[] {
         at: entry.at,
         comments: commentsOn(entry, n).count,
         reason: state === 'withdrawn' ? argsOf(entry).reason! : null,
-        due: null,
+        deputy: null,
         started: null,
       };
     });
@@ -136,7 +136,7 @@ export function overviewReviews(entries: Entries, artifacts: readonly Coordinato
   });
 }
 
-export type VerdictRefusal = 'missing' | 'repeated' | 'not_open';
+export type VerdictRefusal = 'missing' | 'repeated' | 'not_open' | 'kind';
 
 /** Mirror checkVerdicts: why these cannot be said now; null when they can. */
 export function verdictRefusal(
@@ -148,8 +148,11 @@ export function verdictRefusal(
   const seen = new Set<number>();
   for (const { artifact, verdict } of review) {
     const file = parseArtifactId(artifact);
-    if (!file?.version || !artifacts.some((each) => each.n === file.n && each.version === file.version))
-      return 'missing';
+    const row = file?.version && artifacts.find((each) => each.n === file.n && each.version === file.version);
+    if (!file || !row) return 'missing';
+    if ((verdict === 'read') !== (row.kind === 'result')) return 'kind';
+    if (verdict === 'read' && artifacts.some((each) => each.n === row.n && each.version > row.version))
+      return 'not_open';
     if (seen.has(file.n)) return 'repeated';
     seen.add(file.n);
     const held = now.get(file.n);

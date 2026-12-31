@@ -7,7 +7,8 @@ export type DeckCoordinatorTarget = NonNullable<NonNullable<Parameters<typeof pa
 export function deckCoordinatorLink(id: string, sourceProjectId: string | null, target?: DeckCoordinatorTarget) {
   return {
     to: paths.coordinator(id, { target }),
-    state: { deck: { projectId: sourceProjectId } },
+    // `fromHome`: a phone goes back to the page this link is on (use-mobile-work.ts).
+    state: { deck: { projectId: sourceProjectId }, fromHome: true },
     onAuxClick: middleLink,
   };
 }

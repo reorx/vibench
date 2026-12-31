@@ -118,6 +118,15 @@ describe('标出的一处是一条意见', () => {
     expect(drafts.get(C, A).marks).toEqual([onPage('a', { shot: picture('new') })]);
   });
 
+  it('原型里和外面的标注一起存，重新打开还能找回每一层', () => {
+    const storage = browser();
+    const { drafts } = open(storage);
+    const anchor = { ...place.anchor, frames: [{ path: [1, 0], words: '', near: '工具条' }] };
+    const both = [onPage('a'), onPage('b', { anchor })];
+    for (const mark of both) drafts.addMark(C, A, mark);
+    expect(open(storage).drafts.get(C, A).marks).toEqual(both);
+  });
+
   it('以前存下的没有标注，照常读；存坏的不要', () => {
     const storage = browser();
     const kept = (marks: unknown) =>

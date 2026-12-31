@@ -1,4 +1,6 @@
 import {
+  btwFirstInput,
+  btwForRouter,
   composePointedMessage,
   composeDeckStart,
   deckIssue,
@@ -55,6 +57,16 @@ const userText = fc.oneof(
     .array(fc.oneof(hostile, fc.string({ unit: 'binary', maxLength: 8 })), { maxLength: 12 })
     .map((parts) => parts.join('')),
 );
+
+it('keeps questions, quoted messages and the side answer verbatim', () => {
+  fc.assert(
+    fc.property(userText, userText, (text, answer) => {
+      expect(btwFirstInput({ text, quote: answer })).toContain(text);
+      expect(btwForRouter({ questions: [text], answer })).toContain(text);
+      expect(btwForRouter({ questions: [text], answer })).toContain(answer);
+    }),
+  );
+});
 
 it('preserves the body and every annotation exactly once, leaving unpointed words untouched', () => {
   const id = fc.integer({ min: 1, max: 9999 });

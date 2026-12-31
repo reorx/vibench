@@ -87,6 +87,19 @@ Coordinator 不会一上来就改代码。需求还没定清楚的事，它会�
 <!-- 事实：内置配置里 Coordinator 默认用 Claude（facts: G2-default） -->
 每个角色用什么模型写在 `~/.agents/coordinator.yaml` 里；如果项目里有 `.agents/coordinator.yaml`，会整份替换它。想换某个角色的模型，或者改文件里写的规矩（Guidelines），不用自己编辑文件，直接跟 Coordinator 说，它会派 Worker 去改。模型在会话开始时定下，改完只影响之后新开的会话。
 
+<!-- 事实：写法是 [agent/]model[:effort]（packages/prompts/src/coordinator/model-text.ts）；Pi 的模型只认 pi/ 开头的写法（preference/resolve.ts）；几家服务商同名时这一条用不上（preference/pi-names.ts 的 ambiguous_provider） -->
+<!-- 事实：斜线后面写 effort 不认，更新时旧写法自动换成冒号（model-text.ts 的 toColon） -->
+模型的写法是 `模型:effort`，需要指定用哪一家时在前面加 `claude/`、`codex/` 或 `agy/`。**用 Pi 的模型必须以 `pi/` 开头**：
+
+| 写法 | 指什么 |
+|---|---|
+| `opus:high` | Claude Code、Codex、Antigravity 里叫 opus 的模型，effort 为 high |
+| `codex/sol:high` | 指定用 Codex 的 sol |
+| `pi/opus:high` | Pi 里的 opus |
+| `pi/anthropic/opus:high` | Pi 里 anthropic 这家服务商的 opus |
+
+Pi 里有几家服务商都提供同一个名字时，要像最后一行那样写上服务商，否则这一条用不上。effort 写在冒号后面，写成 `opus/high` 不认；以前按斜线写的配置在更新时会自动改成冒号，提交进项目的那份记得提交。
+
 <!-- 事实：只管一个 Coordinator 的规矩由它自己记下，不改文件，1.5.0 起（kb/plans/2026-12-24-autopilot/guidelines.md） -->
 只想给眼前这个 Coordinator 定规矩，也直接说，比如「以后这个 Coordinator 里，界面改动先给我看截图」。它会记下来照着做，不改配置文件，别的 Coordinator 不受影响。记下的几条可以在[标题菜单](coordinator-ui.md#顶栏与标题菜单)里查看、修改和去掉。
 

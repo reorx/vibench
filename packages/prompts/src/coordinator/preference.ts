@@ -1,3 +1,7 @@
+export const preferencePassageError =
+  'Give old exactly as it appears in one place. Read deputy_preferences with {} first.';
+export const preferenceLengthError =
+  'Judgement preferences cannot exceed 10,000 characters. Ask the user what to remove first.';
 import { heading } from '../render.ts';
 import { ownGuidelinesSection } from './own-guidelines.ts';
 import { withColon, writtenProvider } from './model-text.ts';
@@ -14,7 +18,7 @@ interface Guidance {
 export function preferenceGuidance(p: Guidance) {
   const errors = p.files.filter((f) => ['invalid', 'unreadable'].includes(f.state));
   return [
-    'Read Preference in read_status. The project .agents/coordinator.yaml replaces the host ~/.agents/coordinator.yaml entirely. Use initial_instructions for paths, schema and models. For this Coordinator alone call set_preference. When the user states a rule for this Coordinator from now on, add it with set_preference guideline, in their own words and language. A wish for this once is not a rule. When they do not say whether a rule holds for this Coordinator alone or for all of them, ask before saving it. For a lasting change open a Worker to edit the file, then call set_preference with reload true. Start a new project file as a complete copy of the global file. Ask if the scope is unclear. Report whether the change was saved.',
+    'Read Preference in read_status. The project .agents/coordinator.yaml replaces the host ~/.agents/coordinator.yaml entirely. Use initial_instructions for paths, schema and models. For this Coordinator alone call set_preference. When asked to remember how the user decides for the deputy, use set_preference deputy_preferences. When the user states a rule for this Coordinator from now on, add it with set_preference guideline, in their own words and language. A wish for this once is not a rule. When they do not say whether a rule holds for this Coordinator alone or for all of them, ask before saving it. For a lasting change open a Worker to edit the file, then call set_preference with reload true. Start a new project file as a complete copy of the global file. Ask if the scope is unclear. Report whether the change was saved.',
     ...(p.broadcast
       ? [
           'The active preference is a ' +
@@ -50,11 +54,13 @@ export const preferenceFields = {
   worker: 'Default model list for Workers.',
   roles: 'Patch existing roles by name or add a role with a name and description.',
   deputy: 'Model list of the deputy, which answers Questions in the user’s place while autopilot is on.',
+  deputy_preferences:
+    'Only at the user’s request, edit one passage of host-wide judgement preferences, then tell them what changed. Read first with {}. Append new verbatim including separators, or give an exact unique old and its replacement new (empty to delete). Update existing advice in place. Use only the user’s own decisions, answers or corrections, never proxy answers. Say when recommendations do not fit, exceptions, what need not be asked and what to leave to them. Name the project if specific. Use guideline for how to work.',
   guideline:
     "Add, change or remove one line of the user's own guidelines for this Coordinator. Without n, text is a new line at the end. With n, it replaces line n, and an empty text removes line n.",
 };
 export const setDescription =
-  "Pass reload:true alone to reread both files, discarding session changes and preserving start choices and the user's own guidelines. Otherwise patch settings for this Coordinator only. Roles merge by name. New roles need a description. guideline is one line of the user's own guidelines, which come before the guidelines of the file. To set aside a line of the file, add one that says so. quota_alerts and worktrees are set only in the file.";
+  "Pass reload:true alone to reread both files, discarding session changes and preserving start choices and the user's own guidelines. Otherwise patch settings for this Coordinator only, except deputy_preferences which applies across the host. Roles merge by name. New roles need a description. guideline is one line of the user's own guidelines, which come before the guidelines of the file. To set aside a line of the file, add one that says so. quota_alerts and worktrees are set only in the file.";
 export function initialInstructions(p: Guidance, catalog: ModelCatalog, agents: readonly string[]) {
   // Without Pi on the device not a word of it.
   const pi = !!catalog.pi;
@@ -67,7 +73,7 @@ export function initialInstructions(p: Guidance, catalog: ModelCatalog, agents: 
         : '') +
       '. Coordinator agents: ' +
       agents.filter((agent) => pi || agent !== 'pi').join(', ') +
-      '. The coordinator key in the file corresponds to router in set_preference. read_project allows project inspection, notify lets Workers wake you mid-turn with notify_router, worker_messages lets Workers message each other. In the file only, context_limit sets the automatic Router session switch threshold in tokens (integer, 1000 to 10000000), work_hours lists the user’s working hours, the same every day by the clock of the Vibench host (default ["09:00-13:00", "15:00-23:00"], [] for none), and checks sets the checks of unfinished Tasks, open Flags and files for the user: task_after, how long a Task goes without anyone on it before you are told (default 20m), flag_every, how much working time passes between two looks at the Flags (default 3h, 1h to 24h), file_every, how much between two looks at the files the user has not opened (default 1h, 15m to 24h), mute_task_max and mute_flag_max, the longest mute_check may last (defaults 24h and 7d). Write the spans as a number and m, h or d. quota_alerts lists rules of agent (claude, codex or agy), below (a whole number, 1 to 99) and instructions (at most 2000 characters): when less than below percent of a 7-day quota of that agent is left, you are given the instructions, once until the quota resets. worktrees sets recycle_after, how long a git worktree nobody uses stays before the system recycles it, when it is merged and clean (default 7d, 1h to 90d). Change work_hours, checks, quota_alerts and worktrees only as the user asks. roles replaces all roles. Each needs a unique name and description. instructions go to the Worker. read_only limits editing (instructions only on ' +
+      '. The coordinator key in the file corresponds to router in set_preference. read_project allows project inspection, notify lets Workers wake you mid-turn with notify_router, worker_messages lets Workers message each other. In the file only, context_limit sets the automatic Router session switch threshold in tokens (integer, 1000 to 10000000), work_hours lists the user’s working hours, the same every day by the clock of the Vibench host (default ["09:00-13:00", "15:00-23:00"], [] for none), and checks sets the checks of unfinished Tasks, open Flags and files for the user: task_after, how long a Task goes without anyone on it before you are told (default 20m), flag_every, how much working time passes between two looks at the Flags (default 3h, 1h to 24h), file_every, how much between two looks at the files the user has not opened (default 1h, 15m to 24h), mute_task_max and mute_flag_max, the longest mute_check may last (defaults 24h and 7d). Write the spans as a number and m, h or d. quota_alerts lists rules of agent (claude, codex or agy), below (a whole number, 1 to 99) and instructions (at most 2000 characters): when less than below percent of a 7-day quota of that agent is left, you are given the instructions, once until the quota resets. worktrees sets recycle_after, the idle time before a reminder or recycling a clean merged worktree even if occupied or never used by a Worker (default 7d, 1h to 90d). Change work_hours, checks, quota_alerts and worktrees only as the user asks. roles replaces all roles. Each needs a unique name and description. instructions go to the Worker. read_only limits editing (instructions only on ' +
       (pi ? 'Codex, Antigravity and Pi' : 'Codex and Antigravity') +
       '), can_write_tasks enables Task creation, independent_check excludes implementers, full_context includes Thread history. guidelines is free text for the Router.',
     'Example:\ncoordinator: {models: [sonnet], read_project: true, notify: false, worker_messages: true}\nworker: {models: [sonnet]}\nroles: [{name: scout, description: Inspect, read_only: true}]\nguidelines: Ask before deployment.',
@@ -151,7 +157,8 @@ export function modelList(catalog: ModelCatalog) {
   const { pi } = catalog;
   if (pi)
     lines.push(
-      '- pi (only when the user or the configuration names it, as pi/…): ' +
+      '- pi (only when the user or the configuration names it, as pi/…; it runs on its own login, so a quota alert for ' +
+        'another agent does not limit it unless the alert says so): ' +
         names(pi.models) +
         (pi.more ? `, and ${pi.more} more` : ''),
     );
@@ -186,7 +193,10 @@ export function preferenceText(p: PreferenceView, options: { models?: boolean } 
     'Worker roles:',
     roleList(p.roles, options) || 'None.',
     ...(options.models && p.quotaAlerts?.length
-      ? ['Quota alerts (follow one only once its alert reaches you):', ...p.quotaAlerts.map(quotaAlertRule)]
+      ? [
+          'Quota alerts (follow one only once its alert reaches you; each covers only its own agent, not the same models run by another agent):',
+          ...p.quotaAlerts.map(quotaAlertRule),
+        ]
       : []),
   ].join('\n');
 }

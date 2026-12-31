@@ -4,7 +4,7 @@ import { type WorktreeRefusal, worktreeRefusalText } from './worktree.ts';
 const messages = {
   coordinator_closed: 'Coordinator is not open. Stop making calls here.',
   invalid_name:
-    'Invalid worker name. Use at most 32 lowercase letters, digits or hyphens, starting with a letter and ending with a letter or digit. Avoid reserved names (user, router, system, deputy) and a single letter followed only by digits.',
+    'Invalid worker name. Use at most 32 lowercase letters, digits or hyphens, starting with a letter and ending with a letter or digit. Avoid reserved names (user, router, system, deputy, btw) and a single letter followed only by digits.',
   duplicate_name:
     'Worker names are permanent. Archiving a Worker does not free its name. Choose a new name and call open_worker now without asking the user.',
   empty_brief: 'Supply a non-blank initial message and call open_worker again.',

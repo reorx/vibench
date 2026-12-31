@@ -1,3 +1,4 @@
+import { configureAdvisor } from './support/advisor.ts';
 import { expect, it } from '@vibench/test-kit';
 import { updateCoordinator } from '../src/store.ts';
 import { currentSession } from '../src/workers/sessions.ts';
@@ -63,6 +64,7 @@ it('keeps the advisor tool and instructions together across restart and replacem
   const w = await seam();
   for (const enabled of [false, true]) {
     const id = w.create({ features: { notify_router: enabled } });
+    configureAdvisor(w, id);
     const first = await start(w, id, 'guide');
     w.restart();
     await w.settle();

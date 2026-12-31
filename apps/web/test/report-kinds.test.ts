@@ -20,7 +20,7 @@ const review = (state: CoordinatorReview['state'], fields: Partial<CoordinatorRe
   at: clock(20, 19),
   comments: 0,
   reason: null,
-  due: null,
+  deputy: null,
   started: null,
   ...fields,
 });
@@ -74,11 +74,13 @@ describe('类型格：做了没有', () => {
     expect(line(now, review('lgtm'), { list: [before, now] })).toEqual({ words: '你批准的是 A1-1', entry: 200 });
   });
 
-  it('结果：LGTM 以后也只写已经做完', () => {
+  it('结果：已读和过去的 LGTM 显示看过的时间', () => {
     const result = file(1, 'result');
     expect(line(result)!.words).toBe('已经做完');
     expect(line(result, review('waiting'))!.words).toBe('已经做完，等你看');
-    for (const state of ['lgtm', 'comments', 'shelved', 'withdrawn'] as const)
+    for (const state of ['lgtm', 'read'] as const)
+      expect(line(result, review(state))).toEqual({ words: '已经做完，你 20:19 看过', entry: 200 });
+    for (const state of ['comments', 'shelved', 'withdrawn'] as const)
       expect(line(result, review(state))).toEqual({ words: '已经做完', entry: null });
   });
 

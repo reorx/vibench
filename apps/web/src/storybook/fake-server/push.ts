@@ -1,5 +1,7 @@
+import { entryOf } from '@vibench/connection/notice-entry';
+import { API_VERSION } from '@vibench/connection/version';
 import type { ApiClient } from '@/lib/api/client.ts';
-import type { PushSettings, PushSubscriptionView } from '@/lib/api/types.ts';
+import type { CoordinatorPushNotice, PushNoticeEntry, PushSettings, PushSubscriptionView } from '@/lib/api/types.ts';
 import { checkPasskeyName } from '@/lib/passkey.ts';
 import type { NoticeMarks, PushClient } from '@/lib/push-client.ts';
 import { type BrowserSubscriptions, type PushEnvironment, subscribeWith } from '@/lib/push-support.ts';
@@ -49,9 +51,20 @@ export function pushCalls(
   stage: Stage,
 ): Pick<
   ApiClient,
-  'pushSettings' | 'subscribePush' | 'renamePushSubscription' | 'removePushSubscription' | 'testPushSubscription'
+  | 'pushNotices'
+  | 'pushNoticeOpened'
+  | 'pushSettings'
+  | 'subscribePush'
+  | 'renamePushSubscription'
+  | 'removePushSubscription'
+  | 'testPushSubscription'
 > {
   return {
+    pushNotices: (endpoint) => stage.answer('pushNotices', () => ({ notices: sent(stage, endpoint) })),
+    pushNoticeOpened: (endpoint, key) =>
+      stage.answer('pushNoticeOpened', () => {
+        if (sent(stage, endpoint).some((n) => n.key === key)) (pushWorld(stage).opened ??= []).push(key);
+      }),
     pushSettings: () =>
       stage.answer('pushSettings', (): PushSettings => ({ publicKey: PUBLIC_KEY, subscriptions: devices(stage) })),
     subscribePush: (input) => {
@@ -213,6 +226,20 @@ function subscriptionJSON(endpoint: string): PushSubscriptionJSON {
 
 function pushWorld(stage: Stage): PushWorld {
   return (stage.world.push ??= {});
+}
+
+/** What a local subscription keeps for a tap, including host-wide reminders. */
+export function sentNotice(notice: CoordinatorPushNotice): PushNoticeEntry {
+  return {
+    key: notice.noticeId,
+    event: notice.event,
+    entry: entryOf({ hostId: null, apiVersion: API_VERSION, notice }),
+  };
+}
+
+function sent(stage: Stage, endpoint: string) {
+  const device = devices(stage).find((d) => d.endpoint === endpoint);
+  return device ? (pushWorld(stage).notices?.[device.id]?.slice(-100) ?? []) : [];
 }
 
 function devices(stage: Stage): PushSubscriptionView[] {

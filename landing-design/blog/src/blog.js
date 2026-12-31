@@ -40,10 +40,13 @@ if (pictures.length) {
       event.preventDefault();
       const small = link.querySelector('img');
       const box = small.getBoundingClientRect();
-      big.src = small.src;
+      // 手机上另有一张竖图的，放大的也是那一张
+      const tall = link.querySelector('source');
+      const shown = tall && matchMedia(tall.media).matches ? tall : small;
+      big.src = small.currentSrc || small.src;
       big.alt = small.alt;
-      big.width = small.getAttribute('width');
-      big.height = small.getAttribute('height');
+      big.width = shown.getAttribute('width');
+      big.height = shown.getAttribute('height');
       zoom.showModal();
       // 点在图的哪里，放大后就停在哪里；用键盘打开时停在左上角
       const byPointer = event.detail > 0;

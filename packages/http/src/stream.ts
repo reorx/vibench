@@ -5,7 +5,7 @@ import type { Appearance } from './appearance.ts';
 import type { ClaudeApiCredentialsView } from './claude-api.ts';
 import type { Device } from './common.ts';
 import type { CoordinatorSummary } from './coordinators.ts';
-import type { DeckChangedEvent } from './deck.ts';
+import type { DeckChangedEvent, DeckLayout, StartSettings } from './deck.ts';
 import type { HerdrDeviceView } from './herdr.ts';
 import type { IssueActivity } from './activities.ts';
 import type { Issue } from './issues.ts';
@@ -25,6 +25,9 @@ export type PushEvent =
   | { type: 'appearance.updated'; appearance: Appearance }
   /** Which notices the account wants and with what sound, after every save; only to this account's connections. */
   | { type: 'notification_settings.updated'; preferences: NotificationPreferences }
+  /** Pinned Coordinators and the order of Projects, after every save; only to this account's connections. */
+  | { type: 'deck.layout.updated'; layout: DeckLayout }
+  | { type: 'deck.start_settings.updated'; settings: StartSettings }
   | { type: 'claude_api.updated'; credentials: ClaudeApiCredentialsView }
   /** Something 设置向导 depends on changed: GET /api/setup-guide again. */
   | { type: 'setup_guide.updated' }
@@ -48,6 +51,7 @@ export type PushEvent =
   /** Issue activity changes go to every connection, without a session subscription. */
   | { type: 'issue.activity.updated'; issueId: string; activity: IssueActivity }
   | { type: 'session.updated'; session: Session }
+  | { type: 'autopilot.updated' }
   | CoordinatorUpdatedEvent
   /**
    * A Coordinator's notice is due now: what its Web Push says, word for word. Sent once, on every connection of the

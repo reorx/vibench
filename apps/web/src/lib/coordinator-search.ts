@@ -6,7 +6,7 @@ import type {
   CoordinatorSearchScope,
 } from './api/types.ts';
 import { mineNote, myMessages } from './coordinator-my-messages.ts';
-import { handledWords } from './coordinator-flags.ts';
+import { handledWords, shelfWords } from './coordinator-flags.ts';
 import { verdictWords } from './coordinator-reviews.ts';
 import { answerRange } from './coordinator-question.ts';
 import { isCancelled, TAGGED_CALLS, type ThreadEntry, type ThreadItem } from './coordinator-thread.ts';
@@ -258,7 +258,7 @@ const called = (name: string) => (name === 'router' ? 'Coordinator' : name === '
 
 /** The Worker the user's words went straight to, from the Router's input. */
 const sentTo = (hit: CoordinatorSearchHit) =>
-  hit.kind === 'user.message' && !hit.viaSession && hit.to !== null && hit.to !== 'router' ? hit.to : null;
+  hit.kind === 'user.message' && !hit.viaSession && !hit.btw && hit.to !== null && hit.to !== 'router' ? hit.to : null;
 
 /** The first line of a result: who, and what it is. */
 export function hitLine(hit: CoordinatorSearchHit): { who: string; what: string } {
@@ -268,6 +268,7 @@ export function hitLine(hit: CoordinatorSearchHit): { who: string; what: string 
 function whatItIs(hit: CoordinatorSearchHit): string {
   switch (hit.kind) {
     case 'user.message':
+      if (hit.btw) return '顺便问';
       if (hit.viaSession) return `在 ${hit.to} 的会话里说`;
       return sentTo(hit) ? `直接发给 ${hit.to}` : '';
     case 'user.answer':
@@ -275,6 +276,7 @@ function whatItIs(hit: CoordinatorSearchHit): string {
     case 'router.turn_end':
       return '回复';
     case 'worker.turn_end':
+      if (hit.btw) return '回答你顺便问的';
       return hit.viaSession ? '在会话里回复你' : `交回 ${idRange(hit.links, 'T')}`;
     case 'worker.message':
       return `发给 ${called(hit.to ?? 'router')}`;
@@ -296,6 +298,7 @@ export function pointedAt(hit: CoordinatorSearchHit): { reply: string | null; re
   const dealt = new Set(review.map(({ artifact }) => artifact));
   const commented = links.filter((link) => /^A\d+-\d+$/.test(link) && !dealt.has(link));
   const words = [
+    ...(hit.shelved ? [shelfWords(hit.shelved)] : []),
     ...(hit.handled ? [handledWords(hit.handled)] : []),
     ...review.map(verdictWords),
     ...(commented.length > 0 ? [`给 ${commented.join('、')} 提了意见`] : []),
@@ -327,7 +330,7 @@ export function hitNote(hit: CoordinatorSearchHit, scope: CoordinatorSearchScope
   const pointed = { reply, reviewed: hit.text === '' && hit.files === 0 ? null : reviewed };
   if (scope !== 'mine') return mineNote({ range: null, files: hit.files, to: null, ...pointed });
   const range = hit.kind === 'user.answer' ? answerRange(hit.links) || null : null;
-  const note = mineNote({ range, files: hit.files, to: sentTo(hit), ...pointed });
+  const note = mineNote({ btw: hit.btw, range, files: hit.files, to: sentTo(hit), ...pointed });
   return [note, manyPlaces(hit)].filter(Boolean).join(' · ');
 }
 
@@ -348,6 +351,7 @@ const DRAWN_CALLS = new Set([
 
 /** The Thread shows its words where it lands; else one line of them, and the words are shown under it. */
 export function foundWhole(hit: CoordinatorSearchHit): boolean {
+  if (hit.btw) return true;
   if (hit.viaSession) return false;
   if (hit.kind === 'router.call' || hit.kind === 'worker.call') return DRAWN_CALLS.has(hit.tool ?? '');
   return hit.kind !== 'worker.turn_end' && hit.kind !== 'session.text';
@@ -382,6 +386,7 @@ export function foundLanding(
 ): FoundLanding {
   const seq = hit.seq;
   if (seq === null) return foundSession(hit, undefined);
+  if (hit.btw) return foundAside(hit, seq, thread);
   const tagged = hit.kind === 'worker.call' && TAGGED_CALLS.has(hit.tool ?? '');
   if (!hit.viaSession && !tagged) return { entry: seq };
   const entry = thread.entries.find((each) => each.seq === seq);
@@ -408,6 +413,20 @@ export function foundLanding(
   // Past a stretch not read, that talk need not be the one it was said in.
   if (talk !== undefined && !thread.gaps.some((after) => after >= talk && after < seq)) return { entry: talk };
   return session;
+}
+
+/** The card a side question and its answer are drawn in; the session of its Worker while there is none. */
+function foundAside(
+  hit: CoordinatorSearchHit,
+  seq: number,
+  { entries, items }: { entries: readonly ThreadEntry[]; items: readonly ThreadItem[] },
+): FoundLanding {
+  const entry = entries.find((each) => each.seq === seq);
+  if (!entry) return { read: seq };
+  const card = items.find(
+    (item) => item.kind === 'aside' && (item.entry.seq === seq || item.asked.some((each) => each.seq === seq)),
+  );
+  return card ? { entry: seq } : foundSession(hit, entry);
 }
 
 /** The Worker's session a result was said in, by the entry it is. */

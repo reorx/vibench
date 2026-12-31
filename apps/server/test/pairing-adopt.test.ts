@@ -188,6 +188,12 @@ describe('领养已有的设备（live 的共享密钥设备）', () => {
 });
 
 describe('owner socket 的 server_status', () => {
+  it('worktree scans go only to the running owner, with an explicit choice to apply', async () => {
+    const { dir } = await owned();
+    for (const apply of [false, true]) expect(await owner(dir, { command: 'worktree_scan', apply })).toEqual([]);
+    expect(await refused(owner(dir, { command: 'worktree_scan' }))).toBe('invalid_message');
+  });
+
   it('permission_check refuses offline and queries the local device online', async () => {
     const { server, dir } = await owned({});
     expect(await refused(owner(dir, { command: 'permission_check' }))).toBe('dispatcher_offline');

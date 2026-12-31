@@ -51,8 +51,8 @@ async function open(address: string) {
 
 const button = (name: string | RegExp) => body.findByRole('button', { name }, LONG);
 const press = async (name: string | RegExp) => userEvent.click(await button(name));
-const viewer = () => document.querySelector('.rv-viewer');
-const frame = () => document.querySelector<HTMLIFrameElement>('.file iframe')!;
+const viewer = () => document.querySelector<HTMLElement>('.rv-viewer');
+const frame = () => document.querySelector<HTMLIFrameElement>('.file iframe:not([hidden] *)')!;
 const scroller = () => document.querySelector<HTMLElement>('.rv-desk-scroll')!;
 const look = () => document.querySelector('.rv-desk')?.getAttribute('data-look');
 const looks = (as: string) => waitFor(() => expect(look()).toBe(as), LONG);
@@ -109,7 +109,8 @@ test('按 Esc 先退出「电脑宽度」，再按才关查看器；从里面去
 
   await press('按电脑宽度看');
   await looks('all');
-  await press(/写意见|条意见/);
+  // The page under it, out of reach, has a button of that name too.
+  await userEvent.click(within(viewer()!).getByRole('button', { name: /写意见|条意见/ }));
   await press('在 Thread 里看');
   await waitFor(() => expect(viewer()).toBeNull(), LONG);
   const { state } = router.state.location;

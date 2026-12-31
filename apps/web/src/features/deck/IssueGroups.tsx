@@ -1,10 +1,12 @@
-import { ChevronRight, Flag, Search, X } from 'lucide-react';
+import { Check, ChevronRight, Circle, CircleCheck, CircleDot, Plus, Search, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useEntryState } from '@/app/entry-memory.ts';
 import { useDeckDraft, useDeckIssues } from '@/app/queries.ts';
+import { usePhone } from '@/features/coordinator/CoordinatorFrame.tsx';
+import { HoverTip } from '@/features/coordinator/HoverTip.tsx';
 import type { DeckIssueRow } from '@/lib/api/types.ts';
 import { type IssueFilter, settleFilter, typeFilter } from '@/lib/deck-issue-filter.ts';
-import { drawerEscape, issueGroups, issueTag, openGroups, planLabel, rowMeta } from '@/lib/deck-issues.ts';
+import { drawerEscape, issueGroups, issueTag, openGroups, rowMeta } from '@/lib/deck-issues.ts';
 import { ReadNotice } from './ReadNotice.tsx';
 import { IssueWriteNotice, MoreIssues, useIssueAction } from './IssueAction.tsx';
 import type { IssueGroupsProps } from './sections.ts';
@@ -18,6 +20,7 @@ export function IssueGroups(props: IssueGroupsProps) {
   // Everything below goes by the words of the rows on the screen, not by the ones being read.
   const q = data?.q ?? '';
   const groups = issueGroups(data?.rows ?? []);
+  const phone = usePhone();
   const root = useRef<HTMLElement>(null);
   const consumed = useRef<string | null>(null);
   // Each filter starts with every group open. The folds of the whole list wait under their own name.
@@ -46,8 +49,10 @@ export function IssueGroups(props: IssueGroupsProps) {
 
   return (
     <section ref={root} className="dk-issues" aria-label="Issue" tabIndex={-1}>
-      <h2 className="dk-h">Issue</h2>
-      <FilterInput scope={scope} />
+      <header className="dk-issue-top">
+        <h2>Issue</h2>
+        <FilterInput scope={scope} />
+      </header>
       <ReadNotice query={query} name="Issue 列表" />
       {data && (
         <>
@@ -58,7 +63,14 @@ export function IssueGroups(props: IssueGroupsProps) {
           )}
           {!q && !data.counts.open && !query.error && !query.isPaused && (
             <p className="dk-empty">
-              没有 open 的 Issue。在中间的输入框里写一句话，按 <b>⌘↵</b> 记成一个。
+              没有没做完的 Issue。在上面写一句话，
+              {phone ? (
+                '点「记成 Issue」就记下一个。'
+              ) : (
+                <>
+                  按 <b>⌘↵</b> 记成一个。
+                </>
+              )}
             </p>
           )}
           {openGroups.map((name) => {
@@ -105,8 +117,8 @@ function FilterInput({ scope }: { scope: string | null }) {
       <input
         ref={input}
         type="text"
-        aria-label="筛选 Issue"
-        placeholder="筛选 Issue：标题或 #编号"
+        aria-label="搜索 Issue"
+        placeholder="搜索 Issue"
         autoComplete="off"
         spellCheck={false}
         value={filter?.text ?? ''}
@@ -114,7 +126,7 @@ function FilterInput({ scope }: { scope: string | null }) {
         onCompositionStart={() => setComposing(true)}
         onCompositionEnd={() => setComposing(false)}
         onKeyDown={(e) => {
-          // With nothing to clear, Esc still folds a raised column.
+          // With nothing to clear, Esc is not for it.
           if (!filter || !drawerEscape(e.nativeEvent)) return;
           e.preventDefault();
           slot.set(undefined);
@@ -123,8 +135,8 @@ function FilterInput({ scope }: { scope: string | null }) {
       {filter && (
         <button
           type="button"
-          aria-label="清除筛选"
-          title="清除筛选"
+          aria-label="清除搜索"
+          title="清除搜索"
           onClick={() => {
             slot.set(undefined);
             input.current?.focus();
@@ -161,25 +173,35 @@ function History(props: IssueGroupsProps & { group: 'recent' | 'closed'; q?: str
   );
 }
 
+/** Being worked on now, being worked on, marked 准备做, or none of it. */
+function IssueIcon({ row }: { row: DeckIssueRow }) {
+  if (row.state !== 'open') return <CircleCheck size={14} />;
+  if (row.openCoordinators.length === 0) return row.planned ? <CircleDot size={14} /> : <Circle size={14} />;
+  const working = row.openCoordinators.some((each) => each.workingWorkerCount > 0);
+  return <span className={working ? 'si si-working' : 'si si-idle'} />;
+}
+
 function IssueRow({
   row,
   recent,
   scope,
   selectedId,
+  tagged,
   onOpen,
   onTag,
 }: IssueGroupsProps & { row: DeckIssueRow; recent?: boolean }) {
   const action = useIssueAction(row);
   const tag = issueTag(row);
-  const meta = rowMeta(row, scope);
   const suffix = ' #' + row.number;
+  const on = tagged.includes(row.id);
+  const put = on ? '从输入框拿出来' : '放进输入框';
   return (
     <>
-      <div className="dk-issue-row">
+      <div className="dk-issue-row" data-tagged={on || undefined}>
         <button
           className="dk-issue-hit"
           aria-label={'打开' + suffix + ' ' + row.title}
-          title={row.title + ' · ' + meta}
+          title={row.title}
           data-issue-row={row.id}
           aria-current={row.id === selectedId}
           onClick={(e) => {
@@ -187,30 +209,29 @@ function IssueRow({
             onOpen(row.id);
           }}
         >
-          <span>{row.title}</span>
-          <small>{meta}</small>
+          <span className="mk" aria-hidden>
+            <IssueIcon row={row} />
+          </span>
+          <span className="id">#{row.number}</span>
+          <span className="t">{row.title}</span>
+          <small>{rowMeta(row, scope)}</small>
         </button>
         {tag ? (
-          <span className="dk-issue-tools">
-            <button aria-label={'开工' + suffix} onClick={() => onTag(tag)}>
-              开工
+          <HoverTip tip={put} named>
+            <button className="dk-issue-put" aria-label={put + suffix} aria-pressed={on} onClick={() => onTag(tag)}>
+              {on ? <Check aria-hidden size={15} /> : <Plus aria-hidden size={15} />}
             </button>
-            <button
-              aria-label={planLabel(row.planned) + suffix}
-              title={planLabel(row.planned)}
-              disabled={action.busy}
-              onClick={() => action.change('planned')}
-            >
-              <Flag size={14} fill={row.planned ? 'currentColor' : 'none'} />
-            </button>
-          </span>
+          </HoverTip>
         ) : (
           recent && (
-            <span className="dk-issue-tools">
-              <button aria-label={'重新打开' + suffix} disabled={action.busy} onClick={() => action.change('open')}>
-                重新打开
-              </button>
-            </span>
+            <button
+              className="dk-issue-reopen"
+              aria-label={'重新打开' + suffix}
+              disabled={action.busy}
+              onClick={() => action.change('open')}
+            >
+              重新打开
+            </button>
           )
         )}
       </div>

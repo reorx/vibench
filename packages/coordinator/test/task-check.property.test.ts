@@ -96,6 +96,19 @@ const bare = (f: TaskCheckFacts): TaskCheckFacts => ({
 });
 
 describe('the check of every Task (property, fixed seed)', () => {
+  it('a Flag naming Tasks in its text has the same effect as linking them', () => {
+    fc.assert(
+      fc.property(facts, task, (f, n) => {
+        const flag = { blocks: true, at: iso(0) };
+        const text = `等T${n}，PORT1 和 T20`;
+        const base = bare(f);
+        expect(listed({ ...base, flags: [{ ...flag, tasks: [], text }] }, LATEST + AFTER)).toEqual(
+          listed({ ...base, flags: [{ ...flag, tasks: [n] }] }, LATEST + AFTER),
+        );
+      }),
+    );
+  });
+
   it('never lists one that is done, waits for another, is someone’s, is blocked or muted', () => {
     fc.assert(
       fc.property(facts, fc.integer({ min: 0, max: 3 * LATEST }), (f, now) => {

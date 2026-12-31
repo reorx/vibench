@@ -1,13 +1,15 @@
+import { and, eq } from 'drizzle-orm';
+import { notProgramWorker } from '../components/deputy.ts';
 import { pageKind } from '@vibench/prompts';
 import { taskInHand } from '../components/artifact-about.ts';
 import { allArtifacts, artifactId } from '../components/artifacts.ts';
-import { reviewRows } from '../components/reviews.ts';
+import { accepts, reviewRows } from '../components/reviews.ts';
 import { latestVersions, unopened } from '../components/unopened.ts';
 import { coordinatorRow, type Ctx, type FileCheckLimits, fileCheckLimits } from '../context.ts';
 import { appendEntry } from '../control/thread.ts';
 import { pageCounts } from '../files/acceptance-page.ts';
 import type { Tx } from '../host.ts';
-import type { ArtifactRow, ReviewRow } from '../schema.ts';
+import { crdWorkers, type ArtifactRow, type ReviewRow } from '../schema.ts';
 import { listArtifacts, updateCoordinator } from '../store.ts';
 import type { FileCheckContent } from '../types.ts';
 import { lastLook, lookDue, workMsBetween } from './work-hours.ts';
@@ -29,7 +31,7 @@ type Review = Pick<ReviewRow, 'n' | 'state' | 'version'>;
 interface FileFound<F> {
   file: F;
   /** What the user did with an earlier version; null: nothing. */
-  dealt: { state: 'lgtm' | 'comments'; version: number } | null;
+  dealt: { state: 'lgtm' | 'read' | 'comments'; version: number } | null;
 }
 
 /** What a look finds among the files, in their order. files: every version of each. */
@@ -48,7 +50,7 @@ export function fileCheckOf<F extends File>(
     if (!review) return [{ file, dealt: null }];
     const { state, version } = review;
     // Waiting, shelved or taken back: someone settled whether the user looks at it, whichever version that was.
-    if ((state !== 'lgtm' && state !== 'comments') || version >= file.version) return [];
+    if ((!accepts(state) && state !== 'comments') || version >= file.version) return [];
     return [{ file, dealt: { state, version } }];
   });
 }
@@ -59,7 +61,18 @@ export function fileCheckClock(ctx: Ctx, tx: Tx, coordinatorId: string, now: str
   if (!lookDue(lastLook(row, row.fileCheckedAt), now, limits.fileCheckMs, limits)) return;
 
   updateCoordinator(tx, coordinatorId, { fileCheckedAt: now });
-  const found = fileCheckOf(allArtifacts(tx, coordinatorId), reviewRows(tx, coordinatorId), now, limits);
+  const due = fileCheckOf(allArtifacts(tx, coordinatorId), reviewRows(tx, coordinatorId), now, limits);
+  if (!due.length) return;
+  // Check the latest version first, so excluding a side answer never brings an older version back.
+  const managed = new Set(
+    tx
+      .select({ name: crdWorkers.name })
+      .from(crdWorkers)
+      .where(and(eq(crdWorkers.coordinatorId, coordinatorId), notProgramWorker()))
+      .all()
+      .map(({ name }) => name),
+  );
+  const found = due.filter(({ file }) => managed.has(file.worker));
   if (!found.length) return;
   listArtifacts(
     tx,

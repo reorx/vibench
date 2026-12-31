@@ -1,19 +1,17 @@
 # Vibench Server
 
-Web 的 API、全部数据、全部业务逻辑。Hono + SQLite（`node:sqlite`；在 Bun 上是 Bun 的兼容实现，用系统的 SQLite）+ Drizzle。
+Web API、数据与业务逻辑。Hono + SQLite（Bun 的 `node:sqlite` 兼容实现，使用系统 SQLite）+ Drizzle。
 
-本文只留在这个目录里做任何改动都要守的规则，其余在这几处：
-
-- 仓库根目录的 `AGENTS.md`：职责边界（Server 不碰用户的机器）、Agent 配置按会话快照、改接口加 `API_VERSION`、测试规则。
-- `kb/docs/server-api.md`（下面写作「接口文档」）：接口、错误码、推送，Issue、会话和提交的状态与业务规则。**改了接口或业务规则（`src/http/`、`src/domain/`），同一个提交里改它**：Web 的假 Server 和 e2e 的检查都照它手写。
-- `kb/docs/server-internals.md`（下面写作「实现说明」）：每个文件做什么、安装版多出的环境变量和入口，会话删除、文件层、中转与隧道、Web Push 的实现规则。改哪一块，先读那里对应的一节。
+- 根 `AGENTS.md` 管职责边界、会话快照、`API_VERSION` 和测试。
+- `kb/docs/server-api.md`（接口文档）：接口、错误码、推送，Issue、会话和提交的状态与业务规则。**改了接口或业务规则（`src/http/`、`src/domain/`），同一个提交里改它**：Web 的假 Server 和 e2e 的检查都照它手写。
+- `kb/docs/server-internals.md`（实现说明）：每个文件做什么、安装版多出的环境变量和入口，会话删除、文件层、中转与隧道、Web Push 的实现规则。修改前读对应节。
 - `kb/docs/dispatcher-protocol.md`：与 Dispatcher 的连接和协议。`kb/docs/agent-messages.md`：发给 Agent 的文字有哪几处。
-- `kb/docs/server-cli.md`：排查一条会话（`pnpm session:inspect`）、量读取和例行检查的查询数与耗时（`pnpm perf:bench`）、统计 live 日志里各接口的耗时和主线程停顿（`pnpm perf:log`）、量 Agent 启动、派工和工具的耗时（`pnpm agent:latency`）、导出和导入项目的 Issue（`pnpm project:export`、`pnpm project:import`）、停掉一条会话（`pnpm session:stop`）、重跑一次独立验证（`pnpm verification:remove`）。
+- `kb/docs/server-cli.md`：查会话 `pnpm session:inspect`，量读取与例行检查的查询数、耗时 `pnpm perf:bench`，统计 live 接口耗时和主线程停顿 `pnpm perf:log`，量启动、派工及工具 `pnpm agent:latency`，导出导入项目 Issue `pnpm project:export`、`pnpm project:import`，停会话 `pnpm session:stop`，重跑独立验证 `pnpm verification:remove`。
 - `kb/docs/deployment.md`：live 的发布和排查、主机加入中转。
 
 ## 运行与测试
 
-开发、测试和本目录的脚本运行在 Bun 上（版本在根目录 `mise.toml`，脚本经 `mise exec` 取），见 `kb/plans/2026-12-07-runtime-layering/server-on-bun.md`。平时用根目录 `AGENTS.md` 里 `dev` 组的 `server`：配置写在 `process-compose.yaml` 里，不读这里的 `.env`，数据库是 `data/dev.sqlite`，手动启动或重启时加载代码和执行迁移。Bun 在本目录不自己读 `.env`（`bunfig.toml` 的 `env = false`），只有写了 `--env-file` 的脚本读。
+开发、测试和脚本用 Bun（`mise exec` 取根 `mise.toml` 版本），见 `kb/plans/2026-12-07-runtime-layering/server-on-bun.md`。平时用根 `AGENTS.md` 的 `dev` 组 `server`，读 `process-compose.yaml`，用 `data/dev.sqlite`，手动启动或重启才加载代码、执行迁移。`bunfig.toml` 设 `env = false`，仅带 `--env-file` 的脚本读 `.env`。
 
 | 命令（在本目录） | 做什么 |
 |---|---|
@@ -27,24 +25,23 @@ Web 的 API、全部数据、全部业务逻辑。Hono + SQLite（`node:sqlite`�
 
 ## 代码在哪里
 
+详见文件头注释和实现说明「代码地图」。改 Issue 先读下列四个子目录的相应 `AGENTS.md`。
+
+- `src/domain/issues/` 管 Issue 状态、正文、附件、依赖、评论、动态和整份视图版本。`src/domain/kanban/` 管类别、位置和移动，`follow.ts` 按状态选列。
+- `src/domain/issue-sessions/` 管执行、主分支持有与排队、worktree、关注、Reporter、plan、产物和删除。`runs.ts` 管执行记录，`service.ts` 接命令和读取，`events.ts`、`reactions/` 处理设备事实。
+- `src/domain/issue-views/` 合成 Issue、动态、Workbench、Agent 命令行的读取与推送。`src/domain/` 的 `issue-service.ts` 协调入口，`issue-subscriptions.ts` 登记订阅，`views.ts` 映射共用 HTTP 结构，`queries.ts` 管共用查询，另有项目、设备、文件、提示词、Agent 配置与 Web Push。
+
 | 位置 | 内容 |
 |---|---|
-| `src/main.ts`、`runtime.ts`、`config.ts` | 入口；把各个服务接在一起（测试用同一个 `createRuntime`）；全部环境变量。 |
-| `src/gateway/` | Dispatcher 网关：握手、心跳、命令与答复的配对。 |
-| `src/domain/issues/` | Issue 本身的状态、正文、附件、依赖、评论、动态和整份视图的版本。 |
-| `src/domain/issue-sessions/` | Issue 执行会话。`runs.ts` 管执行记录，`service.ts` 是命令和读取的入口，`events.ts` 与 `reactions/` 处理设备事实。主分支持有、排队、worktree、关注、Reporter、plan、产物和删除也在这里。 |
-| `src/domain/kanban/` | 类别、看板位置和移动。`follow.ts` 在状态变化时选列。 |
-| `src/domain/issue-views/` | 合成 Issue、动态、Workbench 和 Agent 命令行的读取结果及推送。 |
-| `src/domain/` | `issue-service.ts` 协调入口，`issue-subscriptions.ts` 登记订阅。其余包括项目、设备、文件、提示词、Agent 配置和 Web Push。`views.ts` 映射共用的 HTTP 结构，`queries.ts` 提供共用查询。 |
-| `src/agents/` | Agent 抽象层：`interface.ts` 定义纯函数的 Adapter，`registry.ts` 注册 Claude、Codex、Antigravity 和 Pi，各自的目录里编码回答（Pi 不提问、没有规划模式，`pi/` 只有读的一半）。读原始消息和原生请求、读额度的一半（`ViewAdapter`）在 `@vibench/sessions`（`packages/sessions/src/adapters/`），这里原来的文件只转出；Codex 被拒请求的理由文字在这里绑上（`codex/requests.ts`）。 |
-| `src/http/` | 给 Web 的接口（`app.ts`）和请求的校验（`schemas.ts`），版本闸门，Agent 命令行的 `/agent/v1`（`agent.ts`），给设备的下载和安装脚本，浏览器入口和子设备入口。 |
-| `src/auth/` | 密码与通行密钥登录、配对链接、撤销，经 owner socket 做的事（`owner-commands.ts`）。 |
-| `src/relay/` | 主机中转：注册、后台的 control WS、owner socket。`data.ts` 管中转配对和数据连接，`direct.ts` 管独立的直连监听器和按来源分配的匿名名额。两种入口共用 `device-channel.ts` 的设备隧道。 |
-| `src/db/`、`drizzle/` | 表的定义（`schema.ts`），打开数据库和执行迁移（`client.ts`），drizzle 的语句按 SQL 文本复用（`statements.ts`，所以测试里数查询要数执行，用 `test/support/statements.ts` 的 `executedDuring`，数 `prepare` 会漏）；迁移文件。 |
-| `src/cli/` | 上面那些 `pnpm` 脚本，和安装版用的 `db-tools.ts`、`smoke.ts`。 |
-| `test/support/` | `harness.ts` 起测试用的 Server，`fake-dispatcher.ts` 是假 Dispatcher，用协议包里的示例消息与 Server 对话；`fake-machine.ts` 是它那台机器上的会话（会话包的 `FakeSessionsDevice` 加设备库）。测试的临时目录用 `harness.ts` 的 `removeAfter` 登记，不在测试文件自己的 `afterEach` 里删：那样会在 Server 关掉之前删掉它的库（`packages/test-kit/AGENTS.md`）。 |
-
-多数文件开头的注释写着它做什么；逐个文件的索引在实现说明「代码地图」。
+| `src/main.ts`、`runtime.ts`、`config.ts` | 入口、组装（测试共用 `createRuntime`）、环境变量 |
+| `src/gateway/` | Dispatcher 握手、心跳、命令答复配对 |
+| `src/agents/` | `interface.ts` 定义纯函数 Adapter，`registry.ts` 注册 Claude、Codex、Antigravity、Pi。各目录编码回答，Pi 无提问和规划，`pi/` 仅读。原生消息、请求和额度的 `ViewAdapter` 从 `@vibench/sessions`（`packages/sessions/src/adapters/`）转出，`codex/requests.ts` 绑定拒绝理由 |
+| `src/http/` | Web 接口 `app.ts`、校验 `schemas.ts`、版本闸门、`/agent/v1`（`agent.ts`）、设备下载与安装脚本、浏览器和子设备入口 |
+| `src/auth/` | 密码、通行密钥、配对链接、撤销、owner socket（`owner-commands.ts`） |
+| `src/relay/` | 注册、后台 control WS、owner socket。配对与数据连接 `data.ts`、独立监听与按来源分配匿名名额 `direct.ts` 共用 `device-channel.ts` 隧道 |
+| `src/db/`、`drizzle/` | `schema.ts` 定义，`client.ts` 开库迁移，`drizzle/` 存迁移。`statements.ts` 按 SQL 复用语句，统计查询用 `test/support/statements.ts` 的 `executedDuring`，数 `prepare` 会漏 |
+| `src/cli/` | `pnpm` 脚本、安装版 `db-tools.ts`、`smoke.ts` |
+| `test/support/` | `harness.ts` 起 Server，`fake-dispatcher.ts` 用协议示例消息，`fake-machine.ts` 用 `FakeSessionsDevice` 和设备库。临时目录用 `harness.ts` 的 `removeAfter` 登记，别在 `afterEach` 删库，避免早于 Server 关停（`packages/test-kit/AGENTS.md`） |
 
 ## 必须遵守
 
@@ -84,8 +81,8 @@ Web 的 API、全部数据、全部业务逻辑。Hono + SQLite（`node:sqlite`�
 - **`ws` 一律从 `ws-npm` 引入**（npm 的 `ws` 的包别名），不从 `ws`：Bun 把 `ws` 换成自己的实现，`maxPayload`、`handshakeTimeout`、`createConnection` 不生效，超长的帧照收（server-on-bun B12、M5，1.4.2 及以前实测）。1.4.4 重写了自带的 `ws`，发布说明说这几项已生效，没有重测，规则照旧。测试里的假中转、假 Dispatcher 和 `vi.mock` 同样用 `ws-npm`。
 - **关库之后这个文件还要被别人用（拷走、交给别的进程、删目录），关之前切 `PRAGMA journal_mode = DELETE`**：WAL 库关好后没有 `-wal`，别人直接只读打不开（见下一条）。Bun 1.4.4 起 `node:sqlite` 的 `close()` 当场关好；之前在还有预编译语句（drizzle 会留着）时推迟到垃圾回收，回收那一刻才写回主文件、删 `-wal` 和 `-shm`，同时开这个库的别的进程偶发 `database is locked`。只用在这个连接独占的库上（测试建的库、快照、迁移演练的副本）；正在运行的 Server 的库切不了，退回 `PRAGMA wal_checkpoint(TRUNCATE)`（例子 `db/tools.ts` 的 `clearDeviceToken`）。切成 `DELETE` 的库再用 `openDatabase` 打开会切回 WAL，那一步要独占（server-on-bun M4）。
 - **只读开库用 `db/client.ts` 的 `openDatabaseReadOnly`**，不直接 `new DatabaseSync(path, { readOnly: true })`：Bun 只读打不开没有 `-wal` 的 WAL 库，Server 停下后的库、刚切成 WAL 又关掉的库都是这样（M15）。测试和 `src/cli/` 的脚本也一样：Bun 1.4.4 之前关库常常留下 `-wal`，直接只读打开碰巧能用，现在必定失败。
-- **只用可以直接擦除的 TypeScript 语法**（不用构造函数参数属性、enum）：Node 直接运行 `.ts` 文件，`tsconfig.json` 的 `erasableSyntaxOnly` 会检查。
-- **假 Dispatcher 不靠等待**：要命令在途用 `hold()`（检查完 `release()`），要超时之后的结果用 `timeOut()` 或 `release(timedOut(name))`，Server 拿到的和真的超时一样，不用等满 500 ms 的命令超时。`ignore()` 只留给测超时本身和手动回复的用例。
+- **只用可以直接擦除的 TypeScript 语法**（不用构造函数参数属性、enum）：Server 用 Bun 直接运行 `.ts`，`tsconfig.json` 的 `erasableSyntaxOnly` 会检查。
+- **假 Dispatcher 不靠等待**：在途命令用 `hold()`，检查完 `release()`。模拟超时用 `timeOut()` 或 `release(timedOut(name))`，结果等同真实超时，无需等 500 ms。`ignore()` 只留给测超时本身和手动回复的用例。
 - **会话都在设备上，测试这样写**：`sessions.*` 开在假设备上的会话，它的 runner 收到的 `session.start`、`session.send` 等（设备内部的调用，不上线，类型在 `@vibench/sessions`；假 Dispatcher 用 `ScriptedName`、`ScriptedOf` 同时认线上的命令和它们）进 `commands`、走同一套脚本（`on`、`hold`、`replyWith`），`emit` 交给设备上的会话包，`waitForAck` 等的是副本和事件被确认。往一条会话塞事件只用 `emit` 或 `deliver`；不在设备上的会话 `deliver` 直接报错，线上没有 `event` 了（网关收到当作不合协议）。`send` 只写线上，留给测网关本身。`session.*` 的示例消息在 `packages/sessions/fixtures/`，`test/support/fixtures.ts` 先找协议包再找它。同一个测试里同一个设备 ID 是同一台机器（连接换了、Server 换了，会话还在）；要「Dispatcher 进程重启过」传 `restarted: true`，设备的定时器用 `dispatcher.tick(...)`。接口答复（确认通过、释放等）不等设备的副本：答了之后要读会话的，先用 `support/engine.ts` 的 `caughtUp` 等它追上，直接读在忙的时候会读到旧的。
 
 ## 迁移
@@ -106,7 +103,7 @@ Server 启动时执行 `drizzle/` 下还没执行过的迁移（`src/db/client.t
 - drizzle-kit 生成的 SQL 要读一遍，它可能多出没用的语句、漏掉索引的变化。重建表的迁移里 `INSERT INTO __new_… SELECT` 要列全旧表的每一列。
 - **最低的 SQLite 是 3.43.2**（macOS 15 自带，Bun 用系统的），本机的更新，写错了在本机照样能跑。聚合函数里不写 `ORDER BY`（3.44 才有），用先排好序的子查询，要分组就用帧写全的窗口函数。`test/migration-sql.test.ts` 扫两个包的迁移，只认得它列出的写法。
 - 要搬数据的迁移，在生成的语句后面手工加 SQL，用 `--> statement-breakpoint` 隔开每一条。例子是 `drizzle/20260930144657_plan_as_issue_item`：建表之后把时间线上已有的 plan 回填成 item 和版本，id 在 SQL 里生成（`'ii_' || upper(hex(randomblob(13)))`）。搬完用 CHECK 表核对行数、对不上就整个撤销的例子是 `drizzle/20261110022655_file_layer` 和手写的 `drizzle/20261110044802_submissions`。
-- 回填的每一种情况在 `test/migration.test.ts` 里写测试；迁移在 live 执行过之后删掉这些回填测试，那里只常留迁移机制本身的测试。
+- 回填的每一种情况在 `test/migration.test.ts` 里写测试。用户可能从任一公开版本升级，1.0.0（最后一个迁移是 `20261217095122_overview_tools`）之后的回填测试先留着，即使 live 已执行过。迁移机制和从空库跑完全部迁移的测试一直保留。
 
 **恢复到迁移之前**：
 

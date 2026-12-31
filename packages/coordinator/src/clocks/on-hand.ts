@@ -1,6 +1,7 @@
 import { and, eq, inArray, max } from 'drizzle-orm';
 import { crdAssignments, crdTasks } from '../schema.ts';
 import type { Tx } from '../host.ts';
+import { kept } from '../kept.ts';
 import { unfinishedTasks, workersByTask } from '../components/tasks.ts';
 
 // What the stall and idle records list as a Worker's Tasks: those assigned to it and not done yet.
@@ -20,6 +21,9 @@ export function tasksOnHand(tx: Tx, coordinatorId: string, worker: string): stri
 
 /** Last completion or drop across all Tasks ever assigned to each Worker, by name. */
 export function lastTaskClosed(tx: Tx, coordinatorId: string): Map<string, string | null> {
+  return kept(tx, coordinatorId, 'tasksClosed', ['crdTasks', 'crdAssignments'], () => readTasksClosed(tx, coordinatorId));
+}
+function readTasksClosed(tx: Tx, coordinatorId: string): Map<string, string | null> {
   const rows = tx
     .select({ name: crdAssignments.worker, at: max(crdTasks.statusSince) })
     .from(crdAssignments)

@@ -15,7 +15,8 @@ import { join, resolve } from 'node:path';
 import { text } from 'node:stream/consumers';
 import { parseArgs } from 'node:util';
 import { type BrowserContext, type CDPSession, type Page, chromium } from 'playwright';
-import { freshCredential, pairLinkIn, VERSION_STOP, versionStop } from './live-browser-parts.ts';
+import { loggedIn, logIn, LONG } from './live-browser-login.ts';
+import { freshCredential, pairLinkIn } from './live-browser-parts.ts';
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -46,12 +47,6 @@ interface Saved {
   createdAt: string;
   credential: Credential;
 }
-
-const LONG = 60_000;
-const REVOKED =
-  '主机不认识这把通行密钥：它在账号页被删掉了。不要自己重建，先问用户。用户同意后：pnpm live-browser forget，再 setup。';
-
-const loggedIn = (page: Page) => page.getByRole('button', { name: '导航与账号' }).first();
 
 async function launch(port?: string): Promise<BrowserContext> {
   await mkdir(profile, { recursive: true });
@@ -114,25 +109,6 @@ async function setup(): Promise<void> {
   } finally {
     await context.close();
   }
-}
-
-/** Waits for the app itself, logging in with the passkey when the login page shows. */
-async function logIn(page: Page): Promise<void> {
-  const app = loggedIn(page);
-  const button = page.getByRole('button', { name: '用通行密钥登录' });
-  const unpaired = page.getByRole('heading', { name: '连接你的 Mac' });
-  const stopped = page.getByRole('heading', { name: VERSION_STOP });
-  await app.or(button).or(unpaired).or(stopped).first().waitFor({ timeout: LONG });
-  if (await stopped.isVisible())
-    throw new Error(versionStop(new URL(page.url()).origin, await page.locator('body').innerText()));
-  if (await unpaired.isVisible()) throw new Error('这个浏览器资料没有配对过主机：forget 之后重新 setup（先问用户）。');
-  if (await app.isVisible()) return;
-  await button.click();
-  const alert = page.getByRole('alert').first();
-  await app.or(alert).first().waitFor({ timeout: LONG });
-  if (await app.isVisible()) return;
-  const said = await alert.innerText();
-  throw new Error(said.includes('通行密钥') ? `${said}\n${REVOKED}` : said);
 }
 
 async function open(): Promise<void> {

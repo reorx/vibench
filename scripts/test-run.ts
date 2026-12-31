@@ -742,6 +742,8 @@ export function rerunCommands(
   return files.flatMap(({ dir = only, file }) => {
     if (step.pnpmSummary) return dir ? [`pnpm --dir ${dir} test ${file}`] : [];
     if (step.command === 'node') return [`mise exec -- node --test ${file}`];
+    if (step.unit === 'stories' && STORY_SHARD.test(file))
+      return [`VIBENCH_STORY_SHARDS=3 pnpm --dir apps/web test:stories ${file}`];
     return step.args[0] === '--dir' ? [`pnpm ${step.args.slice(0, 3).join(' ')} ${file}`] : [];
   });
 }
@@ -968,7 +970,7 @@ const CASE = /^\s*(?:it|test)(?:\.\w+(?:<.*>)?(?:\([^)]*\))?)*\(/;
 const SLOW_MS = 5000;
 const SLOW_LISTED = 10;
 /** Draws every story one after another: how long it takes is not up to a change in it. */
-const ALL_STORIES = 'apps/web/test/stories.test.tsx';
+const STORY_SHARD = /^test\/stories-[123]\.test\.tsx$/;
 
 /** The lines with a case that the change since `base` adds to test files, by package or top directory, most first. */
 export function addedCases(root: string, base: string): { where: string; count: number }[] {
@@ -1003,7 +1005,7 @@ function growthLines(root: string, base: string, steps: { step: Step; result: St
       const own = onlyPackage(step, result.packages);
       return (result.fileTimes ?? []).map(({ dir = own, file, ms }) => ({ path: dir ? `${dir}/${file}` : file, ms }));
     })
-    .filter(({ path, ms }) => ms > SLOW_MS && path !== ALL_STORIES)
+    .filter(({ path, ms }) => ms > SLOW_MS && !/^apps\/web\/test\/stories(?:-[123])?\.test\.tsx$/.test(path))
     .map((file) => ({ ...file, changed: paths.includes(file.path) }))
     .sort((a, b) => Number(b.changed) - Number(a.changed) || b.ms - a.ms);
   const listed = slow.slice(0, Math.max(SLOW_LISTED, slow.filter(({ changed }) => changed).length));

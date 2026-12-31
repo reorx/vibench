@@ -1,59 +1,35 @@
-import { and, eq, inArray, max, sql } from 'drizzle-orm';
-import type { Ctx, Limits } from '../context.ts';
-import { coordinatorRow } from '../context.ts';
-import { userActivity } from '../notices.ts';
-import type { Tx } from '../host.ts';
-import { anyOpenQuestion, questions } from '../components/questions.ts';
+import { eq, max, sql } from 'drizzle-orm';
+import { hoursFromDay } from '../autopilot/day.ts';
 import { commonKind } from '../components/artifacts.ts';
-import { reviewRequests } from '../components/reviews.ts';
+import { firstOfGroup } from '../components/questions.ts';
+import type { Ctx, Limits } from '../context.ts';
 import { entryId } from '../entry-id.ts';
-import { waitsForUser } from '../components/deputy.ts';
-import { crdNotices, crdQuestions } from '../schema.ts';
+import type { Tx } from '../host.ts';
+import { lastActivity, lastRequest, waitingThings } from '../notices.ts';
+import { crdNotices } from '../schema.ts';
 import { recordNotice } from '../store.ts';
+import { DEFAULT_WORK_HOURS, inWorkHours } from './work-hours.ts';
 
-// kb/plans/2026-12-18-idle-reminder.md (D305): one reminder clock per Coordinator, for the Questions and the
-// files waiting for the user together (artifact-review.md, PRD point 3). Each new group or request
-// resets the backoff. Reading or speaking only moves the base. Record at most one reminder at now,
-// even after a long stop. Nothing goes in the Thread and nobody wakes the Router.
+type Waiting = NonNullable<ReturnType<typeof waitingThings>>;
+
 export function questionNextAt(
   base: string,
   k: number,
-  reopenedAt: string | null,
   limits: Pick<Limits, 'questionRemindMs' | 'backoffCapMs'>,
 ): string {
-  const doubled = Date.parse(base) + Math.min(limits.questionRemindMs * 2 ** k, limits.backoffCapMs);
-  const reopened = reopenedAt === null ? -Infinity : Date.parse(reopenedAt) + limits.questionRemindMs;
-  return new Date(Math.max(doubled, reopened)).toISOString();
+  return new Date(Date.parse(base) + Math.min(limits.questionRemindMs * 2 ** k, limits.backoffCapMs)).toISOString();
 }
 
-function reminderBase(tx: Tx, coordinatorId: string, asked: string, last: string | null): string {
-  const { acted, read } = userActivity(tx, coordinatorId);
-  return [last, acted, read].reduce<string>((latest, at) => (at && at > latest ? at : latest), asked);
-}
-
-export function questionClock(ctx: Ctx, tx: Tx, coordinatorId: string, now: string): void {
-  const requests = reviewRequests(tx, coordinatorId);
-  if (!requests.length && !anyOpenQuestion(tx, coordinatorId)) return;
-  const rows = questions(tx, coordinatorId);
-  const open = rows.filter(waitsForUser);
-  const oldest = oldestWaiting(rows, open, requests);
-  // The deputy still looks at every open one.
-  if (!oldest) return;
-
-  // A proposal can be older than every open group. Only a new notice resets the clock.
-  const asked =
-    tx
-      .select({ at: max(crdNotices.createdAt) })
-      .from(crdNotices)
-      .where(
-        and(
-          eq(crdNotices.coordinatorId, coordinatorId),
-          inArray(crdNotices.event, ['question', 'review']),
-          eq(crdNotices.occurrence, 1),
-        ),
-      )
-      .get()?.at ?? oldest.since;
-  // Only the backoff count resets. Keep numbering across groups, ignoring legacy question repeats.
+// Only new requests reset the backoff. Any input, read progress or reopening moves the base.
+export function questionClock(ctx: Ctx, tx: Tx, now: string): void {
+  const waiting = waitingThings(tx, new Date(now));
+  if (
+    !waiting ||
+    !inWorkHours(Date.parse(now), ctx.day ? hoursFromDay(ctx.day) : DEFAULT_WORK_HOURS, ctx.host.timeZone())
+  )
+    return;
+  const oldest = oldestWaiting(waiting);
+  const asked = lastRequest(tx, waiting.ids) ?? oldest.since;
   const reminders = tx
     .select({
       k: sql<number>`count(*) filter (where ${crdNotices.createdAt} > ${asked})`,
@@ -61,50 +37,66 @@ export function questionClock(ctx: Ctx, tx: Tx, coordinatorId: string, now: stri
       occurrence: max(crdNotices.occurrence),
     })
     .from(crdNotices)
-    .where(and(eq(crdNotices.coordinatorId, coordinatorId), eq(crdNotices.event, 'question_reminder')))
+    .where(eq(crdNotices.event, 'question_reminder'))
     .get()!;
-  const base = reminderBase(tx, coordinatorId, asked, reminders.last);
-  const reopenedAt = coordinatorRow(tx, coordinatorId)?.reopenedAt ?? null;
-  if (Date.parse(now) < Date.parse(questionNextAt(base, reminders.k, reopenedAt, ctx.limits))) return;
+  const base = [asked, reminders.last ?? '', lastActivity(tx)].sort().at(-1)!;
+  if (now < questionNextAt(base, reminders.k, ctx.limits)) return;
 
-  const files = requests.flatMap((request) => request.artifacts);
+  const files = waiting.reviews.flatMap((request) => request.artifacts);
+  const { coordinatorId, since, ...words } = oldest;
   recordNotice(tx, {
     coordinatorId,
     event: 'question_reminder',
-    ref: oldest.ref,
+    ref: words.file ? entryId(words.askedEntry) : 'Q' + firstOfGroup(tx, coordinatorId, words.askedEntry),
     occurrence: (reminders.occurrence ?? 0) + 1,
     payload: {
-      ...oldest.words,
-      count: open.length,
+      ...words,
+      ...distribution(waiting),
+      count: waiting.questions.length,
       files: files.length,
       filesKind: commonKind(files),
-      waitedMs: Date.parse(now) - Date.parse(oldest.since),
+      waitedMs: Date.parse(now) - Date.parse(since),
     },
     at: now,
   });
 }
 
-type Rows = ReturnType<typeof questions>;
-
-/** What has waited longest, a Question or a file, by the entry that asked. */
-function oldestWaiting(rows: Rows, open: Rows, requests: ReturnType<typeof reviewRequests>) {
-  const question = open.toSorted((a, b) => a.askedEntry - b.askedEntry)[0];
-  const request = requests[0];
-  if (request && (!question || request.entry < question.askedEntry)) {
-    const file = request.artifacts[0]!;
+function oldestWaiting({ questions, reviews }: Waiting) {
+  const q = questions[0];
+  const review = reviews[0];
+  if (
+    review &&
+    (!q ||
+      review.at < q.since ||
+      (review.at === q.since && review.coordinatorId === q.coordinatorId && review.entry < q.askedEntry))
+  ) {
+    const file = review.artifacts[0]!;
     return {
-      ref: entryId(request.entry),
-      since: request.at,
-      words: { question: file.title, forWorker: file.worker, askedEntry: request.entry, file: true as const },
+      coordinatorId: review.coordinatorId,
+      since: review.at,
+      question: file.title,
+      forWorker: file.worker,
+      askedEntry: review.entry,
+      file: true as const,
     };
   }
-  if (!question) return undefined;
-  const { askedEntry, statusSince, forWorker } = question;
-  // Questions are ordered by number. A cancellation can leave a group's second Question as its first open one.
-  const group = rows.find((q) => q.askedEntry === askedEntry)!;
-  return {
-    ref: 'Q' + group.n,
-    since: statusSince,
-    words: { question: question.question, forWorker, askedEntry },
-  };
+  return { ...q!, file: undefined };
+}
+
+function distribution({ questions, reviews }: Waiting) {
+  const totals = new Map<string, { things: number; latest: string }>();
+  function add(id: string, n: number, at: string) {
+    const total = totals.get(id) ?? { things: 0, latest: at };
+    total.things += n;
+    if (at > total.latest) total.latest = at;
+    totals.set(id, total);
+  }
+  for (const q of questions) add(q.coordinatorId, 1, q.since);
+  for (const r of reviews) add(r.coordinatorId, r.artifacts.length, r.at);
+  if (totals.size === 1) return {};
+  const top = [...totals]
+    .sort(([, a], [, b]) => b.things - a.things || b.latest.localeCompare(a.latest))
+    .slice(0, 2)
+    .map(([coordinatorId, { things }]) => ({ coordinatorId, things }));
+  return { across: { coordinators: totals.size, top } };
 }

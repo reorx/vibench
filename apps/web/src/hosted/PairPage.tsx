@@ -44,7 +44,7 @@ export function PairPage({
     </Button>
   );
   return (
-    <main className="mx-auto flex min-h-dvh w-full max-w-sm flex-col justify-center px-5 py-10">
+    <main className="mx-auto flex min-h-[calc(100dvh-var(--win-h))] w-full max-w-sm flex-col justify-center px-5 py-10">
       <div className="mb-10">
         <Wordmark />
       </div>

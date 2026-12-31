@@ -1,20 +1,18 @@
 # Vibench 联调检查（e2e）
 
-把真实的 Server、编译出的 Dispatcher 二进制和真实的 Agent（claude、codex）作为子进程连在一起。Server 的代码（连同它的命令行）在 Bun 上跑，和产品一样；本包自己和中转在 Node 上。所有操作都通过 Server 的 HTTP 接口，和 Web 做的一样；Agent 收到了什么，以它自己保存的会话记录为准。
-
-本文只留在这个目录里跑检查、写检查都要知道的事，其余在：
+本包和中转用 Node。子进程连接真实 Server（含命令行，Bun）、编译版 Dispatcher 和真实 Agent（claude、codex）。同 Web，只经 Server HTTP 操作，以 Agent 自存记录核对收到的内容。
 
 - `kb/docs/e2e-scenarios.md`：每个场景和托管检查守什么、在哪个文件、要什么环境。新增或改了场景，同一个提交里改它。
 - `kb/docs/stack.md`：`pnpm stack` 的子命令、Coordinator 试验台及阈值配置、托管模式、`check-transcripts` 核对什么。走查各步在 `kb/docs/verification-steps.md`。
 - `kb/docs/live-browser.md`：`pnpm live-browser`（不是检查：agent 登录 live 托管页面的工具）。在 live 页面上做验证或改 `src/live-browser*.ts` 之前读。
-- `kb/docs/e2e-internals.md`（下面写作「实现说明」）：一次运行怎么搭起来、每个文件做什么、测试钩子、Codex 原生记录的形状。改 harness、`check-transcripts` 或托管检查的设施之前读。
+- `kb/docs/e2e-internals.md`（实现说明）：一次运行怎么搭起来、每个文件做什么、测试钩子、Codex 原生记录的形状。改 harness、`check-transcripts` 或托管检查的设施之前读。
 
 ## 运行
 
 | 命令（在本目录） | 跑什么 |
 |---|---|
-| `pnpm test [test/<文件>]` | 不启动 Agent 的测试（`check-transcripts`、Agent 选择、启动环境、中继、PNG 等）；真实 Agent 的场景和托管文件都跳过。根目录 `pnpm test` 里的就是这一份。 |
-| `pnpm test:hosted [test/<文件>]` | 设备隧道和托管 Web 的浏览器检查（清单是 `vitest.config.ts` 的 `HOSTED`）：真实的中转和 Server、构建出的托管 Web、Playwright，不要 Agent，要几分钟。日常开发不跑，要跑时根目录的 `pnpm test --changed` 会说；`--changed` 按 `src/hosted-changes.ts` 挑。 |
+| `pnpm test [test/<文件>]` | 与根 `pnpm test` 相同，只测 `check-transcripts`、Agent 选择、启动环境、中继、PNG 等，跳过真实 Agent 和托管文件。 |
+| `pnpm test:hosted [test/<文件>]` | 隧道与托管 Web（`vitest.config.ts` 的 `HOSTED`），真实中转和 Server、托管构建及 Playwright，无 Agent，耗时几分钟。日常不跑，按根 `pnpm test --changed` 提示执行，`--changed` 由 `src/hosted-changes.ts` 选测。 |
 | `pnpm e2e [-t "S12"]` | 全部文件，包括真实 claude 的场景和托管文件。`-t` 只跑名字里带 S12 的场景，启动和清理照常。 |
 | `VIBENCH_CODEX_E2E=1 pnpm test test/codex.e2e.test.ts test/codex-stack.e2e.test.ts` | Codex 的真实检查，默认跳过。C1、C4 还要 Claude。 |
 | `VIBENCH_SKIP_CLAUDE_E2E=1 VIBENCH_CODEX_E2E=1 mise exec -- pnpm e2e` | 没有 Claude 额度时：不用 Agent 的检查加纯 Codex 的 C2、C3、C5 和 Codex stack。 |
@@ -27,16 +25,7 @@
 - **Codex**：换一个 codex（别的安装、注入故障的包装器）在外层设 `VIBENCH_CODEX_PATH=<绝对路径>`，`pnpm e2e` 和 `pnpm stack` 都会传给 Dispatcher。跑完在总结里写明实际的 codex 版本。
 - **运行多出约 900 秒先查 `pmset -g log`**：这台 Mac 熄屏后处在睡眠与 DarkWake 交替里时，负载一高会因「Dark Wake Thermal Emergency」睡约 15 分钟，测试停在睡着的地方，醒来后握手、等待超时。不是 harness 挂住。
 
-托管检查的坑：
-
-- 配对由 harness 写进 IndexedDB，格式与 `apps/web/src/lib/tunnel/store.ts` 一致，Web 改了布局这里要跟着改。
-- 中转对同一地址的设备连接默认突发 5 条、每分钟 10 条（`apps/relay/src/config.ts`）。托管文件默认用 `DEVICE_RATE_RAISED` 放宽，不然一条用例里的几次重连会被限流、按退避等上十几秒；测限流本身的用例自己给限额。
-- `hosted-push.test.ts` 要完整的 Chromium（无头 shell 恒拒通知权限），新机器上先在本包运行一次 `pnpm exec playwright install chromium`。
-- **通知正在显示时不要读通知**：`getNotifications()` 在 `showNotification()` 进行中到达浏览器，Chromium 会把这条通知的记录删掉，之后再也读不到（它先列出已显示的，再删掉库里不在其中的）。投递推送后只用 `push-browser.ts` 的 `shown()` 等：它先等 worker 的打点说每条推送的 `showNotification` 都返回了才读。`deliverPush` 和 `shown()` 之间不要调 `notifications()`、`clearNotifications()`、`clickNotification()`，也不要自己轮询。超时信息里的 `trace` 是 worker 的打点（`push` 收到、`show` 读完归属并调用、`shown` 返回、`read during show` 就是这种重叠）。
-- 托管检查不走真实的外网：`hosted-sandbox.test.ts` 的设计稿页面要的 cdnjs 和 Google Fonts 由 `sandbox-pages.ts` 的 `serveCdns` 代答，CSP 照样由浏览器执行。真的 CDN 通不通不在检查里。
-- 同一页面上的 CDP 会话不要 `detach()`：断开第二个会话会结束这个页面的 WebAuthn 虚拟验证器环境，页面之后再也登录不了（`push-browser.ts` 的 `deliverPush` 为此每页复用一个会话）。
-- 托管 Web 把端口写进了产物，所以一个文件只构建一次、占一组固定端口（`src/hosted/ports.ts`）；每条用例仍有自己的中转、Server 和浏览器 context，测版本的用例自己另构建。
-- `hosted-direct.test.ts` 经 Server 的 `direct set`、`direct clear` 操作每条用例自己的回环监听器。回环请求共用一个来源的 4 个匿名名额，总上限仍是 16 个。
+运行或修改托管检查前读[托管检查的注意事项](../../kb/docs/e2e-internals.md#托管检查的注意事项)，含 IndexedDB、限流、浏览器安装、通知、CDP 会话和端口隔离。
 
 ## 前提
 
@@ -81,17 +70,10 @@
 
 ## 代码在哪里
 
-每个源码文件顶上的注释说明它做什么，逐个文件的索引在实现说明「代码地图」。
+各源码文件头和实现说明「代码地图」有详细索引。
 
-| 位置 | 内容 |
-|---|---|
-| `test/m1.e2e.test.ts`、`test/support/reporter-scenarios.ts` | 真实 claude 的全部场景（文件名是 M1 时起的）。 |
-| `test/codex.e2e.test.ts`、`test/codex-stack.e2e.test.ts` | Codex 的场景和 Codex stack。 |
-| `test/stack*.test.ts`、`scripts/stack.ts`、`src/stack.ts` | `pnpm stack` 和它的检查。 |
-| `test/tunnel.test.ts`、`test/hosted*.test.ts` | 设备隧道和托管 Web 的检查；带 `.e2e.` 的要 `VIBENCH_E2E=1`。 |
-| `test/transcript-check*.test.ts` | `check-transcripts` 的规则，记录是测试自己写的，不运行 Agent。 |
-| `src/harness.ts`、`src/run.ts`、`src/server.ts`、`src/dispatcher.ts` | 共享 harness：临时目录、子进程、启动与收尾。 |
-| `src/api.ts`、`src/types.ts`、`src/stream.ts` | Server 的 HTTP 接口和推送记录。 |
-| `src/transcript*.ts`、`src/codex-transcript*.ts`、`src/plan-review.ts`、`src/session-note.ts`、`src/answers.ts` | 读 Agent 的原生记录、`check-transcripts`、用 `@vibench/prompts` 算期望。 |
-| `src/tunnel/`、`src/hosted/` | 托管检查的设施：中转、故障代理、参考设备、托管 Web 的构建和浏览器、测试钩子。 |
-| `upgrade-walk/` | 升级的走查：沙箱（`run.sh`、`vibench.sb`）、替身和真实的 `launchctl`（`launchctl.py`、`broker.py`）、打包、场景（`walk.sh`）和自检。 |
+- 真实 claude 场景在 `test/m1.e2e.test.ts`（沿用 M1 名）、`test/support/reporter-scenarios.ts`。Codex 和它的 stack 在 `test/codex.e2e.test.ts`、`test/codex-stack.e2e.test.ts`。
+- `pnpm stack` 见 `test/stack*.test.ts`、`scripts/stack.ts`、`src/stack.ts`。共享临时目录、进程与起停见 `src/harness.ts`、`src/run.ts`、`src/server.ts`、`src/dispatcher.ts`。HTTP 和推送见 `src/api.ts`、`src/types.ts`、`src/stream.ts`。
+- `test/transcript-check*.test.ts` 自造记录测 `check-transcripts`，不起 Agent。`src/transcript*.ts`、`src/codex-transcript*.ts`、`src/plan-review.ts`、`src/session-note.ts`、`src/answers.ts` 读原生记录，用 `@vibench/prompts` 算期望。
+- `test/tunnel.test.ts`、`test/hosted*.test.ts` 测隧道与托管页面，带 `.e2e.` 的需 `VIBENCH_E2E=1`。`src/tunnel/`、`src/hosted/` 管中转、故障代理、参考设备、构建、浏览器和测试钩子。
+- `upgrade-walk/` 含沙箱（`run.sh`、`vibench.sb`）、替身与真实 `launchctl`（`launchctl.py`、`broker.py`）、打包、场景（`walk.sh`）和自检。

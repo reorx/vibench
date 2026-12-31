@@ -1,6 +1,6 @@
 ---
 created: 2026-12-10
-updated: 2026-12-25
+updated: 2026-12-29
 tags:
   - coordinator
   - ui
@@ -11,7 +11,7 @@ tags:
 
 Deck 画成了什么样。要有什么见 PRD `kb/plans/2026-12-09-deck/deck.md`，机制和数据见 `../foundation/13-deck.md`，为什么这样画见 `../brainstorm-14.md`（D394 起）。界面的细节和 PRD、foundation 不一致时以这里和画布为准。
 
-**已于 2026-12-14 上线**，用的是这里的工作页主题，不提供主题切换，Bot 的部分没做。它在桌面取代了 `01-home.md` 的 Coordinator 首页、原来的首页和项目列表（D357）。这一份记的是画框，页面现在的样子和走法以 [首页、项目与页面之间怎么走](../../web/home-and-projects.md#桌面首页-deck) 为准。
+**已于 2026-12-14 上线**，用的是这里的工作页主题，不提供主题切换，Bot 的部分没做。它在桌面取代了 `01-home.md` 的 Coordinator 首页、原来的首页和项目列表（D357）。这一份记的是画框，页面现在的样子和走法以 [首页、项目与页面之间怎么走](../../web/home-and-projects.md) 为准。2026-12-29 起三栏拆开了：Project 的格子没有了，「等你处理」和「进行中的 Coordinator」挪进每一页都有的[侧栏](../../web/home-and-projects.md#侧栏)，Issue 挪到中间、输入框下面，右栏仍是统计。
 
 **两个主题**（D406）：这里画的是工作页主题，和 Coordinator 的工作页一个样子。另有一个信号楼主题，用现在 Web 的配色，见 `04-deck-signal.md`。两个主题的内容、写法和交互一样，都以这一份为准；那一份只写样子哪里不同。改了这里的内容或交互，两张画布都要照着改。
 
@@ -68,7 +68,7 @@ https://claude.ai/artifact/HJNSKBmby4aRzcRc8xZ4Dk （Design 类型）。源文�
 
 ### Project 的格子
 
-- 两列格子，第一格是「全部」，后面是常用的几个 Project，其余收在「另外 N 个」里，点了展开。选中的 Project 在「另外」里时自动展开。
+- 两列格子，第一格是「全部」，后面按你最近在里面说话的先后列五个 Project（新建或重新打开 Coordinator、新建 Issue 也算），其余收在「另外 N 个」里，点了展开。选中的 Project 在「另外」里时自动展开。
 - 每格两行：第一行名字；第二行只有图标加数（D396）：等你处理的事（琥珀色的 `waiting_user`；有 Router 停下了的换成红色的 `error`）、进行中的 Coordinator、`open` 的 Issue。是 0 的前两样不显示。悬停在图标上说是什么。
 - 有新东西的格子右上角一个圆点。
 - 没选中的格子是浅灰底，悬停深一点；选中的是白底，一圈深一点的边框和很轻的阴影（D396）。
@@ -110,7 +110,7 @@ https://claude.ai/artifact/HJNSKBmby4aRzcRc8xZ4Dk （Design 类型）。源文�
 ### 等你处理
 
 - 只列 Coordinator 里的事：Question 组、一次请你审阅的文件、挡着工作的 Flag、Router 停下了。默认不分组，等得最久的在上，不写排序的说明。画布上的「Issue 事件」那一组（D372）没有了：Issue 执行会话里等你的事只在 Signal Box 里，菜单里有件数。
-- 标题右边两个图标按钮（2026-12-23，画布没画，原型见 `kb/plans/2026-12-23-waiting-list-group/index.md`）：按 Coordinator 分组，换成从新到旧。规则见[中栏的等待和工作页](../../web/home-and-projects.md#中栏的等待和工作页)。
+- 标题右边两个图标按钮（2026-12-23，画布没画，原型见 `kb/plans/2026-12-23-waiting-list-group/index.md`）：按 Coordinator 分组，换成从新到旧。现在的规则见[待处理](../../web/home-and-projects.md#待处理)。
 - 一行（D401）：
   - 左边状态图标，和第一行文字居中对齐：Question 是琥珀色的 `waiting_user`，请你审阅的是琥珀色的文件（2026-12-22，画布没画；方案和结果各有图标，见 `02-work.md`「审阅一个文件」），Flag 是一面琥珀色的旗子，Router 停下了是红色的 `error`。
   - 第一行是这件事：Q4、F2、Q2–Q3、#198 这些标号和标题同色同字号，是标题的一部分，不高亮、不能单独点。
@@ -121,7 +121,7 @@ https://claude.ai/artifact/HJNSKBmby4aRzcRc8xZ4Dk （Design 类型）。源文�
 
 ### 进行中的 Coordinator
 
-- 一行一个，默认最近有活动的在上，不写排序的说明。标题右边有和「等你处理」一样的两个图标按钮（2026-12-25，画布没画，原型见 `kb/plans/2026-12-25-coordinator-list-sort/index.md`）：按 Project 分组，换成最久没动的在上。规则见[中栏的等待和工作页](../../web/home-and-projects.md#中栏的等待和工作页)。和「等你处理」之间的空白和输入框到「等你处理」一样（约 40）。
+- 一行一个，默认你最近说话的在上，不写排序的说明。标题右边有和「等你处理」一样的两个图标按钮（2026-12-25，画布没画，原型见 `kb/plans/2026-12-25-coordinator-list-sort/index.md`）：按 Project 分组，换成你最久没说话的在上。鼠标在列里移动时，连同上方「等你处理」一起留在原位，移开或停下满 3 秒再更新次序。现在的规则见 [Coordinators](../../web/home-and-projects.md#coordinators)。和「等你处理」之间的空白和输入框到「等你处理」一样（约 40）。
 - 一行：左边 state 图标；第一行 `title`，后面灰字是它带着的 Issue 的编号；第二行「N 个在工作」，后面接「等你 N」（琥珀色）或「Router 停下了」（红色），再后面是灰字「deputy 定了 4 题」「autopilot」「静音到 19:27」（同首页，`01-home.md`）；右边上面是最近一次活动的时间，下面是 Project（「全部」时才有，D402；分组时写在组名上，这里空着）。
 - 点一行进到它的工作页。
 - 悬停出 ⋯，在时间下面，盖住 Project 名，时间一直看得到。点开是「静音通知」（带二级菜单，2026-12-25，见 `kb/docs/web/notifications.md`「静音一个 Coordinator」）和「结束」；配置文件里写了额度提醒的规则时，中间多一项「关闭额度提醒」，关着时写「打开额度提醒」，只管这一个 Coordinator，没成功的原因写在行下面。会打断事情的先确认，确认浮在 ⋯ 下面。结束的留在原处变灰，⋯ 换成「重新打开」。原型在 `kb/plans/2026-12-22-deck-end-coordinator/mockups/end-coordinator.html`，规则见 `kb/docs/web/home-and-projects.md`。
@@ -150,7 +150,7 @@ https://claude.ai/artifact/HJNSKBmby4aRzcRc8xZ4Dk （Design 类型）。源文�
 画框「A · 点开右上角的菜单」（`DeckAMenu.dc.html`）。内容沿用现在 Web 头像的那个菜单，按 Deck 改了两处：去掉「项目」（Deck 取代了项目列表），加「Workbench」（D405）。从上到下：
 
 1. 账号：圆形头像、用户名，下面一行绿点加连着的主机（「Atlas · 本机」）。点了去账号页。
-2. 设备（右边灰字「2 台 · 1 台在线」，每台的额度在设备页）、Agents、提示词、herdr（有设备装了 herdr 才有，右边琥珀色的数是在等你的 Agent）。
+2. 设备（右边灰字「2 台 · 1 台在线」，每台的额度在设备页）、autopilot 和工作时段（2026-12-30）、Agents、提示词、herdr（有设备装了 herdr 才有，右边琥珀色的数是在等你的 Agent）。
 3. 「外观」：自动、浅色、深色三段；颜色和分类。
 4. Workbench。
 5. 退出登录。

@@ -1,5 +1,5 @@
-import type { CoordinatorAcceptancePage, CoordinatorArtifact } from '../../lib/api/types.ts';
-import { idle, task, worker } from '../coordinator/build.ts';
+import type { CoordinatorAcceptancePage, CoordinatorArtifact, Item } from '../../lib/api/types.ts';
+import { idle, itemsOf, task, worker } from '../coordinator/build.ts';
 import { type DemoCoordinator, freshCoordinator } from '../coordinator/home-demo.ts';
 import { ago, type Submission, submitting } from '../coordinator/submitting.ts';
 import modelsBlocked from '../data/acceptance-page/models-c4-blocked.webp';
@@ -47,6 +47,35 @@ const TASKS = {
   T15: '搜索一万条 Issue 要快',
   T16: '命令行：帮助重排、login 说明、vibench user 查看用户名与改名',
 };
+
+/** How `WRAP` was checked, as its Worker said it: a line in the Thread, whole in the Worker's session. */
+const CHECKED = [
+  '独立验证通过。用截图里的原标题在 320 到 1920 像素的宽度下都是一行，和页上的图一致。iPhone 真机没有验。',
+  '## 看过的',
+  '- 桌面 1920、1280、1024 像素：Worker 列表里 T3 的长标题只占一行，放不下的写成省略号\n- 手机 390、320 像素：同上，行尾的状态没有被挤出去\n- Worker 的会话里，顶上的 Task 标题和列表里的样子一样',
+  '## 和页上写的对过',
+  '四张对比图都打开看了，「现在」的两张和我自己截的一致。C4 写的是没验到，我这里也没有真机，结论不变。',
+  '## 没验的',
+  'iPhone 真机和 Safari。要确认的话，在手机上打开 Worker 列表，看 T3 那一行有没有折行。',
+].join('\n\n');
+
+/** The check, and what the Worker was asked after it: its session no longer ends with the reply. */
+function checkSession(): Item[] {
+  const make = itemsOf('as_label-wrap-check');
+  return [
+    make.input(ago(195), '照 A4-1 独立验证 T4：长 Task 标题在 Worker 列表里只占一行。'),
+    ...[1920, 1280, 1024, 390, 320].map((width) => make.step(ago(190), 'Bash', `截图：Worker 列表，宽 ${width}`)),
+    make.text(ago(180), CHECKED),
+    make.end(ago(180)),
+    make.input(ago(120), '再看一眼：标题里有英文长单词时，也是一行吗？'),
+    make.step(ago(119), 'Bash', '截图：标题是一整个长单词'),
+    make.text(
+      ago(118),
+      `也是一行。${'长单词不会把这一行撑宽，放不下的部分同样写成省略号，行尾的状态还在原来的位置。\n\n'.repeat(12)}`,
+    ),
+    make.end(ago(118)),
+  ];
+}
 
 const pageOf = (summary: string, items: CoordinatorAcceptancePage['items']): CoordinatorAcceptancePage => ({
   kind: 'acceptance',
@@ -341,7 +370,7 @@ function pagesCoordinator(scene: PageScene) {
   ]);
   const checkedAt = submits(
     180,
-    '独立验证通过。用截图里的原标题在 320 到 1920 像素的宽度下都是一行，和页上的图一致。iPhone 真机没有验。',
+    CHECKED,
     [],
     { worker: 'label-wrap-check', task: 'T4' },
   );
@@ -438,6 +467,7 @@ function pagesCoordinator(scene: PageScene) {
     demo: {
       ...record.demo,
       now: new Date(),
+      sessions: { 'as_label-wrap-check': checkSession() },
       work: {
         ...record.demo.work,
         title: '界面和命令行的几处改动',

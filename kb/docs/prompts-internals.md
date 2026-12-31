@@ -1,0 +1,53 @@
+---
+created: 2026-12-27
+updated: 2026-12-27
+tags:
+  - prompts
+---
+
+# Prompts 包的入口与实现
+
+路径相对 `packages/prompts/`。依赖限制、逐字快照和新增会话步骤见[包内规则](../../packages/prompts/AGENTS.md)。
+
+## 入口（`src/index.ts`）
+
+| 组 | 入口 | 输入 | 模块 |
+|---|---|---|---|
+| 1. 会话的开始 | `composeLaunch({ message, system? })` → `text`、`images`、`origin`、`sessionNote`、`systemAppend` | `message` 按 `kind` 分：`initial`、`execute`、`merge`、`rebase`、`review`、`verification`、`reporter`、`manual`；`system` 是放置说明（已拼好，存在会话上的那份）和会话说明的输入，Reporter 没有 | `sessions/<kind>.ts`，`sessions/message.ts` 是共同的结果 |
+| 2. 系统说明 | `composePlacementNote`（worktree说明）、`composeSessionNote`、`systemAppend`（两段怎么接） | `WorktreePlacement`、`SessionNoteInput` | `sessions/system.ts` |
+| 3. 会话进行中 | `composeReply` | `ReplyInput` 按 `kind` 分：`answers`、`answer`、`revision`、`permission_denied`、`declined`、`continue`、`usage_limit_continue`、`background_timeout`；按 `agent`、`native`、`detached` 选文字 | `sessions/replies.ts` |
+| 4. 会话模板的草稿 | `composeDraft` | `DraftInput`：`planning`、`design`（两份）、`rework`、`verification`、`review`、`own` | `sessions/drafts.ts` |
+| 5. Coordinator 的 Router 和 Worker | `routerSystemPrompt`、`workerAppend`、`workerFirst`、`workerMessage`、`workerTurnText`、`taskApprovalWarning`、batch、Status 和工具的说明与返回 | Worker 的名字、role 和 Task 写开关，Task 状态和认可编号等由调用方读取。用户的新消息原样拼入输入 | `coordinator/` |
+
+另外导出：提示词页的 `CATALOG`、`TEMPLATE_VARIABLES`、`REWORK_SESSION_NAME`、`renderPrompt`、`renderSegments`（同一次扫描的分段结果，给弹层的编辑器显示变量标签）、`checkPrompt`；命令行的读命令表 `READ_COMMANDS`、`READ_OTHER_ISSUE`（只给 `vibench skill` 和 `vibench --help` 用。会话内的 `skill` 列默认条目，完整帮助优先用条目的 `help`，其中包含下载的 `--force`）；Issue 的材料树 `renderIssueTree`（会话说明的 `{{issueMaterials}}` 和 `vibench tree` 共用，两边逐字相同）；调用方在文字之外也用的规则 `isBlank`、`shownTitle`、`LOCATOR_REPLIES`、`LOCATOR_TOOLS`；各入口的输入类型。Reporter 的 `recentTools` 超过 `LOCATOR_TOOLS` 时给总数和读完整回合的命令，做事会话的 `turnChanges` 给时间范围和设备查到的 git 改动。
+
+一条会话的首条消息和系统说明只在创建时调 `composeLaunch`，存在会话上；重试和恢复发存的原文，只用 `systemAppend` 把存着的两段接起来，不再拼。
+
+**第五组**是 Coordinator 包发给 Router 和 Worker 的文字（总 plan `kb/plans/coordinator/index.md`，第 5 期 `coordinator-loop.md`）：
+
+- 文字放 `src/coordinator/`，每个文件一样东西（`router.ts` 系统提示词、`batch.ts` batch 和重试时附的一段、`status.ts` Status 读出来的样子、`board.ts` 信息板各行及首条输入里其他 Worker 的摘要、`tools.ts` 工具的说明、返回和拒绝、`thread.ts` 统一 Router 简报、`list entries` 和 `read_status` 最近记录的写法、`preference.ts` 共用 role 和模型列表、`worktree.ts` Coordinator 的 worktree：工具的说明、返回、拒绝，会话开在里面的说明，三种系统记录、`own-guidelines.ts` 一个 Coordinator 自己的 guidelines：上限、改一条、比出改动和各处的文字（Web 也用它的上限和改法）、`brief.ts` 换会话简报各段的文字和拼法，压到预算内由 Coordinator 包决定、`acceptance-page.ts` 验收页和 plan 页的写法、格式和上限，两种页不同的地方在 `PAGE_KINDS` 一张表（校验在 Coordinator 包，读这里的上限）、`clocks.ts` 时钟记录给 Router 看的文字（含直接谈时等用户的 `conversation_idle`），多久由 Coordinator 包算好传进来、`direct.ts` 用户直接对 Worker 说话的那一批（G1a 起）给 Router 看的系统记录（G2 的 `handed_back`、G3 的 `worker_reactivated` 、G4 的 `interrupt_requested` 和用户打断 Router 的 `router_interrupted`）、程序取消 Question 的原因、「用户在和它直接谈」和混着的回合那一句，快照在 Coordinator 包的 `test/messages/direct-talk.txt`、`hand-back.txt`、`interrupt.txt`、`router-interrupted.txt`）。不是可编辑的提示词，不进 `CATALOG`。
+- 提醒的列表、Status 段和到点记录共用同一行格式（`board.ts` 的 `reminderLine`）。留提醒、取消和拒绝的回执在 `tools.ts`，逐字快照在 Coordinator 包的 `test/messages/reminder-tools.txt` 和 `clock-records.txt`。
+- 函数只收自己声明的数据（`RouterBatchInput` 这样的类型），不引用 Coordinator 包的类型和表：包里的行怎么变成这些输入，是 Coordinator 包 `src/composer/` 的事。
+- 本包的 `test/coordinator.test.ts` 只断言结构（有哪些段、条件分支、空的时候），不断言散文原文；原文只由 Coordinator 包的逐字快照守着，改措辞只动一处。会带上用户的话的入口（`composeRouterBatch`）在 `test/verbatim.property.test.ts` 有一条。
+
+## 结构
+
+| 位置 | 内容 |
+|---|---|
+| `src/index.ts` | 上面的入口，按组排，开头的注释说明每组 |
+| `src/sessions/` | 每种会话、系统说明、回复、草稿各一个模块：从零件和默认文字拼出一种东西，只做拼装 |
+| `src/blocks/` | 零件：Issue 与会话的事实和模板变量（`facts`）、发起接力的会话（`requester`）、附件占位符（`attachments`）、`Continue.` 与额度重置后继续（`resume`）、后台任务超时被停（`background`）、设计页面规范（`design-page`）、执行 plan（`execution`）、批注拼成的驳回理由（`plan-review`）、提问的答案（`answers`）、Claude 和 Codex 的回复文字（`claude-replies`、`codex-replies`）、命令行用法（`cli-usage`）、Reporter 的回报用法（`report-usage`）、会话说明的零件（`session-note`）、Issue 的材料树（`issue-tree`）、worktree 说明（`worktree`）、Reporter 提示词里的回复和工具调用（`reporter`）、总结还没找到时的说明（`summary`） |
+| `src/defaults/<key>.ts` | 10 段可编辑提示词的默认文字、变量说明、示例值、必需变量；`template.ts` 是会话模板共用的变量和示例 |
+| `src/catalog.ts` | `CATALOG`：提示词页按顺序列出的 10 段，标题、用途、默认文字、变量、示例、必需变量 |
+| `src/render.ts` | `PromptValues`、`renderSegments`（一次填完，分成模板文字和各变量的值，值里的 `{{…}}` 不再渲染）、`renderPrompt`（把段拼起来）、`checkPrompt`、`NONE`（`None.`） |
+| `src/text.ts` | `isBlank`：用户填的内容是不是只有空白（Server 的 `domain/text.ts` 从这里重新导出） |
+| `src/fold.ts` | Web 和 Router 简报共用的长消息折叠，阈值和不能切开的附件范围由调用方传入 |
+| `src/coordinator/` | 第五组：Coordinator 发给 Router 和 Worker 的文字（见上） |
+
+## Worker 文字与快照
+
+Worker 的系统追加、第一条输入（`coordinator_first_input`）、带 Task 的后续输入（`coordinator_router`）、交回时的总结指令（`WORKER_HANDBACK`，`coordinator_handback`，快照 `test/messages/hand-back-instruction.txt`）、恢复和额度到点的自动输入、回到 Router 的回复和事件在 `coordinator/worker.ts`。工具说明与业务拒绝在 `work-tools.ts`、`refusals.ts`，按编号引用的原话怎么接在正文后在 `quotes.ts`。逐字快照在 Coordinator 包的 `test/worker-text.test.ts`，原话的 property test 在本包的 `test/verbatim.property.test.ts`。
+
+Worker 连着失败到线的系统记录由 `workerEventText` 取调用方给的计数，保留出错和送达事实，并说明已停止自动拉起。`workRefusalText` 的 `worker_failing` 带计数、最近错误和询问用户的下一步，并说明用户直接对它说一句它就会回来（G4）。这两处文字的快照在 Coordinator 包的 `test/messages/worker-failure-words.txt`。
+
+`interrupt_worker` 的说明和返回在 `work-tools.ts`，它的两种拒绝（`worker_background_only`、`worker_not_working`）在 `refusals.ts`。工具说明的快照在 Coordinator 包的 `test/messages/router-tools.json`，返回和拒绝的快照在同目录的 `interrupt.txt`。

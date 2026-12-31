@@ -1,4 +1,4 @@
-import { and, count, eq, inArray, isNotNull, ne } from 'drizzle-orm';
+import { and, count, eq, inArray, isNotNull } from 'drizzle-orm';
 import type { AgentId } from '@vibench/protocol';
 import type { EventEnvelope, SessionEvent } from './runner.ts';
 import { settleDue } from './busy.ts';
@@ -323,7 +323,7 @@ export function createSessions(host: SessionsHost): Sessions {
       tx
         .select({ count: count() })
         .from(asSessions)
-        .where(and(eq(asSessions.deviceId, deviceId), ne(asSessions.status, 'ended')))
+        .where(and(eq(asSessions.deviceId, deviceId), inArray(asSessions.status, ['starting', 'running'])))
         .get()?.count ?? 0,
     items: (sessionId, page = {}, tx = db) => listItems(tx, OWN_TABLES, sessionId, page),
     item: (sessionId, itemId, options = {}, tx = db) => readItem(tx, OWN_TABLES, sessionId, itemId, options.detail ?? true),
@@ -400,7 +400,11 @@ export function createSessions(host: SessionsHost): Sessions {
       for (const id of new Set(touched)) ctx.afterWrite(id);
       watchOutputs(ctx, now);
       // Commands a lane missed, the queues of the devices, and events nobody took yet.
-      const open = db.select({ id: asSessions.id }).from(asSessions).where(ne(asSessions.status, 'ended')).all();
+      const open = db
+        .select({ id: asSessions.id })
+        .from(asSessions)
+        .where(inArray(asSessions.status, ['starting', 'running']))
+        .all();
       for (const { id } of open) ctx.wake(id);
       for (const id of ctx.kill) ctx.wake(id);
       const queued = db

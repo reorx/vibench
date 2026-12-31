@@ -12,3 +12,8 @@ export function pickStoryFiles(files: string[], filter: string | undefined): str
   if (unmatched.length) throw new Error(`STORIES: no story file matches ${unmatched.map((p) => `"${p}"`).join(', ')}`);
   return files.filter((file) => parts.some((part) => file.includes(part)));
 }
+
+/** Assign before importing. A page can be rerun alone with the same set of paths. */
+export function storyPage(files: string[], page: 1 | 2 | 3): string[] {
+  return files.toSorted().filter((_, index) => index % 3 === page - 1);
+}

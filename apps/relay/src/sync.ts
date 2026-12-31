@@ -9,7 +9,7 @@ const admitReply = z.strictObject({
   version: z.literal(1),
   memberId,
   grantId: memberId,
-  decision: z.enum(['admit', 'queued']),
+  decision: z.enum(['admit', 'full', 'queued']),
 });
 export interface SyncOptions {
   secret: string;
@@ -85,7 +85,7 @@ async function post(store: Store, options: SyncOptions, signal: AbortSignal, pat
 }
 
 /**
- * Asks the survey site whether a member may take a seat now or is queued. Only ids and two counts are sent: no mailbox,
+ * Asks the survey site whether a member may take a seat now or is refused. Only ids and two counts are sent: no mailbox,
  * no code, no code hash. Throws on every failure; the caller treats that as "could not check", never as "queued".
  */
 export function createChecker(store: Store, options: SyncOptions) {

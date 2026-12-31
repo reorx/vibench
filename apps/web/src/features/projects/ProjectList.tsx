@@ -1,29 +1,28 @@
 import { useMutation } from '@tanstack/react-query';
-import { ChevronRight, Ellipsis, House, Plus, Search, Settings, Trash2 } from 'lucide-react';
-import { DropdownMenu as Drop } from 'radix-ui';
+import { ChevronRight, FolderPlus, Search } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { Link } from 'react-router';
 import { paths } from '@/app/paths.ts';
-import { useDevices, type useProjectList } from '@/app/queries.ts';
+import { useDeckCoordinators, useDevices, type useProjectList } from '@/app/queries.ts';
 import { sync } from '@/app/runtime.ts';
 import { ReadNotice } from '@/features/deck/ReadNotice.tsx';
+import { useListLayout } from '@/features/sidebar/use-list-layout.ts';
 import { useNow } from '@/features/workbench/use-now.ts';
 import type { DeletedProject, Device, ManagedProject } from '@/lib/api/types.ts';
-import { formatFull } from '@/lib/format.ts';
 import {
   activeAt,
-  activeWhen,
-  byActivity,
+  coordinatorCounts,
   deletedFacts,
+  inOrder,
   matchesProject,
-  projectFacts,
   projectFailure,
+  projectPlace,
 } from '@/lib/project-management.ts';
-
-/** From a link in the list: closing the settings goes back to it, where it was scrolled. */
-export const FROM_LIST = { fromProjects: true };
+import { listTime } from '@/lib/sidebar-list.ts';
+import { ProjectTable } from './ProjectTable.tsx';
 
 interface ProjectListProps {
+  phone: boolean;
   query: ReturnType<typeof useProjectList>;
   /** The one whose settings lie over the list. */
   opened: string | undefined;
@@ -35,60 +34,35 @@ interface ProjectListProps {
   onDelete: (project: { id: string; name: string }) => void;
 }
 
-export function ProjectList({ query, opened, words, onWords, deleted, onAdd, onDelete }: ProjectListProps) {
+export function ProjectList({ phone, query, opened, words, onWords, deleted, onAdd, onDelete }: ProjectListProps) {
   const devices = useDevices().data;
   const now = new Date(useNow());
-  const all = byActivity(query.data?.projects ?? []);
+  const all = query.data?.projects ?? [];
   const shown = all.filter((project) => matchesProject(project, words));
   const gone = query.data?.deleted ?? [];
   return (
     <>
-      <div className="pm-tools">
-        <h2>{query.data && `${all.length} 个 Project`}</h2>
-        <label className="pm-find">
-          <Search aria-hidden size={15} />
-          <input
-            type="search"
-            aria-label="按名字或路径找 Project"
-            placeholder="按名字或路径找"
-            autoComplete="off"
-            spellCheck={false}
-            value={words}
-            onChange={(event) => onWords(event.target.value)}
-          />
-        </label>
-        <button type="button" className="pm-button go" onClick={onAdd}>
-          <Plus aria-hidden size={16} />
-          添加 Project
-        </button>
-      </div>
-      <ReadNotice query={query} name="Project 列表" />
-      {shown.length > 0 && (
-        <div role="table" aria-label="Project" className="pm-table">
-          <div role="row" className="pm-row pm-heads">
-            <span role="columnheader">按最近活动排</span>
-            <span role="columnheader">等你处理</span>
-            <span role="columnheader">进行中的 Coordinator</span>
-            <span role="columnheader">open 的 Issue</span>
-            <span role="columnheader">最近活动</span>
-          </div>
-          {shown.map((project) => (
-            <ProjectRow
-              key={project.id}
-              project={project}
-              devices={devices}
-              now={now}
-              opened={opened === project.id}
-              onDelete={() => onDelete(project)}
-            />
-          ))}
+      {phone && (
+        <div className="pm-tools">
+          <FindProject words={words} onWords={onWords} label="搜索项目" hint="搜索名字或路径" />
+          <button type="button" className="pm-button go" onClick={onAdd}>
+            <FolderPlus aria-hidden size={17} />
+            新增
+          </button>
         </div>
       )}
+      <ReadNotice query={query} name="项目列表" />
+      {shown.length > 0 &&
+        (phone ? (
+          <PhoneRows projects={shown} devices={devices} now={now} />
+        ) : (
+          <ProjectTable projects={shown} devices={devices} now={now} opened={opened} onDelete={onDelete} />
+        ))}
       {query.data && shown.length === 0 && (
-        <p className="pm-none">{all.length > 0 ? '没有对得上的 Project。' : '还没有 Project。'}</p>
+        <p className="pm-none">{all.length > 0 ? '没有对得上的项目。' : '还没有项目。'}</p>
       )}
       {gone.length > 0 && (
-        <section className="pm-gone" aria-label="已删除的 Project">
+        <section className="pm-gone" aria-label="已删除的项目">
           <button type="button" className="pm-fold" aria-expanded={deleted.shown} onClick={deleted.toggle}>
             已删除的 · {gone.length}
             <ChevronRight aria-hidden size={13} />
@@ -109,89 +83,68 @@ export function ProjectList({ query, opened, words, onWords, deleted, onAdd, onD
   );
 }
 
-function ProjectRow({
-  project,
-  devices,
-  now,
-  opened,
-  onDelete,
-}: {
-  project: ManagedProject;
-  devices: Device[] | undefined;
-  now: Date;
-  opened: boolean;
-  onDelete: () => void;
-}) {
-  const { id, name, path, waitingCount, routerStopped, openCoordinatorCount, openIssueCount } = project;
-  const facts = projectFacts(project, devices);
-  const settings = { to: paths.projectSettings(id), state: FROM_LIST };
-  const tone = routerStopped ? 'red' : 'amber';
-  const when = activeWhen(project, now);
+export function FindProject({
+  words,
+  onWords,
+  label,
+  hint,
+}: Pick<ProjectListProps, 'words' | 'onWords'> & { label: string; hint: string }) {
   return (
-    <div role="row" className="pm-row" data-opened={opened || undefined}>
-      <div role="cell">
-        <Link {...settings} preventScrollReset={!isPhone()} className="pm-open">
-          <b>{name}</b>
-          <span className="pm-sub" title={path}>
-            {facts.missing && (
-              <>
-                <span className="red">找不到文件夹</span> ·{' '}
-              </>
-            )}
-            {facts.words}
-          </span>
-          <span className="pm-counts">
-            {waitingCount > 0 && <span className={tone}>等你 {waitingCount}</span>}
-            {openCoordinatorCount > 0 && <span>{openCoordinatorCount} 个 Coordinator</span>}
-            {openIssueCount > 0 && <span>{openIssueCount} 个 Issue</span>}
-            <span>{when}</span>
-          </span>
-        </Link>
-      </div>
-      <Count n={waitingCount} tone={tone} />
-      <Count n={openCoordinatorCount} />
-      <Count n={openIssueCount} />
-      <time role="cell" className="pm-when" dateTime={activeAt(project)} title={formatFull(activeAt(project))}>
-        {when}
-      </time>
-      <span role="cell" className="pm-more">
-        <Drop.Root>
-          <Drop.Trigger type="button" className="pm-icon" aria-label={`「${name}」的操作`}>
-            <Ellipsis aria-hidden size={16} />
-          </Drop.Trigger>
-          <Drop.Content align="end" sideOffset={4} collisionPadding={8} className="dk-menu of-row">
-            <Drop.Item asChild>
-              <Link to={paths.deck(id)}>
-                <House aria-hidden />
-                在首页打开
-              </Link>
-            </Drop.Item>
-            <Drop.Item asChild>
-              <Link {...settings} preventScrollReset>
-                <Settings aria-hidden />
-                设置
-              </Link>
-            </Drop.Item>
-            <Drop.Item className="red" onSelect={onDelete}>
-              <Trash2 aria-hidden />
-              删除…
-            </Drop.Item>
-          </Drop.Content>
-        </Drop.Root>
-      </span>
-      <ChevronRight aria-hidden size={16} className="pm-chevron" />
-    </div>
+    <label className="pm-find">
+      <Search aria-hidden size={14} />
+      <input
+        type="search"
+        aria-label={label}
+        placeholder={hint}
+        autoComplete="off"
+        spellCheck={false}
+        value={words}
+        onChange={(event) => onWords(event.target.value)}
+      />
+    </label>
   );
 }
 
-/** Asked as the row is drawn: on a phone the settings are a page, which opens at its top. */
-const isPhone = () => !window.matchMedia('(min-width: 768px)').matches;
-
-function Count({ n, tone = '' }: { n: number; tone?: string }) {
+/** On a phone, in the order the sidebar has: a row opens the project's page, where its settings are too. */
+function PhoneRows({ projects, devices, now }: { projects: ManagedProject[]; devices: Device[] | undefined; now: Date }) {
+  const { layout } = useListLayout();
+  const counts = coordinatorCounts(useDeckCoordinators(null).data?.rows ?? []);
   return (
-    <span role="cell" className={`pm-num ${n > 0 ? tone : 'zero'}`}>
-      {n > 0 ? n : '–'}
-    </span>
+    <div className="pm-table">
+      {inOrder(projects, layout.projects).map((project) => {
+        const { id, name, path, waitingCount, routerStopped, folder } = project;
+        const working = counts.get(id)?.working ?? 0;
+        return (
+          <div key={id} className="pm-row">
+            <Link to={paths.deck(id)} className="pm-open">
+              <b>{name}</b>
+              <span className="pm-sub" title={path}>
+                {folder === 'missing' && (
+                  <>
+                    <span className="red">找不到文件夹</span> ·{' '}
+                  </>
+                )}
+                {projectPlace(project, devices)}
+              </span>
+            </Link>
+            {working > 0 && (
+              <span className="pm-works">
+                <span aria-hidden className="si si-working" />
+                <span aria-label={`${working} 个 Coordinator 在工作`}>{working}</span>
+              </span>
+            )}
+            {waitingCount > 0 && (
+              <span className={routerStopped ? 'pm-waits red' : 'pm-waits'} aria-label={`${waitingCount} 件等你处理`}>
+                {waitingCount}
+              </span>
+            )}
+            <time className="pm-when" dateTime={activeAt(project)}>
+              {listTime(activeAt(project), now)}
+            </time>
+          </div>
+        );
+      })}
+    </div>
   );
 }
 

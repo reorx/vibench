@@ -3,11 +3,13 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { page } from 'vitest/browser';
 import { userEvent, waitFor, within } from 'storybook/test';
 import { paths } from '@/app/paths.ts';
+import { readable } from '@/features/coordinator/use-thread-read.ts';
 import meta from '@/pages/CoordinatorMobile.stories.tsx';
 import { coordinatorOf, playCoordinator } from '@/storybook/fake-server/coordinators.ts';
 import { server, sync } from '@/storybook/runtime.ts';
 import { storyRouter } from '@/storybook/route.ts';
 import { coordinatorWorld, longCoordinator, LONG_ID } from '@/storybook/scenes/coordinators.ts';
+import { fakeViewport, pushPage } from './support/viewport.ts';
 
 const frames = () =>
   new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
@@ -76,6 +78,28 @@ test('面板和后台不读，合并滚动；读旧回复时新候选到达，�
   expect(server.coordinatorWrites).toEqual([]);
 });
 
+test('键盘开着、页面被推上去：看得见的消息算看过，键盘后面的不算', async () => {
+  await page.viewport(375, 812);
+  const undo = pushPage(300);
+  const viewport = fakeViewport({ height: 400, offsetTop: 300 });
+  try {
+    const view = await go(20);
+    const at = (y: number) => {
+      const mark = document.elementFromPoint(187, y)?.closest<HTMLElement>('.th-scroll [data-anchor]');
+      return mark && Number(mark.dataset.anchor);
+    };
+    const seen = new Set(Array.from({ length: 30 }, (_, n) => at(20 + n * 10)).filter((seq) => !!seq));
+    expect(seen.size).toBeGreaterThan(1);
+    const read = readable(view);
+    // A sliver at either edge may be seen and not count.
+    expect(read.length).toBeGreaterThanOrEqual(seen.size - 2);
+    expect(read.filter((seq) => !seen.has(seq))).toEqual([]);
+  } finally {
+    viewport.restore();
+    undo();
+  }
+});
+
 test('越过未渲染的候选只能读到它之前，回到原处补页后才可越过', async () => {
   await page.viewport(430, 812);
   visibility('hidden');
@@ -97,7 +121,7 @@ test('阻塞原因和 Worker 数量随可用宽度重新计算，收起再展开
   const Dashboard = composeStory({ parameters: { url: paths.coordinators() } }, meta);
   await page.viewport(320, 700);
   await Dashboard.run();
-  await userEvent.click(await canvas().findByRole('button', { name: /^Issue 全文搜索/ }));
+  await userEvent.click(await canvas().findByRole('link', { name: /^Issue 全文搜索/ }));
   const button = (name: string) => canvas().findByRole('button', { name });
   const fold = await button('收起进展');
   // Make the Thread just longer than its viewport. Folding returns scrollTop to zero
@@ -139,7 +163,7 @@ test('阻塞原因和 Worker 数量随可用宽度重新计算，收起再展开
   await userEvent.click(strip.getByRole('button', { name: /F2.*性能验证被阻塞/ }));
   await canvas().findByText(/尚未解除/);
   await storyRouter.current!.navigate(-1);
-  await canvas().findByRole('button', { name: /从第一件开始/ });
+  await canvas().findByRole('tablist', { name: '列表' });
 });
 
 test('767 → 768 → 767 保留同一条 Thread、草稿和读到的消息，不开第二条连接或重读', async () => {
@@ -160,7 +184,7 @@ test('767 → 768 → 767 保留同一条 Thread、草稿和读到的消息，�
   const before = offset();
   for (const width of [768, 767]) {
     await page.viewport(width, 810);
-    await waitFor(() => expect(!!document.querySelector('.crd.mobile')).toBe(width === 767));
+    await waitFor(() => expect(!!document.querySelector('.crd:not([data-kept-hidden] *).mobile')).toBe(width === 767));
     await frames();
     expect(document.querySelector('.th-scroll')).toBe(view);
     expect(anchor()).toBe(held);

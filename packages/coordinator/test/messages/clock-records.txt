@@ -75,6 +75,7 @@ Flag check: each of these open Flags has gone 3 hours of working time without an
 - F15 · open for 5 hours · never updated · every Task it names is finished (T209 done, T210 dropped)
 - F6 · open for 6 days · last updated 5 days ago
 - F20 · open for 1 hour · last updated 1 minute ago · every Task it names is finished (T3 dropped)
+Check can_act_now on each: true if the user could do it right now, urgent or not. Leave a shelved one as it is.
 Close a Flag that no longer holds or update its current state. If it is expected to stay as it is, call mute_check with the Flag, how long and why.
 
 ### file_check, a page with nothing to judge, one with everything, a plan page, a new version of each kind, a file
@@ -89,21 +90,33 @@ Call request_review for each one the user should see. Each file is listed once.
 
 ### quota_alert, the quota of all models
 Quota alert: Claude’s 7-day quota is at 4% left, below the user’s line of 5%. It resets at 2026-12-04T01:00:00.000Z.
-Carry out the user’s instructions below now, before you open another Worker. They hold until you are told that this alert is over. Before you change a setting, write down in the Status (write_status) what it was and what you change it to, so that you can put it back then.
+It limits only Workers with agent claude on the subscription. The same models run by another agent do not use this quota. A model the instructions name without an agent is claude’s.
+Carry out the user’s instructions below now, before you open another Worker. They hold until you are told that this alert is over. Before you change a setting, write down in the Status (write_status) what it was and what you change it to, so that you can put it back then. If the instructions stand in the way of a model the user has asked for by name, call ask_user in the same turn instead of waiting for the reset.
 The user’s instructions, from quota_alerts in coordinator.yaml:
 Open no new Worker on Opus or Fable. Sonnet is fine.
 Take both out of the list of every role.
 
 
+### quota_alert, Antigravity
+Quota alert: Antigravity’s 7-day quota is at 3% left, below the user’s line of 5%. When it resets is not known.
+It limits only Workers with agent agy. The same models run by another agent do not use this quota. A model the instructions name without an agent is agy’s.
+Carry out the user’s instructions below now, before you open another Worker. They hold until you are told that this alert is over. Before you change a setting, write down in the Status (write_status) what it was and what you change it to, so that you can put it back then. If the instructions stand in the way of a model the user has asked for by name, call ask_user in the same turn instead of waiting for the reset.
+The user’s instructions, from quota_alerts in coordinator.yaml:
+Pause Gemini.
+
 ### quota_alert, used up, one of its own, no reset known
 Quota alert: Codex’s 7-day (gpt-6-spark) quota is at 0% left, below the user’s line of 20%. When it resets is not known.
-Carry out the user’s instructions below now, before you open another Worker. They hold until you are told that this alert is over. Before you change a setting, write down in the Status (write_status) what it was and what you change it to, so that you can put it back then.
+It limits only Workers with agent codex. The same models run by another agent do not use this quota, unless it is signed in with the same ChatGPT plan. A model the instructions name without an agent is codex’s.
+Carry out the user’s instructions below now, before you open another Worker. They hold until you are told that this alert is over. Before you change a setting, write down in the Status (write_status) what it was and what you change it to, so that you can put it back then. If the instructions stand in the way of a model the user has asked for by name, call ask_user in the same turn instead of waiting for the reset.
 The user’s instructions, from quota_alerts in coordinator.yaml:
   Use Claude.  
 
 ### quota_recovered, one model’s
 Quota alert over: Claude’s 7-day (Fable) quota was reset or is back at 5% or more. The instructions in E:12 no longer hold; those of other quota alerts still do.
 Put back only what you changed for that, as the Status has it, with a set_preference patch. Do not use reload: it also drops what else was set for this Coordinator. Then update the Status.
+
+### session_switched after a usage limit
+The Router moved from session 1 to session 2: the previous model reached its usage limit and another model took over the same request. The new session began with a brief of the work; the old context is gone.
 
 ### quota_alerts_switched, off with two in force
 The user turned quota alerts off for this Coordinator: its Workers may use the quotas up. The instructions in E:12 (Claude’s 7-day quota, below 20%), E:31 (Antigravity’s 7-day quota, below 5%) no longer hold.

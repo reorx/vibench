@@ -89,7 +89,7 @@
 .an-editor.beside .an-bar > .an-b:not(.solid) { border: 1px solid var(--rv-edge); color: var(--foreground); }
 .an-editor.beside .an-bar > .an-grow { display: none; }
 
-@media (max-width: 859px) {
+@container viewer (max-width: 859px) {
   .mk-tool .words { display: none; }
   .mk-tool { padding: 0 8px; }
 }

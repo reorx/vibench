@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@vibench/test-kit';
-import { initialInstructions, modelList } from '@vibench/prompts';
+import { initialInstructions, modelList, quotaAlertText } from '@vibench/prompts';
 import type { AgentCatalog } from '../src/host.ts';
 import { effectivePreference } from '../src/preference/effective.ts';
 import { shownModels } from '../src/preference/pi-names.ts';
@@ -21,6 +21,7 @@ const WITHOUT: [string, AgentCatalog][] = [
   ['not asked yet', { ...three, pi: undefined }],
 ];
 const yaml = 'coordinator: {models: [sonnet]}\nworker: {models: [sonnet]}';
+const alerts = '\nquota_alerts: [{agent: claude, below: 5, instructions: Pause Opus.}]';
 const guidance = { source: 'builtin', files: [], roles: [], guidelines: '' };
 
 /** Everything that names models or Agents to the Router. */
@@ -48,10 +49,25 @@ async function told(catalog: AgentCatalog, builtin = yaml) {
 describe('on a device that cannot run Pi', () => {
   it.each(WITHOUT)('%s: every word stays as it was', async (_, catalog) => {
     expect(await told(catalog)).toEqual(await told(three));
-    expect(JSON.stringify(await told(catalog))).not.toMatch(/\bpi\b/i);
+    const words = await told(catalog, yaml + alerts);
+    expect(words.status).toContain('Pause Opus.');
+    expect(JSON.stringify(words)).not.toMatch(/\bpi\b/i);
+    for (const agent of ['claude', 'codex', 'agy']) {
+      const alert = quotaAlertText({
+        agent,
+        quota: 'seven_day',
+        below: 5,
+        left: 1,
+        resetsAt: null,
+        instructions: 'Stop.',
+      });
+      expect(alert).not.toMatch(/\bpi\b/i);
+    }
     // Whether a Coordinator may run on Pi changes nothing there either.
     const models = shownModels(catalog);
-    expect(initialInstructions(guidance, models, ['claude', 'pi'])).toBe(initialInstructions(guidance, models, ['claude']));
+    expect(initialInstructions(guidance, models, ['claude', 'pi'])).toBe(
+      initialInstructions(guidance, models, ['claude']),
+    );
   });
 });
 
@@ -61,7 +77,8 @@ describe('on a device with Pi', () => {
   it('says how its models are written and that it is used only when it is named', async () => {
     const { status, instructions, schema } = await told(
       catalog,
-      'coordinator: {models: [sonnet]}\nworker: {models: [pi/neon, pi/gemini/neon, pi/gpt-4.1, pi/opus/high, sonnet]}',
+      'coordinator: {models: [sonnet]}\nworker: {models: [pi/neon, pi/gemini/neon, pi/gpt-4.1, pi/opus/high, sonnet]}' +
+        alerts,
     );
     const properties = schema.properties as Record<string, unknown>;
     const parts = [

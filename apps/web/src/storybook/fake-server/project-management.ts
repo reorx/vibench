@@ -1,7 +1,7 @@
 import type { ApiClient } from '@/lib/api/client.ts';
 import type { DeleteProjectInput, Project, ProjectUse } from '@/lib/api/types.ts';
 import { isAlive } from '@/lib/session-state.ts';
-import { demoEnd } from '../coordinator/work-demo.ts';
+import { demoEndWithBtw } from '../coordinator/btw-demo.ts';
 import { coordinatorsOf, playCoordinator } from './coordinators.ts';
 import { projectList } from './deck-views.ts';
 import { check } from './folders.ts';
@@ -35,7 +35,7 @@ export function projectManagementCalls(stage: Stage): Calls {
 
 function live(stage: Stage, id: string): Project {
   const project = stage.project(id);
-  if (project.deletedAt) throw apiError({ status: 404, code: 'project_deleted', message: '这个 Project 已经删除' });
+  if (project.deletedAt) throw apiError({ status: 404, code: 'project_deleted', message: '这个项目已经删除' });
   return project;
 }
 
@@ -60,7 +60,9 @@ function useOf(stage: Stage, id: string): ProjectUse {
 
 function list(stage: Stage) {
   return {
-    projects: projectList(stage).rows.map((row) => ({ ...row, folder: folderOf(stage, row) })),
+    projects: projectList(stage)
+      .rows.sort((a, b) => (b.lastActivityAt ?? '').localeCompare(a.lastActivityAt ?? '') || a.id.localeCompare(b.id))
+      .map((row) => ({ ...row, folder: folderOf(stage, row) })),
     deleted: stage.world.projects
       .filter((project) => project.deletedAt)
       .sort((a, b) => b.deletedAt!.localeCompare(a.deletedAt!))
@@ -115,7 +117,7 @@ function remove(stage: Stage, id: string, seen: DeleteProjectInput) {
     new Set(ids).size === now.length && now.every((each) => ids.includes(each.id));
   if (!same(seen.coordinatorIds, use.coordinators) || !same(seen.issueIds, use.issues))
     throw apiError({ status: 409, code: 'project_in_use', message: '进行中的内容刚刚变了，看一下再删除', use });
-  for (const each of use.coordinators) playCoordinator(stage, each.id, demoEnd);
+  for (const each of use.coordinators) playCoordinator(stage, each.id, demoEndWithBtw);
   for (const { id: issueId } of use.issues) {
     const issue = stage.issue(issueId);
     if (issue.run.queue) stage.setIssue(issue, { run: withdraw(stage, issue) });

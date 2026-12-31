@@ -1,4 +1,4 @@
-import type { WorkerView } from './coordinator-view.ts';
+import { isBtw, type WorkerView } from './coordinator-view.ts';
 
 // The candidates of the Router's input (kb/plans/coordinator/web.md P8): an `@` at the very start of the
 // words, with the caret in that stretch, lists the active Workers whose names start with what follows it.
@@ -38,13 +38,16 @@ export function mentionWorker(text: string, name: string, workers: readonly Pick
   return `@${name} ${text}`;
 }
 
-/** The active Workers whose names start with `query`, in the order given. */
+/**
+ * The active Workers whose names start with `query`, in the order given. One that answers a side question is asked
+ * further in its session: no `@` goes to it.
+ */
 export function mentionCandidates(
   workers: readonly Pick<WorkerView, 'name' | 'role' | 'status'>[],
   query: string,
 ): { name: string; role: string | null }[] {
   return workers
-    .filter((worker) => worker.status === 'active' && worker.name.startsWith(query))
+    .filter((worker) => worker.status === 'active' && !isBtw(worker) && worker.name.startsWith(query))
     .map(({ name, role }) => ({ name, role }));
 }
 
@@ -53,7 +56,7 @@ export function mentionCandidates(
 // buttons under the input on the desktop and the 「命令」 menu on the phone
 // (kb/plans/2026-12-17-overview-command/index.md「入口」): a command more is a row more here.
 
-export type CommandKey = 'recap' | 'overview' | 'broadcast_model';
+export type CommandKey = 'recap' | 'overview' | 'btw' | 'broadcast_model';
 
 export function emptyBroadcast(text: string) {
   return /^\/broadcast_model\s*$/u.test(text);
@@ -91,6 +94,15 @@ export const COMMANDS: readonly Command[] = [
     more: '后面可以写侧重看什么',
   },
   {
+    key: 'btw',
+    command: '/btw',
+    label: '顺便问',
+    icon: 'btw',
+    about: '顺便问一句，不打断 Coordinator',
+    menu: '另开一个 Worker 回答，不打断 Coordinator',
+    more: '后面写要问的问题',
+  },
+  {
     key: 'broadcast_model',
     command: '/broadcast_model',
     label: '广播模型',
@@ -108,7 +120,7 @@ export interface SlashCommand {
 
 /**
  * The commands the stretch at the start can still become, of those `offered`; none once one is typed in full, or
- * past the stretch.
+ * past the stretch. `/btw` alone counts in any case, as on the Server.
  */
 export function slashCandidates(
   text: string,
@@ -118,7 +130,28 @@ export function slashCandidates(
   const end = stretchEnd(text);
   if (!text.startsWith('/') || caret < 1 || caret > end) return [];
   const typed = text.slice(0, end);
-  return COMMANDS.filter(({ key, command }) => offered.has(key) && command !== typed && command.startsWith(typed)).map(
-    ({ command, about, more }) => ({ name: command, about: `${about}。${more}` }),
+  return COMMANDS.filter(({ key, command }) => {
+    const so = key === 'btw' ? typed.toLowerCase() : typed;
+    return offered.has(key) && command !== so && command.startsWith(so);
+  }).map(({ command, about, more }) => ({ name: command, about: `${about}。${more}` }));
+}
+
+/** A Worker's name as the package allows them (packages/coordinator workers/registry.ts validName). */
+function workerName(name: string): boolean {
+  return (
+    name.length <= 32 &&
+    /^[a-z][a-z0-9-]*$/.test(name) &&
+    !name.endsWith('-') &&
+    !/^[a-z][0-9]+$/.test(name) &&
+    !['user', 'router', 'system'].includes(name)
   );
+}
+
+/**
+ * The name an `@name` at the start of the words gives, there being such a Worker or not: the Server refuses words
+ * that point at something and start with one (packages/coordinator control/address.ts mentionedName).
+ */
+export function mentionedAtStart(text: string): string | null {
+  const head = /^@(\S*)/u.exec(text);
+  return head && workerName(head[1]!) ? head[1]! : null;
 }

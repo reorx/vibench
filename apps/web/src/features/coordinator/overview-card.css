@@ -114,7 +114,7 @@
 .crd .under > .rc-btn + .rc-btn { margin-left: 8px; }
 .crd .rc-btn:disabled { border-color: var(--line); color: var(--text-2); font-weight: 400; background: none; cursor: default; }
 .crd .under > .cmd-btn { display: none; }
-@container (max-width: 370px) {
+@container (max-width: 412px) {
   .crd .under > .rc-btn:not(.cmd-btn) { display: none; }
   .crd .under > .cmd-btn { display: inline-flex; padding: 0 10px; }
 }

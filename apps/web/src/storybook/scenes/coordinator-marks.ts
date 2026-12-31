@@ -119,8 +119,93 @@ const OTHERS: Submitted[] = [
   ],
 ];
 
+/** Of a prototype whose outer page reaches into the frame it made, which the sandbox refuses (#205). */
+const BROKEN = `<script>
+document.addEventListener('DOMContentLoaded', () => {
+  const inner = document.createElement('iframe');
+  inner.hidden = true;
+  inner.srcdoc = '<p>图标</p>';
+  inner.onload = () => { inner.contentWindow.ICONS = {}; };
+  document.body.append(inner);
+  document.querySelector('button.save').addEventListener('click', () => saveSettings());
+});
+</script>`;
+
+/** The page of `marksWorld`, with scripts that fail: as it is read, and when 「保存」 is pressed. */
+export function brokenPageWorld(): World {
+  const world = marksWorld();
+  const texts = Object.entries(world.coordinatorTexts!).map(([id, text]) => [id, text.replace(SAYS, BROKEN + SAYS)]);
+  return { ...world, coordinatorTexts: Object.fromEntries(texts) };
+}
+
 export function marksWorld(parts: Partial<World> = {}): World {
-  const files = [PAGE_FILE, ...OTHERS];
+  return filesWorld([PAGE_FILE, ...OTHERS], parts);
+}
+
+export const PLAN = 'A13-1';
+export const SPEC = 'plan/index.md';
+/** The other web pages of `eightWorld`. */
+export const MORE_PAGES = ['A14-1', 'A15-1', 'A16-1'];
+
+const SPEC_TEXT = `# 提醒设置的做法
+
+逾期的提醒不让关，页面上写明原因。
+
+![改好以后的样子](now.webp)
+
+${Array.from({ length: 24 }, (_, at) => `## 第 ${at + 1} 步\n\n先改读者看到的开关，再改馆员看到的时间，每一步都能单独合入。`).join('\n\n')}
+`;
+
+const PLAN_PAGE: CoordinatorAcceptancePage = {
+  kind: 'plan',
+  format: 1,
+  plan: SPEC,
+  summary: '读者能自己关掉不想收的提醒，馆员能改每种提醒什么时候发。',
+  items: [
+    { id: 'C1', title: '每种提醒写明什么时候发', result: 'planned', after: { image: 'now.webp' } },
+    { id: 'C2', title: '手机上也放得下', result: 'planned', after: { image: 'phone.webp' } },
+    { id: 'C3', title: '短信提醒先不做', result: 'left_out', note: '要另外接一家服务，等这一期用起来再说。' },
+  ],
+};
+
+/**
+ * Eight files asked for together, to go from one to another (kb/plans/2026-12-30-artifact-switch/index.md): those of
+ * `marksWorld`, a plan page with its spec, whose items are called as the acceptance page's are, and three more web pages.
+ */
+export function eightWorld(): World {
+  const pages = MORE_PAGES.map((_, at): Submitted => [
+    14 + at,
+    1,
+    {
+      ...of,
+      title: `提醒设置的另一种排法 ${at + 1}`,
+      name: `settings-${at + 1}.html`,
+      mime: 'text/html',
+      text: settings.replace('<h1>提醒设置</h1>', `<h1>提醒设置，排法 ${at + 1}</h1>`) + SAYS,
+      forUser: '开关的排法。',
+    },
+  ]);
+  const plan: Submitted = [
+    13,
+    1,
+    {
+      ...of,
+      title: '提醒设置的方案',
+      name: 'settings.plan.json',
+      text: '',
+      page: PLAN_PAGE,
+      files: [
+        ...['now.webp', 'phone.webp'].map((name) => along('a13', name)),
+        { path: SPEC, fileId: 'cfl_a13_spec', name: 'index.md', mime: 'text/markdown', size: 4 * 1024 },
+        { ...along('a13', 'plan/now.webp'), name: 'now.webp' },
+      ],
+    },
+  ];
+  const world = filesWorld([PAGE_FILE, ...OTHERS, plan, ...pages]);
+  return { ...world, coordinatorTexts: { ...world.coordinatorTexts, cfl_a13_spec: SPEC_TEXT } };
+}
+
+function filesWorld(files: Submitted[], parts: Partial<World> = {}): World {
   const where = { project: 'vibench', device: 'Atlas', cwd: '~/code/library' };
   const record = freshCoordinator(MARKS_ID, 'p-vibench', 'dev_local', where, new Date());
   const thread = submitting(TASKS);

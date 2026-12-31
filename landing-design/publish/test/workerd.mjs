@@ -282,8 +282,7 @@ test('opening and four-route recovery share the terminal public database without
   await exercise(null, true, false, true);
 });
 
-// The queue on the real D1 engine: capacity, admission, expansion notice, and mailbox-verified lookup.
-test('one line on workerd and D1: full, queued once, notified on expansion, verified view', async () => {
+test('real D1 pauses intake, preserves code delivery and never creates a queue', async () => {
   const mails = [];
   const credentials = {ACCESS_KEY:random(), ACCESS_SYNC_SECRET:random(), RESEND_API_KEY:'fake'};
   const w = site('queue', credentials, {calls:0}, { SURVEY_MODE:'public', MAIL_ENABLED:'true' });
@@ -304,40 +303,35 @@ test('one line on workerd and D1: full, queued once, notified on expansion, veri
     // Each request comes from its own address: the shared limit is five a minute per address.
     const other = (path, data, expected) => client(worker, w, '198.51.100.' + n++)(path, data, expected);
     await post('/access/capacity', {version:1, limit:2, used:2}, 204);
+    await post('/survey/submit', { ...sample, email:'one@example.invalid' }, 409);
+    await post('/access/capacity', {version:1, limit:2, used:1}, 204);
     await post('/survey/submit', { ...sample, email:'one@example.invalid' }, 204);
     await other('/survey/submit', { ...sample, email:'two@example.invalid' }, 204);
-    assert.deepEqual(await query(db, "SELECT m.recipient e, m.apply_seq s, q.state FROM queue q JOIN members m ON m.id=q.member_id ORDER BY m.apply_seq"),
-      [{e:'one@example.invalid',s:1,state:'waiting'},{e:'two@example.invalid',s:2,state:'waiting'}]);
     const { grants } = await post('/access/claim', {version:1}, 200);
     assert.equal(grants.length, 2);
     for (const g of grants)
       await post('/access/ack', {version:1,state:'registered',grantId:g.grantId,leaseId:g.leaseId,memberId:g.memberId,revision:g.expectedRevision+1}, 204);
     const [first] = await query(db, "SELECT m.id member, g.id grant FROM members m JOIN grants g ON g.member_id=m.id WHERE m.recipient='one@example.invalid'");
     const ask = body => post('/access/admit', {version:1, memberId:first.member, grantId:first.grant, ...body}, 200);
-    assert.equal((await ask({limit:2, used:2})).decision, 'queued');
-    assert.equal((await ask({limit:2, used:2})).decision, 'queued');
-    assert.deepEqual(await query(db, 'SELECT count(*) n FROM queue'), [{n:2}]);
-    // Mail of the two codes goes out first; then one more seat gives exactly one notice.
+    assert.equal((await ask({limit:2, used:2})).decision, 'full');
     await tick();
-    await post('/access/capacity', {version:1, limit:3, used:2}, 204);
-    await tick();
-    const offers = mails.filter(m => m.subject.startsWith('轮到你'));
-    assert.deepEqual(offers.map(m => m.to[0]), ['one@example.invalid']);
-    assert.deepEqual(await query(db, "SELECT m.recipient e, q.state FROM queue q JOIN members m ON m.id=q.member_id ORDER BY q.id"),
-      [{e:'one@example.invalid',state:'held'},{e:'two@example.invalid',state:'waiting'}]);
     assert.equal((await ask({limit:3, used:2})).decision, 'admit');
-    // Verified lookup: only the mailbox owner gets a code, and it gives the exact place.
-    await other('/survey/lookup', {email:'two@example.invalid'}, 204);
-    await other('/survey/lookup', {email:'nobody@example.invalid'}, 204);
+    await other('/survey/lookup', {email:'two@example.invalid'}, 404);
     await tick();
-    const proofs = mails.filter(m => m.subject.startsWith('查看 Vibench'));
-    assert.deepEqual(proofs.map(m => m.to[0]), ['two@example.invalid']);
-    const code = proofs[0].text.split('\n').find(line => /^\d{6}$/.test(line));
-    await other('/survey/status', {email:'two@example.invalid', code:'000000'}, 403);
-    const view = await other('/survey/status', {email:'two@example.invalid', code}, 200);
-    assert.deepEqual(view.view.state === 'queued' && [view.view.lane, view.view.rank], ['priority', 1]);
-    await other('/survey/status', {email:'two@example.invalid', code}, 403);
-    assert.equal(JSON.stringify(mails).includes('nobody@'), false);
+    assert.equal(mails.length, 2);
+    await query(db, 'UPDATE grants SET expires_at=1 WHERE member_id=?', first.member);
+    await query(db, 'UPDATE mail_jobs SET created_at=1,first_attempt_at=1');
+    await tick();
+    await other('/survey/resend', {email:' ONE@example.invalid '}, 204);
+    const renewed = await post('/access/claim', {version:1}, 200);
+    assert.equal(renewed.grants.length, 1);
+    const [g] = renewed.grants;
+    assert.equal(g.memberId, first.member);
+    assert.notEqual(g.grantId, first.grant);
+    await post('/access/ack', {version:1,state:'registered',grantId:g.grantId,leaseId:g.leaseId,memberId:g.memberId,revision:g.expectedRevision+1}, 204);
+    await tick();
+    assert.equal(mails[2].to[0], 'one@example.invalid');
+    assert.deepEqual(await query(db, 'SELECT * FROM queue'), []);
   } finally {
     await mf.dispose();
   }
@@ -358,6 +352,7 @@ test('answer export on workerd and D1: closed by default, token opens it, v6 and
     await add(5, {os:'linux'}, 'old');
     const [{id}] = await add(6, {os:'linux', message:'=1+1'}, 'one');
     await add(7, {os:'macos'}, 'two');
+    await add(8, {os:'macos'}, 'three');
     const ask = (name, method = 'POST', auth = 'Bearer ' + token) => mf.getWorker(name).then(w => w.fetch(origin + '/survey/export', {
       method, headers:{'content-type':'application/json', ...(auth ? {authorization:auth} : {})}, ...(method === 'POST' ? {body:'{}'} : {})}));
     for (const [name, auth] of [['export-closed', 'Bearer ' + token], ['export-open', null], ['export-open', 'Bearer ' + random()]]) {
@@ -378,11 +373,11 @@ test('answer export on workerd and D1: closed by default, token opens it, v6 and
       return body.tabs[0].rows.slice(1);
     };
     const first = await rows();
-    assert.deepEqual(first.map(r => r[2]), ['6', '7']);
-    assert.deepEqual(first.map(r => r.at(-1)), ['', 'two@example.invalid']);
+    assert.deepEqual(first.map(r => r[2]), ['6', '7', '8']);
+    assert.deepEqual(first.map(r => r.at(-1)), ['', 'two@example.invalid', 'three@example.invalid']);
     assert.ok(first[0].includes("'=1+1"));
     await query(db, 'DELETE FROM answers WHERE id=?', id);
-    assert.deepEqual((await rows()).map(r => r[2]), ['7']);
+    assert.deepEqual((await rows()).map(r => r[2]), ['7', '8']);
   } finally {
     await mf.dispose();
   }

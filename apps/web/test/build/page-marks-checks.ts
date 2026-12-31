@@ -1,5 +1,12 @@
 import { markDocument } from '@vibench/connection/mark-document';
-import type { PageMark, PagePlace, PageSays, ViewerSays } from '@vibench/connection/page-marks';
+import {
+  ERROR_LIMIT,
+  ERRORS,
+  type PageMark,
+  type PagePlace,
+  type PageSays,
+  type ViewerSays,
+} from '@vibench/connection/page-marks';
 import type { Browser, BrowserType, Frame, Page } from 'playwright';
 import { afterAll, afterEach, beforeAll, expect, it } from 'vitest';
 
@@ -115,6 +122,270 @@ export const checkPageMarks = (engine: BrowserType) => {
       [request, points] as const,
     );
   }
+
+  const inner = `<!doctype html><style>body{margin:0;height:1200px;background:#00c}
+    button{position:absolute;left:50px;top:60px;width:150px;height:60px;background:#0c0}
+    @media(max-width:350px){body{background:#c00}}</style><button id="title">海边散步</button>`;
+  const proto = `<!doctype html><style>body{margin:0;background:#fc0;height:1200px}
+    iframe{position:absolute;top:55px;left:35px;width:400px;height:300px;border:2px solid;padding:3px}</style>
+    <iframe id="view" srcdoc='${inner}'></iframe>`;
+  async function markingInside() {
+    const outer = await opened(proto);
+    await aim();
+    await outer.frameLocator('#view').locator('vibench-marks').waitFor({ state: 'attached' });
+    await expect.poll(() => outer.evaluate(() => document.elementFromPoint(140, 140)?.id)).toBe('view');
+    return outer;
+  }
+  async function drag(x: number, y: number, toX: number, toY: number) {
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(toX, toY, { steps: 4 });
+    await page.mouse.up();
+  }
+
+  it('深色屏幕截图保留深色样式和配色', async () => {
+    const frame = await opened(`<!doctype html><style>:root{color-scheme:light dark}
+      body{margin:0;background:#fff} @media(prefers-color-scheme:dark){body{background:#123}}
+      button{width:120px;height:60px;background:light-dark(white,#345)}</style><button>海边散步</button>`);
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await aim();
+    const place = await pick(frame, 'button');
+    expect(
+      (
+        await shot(place, [
+          [10, 10],
+          [140, 10],
+        ])
+      )?.colours,
+    ).toEqual([
+      [51, 68, 85],
+      [17, 34, 51],
+    ]);
+  });
+
+  it('内层的标题、滚轮、画箭头、换页再回来、Esc', async () => {
+    const outer = await markingInside();
+    const child = outer.childFrames()[0]!;
+    await page.mouse.click(140, 140);
+    const { place, box } = await heard('picked');
+    expect(place).toMatchObject({ words: '海边散步', selector: 'iframe#view >>> button#title', pageWidth: 400 });
+    expect(box).toEqual({ x: 87, y: 117, w: 156, h: 66 });
+    await tell({ type: 'marks', marks: [mark('1', place)], open: { id: '1', place, tool: 'arrow' } });
+    expect((await heard('moved')).box).toEqual(box);
+    await drag(215, 135, 115, 135);
+    const drawn = (await heard('picked', 2)).place;
+    expect(drawn.selector).toBe(place.selector);
+    expect(drawn.strokes).toHaveLength(1);
+    const picture = await shot(drawn, [
+      [25, 25],
+      [70, 50],
+      [40, 80],
+      [100, 58],
+    ]);
+    expect(picture?.partial).toBe(false);
+    expect(picture?.colours.slice(0, 2)).toEqual([
+      [0, 0, 204],
+      [0, 204, 0],
+    ]);
+    for (const colour of picture!.colours.slice(2)) expect(colour[0]).toBeGreaterThan(200);
+    await page.mouse.wheel(0, 30);
+    await expect.poll(async () => (await all('moved')).at(-1)?.box?.y).toBe(87);
+    await outer.evaluate(() => window.scrollBy(0, 15));
+    await expect.poll(async () => (await all('moved')).at(-1)?.box?.y).toBe(72);
+    const switchTo = (html: string) =>
+      outer.locator('iframe').evaluate((el: HTMLIFrameElement, html) => (el.srcdoc = html), html);
+    await switchTo('<p>文章详情</p>');
+    await expect.poll(async () => (await all('moved')).at(-1)?.away).toEqual(['1']);
+    await switchTo(inner);
+    await expect.poll(async () => (await all('moved')).at(-1)?.box?.y).toBe(102);
+    expect((await all('moved')).at(-1)?.away).toEqual([]);
+    await child.locator('button').focus();
+    await page.keyboard.press('Escape');
+    await heard('escaped');
+    await tell({ type: 'marks', marks: [], open: null });
+    await tell({ type: 'aim', on: false, touch: false });
+    await child.locator('vibench-marks').waitFor({ state: 'detached' });
+    await page.keyboard.press('Escape');
+    await heard('escaped', 2);
+  });
+
+  it('跨边界往两个方向拖，框里外都有画面', async () => {
+    await markingInside();
+    for (const n of [1, 2]) {
+      if (n === 1) await drag(60, 20, 270, 200);
+      else await drag(270, 200, 60, 20);
+      const { place, box } = await heard('picked', n);
+      expect(place.anchor.frames).toBeUndefined();
+      expect(box).toEqual({ x: 60, y: 20, w: 210, h: 180 });
+      expect(
+        await shot(
+          place,
+          [
+            [100, 30],
+            [100, 100],
+            [100, 130],
+          ],
+          String(n),
+        ),
+      ).toMatchObject({
+        partial: false,
+        colours: [
+          [255, 204, 0],
+          [0, 0, 204],
+          [0, 204, 0],
+        ],
+      });
+    }
+  });
+
+  it('内层宽度和比例变化，位置和截图都按现在的尺寸，外层盖上来的按钮也能选', async () => {
+    const outer = await markingInside();
+    let n = 0;
+    for (const width of [500, 320]) {
+      await outer.locator('iframe').evaluate((el, width) => {
+        Object.assign(el.style, { width: width + 'px', transform: 'scale(.5)', transformOrigin: '0 0' });
+      }, width);
+      await outer.childFrames()[0]!.waitForFunction((width) => window.innerWidth === width, width);
+      await page.mouse.click(100, 100);
+      const { box, place } = await heard('picked', ++n);
+      expect(place.pageWidth).toBe(width);
+      expect(box).toEqual({ x: 61, y: 86, w: 78, h: 33 });
+      expect((await shot(place, [[25, 25]], String(n)))?.colours).toEqual([width === 320 ? [204, 0, 0] : [0, 0, 204]]);
+    }
+    await outer.evaluate(() =>
+      document.body.insertAdjacentHTML(
+        'beforeend',
+        '<div role="dialog" style="position:absolute;top:80px;left:80px"><button style="width:100px;height:60px">关闭</button></div>',
+      ),
+    );
+    await expect.poll(() => outer.evaluate(() => document.elementFromPoint(100, 100)?.localName)).toBe('vibench-marks');
+    await page.mouse.click(100, 100);
+    expect((await heard('picked', 3)).place.words).toBe('关闭');
+  });
+
+  it('内层滚到头继续滚外层，内层的 Esc 被页面自己用掉时不报告', async () => {
+    const outer = await markingInside();
+    const child = outer.childFrames()[0]!;
+    await child.evaluate(() => window.scrollTo(0, 900));
+    await page.mouse.move(150, 130);
+    await page.mouse.wheel(0, 50);
+    await expect.poll(() => outer.evaluate(() => window.scrollY)).toBe(50);
+    await tell({ type: 'aim', on: false, touch: false });
+    await child.locator('vibench-marks').waitFor({ state: 'detached' });
+    await child.locator('button').focus();
+    await child.evaluate(() => document.addEventListener('keydown', (event) => event.preventDefault(), { once: true }));
+    await page.keyboard.press('Escape');
+    await turned(outer);
+    expect(await all('escaped')).toEqual([]);
+  });
+
+  it('标签、赋值、innerHTML、复制、嵌套，每个 srcdoc 只运行一次，网页听不到标注消息', async () => {
+    const content = '<!doctype html><script>parent.postMessage({ran:true},"*")</script><button>文章详情</button>';
+    const tag = `<iframe srcdoc='${content}'></iframe>`;
+    const js = (text: string) => JSON.stringify(text).replaceAll('</', '<\\/');
+    const outer = await opened(`<!doctype html><script>
+      window.runs = 0; window.loads = 0; window.leaked = 0;
+      addEventListener("message", ({data}) => {
+        if (data.ran) runs++;
+        if (data.vibenchMark || data.vibenchMarks) leaked++;
+      });
+      document.addEventListener('load', ({target}) => { if (target.tagName === 'IFRAME') loads++ }, true);
+      </script><body>${tag}<div id="slot"></div><script>
+      const add = html => { const el = document.createElement('iframe'); el.srcdoc = html; document.body.append(el) };
+      add(${js(content)});
+      slot.innerHTML = ${js(tag)};
+      add(${js('<!doctype html>' + tag)});
+      document.addEventListener('DOMContentLoaded', () => document.body.append(document.querySelector('iframe').cloneNode()));
+      </script>`);
+    await aim();
+    await outer.waitForFunction('window.loads >= 5 && window.runs >= 4');
+    for (const frame of page.frames().slice(1)) {
+      await frame.locator('vibench-marks').waitFor({ state: 'attached' });
+      expect(await frame.evaluate(() => document.compatMode)).toBe('CSS1Compat');
+    }
+    expect(await outer.evaluate('[window.runs, window.loads, window.leaked]')).toEqual([4, 5, 0]);
+    expect(outer.childFrames().flatMap((frame) => frame.childFrames())).toHaveLength(1);
+  });
+
+  it('嵌入的其它网站和没有回答的内层画成斜纹，限时到了不再等', async () => {
+    const outer = await markingInside();
+    await outer.evaluate(() => {
+      const start = window.setTimeout;
+      window.setTimeout = ((fn: TimerHandler, ms?: number) => start(fn, ms === 3000 ? 0 : ms)) as typeof setTimeout;
+      document.body.insertAdjacentHTML('beforeend', '<iframe style="top:365px" src="data:text/html,abc"></iframe>');
+    });
+    await outer.childFrames()[0]!.evaluate(() => {
+      // The script of this page has said ready, but can no longer draw.
+      HTMLCanvasElement.prototype.toBlob = () => {};
+    });
+    await drag(60, 20, 300, 465);
+    const { place } = await heard('picked');
+    const got = await shot(place, [
+      [90, 95],
+      [90, 400],
+    ]);
+    expect(got?.partial).toBe(true);
+    for (const [r, g, b] of got!.colours) {
+      expect(r).toBeGreaterThan(160);
+      expect(b! - g!).toBeLessThan(16);
+    }
+  });
+
+  /** WebKit keeps to itself what a script threw at an opaque origin, though not what a promise was rejected with. */
+  const isSilent = engine.name() === 'webkit';
+  const thrown = (...texts: string[]) => (isSilent ? ['Script error.'] : texts);
+
+  it('没人处理的报错告诉查看器，同一句只说一次；页面自己处理的、不碍事的不说', async () => {
+    const frame = await opened(`<!doctype html><script>
+      addEventListener('error', (event) => { if (event.message.includes('handled here')) event.preventDefault() });
+      const fail = (text) => setTimeout(() => { throw new TypeError(text) });
+      fail('early'); early.missing;
+      </script><script>const broken = ;</script><button onclick="nothing.here()">按</button>`);
+    const texts = async () => (await all('failed')).map(({ text }) => text);
+    // The first ones come while the page is read, and are told of once the viewer has heard of the page.
+    const early = thrown('ReferenceError: early', 'SyntaxError: ', 'TypeError: early');
+    await expect.poll(async () => (await texts()).length).toBe(early.length);
+    (await texts()).sort().forEach((text, at) => expect(text).toContain(early[at]));
+    const said = await page.evaluate(() => (window as unknown as { said: PageSays[] }).said);
+    expect(said[0]).toEqual({ type: 'ready', started: true });
+    await frame.locator('button').click();
+    await frame.locator('button').click();
+    const before = thrown('ReferenceError: early', 'SyntaxError: ', 'TypeError: early', 'ReferenceError: nothing').length;
+    await expect.poll(async () => (await texts()).length).toBe(before);
+    await frame.evaluate(() => {
+      setTimeout(() => {
+        throw new Error('handled here');
+      });
+      window.dispatchEvent(new ErrorEvent('error', { message: 'ResizeObserver loop limit exceeded' }));
+      void Promise.reject(new RangeError('too far'));
+      void Promise.reject('no');
+    });
+    await heard('failed', before + 2);
+    await turned(frame);
+    expect((await texts()).slice(before).sort()).toEqual(['(in promise) no', 'RangeError: too far']);
+    // A page that never stops: no more than so many, and none too long.
+    await frame.evaluate(() => {
+      for (let n = 0; n < 50; n++) void Promise.reject(new Error(`${n} ${'x'.repeat(5000)}`));
+    });
+    await heard('failed', ERRORS);
+    await turned(frame);
+    expect(await all('failed')).toHaveLength(ERRORS);
+    expect((await texts()).at(-1)).toHaveLength(ERROR_LIMIT);
+  });
+
+  it('原型的两层：外层去动内层被沙箱拦下，和内层自己的报错，都告诉查看器', async () => {
+    const outer = await opened(proto);
+    const child = outer.childFrames()[0]!;
+    await expect.poll(() => child.evaluate(() => document.readyState)).toBe('complete');
+    await outer.evaluate(() => {
+      setTimeout(() => {
+        (document.querySelector('iframe')!.contentWindow as unknown as { ICONS: object }).ICONS = {};
+      });
+    });
+    expect((await heard('failed')).text).toMatch(isSilent ? /^Script error\.$/ : /^SecurityError: /);
+    await child.evaluate(() => void Promise.reject(new Error('inside')));
+    expect((await heard('failed', 2)).text).toBe('Error: inside');
+  });
 
   it('按下标注之前什么都不加，页面照常能点；标注时点一处选中它，页面自己的点击不触发，结束后照常', async () => {
     const frame = await opened();
@@ -421,6 +692,50 @@ export const checkPageMarks = (engine: BrowserType) => {
     await frame.locator('#layer').click();
     expect(await escaped()).toBe(2);
     expect(await escaped()).toBe(2);
+  });
+
+  it('切换 Coordinator 的键：页面收不到，按下、再按、松开都告诉查看器，按住不放只算一下；内层的也一样', async () => {
+    const inner = '<!doctype html><p>里面</p>';
+    const frame = await opened(`<!doctype html><p id="text">正文</p><iframe id="view" srcdoc="${inner}"></iframe><script>
+      window.keys = []; addEventListener('keydown', (event) => keys.push(event.key), true)</script>`);
+    await frame.locator('#text').click();
+    await page.keyboard.down('Control');
+    await page.keyboard.down('Tab');
+    await page.keyboard.down('Tab');
+    await page.keyboard.up('Tab');
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.up('Control');
+    await heard('letGo');
+    expect(await all('switch')).toEqual([
+      { type: 'switch', by: 1, hold: 'Control' },
+      { type: 'switch', by: -1, hold: 'Control' },
+    ]);
+    expect(await all('letGo')).toEqual([{ type: 'letGo', hold: 'Control' }]);
+    expect(await frame.evaluate(() => (window as unknown as { keys: string[] }).keys)).toEqual(['Control', 'Shift']);
+
+    const hold = (await page.evaluate(() => navigator.platform)).startsWith('Mac') ? 'Meta' : 'Control';
+    await frame.frameLocator('#view').locator('p').click();
+    await page.keyboard.down(hold);
+    await page.keyboard.press('e');
+    expect(await heard('switch', 3)).toEqual({ type: 'switch', by: 1, hold });
+    // The viewer's page takes the keyboard from the frame, and hears the rest itself.
+    await page.evaluate(() => {
+      const heard = ((window as unknown as { heard: string[] }).heard = [] as string[]);
+      for (const type of ['keydown', 'keyup'] as const)
+        window.addEventListener(type, ({ key }) => heard.push(`${type} ${key}`));
+      document.querySelector('iframe')!.blur();
+      window.focus();
+    });
+    await page.keyboard.press('e');
+    await page.keyboard.up(hold);
+    await expect
+      .poll(() => page.evaluate(() => (window as unknown as { heard: string[] }).heard))
+      .toEqual(['keydown e', 'keyup e', `keyup ${hold}`]);
+    expect(await all('switch')).toHaveLength(3);
+    // And gives it back.
+    await page.evaluate(() => document.querySelector('iframe')!.focus());
+    await page.keyboard.press('Control+Tab');
+    await heard('switch', 4);
   });
 
   it('标注时按 Esc：页面收不到，只告诉查看器一次', async () => {

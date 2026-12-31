@@ -53,11 +53,14 @@ export function flagCheckOf(
   });
 }
 
-function openFlags(tx: Tx, coordinatorId: string): Flag[] {
+function openFlags(tx: Tx, coordinatorId: string) {
   const f = crdFlags;
   return tx
     .select({
       n: f.n,
+      canActSince: f.canActSince,
+      shelvedEntry: f.shelvedEntry,
+      reportedEntry: f.reportedEntry,
       createdAt: f.createdAt,
       updatedAt: f.updatedAt,
       links: f.links,
@@ -88,11 +91,27 @@ export function flagCheckClock(ctx: Ctx, tx: Tx, coordinatorId: string, now: str
   const flags = openFlags(tx, coordinatorId);
   const found = flagCheckOf(flags, tasksNamed(tx, coordinatorId, flags), now, limits);
   if (!found.length) return;
+  const attention = new Map(
+    flags.map(
+      (f) =>
+        [
+          f.n,
+          f.reportedEntry !== null
+            ? 'reported'
+            : f.shelvedEntry !== null
+              ? 'shelved'
+              : f.canActSince
+                ? 'waiting'
+                : 'later',
+        ] as const,
+    ),
+  );
   const content: FlagCheckContent = {
     event: 'flag_check',
     everyMs: limits.flagCheckMs,
     flags: found.map(({ n, finished, ...flag }) => ({
       id: 'F' + n,
+      attention: attention.get(n),
       ...flag,
       finished: finished.map((task) => ({ id: 'T' + task.n, status: task.status })),
     })),

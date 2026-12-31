@@ -292,7 +292,7 @@ describe('?view=embed：存了字节的', () => {
 describe('?view=mark：带标注脚本的网页', () => {
   const MARK = utf8(PAGE_MARKS_SCRIPT);
 
-  it('片段补外壳、去掉自带的 CSP，末尾是脚本；ETag 和别的视图都不同，对上回 304；别的类型还是原文件', async () => {
+  it('片段补外壳、去掉自带的 CSP，doctype 后是脚本；ETag 和别的视图都不同，对上回 304；别的类型还是原文件', async () => {
     const own = '<!doctype html><meta http-equiv="Content-Security-Policy" content="script-src none"><p>1</p>';
     const t = await submitted([
       { name: 'a.html', bytes: utf8(FRAGMENT) },
@@ -304,11 +304,11 @@ describe('?view=mark：带标注脚本的网页', () => {
     expect(mark.headers.get('content-security-policy')).toBe("sandbox allow-scripts; frame-ancestors 'self'");
     expect(mark.headers.get('cache-control')).toBe('private, no-cache');
     const tag = mark.headers.get('etag')!;
-    await expectBody(mark, concat(SKELETON, utf8(FRAGMENT), MARK));
+    await expectBody(mark, concat(SKELETON.slice(0, 15), MARK, SKELETON.slice(15), utf8(FRAGMENT)));
     for (const view of ['', '?view=page', '?view=embed'])
       expect((await t.read('a.html', view)).headers.get('etag')).not.toBe(tag);
     expect((await t.read('a.html', '?view=mark', { 'If-None-Match': tag })).status).toBe(304);
-    await expectBody(await t.read('own.html', '?view=mark'), concat(utf8('<!doctype html><p>1</p>'), MARK));
+    await expectBody(await t.read('own.html', '?view=mark'), concat(utf8('<!doctype html>'), MARK, utf8('<p>1</p>')));
     await expectBody(await t.read('a.md', '?view=mark'), utf8('# 1'));
   });
 

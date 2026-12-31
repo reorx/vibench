@@ -6,7 +6,7 @@ import { server } from '@/storybook/runtime.ts';
 import { idle, worker } from '@/storybook/coordinator/build.ts';
 import { freshCoordinator } from '@/storybook/coordinator/home-demo.ts';
 import { coordinatorWorld } from '@/storybook/scenes/coordinators.ts';
-import { CoordinatorsPage } from './CoordinatorsPage.tsx';
+import { CoordinatorPage } from './CoordinatorPage.tsx';
 
 function configuredWorld() {
   const world = coordinatorWorld();
@@ -63,46 +63,30 @@ function configuredWorld() {
 const meta = {
   title: 'Coordinator/配置',
   id: 'coordinator-models',
-  component: CoordinatorsPage,
-  parameters: { url: paths.coordinator('c-search'), world: configuredWorld() },
+  component: CoordinatorPage,
+  parameters: { url: paths.coordinator('c-search'), world: configuredWorld(), rails: ['workers'] },
   globals: { viewport: { value: 'wide', isRotated: false } },
-} satisfies Meta<typeof CoordinatorsPage>;
+} satisfies Meta<typeof CoordinatorPage>;
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-export const Start: Story = {
-  name: '新建菜单里为一个项目单独选模型，写出它现在用的；Esc 只关选择器',
-  parameters: { url: paths.newCoordinator(), world: { ...coordinatorWorld(), agentPresets: agentPresets() } },
-  play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement);
-    await userEvent.click(await canvas.findByRole('button', { name: '新建 Coordinator' }));
-    const menu = within(await canvas.findByRole('menu', { name: '选项目' }));
-    await userEvent.click(menu.getByText('高级'));
-    const option = await menu.findByRole('option', { name: /为 notes-site 单独选择/ });
-    await userEvent.selectOptions(menu.getByRole('combobox', { name: 'Coordinator 模型' }), option);
-    await expect(document.querySelector('.menu.at-new')).not.toHaveTextContent(/Router|Provider/);
-    await userEvent.click(await menu.findByRole('button', { name: /^Coordinator 的模型： ?Sonnet 5.5/ }));
-    const picker = within(await within(document.body).findByRole('dialog', { name: '选 Coordinator 的模型' }));
-    await userEvent.click(await picker.findByRole('radio', { name: /claude-opus-5-5 · high/ }));
-    await userEvent.keyboard('{Escape}');
-    await expect(canvas.getByRole('menu', { name: '选项目' })).toBeVisible();
-    await userEvent.click(menu.getByRole('menuitem', { name: /notes-site/ }));
-    const thread = await canvas.findByRole('main', { name: 'Thread' });
-    await userEvent.click(within(thread).getByRole('button', { name: /^新的 Coordinator/ }));
-    const section = within(await within(thread).findByRole('region', { name: '配置' }));
-    await expect(section.getByRole('region', { name: 'Coordinator' })).toHaveTextContent(/high开工时选的/);
-    await expect(await section.findByText('Opus 5.5')).toBeVisible();
-  },
-};
+const phone = { viewport: { value: 'phone', isRotated: false } };
 
 export const InvalidProjectFile: Story = {
-  name: '项目文件写错时使用全局文件，写出哪份和第几行',
+  name: '手机：项目文件写错时使用全局文件，写出哪份和第几行',
+  globals: phone,
   parameters: { url: paths.newCoordinator(), world: { ...coordinatorWorld(), coordinatorProjectErrorLine: 2 } },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await userEvent.click(await canvas.findByRole('button', { name: '新建 Coordinator' }));
-    const menu = within(await canvas.findByRole('menu', { name: '选项目' }));
-    await userEvent.click(await menu.findByRole('menuitem', { name: /notes-site/ }));
+    const body = within(document.body);
+    const dialog = within(await body.findByRole('dialog', { name: '新开一个 Coordinator' }));
+    const pick = await dialog.findByRole('button', { name: '选项目' });
+    await waitFor(() => expect(pick).toBeEnabled());
+    await userEvent.click(pick);
+    await userEvent.click(await body.findByRole('menuitem', { name: /notes-site/ }));
+    await userEvent.click(await dialog.findByRole('button', { name: '清空名称' }));
+    await userEvent.type(await dialog.findByRole('textbox', { name: '写一句话开工' }), '给页脚加上日期');
+    await userEvent.click(dialog.getByRole('button', { name: '开工' }));
     const thread = within(await canvas.findByRole('main', { name: 'Thread' }));
     await userEvent.click(thread.getByRole('button', { name: /^新的 Coordinator/ }));
     const section = within(await thread.findByRole('region', { name: '配置' }));
@@ -136,11 +120,13 @@ export const TitleMenu: Story = {
     await expect(section.getByText('中途改了 1 项，只对当前 coordinator 生效，重新读取会取消')).toBeVisible();
     await expect(section.getByText('开工时选的')).toBeVisible();
     // The file's values where it has them, the server's defaults for the rest.
-    await expect(section.getByText('10:00-12:30、14:00-22:00')).toBeVisible();
+    await expect(section.getByRole('link', { name: 'autopilot 和工作时段' })).toHaveAttribute('href', '/autopilot');
     await expect(section.getByText('Task 30 分钟没人做、Flag 3 小时没更新，就让 Coordinator 看一下')).toBeVisible();
     await expect(section.getByText('交给你看的文件超过 1 个工作小时没打开过，也让它看一下')).toBeVisible();
-    await userEvent.click(section.getByRole('button', { name: '展开 1 个' }));
+    await userEvent.click(section.getByRole('button', { name: '展开 2 个' }));
     const role = section.getByRole('list', { name: 'Roles' });
+    await expect(role).toHaveTextContent('deputy');
+    await expect(role).toHaveTextContent('只可更换模型');
     await expect(role).toHaveTextContent(
       '跳过了 neon:high，这台设备上没有；opus/high，effort 要写在冒号后面，改成 opus:high；' +
         'pi/opus，Pi 里几家供应商都有，要写明哪一家，如 pi/anthropic/opus',
@@ -179,9 +165,9 @@ function ownWorld() {
 }
 
 const rules = (section: HTMLElement) =>
-  [...section.querySelectorAll('li')].map((row) => row.querySelector('.og-text, textarea')!).map((held) =>
-    held instanceof HTMLTextAreaElement ? held.value : held.textContent,
-  );
+  [...section.querySelectorAll('li')]
+    .map((row) => row.querySelector('.og-text, textarea')!)
+    .map((held) => (held instanceof HTMLTextAreaElement ? held.value : held.textContent));
 
 export const OwnGuidelines: Story = {
   name: '标题菜单：这个 Coordinator 自己的 Guidelines，加、改、去掉一条，别处同时改过也不丢写的',
@@ -212,7 +198,9 @@ export const OwnGuidelines: Story = {
     const record = server.world.coordinators!.find((row) => row.id === 'c-search')!;
     record.ownGuidelines = ['先说结论', ...RULES];
     await userEvent.click(own.getByRole('button', { name: '保存' }));
-    await expect(await own.findByRole('alert')).toHaveTextContent('刚在别处改过，已经显示最新的。你写的还在，看过再保存');
+    await expect(await own.findByRole('alert')).toHaveTextContent(
+      '刚在别处改过，已经显示最新的。你写的还在，看过再保存',
+    );
     await waitFor(() => expect(rules(section)).toEqual(['先说结论', `${RULES[0]}，除非要花钱`, RULES[1]]));
     await userEvent.click(own.getByRole('button', { name: '保存' }));
     await waitFor(() => expect(own.queryByRole('textbox')).toBeNull());

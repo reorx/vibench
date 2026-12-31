@@ -12,7 +12,7 @@ import type {
 } from './api/types.ts';
 import { type DraftPicture, PICTURES_AT_ONCE, type PictureStore } from './comment-pictures.ts';
 import { artifactId } from './coordinator-artifacts.ts';
-import { mentionedAtStart } from './coordinator-refs.ts';
+import { mentionedAtStart } from './coordinator-mention.ts';
 import type { ThreadEntry } from './coordinator-thread.ts';
 import { dayLabel, formatClock } from './format.ts';
 import { isBlank } from './forms.ts';
@@ -81,7 +81,7 @@ export interface DraftMark {
 type Marked = Pick<DraftMark, 'anchor' | 'strokes' | 'partial'>;
 
 /** What the user decided of a version. */
-export type Verdict = CoordinatorMessageReview['verdict'];
+export type Verdict = Exclude<CoordinatorMessageReview['verdict'], 'read'>;
 
 /** What a version has that is not sent, in the order it was written. */
 export interface AnnotationDraft {
@@ -155,7 +155,12 @@ export interface Going {
   annotations: readonly DraftAnnotation[];
   items: readonly DraftItem[];
   marks: readonly DraftMark[];
-  verdict: Verdict | null;
+  verdict: CoordinatorMessageReview['verdict'] | null;
+}
+
+/** Sent immediately, never saved in the annotation drafts. */
+export function instantReview(artifact: string, verdict: 'read' | 'shelved'): Going[] {
+  return [{ artifact, verdict, words: '', wordPictures: [], items: [], marks: [], annotations: [] }];
 }
 
 type Comments = Pick<AnnotationDraft, 'words' | 'wordPictures' | 'annotations' | 'items' | 'marks'>;
@@ -392,7 +397,9 @@ export interface PointedComments {
 function saidOf(entry: ThreadEntry): [artifact: string, said: Said, verdict: Verdict | null][] {
   const comments = commentsOf(entry);
   const review = entry.kind === 'user.message' ? (entry.content.review ?? []) : [];
-  const verdicts = new Map(review.map(({ artifact, verdict }) => [artifact, verdict]));
+  const verdicts = new Map(
+    review.flatMap(({ artifact, verdict }) => (verdict === 'read' ? [] : [[artifact, verdict] as const])),
+  );
   return [...new Set([...comments.keys(), ...verdicts.keys()])].map((artifact) => [
     artifact,
     comments.get(artifact) ?? { passages: [], items: [], marks: [], whole: [] },
@@ -559,21 +566,6 @@ export function backWords(back: readonly TakenBack[]): string | null {
   // A space only where one of them ends in Latin letters.
   const join = words.at(-1)!.endsWith('LGTM') ? ' 和 ' : '和 ';
   return `${words.join('、')}${join}${last}`;
-}
-
-/** Whether the list stands beside the text: one choice for every Artifact, in this browser. */
-export const ANNOTATION_PANEL_KEY = 'vibench.annotations.panel.v1';
-
-/** `window`: only reaching for `localStorage` already throws where the browser forbids it. */
-type Page = { readonly localStorage: Pick<Storage, 'getItem' | 'setItem'> };
-
-export function readPanelOpen(page: Page): boolean {
-  return attempt(() => page.localStorage.getItem(ANNOTATION_PANEL_KEY)) === 'true';
-}
-
-export function keepPanelOpen(page: Page, open: boolean): void {
-  // Without storage the choice holds on this page only.
-  attempt(() => page.localStorage.setItem(ANNOTATION_PANEL_KEY, String(open)));
 }
 
 export const ANNOTATION_DRAFTS_KEY = 'vibench.annotations.v1';

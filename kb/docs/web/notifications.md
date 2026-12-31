@@ -1,6 +1,6 @@
 ---
 created: 2026-11-04
-updated: 2026-12-25
+updated: 2026-12-30
 tags:
   - web
   - notifications
@@ -80,7 +80,7 @@ Web Push 的 attention 通知标题是 `#N 标题`，序号来自主机的 notic
 | Flag 挡住进展 | 有件事挡住了工作，要你来处理 | 警示 |
 | Coordinator 停下了 | 它出错了，或者在等额度，自己继续不了 | 落下 |
 | 回复 | Coordinator 或 Worker 回复了你说的话 | 轻点 |
-| 还在等你 | 问题或文件等了一阵还没处理，再提醒一次 | 敲门 |
+| 还在等你 | 问题或文件等了一阵还没处理，所有 Coordinator 合成一条再提醒。休息时段不发 | 敲门 |
 
 - **关掉一类**：系统通知、提示音、Web Push 都没有，等你处理的列表和页面上的数字照旧。再打开时，关着期间产生的不补。**「没有声音」**照样弹，只是不响。
 - **「还在等你」要单独关**：关了「问题」或「请你审阅」，等了一阵之后的再提醒照样来。这时它的说明末尾写「这一类要单独关」。
@@ -128,13 +128,16 @@ Web Push 的 attention 通知标题是 `#N 标题`，序号来自主机的 notic
 - **管什么**：它的六类通知在所有设备上都不弹、不响、不推送，挡住进展的 Flag 和「Coordinator 停下了」也一样。
 - **不管什么**：「等你处理」照样列、照样计数，状态图标、排序和颜色不变；Coordinator 照常工作，不知道自己被静音；额度提醒照旧，那是告诉 Coordinator 的。旧版的 Issue 和 herdr 通知没有静音。
 - **到期自己恢复**，不用刷新。静音期间的事不补发，取消静音也一样。还没处理的问题和文件由之后的下一次「还在等你」提醒，照它原来的间隔。
-- **标记**是名字后面一个划掉的铃铛，鼠标停在上面写「通知已静音，到今天 19:27」。Deck 的 Coordinator 列表、命令栏、手机首页的列表在第二行末尾再写「静音到 19:27」或「一直静音」；等你处理的每一行只有铃铛，按 Coordinator 分组时在组名后面；工作页左边的列表只有铃铛；工作页的标题后面桌面写到几点，手机只有铃铛。名字太长时截断的是名字，标记一直看得到。
+- **标记**是名字后面一个划掉的铃铛，鼠标停在上面写「通知已静音，到今天 19:27」。命令栏在第二行末尾再写「静音到 19:27」或「一直静音」；侧栏和手机的两份列表只有铃铛，待处理按 Coordinator 分组时在组名后面；工作页的标题后面桌面写到几点，手机只有铃铛。名字太长时截断的是名字，标记一直看得到。
 - 时间在今天只写时刻，别的写「明天 08:00」「12 月 27 日 08:00」，过了零点跟着变。页面挂一个定时器到下一次要变的那一刻，不用每秒的时钟。
 - 「通知」页在有静音着的 Coordinator 时多一块「静音中的 Coordinator」，一个一行，右边「取消静音」（`features/notifications/MutedCoordinators.tsx`）。
 
 ## 通知里显示什么
 
-每条推送带着接口版本、来自哪台主机和要说的事。service worker 每次收到推送、每次被点开，都重新读**这个页面的通知归属**：本机页面只认本机入口的通知；托管页面读配对旁边的一份公开记录（配对了哪台主机、通知开着没有），不读登录。
+每条推送带着接口版本、来自哪台主机和要说的事。service worker 收到推送时，都重新读**这个页面的通知归属**：本机页面只认本机入口的通知；托管页面读配对旁边的一份公开记录（配对了哪台主机、通知开着没有），不读登录。
+
+- 读取归属和网页版本合计最多等 5 秒。超时就显示「Vibench 有新的待处理事项。」，点开到首页。读取后来完成也不会再弹一次。
+- iOS 18.4 起以及支持声明式推送的 macOS Safari，收到带通用通知的推送后，即使脚本没有启动或没及时显示，系统也能弹出这条通知。脚本从 `event.data` 或 `event.notification.data` 读信封，照常生成下面的内容。旧脚本处理不了新格式时会暂时只看到通用通知，打开一次 App 让脚本更新。
 
 | 情况 | 显示 |
 |---|---|
@@ -147,29 +150,40 @@ Web Push 的 attention 通知标题是 `#N 标题`，序号来自主机的 notic
 
 待确认的通知用 Server 给的 `confirmCount` 写「还有 N 项要你确认」；开发完成的通知写「开发完成，等你看」。普通 Issue 卡片没有数量时不编造 0 项。主页面和 service worker 共享这套文字。
 
-提问、请你审阅和回复由 Server 先等 5 秒。你在这个 Coordinator 里前一分钟有过操作，最多等到通知后 60 秒。期间你在前台有焦点的工作页操作、发言或答题就不推，已弹出的不收回。只开着页面、自动滚动、已读位置前进、在别处操作都不算。未答题从最后一次操作起再等当前间隔。再通知、阻塞 Flag 和 Router 停下不等这几秒。
+提问、请你审阅和回复由 Server 先等 5 秒。你在这个 Coordinator 里前一分钟有过操作，最多等到通知后 60 秒。期间你在前台有焦点的工作页操作、发言或答题就不推，已弹出的不收回。只开着页面、自动滚动、已读位置前进、在别处操作都不算。「还在等你」则看所有 Coordinator，发言、答题、批方案、写意见、操作工作页、读到新内容或重新打开都会顺延当前间隔。新提问或请审阅重新从 10 分钟开始，之后 20、40 分钟，最长 24 小时。休息时到期只在开工后提醒一次。再通知、阻塞 Flag 和 Router 停下不等这几秒。
 
-Coordinator 的通知（`lib/push-notice.ts` 的 `coordinatorDisplay`）标题是「〈什么事〉 · 〈Coordinator 的标题，没有就是「新的 Coordinator」〉」。事情写在前面：名字长了被系统截掉的是后面：
+Coordinator 的通知（`lib/push-notice.ts` 的 `coordinatorDisplay`）只涉及一处时，标题是「〈什么事〉 · 〈Coordinator 的标题，没有就是「新的 Coordinator」〉」。日期名前加上项目名，如「Coordinator 回复了你 · vibench 12-30-1」。旧通知里没有项目名时仍只写日期。事情写在前面，名字长了被系统截掉的是后面。
 
 | 事 | 标题前半 | 正文 | 点开去 |
 |---|---|---|---|
 | 一组 Question | 「有问题等你回答」，几题时「N 个问题等你回答」 | 第一题，替 Worker 问的写「〈Worker〉 问：…」 | 那一组（`?question=n`）：桌面是工作页上展开的回答卡；手机直接打开答题层，首次进入停在这一组的第一道待答题，有草稿时可恢复到上次的题目或核对页 |
 | 请你审阅文件（`review`，一次请求一条） | 「方案等你批准」「结果等你看」，同一种几份时「3 份方案等你批准」；两种都有、或有没类型的是「请你审阅 N 个文件」 | 第一个文件的标题，几个时后面写「，另有 N 个文件」。另起一行「要你看：…」，Worker 没写就没有 | 那一次请你看的文件（`?request=<seq>`）：查看器，停在第一个还没处理的 |
-| 再通知（`question_reminder`） | 全部待答题共「N 个问题等你回答」，只有一题时「有问题等你回答」 | 最早仍待答的一组里第一道待答题，替 Worker 问的写「〈Worker〉 问：…」。另起一行「最久的已经等了 N 分钟」，只有一题时「已经等了 N 分钟」。有文件在等时合成一条：标题「N 个文件和 M 个问题还在等你」；只有文件时「2 份方案还在等你批准」「结果还在等你看」，种类不同时「N 个文件还在等你审阅」，正文「最久的已经等了 N 分钟：〈文件标题或那道题〉」。搁置的文件不算 | 最早仍待答的那一组（`?question=n`，n 是这组首题的编号），最久的是文件时是那一次请求（`?request=<seq>`） |
+| 再通知（只有一处） | 全部待答题共「N 个问题等你回答」，只有一题时「有问题等你回答」 | 最早仍待答的一组里第一道待答题，替 Worker 问的写「〈Worker〉 问：…」。另起一行「最久的已经等了 N 分钟」，只有一题时「已经等了 N 分钟」。有文件在等时合成一条：标题「N 个文件和 M 个问题还在等你」；只有文件时「2 份方案还在等你批准」「结果还在等你看」，种类不同时「N 个文件还在等你审阅」，正文「最久的已经等了 N 分钟：〈文件标题或那道题〉」。搁置的文件不算 | 最早仍待答的那一组（`?question=n`，n 是这组首题的编号），最久的是文件时是那一次请求（`?request=<seq>`） |
+| 再通知（多处合并） | 「7 个文件和 2 个问题还在等你」「5 个问题还在等你回答」，只有文件时沿用单处的标题。都不加名字 | 「文档站 4 件 · 结账页改版 2 件 · 另外 2 个共 3 件」，下一行「最久的等了 1 天 15 小时」。只写件数最多的两处，正好两处时不写「另外」 | `page=waits` 到 `/?list=waits`，桌面侧栏和手机列表切到「待处理」后去掉参数。在首页也能切 |
 | Router 的回复（这一回合里也提了问题的不记，只有问题那一条；这组问题在发出前都被取消了的话，两条都不发） | 「Coordinator 回复了你」，回完事情都停下来了是「Coordinator 回复了，事情都停下来了」 | 回复的开头 | 工作页（`?reply=<seq>`）：手机滚到那条回复；桌面还不认这个参数，停在末尾 |
 | Worker 回复你在会话里说的话（无论是否接管，无输入的自动续跑不算） | 「〈Worker〉 回复了你」 | 回复的开头 | 工作页上那个 Worker 的会话（`?worker=`） |
 | 挡住进展的 Flag | 「F1 挡住了进展」 | Flag 的标题 | 那个 Flag（`?flag=n`）：桌面打开它的详情弹窗；手机没有左栏，工作页底部出现它的卡（标题、影响、已阻塞多久，看现场、直达 Flag 文字里提到的 Worker，或「全部 Worker」，见 `data.md`「Coordinator 页面」） |
 | Router 停下要人管 | 「Coordinator 停下了，要你处理」，在等额度是「Coordinator 在等额度，要你处理」 | 错误的第一行，没有就是「打开看看怎么继续」 | Router 停下的地方（`?focus=router`） |
 
-首次提问和其他事件的 tag 为 `vibench:<主机>:crd:<Coordinator ID>:<event>:<ref>`。再通知用 `vibench:<主机>:crd:<Coordinator ID>:question_reminder`，即使换组也替换上一条再通知并重新响，保留每组的首次通知。Coordinator ID、`ref`、Worker 名字的形状不对就当读不懂，显示「Vibench 有新的待处理事项」。从通知进到工作页之后回去：桌面点 Home 回到这个 Coordinator 所在项目的 Deck（没有从 Deck 带来的来源时用工作页读到的项目，Deck 第 22 条只管桌面）；手机（窄于 768 像素）没有 Home，左上角的返回（「回待办首页」）去 Coordinator 首页 `/`，那里是所有 Coordinator 的「等你处理」和列表，不是项目。
+再通知的时长都用 `formatSpan`，例如「3 小时 5 分」。首次提问和其他事件的 tag 为 `vibench:<主机>:crd:<Coordinator ID>:<event>:<ref>`。再通知用 `vibench:<主机>:crd:question_reminder`，即使换了 Coordinator也替换上一条再通知并重新响，保留每组的首次通知。Coordinator ID、`ref`、Worker 名字的形状不对就当读不懂，显示「Vibench 有新的待处理事项」。从通知进到工作页之后回去：桌面点 Home 回到这个 Coordinator 所在项目的 Deck（没有从 Deck 带来的来源时用工作页读到的项目，Deck 第 22 条只管桌面）；手机（窄于 768 像素）没有 Home，左上角的返回去 `/` 的列表，不是项目。
 
 ### 点开去哪
 
-- Issue 打开 `/v1/issues/:id`，herdr 打开 `/v1/herdr/:device/:pane`，Coordinator 打开 `/coordinators/:id`。升级前已经显示的通知也认原来的 Issue 和 herdr 路径。版本 117 留下的这三类通知只提取经过校验的目标，重新生成当前版本的入口。主机和订阅归属照常检查。
-- 点开打开本站的一个通知入口，带着主机、版本和 Issue（开启和测试的通知带的是「通知」页，API 208 之前弹出的带的是账号页，Coordinator 的通知带 `coordinator=<ID>` 和至多一个位置：`question`、`request`、`flag`、`reply`、`focus=router` 或 `worker`）。入口只表示想去哪，不带秘密，也不改配对。
+- Issue 打开 `/v1/issues/:id`，herdr 打开 `/v1/herdr/:device/:pane`，Coordinator 打开 `/coordinators/:id`。升级前已经显示的通知也认原来的 Issue 和 herdr 路径。从 API 117 到页面当前版本的通知都能打开，早于 117 或比页面新的回首页。`/notification` 的参数只能增加，不能改变已有参数的含义。
+- 点开先到本站的一个通知入口，带着主机、版本和 Issue（开启和测试的通知带的是「通知」页，API 208 之前弹出的带的是账号页，合并提醒带 `page=waits`，其他 Coordinator 通知带 `coordinator=<ID>` 和至多一个位置：`question`、`request`、`flag`、`reply`、`focus=router` 或 `worker`）。入口只表示想去哪，不带秘密，也不改配对。
 - 入口和别的页面一样先过隧道、版本和登录，然后再核对一次主机和版本：来自别的主机的只显示「这条通知来自之前的主机」，不会打开现在这台主机上同一个 ID 的 Issue。没登录时登录之后回到这个入口。
-- 已经开着本站的窗口时，先告诉那个窗口再聚焦它；窗口重新读通知归属，和自己的配对对得上才去入口。
+- 声明式推送和 iPhone、iPad 主屏幕 App 里页面自己弹的通知都带 `navigate`，值是 `clickEntry` 算出的本站入口的绝对地址。Safari 可以直接打开，可能整页跳转，不触发 `notificationclick`。每次 `pagehide` 都会把未发送的字交给这个标签页，见[刷新前的草稿交接](data.md#刷新前的草稿交接)。
+- API 233 起，Mac 给声明式推送自带的通用通知也写入那件事的入口，脚本没运行时系统可以直接打开。推送和网页版本不同时，脚本仍用通用文字，只在 `event.notification.navigate` 是本站可识别的 `/notification` 入口、版本和主机与信封相符、主机仍是当前这台且通知开着时采用，否则回首页。Mac 上的 Chrome 没有这个地址，升级后第一条通用通知仍到首页。
+- 其他通知仍走 `notificationclick`，点击时再读一次归属。已经开着本站的窗口时，先告诉那个窗口再聚焦它；窗口重新读通知归属，和自己的配对对得上才去入口。
 - 没有配对的托管页面被旧通知打开时，地址清回首页，「连接你的 Mac」上说明这条通知来自之前的主机。
+
+### iOS 只把 App 拉回前台时
+
+iPhone、iPad 的主屏幕 App 刚载入或从后台回来时，`app/notice-return.ts` 等当前登录的连接就绪，向主机查询这个订阅最近一天送出的最多 100 条 Coordinator 通知，再用 `getNotifications()` 读通知中心。页面和脚本弹出的通知用 `NoticeData.key`，系统直接弹出的用信封里的 `notice.noticeId`。旧数据没有 key 就忽略，Issue 和 herdr 不参与。
+
+`lib/tapped-notice.ts` 比较上次和这次缺少的通知。只有新少了一条才打开。同一主机的再通知只认最后一条，即使换了 Coordinator。首次、同时少几条、已经通过 `/notification` 进入，或回来后已经点按或打字，都只更新记录。先在 `localStorage` 记下缺少的编号，再走现有入口。记录按配对和订阅区分，不存 endpoint 或正文。读写失败不跳转。
+
+划掉一条通知再从图标打开也可能跳到那件事，按返回即可。打开后向主机报告这条通知的编号，便于核对隔夜的情况。
 
 ## service worker 和主屏幕 App
 
@@ -182,6 +196,6 @@ Coordinator 的通知（`lib/push-notice.ts` 的 `coordinatorDisplay`）标题�
 - 页面自己弹和响：`apps/web/src/app/page-alerts.ts`（选出一个页面、登记、认领）、`apps/web/src/app/sound-player.ts`（播放）、`apps/web/src/lib/page-alerts.ts`（这台设备的设置、状态和标记，纯函数）、`apps/web/src/lib/notice-sound.ts`（八个音和它们的小图）、`apps/web/src/lib/notification-settings.ts`（通知类型的行、选音、读和存）。八个音的 ID、每类的默认音、录的音的上限和文件格式在 `@vibench/connection/notification-sounds`，和 Server 共用。
 - 录的提示音：`apps/web/src/app/recorder.ts`（麦克风，从要权限到录好）、`apps/web/src/lib/sound-edit.ts`（去静音、调音量、波形）、`apps/web/src/app/custom-sounds.ts`（取回和解码）。录音的每一步和每种录不成的样子也在下面那份故事里。
 - 「通知」页：`apps/web/src/pages/NotificationsPage.tsx`、`apps/web/src/features/notifications/`；浏览器一侧只经过 `apps/web/src/app/runtime.ts` 的 `push` 和 `devicePush`；开启的两步、对账和设备名在 `apps/web/src/lib/push-support.ts`，浏览器订阅的封装在 `apps/web/src/lib/push-client.ts`。每种状态的样子见 `NotificationsPage.stories.tsx`（只供查看，不进测试）。
-- 显示和点开：`apps/web/src/lib/push-notice.ts`（归属、说法、tag）、`apps/web/src/lib/notice-intent.ts`（入口）、`apps/web/src/pages/NoticePage.tsx`；推送的信封在 `packages/connection` 的 `push`。
+- 显示和点开：`apps/web/src/lib/push-notice.ts`（归属、说法、tag）、`packages/connection/src/notice-entry.ts`（Web 和 Server 共用的入口和目标）、`apps/web/src/lib/notice-intent.ts`（点击和路由）、`apps/web/src/pages/NoticePage.tsx`；推送的信封在 `packages/connection` 的 `push`。
 - service worker：`apps/web/sw/`，构建在 `apps/web/vite.config.ts`；主屏幕 App 的 manifest 和图标在 `apps/web/public/`，图标的生成命令写在 `apps/web/icons/icon.svg` 开头。
 - 规格：`kb/plans/2026-12-25-notification-sound/index.md`（页面提醒、提示音、「通知」页）、`kb/plans/2026-10-28-public-access/web-push.md`、`kb/plans/2026-10-29-hosted-pwa-relay/hosted-push.md`。

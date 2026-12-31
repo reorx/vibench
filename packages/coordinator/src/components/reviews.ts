@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, inArray, isNotNull, max, ne, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNotNull, max, ne, sql, type SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/sqlite-core';
 import { among } from '@vibench/sessions';
 import { isBlank, type ReviewReminderReason } from '@vibench/prompts';
@@ -11,13 +11,14 @@ import {
   crdArtifacts,
   crdEntries,
   crdReviews,
+  reviewEntry,
   type EntryRow,
   type ReviewRow,
   type TaskRow,
 } from '../schema.ts';
 import { type AttemptKey, putReview, recordNotice } from '../store.ts';
-import type { MessageReview, RequestReviewArgs, ReviewState, WithdrawReviewArgs } from '../types.ts';
-import { artifactAbout } from './artifact-about.ts';
+import type { DeputyReview, MessageReview, RequestReviewArgs, ReviewState, WithdrawReviewArgs } from '../types.ts';
+import { artifactAbout, taskInHand } from './artifact-about.ts';
 import { allArtifacts, artifactId, commonKind, reportKind, parseArtifactId, resolveArtifact } from './artifacts.ts';
 import type { MessageRef } from './message-refs.ts';
 import { assignedWorkerTasks } from './tasks.ts';
@@ -69,15 +70,26 @@ export function after(before: Standing | undefined, { seq, kind, content }: Said
     requestEntry,
     stateEntry: seq,
     dueEntry: null,
+    deputy: null,
   });
   const request = before?.requestEntry ?? null;
   if (kind === 'router.call') {
     const { artifacts } = content.args as RequestReviewArgs | WithdrawReviewArgs;
     const file = artifacts.map(stored).find(about(n));
     if (!file) return before;
-    return content.tool === 'request_review'
-      ? said('waiting', file.version, seq)
-      : said('withdrawn', file.version, request);
+    if (content.tool !== 'request_review') return said('withdrawn', file.version, request);
+    const next = said('waiting', file.version, seq);
+    // A repeated request does not restart an outstanding look or extend its timeout.
+    return before?.deputy?.state === 'looking' ? { ...next, deputy: before.deputy } : next;
+  }
+  if (kind === 'worker.call') {
+    // A newer version supersedes the old start even when autopilot is now off.
+    return before?.deputy ? { ...before, dueEntry: null, deputy: null } : before;
+  }
+  if (kind === 'system.event') {
+    if (content.event !== 'file_reviewed' || before?.state !== 'waiting' || stored(String(content.id)).n !== n)
+      return before;
+    return { ...before, dueEntry: seq, deputy: content.reviewSnapshot as DeputyReview };
   }
   const verdict = verdictOn(content, n);
   if (verdict) return said(verdict.verdict, stored(verdict.artifact).version, request);
@@ -87,37 +99,41 @@ export function after(before: Standing | undefined, { seq, kind, content }: Said
   return before;
 }
 
-const REVIEW_CALLS = ['request_review', 'withdraw_review'];
-
 /** Links to a file by this pattern, like A3-*. */
-const linksTo = (files: string) =>
-  sql`exists (select 1 from json_each(${crdEntries.links}) where value glob ${files})`;
+const linksTo = (files: string) => sql`exists (select 1 from json_each(${crdEntries.links}) where value glob ${files})`;
 /** Not cancelled, nor given up because its attachments did not arrive. */
 const reached = sql`coalesce(${crdEntries.held}, '') <> 'dropped'`;
 
 /** Every entry that says something of the files, oldest first; words that reached nobody say nothing. */
-export function entriesAbout(tx: Tx, id: string, n: number): (Said & Pick<EntryRow, 'at'>)[] {
+export function entriesAbout(tx: Tx, id: string, n: number, messagesOnly = false): (Said & Pick<EntryRow, 'at'>)[] {
   const e = crdEntries;
-  return tx
-    .select({ seq: e.seq, at: e.at, kind: e.kind, content: e.content })
-    .from(e)
-    .where(
-      and(
-        eq(e.coordinatorId, id),
-        eq(e.rejected, false),
-        reached,
-        or(
-          eq(e.kind, 'user.message'),
-          and(eq(e.kind, 'router.call'), inArray(sql`json_extract(${e.content}, '$.tool')`, REVIEW_CALLS)),
-        ),
-        linksTo(`A${n}-*`),
-      ),
-    )
-    .orderBy(asc(e.seq))
-    .all();
+  // Keep requests and user messages on crd_entries_review. A single OR across other kinds
+  // makes SQLite read the whole Thread, including all Worker output, for every page.
+  const read = (predicate: SQL) =>
+    tx
+      .select({
+        seq: sql`${e.seq}`.mapWith(e.seq),
+        at: sql`${e.at}`.mapWith(e.at),
+        kind: sql`${e.kind}`.mapWith(e.kind),
+        content: sql`${e.content}`.mapWith(e.content),
+      })
+      .from(predicate === reviewEntry ? sql`${e} indexed by crd_entries_review` : sql`${e}`)
+      .where(and(eq(e.coordinatorId, id), eq(e.rejected, false), reached, predicate, linksTo(`A${n}-*`)))
+      .orderBy(asc(e.seq))
+      .all();
+  const messages = read(reviewEntry);
+  if (messagesOnly) return messages;
+  const starts = read(and(eq(e.kind, 'system.event'), sql`json_extract(${e.content}, '$.event') = 'file_reviewed'`)!);
+  if (!starts.length) return messages;
+  // Only a newer submission can clear an earlier start.
+  const versions = tx
+    .select({ entry: crdArtifacts.entry })
+    .from(crdArtifacts)
+    .where(and(eq(crdArtifacts.coordinatorId, id), eq(crdArtifacts.n, n), gt(crdArtifacts.entry, starts[0]!.seq)));
+  return [...messages, ...starts, ...read(inArray(e.seq, versions))].sort((a, b) => a.seq - b.seq);
 }
 
-function standing(tx: Tx, id: string, n: number): Standing | undefined {
+export function standing(tx: Tx, id: string, n: number): Standing | undefined {
   const row = tx
     .select()
     .from(crdReviews)
@@ -169,7 +185,9 @@ export interface Requested {
 /** The Router asks the user to look at these files; its call is the entry. One notice for all of them. */
 export function requestReview(tx: Tx, id: string, args: RequestReviewArgs, entry: number, at: string): Requested {
   const files = named(tx, id, args.artifacts);
-  const cleared = files.filter(({ row, latest }) => row.clearedAt || latest.clearedAt).map(({ row }) => artifactId(row.n, row.version));
+  const cleared = files
+    .filter(({ row, latest }) => row.clearedAt || latest.clearedAt)
+    .map(({ row }) => artifactId(row.n, row.version));
   if (cleared.length) refuse({ kind: 'cleared_artifact', refs: cleared });
   const shelved = files.filter(({ row }) => standing(tx, id, row.n)?.state === 'shelved');
   reviewed(tx, id, { seq: entry, kind: 'router.call', content: { tool: 'request_review', args } }, args.artifacts);
@@ -211,21 +229,44 @@ export function withdrawReview(tx: Tx, id: string, args: WithdrawReviewArgs, ent
 
 /**
  * Whether the user can still say this of the files: LGTM once they were asked to review it, whatever they did
- * since; shelving only while it waits for them.
+ * since; shelving and reading only while it waits for them. A Read stands alone and pins the latest result.
  */
-export function checkVerdicts(tx: Tx, id: string, review: readonly MessageReview[]): void {
+function checkVerdicts(tx: Tx, id: string, review: readonly MessageReview[]) {
   const invalid = (message: string) => new CoordinatorsError('invalid_message', message);
+  const mismatch = (message: string) => new CoordinatorsError('invalid_message', message, 'invalid_review');
   const seen = new Set<number>();
   for (const { artifact, verdict } of review) {
     const file = parseArtifactId(artifact);
-    if (!file?.version || !artifactRow(tx, id, file as File)) throw invalid('指定的 Artifact 版本不存在');
+    const row = file?.version && artifactRow(tx, id, file as File);
+    if (!row || !file) throw invalid('指定的 Artifact 版本不存在');
+    if ((verdict === 'read') !== (reportKind(row) === 'result'))
+      throw mismatch('结果只能标为已读或写意见，其他文件才能点 LGTM 或搁置');
     if (seen.has(file.n)) throw invalid('一条消息里，一个文件只能处理一次');
     seen.add(file.n);
     const now = standing(tx, id, file.n);
     const open = verdict === 'lgtm' ? now?.requestEntry != null && now.state !== 'withdrawn' : now?.state === 'waiting';
-    if (!open)
+    if (!open || (verdict === 'read' && latestVersion(tx, id, row.n).version !== row.version))
       throw new CoordinatorsError('not_allowed', `${artifact} is not waiting for the user's review`, 'review_not_open');
+    if (verdict === 'read') return { row, request: now!.requestEntry! };
   }
+  return null;
+}
+
+/** A result can release work only as the last outstanding file in this request. */
+function endsWait(tx: Tx, id: string, { row, request }: { row: ArtifactRow; request: number }) {
+  const task = taskInHand(tx, id)(row.worker, row.entry, row.createdAt);
+  if (!task || task.status === 'done' || task.status === 'dropped') return false;
+  return !reviewRows(tx, id).some((r) => r.n !== row.n && r.requestEntry === request && r.state === 'waiting');
+}
+
+export function asksNothing(tx: Tx, id: string, review: readonly MessageReview[], extra: boolean) {
+  const read = checkVerdicts(tx, id, review);
+  if (read) return !endsWait(tx, id, read);
+  return !extra && review.length > 0 && review.every(({ verdict }) => verdict === 'shelved');
+}
+
+export function accepts(state: string): state is 'lgtm' | 'read' {
+  return state === 'lgtm' || state === 'read';
 }
 
 function artifactRow(tx: Tx, id: string, { n, version }: File) {
@@ -275,7 +316,11 @@ export function readReviews(tx: Tx, id: string) {
 function reviewsRead(tx: Tx, id: string) {
   const rows = reviewRows(tx, id);
   if (!rows.length) return [];
-  const seqs = rows.flatMap((row) => [row.stateEntry, ...(row.requestEntry === null ? [] : [row.requestEntry])]);
+  const seqs = rows.flatMap((row) => [
+    row.stateEntry,
+    ...(row.dueEntry ? [row.dueEntry] : []),
+    ...(row.requestEntry === null ? [] : [row.requestEntry]),
+  ]);
   const entries = new Map(
     tx
       .select({ seq: crdEntries.seq, at: crdEntries.at, content: crdEntries.content })
@@ -284,7 +329,7 @@ function reviewsRead(tx: Tx, id: string) {
       .all()
       .map((entry) => [entry.seq, entry]),
   );
-  return rows.map(({ n, state, version, requestEntry, stateEntry }) => {
+  return rows.map(({ n, state, version, requestEntry, stateEntry, deputy, dueEntry }) => {
     const entry = entries.get(stateEntry)!;
     const request = requestEntry === null ? undefined : entries.get(requestEntry)!;
     return {
@@ -295,6 +340,8 @@ function reviewsRead(tx: Tx, id: string) {
       entry: stateEntry,
       at: entry.at,
       comments: commentsOn(entry.content, n).count,
+      deputy,
+      started: dueEntry ? entries.get(dueEntry)!.at : null,
       reason: state === 'withdrawn' ? (entry.content.args as WithdrawReviewArgs).reason : null,
     };
   });
@@ -321,7 +368,7 @@ export interface ReviewRequest {
  * order the Router gave them, the oldest request first. Whoever counts what waits for the user (the clocks, the
  * notices, the Workers' states, the board, the host's Deck and list) asks here.
  */
-export function reviewRequestsOf(tx: Tx, ids: string[]): ReviewRequest[] {
+export function reviewRequestsOf(tx: Tx, ids: string[], unstarted = false): ReviewRequest[] {
   if (!ids.length) return [];
   const rows = tx
     .select({
@@ -344,7 +391,13 @@ export function reviewRequestsOf(tx: Tx, ids: string[]): ReviewRequest[] {
     )
     .innerJoin(crdArtifacts, latestOfFile(tx))
     // The literal, not a parameter: the partial index is only used for a condition it can see.
-    .where(and(among(crdReviews.coordinatorId, ids), sql`${crdReviews.state} = 'waiting'`))
+    .where(
+      and(
+        among(crdReviews.coordinatorId, ids),
+        sql`${crdReviews.state} = 'waiting'`,
+        unstarted ? sql`${crdReviews.dueEntry} is null` : undefined,
+      ),
+    )
     .orderBy(crdReviews.coordinatorId, crdEntries.seq)
     .all();
   return [...Map.groupBy(rows, (row) => row.coordinatorId + '/' + row.entry).values()].map((files) => {
@@ -371,8 +424,8 @@ export function reviewRequestsOf(tx: Tx, ids: string[]): ReviewRequest[] {
 }
 
 /** One Coordinator's, without its id. */
-export function reviewRequests(tx: Tx, id: string): Omit<ReviewRequest, 'coordinatorId'>[] {
-  return reviewRequestsOf(tx, [id]).map(({ coordinatorId: _, ...request }) => request);
+export function reviewRequests(tx: Tx, id: string, unstarted = false): Omit<ReviewRequest, 'coordinatorId'>[] {
+  return reviewRequestsOf(tx, [id], unstarted).map(({ coordinatorId: _, ...request }) => request);
 }
 
 /** The files the user shelved, as the version they shelved. */
@@ -416,9 +469,9 @@ export function approvedVersions(tx: Tx, id: string, files: Pick<ArtifactRow, 'p
 }
 
 /**
- * What the user approved of each of these Tasks, done by their word: the files made for it that they gave LGTM
+ * What the user approved of each of these Tasks, done by their word: the files made for it that they accepted
  * before it was done, in one message or several, as the version they gave it last; not one they commented on or
- * shelved since. What the message the Router named gives LGTM is always there, whatever work it was made for.
+ * shelved since. What the message the Router named accepts is always there, whatever work it was made for.
  */
 export function approvedByUser(
   tx: Tx,
@@ -442,14 +495,14 @@ export function approvedByUser(
     tasks.map((task) => {
       const before = said.filter(({ seq }) => seq < doneAt.get(task.n)!);
       const named = before.find(({ seq }) => seq === task.approvalEntry)?.words ?? [];
-      const kept = new Set(named.flatMap(({ artifact, says }) => (says === 'lgtm' ? [artifact] : [])));
+      const kept = new Set(named.flatMap(({ artifact, says }) => (accepts(says) ? [artifact] : [])));
       const files = new Map<number, string>();
       for (const { artifact, says } of before.flatMap(({ words }) => words)) {
         if (made.get(artifact) !== task.n && !kept.has(artifact)) continue;
         const { n } = stored(artifact);
-        if (says !== 'lgtm' && kept.has(files.get(n) ?? '')) continue;
+        if (!accepts(says) && kept.has(files.get(n) ?? '')) continue;
         files.delete(n);
-        if (says === 'lgtm') files.set(n, artifact);
+        if (accepts(says)) files.set(n, artifact);
       }
       return [task.n, [...files.values()]];
     }),
@@ -500,6 +553,9 @@ function readWaitingSince(tx: Tx, id: string): Map<string, string> {
 
 /** When the user, or the Router taking it back, last ended the waiting of a file each Worker submitted, by name. */
 export function lastReviewed(tx: Tx, id: string): Map<string, string> {
+  return kept(tx, id, 'reviewsEnded', ['e:content', 'crdReviews', 'crdArtifacts'], () => readReviewed(tx, id));
+}
+function readReviewed(tx: Tx, id: string): Map<string, string> {
   const rows = tx
     .select({ worker: crdArtifacts.worker, at: crdEntries.at })
     .from(crdReviews)
@@ -539,6 +595,7 @@ export interface ReminderInput {
   from: string;
   /** The Worker's role when its turn ended. */
   role: string | null;
+  btw?: number;
   links: string[];
 }
 
@@ -556,7 +613,7 @@ export function unaskedFiles(
 ): { id: string; why: ReviewReminderReason }[] {
   const latest = new Map<number, { version: number; from: string; planned: boolean }>();
   for (const input of inputs)
-    if (input.kind === 'worker.turn_end')
+    if (input.kind === 'worker.turn_end' && !input.btw)
       for (const file of input.links.map(parseArtifactId))
         if (file?.version)
           latest.set(file.n, {

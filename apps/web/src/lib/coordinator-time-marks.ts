@@ -32,7 +32,7 @@ const times = (entries: readonly ThreadEntry[]) => entries.map((entry) => Date.p
  */
 export function pieceSpan(piece: DrawnPiece): { start: number; end: number } | null {
   if (piece.kind === 'gap') return null;
-  if (piece.kind === 'between' || piece.kind === 'talk') {
+  if (piece.kind === 'between' || piece.kind === 'talk' || piece.kind === 'aside') {
     const at = Date.parse(piece.entry.at);
     return { start: at, end: at };
   }

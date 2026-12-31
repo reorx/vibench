@@ -1,11 +1,10 @@
-# Announces a stable version in #announcements of the Discord server, and pushes the message to the servers that follow
-# the channel. Runs in the private repository only: the public one has the same file, and the job there is skipped.
+# Posts the same release to #announcements and #general. Only #announcements is pushed to followers.
+# Runs in the private repository only. The job is skipped in the public repository.
 #
 #   called by site-deploy.yml   once the website is out and the check before announcing has passed
 #   by hand                     checks only, unless `check` is turned off
 #
-# Can be run again at any time: a version that is announced is not announced twice, whoever did it, and one that was
-# not pushed to the followers is only pushed. A failure takes nothing back, the version stays as it is published.
+# Re-running fills in missing posts and follower delivery independently. A failure leaves the release published.
 #
 # The bot is one of its own that may do nothing but this. How it is set up, and its token replaced, is in
 # scripts/discord/SETUP.md. scripts/discord/test/workflow.test.ts holds this file to what is said here.
@@ -33,7 +32,7 @@ on:
         type: string
         required: true
       check:
-        description: 只核对，不发送。取消勾选会真的发到公开频道
+        description: "只核对，不发送。取消勾选会发到 #announcements 和 #general"
         type: boolean
         default: true
 
@@ -92,8 +91,8 @@ jobs:
 
           $VERSION 的 Discord 公告这一步没有做成。已经发布的版本和官网不受影响，不用回退。
 
-          先按上面的报错处理，再在这次运行的页面点 Re-run failed jobs。发过的不会再发，只补没做完的。
-          GitHub 用不了时，在开发主机的私有仓库里用 Vibench Bot 发：
+          先按上面的报错处理，再点 Re-run failed jobs。会分别检查 #announcements 和 #general，只补缺少的公告和推送。
+          GitHub 用不了时，在开发主机的私有仓库里用 Vibench Bot 发。先在下面的命令末尾加 --check 核对两个频道。
 
               mise exec -- node scripts/discord/cli.ts announce --version $VERSION --target public --crosspost
           END

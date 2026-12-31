@@ -11,6 +11,23 @@ import { startedBy } from './support/engine.ts';
 
 const current = '/api/coordinators/current/work-report/export';
 
+it('reads the report once per export and still reads it for a standalone commits request', async () => {
+  const { server, host, project, user, coordinators } = await coordinatorProject();
+  const id = await host.create(project.id, user);
+  const report = coordinators.workReport(id)!;
+  report.workers.push({ name: 'builder', agent: 'claude', role: null, open: [], spans: [] });
+  let reads = 0;
+  coordinators.workReport = () => {
+    reads++;
+    return report;
+  };
+  for (const suffix of ['/commits', '/export?html=0', '/export?html=0&internal=1']) {
+    reads = 0;
+    expect((await server.api.get('/api/coordinators/' + id + '/work-report' + suffix)).status).toBe(200);
+    expect(reads).toBe(1);
+  }
+});
+
 it('exports raw fields separately and never changes the labels or public export', async () => {
   const { server, host, project, user, coordinators } = await coordinatorProject();
   const id = await host.create(project.id, user);

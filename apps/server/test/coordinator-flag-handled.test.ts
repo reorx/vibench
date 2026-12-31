@@ -30,6 +30,50 @@ async function setup() {
   return { ...env, ...t, post, flag };
 }
 
+it('shelves once per sendId, rejects stale actions, and preserves the original wait on undo', async () => {
+  const t = await setup();
+  const shelve = { flag: 'F1', on: true };
+  const since = t.flag().canActSince;
+  const message = { text: '', shelve, sendId: 'shelf' };
+  for (const more of [
+    { handled: 'F1' },
+    { to: 'builder' },
+    { refs: [{ to: 'E:1' }] },
+    { attachments: ['missing'] },
+    { via: 'session' },
+    { to: 'builder', reactivate: true },
+  ])
+    expect(await t.post({ ...message, ...more })).toMatchObject({
+      status: 400,
+      body: { error: { code: 'invalid_message' } },
+    });
+  expect((await t.post({ text: '', shelve: { ...shelve, flag: 'F2' } })).status).toBe(404);
+  const first = await t.post(message);
+  expect(first).toMatchObject({
+    status: 201,
+    body: { entry: { expects: 'info', content: { shelved: { ...shelve, title } } } },
+  });
+  const { seq, at } = first.body.entry;
+  expect((await t.post(message)).body.entry.seq).toBe(seq);
+  expect(t.flag()).toMatchObject({ blocking: true, shelved: { entry: seq, at }, canActSince: since });
+  expect(await t.post({ text: '', shelve })).toMatchObject({
+    status: 409,
+    body: { error: { code: 'flag_not_waiting' } },
+  });
+  const undo = { text: '', shelve: { ...shelve, on: false } };
+  expect((await t.post({ ...undo, text: 'note' })).status).toBe(400);
+  expect((await t.post(undo)).status).toBe(201);
+  expect(t.flag()).toMatchObject({ shelved: null, canActSince: since });
+  expect(await t.post(undo)).toMatchObject({ status: 409, body: { error: { code: 'flag_not_shelved' } } });
+  const text = '  等下再说  ';
+  expect((await t.post({ shelve, text })).body.entry.content).toMatchObject({ text });
+  const found = await t.server.api.post<CoordinatorSearchResponse>(`${t.path}/search`, {
+    query: '等下',
+    scope: 'mine',
+  });
+  expect(found.body.hits).toMatchObject([{ shelved: { ...shelve, title } }]);
+});
+
 it('takes the report as a message, marks the Flag, and answers the same one for the same sendId', async () => {
   const t = await setup();
   expect(t.flag()).toMatchObject({ n: 1, reported: null });

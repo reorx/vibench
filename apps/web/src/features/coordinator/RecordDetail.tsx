@@ -1,8 +1,8 @@
 import { useCoordinatorTask } from '@/app/coordinator-queries.ts';
-import { useParams } from 'react-router';
+import { useCoordinatorId } from './coordinator-id.ts';
 import { ArrowUpRight, ChevronRight } from 'lucide-react';
 import { Prose } from '@/components/Prose.tsx';
-import { DetailDialog, Field, useLeaving, Words } from './DetailDialog.tsx';
+import { DetailDialog, Field, type Reading, useLeaving, useReading, Words } from './DetailDialog.tsx';
 import { type ReactNode, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   CoordinatorCheckMute,
@@ -118,7 +118,7 @@ export function useRecordDetails(work: CoordinatorWork, mobile: MobileWork | und
     [records, questions, ended, day],
   );
   const [selection, setSelection] = useState<
-    (Selected & { phone: boolean; opener: HTMLElement | null }) | null
+    (Selected & { phone: boolean; opener: HTMLElement | null; reading: Reading }) | null
   >(null);
   // Where the Status was being read, also over an Issue or a file opened from it.
   const place = useRef<StatusPlace>({ tab: 'summary', top: { summary: 0, next: 0 } });
@@ -134,7 +134,12 @@ export function useRecordDetails(work: CoordinatorWork, mobile: MobileWork | und
     }
   }, [layer]);
   const show = (selected: Selected, opener: Element | null) => {
-    setSelection({ ...selected, phone: !!mobile, opener: opener instanceof HTMLElement ? opener : null });
+    setSelection({
+      ...selected,
+      phone: !!mobile,
+      opener: opener instanceof HTMLElement ? opener : null,
+      reading: { top: 0 },
+    });
     mobile?.open('record');
   };
   const open = (id: string, whole = false, opener = document.activeElement) => show({ id, whole }, opener);
@@ -168,7 +173,7 @@ export function useRecordDetails(work: CoordinatorWork, mobile: MobileWork | und
   const leave = mobile?.closeToWork ?? close;
   const links = { phone: !!mobile, previews };
   /** Shows another one in the place of this one. */
-  const turnTo = (selected: Selected) => shown && setSelection({ ...shown, whole: false, still: true, ...selected });
+  const turnTo = (selected: Selected) => shown && setSelection({ ...shown, whole: false, still: true, reading: { top: 0 }, ...selected });
   /** What a record names: a Question that waits is answered, not read. */
   const follow = (id: string, leaveFor: (go: () => void) => void, fromStatus = shown?.fromStatus) => {
     const question = questions.find(({ n }) => id === `Q${n}`);
@@ -198,7 +203,8 @@ export function useRecordDetails(work: CoordinatorWork, mobile: MobileWork | und
         close={close}
         opener={shown.opener}
         back={toStatus}
-        still={shown.still}
+        still={shown.still || shown.reading.back}
+        reading={shown.reading}
         phone={!!mobile}
         today={now}
         onEntry={lead.entry}
@@ -223,7 +229,8 @@ export function useRecordDetails(work: CoordinatorWork, mobile: MobileWork | und
         close={close}
         opener={shown.opener}
         back={toStatus}
-        still={shown.still}
+        still={shown.still || shown.reading.back}
+        reading={shown.reading}
         leave={leave}
         lead={lead}
         select={(id, whole) => turnTo({ id, whole })}
@@ -245,6 +252,7 @@ function RecordDialog({
   opener,
   back,
   still,
+  reading,
   phone,
   today,
   onEntry,
@@ -257,6 +265,7 @@ function RecordDialog({
   opener: HTMLElement | null;
   back?: ReactNode;
   still?: boolean;
+  reading: Reading;
   phone: boolean;
   today: Date;
   onEntry: (seq: number) => void;
@@ -264,6 +273,7 @@ function RecordDialog({
   children: (leaveFor: (go: () => void) => void) => ReactNode;
 }) {
   const { leaveFor, restoreFocus } = useLeaving(leave, opener);
+  const box = useReading(reading);
   const jump = (seq: number) => leaveFor(() => onEntry(seq));
   const reporting = useContext(Reporting);
   const flag = 'impact' in item.row && item.row.status === 'open' ? item.row : null;
@@ -292,6 +302,7 @@ function RecordDialog({
     >
       <div
         key={id}
+        ref={box}
         className="min-h-0 space-y-4 overflow-y-auto overscroll-contain p-5 text-sm leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]"
       >
         <h3 className="text-[17px] leading-snug font-semibold">
@@ -317,7 +328,7 @@ function TaskPage({ id }: { id: string }) {
   const { list, open, reviews } = useContext(Artifacts);
   const artifact = storedArtifact(id, list);
   if (!artifact?.page) return null;
-  const mark = reviewMark(reviewOf(artifact, reviews), artifact);
+  const mark = reviewMark(reviewOf(artifact, reviews), artifact, list);
   const notes = pageNotes(mark ? { ...artifact.page, needs_user: 0 } : artifact.page);
   return (
     <button
@@ -499,7 +510,7 @@ function TaskBody({
   links: (label: string, ids: string[]) => ReactNode;
   visit: (name: string) => void;
 }) {
-  const { coordinatorId = '' } = useParams();
+  const coordinatorId = useCoordinatorId() ?? '';
   const { data, error, refetch, isFetching } = useCoordinatorTask(coordinatorId, row);
   const notes = data?.notes ?? (row.latestNote ? [row.latestNote] : []);
   const blockers = work.flags.filter(

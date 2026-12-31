@@ -26,10 +26,11 @@ import {
 } from '@/storybook/coordinator/build.ts';
 import { threadPageView } from '@/storybook/coordinator/project.ts';
 import { demoEnd, demoRename, demoRetry, demoSend, takeQueued } from '@/storybook/coordinator/work-demo.ts';
-import { appStart, recordAdvance } from '@/storybook/coordinator/home-demo.ts';
+import { appStart, freshCoordinator, recordAdvance } from '@/storybook/coordinator/home-demo.ts';
 import { coordinatorOf, notifyRouter, playCoordinator } from '@/storybook/fake-server/coordinators.ts';
 import { storyRouter } from '@/storybook/route.ts';
 import { queryClient, server, stream, sync } from '@/storybook/runtime.ts';
+import { openWaits, sidebarParts } from '@/storybook/sidebar-parts.ts';
 import {
   BASH_ID,
   bashCoordinator,
@@ -42,19 +43,19 @@ import {
   upgradedWorld,
 } from '@/storybook/scenes/coordinators.ts';
 import { ISSUES_ID, issuesCoordinator, PROJECT_ISSUES } from '@/storybook/scenes/coordinator-issues.ts';
-import { CoordinatorsPage } from './CoordinatorsPage.tsx';
+import { CoordinatorPage } from './CoordinatorPage.tsx';
 
 // Coordinator 的两个页面走应用的路由和数据层，连 FakeServer（src/storybook/fake-server/coordinators.ts）：
-// 首页、新建、说话、看 Task 和 Worker、改名、重试、End 和 Reopen。Router 和 Worker 接下来做什么由
+// 说话、看 Task 和 Worker、改名、重试、End 和 Reopen，手机上的新建。Router 和 Worker 接下来做什么由
 // 故事放出（advance），照 Server 的做法推给页面。页面组件的演示见「Coordinator/工作页」「Coordinator/首页」。
 
 const meta = {
   title: 'Coordinator/页面',
   id: 'coordinator-pages',
-  component: CoordinatorsPage,
-  parameters: { url: paths.newCoordinator(), world: coordinatorWorld() },
+  component: CoordinatorPage,
+  parameters: { url: paths.newCoordinator(), world: coordinatorWorld(), rails: ['workers'] },
   globals: { viewport: { value: 'wide', isRotated: false } },
-} satisfies Meta<typeof CoordinatorsPage>;
+} satisfies Meta<typeof CoordinatorPage>;
 
 export default meta;
 type Story = StoryObj<typeof meta>;
@@ -120,26 +121,24 @@ function showToolsOnly() {
   localStorage.setItem(VIEW_SETTINGS_KEY, JSON.stringify({ thought: false, tools: true }));
 }
 
+/** One made for notes-site a moment ago, nothing said to it yet. */
+const fresh = freshCoordinator(
+  'c-new-1',
+  'p-notes',
+  'dev_local',
+  { project: 'notes-site', device: 'Atlas', cwd: '~/code/notes-site' },
+  new Date(Math.max(...appStart().coordinators.map(({ demo }) => demo.now.getTime()))),
+);
+
 export const Journey: Story = {
   beforeEach: showToolsOnly,
-  name: '首页 → 新建 → 说话 → Worker → 改名 → End → 回首页 → Reopen',
+  name: '空的工作页 → 说话 → Worker → 改名 → End → 项目的页面 → 再进来 Reopen',
+  parameters: {
+    url: paths.coordinator(fresh.id),
+    world: coordinatorWorld({ coordinators: [...appStart().coordinators, fresh] }),
+  },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    const list = await canvas.findByRole('complementary', { name: '所有 Coordinator' }, LONG);
-    const inbox = canvas.getByRole('main', { name: '等你处理' });
-    await expect(await within(list).findByText('Issue 全文搜索', undefined, LONG)).toBeVisible();
-    // The stopped Router and its blocking Flag wait.
-    await waitFor(() => expect(within(inbox).getByText('2', { selector: '.n' })).toBeVisible(), LONG);
-
-    // A project on an offline device says why and cannot be picked.
-    await userEvent.click(within(list).getByRole('button', { name: '新建 Coordinator' }));
-    const projects = await canvas.findByRole('menu', { name: '选项目' });
-    const offline = await within(projects).findByRole('menuitem', { name: /mobile-app/ });
-    await waitFor(() => expect(offline).toBeDisabled(), LONG);
-    await expect(offline).toHaveTextContent('Orbit 离线');
-    await userEvent.click(within(projects).getByRole('menuitem', { name: /notes-site/ }));
-
-    // The empty work page of the new one.
     const page = await workPage(canvasElement);
     await expect(await within(page.thread).findByText('对 Coordinator 说要做的事', undefined, LONG)).toBeVisible();
     await expect(within(page.thread).getByText('notes-site · Atlas · ~/code/notes-site')).toBeVisible();
@@ -157,7 +156,7 @@ export const Journey: Story = {
     // The Router names it and adds a Task; then opens a Worker.
     advance(id);
     await waitFor(() => expect(page.title()).toHaveTextContent('页脚显示最后更新时间'), LONG);
-    await expect(await within(page.left).findByText('页脚显示最后一次提交的日期', undefined, LONG)).toBeVisible();
+    await expect(await within(page.left).findByRole('button', { name: /^Tasks 1/ }, LONG)).toBeVisible();
     advance(id);
     const busy = await within(page.workers).findByRole('region', { name: '工作中' }, LONG);
     await expect(busy).toHaveTextContent('Read templates/footer.html');
@@ -198,10 +197,8 @@ export const Journey: Story = {
     await userEvent.click(
       within(await canvas.findByRole('dialog', { name: 'End 这个 Coordinator' })).getByRole('button', { name: 'End' }),
     );
-    const home = await canvas.findByRole('region', { name: '进行中的 Coordinator' }, LONG);
-    await expect(storyRouter.current!.state.location.pathname).toBe(paths.deck('p-notes'));
-    await userEvent.click(await within(home).findByRole('button', { name: '最近结束的 · 1' }, LONG));
-    await userEvent.click(within(home).getByRole('link', { name: /页脚日期/ }));
+    await waitFor(() => expect(storyRouter.current!.state.location.pathname).toBe(paths.deck('p-notes')), LONG);
+    await storyRouter.current!.navigate(paths.coordinator(id));
     const again = await workPage(canvasElement);
     await expect(await within(again.thread).findByText('已经 end，只能看', undefined, LONG)).toBeVisible();
     await expect(
@@ -241,16 +238,50 @@ function deckThreadWorld() {
   return coordinatorWorld({ coordinators: [record], issues: PROJECT_ISSUES });
 }
 
-function peerWorld() {
+function peerWorld(many = false) {
   const record = issuesCoordinator();
   const at = record.demo.now.toISOString();
-  record.demo.work.workers = [...record.demo.work.workers, worker('builder', idle(at))];
-  record.demo.work.entries = [
-    workerMessage(1, at, { who: 'guide', id: 'as_guide', n: 1 }, 1, '接口已经提交，请保留测试。', {
-      who: 'builder',
-      id: 'as_builder',
-      n: 1,
-    }),
+  const recipient = worker(
+    'builder',
+    idle(at),
+    many
+      ? {
+          status: 'archived',
+          archivedAt: at,
+          sessions: [
+            { n: 1, id: 'as_builder', startedAt: at, endedAt: at, endedReason: null },
+            { n: 2, id: 'as_builder_next', startedAt: at, endedAt: at, endedReason: null },
+          ],
+        }
+      : {},
+  );
+  record.demo.work.workers = [...record.demo.work.workers, recipient];
+  record.demo.sessions['as_builder_next'] = [];
+  record.demo.sessions['as_guide'] = [itemsOf('as_guide').input(at, '请检查索引更新。')];
+  const builder = { who: 'builder', id: 'as_builder', n: 1 };
+  const guide = { who: 'guide', id: 'as_guide', n: 1 };
+  const make = itemsOf(builder.id);
+  const lines = [
+    '接口已经提交，请保留测试。',
+    '我会先核对旧版本的搜索结果，再补上空查询和中文分词的用例。',
+    '索引的增量更新已经通过，接下来检查删除评论后命中数是否正确。\n' +
+      Array.from({ length: 12 }, (_, i) => '第 ' + (i + 1) + ' 组数据：标题、正文和评论的匹配结果一致。').join('\n'),
+    '请复查一下恢复归档后的排序。',
+    '搜索结果里已经能区分标题命中和正文命中。',
+    '手机上的结果列表也看过了，长标题会自动换行。',
+  ];
+  const messages = Array.from({ length: many ? 21 : 1 }, (_, i) => {
+    const text = i === 10 ? '归档恢复的排序已经修好，按最近更新时间倒序。' : lines[i < 18 ? i % lines.length : i - 15]!;
+    const message = workerMessage(i + 1, at, i % 2 ? builder : guide, 1, text, i % 2 ? guide : builder);
+    return { ...message, placement: { ...message.placement, inBatch: 1 } };
+  });
+  record.demo.work.entries = many
+    ? [...messages, workerReply(22, at, 'builder', '搜索结果和索引更新已核对，测试全部通过。', { inBatch: 1 })]
+    : messages;
+  record.demo.work.blocks = [{ n: 1, state: 'done' }];
+  record.demo.sessions[builder.id] = [
+    make.input(at, 'Message from Worker guide:\n' + lines[0]),
+    ...Array.from({ length: 230 }, (_, i) => make.text(at, '检查第 ' + (i + 1) + ' 组')),
   ];
   return coordinatorWorld({ coordinators: [record], issues: PROJECT_ISSUES });
 }
@@ -260,10 +291,39 @@ export const PeerMessage: Story = {
   parameters: { url: paths.coordinator(ISSUES_ID), world: peerWorld() },
   play: async ({ canvasElement }) => {
     const page = within(canvasElement);
-    const label = await page.findByText('发给', undefined, LONG);
-    const row = within(label.closest('.worker-message') as HTMLElement);
+    const label = await page.findByText('接口已经提交，请保留测试。', undefined, LONG);
+    const row = within(label.closest('.peer-line') as HTMLElement);
     await expect(row.getByRole('button', { name: 'guide' })).toBeVisible();
     await expect(row.getByRole('button', { name: 'builder' })).toBeVisible();
+  },
+};
+export const PeerWalk: Story = {
+  name: '自己走一遍 · Worker 互发消息与跳转',
+  tags: ['!test'],
+  parameters: { url: paths.coordinator(ISSUES_ID), world: peerWorld(true) },
+};
+
+export const PeerMessages: Story = {
+  name: '22 条 Worker 消息',
+  parameters: { url: paths.coordinator(ISSUES_ID), world: peerWorld(true) },
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement);
+    const fold = await page.findByText('中间还有 15 条消息', undefined, LONG);
+    const rows = () => canvasElement.querySelectorAll('.peer-line');
+    expect(rows()).toHaveLength(6);
+    await userEvent.click(fold);
+    expect(rows()).toHaveLength(21);
+    await userEvent.click(page.getByText('收起中间 15 条消息'));
+    const words = rows()[2]!.querySelector<HTMLElement>('.words')!;
+    await userEvent.click(words);
+    expect(words).toHaveAttribute('aria-expanded', 'true');
+    await userEvent.keyboard('{Enter}');
+    expect(words).toHaveAttribute('aria-expanded', 'false');
+    await userEvent.click(rows()[0]!.querySelector('button.tm')!);
+    await waitFor(
+      () => expect(canvasElement.querySelector('.session-scroll [data-lit]')).toHaveTextContent('接口已经提交'),
+      LONG,
+    );
   },
 };
 export const DeckThread: Story = {
@@ -298,9 +358,6 @@ export const DeckThread: Story = {
     await expect(queued.querySelector('.full')?.textContent).toBe('  还有一处\n等我核实  ');
     await userEvent.click(within(queued).getByRole('button', { name: 'guide' }));
     await waitFor(() => expect(storyRouter.current!.state.location.search).toBe('?worker=guide&workerSession=1'), LONG);
-    await userEvent.click(within(page.left).getByRole('button', { name: 'Home' }));
-    await page.canvas.findByRole('region', { name: '等你处理' }, LONG);
-    await expect(storyRouter.current!.state.location.pathname).toBe(paths.deck('p-vibench'));
   },
 };
 
@@ -319,12 +376,11 @@ export const EndedByUpgrade: Story = {
 };
 
 export const RetryFromInbox: Story = {
-  name: '从「等你处理」进停下的 Router，重试',
+  name: '从「待处理」进停下的 Router，重试',
+  beforeEach: openWaits,
   parameters: { url: paths.deck() },
   play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement);
-    const inbox = await canvas.findByRole('region', { name: '等你处理' }, LONG);
-    await userEvent.click(await within(inbox).findByRole('link', { name: /Coordinator 停下了/ }, LONG));
+    await userEvent.click(await sidebarParts(canvasElement).wait('Coordinator 停下了'));
     const page = await workPage(canvasElement);
     await expect(storyRouter.current!.state.location.search).toBe('?focus=router');
     const bar = await within(page.thread).findByRole('status', { name: 'Coordinator 的状态' }, LONG);
@@ -414,8 +470,8 @@ export const ClaudeAuthentication: Story = {
     await userEvent.click(thread.getByRole('button', { name: '关闭 Coordinator 认证告警' }));
     await expect(thread.queryByText(title)).toBeNull();
 
-    await storyRouter.current!.navigate(paths.newCoordinator());
-    await page.canvas.findByRole('complementary', { name: '所有 Coordinator' }, LONG);
+    await storyRouter.current!.navigate(paths.deck());
+    await page.canvas.findByRole('heading', { name: '首页' }, LONG);
     queryClient.removeQueries({ queryKey: queryKeys.coordinator('c-search'), exact: true });
     await storyRouter.current!.navigate(paths.coordinator('c-search'));
     const reopened = await workPage(canvasElement);
@@ -461,43 +517,27 @@ export const ClaudeAuthentication: Story = {
 };
 
 export const NotThere: Story = {
-  name: '读不到的 Coordinator：说明原因，能回列表',
+  name: '读不到的 Coordinator：说明原因，从侧栏去首页',
   parameters: { url: paths.coordinator('crd_gone') },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await expect(await canvas.findByText('读不到这个 Coordinator', undefined, LONG)).toBeVisible();
-    await userEvent.click(canvas.getByRole('button', { name: 'Home' }));
-    await expect(await canvas.findByRole('region', { name: '进行中的 Coordinator' }, LONG)).toBeVisible();
+    await userEvent.click(canvas.getByRole('link', { name: '首页' }));
+    await expect(await canvas.findByRole('heading', { name: '首页' }, LONG)).toBeVisible();
   },
 };
 
-export const ListFails: Story = {
-  name: '列表读不到：说原因，能再读',
-  parameters: {
-    world: coordinatorWorld({
-      answers: { listCoordinators: { fail: { status: 500, code: 'internal_error', message: '服务器出错' } } },
-    }),
-  },
-  play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement);
-    await expect(await canvas.findByRole('alert', undefined, LONG)).toHaveTextContent(
-      '读不到Coordinator 列表：服务器出错',
-    );
-    delete server.world.answers.listCoordinators;
-    await userEvent.click(canvas.getByRole('button', { name: '再读一次' }));
-    await expect(await canvas.findByText('Issue 全文搜索', { selector: '.t1' }, LONG)).toBeVisible();
-  },
-};
+const phone = { viewport: { value: 'phone', isRotated: false } };
 
 /** The page back in front: what the catch-up reads on, with no push and no new connection. */
-const comeBack = () => document.dispatchEvent(new Event('visibilitychange'));
+const comeBack = () => document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
 
 export const MissedCreation: Story = {
   name: '漏推送：别处新建的那条，回到前台时出现',
+  parameters: { url: paths.deck() },
   play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement);
-    const list = await canvas.findByRole('complementary', { name: '所有 Coordinator' }, LONG);
-    await within(list).findByText('Issue 全文搜索', undefined, LONG);
+    const side = sidebarParts(canvasElement);
+    await side.row('Issue 全文搜索');
     const connections = server.streamUrls.length;
     server.quietly((world) => {
       const [first] = world.coordinators!;
@@ -506,9 +546,9 @@ export const MissedCreation: Story = {
       made.demo.work.title = '在别处新建的';
       world.coordinators!.push(made);
     });
-    await expect(within(list).queryByText('在别处新建的')).toBeNull();
+    await expect(side.rows()).not.toContain('在别处新建的');
     comeBack();
-    await expect(await within(list).findByText('在别处新建的', undefined, LONG)).toBeVisible();
+    await expect(await side.row('在别处新建的')).toBeVisible();
     await expect(server.streamUrls).toHaveLength(connections);
   },
 };
@@ -687,14 +727,13 @@ export const QueuedGap: Story = {
 };
 
 export const EndFromDeck: Story = {
-  name: '从全部项目进入，收到 End 成功回执才回全部项目',
+  name: '从首页进入，收到 End 成功回执才回首页',
   parameters: {
     url: paths.deck(),
     world: coordinatorWorld({ answers: { endCoordinator: { holdResponse: true } } }),
   },
   play: async ({ canvasElement }) => {
-    const home = await within(canvasElement).findByRole('region', { name: '进行中的 Coordinator' }, LONG);
-    await userEvent.click(await within(home).findByRole('link', { name: /Issue 全文搜索/ }, LONG));
+    await userEvent.click(await sidebarParts(canvasElement).row('Issue 全文搜索'));
     const page = await workPage(canvasElement);
     await userEvent.click(page.title());
     await userEvent.click(await page.canvas.findByRole('button', { name: 'End' }));
@@ -704,7 +743,7 @@ export const EndFromDeck: Story = {
     await within(page.thread).findByText('已经 end，只能看', undefined, LONG);
     await expect(storyRouter.current!.state.location.pathname).toBe(paths.coordinator('c-search'));
     server.releaseResponse('endCoordinator');
-    await page.canvas.findByRole('region', { name: '进行中的 Coordinator' }, LONG);
+    await page.canvas.findByRole('heading', { name: '首页' }, LONG);
     await expect(storyRouter.current!.state.location.pathname).toBe(paths.deck());
   },
 };
@@ -754,117 +793,13 @@ export const PushOnly: Story = {
   },
 };
 
-const NOT_LOCAL = '当前 Coordinator 只支持 Server 所在的设备';
-const refusedCreation = () =>
-  coordinatorWorld({
-    answers: {
-      createCoordinator: { fail: { status: 422, code: 'coordinator_device_not_local', message: NOT_LOCAL } },
-    },
-  });
-
-/** 「新建 Coordinator」, then the project; what comes back is the menu, still where the pick was made. */
-async function pickProject(canvasElement: HTMLElement) {
-  const canvas = within(canvasElement);
-  const list = await canvas.findByRole('complementary', { name: '所有 Coordinator' }, LONG);
-  const trigger = within(list).getByRole('button', { name: '新建 Coordinator' });
-  await userEvent.click(trigger);
-  const menu = await canvas.findByRole('menu', { name: '选项目' });
-  const notes = await within(menu).findByRole('menuitem', { name: /notes-site/ }, LONG);
-  await userEvent.click(notes);
-  return { canvas, list, trigger, menu, notes };
-}
-
-export const CreateRefused: Story = {
-  name: '新建被拒：在选的那个项目下说清原因，Esc 退回，原因留在首页',
-  parameters: { world: refusedCreation() },
-  play: async ({ canvasElement }) => {
-    const { canvas, list, trigger, menu, notes } = await pickProject(canvasElement);
-    const why = await within(menu).findByRole('alert', undefined, LONG);
-    await expect(why).toHaveTextContent(`没有建成：${NOT_LOCAL}`);
-    await expect(why.previousElementSibling).toBe(notes);
-    await expect(notes).toHaveAccessibleDescription(`没有建成：${NOT_LOCAL}`);
-    await expect(canvas.getAllByRole('alert')).toHaveLength(1);
-    await expect(notes).toHaveFocus();
-    await expect(notes).not.toHaveAttribute('aria-disabled', 'true');
-    // What the page knows on its own still reads where it did.
-    await expect(within(menu).getByRole('menuitem', { name: /mobile-app/ })).toHaveTextContent('Orbit 离线');
-    await userEvent.keyboard('{Escape}');
-    await expect(canvas.queryByRole('menu', { name: '选项目' })).toBeNull();
-    await expect(trigger).toHaveFocus();
-    await expect(within(list).getByRole('alert')).toHaveTextContent(`没有建成：${NOT_LOCAL}`);
-  },
-};
-
-export const CreateProviderRefused: Story = {
-  tags: ['!test'],
-  name: '新建被拒：指出需要 Claude API Key 的 Worker 角色',
-  parameters: {
-    world: coordinatorWorld({
-      answers: {
-        createCoordinator: {
-          fail: {
-            status: 409,
-            code: 'claude_api_key_missing',
-            message: 'review、verify 的默认 Agent 是 Claude。请先配置 Claude API Key',
-          },
-        },
-      },
-    }),
-  },
-  play: async ({ canvasElement }) => {
-    const { menu } = await pickProject(canvasElement);
-    const why = await within(menu).findByRole('alert', undefined, LONG);
-    await expect(why).toHaveTextContent('review、verify 的默认 Agent 是 Claude。');
-    await expect(why).toHaveTextContent('请到 Signal Box 的 Agents 页配置');
-  },
-};
-
-export const CreateAfterRefusal: Story = {
-  name: '新建被拒后纠正再点：直接进空工作页',
-  parameters: { world: refusedCreation() },
-  play: async ({ canvasElement }) => {
-    const { menu, notes } = await pickProject(canvasElement);
-    await within(menu).findByRole('alert', undefined, LONG);
-    delete server.world.answers.createCoordinator;
-    await userEvent.click(notes);
-    const page = await workPage(canvasElement);
-    await expect(await within(page.thread).findByText('对 Coordinator 说要做的事', undefined, LONG)).toBeVisible();
-    await expect(within(page.thread).getByText('notes-site · Atlas · ~/code/notes-site')).toBeVisible();
-  },
-};
-
-export const CreateInFlight: Story = {
-  name: '新建在途：不能再点，焦点留在选项上，Esc 能退回',
-  parameters: { world: coordinatorWorld({ answers: { createCoordinator: { holdResponse: true } } }) },
-  play: async ({ canvasElement }) => {
-    const { canvas, trigger, menu, notes } = await pickProject(canvasElement);
-    await waitFor(() => expect(server.responseHeld('createCoordinator')).toBe(true), LONG);
-    await expect(notes).toHaveTextContent('正在新建');
-    await expect(notes).toHaveAttribute('aria-disabled', 'true');
-    await expect(notes).toHaveFocus();
-    await userEvent.click(notes);
-    await userEvent.click(within(menu).getByRole('menuitem', { name: /vibench/ }));
-    await expect(server.coordinatorWrites).toEqual([{ call: 'create', id: 'p-notes' }]);
-    await userEvent.keyboard('{Escape}');
-    await expect(canvas.queryByRole('menu', { name: '选项目' })).toBeNull();
-    await expect(trigger).toHaveFocus();
-    await expect(trigger).toHaveAttribute('aria-disabled', 'true');
-    await userEvent.click(trigger);
-    await expect(canvas.queryByRole('menu', { name: '选项目' })).toBeNull();
-    delete server.world.answers.createCoordinator;
-    server.releaseResponse('createCoordinator');
-    const page = await workPage(canvasElement);
-    await expect(await within(page.thread).findByText('对 Coordinator 说要做的事', undefined, LONG)).toBeVisible();
-  },
-};
-
 // 10a（kb/plans/coordinator/web.md「10a 这一批的界面」）：Router 不再自动重试、等额度要人来管、Worker
-// 连着失败到线、advisor 换会话、标题菜单里的读项目和换 Router 会话。
+// 连着失败到线、reader 换会话、标题菜单里的读项目和换 Router 会话。
 
 /** c-search changed by `change`, the only Coordinator on the server besides the other two of appStart. */
 function searchWorld(
   change: (work: ReturnType<typeof appStart>['coordinators'][number]['demo']['work']) => object,
-  held: Pick<ReturnType<typeof appStart>['coordinators'][number], 'defaults'> = {},
+  held: Pick<ReturnType<typeof appStart>['coordinators'][number], 'defaults' | 'routerChoice'> = {},
 ) {
   const coordinators = appStart().coordinators.map((record) =>
     record.id === 'c-search'
@@ -991,8 +926,10 @@ export const RouterSwitchRefusedInMenu: Story = {
 
 export const UsageNeedsYou: Story = {
   tags: ['!test'],
-  name: 'Router 等额度要你处理：首页标红，进去说读不出时间',
+  name: 'Router 等额度要你处理：侧栏标红，进去说读不出时间',
+  beforeEach: openWaits,
   parameters: {
+    url: paths.deck(),
     world: searchWorld((work) => ({
       router: {
         ...work.router,
@@ -1002,15 +939,7 @@ export const UsageNeedsYou: Story = {
     })),
   },
   play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement);
-    const list = await canvas.findByRole('complementary', { name: '所有 Coordinator' }, LONG);
-    await expect(
-      await within(list).findByRole('button', { name: /全文搜索.*Coordinator 在等额度/ }, LONG),
-    ).toBeVisible();
-    const inbox = canvas.getByRole('main', { name: '等你处理' });
-    await userEvent.click(
-      await within(inbox).findByRole('button', { name: /Coordinator 在等额度.*读不出额度什么时候恢复/ }, LONG),
-    );
+    await userEvent.click(await sidebarParts(canvasElement).wait('Coordinator 在等额度'));
     const page = await workPage(canvasElement);
     const bar = await within(page.thread).findByRole('status', { name: 'Coordinator 的状态' }, LONG);
     await expect(bar).toHaveTextContent('Coordinator 在等额度，要你处理');
@@ -1042,8 +971,8 @@ export const FailingWorker: Story = {
               failing: true,
               failStreak: 3,
               activity: null,
-              // An advisor that was asked to switch before it hit the cap: its next input is refused all the same.
-              role: 'advisor',
+              // A reader that was asked to switch before it hit the cap: its next input is refused all the same.
+              role: 'reader',
               fullContext: true,
               switchRequested: true,
             }
@@ -1098,14 +1027,14 @@ export const WorkerDisplay: Story = {
 };
 
 export const AdvisorSwitch: Story = {
-  name: 'advisor 换会话，当前会话下方提示下一条消息进新会话，下拉写换掉的原因',
+  name: 'reader 换会话，当前会话下方提示下一条消息进新会话，下拉写换掉的原因',
   parameters: {
     url: paths.coordinator('c-search'),
     world: searchWorld((work) => ({
       workers: [
         ...work.workers,
         worker('helper', idle(HELPER_AT), {
-          role: 'advisor',
+          role: 'reader',
           fullContext: true,
           model: 'claude-fable-5-2',
           effort: null,
@@ -1153,6 +1082,52 @@ export const AdvisorSwitch: Story = {
       { name: 'helper' },
     ]);
   },
+};
+
+const fromModel = { agent: 'claude', model: 'claude-sonnet-5-6', effort: 'high' } as const;
+const toModel = { agent: 'codex', model: 'gpt-6.3-astra', effort: 'medium' } as const;
+const quotaSwitchStory: Story = {
+  parameters: {
+    url: paths.coordinator('c-search'),
+    world: searchWorld(
+      (work) => {
+        return {
+          router: { ...work.router, session: { ...work.router.session, id: 'as_quota', n: 2 } },
+          entries: [
+            ...work.entries,
+            {
+              ...systemEvent(work.entries.at(-1)!.seq + 1, work.router.since, {
+                event: 'session_switched',
+                who: 'router',
+                from: 1,
+                to: 2,
+                reason: 'usage_limit',
+                fromModel,
+                toModel,
+                usedTokens: 4000,
+              }),
+              to: null,
+              expects: null,
+            },
+          ],
+        };
+      },
+      { defaults: { router: fromModel, default: fromModel }, routerChoice: { sessionId: 'as_quota', choice: toModel } },
+    ),
+  },
+  play: async ({ canvasElement }) => {
+    const thread = await within(canvasElement).findByRole('main', { name: 'Thread' }, LONG);
+    const text = 'Claude Sonnet 5.6 额度用完，Coordinator 已切换到 GPT‑6.3 Astra（medium），继续处理原请求。';
+    await expect(await within(thread).findByText(text, undefined, LONG)).toBeVisible();
+    await expect(within(thread).queryByText(/Coordinator 在等额度/)).toBeNull();
+  },
+};
+
+export const QuotaSwitch: Story = { ...quotaSwitchStory, name: '额度用完后在原对话切换模型' };
+export const QuotaSwitchPhone: Story = {
+  ...quotaSwitchStory,
+  name: '手机额度用完后在原对话切换模型',
+  globals: { viewport: { value: 'phone', isRotated: false } },
 };
 
 export const RouterRotation: Story = {
@@ -1409,9 +1384,7 @@ export const BackgroundWait: Story = {
             count: 2,
             oldestSince: minutesAgo(75),
             tasks: ['T3'],
-            backgroundTaskDetails: [
-              { description: 'Run the full suite', startedAt: minutesAgo(75), timedOut: false },
-            ],
+            backgroundTaskDetails: [{ description: 'Run the full suite', startedAt: minutesAgo(75), timedOut: false }],
           },
           3,
           ['perf-run', 'T3'],
@@ -1466,30 +1439,33 @@ export const CodexRetrying: Story = {
   name: 'Codex 连不上网络：Thread、Worker 列表和会话末尾写正在重连和多久，模型满载另有说法，换成 Pi 不提 ChatGPT，恢复后写回原样',
   parameters: {
     url: paths.coordinator('c-search'),
-    world: searchWorld((work) => ({
-      router: {
-        ...work.router,
-        state: 'processing',
-        since: minutesAgo(4),
-        currentBlock: 3,
-        retrying: { cause: 'unreachable', since: minutesAgo(3) },
-      },
-      workers: work.workers.map((held) =>
-        held.name === 'search-api'
-          ? worker('search-api', working(minutesAgo(20)), {
-              role: 'execute',
-              agent: 'codex',
-              model: 'gpt-6.1-sol',
-              interruptible: true,
-              activity: { text: 'commandExecution pnpm test', since: minutesAgo(15) },
-              stalled: { line: 'silent', since: minutesAgo(15) },
-              retrying: { cause: 'unreachable', since: minutesAgo(14) },
-            })
-          : held,
-      ),
-      entries: [...work.entries, userSays(13, minutesAgo(4), '现在到哪一步了？', 3)],
-      blocks: [...work.blocks, { n: 3, state: 'processing' }],
-    }), { defaults: { router: ON_CODEX, default: ON_CODEX } }),
+    world: searchWorld(
+      (work) => ({
+        router: {
+          ...work.router,
+          state: 'processing',
+          since: minutesAgo(4),
+          currentBlock: 3,
+          retrying: { cause: 'unreachable', since: minutesAgo(3) },
+        },
+        workers: work.workers.map((held) =>
+          held.name === 'search-api'
+            ? worker('search-api', working(minutesAgo(20)), {
+                role: 'execute',
+                agent: 'codex',
+                model: 'gpt-6.1-sol',
+                interruptible: true,
+                activity: { text: 'commandExecution pnpm test', since: minutesAgo(15) },
+                stalled: { line: 'silent', since: minutesAgo(15) },
+                retrying: { cause: 'unreachable', since: minutesAgo(14) },
+              })
+            : held,
+        ),
+        entries: [...work.entries, userSays(13, minutesAgo(4), '现在到哪一步了？', 3)],
+        blocks: [...work.blocks, { n: 3, state: 'processing' }],
+      }),
+      { defaults: { router: ON_CODEX, default: ON_CODEX } },
+    ),
   },
   play: async ({ canvasElement }) => {
     const page = await workPage(canvasElement);
@@ -1516,9 +1492,7 @@ export const CodexRetrying: Story = {
         work: {
           ...demo.work,
           router: { ...demo.work.router, retrying },
-          workers: demo.work.workers.map((held) =>
-            held.name === 'search-api' ? { ...held, retrying, agent } : held,
-          ),
+          workers: demo.work.workers.map((held) => (held.name === 'search-api' ? { ...held, retrying, agent } : held)),
         },
       }));
     retry({ cause: 'overloaded', since: minutesAgo(72) });
@@ -1644,7 +1618,7 @@ function directTalkWorld() {
     workers: [
       ...work.workers,
       worker('fts-probe', idle(TALK_AT(40)), {
-        role: 'advisor',
+        role: 'reader',
         fullContext: true,
         takeover: { since: TALK_AT(30), talked: true },
       }),
@@ -1722,7 +1696,7 @@ function talkingWorld() {
           ? { ...held, state: idle(TALK_AT(36)), takeover: { since: TALK_AT(30), talked: true } }
           : held,
       ),
-      worker('helper', idle(TALK_AT(20)), { role: 'advisor', fullContext: true }),
+      worker('helper', idle(TALK_AT(20)), { role: 'reader', fullContext: true }),
     ],
     tasks: work.tasks.map((held) =>
       held.n === 2
@@ -1778,7 +1752,8 @@ export const TalkingWorker: Story = {
     await expect(chip).toHaveTextContent(/search-index · .+ · 迁移在 node 上也验过了$/);
     await userEvent.click(chip);
     await waitFor(() => expect(storyRouter.current!.state.location.search).toContain('task=2'));
-    await expect(page.left.querySelector('[data-task="T2"]')).toHaveClass('fresh');
+    // The left column opens for it, in the place of the rail.
+    await waitFor(() => expect(canvasElement.querySelector('.left [data-task="T2"]')).toHaveClass('fresh'), LONG);
   },
 };
 
@@ -1911,7 +1886,7 @@ function archivedWorld() {
     workers: [
       ...work.workers,
       worker('fts-old', null, {
-        role: 'advisor',
+        role: 'reader',
         fullContext: true,
         status: 'archived',
         currentSession: null,
@@ -2223,7 +2198,7 @@ function pastSessionWorld() {
     workers: [
       ...work.workers,
       worker('helper', working(TALK_AT(32)), {
-        role: 'advisor',
+        role: 'reader',
         fullContext: true,
         takeover: { since: TALK_AT(30), talked: true },
         interruptible: true,
@@ -2573,7 +2548,7 @@ function unsentWorld() {
       workers: [
         ...work.workers,
         worker('helper', idle(TALK_AT(30)), {
-          role: 'advisor',
+          role: 'reader',
           fullContext: true,
           currentSession: { n: 1, id: 'as_helper' },
           sessions: [{ n: 1, id: 'as_helper', startedAt: TALK_AT(10), endedAt: null, endedReason: null }],

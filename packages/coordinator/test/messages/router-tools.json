@@ -121,7 +121,7 @@
   },
   {
     "name": "read",
-    "description": "Read a Task, Decision, Flag, Question, Artifact, reminder, entry or Worker. A Question includes its options and any answer. For Artifacts, use a versioned ID like A5-1 or A5-2 to read that version and see the latest ID. You get records only; to see the file, read its original path, which gives the file as it is now. Overview and Recap cards are omitted from new session briefs, so when the user refers to one, use id /overview or /recap to read the latest saved card.",
+    "description": "Read a Task, Decision, Flag, Question, Artifact, reminder, entry or Worker. A Question includes its options and any answer. For Artifacts, A5 reads the latest version and A5-2 reads version 2. Both show the latest ID. You get records only; to see the file, read its original path, which gives the file as it is now. Overview and Recap cards are omitted from new session briefs, so when the user refers to one, use id /overview or /recap to read the latest saved card.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -564,6 +564,25 @@
               "recommend": {
                 "type": "string",
                 "description": "Name of the recommended option."
+              },
+              "from_review": {
+                "description": "Only for a choice left by file_reviewed. Give its exact file version and item ID.",
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "pattern": "^A[1-9]\\d*-[1-9]\\d*$"
+                  },
+                  "item": {
+                    "type": "string",
+                    "pattern": "^C[1-9]\\d*$"
+                  }
+                },
+                "required": [
+                  "id",
+                  "item"
+                ],
+                "additionalProperties": false
               }
             },
             "required": [
@@ -573,6 +592,11 @@
               "recommend"
             ]
           }
+        },
+        "again": {
+          "description": "For a single new Question that supplies what the deputy found missing, the returned Question ID.",
+          "type": "string",
+          "pattern": "^Q[1-9]\\d*$"
         },
         "release": {
           "description": "Distinct proposed Question IDs from one Worker. Omit questions and for_worker.",
@@ -615,7 +639,7 @@
   },
   {
     "name": "request_review",
-    "description": "Ask the user to look at files Workers submitted: a plan or design to approve, screenshots to judge. They open each file and answer on it with LGTM, comments or shelving. Name the files that belong together in one call. A later version submitted meanwhile takes the place of the one named, so do not ask again for it. For a choice, or for permission to release, delete, spend or do anything hard to undo, use ask_user.",
+    "description": "Ask the user to look at files Workers submitted: a plan or design to approve, screenshots to judge. They open each file and answer on it with LGTM, comments or shelving, or on a result with Read or comments. Name the files that belong together in one call. A later version submitted meanwhile takes the place of the one named, so do not ask again for it. For a choice, or for permission to release, delete, spend or do anything hard to undo, use ask_user.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -630,7 +654,7 @@
           "description": "1 to 10 Artifact versions of different files, e.g. A3-1, in the order the user should read them."
         },
         "note": {
-          "description": "What starts once the user gives LGTM, in one line in their language, shown to them as written. Omit it when that is obvious.",
+          "description": "What starts once they give LGTM or have read it, in one line in their language, shown to them as written. Omit it when that is obvious.",
           "type": "string",
           "maxLength": 300
         }
@@ -693,7 +717,7 @@
           }
         },
         "role": {
-          "description": "What the Worker is for. Each role is told:\nadvisor: Answer the Router’s questions about the project and advise it on difficulties. Leave project files unchanged.\ndesign: Deliver a design for the user to review, with any planning it requires.\nplan: Investigate the assigned request or problem, then deliver the findings and a plan page for the user to review, without implementing it. When asked to create Tasks, give each project-grounded scope, boundaries and completion criteria. Identify shared paths and which Task owns each.\nexecute: Implement the assigned code changes.\nreview: Review the changes for defects.\nverify: Verify the result against its requirements.\nOmit it for a one-off request that fits none of these.",
+          "description": "What the Worker is for. Each role is told:\ndesign: Deliver a design for the user to review, with any planning it requires.\nplan: Investigate the assigned request or problem, then deliver the findings and a plan page for the user to review, without implementing it. When asked to create Tasks, give each project-grounded scope, boundaries and completion criteria. Identify shared paths and which Task owns each.\nexecute: Implement the assigned code changes.\nreview: Review the changes for defects.\nverify: Verify the result against its requirements.\nOmit it for a one-off request that fits none of these.",
           "type": "string"
         },
         "task": {
@@ -736,6 +760,10 @@
         },
         "new_worktree": {
           "description": "Name for a new worktree to open the session in, for work that may overlap with another Worker’s files. Named after the work, such as export-page, never after a Task: every Coordinator of the project shares the names.",
+          "type": "string"
+        },
+        "repo": {
+          "description": "Absolute path to a git repository on this device. Defaults to the Coordinator’s project. Required when the project is not a git repository. Only with worktree or new_worktree.",
           "type": "string"
         },
         "cwd": {
@@ -947,7 +975,7 @@
   },
   {
     "name": "open_flag",
-    "description": "Record a finding the user needs to know or an action only the user can take, its impact and whether it blocks work. When it does, name the Tasks it holds up in links.",
+    "description": "Record a finding the user needs to know or an action only the user can take: its impact, whether they can act on it now and whether Tasks wait for it. Name those Tasks in links.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -961,7 +989,11 @@
         },
         "blocking": {
           "type": "boolean",
-          "description": "Whether this blocks work."
+          "description": "Whether the Tasks in links cannot go on without it."
+        },
+        "can_act_now": {
+          "description": "Whether the user could do it right now, urgent or not. false while it waits for something else, or when it asks nothing of them. Left out, it follows blocking when that is given.",
+          "type": "boolean"
         },
         "state": {
           "description": "Current situation, or the exact steps for a user action.",
@@ -998,7 +1030,11 @@
           "type": "string"
         },
         "blocking": {
-          "description": "Whether this blocks work.",
+          "description": "Whether the Tasks in links cannot go on without it.",
+          "type": "boolean"
+        },
+        "can_act_now": {
+          "description": "Whether the user could do it right now, urgent or not. false while it waits for something else, or when it asks nothing of them. Left out, it follows blocking when that is given.",
           "type": "boolean"
         },
         "state": {
@@ -1022,10 +1058,15 @@
   },
   {
     "name": "create_worktree",
-    "description": "Make a git worktree of the project: a directory and a branch of its own, both placed and named by the system. To open a Worker in a new one, use new_worktree in open_worker instead. Every Coordinator of the project shares the names. The name of a recycled worktree brings it back at the same path, on its branch if that was kept. One made by hand is taken on as it is: by its name when it has the directory and branch the system would give it, otherwise with existing.",
+    "description": "Make a git worktree: a directory and a branch of its own, both placed and named by the system. To open a Worker in a new one, use new_worktree in open_worker instead. Names are shared within each repository. The name of a recycled worktree brings it back at the same path, on its branch if that was kept. One made by hand is taken on as it is: by its name when it has the directory and branch the system would give it, otherwise with existing.",
     "inputSchema": {
       "type": "object",
       "properties": {
+        "repo": {
+          "description": "Absolute path to a git repository on this device. Defaults to the Coordinator’s project. Required when the project is not a git repository.",
+          "type": "string",
+          "minLength": 1
+        },
         "name": {
           "type": "string",
           "description": "Name of the work, such as export-page: lowercase letters, digits and hyphens, at most 32 characters, starting with a letter. Do not name it after a Task: T5 is another Task in another Coordinator."
@@ -1068,13 +1109,18 @@
   },
   {
     "name": "remove_worktree",
-    "description": "Remove a worktree whose work is merged or no longer wanted. Refused while a Worker’s session is in it, while an active Worker of another Coordinator uses it, and while it has uncommitted changes. Its tmp/ is copied to the project first. A branch that is not merged is kept.",
+    "description": "Remove a worktree whose work is no longer wanted. Refused while a Worker’s session is in it, while an active Worker of another Coordinator uses it, and while it has uncommitted changes. Its tmp/ is copied to the project first. A branch that is not merged is kept.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "name": {
           "type": "string",
           "description": "Name of the worktree."
+        },
+        "repo": {
+          "description": "Absolute path to a git repository on this device. Defaults to the Coordinator’s project. Required when the project is not a git repository.",
+          "type": "string",
+          "minLength": 1
         },
         "discard_uncommitted": {
           "description": "true removes it with its uncommitted changes, which are lost. Only after the user said that they may be.",
@@ -1100,7 +1146,7 @@
   },
   {
     "name": "set_preference",
-    "description": "Pass reload:true alone to reread both files, discarding session changes and preserving start choices and the user's own guidelines. Otherwise patch settings for this Coordinator only. Roles merge by name. New roles need a description. guideline is one line of the user's own guidelines, which come before the guidelines of the file. To set aside a line of the file, add one that says so. quota_alerts and worktrees are set only in the file.",
+    "description": "Pass reload:true alone to reread both files, discarding session changes and preserving start choices and the user's own guidelines. Otherwise patch settings for this Coordinator only, except deputy_preferences which applies across the host. Roles merge by name. New roles need a description. guideline is one line of the user's own guidelines, which come before the guidelines of the file. To set aside a line of the file, add one that says so. quota_alerts and worktrees are set only in the file.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1198,6 +1244,20 @@
           "description": "Read both files again and discard changes made during this Coordinator. Pass alone.",
           "type": "boolean",
           "const": true
+        },
+        "deputy_preferences": {
+          "description": "Only at the user’s request, edit one passage of host-wide judgement preferences, then tell them what changed. Read first with {}. Append new verbatim including separators, or give an exact unique old and its replacement new (empty to delete). Update existing advice in place. Use only the user’s own decisions, answers or corrections, never proxy answers. Say when recommendations do not fit, exceptions, what need not be asked and what to leave to them. Name the project if specific. Use guideline for how to work.",
+          "type": "object",
+          "properties": {
+            "old": {
+              "type": "string",
+              "minLength": 1
+            },
+            "new": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
         },
         "guideline": {
           "description": "Add, change or remove one line of the user's own guidelines for this Coordinator. Without n, text is a new line at the end. With n, it replaces line n, and an empty text removes line n.",

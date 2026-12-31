@@ -33,6 +33,15 @@ export interface PushSettings {
   publicKey: string;
   subscriptions: PushSubscriptionView[];
 }
+/** Sent to one browser, oldest first. No notification text. */
+export interface PushNoticeEntry {
+  key: string;
+  event: CoordinatorPushNotice['event'];
+  entry: string;
+}
+export interface PushNotices {
+  notices: PushNoticeEntry[];
+}
 export interface PushSubscribeInput {
   endpoint: string;
   keys: { p256dh: string; auth: string };
@@ -81,7 +90,7 @@ export interface CoordinatorPushNotice {
   kind: 'coordinator';
   /** Stable for the same notice: the Coordinator's ID and the notice's number, `<id>:<n>`. */
   noticeId: string;
-  coordinator: { id: string; title: string | null };
+  coordinator: { id: string; title: string | null; project?: string };
   event: 'question' | 'review' | 'question_reminder' | 'reply' | 'flag' | 'router_stopped';
   /**
    * What it is about: `Q<n>` (the group's first Question), `F<n>` (the Flag), `E:<seq>` (the reply, the
@@ -89,14 +98,14 @@ export interface CoordinatorPushNotice {
    * `Q<n>` or `E:<seq>`.
    */
   ref: string;
-  /** A new group starts at 1. Reminders are numbered across the Coordinator, independent of ref. */
+  /** A new group starts at 1. Reminders are numbered across the host, independent of ref. */
   occurrence: number;
   /** The start of what it is about, cut to fit: the question, the first file's title, the reply, the Flag's title, the Router's error; may be empty. */
   text: string;
   /**
    * question: the new group's first Question, size and entry, waitedMinutes null (older repeats may carry minutes).
    * question_reminder: text and forWorker of the first open Question of the oldest pending group, ref and
-   * askedEntry of that group, whole minutes since it was asked, count of all open Questions in this Coordinator,
+   * askedEntry of that group, whole minutes since it was asked, count of all Questions waiting for the user across the host,
    * files of all files waiting for review (API 178, 0 for question). When a file waited longest, text is its title,
    * forWorker the Worker that submitted it, askedEntry its request, and count can be 0.
    */
@@ -107,6 +116,8 @@ export interface CoordinatorPushNotice {
     filesKind: CoordinatorReportKind | null;
     askedEntry: number;
     waitedMinutes: number | null;
+    /** Multiple Coordinators waiting: their number and the two with the most things. */
+    across: { coordinators: number; top: { title: string | null; project?: string; things: number }[] } | null;
   };
   /** event review (API 178): how many files; of the first, the version and what to check, at most 200 characters. */
   review?: { kind: CoordinatorReportKind | null; count: number; artifact: string; forUser: string | null };

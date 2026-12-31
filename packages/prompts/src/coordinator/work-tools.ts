@@ -1,3 +1,4 @@
+import type { Blocker } from './flags.ts';
 import { NO_ANSWER } from '../blocks/answers.ts';
 import { roleDescription } from './roles.ts';
 import { worktreeToolText } from './worktree.ts';
@@ -33,7 +34,7 @@ export const workToolsText = {
   ask_user: `Release 1 to ${QUESTION_LIMIT} proposed Questions from one Worker unchanged by ID, or write 1 to ${QUESTION_LIMIT} new Questions. Use separate calls for more. For new Questions only, write each as one line ending in a question mark. Explain what waits in impact and each trade-off in the option description. Set for_worker to ask the whole group on behalf of one Worker whose reply supplies the details.`,
   cancel_question: 'Cancel a proposed or open Question when later information resolves it. Give the reason.',
   request_review:
-    'Ask the user to look at files Workers submitted: a plan or design to approve, screenshots to judge. They open each file and answer on it with LGTM, comments or shelving. Name the files that belong together in one call. A later version submitted meanwhile takes the place of the one named, so do not ask again for it. For a choice, or for permission to release, delete, spend or do anything hard to undo, use ask_user.',
+    'Ask the user to look at files Workers submitted: a plan or design to approve, screenshots to judge. They open each file and answer on it with LGTM, comments or shelving, or on a result with Read or comments. Name the files that belong together in one call. A later version submitted meanwhile takes the place of the one named, so do not ask again for it. For a choice, or for permission to release, delete, spend or do anything hard to undo, use ask_user.',
   withdraw_review:
     'Take back the request to review these files when the user no longer needs to look, such as after they approved in chat. Give the reason, shown to them. Other files of the same request keep waiting.',
   open_worker:
@@ -52,14 +53,16 @@ export const workToolsText = {
   set_task_status:
     'Before a Task is done, pass id and note without status to append a note by itself. Mark delivered work submitted. Mark it done only with an entry explicitly approving this revision from the user or an independent Worker, unless the user guidelines accept the implementer’s own evidence, in which case cite its evidence entry. Use a new Task depending on this one for any work after done.',
   open_flag:
-    'Record a finding the user needs to know or an action only the user can take, its impact and whether it blocks work. When it does, name the Tasks it holds up in links.',
+    'Record a finding the user needs to know or an action only the user can take: its impact, whether they can act on it now and whether Tasks wait for it. Name those Tasks in links.',
   update_flag: 'Update an open Flag or close it.',
 };
 
 export type QuestionAnswerItem =
   /** was: the option the deputy had taken before the user answered otherwise. */
-  | { ref: string; question?: string; option?: string; text?: string; was?: string; skipped?: false }
-  | { ref: string; question?: string; skipped: true };
+  (
+    | { ref: string; question?: string; option?: string; text?: string; was?: string; skipped?: false }
+    | { ref: string; question?: string; skipped: true }
+  ) & { needless?: true; preferences?: string[] };
 
 function questionHeading(item: QuestionAnswerItem): string {
   return item.question ? `${item.ref} · ${item.question}` : item.ref;
@@ -84,10 +87,20 @@ export const GROUP_NOTE = 'Group note:';
 export function questionAnswersText(items: readonly QuestionAnswerItem[], note?: string): string {
   const answers = items
     .map((item) => {
-      if (item.skipped) return `${questionHeading(item)}\n${NO_ANSWER}`;
+      const hints = [
+        ...(item.needless
+          ? [
+              'The user marked this as a kind of choice you need not bring to them. Settle the next ones like it yourself, the way they chose here, and say in your reply what you settled. With autopilot on, still put them through ask_user: the deputy answers. Releases, spending, deleting, speaking for them and what they reserved for themselves still go to them.',
+            ]
+          : []),
+        ...(item.preferences ?? []).map((text) => 'They also noted for the deputy: ' + text),
+      ];
+      if (item.skipped) return [questionHeading(item), NO_ANSWER, ...hints].join('\n');
       const option = item.option === undefined ? undefined : `Option: ${item.option}`;
       const was = item.was === undefined ? undefined : changedFrom(item.was);
-      return [questionHeading(item), option, item.text, was].filter((value) => value !== undefined).join('\n');
+      return [questionHeading(item), option, item.text, was, ...hints]
+        .filter((value) => value !== undefined)
+        .join('\n');
     })
     .join('\n\n');
   return note?.trim() ? `${answers}\n\n${GROUP_NOTE}\n${note}` : answers;
@@ -101,6 +114,8 @@ export const workParam: Record<string, string> = {
   question: 'One-line question for the user.',
   options: 'At least two options with distinct names and optional descriptions.',
   recommend: 'Name of the recommended option.',
+  again: 'For a single new Question that supplies what the deputy found missing, the returned Question ID.',
+  from_review: 'Only for a choice left by file_reviewed. Give its exact file version and item ID.',
   for_worker: 'Active Worker asking this whole group of Questions.',
   name: 'Permanent name saying what the Worker does, such as export-planning or cli-pull. Leave out the role.',
   message: "Message for this assignment. Pass on the user's words with quote instead of copying them.",
@@ -114,6 +129,7 @@ export const workParam: Record<string, string> = {
   cwd: 'Absolute working directory.',
   worktree: worktreeToolText.worktree,
   new_worktree: worktreeToolText.newWorktree,
+  repo: worktreeToolText.repo + ' Only with worktree or new_worktree.',
   agent: 'Agent to run.',
   agentOrPi:
     'Agent to run. pi only when the user says Pi or the configuration gives this Worker a pi/ model. A model the user names without Pi, such as opus, is one of claude, codex or agy, even when you and the other Workers run on Pi.',
@@ -136,7 +152,9 @@ export const workParam: Record<string, string> = {
   note: 'Progress in at most 200 Unicode code points.',
   approval_entry: 'Approval entry ID: E: followed by a positive integer without leading zeros.',
   impact: 'Impact if this remains unresolved.',
-  blocking: 'Whether this blocks work.',
+  blocking: 'Whether the Tasks in links cannot go on without it.',
+  can_act_now:
+    'Whether the user could do it right now, urgent or not. false while it waits for something else, or when it asks nothing of them. Left out, it follows blocking when that is given.',
   checking:
     'true while you or a Worker verify what the user reported as handled. Repeat it on every update until you know. Not for what only the user can see: their report settles it.',
   state: 'Current situation, or the exact steps for a user action.',
@@ -144,7 +162,7 @@ export const workParam: Record<string, string> = {
   artifacts: '1 to 10 Artifact versions of different files, e.g. A3-1, in the order the user should read them.',
   withdrawnArtifacts: '1 to 10 Artifact versions whose request to take back, e.g. A3-1.',
   reviewNote:
-    'What starts once the user gives LGTM, in one line in their language, shown to them as written. Omit it when that is obvious.',
+    'What starts once they give LGTM or have read it, in one line in their language, shown to them as written. Omit it when that is obvious.',
 };
 export const peerText = {
   description:
@@ -196,13 +214,26 @@ export const workerInterrupted = (name: string) =>
   'Interrupt requested for ' +
   name +
   '. Its turn record will say how the turn ended. Send new instructions with message_worker if needed.';
-export function workResult(action: 'archived' | 'ready' | 'dropped', items: string[]) {
-  const list = items.join(', ') || 'none';
+export function workResult(
+  action: 'archived' | 'ready' | 'dropped',
+  items: string[],
+  blockers?: Map<string, Blocker[]>,
+) {
+  const list =
+    items
+      .map((id) => {
+        const flags = blockers?.get(id);
+        return flags?.length
+          ? id + ' (held up by ' + flags.map((f) => f.id + (f.shelved ? ', shelved by the user' : '')).join(', ') + ')'
+          : id;
+      })
+      .join(', ') || 'none';
+  const except = items.some((id) => blockers?.has(id)) ? ', except what needs an open Flag.' : '.';
   switch (action) {
     case 'archived':
-      return 'Unfinished Tasks: ' + list + '.' + (items.length ? ' Arrange the next step for each.' : '');
+      return 'Unfinished Tasks: ' + list + '.' + (items.length ? ' Arrange the next step for each' + except : '');
     case 'ready':
-      return 'Newly ready: ' + list + '.' + (items.length ? ' Arrange work on these Tasks.' : '');
+      return 'Newly ready: ' + list + '.' + (items.length ? ' Arrange work on these Tasks' + except : '');
     case 'dropped':
       return (
         'Dropped Tasks: ' +
@@ -238,7 +269,7 @@ export function readToolText(worker: boolean, fullContext: boolean) {
       'Read a ' +
       records +
       (entries ? ', entry or Worker' : ' or Worker') +
-      '. A Question includes its options and any answer. For Artifacts, use a versioned ID like A5-1 or A5-2 to read that version and see the latest ID. You get records only; to see the file, read its original path, which gives the file as it is now.' +
+      '. A Question includes its options and any answer. For Artifacts, A5 reads the latest version and A5-2 reads version 2. Both show the latest ID. You get records only; to see the file, read its original path, which gives the file as it is now.' +
       (worker
         ? ''
         : ' Overview and Recap cards are omitted from new session briefs, so when the user refers to one, use id /overview or /recap to read the latest saved card.'),

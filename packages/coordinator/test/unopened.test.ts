@@ -124,25 +124,32 @@ describe('what the user opened', () => {
     t.w.coordinators.markArtifactOpened(t.id, 1, 2);
     expect(opened('A1-2')).toBe('opened by the user');
     // As the migration left what was submitted before.
-    t.w.db.update(crdArtifacts).set({ openedAt: sql`${crdArtifacts.createdAt}` }).run();
+    t.w.db
+      .update(crdArtifacts)
+      .set({ openedAt: sql`${crdArtifacts.createdAt}` })
+      .run();
     expect(['A1-1', 'A1-2', 'A2-1'].map(opened)).toEqual([undefined, undefined, undefined]);
   });
 
   // Seen with a real Worker: told both, it asked the user again about what they had approved.
-  it.each(['lgtm', 'comments'] as const)('does not say so of a version the user gave %s on, only of one after it', async (how) => {
-    const t = await reviewWorld();
-    await submitPage(t, pageOf());
-    t.asked(['A1-1']);
-    if (how === 'lgtm') t.lgtm('A1-1');
-    else t.comment('A1-1');
-    const read = (tool: string, args: unknown) => {
-      const result = t.w.call(t.id, tool, args);
-      return result.ok ? result.text : '';
-    };
-    expect(read('list', { what: 'artifacts' })).not.toContain(SAYS);
-    expect(read('read', { id: 'A1-1' })).not.toContain(SAYS);
-    await submitPage(t, pageOf(item('C2', 'not_checked')));
-    expect(read('list', { what: 'artifacts' })).toContain(SAYS);
-    expect(read('read', { id: 'A1-2' })).toContain(SAYS);
-  });
+  it.each(['lgtm', 'read', 'comments'] as const)(
+    'does not say so of a version the user gave %s on, only of one after it',
+    async (how) => {
+      const t = await reviewWorld();
+      await submitPage(t, how === 'lgtm' ? planPageOf() : pageOf());
+      t.asked(['A1-1']);
+      if (how === 'lgtm') t.lgtm('A1-1');
+      else if (how === 'read') t.markRead('A1-1');
+      else t.comment('A1-1');
+      const read = (tool: string, args: unknown) => {
+        const result = t.w.call(t.id, tool, args);
+        return result.ok ? result.text : '';
+      };
+      expect(read('list', { what: 'artifacts' })).not.toContain(SAYS);
+      expect(read('read', { id: 'A1-1' })).not.toContain(SAYS);
+      await submitPage(t, how === 'lgtm' ? planPageOf(item('C2', 'planned')) : pageOf(item('C2', 'not_checked')));
+      expect(read('list', { what: 'artifacts' })).toContain(SAYS);
+      expect(read('read', { id: 'A1-2' })).toContain(SAYS);
+    },
+  );
 });

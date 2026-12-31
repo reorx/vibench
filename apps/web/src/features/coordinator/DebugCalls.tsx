@@ -8,7 +8,7 @@ import {
   type CSSProperties,
   type ReactNode,
 } from 'react';
-import { useParams } from 'react-router';
+import { useCoordinatorId, onScreen } from './coordinator-id.ts';
 import { createPortal } from 'react-dom';
 import { paths } from '@/app/paths.ts';
 import { sync } from '@/app/runtime.ts';
@@ -36,7 +36,7 @@ export function DebugCalls({
   enabled: boolean;
   closeRef: { current: () => void };
 }) {
-  const { coordinatorId: id } = useParams();
+  const id = useCoordinatorId();
   const [item, put] = useState<{ target: Target; side: boolean; kept: boolean; id: string }>();
   const allowed = !!id && enabled;
   const close = () => put(undefined);
@@ -116,7 +116,7 @@ function Panel({ id, target, show, close, side, kept }: Tools & { id: string; ta
 
   const [candidate, pick] = useState<string>();
   const [neighbors, around] = useState<(HTMLButtonElement | undefined)[]>([]);
-  const host = anchor.closest<HTMLElement>('.crd') ?? document.querySelector<HTMLElement>('.crd');
+  const host = anchor.closest<HTMLElement>('.crd') ?? onScreen('.crd');
   function dismiss() {
     close();
     if (kept) {

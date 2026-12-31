@@ -1,4 +1,5 @@
 import type { AgentEntry, AgentSelection } from './api/types.ts';
+import { beingChecked } from './agent-directory.ts';
 import { currentSelection, latestName, modelOf } from './agent-picker.ts';
 import { deviceErrorWords, inner, lead } from './device-error.ts';
 import { agentLabel, modelInWords } from './labels.ts';
@@ -7,8 +8,8 @@ import { directoryEntry, providerOf } from './claude-provider.ts';
 // Why a choice of agent, model and effort cannot start on the device, checked against the device's
 // model directory (GET /api/devices/:id/agents). An entry whose check failed is stale and carries the
 // error, which is said first: before, every failed check read 设备离线或目录已过期, a privacy prompt
-// and a timeout alike (ri-tcc-explore 第 2 节). Stale alone only means the model directory is more
-// than a minute old. The page never says 目录 alone: it is the 模型目录 (kb/docs/glossary.md).
+// and a timeout alike (ri-tcc-explore 第 2 节). Stale alone is an older "yes" that is being asked again
+// (beingChecked): the choice goes by it, as the Server's start does. The page never says 目录 alone: it is the 模型目录 (kb/docs/glossary.md).
 
 /** What a choice of a halted Claude says, as the other places that refuse it while halted do. */
 const CLAUDE_HALTED = 'Claude 已暂停，等待保护解除后手动恢复';
@@ -64,7 +65,6 @@ export function selectionIssue(
     if (!words) return directory(`${lead(device)}上检查 ${agent} 失败（${code}）：${message}`);
     return directory(`${words.title}${code === 'internal_error' ? '（internal_error）' : ''}。`, words);
   }
-  if (entry.stale) return directory(`模型目录已过期，已保留选择，请${RECHECK}后再启动。`);
   const info = entry.inspection;
   if (!info) return directory(`暂时读不到${inner(device)}的模型目录，请${RECHECK}。`);
   const absent =
@@ -91,6 +91,8 @@ export function selectionIssue(
   const model = modelOf(entries, value);
   if (!model) {
     if (!value.model) return choice('请选择模型。');
+    if (beingChecked(entry))
+      return directory('正在核对这个模型…', { hint: `上次的模型目录里没有它，正在后台重查。一直没有结果就${RECHECK}。` });
     const name = latestName(value) ?? modelInWords(value.agent, value.model);
     return directory(`所选模型不可用：${name}。请选择其他模型，或${RECHECK}。`);
   }

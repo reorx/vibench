@@ -1,6 +1,7 @@
 import { entryId } from '../entry-id.ts';
 import { WORKER_HANDBACK } from '@vibench/prompts';
-import { userWords } from '../composer/batch.ts';
+import { failBtw } from './btw.ts';
+import { btwInput, userWords } from '../composer/batch.ts';
 import { saidInSession, waitingEntry, waitingForWorker } from '../entries.ts';
 import { sendToWorker } from '../workers/sessions.ts';
 import { and, asc, eq, sql } from 'drizzle-orm';
@@ -89,10 +90,12 @@ function flushDirect(ctx: Ctx, tx: Tx, id: string, name: string): void {
   for (const row of rows) {
     if (row.held === 'attachments') return;
     const handBack = row.kind === 'system.event';
-    const sent = sendToWorker(ctx, tx, id, name, handBack ? WORKER_HANDBACK : userWords(tx, row), {
+    const first = row.content.btw && !saidInSession(row);
+    const words = handBack ? WORKER_HANDBACK : first ? btwInput(tx, row) : userWords(tx, row);
+    const sent = sendToWorker(ctx, tx, id, name, words, {
       seq: row.seq,
       human: handBack || saidInSession(row) ? 'direct' : 'addressed',
-      origin: handBack ? 'coordinator_handback' : undefined,
+      origin: handBack ? 'coordinator_handback' : first ? 'coordinator_btw' : undefined,
     });
     if ('refusal' in sent) return; // The last turn is still settling. The next tick retries.
     recordWorkerInput(tx, id, row.seq, sent.sessionId, sent.inputId);
@@ -194,6 +197,10 @@ function failed(ctx: Ctx, tx: Tx, entry: EntryRow, error: FileError, at: string)
   setHeld(tx, entry.coordinatorId, entry.seq, 'dropped', { kind: 'attachments_failed', ...why });
   // What was said of files with it reached nobody either.
   if (entry.kind === 'user.message') rereadReviews(tx, entry.coordinatorId, entry.links);
+  if (entry.content.btw && entry.to) {
+    failBtw(ctx, tx, entry.coordinatorId, entry.to, 'dead', error.message, [entryId(entry.seq)]);
+    return;
+  }
   appendEntry(ctx, tx, entry.coordinatorId, {
     at,
     kind: 'system.event',

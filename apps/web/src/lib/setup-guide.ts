@@ -12,7 +12,7 @@ const STEPS: Record<SetupStepId, { name: string; missing: string }> = {
   agents: { name: 'Agent', missing: '登录一个 Agent' },
   defaults: { name: '默认配置', missing: '确认默认配置' },
   phone: { name: '手机', missing: '连上手机' },
-  project: { name: '第一个 Project', missing: '添加第一个 Project' },
+  project: { name: '第一个项目', missing: '添加第一个项目' },
   first_run: { name: '跑第一个 Coordinator', missing: '跑第一个 Coordinator' },
   app: { name: '安装 App', missing: '安装 App' },
 };

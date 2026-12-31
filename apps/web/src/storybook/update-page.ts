@@ -72,8 +72,7 @@ export async function says({ strip, chip, card, dot, panel, row }: Shows): Promi
   }, LONG);
   const shown = place.chip();
   if (chip && shown) {
-    const narrow = phone || shown.closest('.crumbs') !== null;
-    expect(shown.innerText.trim()).toBe(chip[narrow ? 1 : 0]);
+    expect(shown.innerText.trim()).toBe(chip[phone ? 1 : 0]);
   }
   fits(phone);
   if (row !== undefined) {

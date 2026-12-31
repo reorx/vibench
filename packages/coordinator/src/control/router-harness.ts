@@ -25,7 +25,6 @@ import {
   type RouterRun,
   routerSessionById,
 } from './router.ts';
-import { worktreesFor } from '../worktrees/device.ts';
 import { appendEntry } from './thread.ts';
 
 // The Router's run on the sessions package (K18's harness implementation): one harness session at a
@@ -109,10 +108,15 @@ export function createHarness(ctx: Ctx, reports: RouterReports, sessions: Sessio
       return undefined;
     }
     const runtime =
-      coordinator.defaults.router.agent === 'claude' ? ctx.host.claudeRuntime(coordinator.createdBy) : undefined;
+      (attempt.choice ?? coordinator.defaults.router).agent === 'claude'
+        ? ctx.host.claudeRuntime(coordinator.createdBy)
+        : undefined;
     const background = ctx.host.background?.(coordinator, 'router');
-    const worktrees = !!worktreesFor(ctx, coordinator);
-    const sessionId = sessions.open(tx, routerLaunch(coordinator, mode, dir, runtime, background, worktrees));
+    const worktrees = !!ctx.host.worktrees;
+    const sessionId = sessions.open(
+      tx,
+      routerLaunch(coordinator, mode, dir, runtime, background, worktrees, attempt.choice),
+    );
     const row = {
       coordinatorId: coordinator.id,
       n: (lastRouterSession(tx, coordinator.id)?.n ?? 0) + 1,
@@ -265,6 +269,7 @@ export function createHarness(ctx: Ctx, reports: RouterReports, sessions: Sessio
       if (event.outcome === 'usage_limit')
         reports.failed(tx, attempt, {
           reason: 'usage_limit',
+          turn: event.turn,
           sawTurnEnd: true,
           ...error,
           ...(event.limit
@@ -496,12 +501,21 @@ export function createHarness(ctx: Ctx, reports: RouterReports, sessions: Sessio
       return state.endReason !== null && COMES_BACK.includes(state.endReason);
     },
     isCurrent: (tx, coordinatorId, sessionId) => currentRouterSession(tx, coordinatorId)?.sessionId === sessionId,
+    snapshots(tx, sessionIds) {
+      return new Map(
+        [...sessions.states(sessionIds, tx)].map(([id, { agent, model, effort, usage, authSource }]) => [
+          id,
+          { choice: { agent, model, effort }, usage, authSource },
+        ]),
+      );
+    },
     describe(tx, coordinatorId) {
       const session = currentRouterSession(tx, coordinatorId);
       if (!session) return null;
       const state = sessions.get(session.sessionId, tx);
       const usage = state?.contextUsage ?? null;
       return {
+        choice: state ? { agent: state.agent, model: state.model, effort: state.effort } : null,
         contextLimitOverride: session.contextLimitOverride,
         n: session.n,
         sessionId: session.sessionId,

@@ -26,8 +26,10 @@ import {
   createContext,
   type KeyboardEvent,
   type ReactNode,
+  type RefObject,
   useContext,
   useEffect,
+  useImperativeHandle,
   useMemo,
   useRef,
   useState,
@@ -50,7 +52,6 @@ import { LAST_LINES } from '@/lib/coordinator-markdown.ts';
 import { diffLines } from '@/lib/diff-lines.ts';
 import { bodyOf } from '@/lib/file-view.ts';
 import { fileCleared, fileDeleted, fileKind, fileStanding, formatSize, TEXT_LIMIT } from '@/lib/files.ts';
-import { drawerEscape } from '@/lib/deck-issues.ts';
 import { dayLabel } from '@/lib/format.ts';
 import type { FileRef } from '@/lib/api/types.ts';
 import { queryKeys } from '@/lib/query-keys.ts';
@@ -67,8 +68,10 @@ import {
   usePreview,
 } from './hosted-files.tsx';
 import { DeskView } from './DeskView.tsx';
+import { FileShown, KeptFiles } from './KeptFiles.tsx';
 import { fileShown, isMarkablePage, Markable, useMarksOver, usePageMarks } from './markable.ts';
 import { type FileSource, issueSource, type SourceBundle, type ViewedFile } from './source.ts';
+import { SizeButton, useViewerPlace, ViewerDialog, type ViewerPlace, type ViewerSize } from './viewer-place.tsx';
 
 /**
  * The files of a submission (a verification's or a Code Review's evidence, an artifacts submission's
@@ -430,23 +433,13 @@ export interface HeadParts {
   download: ReactNode;
   /** The menu of the files an Artifact brought; null without any. */
   bundle: ReactNode;
-}
-
-/** A file is looked at in the whole window, whatever it was opened from: no margin, rim or corners, clear of the safe areas. */
-export const VIEWER_FRAME =
-  'fixed inset-0 z-50 flex flex-col overflow-hidden bg-card pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-card-foreground outline-none';
-
-/** Escape in a field only leaves it: what is in it stays, and so does the viewer. Whether it was in one. */
-function leftField(viewer: HTMLElement | null): boolean {
-  const { activeElement: field } = document;
-  if (!(field instanceof HTMLElement) || !(field.matches('input, textarea') || field.isContentEditable)) return false;
-  viewer?.focus({ preventScroll: true });
-  return true;
+  /** 「最大化」, and back; null where the viewer always covers the window. */
+  size: ViewerSize | null;
 }
 
 /**
- * The viewer over files from anywhere (source.ts): an issue's (FileDialog) or a Coordinator's. Escape closes it, once
- * nothing in it is left that takes the key.
+ * The viewer over files from anywhere (source.ts): an issue's (FileDialog) or a Coordinator's. `place`: over the page
+ * beside the sidebar, or the whole window (viewer-place.tsx).
  * `head`, `bar`, `markdown`, `body`, `trail`, `frame`, `onEscape`, `bare`: what a Coordinator's Artifact is reviewed with
  * (features/coordinator/CoordinatorFileViewer.tsx). A file whose content was cleared says so, reads nothing and has no
  * buttons for what is gone.
@@ -465,6 +458,10 @@ export function SourceDialog({
   frame = (body) => body,
   onEscape,
   bare = false,
+  place = 'window',
+  artifact,
+  shrink,
+  most = 1,
 }: {
   sources: FileSource[];
   index: number;
@@ -483,7 +480,7 @@ export function SourceDialog({
   /**
    * What the caller draws in place of the file, cleared or not: an acceptance page. The file itself is then nothing to
    * read, so the head has no button for it, nor a menu of what it brought. A file it leads to (`useOpenBrought`) is
-   * shown after it: the caller hides it meanwhile. `name`: what the way back calls it.
+   * shown in its place. `name`: what the way back calls it.
    */
   body?: { name: string; drawn: ReactNode };
   /** Where the user is among the files an Artifact brought, held by a caller that goes to them too. */
@@ -494,7 +491,16 @@ export function SourceDialog({
   onEscape?: () => boolean;
   /** The file has the whole viewer: what is around it is out of sight, and there still. */
   bare?: boolean;
+  place?: ViewerPlace;
+  /** Which Artifact is shown, for the sidebar to light what it is of. */
+  artifact?: string;
+  /** Escape told of from inside a web page: undoes 「最大化」 first, as the key does here. Whether it did. */
+  shrink?: RefObject<(() => boolean) | null>;
+  /** How many of the files looked at stay as they were left, with the one shown (KeptFiles.tsx); 1: none but that. */
+  most?: number;
 }) {
+  const at = useViewerPlace(place, artifact);
+  useImperativeHandle(shrink, () => at.shrink);
   const own = useState<Trail>({ index, paths: [] });
   const [trail, setTrail] = given ?? own;
   const paths = trail.index === index ? trail.paths : [];
@@ -528,13 +534,9 @@ export function SourceDialog({
       </a>
     ),
     bundle: tree && !body ? <BundleMenu tree={tree} shown={member?.path ?? tree.main.path} onOpen={openPath} /> : null,
+    size: at.size,
   });
   const panel = useRef<HTMLDivElement>(null);
-  // Radix gives the focus back to a Dialog.Trigger; there is none, so it goes back to what opened it
-  // (a tile, a tag or a preview's button in a plan), without scrolling to it: nothing scrolled while
-  // the viewer was open, and the page stays where the reader left it (an opener half out of what is
-  // seen would be brought into it).
-  const opener = useRef(document.activeElement);
   const step = (by: number) => onIndex((index + by + files.length) % files.length);
   const keys = (event: KeyboardEvent) => {
     if (files.length < 2 || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return;
@@ -547,30 +549,18 @@ export function SourceDialog({
     step(event.key === 'ArrowLeft' ? -1 : 1);
   };
   return (
-    <Dialog.Root open onOpenChange={(open) => !open && onClose()}>
-      <Dialog.Portal>
-        <Dialog.Content
-          ref={panel}
-          tabIndex={-1}
-          // The viewer itself takes the focus, not its first button: the arrow keys step at once.
-          onOpenAutoFocus={(event) => {
-            event.preventDefault();
-            panel.current?.focus();
-          }}
-          onCloseAutoFocus={(event) => {
-            event.preventDefault();
-            if (opener.current instanceof HTMLElement) opener.current.focus({ preventScroll: true });
-          }}
-          onKeyDown={keys}
-          onEscapeKeyDown={(event) => {
-            if (!drawerEscape(event) || onEscape?.() || leftField(panel.current)) event.preventDefault();
-          }}
-          className={cn(VIEWER_FRAME, drawnHead && 'rv-viewer', bare && 'rv-bare')}
-        >
+    <ViewerDialog
+      at={at}
+      panel={panel}
+      onClose={onClose}
+      onEscape={onEscape}
+      onKeyDown={keys}
+      className={cn(drawnHead && 'rv-viewer', bare && 'rv-bare')}
+    >
           {drawnHead ?? (
           <div
             data-viewer-head
-            className="flex shrink-0 flex-wrap items-center gap-x-1 border-b border-panel-edge py-1.5 pr-1.5 pl-4 sm:grid sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:gap-x-3 sm:gap-y-1"
+            className="vw-head flex shrink-0 flex-wrap items-center gap-x-1 border-b border-panel-edge py-1.5 pr-1.5 pl-4 sm:grid sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:gap-x-3 sm:gap-y-1"
           >
             <div className="min-w-0 flex-1">
               <div className="flex min-w-0 items-baseline gap-2">
@@ -622,6 +612,7 @@ export function SourceDialog({
                   </Button>
                 </>
               )}
+              {at.size && <SizeButton size={at.size} />}
             </div>
             <Dialog.Close asChild>
               <Button variant="ghost" size="icon" aria-label="关闭">
@@ -641,7 +632,7 @@ export function SourceDialog({
           )}
           {bar}
           {frame(
-            <>
+            <KeptFiles id={source.key} most={most}>
               {back && member && (
                 <div data-viewer-back className="rv-back">
                   <button
@@ -655,20 +646,19 @@ export function SourceDialog({
                 </div>
               )}
               <OpenInBundle.Provider value={openPath}>
-                {body?.drawn}
-                {body && !member ? null : cleared ? (
+                {body && !member ? (
+                  body.drawn
+                ) : cleared ? (
                   <Cleared source={source} />
                 ) : (
                   <Frame.Provider value={markdown}>
-                    <FileBody key={source.key} source={source} />
+                    <FileBody source={source} />
                   </Frame.Provider>
                 )}
               </OpenInBundle.Provider>
-            </>,
+            </KeptFiles>,
           )}
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+    </ViewerDialog>
   );
 }
 
@@ -770,23 +760,31 @@ function useSourceStanding(source: FileSource) {
 
 /**
  * A web page. An opaque origin: its scripts run, but cannot read this page, its cookie or Vibench's API. `markSrc`: the
- * same page with the marking script in it, shown where places of it can be marked.
+ * same page with the marking script in it, shown where places of it can be marked. One that was left before it had loaded
+ * (KeptFiles.tsx) loads once it is in sight again: out of sight it would be laid out in no room.
  */
 function PageFrame({ name, src, markSrc = src, ...data }: { name: string; src: string; markSrc?: string; 'data-bundle-page'?: true }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const marked = useContext(Markable) !== undefined;
   const shown = usePageMarks(frame);
+  const inSight = useContext(FileShown);
+  const [loaded, setLoaded] = useState(false);
   return (
     <DeskView>
-      <iframe
-        ref={frame}
-        title={`${name} 的页面`}
-        src={marked ? markSrc : src}
-        sandbox="allow-scripts"
-        onLoad={shown}
-        className="min-h-0 w-full flex-1 bg-white"
-        {...data}
-      />
+      {inSight || loaded ? (
+        <iframe
+          ref={frame}
+          title={`${name} 的页面`}
+          src={marked ? markSrc : src}
+          sandbox="allow-scripts"
+          onLoad={() => {
+            setLoaded(true);
+            shown();
+          }}
+          className="min-h-0 w-full flex-1 bg-white"
+          {...data}
+        />
+      ) : null}
     </DeskView>
   );
 }

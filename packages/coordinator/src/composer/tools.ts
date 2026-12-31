@@ -1,3 +1,4 @@
+import { matchedSeq } from '../entries.ts';
 import { displayArtifact } from '../components/artifacts.ts';
 import { entryId, isEntryId } from '../entry-id.ts';
 import { batchEntryText, composeRouterRecord, composeRouterStatus } from '@vibench/prompts';
@@ -72,7 +73,7 @@ function savedWorkerTurn(tx: Tx, coordinatorId: string, inBatch: number, id: str
     })
     .from(crdEntries)
     .where(and(eq(crdEntries.coordinatorId, coordinatorId), eq(crdEntries.inBatch, inBatch)))
-    .orderBy(crdEntries.seq)
+    .orderBy(matchedSeq)
     .all();
   return batchEntryText(batch.text, id, entries.map(batchEntryHeader));
 }
@@ -85,6 +86,9 @@ function entryRecordBody(
   reader: 'router' | 'worker',
   files?: TextFiles,
 ) {
+  // A side answer in a batch may itself refer the Router here for the uncut text.
+  if (entry.kind === 'worker.turn_end' && entry.content.btw)
+    return { name: 'content', text: entryBody(tx, entry, Infinity) };
   if (reader === 'router' && entry.kind === 'worker.turn_end' && entry.inBatch !== null) {
     const saved = savedWorkerTurn(tx, entry.coordinatorId, entry.inBatch, id);
     // In a legacy batch with ambiguous boundaries, only the recorded reply can be recovered.

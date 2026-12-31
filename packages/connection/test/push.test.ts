@@ -1,7 +1,79 @@
 import { describe, expect, it } from '@vibench/test-kit';
-import { PUSH_INPUT_LIMIT, PUSH_PAYLOAD_LIMIT, readPushEnvelope } from '../src/push.ts';
-import { pushEnvelopes, pushMalformed, pushOtherVersions } from '../fixtures/push.ts';
+import { PUSH_INPUT_LIMIT, PUSH_PAYLOAD_LIMIT, declarativePush, readPush, readPushEnvelope } from '../src/push.ts';
+import { applePush, digest, pushEnvelopes, pushMalformed, pushOtherVersions } from '../fixtures/push.ts';
+import { fc } from './support/property.ts';
 import { API_VERSION } from '../src/version.ts';
+
+describe('声明式推送', () => {
+  const origin = 'https://app.vibench.dev';
+
+  it('通知自带通用文字和通知入口，最长的信封加上外壳和 aes128gcm 开销仍不超过 4096 字节', () => {
+    expect(declarativePush(pushEnvelopes.hostedAttention, origin)).toEqual(applePush);
+    const longest = declarativePush(pushEnvelopes.hostedCoordinatorAtLimit, origin);
+    expect(new TextEncoder().encode(JSON.stringify(longest)).length + 103).toBeLessThanOrEqual(4096);
+    expect(readPush(JSON.stringify(longest))).toEqual(pushEnvelopes.hostedCoordinatorAtLimit);
+  });
+
+  it('合并提醒的声明式入口打开待处理，损坏的件数或名字不带进页面', () => {
+    const push = (across: unknown) =>
+      declarativePush(
+        {
+          apiVersion: API_VERSION,
+          hostId: null,
+          notice: { ...digest, question: { ...digest.question, across } },
+        },
+        origin,
+      ).notification.navigate;
+    const { across } = digest.question;
+    expect(push(across)).toBe(origin + '/notification?host=local&version=' + API_VERSION + '&page=waits');
+    for (const top of [
+      [],
+      [...across.top, across.top[0]],
+      [{ title: 42, things: 4 }, across.top[1]],
+      [{ title: null, things: -1 }, across.top[1]],
+      [{ title: null, things: 9 }, across.top[1]],
+    ])
+      expect(push({ ...across, top })).toBe(origin + '/');
+  });
+
+  it('任意有效题号都打开那组问题，格式不对就回首页', () => {
+    fc.assert(
+      fc.property(fc.integer({ min: 0, max: 1_000_000_000 }), fc.boolean(), (n, valid) => {
+        const { notice, ...shell } = pushEnvelopes.localCoordinatorQuestion;
+        const ref = valid ? 'Q' + n : 'Q' + n + '/bad';
+        const push = declarativePush({ ...shell, notice: { ...notice, ref } }, origin);
+        const entry =
+          valid && n > 0 && n < 1_000_000_000
+            ? `/notification?host=local&version=${API_VERSION}&coordinator=${notice.coordinator.id}&question=${n}`
+            : '/';
+        expect(push.notification.navigate).toBe(origin + entry);
+      }),
+    );
+  });
+
+  it('无论通知内容，两种格式都原样读回同一信封', () => {
+    fc.assert(
+      fc.property(
+        fc.jsonValue().filter((notice) => notice !== null),
+        (notice) => {
+          const envelope = { ...pushEnvelopes.hostedAttention, notice };
+          const wrapped = JSON.stringify(declarativePush(envelope, origin));
+          if (new TextEncoder().encode(wrapped).length > PUSH_INPUT_LIMIT) return;
+          expect(readPush(wrapped)).toEqual(envelope);
+          expect(readPush(JSON.stringify(envelope))).toEqual(envelope);
+        },
+      ),
+    );
+  });
+
+  it('不把错误标识、损坏的内层信封或过大的外壳当成通知', () => {
+    expect(readPush(JSON.stringify({ ...applePush, web_push: 1 }))).toBeNull();
+    expect(readPush(JSON.stringify({ ...applePush, notification: null }))).toBeNull();
+    expect(readPush(JSON.stringify({ ...applePush, pad: '长'.repeat(3000) }))).toBeNull();
+    for (const data of [null, false, { ...applePush.notification.data, path: '/' }, applePush])
+      expect(readPush(JSON.stringify({ ...applePush, notification: { ...applePush.notification, data } }))).toBeNull();
+  });
+});
 
 describe('推送的固定信封', () => {
   it('herdr 通知在本机和托管入口携带同一份设备与 pane 信息', () => {

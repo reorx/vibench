@@ -1,5 +1,6 @@
+import { StatementSync } from 'node:sqlite';
 import { eq } from 'drizzle-orm';
-import { describe, expect, it } from '@vibench/test-kit';
+import { describe, expect, it, vi } from '@vibench/test-kit';
 import { openRow } from '../src/control.ts';
 import { asReplicaItems, asReplicaSessions, asReplicaSync } from '../src/remote/schema.ts';
 import { asSessions } from '../src/schema.ts';
@@ -36,6 +37,56 @@ const of = <K extends SessionsEvent['kind']>(events: SessionsEvent[], kind: K) =
   events.filter((event): event is Extract<SessionsEvent, { kind: K }> => event.kind === kind);
 const sendsOnDevice = (w: ProxyWorld, sessionId: string) =>
   w.device.runner.of('send', sessionId).map((command) => (command.payload as { inputId: string }).inputId);
+
+it('重连时结束的历史会话不增加断线、报到、对齐的查询数', async () => {
+  const w = await world();
+  await running(w);
+  const { db, client } = w.server;
+  const row = db.select().from(asReplicaSessions).get()!;
+  const reads: string[] = [];
+  const spies = (['get', 'all'] as const).map((method) => {
+    const run = StatementSync.prototype[method] as (...values: unknown[]) => unknown;
+    return vi.spyOn(StatementSync.prototype, method).mockImplementation(function (
+      this: StatementSync,
+      ...values: never[]
+    ) {
+      reads.push(this.sourceSQL);
+      return run.apply(this, values);
+    } as never);
+  });
+  const count = () => {
+    reads.length = 0;
+    w.proxy.onDisconnect(DEVICE);
+    const disconnect = reads.length;
+    const sync = w.proxy.onHello(DEVICE, { sessionsStore: { state: 'unavailable' }, sync: [] });
+    expect(sync.map((item) => item.sessionId)).toEqual([row.id]);
+    const hello = reads.length - disconnect;
+    w.proxy.onFrame(DEVICE, { kind: 'sessions.synced', missing: [] });
+    return { disconnect, hello, synced: reads.length - disconnect - hello };
+  };
+  try {
+    count(); // Confirm the initial open before comparing two idle connections.
+    const before = count();
+    for (let n = 0; n < 10; n++) {
+      const id = 'old' + n;
+      db.insert(asReplicaSessions)
+        .values({ ...row, id, status: 'ended' })
+        .run();
+      db.insert(asReplicaSync).values({ sessionId: id, deviceId: DEVICE, origin: 'device' }).run();
+    }
+    expect(count()).toEqual(before);
+  } finally {
+    for (const spy of spies) spy.mockRestore();
+  }
+  const plans = reads.flatMap((query) =>
+    client
+      .prepare('EXPLAIN QUERY PLAN ' + query)
+      .all()
+      .map((r) => r.detail),
+  );
+  for (const index of ['as_commands_unconfirmed', 'as_replica_sessions_open', 'as_commands_open'])
+    expect(plans).toContainEqual(expect.stringContaining(index));
+});
 
 describe('onSynced', () => {
   it('the host hears of a device once it said sessions.synced: what it did while away is in the replica by then', async () => {

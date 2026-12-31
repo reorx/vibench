@@ -10,6 +10,7 @@
     "./relay": "./src/relay.ts",
     "./tunnel": "./src/tunnel.ts",
     "./passkey": "./src/passkey.ts",
+    "./notice-entry": "./src/notice-entry.ts",
     "./push": "./src/push.ts",
     "./attachments": "./src/attachments.ts",
     "./notification-sounds": "./src/notification-sounds.ts",
@@ -18,6 +19,7 @@
     "./page-marks": "./src/page-marks.ts",
     "./mark-document": "./src/mark-document.ts",
     "./strokes": "./src/strokes.ts",
+    "./switch-keys": "./src/switch-keys.ts",
     "./fixtures/push": "./fixtures/push.ts"
   },
   "scripts": {

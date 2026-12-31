@@ -178,8 +178,8 @@ export function verdict(
   if (project && moving) {
     if (project.id === purpose.project.id) return { title, words: '它现在用的就是这个文件夹。', label, act: null };
     if (project.deleted)
-      return refused(`这是删除过的 Project「${project.name}」的文件夹，它的记录还留着，不能换成它。`);
-    return refused(`已经是另一个 Project「${project.name}」的文件夹了。`);
+      return refused(`这是删除过的项目「${project.name}」的文件夹，它的记录还留着，不能换成它。`);
+    return refused(`已经是另一个项目「${project.name}」的文件夹了。`);
   }
   if (project && !project.deleted)
     return { title, words: `已经添加过了，叫「${project.name}」。`, label: '打开它', act: 'open' };

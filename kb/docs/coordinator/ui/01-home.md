@@ -1,6 +1,6 @@
 ---
 created: 2026-11-27
-updated: 2026-12-16
+updated: 2026-12-29
 tags:
   - coordinator
   - ui
@@ -8,15 +8,13 @@ tags:
 
 # 01 Coordinator 首页
 
-> **入口现状（2026-12-16）**　下文记录原画框。`/coordinators` 会转到根地址 `/`。桌面上是 [Deck 的「全部」](../../web/home-and-projects.md#桌面首页-deck)，列表、等你处理和开工都在中栏，左栏可以筛选 Issue，这次用的配置和能改的几项在开工框的[「选项」](../../web/home-and-projects.md#同一个输入框开工或记事)里。工作页的 [Home](02-work.md) 返回 Deck。
+> **入口现状（2026-12-16）**　下文记录原画框。`/coordinators` 会转到根地址 `/`。桌面上是[首页](../../web/home-and-projects.md#首页和项目自己的页面)，Coordinator 和等你处理的事在[侧栏](../../web/home-and-projects.md#侧栏)里，这次用的配置和能改的几项在开工框的[「选项」](../../web/home-and-projects.md#同一个输入框开工或记事)里。
 >
-> 窄屏的 `/` 是收件箱、列表和新建。桌面用 `/?new=1` 仍能打开原页，点「新建 Coordinator」选项目，再进空工作页。这个入口的「高级」能改读项目、Coordinator 的模型、Worker 中途通知和 Worker 互发消息，没改的按配置文件。
-
-> 有新版 Vibench 时，手机列表最上面有更新的卡片，菜单按钮左边有「1.4.0 等重启」这样的提示，见 [更新 Vibench 的几处提示](../../web/home-and-projects.md#更新-vibench-的几处提示)。
+> 手机上 `/` 也是这两份列表，在底下切换，首页在 `/deck`。见[手机的主界面](../../web/home-and-projects.md#手机的主界面)。原来那一屏「等你处理」加列表、「从第一件开始」和先选项目建空 Coordinator 的菜单，2026-12-29 起都没有了，新开一律先写第一句话。
 
 画框：① 首页（`Main.dc.html`）、新建：选项目和「高级」（`New.dc.html`），⑤ 新建后空的 Coordinator（`Empty.dc.html`）点 Home 回来也是首页。要有什么见 PRD 5.4「入口：Coordinator 首页」。
 
-**桌面上已被 Deck 取代**（D357，`04-deck.md`）：这一页的列表和「等你处理」都在 Deck 上。
+**已被侧栏和手机的两份列表取代**：下文只作画框的记录。
 
 Coordinator 自己的首页，管两件事：所有 Coordinator 的列表和新建；所有 Coordinator 里等你处理的事。只有左栏和中间栏，没有 Workers 栏（D159）。
 
@@ -36,23 +34,25 @@ Coordinator 自己的首页，管两件事：所有 Coordinator 的列表和新�
     - 最下面灰字：实验功能创建后不能改；Router 的模式之后在 `title ⌄` 的菜单里还能换，下一条 Router session 生效。
     - 模型不在这里选：在进到的空页面上、输入框上方（D304，`02-work.md`「新建后空的」）。
   - 画框的属性 `advanced` 关掉就是「高级」收着的样子。
-- 下面是 `open` 的 Coordinator，一行一个，最近有活动的在上：
+- 下面是 `open` 的 Coordinator，一行一个，和桌面一样按你最近说话的先后排列（新建、重新打开也算）。手机触摸时照常更新整列。每一行显示以下内容：
   - 左边一个图标，取最要你注意的那一样：有事等你是琥珀色的 `waiting_user`，Router 停下了是红色的 `error`，有 Worker 在工作是 `working`，都没有是 `idle`。
   - 第一行 `title`。
-  - 第二行「项目 · N 个在工作」，后面接着「等你 N」（琥珀色，有 `open` 的 Question 的组数加 `blocking` 的 Flag 数，已报告处理的 Flag 不算）或「Router 停下了」（红色）。deputy 还在看的题不算等你。再后面是灰字：deputy 定了而你还没看的写「deputy 定了 4 题」，开着 autopilot 的写「autopilot」；通知静音着的写「静音到 19:27」或「一直静音」，`title` 后面有一个划掉的铃铛（见 `kb/docs/web/notifications.md`「静音一个 Coordinator」）；`ended` 的都不写（2026-12-25）。
+  - 第二行「项目 · N 个在工作」，后面接着「等你 N」（琥珀色，有 `open` 的 Question 的组数加等用户动手的 Flag 数，已报告和搁置的 Flag 不算）或「Router 停下了」（红色）。deputy 还在看的题不算等你。再后面是灰字：deputy 定了而你还没看的写「deputy 定了 4 题」，开着 autopilot 的写「autopilot」；通知静音着的写「静音到 19:27」或「一直静音」，`title` 后面有一个划掉的铃铛（见 `kb/docs/web/notifications.md`「静音一个 Coordinator」）；`ended` 的都不写（2026-12-25）。
   - 右边是最近一次活动在多久以前，超过一天写「昨天」或日期。
 - `ended` 的折成一行「已 end · N」，点了展开。展开后的 `title` 是灰的，第二行写哪天 end 的。刚 end 的挪进这里，也从「等你处理」里拿掉（画框 ⑧ 回首页能看到）。
 - 点一行进到那个 Coordinator 的工作页（`02-work.md`）。
 
 ## 中间栏：等你处理
 
+首页宽列表的 Flag 行，悬停或键盘聚焦时可直接搁置。成功时件数立即减一，原行变灰，可撤销。鼠标和焦点都离开后接着计时，满 5 秒收起。失败恢复原行并提示原因。窄列表、⌘K、手机待办和无鼠标设备从详情操作。
+
 - 头部「等你处理 · N」，N 是下面一共几条。
 - 按 Coordinator 分组，组的标题是 `title`，后面灰字写项目；点组的标题进到那个 Coordinator。有新事的组在上。
 - 每条一行：
   - 一组 Question 是一条（D301），不是每题一条。一次请你审阅的几个文件也是一条（2026-12-22，画布没画）。
-  - 图标：Question 是琥珀色的 `waiting_user`，请你审阅的是琥珀色的文件，`blocking` 的 Flag 是琥珀色的旗子，Router 停下了是红色的 `error`。
+  - 图标：Question 是琥珀色的 `waiting_user`，请你审阅的是琥珀色的文件，用户现在能做的 Flag 是琥珀色的旗子，Router 停下了是红色的 `error`。
   - 第一行：短 ID（灰）和标题。一组 Question 写 ID 范围（`Q1–Q3`）和「问了 3 个问题：第一题的问题」，只有一题的照旧写那一题（画布没画）。已取消的题不算，范围、题数和第一题都只看还在等的（#177）。请你审阅的写第一个文件的编号和标题，「A3-1 搜索接口的 plan，另有 2 个文件」。Router 停下了没有 ID，写「Router 停下了」。
-  - 第二行：Question 写谁问的、影响（一组取第一道还在等的题的）；请你审阅的写「要你看：…」；Flag 写「挡着工作」和在等什么；Router 停下了写原因和能怎么办（进去换一条 session 再试）。
+  - 第二行：Question 写谁问的、影响（一组取第一道还在等的题的）；请你审阅的写「要你看：…」；Flag 写影响；Router 停下了写原因和能怎么办（进去换一条 session 再试）。
   - 右边是等了多久，琥珀色。
 - 10a 起 Router 要不要人管只看 Server 给的 `attention` 里有没有 `router` 那一项（`routerNeedsUser`：用完了自动重试的停下，或等额度要人来管）：还在自动重试的停下不标红、不算进等你处理；等额度要人来管写「Router 在等额度」。第二行是工作页输入框上面那一条的说明，里面已经写了该点什么（`lib/coordinator-home.ts`）。新建菜单的「高级」现在只有「Router 能不能读项目」一样，选了「可以读项目」收着时标题写「高级 · Router 可以读项目」。
 - 点一条直达：Question 进到工作页并打开这一组的答题面板（D302）；请你审阅的直接打开查看器，关掉后是工作页；Flag 进到工作页，左栏定位到它；Router 停下了进到那个 Coordinator 的工作页，Thread 滚到停下的那一块（画框 ⑥ 回首页，「Issue 全文搜索」也列在这里）。

@@ -5,7 +5,7 @@ import { drop, paste, screenshot } from '@/storybook/pictures.ts';
 import { storyRouter } from '@/storybook/route.ts';
 import { annotationDrafts, server } from '@/storybook/runtime.ts';
 import { PLAN, PLAN_TITLE, POINTED_ID, pointedWorld } from '@/storybook/scenes/coordinator-pointed.ts';
-import { CoordinatorsPage } from './CoordinatorsPage.tsx';
+import { CoordinatorPage } from './CoordinatorPage.tsx';
 
 // Writing on an Artifact nobody asked the user to review, a Markdown file in the viewer (kb/docs/coordinator/ui/02-work.md「写意见」), through the
 // app's routes and data layer. A selection is made as the browser makes it: a press, the selection, the release.
@@ -13,9 +13,9 @@ import { CoordinatorsPage } from './CoordinatorsPage.tsx';
 const meta = {
   title: 'Coordinator/对 Artifact 写意见',
   id: 'coordinator-annotations',
-  component: CoordinatorsPage,
-  parameters: { url: paths.coordinator(POINTED_ID), world: pointedWorld() },
-} satisfies Meta<typeof CoordinatorsPage>;
+  component: CoordinatorPage,
+  parameters: { url: paths.coordinator(POINTED_ID), world: pointedWorld(), rails: ['components'] },
+} satisfies Meta<typeof CoordinatorPage>;
 export default meta;
 type Story = StoryObj<typeof meta>;
 
@@ -43,6 +43,7 @@ const viewer = async () => {
 };
 const noViewer = () => waitFor(() => expect(document.querySelector('[data-viewer-head]')).toBeNull(), LONG);
 const send = () => body.getByRole('button', { name: 'Send' });
+const list = () => body.queryByRole('complementary', { name: '意见' });
 /** Sends what is written, which closes the viewer, and goes back to it from the box in the Thread. */
 const sendAndReopen = async (id: string, count: number) => {
   await userEvent.click(send());
@@ -160,8 +161,8 @@ export const Desktop: Story = {
   globals: wide,
   play: async () => {
     let dialog = await openChip(PLAN);
-    // For reading first: no list until it is wanted, and no box until the button is pressed.
-    expect(body.queryByRole('complementary', { name: '意见' })).toBeNull();
+    // Nothing was said of it yet: no list, and no box until the button is pressed.
+    expect(list()).toBeNull();
     await select(dialog, BATCHES);
     expect(body.queryByRole('textbox', { name: '批注' })).toBeNull();
     const below = pick()!.getBoundingClientRect().top;
@@ -178,8 +179,16 @@ export const Desktop: Story = {
     ]);
     await waitFor(() => expect(marks(dialog).length).toBeGreaterThanOrEqual(3));
     await marked(dialog, EMPTY_Q);
-    within(dialog).getByRole('button', { name: '3 条意见' });
     expect(sent()).toEqual([]);
+    // Put away it stays so, with more written too, until the viewer opens again.
+    await userEvent.click(within(dialog).getByRole('button', { name: '3 条意见' }));
+    expect(list()).toBeNull();
+    await annotate(dialog, '跨项目搜索放到下一期', '先不做。');
+    await within(dialog).findByRole('button', { name: '4 条意见' });
+    expect(list()).toBeNull();
+    await userEvent.click(within(dialog).getByRole('button', { name: '4 条意见' }));
+    await userEvent.click(body.getByRole('button', { name: '删除第 4 条批注' }));
+    await userEvent.click(body.getByRole('button', { name: '收起意见' }));
 
     // Esc puts away one thing at a time, the viewer last.
     await select(dialog, '跨项目搜索放到下一期');
@@ -266,7 +275,9 @@ export const OtherVersion: Story = {
     expect(chip(OLD)).toHaveTextContent('1 条意见没发');
     expect(chip(PLAN)).not.toHaveTextContent('没发');
     dialog = await openChip(PLAN);
-    await body.findByText(/选中正文里的一段文字，就能给那一段写批注/);
+    await body.findByRole('button', { name: '写意见' }, LONG);
+    // Those of the other version do not bring the list here.
+    expect(list()).toBeNull();
     expect(marks(dialog)).toHaveLength(0);
     await userEvent.click(within(dialog).getByRole('button', { name: '关闭' }));
     await noViewer();
@@ -279,6 +290,8 @@ export const OtherVersion: Story = {
     const box = body.getByRole('button', { name: `给 ${OLD} ${PLAN_TITLE} 提了 1 条意见` });
     expect(box.parentElement!.querySelector('.bubble')).toBeNull();
     await openChip(PLAN);
+    expect(list()).toBeNull();
+    await userEvent.click(await body.findByRole('button', { name: '写意见' }, LONG));
     await body.findByText(/选中正文里的一段文字，就能给那一段写批注/);
   },
 };
@@ -438,6 +451,17 @@ export const Phone: Story = {
     const [ref] = (write as { refs: { quote: string }[] }).refs;
     expect(ref!.quote.startsWith(INDEX)).toBe(true);
     expect(ref!.quote.endsWith('索引和写入放在同一个事务里')).toBe(true);
+
+    // The sheet lies over the file: it waits for the press, but where the comments are what is opened.
+    await noViewer();
+    const again = await openChip(PLAN);
+    await within(again).findByRole('button', { name: '写意见' }, LONG);
+    expect(body.queryByRole('dialog', { name: /^意见/ })).toBeNull();
+    await userEvent.click(within(again).getByRole('button', { name: '关闭' }));
+    await noViewer();
+    await userEvent.click(await body.findByRole('button', { name: `给 ${PLAN} ${PLAN_TITLE} 提了 1 条意见` }, LONG));
+    const sheet = await body.findByRole('dialog', { name: /^意见/ }, LONG);
+    await within(sheet).findByText('分词器先量一下大小。再定。', undefined, LONG);
   },
 };
 

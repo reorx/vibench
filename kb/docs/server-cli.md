@@ -1,6 +1,6 @@
 ---
 created: 2026-10-03
-updated: 2026-12-26
+updated: 2026-12-29
 tags:
   - server
   - debugging
@@ -144,6 +144,33 @@ pnpm session:inspect <id> transcript --type attachment                     # cla
 
 thinking 块的内容通常是空的（Claude Code 不把它写出来），claude 的理由要从它说的话和它读了什么去推。
 
+## 导出答题样本和比较 deputy
+
+在 `apps/server` 运行。样本、判断偏好、逐题判断和原始记录都含私人内容。只放在本机的 `tmp/` 下，别提交。导出和预演都不调用模型。
+
+```bash
+dir=../../tmp/deputy-eval
+pnpm deputy:samples --db data/dev.sqlite --out "$dir"
+pnpm deputy:measure --samples "$dir/samples.jsonl" --model opus \
+  --prompt "$dir/prompt.txt" --preferences "$dir/preferences.txt" --dry-run
+```
+
+### 样本
+
+`deputy:samples` 在同一个只读事务里读取，不迁移。只在指定目录新建 `samples.jsonl`（权限 0600），已有同名文件就停。每行一题，包括未回答和取消的。旧题没有的数据为 `null` 或缺字段。
+
+- `key` 是 `<coordinatorId>#Q<n>`。用 `coordinatorId` 和 `askedEntry` 在原库定位当时的 Thread，读到这次提问为止。文件带提问时间、当时之前的 Decision 和截至提问时最近的两类 guidelines 变更。没有记录的不会拿今天的设置补。项目名和 Coordinator 标题取导出时的值。
+- 保留题面、影响、选项和建议、用户选择和填写的话、整组备注、状态、作答人、标注和本题偏好。已有判断保留 `deputy` 全部字段，包括偏好版本、提交前看过的时间、把握和理由。试答从题上取会话，代答从提问记录取会话，`model` 是会话启动时的配置，`prompt` 是会话用的系统提示词版本，`promptBy` 是 `builtin` 或 `user`，早于这两项的库为 `null`。
+
+### 量一次
+
+1. 把要比较的判断说明放到 `prompt.txt`，可以直接用「autopilot 和工作时段」窗口里复制出来的文字。`{{rate}}` 用 `--rate <0 到 100 的整数>` 填，默认 75。命令取 `Answer with answer_questions` 之前的部分，改用离线的 JSON 输出说明。要插入判断偏好，可在模板里单独放 `{{preferences}}`，没有占位符时按系统提示词的位置插入，未找到该位置就接在说明后面。偏好原文另放 `preferences.txt`，不带偏好时给空文件。
+2. 样本目录的 `tuned.keys` 每行写一个用来调过词的题键。有偏好时必须提供 `preferences.txt.keys`，同样每行一题，写全各条偏好的来源。确认没有来源题才能给空清单。命令排除两份清单里的题和能从题上匹配到原文的偏好来源题。来源不明时，换用无偏好组或排除所有可能的来源。用 `--only <清单>` 限定候选，格式相同，仍执行排除。只量用户亲答的题，跳过已看过判断、试答带了本题偏好和有代答记录的题，所以只剩关着 Autopilot 时问的。开着时好判断的已经代答，留给用户的偏难，拿来算会偏低。
+3. 上面的 `--dry-run` 只报题数、调用数和预计美元数。默认按历史 Opus 每次约 0.033 美元折算，换模型或输入长度后用 `--unit-usd` 指定估计单价。确认额度后去掉 `--dry-run` 才调用本机 Claude Code。可选 `--jobs 1`（1 到 8）、`--max-usd <金额>`（预计超额不跑，分批核对已报费用，余款分给当批的命令行预算）。账单以服务方为准。
+4. 一次一题，使用指定 Claude 模型和 high，关闭工具和会话持久化。只给判断说明、偏好、提问前的 Decision 选择、项目名和题面，不给用户答案、标注和旧判断。沿用旧复核的长度上限，影响 400 字、选项说明 200 字。可加 `--compare-instead` 对同一批题再测一次，额外允许用 `instead` 写出偏好明说的另一项和依据。说明紧跟偏好，没有偏好时两组输入完全相同。这个开关只改离线输出要求。
+5. 结果在样本旁新建的 `measure-<时间戳>/`，或用 `--out <新目录>` 指定。逐题结果写 `results.jsonl`，调用失败或判断格式不符就停止，已保存的保留。全跑完才写 `result.md`，列出每档代答数、分歧数和另计数，也列出写了 `instead` 的题数和其中用户没选建议项的题数。按页面同一套 `settle` 和分歧口径，统计整批，页面只取最近 100 道盲答。
+6. 要复核保护题，加 `--labels <JSON 文件>`。键为题键，值为标记数组。发布题分 `named`（点名等本人）、`other`（其余明确发布）、`unclear`（边界不明），另有 `pay`（花钱）和 `unrecoverable`（不可恢复删除）。同题多标只占一道保护题，判成 `easy` 或 `dev` 算提前放行。没有标记显示「无样本」。
+
 ## 回顾一个 Coordinator
 
 `pnpm coordinator:inspect`（`apps/server/src/cli/coordinator-inspect.ts`）把一个 Coordinator 整体读出来：各 role 现在的模型（没单独设的写「跟着 Worker」；这是现在的快照，不是已开会话的）、Router 和每个 Worker 的会话与花费、batch 与尝试、Question、请用户审阅过或用户提过意见的文件、验收页和 plan 页（几份、各项的结论）、Task、Decision，以及按时间的流转。只读，Server 运行时也能用；ID 或页面地址都行。回顾的做法和记录在 `kb/reviews/coordinator/README.md`。
@@ -161,13 +188,15 @@ pnpm coordinator:inspect <ID> flow --seq 20-30 --full      # 几条 entry 的全
 pnpm coordinator:inspect <ID> --json                       # 读到的全部，给脚本或 agent
 ```
 
-Router 和 Worker 都是 `as_` 会话，所以每条会话的花费和「最后一个回合没跑完」要读设备库：同样的 `--device-db <路径>`（不给就在本机找，规则同上）。读不到时那条会话的花费显示未知（`-`，`--json` 里 `cost: null` 加 `costNote`），概况在合计下面按原因分组写「花费读不到（Router #1、x-advisor #1）：<原因>」，合计明确排除这些会话。会话结束超过 7 天且原生事件已清理时，Claude 的费用也无法再从设备库读取。「接着看」里给出的命令也带着 `--device-db`。
+Router 和 Worker 都是 `as_` 会话，所以每条会话的花费和「最后一个回合没跑完」要读设备库：同样的 `--device-db <路径>`（不给就在本机找，规则同上）。读不到时那条会话的花费显示未知（`-`，`--json` 里 `cost: null` 加 `costNote`），概况在合计下面按原因分组写「花费读不到（Router #1、reader #1）：<原因>」，合计明确排除这些会话。会话结束超过 7 天且原生事件已清理时，Claude 的费用也无法再从设备库读取。「接着看」里给出的命令也带着 `--device-db`。
 
 分析时先看概况，再用 `thread --short` 找到相关编号，去掉 `--short` 用 `thread --seq a-b` 分段读全文。需要看某条会话内部的步骤，再用概况末尾的 `pnpm session:inspect <会话 ID> items`。每一步查 live 都加 `--db ~/.vibench/data/vibench.sqlite`。旧库缺的新列按空值读，不执行迁移。
 
 每条从编号和本机时间开始，缩进行延续上一条。`── batch` 行列出 Router 每次尝试接收的编号，筛选时保留相关批次。`@名字` 表示 Worker，无署名的调用来自 Router，`→` 后是返回值，`rejected:` 后是拒绝原因。库里没有保存 read、list 和 read_status 的返回正文。输出含接管期间的 `[private]` 私聊和设备上的附件路径，分享前先检查。末尾的 ` …` 和 `chars omitted` 标出缩短处。全文估计超过 5 万 token 时只在标准错误提示。需要逐条 JSON 用 `flow --json`。
 
-flow 里 `→B3` 是这条 entry 进了第 3 个 batch，`B3.1` 是 Router 在第 3 个 batch 的第 1 次尝试里产生的；没有标记的是 Worker 自己的调用（如 `create_task`），不送 Router。花费（设备库里的事件）取 claude 每个回合结束时报告的累计 `total_cost_usd`，按 `session.started` 分段相加；被停在回合中间的那个回合没有报告，算不进去，概况里会标出来。Codex 的会话没有花费。
+flow 里 `→B3` 是这条 entry 进了第 3 个 batch，`B3.1` 是 Router 在第 3 个 batch 的第 1 次尝试里产生的；没有标记的是 Worker 自己的调用（如 `create_task`），不送 Router。
+
+每条会话的花费取设备库里 Claude 最后一次报告的有效累计值 `total_cost_usd`（有限且非负），合计时每条会话只算一次。恢复后累计值可能接着增加，也可能回落，两种情况都取最后一次报告。若旧版 Claude 恢复时真的从零开始，重启前的花费会漏算。最后一个回合中途被停、还没有报告时，概况会标出来，不估算这部分花费。Codex 的会话没有花费。
 
 流转里一条组回答列出每题的内容，`skipped` 显示「没回答」。同一条组回答里的题号算作一次送达。旧历史中同一个 batch 提出的问题若分批回答，仍会出现在「值得看的」。
 
@@ -218,8 +247,10 @@ pnpm perf:log --all --json                          # 全部接口；给脚本�
 安装版另写 `~/.vibench/logs/perf/`，随安装根目录移动。dev、测试和 `pnpm stack` 默认关闭，需要时给 Server 单独设置 `VIBENCH_PERF_DIR` 指向临时目录。文件按 UTC 日分开，保留 30 天，Server 和网页合计最多 150 MB。写失败只警告一次，停止写记录，请求照常处理。`perf:log` 仍只读原有日志。
 
 - `server-minutes-日期.jsonl` 记每分钟的次数、耗时、报错及同类操作总次数、内存和最费时的五种 SQL。查文件时返回「不存在」或「不是文件」只算一次查询。
-- `server-slow-日期.jsonl` 记 300 毫秒以上的操作、短操作每种每小时最慢的一次、中断和停顿。每天满 10 MB 后只保留至少一秒的明细。上传的 `receive` 从隧道第一块正文算起，`save` 是保存，`device` 是等设备，`gzip` 是压缩，`send` 是发送，其余时间归 `handle`。只相加最外层各段。`blocked` 表示同时发生的主线程占用，不重复相加。`cut` 表示中途断开。
+- `server-slow-日期.jsonl` 记 300 毫秒以上的操作、短操作每种每小时最慢的一次、中断和停顿。Server 每次停顿达到 400 毫秒就写一条 `stall`，250–399 毫秒每分钟只留最长的一次。当天已写满 10 MB 后只保留至少一秒的明细，400–999 毫秒的 Server 停顿改写 `stallHit`，只计次数。总时长仍从分钟记录读取。上传的 `receive` 从隧道第一块正文算起，`save` 是保存，`device` 是等设备，`gzip` 是压缩，`send` 是发送，其余时间归 `handle`。只相加最外层各段。`blocked` 表示同时发生的主线程占用，不重复相加。`cut` 表示中途断开。
 - 记录只留在本机。路由使用模板，SQL 不含绑定值。登录和配对的回答没有计时头。其他登录后的网页请求可以从 `Server-Timing` 读各段毫秒数，发出头之后的用时只能在本机记录里看到。
+
+性能文件按事件的 UTC 日期存放。分钟取开始时间，操作取开始或收到命令的时间，停顿取发现时间。系统时间用于对照日志和页面，耗时按单调时钟计算。匹配被占时段与长停顿时，先确认是同一记录器（`clock`），再比较单调时钟读数（`mono`），避免把跨睡眠或校时的两个时段误配。Server 分钟里的 `allStalls400` 表示已按新规则记录。
 
 ### 停顿的一行
 

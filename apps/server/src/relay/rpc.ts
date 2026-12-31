@@ -39,6 +39,7 @@ const hostCommands = [
     name: z.string().min(1).max(200).optional(),
     adoptDeviceId: z.string().min(1).max(100).optional(),
   }),
+  z.strictObject({ command: z.literal('worktree_scan'), apply: z.boolean() }),
   z.strictObject({ command: z.literal('permission_check') }),
   z.strictObject({ command: z.literal('server_status') }),
   z.strictObject({
@@ -71,12 +72,28 @@ export type ManagementCommand = z.infer<typeof commandSchema>;
 export const STOP_SESSION_TIMEOUT_MS = 135_000;
 const errorCodes = new Set([
   'recording_busy',
+  'worktrees_unavailable',
+  'worktree_scan_busy',
   'sampler_unavailable',
   'record_write_failed',
   'state_busy',
   'direct_unavailable',
   'direct_listen_failed',
-  'database_mismatch', 'issue_busy', 'issue_lifecycle_busy', 'issue_not_startable', 'session_starting', 'session_not_stopped', 'session_ended', 'side_session', 'not_found', 'dispatcher_offline', 'dispatcher_disconnected', 'command_timeout', 'internal_error', 'invalid_command', 'invalid_result',
+  'database_mismatch',
+  'issue_busy',
+  'issue_lifecycle_busy',
+  'issue_not_startable',
+  'session_starting',
+  'session_not_stopped',
+  'session_ended',
+  'side_session',
+  'not_found',
+  'dispatcher_offline',
+  'dispatcher_disconnected',
+  'command_timeout',
+  'internal_error',
+  'invalid_command',
+  'invalid_result',
   'state_error',
   'configuration_error',
   'already_joined',
@@ -140,6 +157,7 @@ export async function startManagement(
         if (Buffer.byteLength(body) > 8192) throw new Error('invalid_message');
       }
       const value = JSON.parse(body);
+      if (value?.command === 'worktree_scan') req.socket.setTimeout(900_000);
       if (value?.command === 'stop_session') req.socket.setTimeout(STOP_SESSION_TIMEOUT_MS);
       if (value?.command === 'perf_record') req.socket.setTimeout(135000);
       const result = await handle(value);

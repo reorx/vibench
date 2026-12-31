@@ -65,7 +65,8 @@ describe('第 3 步的表', () => {
   });
 
   it('还没查到时行都在、模型空着；Coordinator 选不出时只剩它一行', () => {
-    expect(defaultsRows(undefined)).toHaveLength(11);
+    expect(defaultsRows(undefined)).toHaveLength(10);
+    expect(defaultsRows(undefined).map(({ role }) => role)).not.toContain('advisor');
     expect(defaultsRows(undefined).every(({ choice }) => choice === undefined)).toBe(true);
     expect(defaultsRows(read(['ready', 'ready', 'ready'], 'ok', []))).toEqual([
       { work: '和你对话，安排并跟进工作', role: 'Coordinator', choice: null },

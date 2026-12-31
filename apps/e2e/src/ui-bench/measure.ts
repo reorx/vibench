@@ -144,16 +144,20 @@ export async function visit(place: Place, tab: BenchPage, to: Chosen): Promise<V
   return { open: first, back: atOnce, again, away: await back() };
 }
 
+export async function pressKeys(tab: BenchPage): Promise<void> {
+  for (const key of TYPED) {
+    await tab.page.keyboard.press(key === ' ' ? 'Space' : key);
+    await sleep(KEY_EVERY_MS);
+  }
+}
+
 /** Types into an open Coordinator's input. */
 export async function type(tab: BenchPage): Promise<Typed> {
   const box = tab.page.locator('textarea:visible, [contenteditable=true]:visible').last();
   await box.click();
   await tab.page.evaluate(() => (window.bench.keys.length = 0));
   const before = await tab.cpuMs();
-  for (const key of TYPED) {
-    await tab.page.keyboard.press(key === ' ' ? 'Space' : key);
-    await sleep(KEY_EVERY_MS);
-  }
+  await pressKeys(tab);
   const cpuPerKeyMs = ((await tab.cpuMs()) - before) / TYPED.length;
   await tab.settle();
   const keys = await tab.page.evaluate(() => window.bench.keys);

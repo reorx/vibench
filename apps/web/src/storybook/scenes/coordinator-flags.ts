@@ -64,6 +64,7 @@ export function flagsWorld(): World {
         createdAt: ago(134),
       }),
       flag(15, '把「导入只用副本」这条决定转告另一个 Coordinator', {
+        canActSince: ago(300),
         impact: '不转告的话，那边的测试可能碰到真实的笔记库。',
         state: '把下面这段发过去：\n\n> 真正的导入由我自己手动做，测试只用副本。',
         createdAt: ago(300),

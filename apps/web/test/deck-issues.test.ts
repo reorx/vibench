@@ -14,7 +14,6 @@ import {
   issueTag,
   rowMeta,
 } from '../src/lib/deck-issues.ts';
-import { formatFull } from '../src/lib/format.ts';
 
 const { issues, detail, changes } = deckExample();
 const row: DeckIssueRow = issues.rows[0]!;
@@ -36,9 +35,9 @@ it('Esc 只收起一层，输入法、已处理和长按不再关抽屉', () => 
   expect(drawerEscape({ ...key, key: 'Enter' })).toBe(false);
 });
 
-it('全部写项目，项目内写本地日期，关闭历史注明两种结果和关闭时间', () => {
+it('首页写项目，项目的页面不写，关闭历史注明两种结果和关闭时间', () => {
   expect(rowMeta(row, null)).toBe('Demo');
-  expect(rowMeta(row, row.projectId)).toBe(formatFull(row.createdAt).slice(5, 10));
+  expect(rowMeta(row, row.projectId)).toBe('');
   expect(rowMeta({ ...row, state: 'dropped' }, null)).toBe('不做了 · Demo');
   const endedAt = '2026-11-20T12:00:00Z';
   expect(rowMeta({ ...row, state: 'done', endedAt }, row.projectId)).toBe('做完了 · 11-20');

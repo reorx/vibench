@@ -4,10 +4,12 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PAGE_SKELETON } from '@vibench/connection/artifact-page';
+import { markDocument } from '@vibench/connection/mark-document';
 import { API_VERSION, TUNNEL_VERSION } from '@vibench/connection/version';
 import { type Browser, type BrowserContext, type BrowserType, chromium, type Frame, type Page, webkit } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { HOSTED_ORIGIN, HOSTED_RELAY_URL, hostedCsp, pageCsp, sandboxCsp } from '../../build/web-build.ts';
+import { readShellMark } from '../../src/lib/page-sandbox.ts';
 import { NOT_IN_SHELL, SHELL_KEPT, SHELL_TURN, type ShellManifest } from '../../src/lib/shell-protocol.ts';
 import { SIGNALS_KEY, SIGNALS_STYLE_ID } from '../../src/lib/signal-cache.ts';
 import { DEFAULT_APPEARANCE, resolveScheme, schemeCss } from '../../src/lib/signal-scheme.ts';
@@ -1245,6 +1247,25 @@ describe('沙箱站点的壳在浏览器里（带沙箱源的构建，按 build.
         await t.browser.close();
       }
     }, 30_000);
+
+    it(`${name}：页面脚本的报错经过壳告诉托管页面`, async () => {
+      const t = await harness(engine);
+      try {
+        await t.page.goto(`${HOSTED_ORIGIN}/harness`);
+        await t.page.waitForFunction(() => (window as unknown as { __heard: unknown[] }).__heard.length > 0);
+        const html = markDocument('<p>x</p><script>void Promise.reject(new TypeError("到不了"))</script>');
+        await t.render({ v: 1, type: 'render', html });
+        await t.page.waitForFunction(() => (window as unknown as { __heard: unknown[] }).__heard.length >= 4);
+        const said = (await t.heard()).slice(2);
+        expect(said.map(({ data }) => readShellMark(data))).toEqual([
+          { type: 'ready', started: true },
+          { type: 'failed', text: 'TypeError: 到不了' },
+        ]);
+        expect(said.every(({ origin, fromFrame }) => origin === SANDBOX_ORIGIN && fromFrame)).toBe(true);
+      } finally {
+        await t.browser.close();
+      }
+    });
 
     it(`${name}：只向托管页面报 ready；只渲染一次这一版的 render；页面的脚本（包括 eval）和白名单 CDN 运行，别的都被挡下`, async () => {
       const t = await harness(engine);

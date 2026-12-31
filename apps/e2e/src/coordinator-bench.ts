@@ -13,6 +13,7 @@ import type {
   CoordinatorPreferenceReloadResponse,
   CoordinatorQuestionGroupAnswerInput,
   CoordinatorQuestionGroupAnswerResponse,
+  CoordinatorQuestionGroupCancelResponse,
   CoordinatorRetryResponseVNext,
   CoordinatorRouterSwitchResponse,
   CoordinatorThreadPageVNext,
@@ -34,6 +35,7 @@ const USAGE = `用法（在 apps/e2e 运行）
   pnpm coordinator-bench config <文件> [--project <目录>]
   pnpm coordinator-bench reload <ID>
   pnpm coordinator-bench answer <ID> --q <题号> [--option <选项名>] [--text <原文>] [--q <题号> ...]
+  pnpm coordinator-bench cancel-questions <ID> --q <题号> [--q <题号> ...] [--reason <原文>]
   pnpm coordinator-bench say <ID> [一句话] [--file <文件>]... [--to <名字>] [--in-session [--taken-over]] [--reactivate]
   pnpm coordinator-bench interrupt <ID> <名字>
   pnpm coordinator-bench take-over <ID> <名字>
@@ -102,14 +104,19 @@ function answerArgs(args: string[]): NumberedAnswer[] {
   return answers;
 }
 
-async function answerGroup(api: Api, path: string, args: string[], print: Print): Promise<void> {
-  const requested = answerArgs(args);
+async function groupOf(api: Api, path: string, requested: NumberedAnswer[]) {
   const { questions } = await readOverview(api, path);
   const group = questions.find((q) => q.n === requested[0]!.n)?.askedEntry;
   if (group === undefined) throw new Error(`没有 Q${requested[0]!.n}`);
   for (const { n } of requested) {
     if (!questions.some((q) => q.askedEntry === group && q.n === n)) throw new Error(`Q${n} 不在这一组`);
   }
+  return group;
+}
+
+async function answerGroup(api: Api, path: string, args: string[], print: Print): Promise<void> {
+  const requested = answerArgs(args);
+  const group = await groupOf(api, path, requested);
   // Bare --q locates a group without adding an answer. Text, including surrounding whitespace, stays as entered.
   const answers = requested.filter((item) => item.option !== undefined || item.text !== undefined);
   print(
@@ -191,6 +198,27 @@ export async function runBench(
     writeFileSync(temp, bytes, { flag: 'wx' });
     renameSync(temp, file);
     print(file);
+    return;
+  }
+  if (command === 'cancel-questions') {
+    if (!target) throw new Error(USAGE);
+    const {
+      values: { q, reason },
+    } = parseArgs({
+      args: args.slice(2),
+      options: { q: { type: 'string', multiple: true }, reason: { type: 'string' } },
+    });
+    const requested = answerArgs((q ?? []).flatMap((n) => ['--q', n]));
+    const path = `/api/coordinators/${encodeURIComponent(target)}`;
+    const group = await groupOf(api, path, requested);
+    print(
+      json(
+        await api.ok<CoordinatorQuestionGroupCancelResponse>('POST', `${path}/question-groups/${group}/cancel`, {
+          numbers: requested.map((item) => item.n),
+          ...(reason !== undefined && { reason }),
+        }),
+      ),
+    );
     return;
   }
   if (command === 'answer') {

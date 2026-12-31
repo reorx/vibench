@@ -51,7 +51,7 @@ Removed worktree old-page. Branch t160-page is kept: not all of it is in master.
 (rejected) Worktree export-page is still in use: Worker coder has its session in it; Worker checker has its session in it; Worker importer of Coordinator crd_2 "Second" uses it. Nothing was removed. It can go once these Workers are archived.
 
 ### Router: archive_worker {"name":"checker"}
-Unfinished Tasks: none. Worktrees it leaves: export-page: everything committed is in master, nothing uncommitted (seen 2026-12-01T10:00:00.000Z). Remove those nobody comes back to with remove_worktree; the system recycles one nobody uses only once it is merged and clean.
+Unfinished Tasks: none. Worktrees it leaves: export-page: everything committed is in master, nothing uncommitted (seen 2026-12-01T10:00:00.000Z). The system removes the merged and clean ones in about an hour. For the others, have the work merged, or remove those no longer wanted with remove_worktree.
 
 ### Router: remove_worktree {"name":"notes"}
 Removed worktree notes. Branch vibench/notes is deleted. Its tmp/ was copied to /work/app/tmp/2026-12-01-notes.

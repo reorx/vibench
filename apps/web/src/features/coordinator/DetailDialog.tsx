@@ -1,6 +1,6 @@
 import { X } from 'lucide-react';
 import { Dialog } from 'radix-ui';
-import { type ReactNode, useRef } from 'react';
+import { type ReactNode, useCallback, useRef } from 'react';
 import { useKeyboardInset } from '@/components/use-keyboard-inset.ts';
 import { useClosedByJump } from '@/features/cmd-bar/page-shell.ts';
 import { inlineTokens } from '@/lib/coordinator-thread.ts';
@@ -44,6 +44,27 @@ export function useLeaving(leave: () => void, opener: HTMLElement | null) {
     restoreFocus: () => (next.current ? next.current() : opener?.focus({ preventScroll: true })),
   };
 }
+
+/** How far a detail was read: a file opened from it takes its place, and gives it back (viewer-place.tsx). */
+export interface Reading {
+  top: number;
+  /** It was there before. */
+  back?: boolean;
+}
+
+/** For what scrolls in it, which is on the page only once the dialog is. */
+export const useReading = (reading: Reading) =>
+  useCallback(
+    (element: HTMLDivElement | null) => {
+      if (!element) return;
+      element.scrollTop = reading.top;
+      return () => {
+        reading.top = element.scrollTop;
+        reading.back = true;
+      };
+    },
+    [reading],
+  );
 
 export function DetailDialog({
   title,

@@ -1,14 +1,9 @@
-export const WORKER_ROLES = ['advisor', 'design', 'plan', 'execute', 'review', 'verify'] as const;
+export const WORKER_ROLES = ['design', 'plan', 'execute', 'review', 'verify'] as const;
 export type WorkerRole = (typeof WORKER_ROLES)[number];
 
 const ordinary = { readOnly: false, canWriteTasks: false, independentCheck: false, fullContext: false };
 
 const roles = {
-  advisor: {
-    description: 'Answer the Router’s questions about the project and advise it on difficulties.',
-    readOnly: true,
-    fullContext: true,
-  },
   design: { description: 'Deliver a design for the user to review, with any planning it requires.' },
   plan: {
     description:

@@ -1,150 +1,126 @@
-import { House, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen } from 'lucide-react';
+import { ChevronLeft, PanelRightClose, PanelRightOpen, Settings } from 'lucide-react';
 import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { useGoingTo } from '@/app/coordinator-switch.ts';
-import { useEntryScroll, useEntryState } from '@/app/entry-memory.ts';
+import { useEntryScroll } from '@/app/entry-memory.ts';
 import { paths } from '@/app/paths.ts';
 import { useWidth } from '@/components/use-width.ts';
-import { CoordinatorFrame } from '@/features/coordinator/CoordinatorFrame.tsx';
-import { deckColumns, oneSide, rail } from '@/lib/deck-shell.ts';
+import { CoordinatorFrame, usePhone } from '@/features/coordinator/CoordinatorFrame.tsx';
+import { HoverTip } from '@/features/coordinator/HoverTip.tsx';
+import { statsFolded } from '@/lib/deck-shell.ts';
+import { FROM_LIST } from '@/lib/project-management.ts';
 import '@/features/coordinator/coordinator.css';
 import './deck.css';
 
-export type Side = 'left' | 'right';
-
 interface LayoutProps {
+  /** The project the page is of; null: the home page, of every one. */
   scope: string | null;
-  left: ReactNode;
-  right: ReactNode;
+  name: string;
+  detail?: string;
+  /** It is there, with settings of its own. */
+  settled?: boolean;
+  stats: ReactNode;
   children: ReactNode;
   drawer: ReactNode;
-  overlay: Side | null;
-  onOverlay: (side: Side | null) => void;
 }
 
-export function DeckLayout({ scope, left, right, children, drawer, overlay, onOverlay }: LayoutProps) {
+/**
+ * The home page and a project's own: the composer with the Issues, and beside them the numbers. On a phone all of it
+ * in one column, which scrolls as a whole.
+ */
+export function DeckLayout({ scope, name, detail, settled, stats, children, drawer }: LayoutProps) {
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
-  const [folded, setFolded] = useEntryState('deck-folded-' + scope, false);
+  const phone = usePhone();
   const width = useWidth(root) ?? window.innerWidth;
-  const columns = deckColumns(width, folded);
-  const raised = overlay && columns[overlay] === rail ? overlay : null;
-  const close = () => onOverlay(null);
+  const folded = !phone && statsFolded(width);
+  const [raised, setRaised] = useState(false);
+  const shown = !folded || raised;
   const leaving = useGoingTo() !== undefined;
+  const scroll = useRef<HTMLDivElement>(null);
+  const page = useRef<HTMLDivElement>(null);
+  const openButton = useRef<HTMLButtonElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const last = useRef(shown);
+  useEntryScroll(scroll, 'deck-right-' + scope);
+  useEntryScroll(page, 'deck-page-' + scope);
   useLayoutEffect(() => {
-    if (overlay && !raised) onOverlay(null);
-  }, [overlay, raised, onOverlay]);
+    if (!folded) setRaised(false);
+  }, [folded]);
+  // The button pressed is gone: the focus is on the one that takes it back.
+  useLayoutEffect(() => {
+    if (last.current !== shown && document.activeElement === document.body)
+      (shown ? closeButton : openButton).current?.focus({ preventScroll: true });
+    last.current = shown;
+  }, [shown]);
 
   return (
     <CoordinatorFrame>
       <div
         ref={setRoot}
-        className="crd dk"
+        className={phone ? 'crd dk of-phone' : folded ? 'crd dk folded' : 'crd dk'}
         data-leaving={leaving ? '' : undefined}
         inert={leaving}
-        style={{ gridTemplateColumns: `${columns.left}px 1px minmax(0, 1fr) 1px ${columns.right}px` }}
         onKeyDown={(event) => {
-          if (raised && event.key === 'Escape' && !event.defaultPrevented) {
-            event.stopPropagation();
-            close();
-          }
+          if (!raised || event.key !== 'Escape' || event.defaultPrevented) return;
+          event.stopPropagation();
+          setRaised(false);
         }}
       >
-        <SidePanel
-          side="left"
-          scope={scope}
-          collapsed={columns.left === rail}
-          raised={raised}
-          toggle={() => {
-            if (raised) close();
-            else if (width >= oneSide) setFolded(!folded);
-            else onOverlay('left');
-          }}
-        >
-          {left}
-        </SidePanel>
-        <div className="dk-divider" />
-        <main className="dk-center" inert={!!raised}>
-          <div className="dk-content" inert={!!drawer}>
-            {children}
+        <div ref={page} className="dk-page" inert={phone && !!drawer}>
+          <main className="dk-center" inert={raised}>
+            <div className="dk-content" inert={!!drawer}>
+              <header className={scope === null ? 'dk-head of-home' : 'dk-head'}>
+                {scope !== null && (
+                  <HoverTip tip="回到项目列表" named>
+                    <Link to={paths.projects()} aria-label="回到项目列表">
+                      <ChevronLeft aria-hidden size={18} />
+                    </Link>
+                  </HoverTip>
+                )}
+                <h1 title={name}>{name}</h1>
+                <span title={detail} className="dk-location">
+                  {detail}
+                </span>
+                {phone && settled && scope !== null && (
+                  <Link to={paths.projectSettings(scope)} state={FROM_LIST} aria-label="这个项目的设置">
+                    <Settings aria-hidden size={19} />
+                  </Link>
+                )}
+              </header>
+              {children}
+            </div>
+            {!phone && drawer}
+          </main>
+          <div className="dk-right">
+            {!shown && (
+              <HoverTip tip="展开统计" named>
+                <button ref={openButton} className="dk-rail" aria-label="展开统计" onClick={() => setRaised(true)}>
+                  <PanelRightOpen aria-hidden size={16} />
+                </button>
+              </HoverTip>
+            )}
+            <aside aria-label="统计" className="dk-panel" inert={!shown} data-raised={raised || undefined}>
+              <header className="dk-head">
+                <h2>统计</h2>
+                {folded && (
+                  <HoverTip tip="收起统计" named>
+                    <button ref={closeButton} aria-label="收起统计" onClick={() => setRaised(false)}>
+                      <PanelRightClose aria-hidden size={16} />
+                    </button>
+                  </HoverTip>
+                )}
+              </header>
+              <div className="dk-scroll" ref={scroll}>
+                {stats}
+              </div>
+            </aside>
           </div>
-          {drawer}
-        </main>
-        <div className="dk-divider" />
-        <SidePanel
-          side="right"
-          scope={scope}
-          collapsed={columns.right === rail}
-          raised={raised}
-          toggle={() => onOverlay(raised ? null : 'right')}
-        >
-          {right}
-        </SidePanel>
-        {raised && <button type="button" className="dk-shade" tabIndex={-1} aria-label="收起浮动栏" onClick={close} />}
+        </div>
+        {phone && drawer}
+        {raised && (
+          <button type="button" className="dk-shade" tabIndex={-1} aria-label="收起统计" onClick={() => setRaised(false)} />
+        )}
       </div>
     </CoordinatorFrame>
-  );
-}
-
-function SidePanel({
-  side,
-  scope,
-  collapsed,
-  raised,
-  toggle,
-  children,
-}: {
-  side: Side;
-  scope: string | null;
-  collapsed: boolean;
-  raised: Side | null;
-  toggle: () => void;
-  children: ReactNode;
-}) {
-  const left = side === 'left';
-  const shown = !collapsed || raised === side;
-  const scroll = useRef<HTMLDivElement>(null);
-  const openButton = useRef<HTMLButtonElement>(null);
-  const closeButton = useRef<HTMLButtonElement>(null);
-  const last = useRef(shown);
-  useEntryScroll(scroll, 'deck-' + side + '-' + scope);
-  useLayoutEffect(() => {
-    if (last.current !== shown && document.activeElement === document.body) {
-      (shown ? closeButton : openButton).current?.focus({ preventScroll: true });
-    }
-    last.current = shown;
-  }, [shown]);
-  const name = left ? '左栏' : '统计';
-  return (
-    <div className={'dk-side dk-' + side} inert={!!raised && raised !== side}>
-      {!shown && (
-        <button ref={openButton} className="dk-rail" aria-label={'展开' + name} title={'展开' + name} onClick={toggle}>
-          {left ? <PanelLeftOpen size={18} /> : <PanelRightOpen size={18} />}
-        </button>
-      )}
-      <aside
-        aria-label={left ? '项目和 Issue' : '统计'}
-        className="dk-panel"
-        inert={!shown}
-        data-raised={raised === side}
-      >
-        <header className="dk-head">
-          {left ? (
-            <Link to={paths.deck()} title="回到全部" aria-label="首页">
-              <House size={18} />
-            </Link>
-          ) : (
-            '统计'
-          )}
-          {(left || collapsed) && (
-            <button ref={closeButton} title={'收起' + name} aria-label={'收起' + name} onClick={toggle}>
-              {left ? <PanelLeftClose size={18} /> : <PanelRightClose size={18} />}
-            </button>
-          )}
-        </header>
-        <div className="dk-scroll" ref={scroll}>
-          <div>{children}</div>
-        </div>
-      </aside>
-    </div>
   );
 }

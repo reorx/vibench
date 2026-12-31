@@ -1,12 +1,15 @@
+import { lookingAt } from '../autopilot/files.ts';
+import { readSettings } from '../autopilot/settings.ts';
 import {
   briefWords,
   composeDeputyInput,
   deputyNews,
   deputyQuestions,
+  deputyFiles,
   guidelinesSections,
   threadEntry,
 } from '@vibench/prompts';
-import { and, asc, eq, gt, gte, lt, max, ne } from 'drizzle-orm';
+import { and, asc, eq, gt, gte, lt, desc, ne } from 'drizzle-orm';
 import { questions } from '../components/questions.ts';
 import { BRIEF_FOLD } from '../context.ts';
 import { cancelled, hiddenFromRouter } from '../entries.ts';
@@ -25,9 +28,11 @@ export function deputyFirstInput(
   coordinator: CoordinatorRow,
   { judging, words = [], before }: { judging: readonly QuestionRow[]; words?: readonly string[]; before?: number },
 ): string {
+  const files = lookingAt(tx, coordinator.id);
   return composeDeputyInput([
     routerBrief(ctx, tx, coordinator, { before, deputy: true }),
     judging.length ? deputyQuestions(judging) : null,
+    files.length ? deputyFiles(files) : null,
     ...words,
   ]);
 }
@@ -38,36 +43,44 @@ export function deputyNextInput(
   tx: Tx,
   coordinator: CoordinatorRow,
   session: WorkerSessionRow,
-  { asked, entry }: { asked: readonly QuestionRow[]; entry: number },
+  { asked, entry, files }: { asked: readonly QuestionRow[]; entry: number; files: string[] },
 ): string {
-  const since = entriesSince(tx, session, entry).filter((row) => !cancelled(row));
+  const { since, last } = entriesSince(tx, session, entry);
+  const { preferences, preferencesBy } = readSettings(tx);
   const titles = new Map(questions(tx, coordinator.id).map((q) => ['Q' + q.n, q.question]));
   const { preference, ownGuidelines } = coordinator;
   return composeDeputyInput([
     ...deputyNews({
-      entries: since.flatMap((row) => newsLine(tx, row, titles, ctx.limits.truncate) ?? []),
+      preferences: preferencesBy && preferencesBy.at >= last ? preferences : undefined,
+      entries: since
+        .filter((row) => !cancelled(row))
+        .flatMap((row) => newsLine(tx, row, titles, ctx.limits.truncate) ?? []),
       guidelines: since.some(changesGuidelines)
         ? guidelinesSections(preference?.guidelines ?? '', ownGuidelines ?? [], true)
         : [],
     }),
-    deputyQuestions(asked),
+    asked.length ? deputyQuestions(asked) : null,
+    files.length ? deputyFiles(files) : null,
   ]);
 }
 
 /** After the entry its last Questions came with, or, its first input being for something else, after it started. */
-function entriesSince(tx: Tx, { coordinatorId, sessionId, startedAt }: WorkerSessionRow, before: number): EntryRow[] {
+function entriesSince(tx: Tx, { coordinatorId, sessionId, startedAt }: WorkerSessionRow, before: number) {
   const own = and(eq(crdEntries.coordinatorId, coordinatorId), lt(crdEntries.seq, before));
   const last = tx
-    .select({ seq: max(crdEntries.seq) })
+    .select({ seq: crdEntries.seq, at: crdEntries.at })
     .from(crdEntries)
     .where(and(own, eq(crdEntries.inputSession, sessionId), ne(crdEntries.kind, 'user.message')))
-    .get()?.seq;
-  return tx
+    .orderBy(desc(crdEntries.seq))
+    .limit(1)
+    .get();
+  const since = tx
     .select()
     .from(crdEntries)
-    .where(and(own, last ? gt(crdEntries.seq, last) : gte(crdEntries.at, startedAt)))
+    .where(and(own, last ? gt(crdEntries.seq, last.seq) : gte(crdEntries.at, startedAt)))
     .orderBy(asc(crdEntries.seq))
     .all();
+  return { since, last: last?.at ?? startedAt };
 }
 
 /** The user's own changes and the Router's for them: also the ones the Router is not told of. */

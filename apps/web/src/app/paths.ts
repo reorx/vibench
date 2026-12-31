@@ -4,8 +4,11 @@ import type { SetupStepId } from '@vibench/http';
 
 export const paths = {
   home: () => '/',
+  waits: () => '/?list=waits',
+  /** The home page on a phone, whose `/` is the two lists. A desktop goes on to `/`. (`/home` leads to Signal Box.) */
+  phoneHome: () => '/deck',
   deck: (id?: string | null) => (id == null ? '/' : `/projects/${encodeURIComponent(id)}`),
-  /** Project 管理: every Project. `deleted`: come to restore this one, with the deleted ones shown. */
+  /** 项目: every Project. `deleted`: come to restore this one, with the deleted ones shown. */
   projects: ({ deleted }: { deleted?: string } = {}) =>
     deleted === undefined ? '/projects' : `/projects?${new URLSearchParams({ deleted })}`,
   /** One Project's settings: over the list on a desktop, a page on a phone. */
@@ -23,7 +26,7 @@ export const paths = {
    * /account, not /cli: /cli/* belongs to the host, and the hosted site's Caddy never serves a page there.
    */
   cliAuthorize: (code?: string) => `/account/cli/authorize${code ? `?${new URLSearchParams({ code })}` : ''}`,
-  /** The Coordinator home page: every Coordinator and what waits for the user. */
+  /** On a phone the two lists: every Coordinator, and what waits for the user. */
   coordinators: () => '/',
   /**
    * A Coordinator's work page. `target` is what the user came for from the home page: a Flag on the
@@ -47,6 +50,9 @@ export const paths = {
       : `/coordinators/${encodeURIComponent(id)}${
           target ? (target.kind === 'router' ? '?focus=router' : `?${target.kind}=${target.n}`) : ''
         }`,
+  /** That Worker's session, at the end of a turn: `entry` is its Thread seq. The Thread goes to it too. */
+  coordinatorTurn: (id: string, worker: string, entry: number) =>
+    `/coordinators/${encodeURIComponent(id)}?${new URLSearchParams({ worker, turn: String(entry) })}`,
   /** `file`: one that came along with that version, by its path there, open over it. */
   coordinatorArtifact: (id: string, version: string, file?: string) =>
     `/coordinators/${encodeURIComponent(id)}?${new URLSearchParams({ artifact: version, ...(file && { file }) })}`,
@@ -63,6 +69,8 @@ export const paths = {
   storage: () => '/storage',
   /** The agents of every device: version, login and models, and checking them again. */
   models: () => '/models',
+  /** autopilot 和工作时段. */
+  autopilot: () => '/autopilot',
   /** The devices and each one's page (系统授权, access, processes): shared with the old interface. */
   devices: () => '/devices',
   device: (deviceId: string) => `/devices/${deviceId}`,

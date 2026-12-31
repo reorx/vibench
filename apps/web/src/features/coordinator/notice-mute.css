@@ -1,9 +1,8 @@
 /* A Coordinator whose notices are muted (NoticeMute.tsx): the mark after its name, and the choices of how long. */
 .mute-mark { display: inline-grid; flex: none; place-items: center; color: var(--text-3); }
 /* The name gives way, the mark does not. */
-.muted-name { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; }
 .muted-line { display: flex; align-items: center; gap: 5px; min-width: 0; }
-:is(.muted-name, .muted-line) > .mute-cut { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.muted-line > .mute-cut { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .muted-line > .mute-rest { flex: 0 100000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cmdbar :is(.cb-row, .cb-h) .mute-mark { align-self: center; margin-left: -3px; }
 

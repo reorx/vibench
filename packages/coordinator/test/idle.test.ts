@@ -1,3 +1,4 @@
+import { configureAdvisor } from './support/advisor.ts';
 import { describe, expect, it } from '@vibench/test-kit';
 import { claude } from '@vibench/sessions/testing';
 import { insertEntry, setIdleReminded } from '../src/store.ts';
@@ -38,6 +39,7 @@ async function idle(options: WorldOptions = {}, role?: 'advisor', tasks: string[
     router,
   );
   const id = w.create();
+  if (role) configureAdvisor(w, id);
   w.say(id, 'Start');
   await w.settle();
   for (const title of tasks) expect(w.call(id, 'create_task', { title, content: title }).ok).toBe(true);
@@ -95,7 +97,7 @@ it('keeps the settled reply across idle housekeeping, blank, failed and late tur
   expect(candidate()).toEqual(expected);
 });
 
-it.each(['conversation_idle', 'worker_idle'] as const)('ignores %s even after the Worker is free', async event => {
+it.each(['conversation_idle', 'worker_idle'] as const)('ignores %s even after the Worker is free', async (event) => {
   const world = await idle();
   const { w, id, router } = world;
   await finish(world);
@@ -104,14 +106,24 @@ it.each(['conversation_idle', 'worker_idle'] as const)('ignores %s even after th
   const at = w.clock.now().toISOString();
   // Replay a reminder with no remaining waiting_user state to mask the batch-only exclusion.
   const record = {
-    at, kind: 'system.event' as const, from: 'system', to: null, links: [name],
-    byBatch: null, byAttempt: null, sessionId: null, turn: null, source: null,
+    at,
+    kind: 'system.event' as const,
+    from: 'system',
+    to: null,
+    links: [name],
+    byBatch: null,
+    byAttempt: null,
+    sessionId: null,
+    turn: null,
+    source: null,
   };
   if (event === 'worker_idle') {
     insertEntry(w.db, id, { ...record, expects: 'info', content: { event: 'handed_back', worker: name } });
   }
   const seq = insertEntry(w.db, id, {
-    ...record, expects: 'act', content: { event, worker: name, since: world.ended, tasks: [] },
+    ...record,
+    expects: 'act',
+    content: { event, worker: name, since: world.ended, tasks: [] },
   });
   await w.tick(1);
   const sent = router.play({ end: { replied: 'Housekeeping only' } });

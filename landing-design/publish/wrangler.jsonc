@@ -8,7 +8,7 @@
  "observability":{"enabled":false},
  "vars":{"SURVEY_MODE":"restricted","MAIL_ENABLED":"false","MAIL_FROM":"Vibench <vibench@intake.llc>","MAIL_DAILY_LIMIT":"0","ACCESS_KEY_VERSION":"1"},
  "triggers":{"crons":["* * * * *"]},
- "assets":{"directory":"./dist","run_worker_first":["/survey/submit","/survey/resend","/survey/lookup","/survey/status","/survey/act","/survey/capacity","/access/claim","/access/ack","/access/admit","/access/capacity","/survey/export"],"not_found_handling":"404-page"},
+ "assets":{"directory":"./dist","run_worker_first":["/survey/submit","/survey/resend","/survey/capacity","/access/claim","/access/ack","/access/admit","/access/capacity","/survey/export"],"not_found_handling":"404-page"},
  "d1_databases":[{"binding":"DB","database_name":"vibench-survey","database_id":"308305c4-5a1a-49c0-8aac-d18022a19b83","migrations_dir":"worker/migrations"}],
  "ratelimits":[{"name":"LIMIT","namespace_id":"17421724","simple":{"limit":5,"period":60}}]
 }

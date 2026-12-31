@@ -253,6 +253,17 @@ describe('Coordinator 试验台', () => {
     expect(request).not.toHaveBeenCalled();
   });
 
+  it('cancels selected Questions with the exact reason and no answers', async () => {
+    const route = CRD + '/question-groups/8/cancel';
+    const questions = [1, 2, 3].map((n) => ({ n, askedEntry: 8 }));
+    const { api, calls, print } = fixture([
+      [CRD, overview({ questions })],
+      [route, { rev: 3 }],
+    ]);
+    await runBench(api, ['cancel-questions', 'crd_1', '--q', '2', '--q', '3', '--reason', '  过期\n'], print);
+    expect(calls.at(-1)).toEqual({ path: route, method: 'POST', body: { numbers: [2, 3], reason: '  过期\n' } });
+  });
+
   it('finds the Question group and submits two answers with the original text together', async () => {
     const route = CRD + '/question-groups/8/answer';
     const questions = [1, 2, 3].map((n) => ({ n, askedEntry: 8 }));

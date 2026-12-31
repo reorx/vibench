@@ -247,16 +247,39 @@ describe('who has the tools', () => {
       'create_worktree',
       'use_worktree',
     ]);
-    expect(start('coder').systemAppend).toContain('never make one with git worktree add or any other tool');
+    expect(start('coder').systemAppend).toContain('By default, use create_worktree');
+    expect(start('coder').systemAppend).toContain(
+      'Use git worktree add only if the user or Router explicitly names Git as the method for this creation (e.g. “use Git to create it”) — “create a Git worktree”, a path or a tool failure does not grant permission',
+    );
   });
 
-  it('nobody where the project is no git repository, or where the host gives none', async () => {
+  it('tools need a host, a plain folder needs an explicit repository', async () => {
     for (const none of ['no repository', 'no worktrees'] as const) {
-      const { w, git, id, call, openWorker, worker, start } = await worktreeWorld(
+      const { w, git, id, call, does, openWorker, worker, start } = await worktreeWorld(
         none === 'no worktrees' ? { worktrees: undefined } : {},
       );
       git.git = false;
       await openWorker('coder');
+      if (none === 'no repository') {
+        expect(names(w, id, w.current(id))).toContain('create_worktree');
+        expect(names(w, id, currentSession(w.db, id, 'coder')!.sessionId)).toContain('use_worktree');
+        expect(await call('create_worktree', { name: 'x' })).toMatchObject(refused('repo'));
+        for (const repo of ['relative', '/plain'])
+          expect((await call('create_worktree', { name: 'x', repo })).ok).toBe(false);
+        const repo = '/work/site';
+        await does('create_worktree', { name: 'x', repo });
+        expect((await call('create_worktree', { name: 'nested', repo: WORKTREE_ROOT + '/site/x' })).ok).toBe(false);
+        await does('use_worktree', { name: 'x', repo }, { as: 'coder' });
+        await openWorker('other', { worktree: 'x', repo });
+        expect(worker('other')).toMatchObject({ cwd: WORKTREE_ROOT + '/site/x', worktree: null });
+        expect(start('other').systemAppend).toContain('The project directory is /work/site');
+        expect(await does('list', { what: 'worktrees' })).toContain('/work/site');
+        expect((await call('open_worker', { name: 'extra', message: 'go', repo })).ok).toBe(false);
+        expect((await call('remove_worktree', { name: 'x' })).ok).toBe(false);
+        await does('archive_worker', { name: 'other' });
+        await does('remove_worktree', { name: 'x', repo });
+        continue;
+      }
       expect(names(w, id, w.current(id))).toEqual([]);
       expect(names(w, id, currentSession(w.db, id, 'coder')!.sessionId)).toEqual([]);
       expect(start('coder').systemAppend).not.toContain('worktree');

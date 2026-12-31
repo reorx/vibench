@@ -4,7 +4,7 @@ import { paths } from '@/app/paths.ts';
 import { worker, workerReply, workerTaskOp, workerWrite, working } from '@/storybook/coordinator/build.ts';
 import { storyRouter } from '@/storybook/route.ts';
 import { ISSUES_ID, issuesWorld } from '@/storybook/scenes/coordinator-issues.ts';
-import { CoordinatorsPage } from './CoordinatorsPage.tsx';
+import { CoordinatorPage } from './CoordinatorPage.tsx';
 
 // Alongside the Router's calls, one Worker turn in a batch, one queued and one still working.
 function groupedWorld() {
@@ -24,17 +24,17 @@ function groupedWorld() {
     },
   ];
   work.blocks = [...work.blocks, { n: 2, state: 'processing' }];
-  work.workers = [worker('guide', working(at(13)), { role: 'advisor', fullContext: true })];
+  work.workers = [worker('guide', working(at(13)), { role: 'reader', fullContext: true })];
   return world;
 }
 
 const meta = {
   title: 'Coordinator/Issue 操作',
   id: 'coordinator-issues',
-  component: CoordinatorsPage,
+  component: CoordinatorPage,
   parameters: { url: paths.coordinator(ISSUES_ID), world: groupedWorld() },
   globals: { viewport: { value: 'wide', isRotated: false } },
-} satisfies Meta<typeof CoordinatorsPage>;
+} satisfies Meta<typeof CoordinatorPage>;
 
 export default meta;
 type Story = StoryObj<typeof meta>;

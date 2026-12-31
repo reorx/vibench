@@ -25,7 +25,7 @@ async function another(html: string): Promise<Element> {
   return page.querySelector('.si, .step-mark')!;
 }
 
-const angle = (ring: Element) => getComputedStyle(ring, '::before').getPropertyValue('--crd-ring-angle');
+const angle = (ring: Element) => getComputedStyle(ring, '::before').transform;
 
 test.each([
   ['Worker 的状态图标', WORKER],
@@ -37,6 +37,27 @@ test.each([
   const second = await another(html);
   await frame();
   expect(angle(second)).toBe(angle(first));
-  expect(angle(first)).toMatch(/^[\d.]+deg$/);
+  expect(angle(first)).toMatch(/^matrix\(/);
   stop();
+});
+
+test.each([
+  [16, WORKER, '1.6s'],
+  [10, STEP, '1.2s'],
+] as const)('%i px：圆环蒙版静止，只有里面的渐变转动', async (size, html, duration) => {
+  const ring = await another(html);
+  const ink = getComputedStyle(ring, '::before');
+  const mask = getComputedStyle(ring);
+  expect(ring.getBoundingClientRect().width).toBe(size);
+  expect(mask.maskImage).toContain('image/svg+xml');
+  expect(mask.transform).toBe('none');
+  expect(ink.animationDuration).toBe(duration);
+  const animation = ring.getAnimations({ subtree: true })[0]!;
+  animation.pause();
+  animation.currentTime = 0;
+  const gradient = ink.backgroundImage;
+  const start = angle(ring);
+  animation.currentTime = Number(animation.effect!.getTiming().duration) / 4;
+  expect(angle(ring)).not.toBe(start);
+  expect(ink.backgroundImage).toBe(gradient);
 });

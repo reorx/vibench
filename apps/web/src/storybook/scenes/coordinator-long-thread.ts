@@ -94,10 +94,14 @@ export function longThreadEntries(blocks: number, seed = 20261218): CoordinatorE
     const t = `T${1 + Math.floor(next() * 40)}`;
     const roll = next();
     if (roll < 0.25) entries.push(workerTaskOp(++seq, at(), name, 'create_task', [t]));
+    // A normal Worker switch asks nothing of the Router (workers/switch.ts).
     if (roll > 0.75)
-      entries.push(
-        systemEvent(++seq, at(), { event: 'session_switched', who: name, reason: 'tokens', from: 1, to: 2 }),
-      );
+      entries.push({
+        ...systemEvent(++seq, at(), { event: 'session_switched', who: name, reason: 'tokens', from: 1, to: 2 }),
+        to: null,
+        expects: null,
+        links: [name],
+      });
     const input = next();
     if (input < 0.6)
       entries.push(workerReply(++seq, at(), name, workerWords(next), { inBatch: n, task: t, role: 'execute' }));

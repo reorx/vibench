@@ -142,7 +142,7 @@
 .ap.phone .mine .when button { min-height: 28px; }
 
 /* ── A picture, large, over the viewer ── */
-.ap-large { position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); outline: none; }
+.ap-large { position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column; padding: calc(env(safe-area-inset-top) + var(--win-h)) 0 env(safe-area-inset-bottom); outline: none; }
 .ap-large-head { display: flex; flex: none; align-items: center; gap: 14px; min-height: 52px; padding: 8px 10px 8px 18px; background: var(--card); color: var(--card-foreground); }
 .ap-large-head h2 { flex: 1; min-width: 0; overflow: hidden; font-size: 14px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .ap-large-shut { display: grid; flex: none; place-items: center; width: 40px; height: 40px; border-radius: 8px; cursor: pointer; }

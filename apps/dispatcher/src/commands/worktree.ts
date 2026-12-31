@@ -5,6 +5,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import type { CommandPayload, ResultPayload } from '@vibench/protocol';
 import { CommandError } from '../errors.ts';
 import { git, gitQuery, statusEntries } from '../git.ts';
+import { occupancy } from './occupancy.ts';
 import { gitRootOf } from './repo.ts';
 
 /** Lines of `git status` shown when a dirty worktree refuses removal or a fast-forward. */
@@ -55,17 +56,22 @@ export async function worktreeStatus({
   path,
   branch,
   target,
+  checkOccupancy,
 }: CommandPayload<'worktree.status'>): Promise<ResultPayload<'worktree.status'>> {
   const repo = await gitRootOf(repoPath);
   await requireBranchName(repo.path, branch);
   await requireBranchName(repo.path, target);
   const exists = await isWorktreeOf(repo.path, path);
+  // Explicit true/false is a recycle preview. Verify the actual checkout, even after the long timeout.
+  if (checkOccupancy !== undefined) await requireCheckout(path, exists, branch);
+  const checked = checkOccupancy ? { occupied: exists ? await occupancy(path) : null } : {};
   const dirty = exists ? (await statusEntries(path)).length : null;
   const head = await branchCommit(repo.path, branch);
   const targetCommit = await branchCommit(repo.path, target);
   // Without both branches there is nothing to compare; merge-tree would even report a missing one as a conflict.
   if (!head || !targetCommit)
     return {
+      ...checked,
       exists,
       branchExists: head !== null,
       head: null,
@@ -86,17 +92,22 @@ export async function worktreeStatus({
   const base = await gitQuery(repo.path, ['merge-base', targetCommit, head]);
   // 1 without output: the two share no history.
   if (base.exitCode > 1) throw new CommandError('git_failed', 'git merge-base failed', base.stderr);
-  const merged = await gitQuery(repo.path, [
-    'merge-tree',
-    '--write-tree',
-    '--quiet',
-    '--allow-unrelated-histories',
-    targetCommit,
-    head,
-  ]);
-  if (merged.exitCode !== 0 && merged.exitCode !== 1)
+  // A preview must not write even temporary merge objects into the repository.
+  const merged =
+    checkOccupancy !== undefined
+      ? null
+      : await gitQuery(repo.path, [
+          'merge-tree',
+          '--write-tree',
+          '--quiet',
+          '--allow-unrelated-histories',
+          targetCommit,
+          head,
+        ]);
+  if (merged && merged.exitCode !== 0 && merged.exitCode !== 1)
     throw new CommandError('git_failed', 'git merge-tree failed', merged.stderr);
   return {
+    ...checked,
     exists,
     branchExists: true,
     head: { commit: commit!, subject: subject!, committedAt: new Date(committedAt!).toISOString() },
@@ -104,7 +115,7 @@ export async function worktreeStatus({
     behind: behind!,
     mergeBase: base.exitCode === 0 ? base.stdout.trim() : null,
     dirty,
-    wouldConflict: merged.exitCode === 1,
+    wouldConflict: merged ? merged.exitCode === 1 : null,
     integrated: await isAncestor(repo.path, head, targetCommit),
   };
 }
@@ -163,7 +174,17 @@ export async function worktreeFastForward({
  * also the branch once it is merged into target. Refuses uncommitted changes unless forced.
  */
 export async function worktreeRemove(
-  { repoPath, path, branch, target, force, deleteMergedBranch, preserveTmpTo }: CommandPayload<'worktree.remove'>,
+  {
+    repoPath,
+    path,
+    branch,
+    target,
+    force,
+    deleteMergedBranch,
+    preserveTmpTo,
+    unlessOccupied,
+    requireMerged,
+  }: CommandPayload<'worktree.remove'>,
   worktreeRoot: string,
   {
     move = renameSync,
@@ -182,12 +203,18 @@ export async function worktreeRemove(
   if (!exists && lstatSync(path, { throwIfNoEntry: false }))
     throw new CommandError('path_occupied', `not a worktree of ${repo.path}: ${path}`);
   if (exists && !force) await requireClean(path);
+  if (exists && unlessOccupied) {
+    const who = await occupancy(path);
+    if (who) throw new CommandError('worktree_occupied', 'worktree may be in use: ' + path, who);
+  }
+  if (requireMerged) await requireIntegrated(repo.path, path, exists, branch, target);
   let preserved: string | null = null;
   if (preserveTmpTo && !exists && directory(preserveTmpTo)) preserved = preserveTmpTo;
   if (preserveTmpTo && exists && directory(join(path, 'tmp'))) {
     await copy(join(path, 'tmp'), preserveTmpTo, { recursive: true, force: false, errorOnExist: false });
     preserved = preserveTmpTo;
     if (!force) await requireClean(path);
+    if (requireMerged) await requireIntegrated(repo.path, path, exists, branch, target);
   }
 
   let moved: string | undefined;
@@ -233,6 +260,21 @@ export async function worktreeRemove(
 }
 
 const directory = (path: string) => lstatSync(path, { throwIfNoEntry: false })?.isDirectory();
+
+async function requireCheckout(path: string, exists: boolean, branch: string) {
+  if (!exists && lstatSync(path, { throwIfNoEntry: false }))
+    throw new CommandError('path_occupied', 'another directory is at ' + path);
+  if (exists && (await checkedOutRef(path)) !== 'refs/heads/' + branch)
+    throw new CommandError('path_occupied', 'another branch is checked out at ' + path);
+}
+async function requireIntegrated(repo: string, path: string, exists: boolean, branch: string, target: string) {
+  await requireCheckout(path, exists, branch);
+  const head = await branchCommit(repo, branch);
+  if (!exists && !head) return;
+  const into = await branchCommit(repo, target);
+  if (branch === target || !head || !into || !(await isAncestor(repo, head, into)))
+    throw new CommandError('worktree_unmerged', branch + ' is not merged into ' + target);
+}
 
 async function requireClean(path: string) {
   const changes = await statusEntries(path);

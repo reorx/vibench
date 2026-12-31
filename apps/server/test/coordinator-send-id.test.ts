@@ -41,6 +41,23 @@ async function setup() {
   return { ...env, id, path, say, said, upload, worker };
 }
 
+it('sends /BTW once with the requested Worker model and refuses model on ordinary messages', async () => {
+  const { say, said, coordinators, id } = await setup();
+  const model = { agent: 'claude', model: 'claude-sonnet-5-5', effort: 'high' };
+  const input = { text: '/BTW version?', model, sendId: 'side' };
+  expect(await say(input)).toMatchObject({
+    status: 201,
+    body: { entry: { to: 'btw', content: { text: input.text, btw: true } } },
+  });
+  await say(input);
+  expect(coordinators.worker(id, 'btw')).toMatchObject(model);
+  expect(await say({ text: 'ordinary', model })).toMatchObject({
+    status: 400,
+    body: { error: { code: 'invalid_message' } },
+  });
+  expect(await said()).toHaveLength(1);
+});
+
 it('keeps one message for one sendId, and answers the same entry again', async () => {
   const { say, said, server, path } = await setup();
   const first = await say({ text: '继续', sendId: 'one' });

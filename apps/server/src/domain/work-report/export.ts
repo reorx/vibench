@@ -63,7 +63,7 @@ type ExportSource = Pick<CoordinatorService, 'coordinators' | 'workReportCommits
 
 async function internalReport(coordinator: ExportSource, id: string, timeZone: string) {
   const report = requireWork(coordinator.coordinators.workReport(id));
-  const commits = await coordinator.workReportCommits(id);
+  const commits = await coordinator.workReportCommits(id, report);
   const data: InternalReport = { report, commits, timeZone, internal: true };
   return { data, titles: null, commits, summary: summary(report, commits) };
 }
@@ -71,7 +71,7 @@ async function internalReport(coordinator: ExportSource, id: string, timeZone: s
 async function publicReport(db: Db, coordinator: ExportSource, id: string, timeZone: string) {
   const source = readWorkReport(db, coordinator.coordinators, id);
   requireWork(source.report);
-  const commits = await coordinator.workReportCommits(id);
+  const commits = await coordinator.workReportCommits(id, source.report);
   const data = toPublicReport(source, commits, timeZone, { confirmedOnly: true });
   return { data, titles: titleCounts(source), commits, summary: summary(source.report, commits) };
 }

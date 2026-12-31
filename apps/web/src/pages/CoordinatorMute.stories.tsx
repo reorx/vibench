@@ -2,18 +2,18 @@ import type { Meta, StoryObj } from '@storybook/react-vite';
 import { expect, userEvent, waitFor, within } from 'storybook/test';
 import { paths } from '@/app/paths.ts';
 import type { CoordinatorNoticeMute } from '@/lib/api/types.ts';
-import { DECK_COORDINATORS_KEY } from '@/lib/deck-coordinators.ts';
-import { DECK_WAITS_KEY } from '@/lib/deck-waits.ts';
+import { SIDEBAR_KEY } from '@/lib/sidebar-list.ts';
 import { atNoon, noonClock } from '@/storybook/clock.ts';
 import { flag } from '@/storybook/coordinator/build.ts';
 import { server } from '@/storybook/runtime.ts';
+import { openWaits } from '@/storybook/sidebar-parts.ts';
 import { mobileWorld } from '@/storybook/scenes/coordinator-mobile.ts';
 import { coordinatorWorld } from '@/storybook/scenes/coordinators.ts';
 import { shortcut } from '@/storybook/shortcut.ts';
-import { CoordinatorsPage } from './CoordinatorsPage.tsx';
+import { CoordinatorPage } from './CoordinatorPage.tsx';
 
 // A Coordinator whose notices are muted (kb/plans/2026-12-25-notification-sound/coordinator-mute.md): the mark in every
-// list, the title menu. The menu of a row is tried in 页面/Deck, what the words say in test/coordinator-mute.test.ts.
+// list, the title menu. The menu of a row is tried in 页面/侧栏, what the words say in test/coordinator-mute.test.ts.
 
 const loaded = Date.now();
 const muted = (minutes: number | null): CoordinatorNoticeMute => ({
@@ -36,10 +36,10 @@ const phone = { viewport: { value: 'phone', isRotated: false } };
 const meta = {
   title: 'Coordinator/静音通知',
   id: 'coordinator-mute',
-  component: CoordinatorsPage,
+  component: CoordinatorPage,
   beforeEach: noonClock,
   globals: { viewport: { value: 'desktop', isRotated: false } },
-} satisfies Meta<typeof CoordinatorsPage>;
+} satisfies Meta<typeof CoordinatorPage>;
 
 export default meta;
 type Story = StoryObj<typeof meta>;
@@ -66,43 +66,41 @@ const marked =
 const look = { tags: ['!test'] };
 // Storybook merges a story's parameters into the file's: the world is each story's own, never the file's.
 const at = (url: string) => ({ parameters: { url, world: world() } });
-export const Rows: Story = { ...look, ...at(paths.deck()), name: 'Deck 的两个列表', play: marked(4) };
+const waitsTab = (group: boolean) => () => {
+  localStorage.setItem(SIDEBAR_KEY, JSON.stringify({ tab: 'waits', waits: { group, order: 'old' } }));
+  return noonClock();
+};
+export const Rows: Story = { ...look, ...at(paths.deck()), name: '侧栏：Coordinators', play: marked(2) };
+export const Waits: Story = {
+  ...look,
+  ...at(paths.deck()),
+  name: '侧栏：待处理，不分组',
+  beforeEach: waitsTab(false),
+  play: marked(2),
+};
 export const Grouped: Story = {
   ...look,
   ...at(paths.deck()),
-  name: '两个列表都分组：等你处理的标记在组名后面',
-  beforeEach: () => {
-    localStorage.setItem(DECK_WAITS_KEY, JSON.stringify({ group: true, order: 'old' }));
-    localStorage.setItem(DECK_COORDINATORS_KEY, JSON.stringify({ group: true, order: 'new', folded: [] }));
-    return noonClock();
-  },
-  play: marked(3),
+  name: '侧栏：待处理，标记在组名后面',
+  beforeEach: waitsTab(true),
+  play: marked(1),
 };
 const bar = (key: 'l' | 'k'): Story['play'] => {
   return async (context) => {
-    await marked(4)!(context);
+    await marked(2)!(context);
     await shortcut(key);
-    await waitFor(() => expect(marks()).toHaveLength(6));
+    await waitFor(() => expect(marks()).toHaveLength(4));
     whole();
   };
 };
 export const Bar: Story = { ...look, ...at(paths.deck()), name: '命令栏：Coordinator', play: bar('l') };
 export const BarWaits: Story = { ...look, ...at(paths.deck()), name: '命令栏：等你处理', play: bar('k') };
-export const Beside: Story = {
-  ...look,
-  ...at(paths.coordinator('c-search')),
-  name: '工作页左边的列表',
-  globals: { viewport: { value: 'wide', isRotated: false } },
-  play: async () => {
-    await userEvent.click(await body().findByRole('button', { name: /显示所有 Coordinator/ }, LONG));
-    await marked(4)!({} as never);
-  },
-};
-export const PhoneHome: Story = { ...look, ...at(paths.coordinators()), name: '手机：首页，等你处理和列表', globals: phone, play: marked(4) };
+export const PhoneHome: Story = { ...look, ...at(paths.coordinators()), name: '手机：Coordinators', globals: phone, play: marked(2) };
 export const PhoneInbox: Story = {
   ...look,
-  name: '手机：等你处理',
+  name: '手机：待处理',
   globals: phone,
+  beforeEach: openWaits,
   parameters: {
     url: paths.coordinators(),
     world: (() => {
@@ -111,7 +109,7 @@ export const PhoneInbox: Story = {
       return atNoon(all);
     })(),
   },
-  play: marked(3),
+  play: marked(1),
 };
 
 const openMenu = async () => {

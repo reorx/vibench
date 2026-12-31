@@ -169,13 +169,13 @@ test('跨断点换规则：缩到手机宽度按手机的记（不看焦点）�
   userClock.focus = false;
   window.dispatchEvent(new Event('blur'));
   await page.viewport(767, 800);
-  await until(() => expect(document.querySelector('.crd.mobile')).not.toBeNull());
+  await until(() => expect(document.querySelector('.crd:not([data-kept-hidden] *).mobile')).not.toBeNull());
   await replies();
   await advance(600);
   expect(record.readSeq).toBe(122);
 
   await page.viewport(768, 800);
-  await until(() => expect(document.querySelector('.crd.mobile')).toBeNull());
+  await until(() => expect(document.querySelector('.crd:not([data-kept-hidden] *).mobile')).toBeNull());
   playCoordinator(server, LONG_ID, (demo) => ({
     ...demo,
     work: {

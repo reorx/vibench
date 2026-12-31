@@ -1,13 +1,14 @@
-import type { CoordinatorDetail, CoordinatorFlag, CoordinatorSummary } from './api/types.ts';
-import { type HomeAttention, type InboxTarget, inboxItem } from './coordinator-home.ts';
+import type { CoordinatorDetail, CoordinatorFlag, CoordinatorSummary, DeckAttentionRow } from './api/types.ts';
+import { type InboxTarget, routerWaitTitle } from './coordinator-home.ts';
 import { flagWaits } from './coordinator-flags.ts';
-import { groupWaiting, openGroups } from './coordinator-question.ts';
+import { routerNotice } from './coordinator-lifecycle.ts';
+import { groupWaiting, openGroups, waitsForUser } from './coordinator-question.ts';
 import { reviewAttention } from './coordinator-reviews.ts';
 import { bunchOf, type ReportKind, waitWords } from './report-kinds.ts';
 import { askWords } from './review-words.ts';
 import { inlineTokens } from './coordinator-thread.ts';
-import { coordinatorRow, type WorkerView } from './coordinator-view.ts';
-import { shortSpan } from './coordinator-work.ts';
+import type { WorkerView } from './coordinator-view.ts';
+import { attentionItem, attentionKey } from './deck-work.ts';
 
 export type MobileTarget = InboxTarget | { kind: 'reply'; n: number };
 
@@ -19,106 +20,89 @@ export interface MobileItem {
   project: string;
   /** `name` · its project. */
   owner: string;
-  noticeMute: CoordinatorSummary['noticeMute'];
   kind: MobileTarget['kind'];
   target: MobileTarget;
   /** What the files to review all are, for the icon. */
   report: ReportKind | null;
   title: string;
   sub: string;
-  ago: string;
   since: string;
 }
 
-/** Only for summaries beyond the cap. The overview has all files, all flags and all members of each group. */
-export function fullAttention(detail: CoordinatorDetail): HomeAttention[] {
-  if (detail.summary.state !== 'open') return [];
-  const items: HomeAttention[] = detail.summary.attention.filter((item) => item.kind === 'router');
-  for (const group of openGroups(detail.questions)) {
-    const { askedEntry, since } = group;
-    items.push({ kind: 'question', askedEntry, since, ...groupWaiting(group) });
-  }
-  items.push(...reviewAttention(detail.reviews, detail.artifacts));
-  for (const flag of detail.flags) {
-    if (flagWaits(flag)) {
-      items.push({
-        kind: 'flag',
-        n: flag.n,
-        title: flag.title,
-        impact: flag.impact,
-        since: flag.blockingSince ?? flag.statusSince,
-      });
-    }
-  }
-  return items;
+type Owned = Pick<DeckAttentionRow, 'coordinatorId' | 'coordinatorTitle' | 'projectName'>;
+
+function whose({ coordinatorId: coordinator, coordinatorTitle, projectName: project }: Owned) {
+  const name = coordinatorTitle ?? '新的 Coordinator';
+  return { coordinator, name, project, owner: name + ' · ' + project };
 }
 
-const byWait = (a: MobileItem, b: MobileItem) => a.since.localeCompare(b.since) || a.key.localeCompare(b.key);
+/** A thing that waits as the phone's work page says it. */
+export function waitItem(row: DeckAttentionRow): MobileItem {
+  const { target } = attentionItem(row);
+  return { ...whose(row), key: attentionKey(row), kind: target.kind, target, since: row.since, ...waitSays(row) };
+}
+
+function waitSays(row: DeckAttentionRow): Pick<MobileItem, 'title' | 'sub' | 'report'> {
+  if (row.kind === 'router')
+    return { report: null, title: routerWaitTitle(row.router), sub: routerNotice(row.router)?.detail ?? '出错了' };
+  if (row.kind === 'flag') return { report: null, title: `F${row.n} · ${row.title}`, sub: row.impact };
+  if (row.kind === 'question')
+    return { report: null, title: `${row.forWorker ?? 'Coordinator'} 问了 ${row.count} 个问题`, sub: row.question };
+  const files = bunchOf(row.artifacts);
+  return { report: files.kind, title: waitWords(files), sub: fileLine(row.artifacts) };
+}
+
+/**
+ * What waits on one Coordinator, of its overview, as the list across all of them has it. The page open hears of an
+ * answer before that list does.
+ */
+export function ownWaits(detail: CoordinatorDetail, projectName: string): DeckAttentionRow[] {
+  const { summary } = detail;
+  if (summary.state !== 'open') return [];
+  const { id: coordinatorId, title: coordinatorTitle, projectId, noticeMute, router } = summary;
+  const own = { coordinatorId, coordinatorTitle, projectId, projectName, noticeMute, router };
+  const stopped = summary.attention.flatMap((item) => (item.kind === 'router' ? { ...own, ...item } : []));
+  const asked = openGroups(detail.questions).map((group): DeckAttentionRow => {
+    const { askedEntry, since, questions } = group;
+    const open = questions.filter(waitsForUser).map(({ n }) => n);
+    const range = { firstN: Math.min(...open), lastN: Math.max(...open) };
+    return { ...own, kind: 'question', askedEntry, since, ...range, ...groupWaiting(group) };
+  });
+  const files = reviewAttention(detail.reviews, detail.artifacts).flatMap((item) =>
+    item.kind === 'review' ? { ...own, ...item } : [],
+  );
+  const flags = detail.flags.filter(flagWaits).map(({ n, title, impact, canActSince }): DeckAttentionRow => {
+    return { ...own, kind: 'flag', n, title, impact, since: canActSince! };
+  });
+  return [...stopped, ...asked, ...files, ...flags];
+}
+
 const priority = { router: 0, question: 1, review: 1, flag: 2, reply: 3 };
 
-export function mobileInbox(rows: readonly CoordinatorSummary[], names: ReadonlyMap<string, string>, now: Date) {
-  const waves: MobileItem[][] = [];
-  const replies: MobileItem[] = [];
-  const missing: string[] = [];
-  let total = 0;
-  for (const summary of rows) {
-    if (summary.state !== 'open') continue;
-    const row = coordinatorRow(summary, names);
-    const coordinator = row.id;
-    const name = row.title ?? '新的 Coordinator';
-    const { project, noticeMute } = row;
-    const whose = { coordinator, name, project, owner: name + ' · ' + project, noticeMute };
-    const actions = new Map<string, MobileItem>();
-    for (const item of summary.attention) {
-      const identity =
-        item.kind === 'router'
-          ? item.since
-          : item.kind === 'question'
-            ? item.askedEntry
-            : item.kind === 'review'
-              ? item.entry
-              : item.n;
-      const key = JSON.stringify([coordinator, item.kind, identity]);
-      const look = inboxItem(row, item, now);
-      const words =
-        item.kind === 'question'
-          ? {
-              title: (item.forWorker ?? 'Coordinator') + ' 问了 ' + item.count + ' 个问题',
-              sub: item.question,
-            }
-          : item.kind === 'flag'
-            ? { title: 'F' + item.n + ' · ' + item.title }
-            : item.kind === 'review'
-              ? { title: waitWords(bunchOf(item.artifacts)), sub: fileLine(item.artifacts) }
-              : {};
-      actions.set(key, { ...look, ...words, ...whose, key, since: item.since });
-    }
-    total += Math.max(summary.attentionCount, actions.size);
-    if (summary.attentionCount > actions.size) missing.push(coordinator);
-    [...actions.values()]
-      .sort((a, b) => priority[a.kind] - priority[b.kind] || byWait(a, b))
-      .forEach((item, i) => (waves[i] ??= []).push(item));
-    const reply = summary.settledReply;
-    if (reply && reply.seq > (summary.readSeq ?? 0)) {
-      total++;
-      replies.push({
-        key: JSON.stringify([coordinator, 'reply', reply.seq]),
-        ...whose,
-        kind: 'reply',
-        target: { kind: 'reply', n: reply.seq },
-        report: null,
-        since: reply.at,
-        ago: shortSpan(reply.at, now),
-        title: 'Coordinator 已回复',
-        sub: reply.preview,
-      });
-    }
-  }
-  return { items: [...waves.flatMap((wave) => wave.sort(byWait)), ...replies.sort(byWait)], missing, total };
+/** What the work page of one Coordinator has for the user: the gravest first, and last a reply not read yet. */
+export function localItems(detail: CoordinatorDetail, projectName: string): MobileItem[] {
+  const { id, title, state, settledReply: reply, readSeq } = detail.summary;
+  const waits = ownWaits(detail, projectName)
+    .map(waitItem)
+    .sort((a, b) => priority[a.kind] - priority[b.kind] || a.since.localeCompare(b.since) || a.key.localeCompare(b.key));
+  if (state !== 'open' || !reply || reply.seq <= (readSeq ?? 0)) return waits;
+  return [
+    ...waits,
+    {
+      ...whose({ coordinatorId: id, coordinatorTitle: title, projectName }),
+      key: `${id}:reply${reply.seq}`,
+      kind: 'reply',
+      target: { kind: 'reply', n: reply.seq },
+      report: null,
+      since: reply.at,
+      title: 'Coordinator 已回复',
+      sub: reply.preview,
+    },
+  ];
 }
 
 /** 「A3-1 搜索接口的 plan · 要你看：…」, of the first; what the others are is said once it is opened. */
-function fileLine([first]: Extract<HomeAttention, { kind: 'review' }>['artifacts']): string {
+function fileLine([first]: Extract<DeckAttentionRow, { kind: 'review' }>['artifacts']): string {
   const { id, title, forUser } = first!;
   return `${id} ${title}${forUser ? ` · ${askWords({ forUser })}` : ''}`;
 }
@@ -137,17 +121,24 @@ export function nextLabel(item: MobileItem): string {
   return '前往下一件：' + item.owner + ' · ' + item.title;
 }
 
-/** A route entry owns a round. It carries identities only, never titles, previews or drafts. */
+/** A route entry owns a round. It carries identities only (`attentionKey`), never titles, previews or drafts. */
 export interface MobileRound {
   current: string;
   remaining: string[];
   skipped: string[];
 }
 
-export function startRound(items: MobileItem[], key: string): MobileRound | null {
-  const keys = items.map((item) => item.key);
+/** `rows` as the list has them from top to bottom: from the one taken down, then from the top to it. */
+export function startRound(rows: readonly DeckAttentionRow[], key: string): MobileRound | null {
+  const keys = rows.map(attentionKey);
   const at = keys.indexOf(key);
   return at < 0 ? null : { current: key, remaining: [...keys.slice(at + 1), ...keys.slice(0, at)], skipped: [] };
+}
+
+/** The round a history entry holds. One of an earlier version names its things otherwise (`["id",…]`): none. */
+export function heldRound(state: unknown): MobileRound | undefined {
+  const round = (state as { round?: MobileRound | null } | null)?.round;
+  return round && !round.current.startsWith('[') ? round : undefined;
 }
 
 /**
@@ -180,8 +171,9 @@ export function workActions(
   };
 }
 
-export function advanceRound(round: MobileRound, items: MobileItem[]): MobileRound | null {
-  const open = new Set(items.map((item) => item.key));
+/** On to the next that is still open. What came since is not in the round: it is found in the list again. */
+export function advanceRound(round: MobileRound, rows: readonly DeckAttentionRow[]): MobileRound | null {
+  const open = new Set(rows.map(attentionKey));
   const [current, ...remaining] = round.remaining.filter((key) => open.has(key));
   const skipped = open.has(round.current) ? [...round.skipped, round.current] : round.skipped;
   return current ? { current, remaining, skipped } : null;

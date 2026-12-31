@@ -1,50 +1,50 @@
 # Vibench
 
-Vibench 按项目组织 Mac 上的 Claude Code、Codex、Antigravity 和 Pi。桌面用 Deck 记 Issue、启动 Coordinator、处理等待事项，手机也能查看进展、做决定和启动任务。见 `kb/plans/2026-12-09-deck/index.md`。全部用 TypeScript 编写。
+Vibench 按项目组织 Mac 上的 Claude Code、Codex、Antigravity 和 Pi。桌面用 Deck 记 Issue、启动 Coordinator、处理等待事项，手机也能查看进展、做决定和启动任务。见 `kb/plans/2026-12-09-deck/index.md`。主项目用 TypeScript。
 
-**往本文件加内容之前**：这里只放跨模块的硬约束。只管一个模块的规则进那个模块的 `AGENTS.md`；做某一类事才用的进 `kb/docs/`，这里留一句什么时候读；从 diff 看得出该不该查的进 `kb/docs/reliability-checklist.md`；脚本能当场打印的让脚本打印。超过约 17 KB 先精简再加。
+**往本文件加内容之前**先确认是跨模块硬约束，超过约 17 KB 先精简。模块规则放当地 `AGENTS.md`，专项流程放 `kb/docs/` 并在此注明何时读，按 diff 触发的检查放 `kb/docs/reliability-checklist.md`，脚本能即时提示的交给脚本。
 
 ## 模块
 
 ```
-Web ──HTTP / SSE──> Server <──WS（Dispatcher 主动外连）── Dispatcher ──> claude / codex
+Web ──HTTP / SSE──> Server <──WS（Dispatcher 主动外连）── Dispatcher ──> claude / codex / agy / Pi
 托管 Web ──WSS + Noise 隧道──> 中转 <──WSS（主机主动外连）── Server
 ```
 
 | 目录 | 运行时 | 说明 |
 |---|---|---|
-| `packages/protocol` | Node | **协议**：Server 与 Dispatcher 之间的消息定义（zod）、示例消息、JSON Schema。 |
-| `packages/http` | Node | **HTTP 契约**（`@vibench/http`）：Server 与 Web 共用的 HTTP JSON 与推送类型，只有类型。 |
-| `packages/work-report` | Node / 浏览器 / Bun | **工作报告**：Server 和 Web 共用的统计、公开转换、填模板和文件名规则。 |
-| `packages/connection` | Node / 浏览器 | **连接契约**：Web 与 Server 共用的运行时契约。 |
-| `packages/noise` | Node / 浏览器 | **Noise**：隧道的加密层，托管 Web 与主机共用。 |
-| `packages/prompts` | Node / 浏览器 / Bun | **Prompts**：Server 发给 Agent 的全部文字和渲染规则，只有纯函数。 |
-| `packages/home` | Node / Bun | **Home**：Vibench 根目录（`VIBENCH_HOME`，默认 `~/.vibench`）的解析、布局和守卫，根目录下的路径都从这里拼。 |
-| `packages/perf` | Bun | **性能记录**：Server 和设备共用的停顿、操作计时与本机记录文件。 |
-| `packages/test-kit` | Node / Bun | **测试工具**：各包测试从它引入 `vi`、`expect` 等。只给测试用。 |
-| `packages/sessions` | Bun | **会话包**：一条 Agent 会话的全部逻辑（开、送输入、打断、停、恢复，原生消息读成 item、额度、context 占用）。 |
-| `packages/coordinator` | Bun | **Coordinator 包**：Thread、batch、Router 的运行、工具表、给 host 的读取。 |
-| `apps/server` | **Bun** | **Server**：Web 的 API、全部数据和业务逻辑。Hono + SQLite + Drizzle。**改表结构前先读 `apps/server/AGENTS.md`「迁移」**：dev 的 Server 启动时执行迁移。 |
-| `apps/relay` | Node | **中转**（`relay.vibench.dev`）：连接准入与配对、原样转发密文帧、限流。不解密，没有业务接口。 |
-| `apps/dispatcher` | **Bun** | **Dispatcher**：运行在用户机器上，执行 Server 的命令，经 Claude Agent SDK 或 Codex app-server 驱动 Agent。 |
-| `apps/web` | Node | **Web**：Coordinator（新版）在 `/`，桌面用 Deck，手机用 Coordinator 列表。Signal Box（旧版）在 `/v1`，包含 Workbench。React + Vite + Tailwind + shadcn/ui。只经 Server 的 HTTP 接口和推送取数据；同一套代码另构建托管 Web（`app.vibench.dev`）。 |
-| `apps/cli` | **Bun** | **CLI**（`vibench`）：会话里是 Agent 读 Issue、写评论、交 `report` 的命令行；还提供安装版管理命令（会话内限制见下文「正式环境」）和经 Web 批准登录的客户端（仅会话外）。 |
-| `apps/e2e` | Node | **联调检查**：真实的 Server、编译出的 Dispatcher 和真实的 claude。`pnpm stack` 起一套给人走查的环境。 |
-| `video/` | macOS 26 / Swift | 介绍视频的剧本、演示环境和独立提词器，公开快照不含。构建、测试和运行提词器见 `video/teleprompter/AGENTS.md`。 |
-| `experiments` | — | 一次性实验，不在 pnpm workspace 里。 |
+| `packages/protocol` | Node / Bun | Server ↔ Dispatcher 消息（zod）、示例和 JSON Schema |
+| `packages/http` | 仅类型 | `@vibench/http`，Server、Web 共用的 HTTP JSON 与推送类型 |
+| `packages/work-report` | Node / 浏览器 / Bun | Server、Web 共用的统计、公开转换、填模板和文件名规则 |
+| `packages/connection` | Node / 浏览器 / Bun | Web、Server 共用的连接契约 |
+| `packages/noise` | Node / 浏览器 / Bun | 托管 Web 与主机的隧道加密 |
+| `packages/prompts` | Node / 浏览器 / Bun | Server 发给 Agent 的全部文字与渲染纯函数 |
+| `packages/home` | Node / Bun | 根目录（`VIBENCH_HOME`，默认 `~/.vibench`）解析、布局、守卫，统一拼路径 |
+| `packages/perf` | Bun | Server、设备共用的停顿、操作计时与本机记录文件 |
+| `packages/test-kit` | Node / Bun | 仅测试用，导出 `vi`、`expect` 等，适用范围见包内说明 |
+| `packages/sessions` | Bun | 单条会话的启动、输入、打断、停止、恢复、原生消息转 item、额度与 context 占用 |
+| `packages/coordinator` | Bun | Thread、batch、Router 运行、工具表和 host 读取 |
+| `apps/server` | Bun | Web API、数据、业务逻辑。Hono + SQLite + Drizzle。启动即迁移，**改表前读 `apps/server/AGENTS.md`「迁移」** |
+| `apps/relay` | Node | 中转（`relay.vibench.dev`）准入、配对、密文帧透传、限流，不解密，无业务接口 |
+| `apps/dispatcher` | Bun | 在用户机器执行 Server 命令，经 Claude Agent SDK、Codex app-server、agy ACP 或 Pi RPC 驱动 Agent |
+| `apps/web` | Node | React + Vite + Tailwind + shadcn/ui。新版 `/` 桌面 Deck、手机 Coordinator 列表，旧版 `/v1` 为 Signal Box（含 Workbench）。仅经 Server HTTP 和推送取数，同源代码构建托管 Web（`app.vibench.dev`） |
+| `apps/cli` | Bun | `vibench` 供 Agent 读 Issue、评论、交 `report`，另有安装版管理（会话限制见「正式环境」）和 Web 批准登录的客户端（仅会话外） |
+| `apps/e2e` | Node | 真实 Server、编译版 Dispatcher 与真实 claude 联调。`pnpm stack` 起走查环境 |
+| `video/` | macOS 26 / Swift | 剧本、演示环境和独立提词器，不进公开快照。提词器构建、测试、运行见 `video/teleprompter/AGENTS.md` |
+| `experiments` | — | 一次性实验，独立于 pnpm workspace |
 
-`apps/*` 和 `packages/{connection,noise,prompts,home,sessions,coordinator,test-kit}` 各有 `AGENTS.md`，写代码、跑测试或编译之前先读。
+写代码、测试或编译前先读对应目录及上级 `AGENTS.md`，含 `apps/*`、`apps/server/src/domain/` 下各模块及 `packages/{connection,noise,prompts,home,perf,work-report,sessions,coordinator,test-kit}`。
 
 ## 必须遵守
 
-- **设备侧不出现业务的名字**：Dispatcher 和它运行的代码不认识 Issue、Coordinator、项目，不做跨会话的调度，不保存业务数据。只看一条会话自己就能做完的事（认出回合结束、输入归属、恢复、空闲释放）可以放在设备侧，要看别的会话或业务数据的留在 Server；会话包的 import 边界就是这条线。Issue 和 Coordinator 的会话都由设备上的会话包处理，见 `kb/plans/2026-12-07-runtime-layering/index.md`。
-- **Server 不碰用户的机器**：不直接调用 Agent，不直接读写代码仓库，一律经协议让 Dispatcher 去做。唯一的例外是运行自己这份安装的命令行：启动和取消更新（`vibench __update start|cancel`）并读它的进度，和取公开版本的两个小文件（`get`，什么都不改）。
+- **设备侧不出现业务的名字**：Dispatcher 及其运行的代码不认识 Issue、Coordinator、项目，不存业务数据，不跨会话调度。两类会话都由设备会话包处理，限单条会话能判断的回合结束、输入归属、恢复、空闲释放等。依赖其他会话或业务数据的逻辑留在 Server。import 边界见 `kb/plans/2026-12-07-runtime-layering/index.md`。
+- **Server 不碰用户的机器**：调用 Agent、读写仓库一律经协议交 Dispatcher。只允许运行本安装的命令行启动或取消更新（`vibench __update start|cancel`）并读进度，或只读取公开版本的两个小文件（`get`）。
 - **Agent 配置按会话快照**：Agent / Model / Effort 和 Claude 运行方式在会话创建时存成快照，重试和恢复沿用；改默认或提示词只影响之后的新会话。配置与观测到的模型分开显示。见 `kb/docs/server-api.md`「Agent、Model 与 Effort」「Claude 运行方式」。
-- **等人的会话空闲够久就释放进程**：进程在、Agent 不在工作超过 `VIBENCH_IDLE_TIMEOUT_MINUTES` 分钟（默认 60，dev 也一样），就停掉进程，用户回复时恢复。见 `kb/docs/server-api.md`「空闲释放」。
-- **结束进程只对登记过的进程组**：同一台 Mac 上有 dev、live 两个 Dispatcher 和用户自己开的 claude、codex。Dispatcher 只对自己登记过、pid 和启动时间都对得上的进程组发信号，不按命令行找、不扫全机。会话里结束进程只按自己启动并核对过的进程号。测试只结束自己起的替身进程，不对 dev 或 live 的 `state_dir` 清理。见 `kb/docs/dispatcher-internals.md`「进程登记与监控（v18）」。
-- **worktree 以 git 为准**：领先、改动、冲突、是否已合并都是 Dispatcher 每次查 git 的观测，Server 不维护状态机。合并由合并会话里的 Agent 做，成败看 git，不看它怎么说。见 `kb/docs/server-api.md`「worktree Issue 的 worktree」。
+- **等人的会话空闲够久就释放进程**：进程仍在且 Agent 空闲超过 `VIBENCH_IDLE_TIMEOUT_MINUTES` 分钟（默认 60，dev 也一样），就停掉进程，用户回复时恢复。见 `kb/docs/server-api.md`「空闲释放」。
+- **结束进程只对登记过的进程组**：dev、live 和用户的 claude、codex 共机。Dispatcher 仅向自己登记且 pid、启动时间匹配的进程组发信号，不按命令行找、不扫全机。会话只按核过的进程号结束自己启动的进程。测试只停自起的替身，不清理 dev 或 live 的 `state_dir`。见 `kb/docs/dispatcher-internals.md`「进程登记与监控（v18）」。
+- **worktree 以 git 为准**：Dispatcher 每次查 git 判断领先、改动、冲突和合并，Server 不维护状态机。合并会话的 Agent 执行合并，成败只认 git。见 `kb/docs/server-api.md`「worktree Issue 的 worktree」。
 - **用户写的内容原样发送**：发给 Agent 的文字不改写、不裁剪首尾空白。Server 自己拼的只有固定几处，文字都在 `packages/prompts`；代发的消息在时间线上标 `origin`。新增或改动任何一处之前读 `kb/docs/agent-messages.md`。
-- **Worker 不常用的功能优先做成命令行加技能，不再加内置工具**：查询、导出、诊断等长尾能力走 `vibench` CLI 加按需技能，不往 Worker 的 MCP 工具表里添；只有必须经 Server 事务、审计或权限拦截的能力才做内置工具。
+- **Worker 低频功能**（查询、导出、诊断等）优先用 `vibench` CLI 加按需技能。仅必须经 Server 事务、审计或权限拦截的能力才加内置 MCP 工具。
 - **HTTP 结构只在 `packages/http` 声明**：Server 的输出映射、Web 的 API client、Storybook 的 FakeServer 都引用它，不另声明。
 - **改了 Web 与 Server 之间的接口就加 `API_VERSION`**：HTTP 请求、响应、错误，推送事件，Web Push 内容，加改字段或含义都算。同时更新 `apps/server/src/http/api-contract.ts`，在根目录运行 `pnpm api:contract --record --base HEAD`（只追加指纹，见 `packages/connection/AGENTS.md`）。版本不一致时 Web 停用，不做向后兼容。
 - **改协议先改示例消息**：`fixtures/` 和测试 → zod 定义 → `pnpm gen:schema`。Server 和 Dispatcher 都引用 `@vibench/protocol`，不各自定义消息类型。
@@ -53,7 +53,7 @@ Web ──HTTP / SSE──> Server <──WS（Dispatcher 主动外连）── 
 ## 开发
 
 - **改代码、写 plan 之前先查老坑**：`pnpm pitfalls <要改的文件或目录>`。
-- Node 24、Bun 1.4 固定在 `mise.toml`。`apps/server`、`apps/dispatcher`、`apps/cli` 运行在 Bun 上，它们和 `packages/{protocol,home,http,prompts,work-report,sessions,coordinator}` 的测试只跑 `bun test`，`packages/{connection,noise}` 两个都跑；装依赖一律 `pnpm add`。
+- Node 24、Bun 1.4 由 `mise.toml` 固定，装依赖只用 `pnpm add`。`apps/{server,dispatcher,cli}` 和 `packages/{protocol,home,http,prompts,work-report,perf,sessions,coordinator}` 仅跑 `bun test`，`packages/{connection,noise,test-kit}` 先 Vitest 再 `bun test`，`apps/{web,relay,e2e}` 用 Vitest。
 - 包之间直接引用 TypeScript 源码，没有构建步骤，import 路径带 `.ts` 后缀。
 - 改了 Server 的会话逻辑、Dispatcher、协议，或升级了 Claude Code、Agent SDK，plan 的验证一节要写明按 `kb/docs/verification-steps.md` 对着真实的 claude 走哪几步（用 `pnpm stack`，不用 `dev` 组）。
 - 压缩连续的 docs 提交用 `squash-docs` skill，加 `--files-pattern '(?:\.md$|^kb/)'`。
@@ -61,7 +61,7 @@ Web ──HTTP / SSE──> Server <──WS（Dispatcher 主动外连）── 
 
 ## 测试
 
-测试的规矩只写在这一节，别处不重复。测试怎么写、偶发失败怎么修，动手前读 `kb/docs/testing.md`。
+测试时机和失败处理只写在本节。写测试、修偶发失败、写 `Verified:` 尾注前读 `kb/docs/testing.md`。
 
 - **开发时**在包目录跑 `pnpm test test/<文件>`，只跑 1–3 个相关文件。
 - **收尾**在根目录跑下表的命令和 `pnpm typecheck`。命令结尾会说还要跑什么、核对什么，照做。
@@ -79,7 +79,7 @@ Web ──HTTP / SSE──> Server <──WS（Dispatcher 主动外连）── 
 
 ## 本地开发环境
 
-本地进程写在根目录的 `process-compose.yaml`，分 `dev`（真实的 Server 和 Dispatcher，启动 Issue 会运行真实的 claude）和 `storybook` 两组。端口、入口、登录、起停和日志见 `kb/docs/dev-env.md`，用之前读。
+根 `process-compose.yaml` 分 `dev`（真实 Server 和 Dispatcher，启动 Issue 会跑真实 claude）与 `storybook`。使用、起停、更新、排查前读 `kb/docs/dev-env.md`（端口、入口、登录、起停、日志）。
 
 - **agent 只用 `process-compose up -D`**：不带 `-D` 是全屏界面，会卡住会话。
 - **已经在运行就直接用**（`process-compose process list`）。自己启动的用完 `down`，原来就在运行的不要停。
@@ -115,25 +115,20 @@ Web ──HTTP / SSE──> Server <──WS（Dispatcher 主动外连）── 
 
 ## Documentation
 
-- `kb/docs/performance.md` — 查卡顿、启动慢、报错变多或生成性能报告前读。
+模块专文见各 `AGENTS.md`，跨模块另按以下场景预读。
 
-只列跨模块的，单个模块的文档列在它的 `AGENTS.md` 里。
-
+- `kb/docs/performance.md` — 查卡顿、启动慢、报错变多或生成性能报告。
 - `kb/docs/public-snapshot.md` — 新建顶层目录、根目录文件或 `scripts/` 下的文件，发公开快照，公开方案和笔记之前读。
-- `kb/docs/glossary.md` — 术语表。起名、写界面文字或文档之前读；改了枚举的取值、显示名或含义，同一个提交里改它。
+- 起名、写文案或文档前读 `kb/docs/glossary.md` 和 `landing-design/blog/FORMAT.md`。改枚举值、显示名或含义时同提交更新术语表。
 - `kb/docs/server-api.md` — 开发 Web、写 e2e 检查或调用 Server 接口之前读。
-- `kb/docs/agent-messages.md` — 改动 Server 发给 Agent 的任何文字之前读。
 - `kb/docs/session-context/index.md` — 给 Router 或 Worker 加减工具、改工具说明，决定做成常驻、按需还是命令行，或看会话的上下文花在哪之前读。
 - `kb/docs/dispatcher-protocol.md` — 开发 Dispatcher 网关、Dispatcher 或改 `packages/protocol` 之前读。
 - `kb/docs/claude-safety.md` — 修改 Claude 代理、halt 检查或暂停恢复行为之前读。
 - `kb/docs/claude-code-behavior.md` — 设计要依赖 claude 的某个行为之前，或 Claude Code、Agent SDK 升级之后读。
 - `kb/docs/server-cli.md` — 分析 Coordinator、Router 或 Thread（在 `apps/server` 用 `pnpm coordinator:inspect`）、排查一条会话里 claude 为什么这样做（`pnpm session:inspect`），导出导入 Issue、停掉会话之前读。
-- `kb/docs/dev-env.md` — 起停、更新、排查本机 dev、storybook 进程之前读。
 - `kb/docs/verification.md` — 派验证任务、写验证 brief 或做验证之前读。走查各步在 `verification-steps.md`，`pnpm stack` 在 `stack.md`。
-- `kb/docs/testing.md` — 写测试、修偶发失败、写 `Verified:` 尾注之前读。
 - `kb/docs/reliability-checklist.md` — 开发任务收尾、写 plan 的验证一节或填验证 brief 之前，按改动对一遍。修完难查的 bug，看要不要写短复盘。
 - `kb/docs/deployment.md` — 发布、回滚、排查 live，改 `deploy/`、`deploy_all.sh`，发布托管 Web 或中转，处理主机身份文件的备份或设备库之前读。
-- `kb/docs/live-browser.md` — 在 live 页面上做验证之前读。
 - `kb/docs/worktrunk.md` — 在终端里用 `wt` 接手 Vibench 建的 worktree，或设计 worktree 初始化阶段之前读。
 - `kb/known-issues.md` — 当前已知的问题和有意的简化。
 - `landing-design/AGENTS.md`、`video/AGENTS.md` — 接着做 landing page、介绍视频之前读。

@@ -9,8 +9,7 @@ export type KeyLike = Pick<
   'key' | 'code' | 'keyCode' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey' | 'isComposing'
 >;
 
-/** `navigator.platform` of a Mac, or of an iPad with a keyboard: its commands are with ⌘. */
-export const onApple = (platform: string) => /Mac|iP(hone|ad|od)/.test(platform);
+export { type HoldKey, onApple, type SwitchPress, switchOf } from '@vibench/connection/switch-keys';
 
 /** The press belongs to an input method: Safari says so by the 229 alone. */
 export const composing = (event: Pick<KeyLike, 'isComposing' | 'keyCode'>) =>
@@ -39,6 +38,9 @@ export function stepOf(event: KeyLike, mac: boolean): 1 | -1 | 0 {
 
 /** 「⌘K」 on a Mac, 「Ctrl+K」 elsewhere. */
 export const shortcutName = (key: ShortcutKey, mac: boolean) => (mac ? '⌘' : 'Ctrl+') + key.toUpperCase();
+
+/** 「Ctrl+Tab」 in the window of the App, 「⌘E」 in a browser's tab, which keeps Ctrl+Tab to itself. */
+export const switchName = (app: boolean, mac: boolean) => (app ? 'Ctrl+Tab' : mac ? '⌘E' : 'Ctrl+E');
 
 /** What moves in a list, for the line of keys under it. */
 export const stepNames = (mac: boolean) => (mac ? '↑↓ 或 Ctrl+N/P' : '↑↓');

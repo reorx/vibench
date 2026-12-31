@@ -21,6 +21,8 @@ import { usageCalls } from './fake-server/usage.ts';
 import { storageCalls } from './fake-server/storage.ts';
 import { workReportCalls } from './fake-server/work-reports.ts';
 import { appearanceCalls } from './fake-server/appearance.ts';
+import { autopilotCalls } from './fake-server/autopilot.ts';
+import { questionFeedbackCalls } from './fake-server/question-feedback.ts';
 import { notificationSettingsCalls } from './fake-server/notification-settings.ts';
 import { fakeMicrophone, notificationSoundCalls } from './fake-server/notification-sounds.ts';
 import { type FakeInstall, fakeInstall } from './fake-server/install.ts';
@@ -148,6 +150,8 @@ export class FakeServer extends Stage {
     ...claudeRuntimeCalls(this),
     ...claudeApiCalls(this),
     ...appearanceCalls(this),
+    ...autopilotCalls(this),
+    ...questionFeedbackCalls(this),
     ...notificationSettingsCalls(this),
     ...notificationSoundCalls(this),
     ...setupGuideCalls(this),

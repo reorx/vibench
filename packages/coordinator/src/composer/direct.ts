@@ -4,6 +4,7 @@ import {
   handedBackText,
   interruptRequestedText,
   questionsCancelledText,
+  userCancelledQuestionsText,
 } from '@vibench/prompts';
 import type { EntryRow } from '../schema.ts';
 import type {
@@ -12,6 +13,7 @@ import type {
   HandedBackContent,
   InterruptRequestedContent,
   QuestionsCancelledContent,
+  UserCancelledQuestionsContent,
 } from '../types.ts';
 
 // The system records of the direct-talk batch (kb/plans/coordinator/coordinator-interactions.md「数据变动」
@@ -21,6 +23,7 @@ import type {
 type DirectRecordContent =
   | { event: 'taken_over'; worker: string }
   | QuestionsCancelledContent
+  | UserCancelledQuestionsContent
   | HandedBackContent
   | InterruptRequestedContent
   | WorkerArchivedContent
@@ -31,6 +34,8 @@ export function directRecordText(entry: EntryRow): string | null {
   if (entry.kind !== 'system.event') return null;
   const content = entry.content as unknown as DirectRecordContent;
   switch (content.event) {
+    case 'user_cancelled_questions':
+      return userCancelledQuestionsText(content);
     case 'questions_cancelled':
       return questionsCancelledText(content);
     case 'worker_reactivated':

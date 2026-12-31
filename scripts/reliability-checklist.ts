@@ -72,6 +72,11 @@ export const RULES: Rule[] = [
     { path: /^apps\/server\/src\/domain\/agent-sessions\.ts$/ },
     { path: /^apps\/server\/drizzle\//, added: /\bas_replica_\w+|\bas_commands\b/ },
   ] },
+  {
+    id: 'R15',
+    title: '线上部件改了，状态数字、检查和告警没跟上',
+    triggers: [{ path: /^(?:apps\/relay\/src|landing-design\/publish\/worker|deploy\/hosted)\// }],
+  },
 ];
 
 /**

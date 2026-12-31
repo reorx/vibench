@@ -30,6 +30,25 @@ function host() {
   return { reports, state, messages: () => [...written.values()] };
 }
 
+it('搁置重试沿用原消息，快捷搁置和取消另发且不带详情草稿', async () => {
+  const { reports, state, messages } = host();
+  reports.write(C, 13, '  明天再说  ');
+  state.fault = 'lost-after';
+  expect(await reports.send(C, 13, 'shelve')).toBe(false);
+  expect(reports.get(C, 13).note).toBe('  明天再说  ');
+  state.fault = 'ok';
+  expect(await reports.send(C, 13, 'shelve')).toBe(true);
+  expect(messages()).toEqual([{ flag: 'F13', note: '  明天再说  ' }]);
+  reports.write(C, 13, '不要带走');
+  state.fault = 'lost-after';
+  await reports.send(C, 13, 'quick');
+  state.fault = 'ok';
+  await reports.send(C, 13, 42);
+  expect(state.ids).toBe(3);
+  expect(messages().map((m) => m.note)).toEqual(['  明天再说  ', '', '']);
+  expect(reports.get(C, 13).note).toBe('不要带走');
+});
+
 describe('报告 Flag 已处理', () => {
   it('附言原样发出；发成功就清空，别的 Flag 和别的 Coordinator 的附言不动', async () => {
     const { reports, messages } = host();

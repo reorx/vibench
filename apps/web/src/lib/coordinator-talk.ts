@@ -1,7 +1,7 @@
 import type { CoordinatorQuestion, Item } from './api/types.ts';
 import { openQuestions } from './coordinator-question.ts';
 import { type BlockRef, isCancelled, type ThreadEntry } from './coordinator-thread.ts';
-import { isDeputy, type WorkerView, workerSessionId } from './coordinator-view.ts';
+import { isBtw, isDeputy, type WorkerView, workerSessionId } from './coordinator-view.ts';
 import { sessionTurns } from './coordinator-work.ts';
 
 /** Session items tell us when a summary is still being written. */
@@ -109,6 +109,8 @@ export function updateOffer(previous: boolean | undefined, event: 'first' | 'sen
 
 const DEPUTY_TALK = '你在这里说的话只在这条会话里算数。要它一直照做的，写进 Guidelines';
 
+const BTW_TALK = '在这里接着问。问的和回答也会留在消息里，Coordinator 之后看得到';
+
 /**
  * `writing`: how the summary of the hand-back goes while the Worker writes it, null otherwise. It is the row's own
  * words then, so the progress is not drawn a second time.
@@ -123,6 +125,7 @@ export function takeoverRow(
   if (!writable || worker.status !== 'active') return null;
   // The Coordinator gives it no work to take over, and reads nothing of what is said there.
   if (isDeputy(worker)) return { action: null, title: DEPUTY_TALK } as const;
+  if (isBtw(worker)) return { action: null, title: BTW_TALK } as const;
   if (worker.takeover) {
     // A private receipt can arrive before the observation's talked flag.
     const marker = entries.findLast(
@@ -165,12 +168,21 @@ export function handBackOptions(name: string, working: boolean) {
 
 export const INTERRUPT_TITLE = '让它停下正在进行的这一轮。Coordinator 下一批会知道，不会因此被叫醒。';
 
+/** Its answer to a side question, broken off, is not given to the Coordinator. */
+export const interruptTitle = (worker: Partial<Pick<WorkerView, 'role'>>): string =>
+  isBtw(worker) ? '让它停下，这个问题就不再回答。Coordinator 不受影响。' : INTERRUPT_TITLE;
+
 /** The accessible name of the input in a Worker's session. */
 export function talkLabel(name: string): string {
   return `对 ${name} 说`;
 }
 
-export function talkPlaceholder(worker: Pick<WorkerView, 'name' | 'status'>): string {
+/** Words to it go without asking first, archived or not: it answers side questions, and holds no Task to come back to. */
+export const asksFirst = (worker: Pick<WorkerView, 'status'> & Partial<Pick<WorkerView, 'role'>>): boolean =>
+  worker.status === 'archived' && !isBtw(worker);
+
+export function talkPlaceholder(worker: Pick<WorkerView, 'name' | 'status'> & Partial<Pick<WorkerView, 'role'>>): string {
+  if (isBtw(worker)) return `接着问 ${worker.name}，它记得前面的问答`;
   return worker.status === 'archived' ? `${worker.name} 已归档。在这里说话会重新启用它` : talkLabel(worker.name);
 }
 

@@ -1,3 +1,4 @@
+import { configureAdvisor } from './support/advisor.ts';
 import { currentSession } from '../src/workers/sessions.ts';
 import { crdWorkerSessions } from '../src/schema.ts';
 import { updateCoordinator } from '../src/store.ts';
@@ -161,6 +162,7 @@ it('host tools split by audience and still check permissions and audit Worker wr
     ],
   });
   const id = w.create();
+  configureAdvisor(w, id);
   w.say(id, 'go');
   await w.settle();
   expect(w.call(id, 'lookup')).toEqual({ ok: true, text: 'router' });

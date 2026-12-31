@@ -17,6 +17,7 @@
   "devDependencies": {
     "@types/node": "^26.6.3",
     "@types/ws": "8.18.1",
+    "bippy": "0.5.43",
     "playwright": "^1.63.0",
     "typescript": "^7.0.2",
     "vitest": "^5.0.2"

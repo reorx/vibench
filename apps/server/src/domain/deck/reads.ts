@@ -11,6 +11,7 @@ import type {
 import { and, eq, max, sql } from 'drizzle-orm';
 import type { Db, Tx } from '../../db/client.ts';
 import { issues } from '../../db/schema.ts';
+import { lastUserAt } from '../coordinator-views.ts';
 import { projectCommentWatermarks } from '../issues/activities.ts';
 import { waitingForUserRuns } from '../issue-sessions/runs.ts';
 import { attentionRows, coordinatorRows } from './coordinator-reads.ts';
@@ -103,6 +104,7 @@ function counts(tx: Tx, now: Date, { projectId, withActivity }: DeckScopeQuery &
       projectId: c.hostTag,
       ...(withActivity && {
         createdAt: max(c.createdAt),
+        userAt: max(lastUserAt(tx)),
         createdCount: sql<number>`count(*)`,
       }),
       open: sql<number>`count(*) filter (where ${c.status}='open')`,
@@ -178,7 +180,13 @@ export function deckProjects(db: Db, now = new Date()): DeckProjectsResponse {
     const issueById = new Map(own.map((r) => [r.projectId, r]));
     const coordinatorsByProject = new Map(coordinators.map((r) => [r.projectId, r]));
     const entries = entryWatermarks(tx);
+    const order = (id: string) => {
+      const issue = issueById.get(id)?.createdAt ?? '';
+      const user = coordinatorsByProject.get(id)?.userAt ?? '';
+      return issue > user ? issue : user;
+    };
     const rows = projects
+      .sort((a, b) => order(b.id).localeCompare(order(a.id)) || a.id.localeCompare(b.id))
       .map((p) => {
         const issue = issueById.get(p.id);
         const comment = comments.get(p.id);
@@ -205,8 +213,7 @@ export function deckProjects(db: Db, now = new Date()): DeckProjectsResponse {
             .sort()
             .at(-1) ?? null;
         return { ...p, ...byId.get(p.id)!, watermark, lastActivityAt };
-      })
-      .sort((a, b) => (b.lastActivityAt ?? '').localeCompare(a.lastActivityAt ?? '') || a.id.localeCompare(b.id));
+      });
     return { scope: null, asOf, rows, totals: summary };
   });
 }

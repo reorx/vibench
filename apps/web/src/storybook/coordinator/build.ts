@@ -22,8 +22,7 @@ import type {
   TurnEndItem,
   UserMessageItem,
 } from '../../lib/api/types.ts';
-import type { CoordinatorRow } from '../../lib/coordinator-home.ts';
-import { onlyShelved } from '../../lib/coordinator-thread.ts';
+import { onlyShelved, onlyRead } from '../../lib/coordinator-thread.ts';
 import type { WorkerView } from '../../lib/coordinator-view.ts';
 import { checksInForce } from './checks.ts';
 
@@ -117,14 +116,18 @@ export function userPoints(said: CoordinatorEntryVNext, refs: CoordinatorRef[]):
 }
 
 /** The user's words with what they do with files. Shelving one with nothing said asks nothing of the Router. */
-export function userReviews(said: CoordinatorEntryVNext, review: CoordinatorMessageReview[]): CoordinatorEntryVNext {
+export function userReviews(
+  said: CoordinatorEntryVNext,
+  review: CoordinatorMessageReview[],
+  resumes = false,
+): CoordinatorEntryVNext {
   if (said.kind !== 'user.message' || review.length === 0) return said;
   const entry = {
     ...said,
     content: { ...said.content, review },
     links: [...new Set([...said.links, ...review.map(({ artifact }) => artifact)])],
   };
-  return onlyShelved(entry) ? { ...entry, expects: 'info' } : entry;
+  return onlyShelved(entry) || (onlyRead(entry) && !resumes) ? { ...entry, expects: 'info' } : entry;
 }
 
 /** The user's words replying to the message at `to`. */
@@ -264,11 +267,13 @@ export function question(n: number, words: string, fields: Partial<CoordinatorQu
 type Deputy = Pick<CoordinatorQuestion, 'deputy'>;
 
 /** The deputy has the Question now. */
-export const judging = (): Deputy => ({ deputy: { state: 'judging', why: null, sure: null, entry: null } });
+export const judging = (): Deputy => ({
+  deputy: { touches: null, missing: null, state: 'judging', why: null, sure: null, entry: null },
+});
 
 /** The deputy left it to the user; without words it came to nothing. */
 export const left = (why: string | null = null, sure: number | null = null): Deputy => ({
-  deputy: { state: 'left', why, sure, entry: null },
+  deputy: { touches: null, missing: null, state: 'left', why, sure, entry: null },
 });
 
 /** The deputy took `option`, the recommended one, as entry `entry` says. */
@@ -278,7 +283,7 @@ export const decided = (
   sure: number,
   entry: number,
 ): Deputy & Pick<CoordinatorQuestion, 'status' | 'answer' | 'answeredBy'> => ({
-  deputy: { state: 'decided', why, sure, entry },
+  deputy: { touches: null, missing: null, state: 'decided', why, sure, entry },
   status: 'answered',
   answer: { option },
   answeredBy: 'deputy',
@@ -477,6 +482,68 @@ export function workerReply(
   );
 }
 
+/** What the user asks on the side: the Router's box with `/btw`, or in the session of the Worker that answered (`via`). */
+export function userAsks(
+  seq: number,
+  at: string,
+  name: string,
+  text: string,
+  { session = null, via }: { session?: Base['inputSession']; via?: 'session' } = {},
+): CoordinatorEntryVNext {
+  return entry(
+    seq,
+    at,
+    { kind: 'user.message', content: { text, btw: true, ...(via && { via }) } },
+    { from: 'user', to: name, inputSession: session },
+  );
+}
+
+/** The turn that ends the questions at `asked`: an answer the Router reads along with its next batch, or none. */
+export function btwReply(
+  seq: number,
+  at: string,
+  name: string,
+  reply: string,
+  asked: readonly number[],
+  {
+    inBatch = null,
+    outcome = 'completed',
+    error = null,
+  }: { inBatch?: number | null; outcome?: 'completed' | 'interrupted' | 'usage_limit' | 'error'; error?: string | null } = {},
+): CoordinatorEntryVNext {
+  const said = workerReply(seq, at, name, reply, { inBatch, role: 'btw' });
+  if (said.kind !== 'worker.turn_end') return said;
+  const answered = outcome === 'completed';
+  return {
+    ...said,
+    ...(answered ? { expects: 'info' } : { to: null, expects: null }),
+    session: { id: `as_${name}`, n: 1, who: name },
+    content: { ...said.content, outcome, error, btw: { asked: asked.map((n) => `E:${n}`) } },
+  };
+}
+
+/** The record that no turn answers the questions at `asked`. */
+export function btwFailed(
+  seq: number,
+  at: string,
+  name: string,
+  asked: readonly number[],
+  reason: 'start_failed' | 'dead' | 'ended',
+  error?: string,
+): CoordinatorEntryVNext {
+  return {
+    ...systemEvent(
+      seq,
+      at,
+      { event: 'btw_failed', worker: name, asked: asked.map((n) => `E:${n}`), reason, ...(error && { error }) },
+      null,
+      [name],
+    ),
+    to: null,
+    expects: null,
+  };
+}
+
 /**
  * A Worker's write, as the Server records it: shown to the user only, between blocks. `links` has the
  * Worker's name first, then what the write touched (`ids`); `result` is the words it answered.
@@ -597,6 +664,8 @@ export function flag(n: number, title: string, fields: Partial<CoordinatorFlag> 
     impact: '',
     blocking: false,
     blockingSince: null,
+    canActSince: fields.blocking ? (fields.blockingSince ?? at) : null,
+    shelved: null,
     state: null,
     status: 'open',
     statusSince: at,
@@ -669,29 +738,6 @@ export function worker(
   };
 }
 
-/** One Coordinator as the home page lists it: open, started, nothing waiting. */
-export function coordRow(id: string, fields: Partial<CoordinatorRow> = {}): CoordinatorRow {
-  const at = fields.createdAt ?? '2026-12-03T01:00:00.000Z';
-  return {
-    id,
-    title: 'Issue 全文搜索',
-    project: 'vibench',
-    state: 'open',
-    createdAt: at,
-    lastActivityAt: at,
-    endedAt: null,
-    started: true,
-    working: 0,
-    router: { state: 'idle', reason: null },
-    attention: [],
-    attentionCount: fields.attention?.length ?? 0,
-    autopilot: false,
-    noticeMute: null,
-    deputyUnseen: null,
-    ...fields,
-  };
-}
-
 export function blockSummary(
   n: number,
   state: string,
@@ -724,6 +770,7 @@ export function summaryOf(id: string, fields: Partial<CoordinatorSummary> = {}):
     createdAt: at,
     endedAt: null,
     lastActivityAt: null,
+    lastUserAt: at,
     started: false,
     router: { state: 'idle', reason: null, since: at },
     activeWorkerCount: 0,
@@ -759,7 +806,13 @@ export function detailOf(summary: CoordinatorSummary, fields: Partial<Coordinato
       features: { notify_router: false, worker_messages: true, quota_alerts: true },
       defaults: { router: choice, default: choice },
       checks: checksInForce(null),
-      autopilot: { on: summary.autopilot, reviewMinutes: 30 },
+      autopilot: {
+        level: summary.autopilot ? 'low' : 'off',
+        by: 'schedule',
+        part: 'work',
+        next: 'off',
+        until: summary.createdAt,
+      },
     },
     status: { goal: null, summary: null, next: null, updatedAt: null },
     tasks: [],

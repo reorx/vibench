@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { VersionInfo } from '@vibench/http';
+import { createKeptDraftStore } from '../src/lib/coordinator-draft.ts';
 import { createReloadDrafts } from '../src/lib/connection/reload-drafts.ts';
 import {
   forgetReloads,
@@ -60,6 +61,21 @@ describe('刷新前的草稿交接', () => {
       description: '描述',
       extraRequirements: null,
     });
+  });
+
+  it('离开后又回来，发出的字不再交接，没人登记的草稿继续留着', () => {
+    const storage = memoryStorage();
+    const drafts = createReloadDrafts(storage);
+    let current: string | undefined = '已发送';
+    drafts.keep('message', () => current);
+    const release = drafts.keep('other', () => '另一页的草稿');
+    drafts.flush();
+    release();
+    current = undefined;
+    drafts.flush();
+    const after = createReloadDrafts(storage);
+    expect(after.take('message', asText)).toBeUndefined();
+    expect(after.take('other', asText)).toBe('另一页的草稿');
   });
 
   it('没有内容的草稿不留记录；放开的草稿不再写', () => {
@@ -145,13 +161,23 @@ describe('刷新前的草稿交接', () => {
 
   it('退出登录清掉交接的草稿', () => {
     const storage = memoryStorage();
-    const drafts = createReloadDrafts(storage);
-    drafts.keep('message:ses_a', () => '写了一半');
+    const drafts = createReloadDrafts(storage, () => true);
+    const store = createKeptDraftStore(drafts);
+    const release = drafts.keep('message:ses_a', () => '写了一半');
+    store.edit('a', '登出前');
     drafts.flush();
 
-    createReloadDrafts(storage).clear();
+    drafts.clear();
+    store.clear();
+    drafts.flush();
+    release();
+    expect(storage.held.size).toBe(0);
 
-    expect(createReloadDrafts(storage).take('message:ses_a', asText)).toBeUndefined();
+    store.edit('b', '重新登录后');
+    drafts.flush();
+    const after = createKeptDraftStore(createReloadDrafts(storage));
+    expect(after.get('a').text).toBe('');
+    expect(after.get('b').text).toBe('重新登录后');
   });
 
   it('plan 的批注草稿按批注的形状读回，别的形状不认', () => {

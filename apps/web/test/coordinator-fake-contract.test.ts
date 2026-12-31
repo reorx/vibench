@@ -1,3 +1,4 @@
+import { expectedReviewContract, reviewContract } from './support/review-contract.ts';
 import { assembleOverview } from '../src/lib/coordinator-sync.ts';
 import { describe, expect, it, vi } from 'vitest';
 import { fc } from '../../../packages/connection/test/support/property.ts';
@@ -13,7 +14,7 @@ import { myMessages } from '../src/lib/coordinator-my-messages.ts';
 import { SEARCHED_TOOLS, wordRanges } from '../src/lib/coordinator-search.ts';
 import { overviewReturned } from '../src/lib/coordinator-overview-card.ts';
 import { cardState } from '../src/lib/coordinator-recap.ts';
-import { type ThreadEntry, threadView } from '../src/lib/coordinator-thread.ts';
+import { isAside, type ThreadEntry, threadView } from '../src/lib/coordinator-thread.ts';
 import type { World } from '../src/storybook/fake-server.ts';
 import { FakeServer } from '../src/storybook/fake-server.ts';
 import { lastSaid, pageFields } from '../src/storybook/coordinator/acceptance-pages.ts';
@@ -29,6 +30,7 @@ import {
   task,
   artifact,
   blockSummary,
+  btwReply,
   flag,
   idle,
   itemsOf,
@@ -40,6 +42,7 @@ import {
   routerReply,
   systemEvent,
   userAnswers,
+  userAsks,
   userGroupAnswers,
   userMentions,
   userOverview,
@@ -51,12 +54,14 @@ import {
   worker,
   workerMessage,
   workerReply,
+  workerSubmit,
   workerWrite,
   working,
 } from '../src/storybook/coordinator/build.ts';
+import { demoBtwAnswer, demoBtwArchived } from '../src/storybook/coordinator/btw-demo.ts';
 import { freshCoordinator } from '../src/storybook/coordinator/home-demo.ts';
 import { coordinatorOf, playCoordinator } from '../src/storybook/fake-server/coordinators.ts';
-import { replyAdvance, takeQueued, type WorkDemo } from '../src/storybook/coordinator/work-demo.ts';
+import { nextSeq, replyAdvance, takeQueued, type WorkDemo } from '../src/storybook/coordinator/work-demo.ts';
 import { artifactId } from '../src/lib/coordinator-artifacts.ts';
 import { ARTIFACTS_ID, artifactsWorld } from '../src/storybook/scenes/coordinator-artifacts.ts';
 import { UNOPENED_ID, unopenedWorld } from '../src/storybook/scenes/coordinator-unopened.ts';
@@ -305,7 +310,7 @@ describe('搜索历史：真实的 searchHistory 和假 Server', () => {
         content: { ...entry.content, ...(entry.attachments && { attachments: entry.attachments }) },
       }));
     const read = (all: () => unknown[]) => {
-      const query = { from: () => query, where: () => query, orderBy: () => query, all };
+      const query = { from: () => query, where: () => query, orderBy: () => query, get: () => rows[0], all };
       return query;
     };
     const db = {
@@ -327,7 +332,7 @@ describe('搜索历史：真实的 searchHistory 和假 Server', () => {
     const deck = entries.find((entry) => entry.deckStart)?.deckStart;
     const start = deck && { seq: deck.firstSeq, userTextStart: deck.userTextStart };
     // As the Server answers (domain/coordinators.ts): what else the package tells is not in the response.
-    const { hits, totals, before } = searchHistory(db, sessions, { coordinatorId: ID, input, start });
+    const { hits, totals, before } = await searchHistory(db, sessions, { coordinatorId: ID, input, start });
     return { hits: hits.map(searchHitView), totals, before } as CoordinatorSearchResponse;
   }
 
@@ -378,7 +383,7 @@ fc.array(fc.constantFrom('文档', '文档站', '档站', 'dex', 'Index', '**', 
         ? overviewWritten(seq, AT, 1, overview, args)
         : routerCall(seq, AT, 1, tool, args, ['T1']);
   };
-  const KINDS = ['says', 'reviews', 'cancelled', 'recap', 'overview', 'mention', 'talk', 'answer', 'group', 'reply', 'end'] as const;
+  const KINDS = ['says', 'reviews', 'cancelled', 'recap', 'overview', 'mention', 'talk', 'answer', 'group', 'reply', 'end', 'asks', 'asks on'] as const;
   const entryOf = (seq: number, kind: string, said: string): ThreadEntry => {
     if (kind === 'says') return userSays(seq, AT, said);
     if (kind === 'reviews') return userReviews(userSays(seq, AT, said), [{ artifact: 'A1-1', verdict: 'lgtm' }]);
@@ -395,6 +400,9 @@ fc.array(fc.constantFrom('文档', '文档站', '档站', 'dex', 'Index', '**', 
       return userGroupAnswers(seq, AT, [{ n: 1, option: said }, { n: 2, skipped: true }, { n: 3, text: said }], null, said);
     if (kind === 'reply') return routerReply(seq, AT, 1, said);
     if (kind === 'end') return { ...workerReply(seq, AT, 'docs', said), session, turn: seq };
+    if (kind === 'asks') return userAsks(seq, AT, 'btw', `/btw ${said}`);
+    if (kind === 'asks on') return userAsks(seq, AT, 'btw', said, { via: 'session' });
+    if (kind === 'answered aside') return { ...btwReply(seq, AT, 'docs', said, [1]), session, turn: seq };
     if (kind === 'ended talk') return { ...workerReply(seq, AT, 'docs', said), session, turn: seq, expects: null };
     if (kind === 'message') return workerMessage(seq, AT, session, 1, said);
     if (kind === 'peer') return workerMessage(seq, AT, session, 1, said, { id: 'as_api', n: 1, who: 'api' });
@@ -408,7 +416,7 @@ fc.array(fc.constantFrom('文档', '文档站', '档站', 'dex', 'Index', '**', 
     ['worker', 'message_worker'] as const,
   );
   const one = fc.oneof(
-    fc.tuple(fc.constantFrom(...KINDS, 'ended talk', 'message', 'peer', 'refused', 'system'), text).map(
+    fc.tuple(fc.constantFrom(...KINDS, 'ended talk', 'answered aside', 'message', 'peer', 'refused', 'system'), text).map(
       ([kind, said]) => (seq: number) => entryOf(seq, kind, said),
     ),
     fc.tuple(tools, text).map(([[by, tool], said]) => (seq: number) => callOf(seq, by, tool, said)),
@@ -742,7 +750,6 @@ describe('请用户审阅的文件', () => {
       }),
     );
   const read = async ({ api }: FakeServer) => assembleOverview(await api.getCoordinator(ID));
-  const lgtm = (id: string): CoordinatorMessageReview => ({ artifact: id, verdict: 'lgtm' });
   const shelve = (id: string): CoordinatorMessageReview => ({ artifact: id, verdict: 'shelved' });
 
   it('任意先后的请看、撤回、意见、LGTM、搁置和取消：每个文件的状态与真实的 after 一致', async () => {
@@ -777,6 +784,7 @@ describe('请用户审阅的文件', () => {
           requestEntry: request?.entry ?? null,
           stateEntry: entry,
           dueEntry: null,
+          deputy: null,
         }));
         expect(faked).toEqual(real);
       }),
@@ -786,7 +794,7 @@ describe('请用户审阅的文件', () => {
   it('请用户看：reviews、等你处理的一条（最新版、照点名的先后）和 Worker 的状态', async () => {
     const { reviews, summary, workerStates } = await read(asked());
     const request = { entry: 1, at: AT, note: '先看 plan' };
-    const since = { entry: 1, at: AT, due: null, started: null };
+    const since = { entry: 1, at: AT, deputy: null, started: null };
     const waiting = { state: 'waiting', version: 1, request, ...since, comments: 0, reason: null };
     expect(reviews).toEqual([
       { n: 1, ...waiting },
@@ -802,59 +810,42 @@ describe('请用户审阅的文件', () => {
         ],
         note: '先看 plan',
         since: AT,
-        due: null,
       },
     ]);
     const states = workerStates.map(({ name, state }) => [name, state?.state === 'waiting_user' && state.waitingFor]);
     expect(Object.fromEntries(states)).toEqual({ planner: 'review', builder: false });
   });
 
-  it('有话等 Coordinator 的一条消息：意见和 LGTM 一起发；取消后两个文件都回到等你审阅', async () => {
-    const fake = asked();
-    const refs = [{ to: 'A2-2', text: '再短一点' }];
-    const { entry } = await fake.api.sendCoordinatorMessage(ID, '', [], { refs, review: [lgtm(PLAN)] });
-    expect(entry).toMatchObject({
-      expects: 'reply',
-      links: ['A2-2', PLAN],
-      content: { text: '', refs, review: [lgtm(PLAN)] },
+  it('和真实 HTTP 客户端走相同的审阅、取消、撤回与拒绝流程', async () => {
+    const fake = server((demo) =>
+      withWork(demo, { workers: [worker('builder', idle(AT))], artifacts: [], entries: [] }),
+    );
+    const record = coordinatorOf(fake, ID);
+    const append = (entry: ThreadEntry) => {
+      record.demo = withWork(record.demo, { entries: [...record.demo.work.entries, entry] });
+    };
+    const result = await reviewContract(fake.api, ID, {
+      async submit(name, { title, forUser, kind }) {
+        const { artifacts } = record.demo.work;
+        const entry = nextSeq(record.demo);
+        const prior = artifacts.findLast((file) => file.name === name);
+        const file = artifact(prior?.n ?? artifacts.length + 1, title, {
+          worker: 'builder',
+          name,
+          path: '/work/' + name,
+          entry,
+          forUser: forUser ?? null,
+          kind: kind ?? null,
+          version: (prior?.version ?? 0) + 1,
+        });
+        record.demo = withWork(record.demo, { artifacts: [...artifacts, file] });
+        append(workerSubmit(entry, AT, 'builder', [artifactId(file)]));
+        return artifactId(file);
+      },
+      ask: (artifacts, note) => append(asks(nextSeq(record.demo), artifacts, note)),
+      withdraw: (artifacts, reason) => append(withdraws(nextSeq(record.demo), artifacts, reason)),
     });
-    const { reviews, summary } = await read(fake);
-    expect(reviews.map(({ state, version, comments }) => [state, version, comments])).toEqual([
-      ['lgtm', 1, 0],
-      ['comments', 2, 1],
-    ]);
-    expect(summary.attention).toEqual([]);
-    await fake.api.cancelCoordinatorMessage(ID, entry.seq);
-    expect((await read(fake)).reviews.map(({ state }) => state)).toEqual(['waiting', 'waiting']);
-  });
-
-  it('只搁置、什么都没写的不叫醒 Coordinator；写了字的照常', async () => {
-    const quiet = await asked().api.sendCoordinatorMessage(ID, '', [], { review: [shelve(PLAN)] });
-    expect(quiet.entry).toMatchObject({ expects: 'info', links: [PLAN], content: { review: [shelve(PLAN)] } });
-    const said = await asked().api.sendCoordinatorMessage(ID, '下周再说', [], { review: [shelve(PLAN)] });
-    expect(said.entry.expects).toBe('reply');
-  });
-
-  it('拒绝：没请看过的、撤回的、搁置处理过的、没有的版本、写了两次的、发给 Worker 的；LGTM 可以在发过意见后再点', async () => {
-    const fake = asked([asks(1, [PLAN, 'A2-1']), withdraws(2, ['A2-1'], '不用看了')]);
-    const send = (review: CoordinatorMessageReview[], text = '') =>
-      fake.api.sendCoordinatorMessage(ID, text, [], { review });
-    for (const review of [[lgtm('A3-1')], [shelve('A3-1')], [lgtm('A2-1')]])
-      await expect(send(review)).rejects.toMatchObject({ status: 409, code: 'review_not_open' });
-    for (const [review, text, why] of [
-      [[lgtm('A1-9')], '', '指定的 Artifact 版本不存在'],
-      [[lgtm(PLAN), shelve(PLAN)], '', '一个文件只能处理一次'],
-      [[lgtm(PLAN)], '@builder 好', 'LGTM 和搁置只发给 Coordinator'],
-      [[], ' ', '不能'],
-    ] as const)
-      await expect(send([...review], text)).rejects.toMatchObject({
-        status: 400,
-        message: expect.stringContaining(why),
-      });
-    await fake.api.sendCoordinatorMessage(ID, '', [], { refs: [{ to: PLAN, text: '再短一点' }] });
-    await expect(send([shelve(PLAN)])).rejects.toMatchObject({ status: 409, code: 'review_not_open' });
-    await send([lgtm(PLAN)]);
-    expect((await read(fake)).reviews[0]).toMatchObject({ state: 'lgtm', request: { entry: 1 } });
+    expect(result).toEqual(expectedReviewContract);
   });
 
   it('撤回的写着原因；`/overview` 记下写它时在等的和搁置的，每个是最新一版', async () => {
@@ -1115,14 +1106,20 @@ it('同一份记录送给真实 coordinatorSummaries 和 FakeServer，比较个�
   // Run the Server projection itself. Only its synchronous Drizzle reads are replaced by fixture rows.
   const questions = [
     question(1, '第一题', { askedEntry: 2, status: 'cancelled' }),
-    question(2, '第二题', { askedEntry: 2, deputy: { state: 'left', why: '说不准', sure: 40, entry: null } }),
-    question(3, 'deputy 还在看', { askedEntry: 2, deputy: { state: 'judging', why: null, sure: null, entry: null } }),
+    question(2, '第二题', {
+      askedEntry: 2,
+      deputy: { touches: null, missing: null, state: 'left', why: '说不准', sure: 40, entry: null },
+    }),
+    question(3, 'deputy 还在看', {
+      askedEntry: 2,
+      deputy: { touches: null, missing: null, state: 'judging', why: null, sure: null, entry: null },
+    }),
     question(4, 'deputy 定了，还没看过', {
       ...{ askedEntry: 2, status: 'answered', answer: { option: 'a' }, answeredBy: 'deputy' },
-      deputy: { state: 'decided', why: '好改', sure: 90, entry: 3 },
+      deputy: { touches: null, missing: null, state: 'decided', why: '好改', sure: 90, entry: 3 },
     }),
   ];
-  const flags = Array.from({ length: 24 }, (_, n) => flag(n + 1, '等待', { blocking: true }));
+  const flags = Array.from({ length: 24 }, (_, n) => flag(n + 1, '等待', { blocking: n !== 0, canActSince: AT }));
   const fake = server((demo) => withWork(oneTurn(demo), { flags, questions }));
   const record = coordinatorOf(fake, ID);
   const { work } = record.demo;
@@ -1130,14 +1127,14 @@ it('同一份记录送给真实 coordinatorSummaries 和 FakeServer，比较个�
   record.settledReply = settledReply;
   record.readSeq = 1;
   record.deputySeenSeq = 2;
-  record.autopilot = { on: true, reviewMinutes: 30 };
+  record.autopilot = { level: 'low', until: AT, by: 'user', next: 'off', part: 'work' };
   record.noticeMute = { until: AT, since: AT };
   const row = {
     ...record,
     hostTag: record.projectId,
     status: work.life.state,
     endedAt: null,
-    autopilotSince: AT,
+    autopilotLevel: 'low',
     title: work.title,
     routerState: work.router.state,
     routerReason: work.router.reason,
@@ -1161,9 +1158,9 @@ it('同一份记录送给真实 coordinatorSummaries 和 FakeServer，比较个�
     orderBy: () => db,
     limit: () => db,
     all: () => {
-      if ('started' in selected) return [{ id: ID, at: AT, started: 1 }];
+      if ('started' in selected) return [{ id: ID, at: AT, lastUserAt: AT, started: 1 }];
       if ('unseen' in selected) return [{ id: ID, unseen: 1 }];
-      if ('blockingSince' in selected) return flags.map((f) => ({ ...f, coordinatorId: ID }));
+      if ('canActSince' in selected) return flags.map((f) => ({ ...f, coordinatorId: ID }));
       if ('version' in selected) return [];
       return questions.map((q) => ({ ...q, coordinatorId: ID, since: q.createdAt }));
     },
@@ -1407,6 +1404,36 @@ describe('Question', () => {
       ],
     });
   };
+
+  it('用户取消与真实命令对照：同组校验、冲突、取消者、顺序和原因', async () => {
+    const { bareDb } = await load('packages/coordinator/test/support/bare-db.ts');
+    const { crdQuestions, crdNotices } = await load('packages/coordinator/src/schema.ts');
+    const { cancelOpenQuestions } = await load('packages/coordinator/src/components/questions.ts');
+    const fake = server(grouped);
+    const { work, now } = coordinatorOf(fake, ID).demo;
+    const db = bareDb(crdQuestions, crdNotices);
+    db.insert(crdQuestions)
+      .values(work.questions.map((q) => ({ ...q, coordinatorId: ID })))
+      .run();
+    const reason = '  演示结束\n ';
+    const real = (numbers: number[]) => cancelOpenQuestions(db, ID, 2, numbers, reason, now.toISOString());
+    const send = (numbers: number[]) => fake.api.cancelCoordinatorQuestions(ID, 2, { numbers, reason });
+    for (const numbers of [[2, 1], [2, 4], [2, 2], []]) {
+      expect(() => real(numbers)).toThrow();
+      await expect(send(numbers)).rejects.toMatchObject({ status: numbers.includes(1) ? 409 : 400 });
+    }
+    const actual = await send([3, 2]);
+    expect(actual.entry.links).toEqual(real([3, 2]));
+    const rows = db.select().from(crdQuestions).all().slice(0, 3);
+    expect(actual.questions).toMatchObject(
+      rows.map(({ n, status, cancelledBy, cancelReason }: (typeof actual.questions)[number]) => ({
+        n,
+        status,
+        cancelledBy,
+        cancelReason,
+      })),
+    );
+  });
 
   it('按组的读取：发出的时间、提交和整组补充，真实的 questionGroup 和假 Server 一样', async () => {
     const fake = server((demo) => {
@@ -1959,28 +1986,36 @@ describe('Router 的模式和换会话（10a）', () => {
   });
 
   // Same rules as the Server's PATCH and packages/coordinator's setAutopilot (apps/server/test/coordinator-autopilot.test.ts).
-  it('autopilot 的开关和等待时间：只改写了的那一项，不记进 Thread；End 时关掉，时间留着', async () => {
+  it('autopilot 档位和时长，End 时关掉', async () => {
     const { api } = server();
     const held = async () => {
       const { meta, summary } = assembleOverview(await api.getCoordinator(ID));
       return { ...meta.autopilot, row: summary.autopilot };
     };
     const { lastSeq } = await api.getCoordinatorThread(ID);
-    expect(await held()).toEqual({ on: false, reviewMinutes: 30, row: false });
-    expect((await api.updateCoordinator(ID, { autopilot: { on: true } })).meta.autopilot).toEqual({
-      on: true,
-      reviewMinutes: 30,
-    });
-    await api.updateCoordinator(ID, { autopilot: { reviewMinutes: null } });
-    expect(await held()).toEqual({ on: true, reviewMinutes: null, row: true });
-    for (const autopilot of [{}, { on: 'on' }, { reviewMinutes: 0 }, { reviewMinutes: 1_441 }, { reviewMinutes: 1.5 }])
+    expect(await held()).toMatchObject({ level: 'off', row: false });
+    await api.updateCoordinator(ID, { autopilot: { level: 'high', minutes: 30 } });
+    expect(await held()).toMatchObject({ level: 'high', by: 'user', row: true });
+    await api.updateCoordinator(ID, { autopilot: { follow: true } });
+    expect(await held()).toMatchObject({ level: 'off', row: false });
+    await api.updateCoordinator(ID, { autopilot: { level: 'low' } });
+    for (const autopilot of [{}, { on: true }, { reviewMinutes: 30 }, { level: 'low', minutes: 10 }, { follow: false }])
       await expect(api.updateCoordinator(ID, { autopilot } as never)).rejects.toMatchObject({ status: 400 });
-    expect((await api.getCoordinatorThread(ID)).lastSeq).toBe(lastSeq);
+    // The Thread says each time it goes to another level, and only then.
+    const { entries } = await api.getCoordinatorThread(ID);
+    const switched = entries.flatMap(({ seq, kind, content }) =>
+      seq > (lastSeq ?? 0) && kind === 'system.event' && content.event === 'autopilot_switched' ? [[content.level, content.by]] : [],
+    );
+    expect(switched).toEqual([
+      ['high', 'user'],
+      ['off', 'schedule'],
+      ['low', 'user'],
+    ]);
     await api.endCoordinator(ID);
-    expect(await held()).toEqual({ on: false, reviewMinutes: null, row: false });
-    await expect(api.updateCoordinator(ID, { autopilot: { on: true } })).rejects.toMatchObject({ status: 409 });
+    expect(await held()).toMatchObject({ level: 'off', row: false });
+    await expect(api.updateCoordinator(ID, { autopilot: { level: 'mid' } })).rejects.toMatchObject({ status: 409 });
     await api.reopenCoordinator(ID);
-    expect(await held()).toEqual({ on: false, reviewMinutes: null, row: false });
+    expect(await held()).toMatchObject({ level: 'off', row: false });
   });
 
   // Same rules as packages/coordinator's setNoticeMute (its test/notice-mute.test.ts and apps/server's of that name).
@@ -2363,6 +2398,81 @@ describe('Router 的模式和换会话（10a）', () => {
 });
 
 // The Server's samples: apps/server/test/coordinator-worker-actions.test.ts (API 98).
+describe('顺便问（/btw）', () => {
+  const text = '/btw 端口是多少？';
+  const overview = async (api: FakeServer['api']) => assembleOverview(await api.getCoordinator(ID));
+
+  it('新开一个只读 Worker 去答，Router 不动；答完一条带着问题的编号，不算排着的消息', async () => {
+    const fake = server(oneTurn);
+    const before = (await overview(fake.api)).router;
+    const model = { agent: 'codex', model: 'gpt-6.1-sol', effort: 'high' } as const;
+    const { entry } = await fake.api.sendCoordinatorMessage(ID, text, [], { model, sendId: 'one' });
+    expect(entry).toMatchObject({ kind: 'user.message', to: 'btw', expects: null, content: { text, btw: true } });
+    const asked = await overview(fake.api);
+    expect(asked.router).toEqual(before);
+    expect(asked.workers).toMatchObject([{ name: 'btw', role: 'btw', status: 'active', readOnly: true, ...model }]);
+    expect(asked.summary).toMatchObject({ activeWorkerCount: 0, workingWorkerCount: 0 });
+    playCoordinator(fake, ID, (demo) => demoBtwAnswer(demo, 'btw', '4630'));
+    const { entries } = await fake.api.getCoordinatorThread(ID);
+    expect(entries.at(-1)).toMatchObject({
+      kind: 'worker.turn_end',
+      from: 'btw',
+      to: 'router',
+      expects: 'info',
+      content: { reply: '4630', btw: { asked: [`E:${entry.seq}`] } },
+    });
+    expect((await overview(fake.api)).router.pending.count).toBe(0);
+  });
+
+  it('同时问的各开一个；空的、指名的和别的话带模型的退回；不能接管，在 Thread 里 @ 它不算对它说', async () => {
+    const { api } = server(oneTurn);
+    expect((await api.sendCoordinatorMessage(ID, text)).entry.to).toBe('btw');
+    expect((await api.sendCoordinatorMessage(ID, text.replace('btw', 'BTW'))).entry.to).toBe('btw-2');
+    const invalid = { status: 400, code: 'invalid_message' };
+    await expect(api.sendCoordinatorMessage(ID, '/btw  \n')).rejects.toMatchObject(invalid);
+    await expect(api.sendCoordinatorMessage(ID, text, [], { to: 'btw' })).rejects.toMatchObject(invalid);
+    const model = { agent: 'claude', model: 'claude-sonnet-5-6', effort: null } as const;
+    await expect(api.sendCoordinatorMessage(ID, '做一件事', [], { model })).rejects.toMatchObject(invalid);
+    const kept = { status: 409, code: 'coordinator_retry_refused' };
+    await expect(api.takeOverCoordinatorWorker(ID, 'btw')).rejects.toMatchObject(kept);
+    expect((await api.sendCoordinatorMessage(ID, '@btw 接着说')).entry.to).toBe('router');
+  });
+
+  it('接着问：归档的不用确认就启用，不记启用；再答一条只带后面的问题', async () => {
+    const fake = server(oneTurn);
+    await fake.api.sendCoordinatorMessage(ID, text);
+    playCoordinator(fake, ID, (demo) => demoBtwArchived(demoBtwAnswer(demo, 'btw', '4630'), 'btw'));
+    const further = await fake.api.sendCoordinatorMessage(ID, '哪天改的？', [], {
+      to: 'btw',
+      via: 'session',
+      takenOver: false,
+    });
+    expect(further.entry).toMatchObject({ to: 'btw', expects: null, content: { text: '哪天改的？', btw: true, via: 'session' } });
+    expect((await overview(fake.api)).workers).toMatchObject([{ name: 'btw', status: 'active' }]);
+    playCoordinator(fake, ID, (demo) => demoBtwAnswer(demo, 'btw', '昨天'));
+    const { entries } = await fake.api.getCoordinatorThread(ID);
+    expect(entries.at(-1)).toMatchObject({ content: { btw: { asked: [`E:${further.entry.seq}`] } } });
+    expect(entries.some((entry) => entry.kind === 'system.event')).toBe(false);
+  });
+
+  it('打断、归档和结束：没答的不给 Router，结束和归档记 ended', async () => {
+    const fake = server(oneTurn);
+    for (let n = 0; n < 3; n++) await fake.api.sendCoordinatorMessage(ID, text);
+    await fake.api.interruptCoordinatorWorker(ID, 'btw');
+    await fake.api.archiveCoordinatorWorker(ID, 'btw-2');
+    await fake.api.endCoordinator(ID);
+    const { entries } = await fake.api.getCoordinatorThread(ID);
+    const left = entries.filter(isAside);
+    expect(left).toMatchObject([
+      { kind: 'worker.turn_end', from: 'btw', to: null, expects: null, content: { outcome: 'interrupted' } },
+      { kind: 'system.event', to: null, content: { event: 'btw_failed', worker: 'btw-2', reason: 'ended' } },
+      { kind: 'system.event', to: null, content: { event: 'btw_failed', worker: 'btw-3', reason: 'ended' } },
+    ]);
+    expect((await overview(fake.api)).workers.every(({ status }) => status === 'archived')).toBe(true);
+  });
+});
+
+// Same cases as the Server's coordinator-recovery-api tests.
 describe('直通、直接谈、交回和打断（API 98）', () => {
   const talkWorld =
     (fields: Parameters<typeof worker>[2] = {}) =>

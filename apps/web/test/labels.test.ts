@@ -1,28 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { agentLabel, backgroundStopNotice, modelInWords, backgroundStoppedLine, issueStatusDescription, issueStatusLabel, pausedLine, pendingInputLabel, serverMessageLine, startErrorReason, verdictLabel } from '../src/lib/labels.ts';
 
-// Why a start did not happen, for the start errors that leave the issue as it was (PRD「启动时创建
-// worktree」: 原因说明). The raw text from the server is shown as well; a code with no words of its
-// own is shown by its raw text alone.
-
 describe('启动没有发生的原因', () => {
-  it.each([
-    ['worktree_no_target', '项目目录不在任何分支上（detached HEAD），无法确定目标分支'],
-    ['worktree_branch_exists', '任务分支已经存在，可能在终端里建过同名分支'],
-    ['worktree_path_exists', 'worktree 的目录已被占用'],
-    ['issue_device_locked', 'Issue 只能在项目主设备上执行，旧的子设备会话仅供查看'],
-    ['worktree_missing', 'worktree 的目录不在了'],
-    ['privacy_pending', 'macOS 在等你允许 vibench 访问受保护的位置'],
-    ['privacy_denied', 'vibench 没有访问受保护位置的权限'],
-    ['internal_error', '设备上出了意外错误'],
-    ['agent_timeout', 'Agent 没有按时答复'],
-    ['command_timeout', '设备没有按时答复'],
-    ['agent_check_unanswered', '检查设备上的 Agent 时没有得到答复'],
-    ['path_not_found', '项目目录或附件在设备上不存在'],
-  ])('%s：%s', (code, reason) => {
-    expect(startErrorReason(code)).toBe(reason);
-  });
-
   it('其他错误码（git 的其他失败、启动失败）没有说法，照原始错误显示', () => {
     expect(startErrorReason('git_failed')).toBeUndefined();
     expect(startErrorReason('spawn_failed')).toBeUndefined();

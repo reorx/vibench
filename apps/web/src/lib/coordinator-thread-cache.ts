@@ -16,7 +16,7 @@ import { replaceEqualDeep } from '@tanstack/react-query';
 //   is covered does S move, and only to T. A higher `stableSeq` seen on the way is the next round's
 //   target, never this one's.
 // - What a round needs is fixed when it starts (past S in each segment, the tail on to L) and only
-//   grows: a range read during it within L joins it, a new tail elsewhere takes none of it back. A
+//   grows until reclamation: a range read during it within L joins it, a new tail elsewhere takes none of it back. A
 //   round started with nothing loaded (the detail came back before the first latest page) asks for
 //   the latest page first and cannot end before one lands.
 // - An entry's placement comes from its newest copy, its content from the newest full copy read, in
@@ -412,4 +412,136 @@ function addSegment(segments: readonly Segment[], [from, to]: SeqRange, tail: bo
   // A read that is neither the end nor touches anything loaded, and holds nothing, adds no segment.
   if (joined.from <= joined.to || joined.tail) out.push(joined);
   return out.sort((a, b) => a.from - b.from);
+}
+
+export const RECLAIM_OVER = 200;
+export const THREAD_PAGE = 50;
+
+export interface InView {
+  from: number;
+  to: number;
+  atEnd: boolean;
+  /** The end when the reader stopped following new entries. */
+  leftAt: number;
+}
+
+interface Retention {
+  open: boolean;
+  queued?: readonly number[];
+  over?: number;
+  latest?: number;
+  above?: number;
+  below?: number;
+}
+
+/** Restrict verification to the same ranges as the entries. Still owe any unread extension of the tail. */
+function retain<E extends ThreadEntryLike, B extends ThreadBlockLike>(
+  cache: ThreadCache<E, B>,
+  segments: Segment[],
+  reset = false,
+): ThreadCache<E, B> {
+  const end = cache.segments.at(-1)?.to ?? 0;
+  const entries = new Map(
+    [...cache.entries].filter(([seq]) => seq > end || segments.some(({ from, to }) => seq >= from && seq <= to)),
+  );
+  const clip = (ranges: readonly SeqRange[], through = 0) =>
+    segments.flatMap((segment) =>
+      ranges.flatMap(([lo, hi]): SeqRange[] => {
+        const from = Math.max(segment.from, lo);
+        const to = Math.min(hi, segment.tail ? Math.max(through, segment.to) : segment.to);
+        return from <= to ? [[from, to]] : [];
+      }),
+    );
+  const round = reset ? null : cache.round;
+  return settle({
+    ...cache,
+    entries,
+    segments,
+    doubt: clip(cache.doubt),
+    round: round && { ...round, owed: clip(round.owed, round.last), covered: clip(round.covered) },
+  });
+}
+
+/** Old stretches can be dropped independently. Pending messages only pin their span in each stretch. */
+function queuedSpan(segment: Segment, queued: readonly number[]): SeqRange | undefined {
+  let from = Infinity;
+  let to = 0;
+  for (const seq of queued) {
+    if (seq < segment.from || seq > segment.to) continue;
+    from = Math.min(from, seq);
+    to = Math.max(to, seq);
+  }
+  return from <= to ? [from, to] : undefined;
+}
+
+/** A visible gap pins both sides. Never turn the missing entries between them into coverage. */
+function readingRanges(
+  segments: readonly Segment[],
+  view: InView | undefined,
+  open: boolean,
+  above: number,
+  below: number,
+): Segment[] {
+  if (!view || view.atEnd) return [];
+  const through = Math.max(view.to + below, open ? view.leftAt : 0);
+  return segments
+    .filter((segment) => segment.from <= view.to && segment.to >= view.from)
+    .map((segment) => ({
+      from: open ? segment.from : Math.max(segment.from, view.from - above),
+      to: Math.min(segment.to, through),
+      tail: false,
+    }));
+}
+
+/** History in the stretches being read stays until the reader moves on or leaves. */
+export function keepAround<E extends ThreadEntryLike, B extends ThreadBlockLike>(
+  cache: ThreadCache<E, B>,
+  view: InView | undefined,
+  { open, queued = [], over = RECLAIM_OVER, latest = THREAD_PAGE, above = 25, below = THREAD_PAGE }: Retention,
+): ThreadCache<E, B> {
+  const tail = cache.segments.find((segment) => segment.tail);
+  if (!tail || tail.to < tail.from) return cache;
+  const reading = view && !view.atEnd;
+  const read = readingRanges(cache.segments, view, open, above, below);
+  if (reading && !read.length && open) return cache;
+  const through = reading ? Math.max(view.to + below, view.leftAt) : 0;
+  if (open) {
+    if (reading && tail.to - Math.max(tail.from - 1, through) <= over) return cache;
+    if (!reading && cache.entries.size <= over) return cache;
+  }
+  const queuedFrom = queuedSpan(tail, queued)?.[0] ?? Infinity;
+  const from = Math.max(
+    tail.from,
+    Math.min(tail.to - latest + 1, queuedFrom, !reading && view ? view.from - above : Infinity),
+  );
+  let segments: Segment[] = [{ from, to: tail.to, tail: true }];
+  for (const range of read) segments = addSegment(segments, [range.from, range.to], false);
+  // A queued input can predate an existing hole. Never pretend the hole has been read.
+  for (const segment of cache.segments) {
+    if (segment.tail) continue;
+    const span = queuedSpan(segment, queued);
+    if (span) segments = addSegment(segments, span, false);
+  }
+  if (
+    segments.length === cache.segments.length &&
+    segments.every(({ from, to }, index) => cache.segments[index]!.from === from && cache.segments[index]!.to === to)
+  )
+    return cache;
+  return retain(cache, segments);
+}
+
+/** The next latest page replaces a distant tail atomically. Keep the reader's history and queued inputs. */
+export function letGoOfTail<E extends ThreadEntryLike, B extends ThreadBlockLike>(
+  cache: ThreadCache<E, B>,
+  view: InView | undefined,
+  open: boolean,
+  queued: readonly number[] = [],
+): ThreadCache<E, B> {
+  if (!cache.segments.some((segment) => segment.tail)) return cache;
+  let kept = readingRanges(cache.segments, view, open, 25, THREAD_PAGE);
+  for (const segment of cache.segments) {
+    const span = queuedSpan(segment, queued);
+    if (span) kept = addSegment(kept, span, false);
+  }
+  return retain(cache, kept, true);
 }

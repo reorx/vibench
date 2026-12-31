@@ -1,9 +1,15 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { annotationDrafts, sendReview } from '@/app/runtime.ts';
 import type { CoordinatorArtifact, CoordinatorAttachment, CoordinatorReview } from '@/lib/api/types.ts';
-import type { AnnotationDraft, Going, Verdict } from '@/lib/coordinator-annotations.ts';
+import {
+  type AnnotationDraft,
+  type Going,
+  type Verdict,
+  instantReview,
+  isHandled,
+} from '@/lib/coordinator-annotations.ts';
 import { artifactId, newerThan, versionsOf } from '@/lib/coordinator-artifacts.ts';
-import { annotationFailure, reviewNotOpen } from '@/lib/coordinator-error.ts';
+import { annotationFailure, readFailure, type ReadRefusal, reviewNotOpen } from '@/lib/coordinator-error.ts';
 import {
   dealtWords,
   type GroupTitle,
@@ -11,6 +17,8 @@ import {
   type KindLine,
   kindLine,
   liveDraft,
+  nextStep,
+  type NextStep,
   nextUndone,
   notOpenWords,
   pressGuard,
@@ -18,6 +26,7 @@ import {
   type ReviewPile,
   type ReviewStanding,
   reviewActions,
+  reviewedKind,
   reviewOf,
   reviewPile,
   reviewStanding,
@@ -35,6 +44,7 @@ export interface ReviewContext extends Omit<ViewerRow, 'files'> {
 /** One file of the row, as the version it has there. */
 export interface ReviewTab {
   artifact: CoordinatorArtifact;
+  reviewedKind: CoordinatorArtifact['kind'];
   review: CoordinatorReview | null;
   draft: AnnotationDraft;
   /** Where it stands, once nothing done with it is unsent. */
@@ -47,6 +57,9 @@ export interface ReviewTab {
 export interface Reviewing {
   review: CoordinatorReview | null;
   actions: ReviewActions;
+  result: boolean;
+  step: NextStep;
+  read: () => void;
   standing: ReviewStanding;
   /** What the file is to the user, and whether that is done; null for a file without a kind. */
   kind: KindLine | null;
@@ -82,7 +95,6 @@ export interface Reviewing {
   /** Not to leave after all. */
   stay: () => void;
 }
-
 
 /** Draws again as the drafts of these versions change. */
 function useDraftsOf(id: string, artifacts: readonly string[]): void {
@@ -151,9 +163,25 @@ export function useReviewing({
   const draft = (artifact: string) => annotationDrafts.get(id, artifact);
   const pileOf = (reviews: readonly CoordinatorReview[]) => reviewPile({ group, shown: shown!, reviews, list, draft });
 
+  // A result may still have a decision saved by an older Web. Preserve the shelving note
+  // as an editable comment before any editor or send operation reads the raw draft.
+  useEffect(() => {
+    for (const file of group) {
+      if (file.kind !== 'result') continue;
+      const key = artifactId(file);
+      const old = draft(key);
+      if (!old.verdict || old.sending) continue;
+      const clean = liveDraft(old, file, { reviews, list });
+      annotationDrafts.decide(id, key, null);
+      if (clean.words !== old.words) annotationDrafts.write(id, key, clean.words);
+    }
+  }, [id, group]);
+
   const [flash, setFlash] = useState<{ on: string; words: string } | null>(null);
   /** The versions of a message that was refused for one of them. */
   const [refused, setRefused] = useState<readonly string[] | null>(null);
+  const [reading, setReading] = useState(false);
+  const [readError, setReadError] = useState<ReadRefusal | null>(null);
   const [said, setSaid] = useState('');
   const [way, setWay] = useState<Reviewing['way']>(null);
   const [leaving, setLeaving] = useState(false);
@@ -167,6 +195,7 @@ export function useReviewing({
   }, []);
   const quiet = () => {
     setFlash(null);
+    setReadError(null);
     setRefused(null);
     setSaid('');
   };
@@ -205,7 +234,8 @@ export function useReviewing({
           annotationDrafts.decide(id, artifactId(older), null);
     setSettled(over);
     // Closed, or another file taken up, while it went.
-    if (!mounted.current || !shown || !sent.going.some(({ artifact }) => group.some(({ n }) => n === artifact.n))) return;
+    if (!mounted.current || !shown || !sent.going.some(({ artifact }) => group.some(({ n }) => n === artifact.n)))
+      return;
     const after = settle(before, over);
     const waits = (file: CoordinatorArtifact) => together && reviewOf(file, after)?.state === 'waiting';
     const undone = group.filter(waits).length;
@@ -219,12 +249,43 @@ export function useReviewing({
     say(group[next]!);
   });
 
+  // Use the latest group and drafts when the reply arrives. A newer request or a different tab wins.
+  const readDone = useStable(
+    (file: CoordinatorArtifact, was: CoordinatorReview, entry: { seq: number; at: string }) => {
+      if (!mounted.current || !shown || artifactId(shown) !== artifactId(file)) return;
+      const current = reviewOf(file, reviews);
+      if (!current || current.entry > entry.seq || newerThan(file, list)) return;
+      const over = new Map(settled);
+      if (current.entry === was.entry) {
+        const now: CoordinatorReview = {
+          ...was,
+          state: 'read',
+          version: file.version,
+          entry: entry.seq,
+          at: entry.at,
+          comments: 0,
+        };
+        over.set(file.n, { was: current, now });
+        setSettled(over);
+      }
+      const left = pileOf(settle(context.reviews, over));
+      const next = together ? nextUndone(left, group, shown) : null;
+      if (next !== null) {
+        setSaid(`${artifactId(file)} 已读，正在看 ${artifactId(group[next]!)}`);
+        move(next, 'next');
+      } else if (!left.going.length && !left.later.length) onClose();
+    },
+  );
+
   if (!shown) return null;
   const key = artifactId(shown);
   const live = (artifact: CoordinatorArtifact) => liveDraft(draft(artifactId(artifact)), artifact, { reviews, list });
   const own = live(shown);
   const pile = pileOf(reviews);
-  const sending = pile.going.some(({ draft }) => draft.sending);
+  const review = reviewOf(shown, reviews);
+  const actions = reviewActions(shown, { reviews, list });
+  const step = nextStep({ pile, actions, review, reviews, shown, tasks, ended });
+  const sending = reading || pile.going.some(({ draft }) => draft.sending);
   const withdrawn = refused?.filter((artifact) => {
     const file = pileFile(artifact, list);
     return file !== undefined && reviewOf(file, reviews)?.state === 'withdrawn';
@@ -236,6 +297,21 @@ export function useReviewing({
     quiet();
     annotationDrafts.decide(id, key, verdict, why);
   };
+  const read = async () => {
+    if (!review || step.act !== 'read' || sending || guard.holds() || !keep()) return;
+    quiet();
+    setReading(true);
+    await new Promise<void>(afterShots);
+    // An editor still open may just have saved a comment.
+    if (!isHandled(live(shown))) {
+      await sendReview(id, instantReview(key, 'read')).then(
+        (entry) => readDone(shown, review, entry),
+        (error: unknown) => setReadError({ key, error }),
+      );
+    }
+    setReading(false);
+  };
+  const readMessage = readError?.key === key ? readFailure(readError, list) : null;
   const send = async () => {
     if (ended || !keep()) return;
     await new Promise<void>(afterShots);
@@ -261,8 +337,11 @@ export function useReviewing({
     if (await annotationDrafts.send(id, going, deliver, { failed })) onward(now, seq);
   };
   return {
-    review: reviewOf(shown, reviews),
-    actions: reviewActions(shown, { reviews, list }),
+    review,
+    actions,
+    result: shown.kind === 'result',
+    step,
+    read: () => void read(),
     standing: reviewStanding({ shown, reviews, list, tasks, now, draft, ended }),
     kind: kindLine(shown, { reviews, list, ended, now }),
     draft: own,
@@ -270,19 +349,24 @@ export function useReviewing({
     asked: name === undefined && question === undefined,
     tabs:
       group.length > 1
-        ? group.map((artifact, at) => ({
-            artifact,
-            review: reviewOf(artifact, reviews),
-            draft: live(artifact),
-            words: tabWords(reviewOf(artifact, reviews), artifact, latest(artifact)),
-            waits: reviewOf(artifact, reviews)?.state === 'waiting' && !newerThan(artifact, list),
-            shown: at === index,
-          }))
+        ? group.map((artifact, at) => {
+            const review = reviewOf(artifact, reviews);
+            const kind = reviewedKind(review, artifact, list);
+            return {
+              artifact,
+              review,
+              reviewedKind: kind,
+              draft: live(artifact),
+              words: tabWords(review, artifact, latest(artifact), kind),
+              waits: review?.state === 'waiting' && !newerThan(artifact, list),
+              shown: at === index,
+            };
+          })
         : null,
     pile,
     flash: flashed?.words ?? null,
     sending,
-    failure: refused ? notOpenWords(withdrawn!, refused.length) : (failed ?? null),
+    failure: readMessage ?? (refused ? notOpenWords(withdrawn!, refused.length) : (failed ?? null)),
     said,
     way,
     lgtm: () => {

@@ -23,7 +23,7 @@ tags:
 | 层 | 是谁 | 自己的东西 |
 |---|---|---|
 | 控制层 | Router | Thread、送达、agent loop |
-| 工作层 | Worker（含 `advisor` role） | role、对话记录 |
+| 工作层 | Worker | role、对话记录 |
 
 Router 是用户的入口和全局的序点，流程、数据、接口自成一层，在 Worker 之上。两层只有执行的底座相同：一条 harness 会话。两层共用的数据是六个 component：Status、Tasks、Decisions、Flags、Questions、Artifacts。
 

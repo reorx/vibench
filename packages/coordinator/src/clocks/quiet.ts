@@ -8,7 +8,7 @@ import { artifactId } from '../components/artifacts.ts';
 import { latestVersion, reviewRequests, shelvedReviews } from '../components/reviews.ts';
 import { appendEntry, pendingForRouter } from '../control/thread.ts';
 import type { Tx } from '../host.ts';
-import { holdsUp } from '../components/flags.ts';
+import { holdsUp, waitsForUser } from '../components/flags.ts';
 import { readWorkers } from '../reads.ts';
 import { crdEntries, crdFlags, crdQuestions, crdReminders } from '../schema.ts';
 import { clearQuiet, lastEntrySeq, setQuiet } from '../store.ts';
@@ -160,7 +160,7 @@ export function quietClock(ctx: Ctx, tx: Tx, coordinatorId: string, now: string,
     tx
       .select({ n: crdFlags.n })
       .from(crdFlags)
-      .where(and(eq(crdFlags.coordinatorId, coordinatorId), holdsUp()))
+      .where(and(eq(crdFlags.coordinatorId, coordinatorId), holdsUp(), waitsForUser()))
       .limit(1)
       .get() !== undefined;
   const balls = ballOf({
@@ -186,8 +186,20 @@ export function quietClock(ctx: Ctx, tx: Tx, coordinatorId: string, now: string,
   }
   // 4. Nowhere. A file the user shelved may stay so for weeks: the Router is told once in the spell, not again (K7).
   const shelved = shelvedReviews(tx, coordinatorId);
+  const pending = new Set(tasks.map((task) => 'T' + task.n));
+  const flags = tx
+    .select({ n: crdFlags.n, links: crdFlags.links, shelf: crdFlags.shelvedEntry })
+    .from(crdFlags)
+    .where(and(eq(crdFlags.coordinatorId, coordinatorId), holdsUp(), sql`${crdFlags.reportedEntry} is null`))
+    .orderBy(crdFlags.n)
+    .all()
+    .flatMap(({ n, links, shelf }) => {
+      const tasks = links.filter((ref) => pending.has(ref));
+      return tasks.length ? [{ id: 'F' + n, tasks, shelved: shelf !== null }] : [];
+    });
   if (quietNextAt === null) {
-    if (quietCount > 0 && shelved.length) return;
+    const allHeld = new Set(flags.flatMap((f) => f.tasks)).size === pending.size;
+    if (quietCount > 0 && (shelved.length || allHeld)) return;
     const span = Math.min(ctx.limits.quietMs * 2 ** quietCount, ctx.limits.backoffCapMs);
     setQuiet(tx, coordinatorId, {
       quietNextAt: new Date(Date.parse(now) + span).toISOString(),
@@ -202,6 +214,7 @@ export function quietClock(ctx: Ctx, tx: Tx, coordinatorId: string, now: string,
     count: quietCount + 1,
     tasks: tasks.map((task) => ({ id: 'T' + task.n, status: task.status })),
     workers: workers.map((w) => ({ name: w.name, state: w.state?.state ?? 'unknown' })),
+    ...(flags.length && { flags }),
     ...(shelved.length && {
       shelved: shelved.map(({ n, version }) => {
         const task = about(latestVersion(tx, coordinatorId, n))?.task ?? null;

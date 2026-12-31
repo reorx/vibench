@@ -18,6 +18,8 @@ function numbers(v: unknown, count = 3) {
 function valid(row: unknown): row is PerfRecord {
   if (!object(row) || !string(row.v) || !number(row.at)) return false;
   if (row.kind === 'sql') return values(row.text, string);
+  if (row.kind === 'stallHit')
+    return row.source === 'server' && typeof row.ms === 'number' && row.ms >= 400 && row.ms < 1000;
   if (row.kind === 'minute') {
     return (
       values(row.work, (v) => numbers(v)) &&
@@ -46,6 +48,7 @@ function valid(row: unknown): row is PerfRecord {
     );
   }
   if (
+    ((row.clock !== undefined || row.mono !== undefined) && !(string(row.clock) && number(row.mono))) ||
     !number(row.ms) ||
     !Array.isArray(row.sql) ||
     !row.sql.every((q) => Array.isArray(q) && string(q[0]) && numbers(q.slice(1)))

@@ -36,6 +36,7 @@ export function deviceCalls(
   | 'checkDevicePermissions'
   | 'requestDevicePermission'
   | 'setSshTarget'
+  | 'setUpdateProxyAllowed'
   | 'removeDevice'
   | 'authorizeAccess'
   | 'revokeAccess'
@@ -68,6 +69,24 @@ export function deviceCalls(
     setSshTarget: (deviceId, sshTarget) => {
       stage.deviceWrites.push({ call: 'setSshTarget', deviceId, sshTarget });
       return stage.answer('setSshTarget', () => setSshTarget(stage, deviceId, sshTarget));
+    },
+    setUpdateProxyAllowed: (deviceId, updateProxyAllowed) => {
+      stage.deviceWrites.push({ call: 'setUpdateProxyAllowed', deviceId, updateProxyAllowed });
+      return stage.answer('setUpdateProxyAllowed', () => {
+        const device = stage.device(deviceId);
+        if (device.updateProxyAllowed !== updateProxyAllowed) {
+          const { upgrade } = device;
+          const borrowing =
+            updateProxyAllowed && device.autoUpdate && device.claudeProxy && device.claudeProxy !== 'none';
+          stage.setDevice(device, {
+            updateProxyAllowed,
+            upgrade: upgrade?.downloadFailed
+              ? { ...upgrade, downloadFailed: 'direct', state: borrowing ? 'upgrading' : 'incomplete' }
+              : upgrade,
+          });
+        }
+        return stage.deviceView(device);
+      });
     },
     removeDevice: (deviceId) => {
       stage.deviceWrites.push({ call: 'removeDevice', deviceId });
@@ -323,7 +342,7 @@ function remove(stage: Stage, deviceId: string): void {
     const held = stage.world.deviceDetails?.[master.deviceId];
     if (held) held.access.subDevices = held.access.subDevices.filter((sub) => sub.deviceId !== deviceId);
   }
-  stage.setDevice(device, { removed: true, online: false, lastDisconnectedAt: stage.now() });
+  stage.setDevice(device, { removed: true, updateProxyAllowed: false, online: false, lastDisconnectedAt: stage.now() });
 }
 
 function authorize(stage: Stage, subId: string, masterId: string): DeviceDetail {

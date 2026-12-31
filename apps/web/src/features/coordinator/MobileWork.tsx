@@ -1,5 +1,6 @@
 import {
   startTransition,
+  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -7,9 +8,10 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
-import { Check, ChevronDown, ChevronRight, ChevronUp, Flag, Inbox, X } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, ChevronUp, FileText, Flag, Inbox, MessageCircle, X } from 'lucide-react';
 import {
   chipWords,
+  shortSpan,
   stallNote,
   waitsForBackground,
   workerKey,
@@ -26,8 +28,8 @@ import type { CoordinatorActions, CoordinatorWork } from './CoordinatorWorkPage.
 import type { MobileWork } from './use-mobile-work.ts';
 import { Prose } from '@/components/Prose.tsx';
 import { FlagCardFoot } from './FlagReport.tsx';
-import { ItemRows, MoreItems } from './MobileInbox.tsx';
-import { onControl, Rich, WorkerIcon } from './parts.tsx';
+import { KindMark } from './KindMark.tsx';
+import { onControl, RecordLinks, Rich, WorkerIcon } from './parts.tsx';
 import { type DeputySeen, MobileDecided } from './DeputyDecided.tsx';
 import { MobileReviews } from './ReviewAsks.tsx';
 
@@ -73,13 +75,18 @@ export function SideColumn({
   return drawn ? children : null;
 }
 
+function nextFlag(flags: CoordinatorWork['flags']) {
+  const waiting = flags.filter(flagWaits);
+  return waiting.find((f) => f.blocking) ?? waiting[0];
+}
+
 /** Measure the chips in their own font, including the space needed to reach the rest. */
 function WorkerStrip({ work, mobile }: { work: CoordinatorWork; mobile: MobileWork }) {
   const row = useRef<HTMLDivElement>(null);
   const workers = work.workers
     .filter((worker) => worker.status !== 'archived')
     .sort((a, b) => priority(a) - priority(b));
-  const block = work.flags.find(flagWaits);
+  const block = nextFlag(work.flags);
   const [count, setCount] = useState(0);
   useLayoutEffect(() => {
     const root = row.current!;
@@ -232,18 +239,19 @@ export function MobileActions({
   work,
   mobile,
   now,
-  onShelve,
+  onQuickReview,
   onEntry,
   deputySeen,
 }: {
   work: CoordinatorWork;
   mobile: MobileWork;
   now: Date;
-  onShelve: CoordinatorActions['onShelve'];
+  onQuickReview: CoordinatorActions['onQuickReview'];
   onEntry?: (seq: number) => void;
   deputySeen?: DeputySeen;
 }) {
-  const { round, following, inbox, local, summary, connected } = mobile;
+  const records = useContext(RecordLinks);
+  const { round, following, local, summary, connected } = mobile;
   const { pending, lead, leadShown, other } = workActions(local, {
     current: round?.current,
     flag: mobile.flag,
@@ -253,6 +261,13 @@ export function MobileActions({
   const handback =
     request?.seq !== undefined && handBackProgress(request.name, work.entries, work.blocks, null, request.seq);
   const flag = work.flags.find((f) => f.n === mobile.flag && f.status === 'open');
+  // An update can arrive before the receipt. Let the details close their own history entry first.
+  useLayoutEffect(() => {
+    if (!flag?.shelved || mobile.layer) return;
+    const next = nextFlag(work.flags);
+    if (next) mobile.target({ kind: 'flag', n: next.n });
+    else mobile.collapseFlag();
+  }, [flag?.shelved, mobile.layer, work.flags]);
   // Closed or reported elsewhere, there is nothing left to write a note on.
   const noSheet = mobile.layer === 'report' && (!flag || summary.state !== 'open');
   const { close } = mobile;
@@ -264,7 +279,6 @@ export function MobileActions({
   const named = pointed ? work.workers.find((worker) => worker.name === pointed) : undefined;
   const question = lead?.target.kind === 'question' ? lead.target.n : null;
   const read = mobile.reply > 0 && (summary.readSeq ?? 0) >= mobile.reply;
-  const skipped = round?.skipped.filter((key) => inbox.items.some((i) => i.key === key)).length ?? 0;
   return (
     <div className="mob-actions">
       {(mobile.unavailable || mobile.readFailure) && (
@@ -297,7 +311,10 @@ export function MobileActions({
         <div className="mob-flag">
           <div className="mob-flag-head">
             <strong>
-              F{flag.n}　{flag.title}
+              <button type="button" aria-label={`查看 F${flag.n}`} onClick={() => records?.open('F' + flag.n)}>
+                F{flag.n}
+              </button>
+              {flag.title}
             </strong>
             <button
               type="button"
@@ -310,12 +327,8 @@ export function MobileActions({
           </div>
           {flag.impact && <Prose text={flag.impact} />}
           {flag.state && <Prose text={flag.state} />}
-          {!flag.reported && (
-            <small>
-              {flag.blocking
-                ? '已阻塞 ' + formatSpan(+now - Date.parse(flag.blockingSince ?? flag.statusSince)) + ' · 尚未解除'
-                : '已不再阻塞'}
-            </small>
+          {!flag.reported && flag.blocking && (
+            <small>已阻塞 {formatSpan(+now - Date.parse(flag.blockingSince ?? flag.statusSince))} · 尚未解除</small>
           )}
           {stalled ? (
             <button type="button" className="mob-link" onClick={() => mobile.workerPanel(stalled.name)}>
@@ -337,7 +350,9 @@ export function MobileActions({
             open={mobile.layer === 'report'}
             onOpen={() => mobile.open('report')}
             onClose={mobile.close}
-            onSent={() => mobile.flagReported(flag.n)}
+            onSent={(action) => {
+              if (action === 'report') mobile.flagReported(flag.n);
+            }}
             onMessage={(entry) => {
               mobile.collapseFlag();
               onEntry?.(entry);
@@ -346,7 +361,7 @@ export function MobileActions({
         </div>
       )}
       {read && !mobile.readFailure && !mobile.unavailable && <p className="mob-read">✓ 已读</p>}
-      {summary.state === 'open' && <MobileReviews mobile={mobile} now={now} onShelve={onShelve} />}
+      {summary.state === 'open' && <MobileReviews mobile={mobile} now={now} onQuickReview={onQuickReview} />}
       {question && !work.router.needsUser && summary.state === 'open' && (
         <button
           type="button"
@@ -377,7 +392,7 @@ export function MobileActions({
           其他待办 · {other.length} 件　{other[0]!.title}
         </button>
       )}
-      {round &&
+      {mobile.onWay &&
         !pending &&
         !mobile.blocked &&
         (!connected || !mobile.listReady ? (
@@ -387,33 +402,30 @@ export function MobileActions({
               重新读取
             </button>{' '}
             <button type="button" className="lnk" onClick={mobile.home}>
-              回待办
+              回到列表
             </button>
           </p>
-        ) : inbox.missing.length ? (
-          <MoreItems inbox={inbox} />
         ) : (
-          <NextLine key={summary.id} mobile={mobile} following={following} skipped={skipped} now={now} />
+          <NextLine key={summary.id} mobile={mobile} following={following} now={now} />
         ))}
     </div>
   );
 }
 
 /**
- * Where the round goes from here, in small words: another Coordinator's next item, or home. It can be closed
+ * Where the round goes from here, in small words: another Coordinator's next item, or the list. It can be closed
  * for an hour on this Coordinator, with a few seconds to take that back.
  */
 function NextLine({
   mobile,
   following,
-  skipped,
   now,
 }: {
   mobile: MobileWork;
   following: MobileItem | null | undefined;
-  skipped: number;
   now: Date;
 }) {
+  const { skipped } = mobile;
   const id = mobile.summary.id;
   const [closed, setClosed] = useState(false);
   useEffect(() => {
@@ -452,7 +464,7 @@ function NextLine({
         <button type="button" className="mob-next-go" onClick={mobile.proceed}>
           {skipped ? <Inbox size={14} className="muted" /> : <Check size={14} className="ok" />}
           <span>{skipped ? '还有 ' + skipped + ' 件未解除 · ' : '本轮已看完 · '}</span>
-          <b>回待办</b>
+          <b>回到列表</b>
           <ChevronRight size={14} className="chev" />
         </button>
       )}
@@ -471,12 +483,41 @@ function NextLine({
   );
 }
 
+/** Everything that waits on this Coordinator, a row each. */
+function ItemRows({ mobile, now }: { mobile: MobileWork; now: Date }) {
+  return mobile.local.map((item) => (
+    <button type="button" key={item.key} className="mob-item" onClick={() => mobile.target(item.target)}>
+      <span aria-hidden="true">
+        {item.kind === 'flag' ? (
+          <Flag className="amber" size={17} />
+        ) : item.kind === 'review' ? (
+          item.report ? <KindMark kind={item.report} waits named /> : <FileText className="amber" size={17} />
+        ) : item.kind === 'reply' ? (
+          <MessageCircle size={17} />
+        ) : (
+          <i className={'si si-' + (item.kind === 'router' ? 'error' : 'waiting_user')} />
+        )}
+      </span>
+      <span className="mob-copy">
+        <strong>{item.title}</strong>
+        <span>{item.sub}</span>
+      </span>
+      <span className="mob-ago">
+        {shortSpan(item.since, now)}
+        <ChevronRight size={14} />
+      </span>
+    </button>
+  ));
+}
+
 export function MobileSurfaces({
   mobile,
+  now,
   answer,
   hasViewer,
 }: {
   mobile: MobileWork;
+  now: Date;
   answer: ReactNode;
   hasViewer: boolean;
 }) {
@@ -493,6 +534,7 @@ export function MobileSurfaces({
       layer === 'record' ||
       layer === 'recap' ||
       layer === 'overview' ||
+      layer === 'btw' ||
       layer === 'broadcast_model' ||
       layer === 'history' ||
       layer === 'commands' ||
@@ -531,7 +573,7 @@ export function MobileSurfaces({
       {surface === 'items' && (
         <div className="mob-sheet" role="dialog" aria-label="其他待办">
           <h2>本页待办</h2>
-          <ItemRows items={mobile.local} onPick={(item) => mobile.target(item.target)} />
+          <ItemRows mobile={mobile} now={now} />
         </div>
       )}
       <button type="button" className="mob-icon mob-close" aria-label={'关闭' + name} onClick={close}>

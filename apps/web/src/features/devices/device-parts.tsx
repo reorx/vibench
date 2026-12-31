@@ -5,7 +5,7 @@ import { Lamp, Plate } from '@/components/panel.tsx';
 import { Button } from '@/components/ui/button';
 import type { Device } from '@/lib/api/types.ts';
 import { COPY_FAILED, copyText } from '@/lib/copy-text.ts';
-import { readinessText, upgradeRefreshAt } from '@/lib/devices.ts';
+import { readinessText, upgradeMessage, upgradeRefreshAt } from '@/lib/devices.ts';
 import { formatWhen } from '@/lib/format.ts';
 import { queryKeys } from '@/lib/query-keys.ts';
 
@@ -61,18 +61,19 @@ export function Presence({ device }: { device: Device }) {
 /** 升级中 and 升级未完成, in a line; nothing while the device's version fits the server. */
 export function UpgradeLine({ device }: { device: Device }) {
   const { upgrade } = device;
-  if (!upgrade) return null;
+  const message = upgradeMessage(device);
+  if (!upgrade || !message) return null;
   if (upgrade.state === 'upgrading') {
     return (
       <span className="text-muted-foreground">
-        升级中 · 从 <span className="font-mono text-xs">{upgrade.from}</span>
+        {message.line} · 从 <span className="font-mono text-xs">{upgrade.from}</span>
       </span>
     );
   }
   return (
     <span className="inline-flex items-center gap-1 font-semibold text-caution-ink">
       <TriangleAlert className="size-3.5 shrink-0" />
-      升级未完成
+      {message.line}
     </span>
   );
 }
@@ -83,18 +84,29 @@ export function UpgradeLine({ device }: { device: Device }) {
  */
 export function useUpgradeRefresh(devices: Device[] | undefined) {
   const queryClient = useQueryClient();
+  // The permission can be newer than "since". Its timestamp stays on the server, so keep
+  // checking after the first deadline until the device returns or the server says incomplete.
+  const borrowing = devices?.some((d) => d.upgrade?.state === 'upgrading' && d.upgrade.downloadFailed === 'direct');
   const next = Math.min(...(devices ?? []).map((device) => upgradeRefreshAt(device.upgrade) ?? Infinity));
   useEffect(() => {
     if (!Number.isFinite(next)) return;
+    const refresh = () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.devices });
+      void queryClient.invalidateQueries({ queryKey: ['device'] });
+    };
+    let interval: ReturnType<typeof setInterval> | undefined;
     const timer = setTimeout(
       () => {
-        void queryClient.invalidateQueries({ queryKey: queryKeys.devices });
-        void queryClient.invalidateQueries({ queryKey: ['device'] });
+        refresh();
+        if (borrowing) interval = setInterval(refresh, 30_000);
       },
       Math.max(0, next - Date.now()) + 1000,
     );
-    return () => clearTimeout(timer);
-  }, [next, queryClient]);
+    return () => {
+      clearTimeout(timer);
+      clearInterval(interval);
+    };
+  }, [next, borrowing, queryClient]);
 }
 
 /** A ruled row of facts: a 12px label in its own column, the value beside it. */

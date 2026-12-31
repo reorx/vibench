@@ -1,0 +1,34 @@
+/* 「切换到最近看过的 Coordinator」 (Switcher.tsx). Over the command bar's place too; a dialog that is open lets nothing be
+   pressed but itself, hence pointer-events. */
+.sw-layer { position: fixed; inset: 0; z-index: 90; display: grid; place-items: center; pointer-events: auto; user-select: none; -webkit-user-select: none; }
+.crd.dk.sw {
+  --sw-axis: rgb(0 0 0 / 14%);
+  display: block;
+  width: min(560px, calc(100% - 48px));
+  height: auto;
+  min-width: 0;
+  min-height: 0;
+  padding: 8px;
+  overflow: visible;
+  container-type: normal;
+  border-radius: 16px;
+  background: var(--pop);
+  box-shadow: 0 24px 64px rgb(0 0 0 / 22%), 0 2px 6px rgb(0 0 0 / 8%), 0 0 0 1px rgb(0 0 0 / 7%);
+}
+[data-theme='dark'] .crd.dk.sw { --sw-axis: rgb(255 255 255 / 18%); --pop: #292929; --fill: #353535; --fill-hover: #3a3a3a; box-shadow: 0 24px 64px rgb(0 0 0 / 60%), 0 0 0 1px rgb(255 255 255 / 10%); }
+.sw h2 { margin: 0; padding: 7px 12px 9px; font-size: 13px; line-height: 18px; font-weight: 600; color: var(--text-1); }
+.sw [role='listbox'] { position: relative; }
+/* One line for all the rows, over the one chosen too. */
+.sw [role='listbox']::after { content: ''; position: absolute; top: 6px; bottom: 6px; left: 156px; width: 1px; background: var(--sw-axis); pointer-events: none; }
+.sw [role='option'] { display: flex; align-items: center; gap: 10px; height: 42px; padding: 0 12px; border-radius: 10px; font-size: 14.5px; color: var(--text-2); cursor: pointer; }
+.sw [aria-selected='true'] { background: var(--fill-hover); }
+.sw :is(.pj, .nm) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sw .pj { flex: none; width: 132px; margin-right: 15px; font-size: 13.5px; text-align: right; color: var(--text-3); }
+.sw [aria-selected='true'] .pj { color: var(--text-2); }
+.sw .nm { min-width: 0; }
+.sw [aria-selected='true'] .nm { font-weight: 500; color: var(--text-1); }
+.sw .here { flex: none; font-size: 12px; color: var(--text-3); }
+.sw .gap { flex: 1 0 0; }
+.sw p { display: flex; align-items: center; gap: 5px; margin: 0; padding: 9px 12px 4px; font-size: 12px; line-height: 18px; color: var(--text-3); }
+.sw kbd { padding: 0 6px; border-radius: 5px; background: var(--fill); box-shadow: inset 0 0 0 1px var(--line); font: 500 11.5px/18px var(--font); color: var(--text-2); }
+.sw .esc { margin-left: 15px; }

@@ -48,9 +48,9 @@ function skipOf(
 export function followPreference(current: Preference, catalog: AgentCatalog) {
   const moved = new Map<string, ModelMove>();
   const skipped = new Map<string, ModelSkip>();
-  const follow = (models: PreferredModel[], name: string) => {
+  const follow = (models: PreferredModel[], name: string, spare = false) => {
     const router = name === 'router';
-    const used = models.find((m) => m.choice);
+    const used = spare ? undefined : models.find((m) => m.choice);
     return models.map((old) => {
       const next = followModel(old, catalog, router);
       const from = old.choice?.model ?? null;
@@ -69,7 +69,11 @@ export function followPreference(current: Preference, catalog: AgentCatalog) {
   };
   const preference: Preference = {
     ...current,
-    router: { ...current.router, models: follow(current.router.models, 'router') },
+    router: {
+      ...current.router,
+      models: follow(current.router.models, 'router'),
+      ...(current.router.fileModels && { fileModels: follow(current.router.fileModels, 'router', true) }),
+    },
     worker: { models: follow(current.worker.models, 'default') },
     ...(current.deputy && { deputy: { models: follow(current.deputy.models, 'deputy') } }),
     roles: current.roles.map((role) => ({ ...role, models: follow(role.models, role.name) })),

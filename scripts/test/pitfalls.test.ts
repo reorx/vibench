@@ -77,7 +77,8 @@ function repo(t: TestContext) {
     git(template, 'config', 'user.email', 'test@example.invalid');
     for (const [path, text] of Object.entries(CODE)) write(template, path, text);
     git(template, 'add', '.');
-    git(template, 'commit', '-qm', 'base');
+    // Detached maintenance can remove .git/objects/maintenance.lock while cpSync walks the template.
+    git(template, '-c', 'maintenance.auto=false', 'commit', '-qm', 'base');
   }
   const root = mkdtempSync(join(tmpdir(), 'vibench-pitfalls-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));

@@ -46,10 +46,15 @@ function hitView(entry: ThreadEntry, text: string, query: string): CoordinatorSe
     from,
     to,
     ...((entry.kind === 'router.call' || entry.kind === 'worker.call') && { tool: entry.content.tool }),
-    ...(talkedInSession(entry) && { viaSession: true as const }),
+    // As the Server has it (search.ts found): a question on the side expects nothing and is said in the Thread.
+    ...((entry.kind === 'user.message' ? entry.content.via === 'session' : talkedInSession(entry)) && {
+      viaSession: true as const,
+    }),
+    ...((entry.kind === 'user.message' || entry.kind === 'worker.turn_end') && entry.content.btw && { btw: true as const }),
     ...stretch(text, query),
     files: entry.kind === 'user.message' ? (entry.attachments?.length ?? 0) : 0,
     ...(entry.kind === 'user.message' && entry.content.review && { review: entry.content.review }),
+    ...(entry.kind === 'user.message' && entry.content.shelved && { shelved: entry.content.shelved }),
     ...(entry.kind === 'user.message' && entry.content.handled && { handled: entry.content.handled }),
     links,
   };

@@ -59,6 +59,7 @@ function harness() {
     markCoordinatorArtifactOpened: call('opened'),
     getCoordinator: (...args: unknown[]) => call('detail')(...args).then(overviewFixture),
     getCoordinatorThread: call('thread'),
+    getCoordinatorBlock: call('block'),
     sendCoordinatorMessage: call('send'),
     takeOverCoordinatorWorker: call('takeOver'),
     handBackCoordinatorWorker: call('handBack'),
@@ -301,9 +302,9 @@ it('deputy 定的看到哪里也是个人的：空广播、旧列表不退回去
 it('迟到的概况只推进个人已读，不采用旧摘要，也不保留已变的汇总摘要', async () => {
   const h = harness();
   const c = h.coordinators;
-  const old = c.expandAttention(ID);
+  const old = c.confirmOverview(ID);
   const delayed = await h.take('detail');
-  const latest = c.expandAttention(ID);
+  const latest = c.confirmOverview(ID);
   (await h.take('detail')).resolve(detail(5, { readSeq: 3 }, { readSeq: 3, title: '新' }));
   await latest;
   delayed.resolve(detail(4, { readSeq: 6 }, { readSeq: 6, title: '旧' }));
@@ -468,16 +469,47 @@ describe('推送通道第一次就绪时，第一次读取还在途', () => {
     expect(h.calls).toEqual([]);
   });
 
-  it('清空之后（退出登录、断开主机）在途的不再写入', async () => {
+  it('同页重新登录后，旧列表和详情的首读都到此为止，不重读、不混进新列表', async () => {
     const h = harness();
+    const list = h.coordinators.loadList();
+    const old = await h.take('list');
     const first = await firstRead(h);
-    first.loaded.catch(() => undefined);
+    const results = Promise.allSettled([list, first.loaded]);
     h.coordinators.ready();
     h.coordinators.forget();
+    h.queryClient.clear();
+    h.coordinators.ready();
+    old.resolve({ rev: 9, coordinators: [summaryOf(ID)] });
     first.detail.resolve(detail(1));
     first.thread.resolve(page(1, []));
     await h.settle();
+    expect(h.calls.map((call) => call.name)).toEqual([]);
+    for (const result of await results)
+      expect(result).toMatchObject({ status: 'rejected', reason: expect.any(CancelledError) });
     expect(h.coordinators.detail(ID)).toBeUndefined();
+    const fresh = h.coordinators.loadList();
+    (await h.take('list')).resolve({ rev: 1, coordinators: [] });
+    await fresh;
+    expect(h.coordinators.list()).toEqual([]);
+  });
+
+  it('换了配对，旧主机翻页、定位和改名的回答不能让新主机再读一次', async () => {
+    const h = harness();
+    const c = h.coordinators;
+    const pending = Promise.all([c.loadLatest(ID), c.loadBlock(ID, 3), c.rename(ID, '旧标题')]);
+    const thread = await h.take('thread');
+    const block = await h.take('block');
+    const rename = await h.take('rename');
+    c.forget();
+    h.queryClient.clear();
+    c.ready();
+    thread.resolve(page(2, [said(1)]));
+    block.resolve({ block: blockSummary(3, 'done', { inputs: { firstSeq: 5, lastSeq: 5, count: 1 } }) });
+    rename.resolve({ rev: 3, summary: summaryOf(ID), meta: detail(3).meta });
+    await h.settle();
+    expect(h.calls.map((call) => call.name)).toEqual([]);
+    await pending;
+    expect(h.queryClient.getQueryCache().getAll()).toEqual([]);
   });
 });
 
@@ -711,7 +743,7 @@ describe('超出每次约 1000 条的预算', () => {
   it('先读正在看的那一段，再从头补其余的', async () => {
     const h = harness();
     await long(h);
-    h.coordinators.viewport(ID, 1300);
+    h.coordinators.viewport(ID, { from: 1300, to: 1310, atEnd: false });
     void h.coordinators.refresh(ID);
     (await h.take('detail')).resolve(detail(3, { lastSeq: 1500, stableSeq: 1500 }));
     // From what is in view to the end, then from the start, until the budget is spent.
@@ -1256,7 +1288,7 @@ it('任意变化、命令、迟到的读取和重连后，已保存的摘要值�
         } satisfies Partial<CoordinatorApi>;
         const c = new CoordinatorSync(new QueryClient(), api as unknown as CoordinatorApi, async () => {});
         const pending: Promise<unknown>[] = [];
-        await c.expandAttention(ID);
+        await c.confirmOverview(ID);
         for (const step of steps) {
           if (step === 'change') goal = String(++rev);
           if (step === 'push') {
@@ -1266,7 +1298,7 @@ it('任意变化、命令、迟到的读取和重连后，已保存的摘要值�
           }
           if (step === 'start') {
             delay = true;
-            pending.push(c.expandAttention(ID).catch((error) => expect(error).toBeInstanceOf(CancelledError)));
+            pending.push(c.confirmOverview(ID).catch((error) => expect(error).toBeInstanceOf(CancelledError)));
             delay = false;
           }
           if (step === 'finish') requests.pop()?.();
@@ -1277,14 +1309,14 @@ it('任意变化、命令、迟到的读取和重连后，已保存的摘要值�
             expect(c.detail(ID)!.digests.meta).toBeUndefined();
             delay = false;
           }
-          if (step === 'read') await c.expandAttention(ID);
+          if (step === 'read') await c.confirmOverview(ID);
           const held = c.detail(ID)!;
           const actual = await overviewView(held.detail);
           expect(actual.digests).toMatchObject(held.digests);
         }
         requests.reverse().forEach((release) => release());
         await Promise.all(pending);
-        await c.expandAttention(ID);
+        await c.confirmOverview(ID);
         const held = c.detail(ID)!;
         expect(held.detail).toEqual({ ...snapshot(), rev: held.detail.rev });
         expect(held.digests).toEqual((await overviewView(held.detail)).digests);
@@ -1293,4 +1325,155 @@ it('任意变化、命令、迟到的读取和重连后，已保存的摘要值�
     ),
     { seed: 20261217, numRuns: 60 },
   );
+});
+
+describe('工作页的消息回收', () => {
+  const messages = (from: number, last: number) =>
+    Array.from({ length: last - from + 1 }, (_, i) => said(i + from, 'a', 1));
+  async function receive(h: Harness, from: number, last: number) {
+    const reading = h.coordinators.refresh(ID);
+    const marks = { stableSeq: last, lastSeq: last };
+    (await h.take('detail')).resolve(detail(last, marks));
+    const call = await h.take('thread');
+    call.resolve(page(last, messages(from, last), { ...marks, hasBefore: from > 1 }));
+    await reading;
+    return queryOf(call);
+  }
+
+  it('留着的页面收掉远处的历史；丢掉页面后只留末尾', async () => {
+    const h = harness();
+    const c = h.coordinators;
+    const drop = c.keep(ID, Object.assign(new EventTarget(), { visibilityState: 'visible' }));
+    const leave = c.watch(ID);
+    await receive(h, 1, 200);
+    c.viewport(ID, { from: 51, to: 60, atEnd: false });
+    leave();
+    expect(shown(h)[0]).toBe(26);
+    await receive(h, 201, 250);
+    expect(shown(h)).toContain(51);
+    drop();
+    expect(shown(h)).toHaveLength(50);
+  });
+
+  it('后台收到推送每 30 秒至多读一次；网页藏起来不读，回到前台补读，放掉后不读', async () => {
+    vi.useFakeTimers();
+    const h = harness();
+    const c = h.coordinators;
+    const tab = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+    const drop = c.keep(ID, tab);
+    const push = (rev: number) => c.updated({ type: 'coordinator.updated', rev, summary: summaryOf(ID) });
+    try {
+      push(1);
+      (await h.take('detail')).resolve(detail(1, { lastSeq: 1, stableSeq: 1 }));
+      (await h.take('thread')).resolve(page(1, [said(1)], { lastSeq: 1, stableSeq: 1 }));
+      await h.settle();
+      push(2);
+      await vi.advanceTimersByTimeAsync(29999);
+      expect(h.calls.filter((call) => call.name === 'detail')).toHaveLength(0);
+      tab.visibilityState = 'hidden';
+      await vi.advanceTimersByTimeAsync(1);
+      push(3);
+      expect(h.calls.filter((call) => call.name === 'detail')).toHaveLength(0);
+      tab.visibilityState = 'visible';
+      tab.dispatchEvent(new Event('visibilitychange'));
+      await h.take('detail');
+      drop();
+      push(4);
+      await vi.advanceTimersByTimeAsync(30000);
+      expect(h.calls.filter((call) => call.name === 'detail')).toHaveLength(0);
+    } finally {
+      drop();
+      vi.useRealTimers();
+    }
+  });
+
+  it('到 200 不动，最后一个人离开才收；后台再读也收', async () => {
+    const h = harness();
+    const a = h.coordinators.watch(ID);
+    const b = h.coordinators.watch(ID);
+    await receive(h, 1, 200);
+    h.coordinators.backToLatest(ID);
+    expect(shown(h)).toHaveLength(200);
+    a();
+    expect(shown(h)).toHaveLength(200);
+    b();
+    expect(shown(h)).toHaveLength(50);
+    await receive(h, 201, 250);
+    expect(shown(h)).toEqual(messages(201, 250).map((e) => e.seq));
+  });
+
+  it('贴底时一批来了 190 条，先保护旧画面，跟到新末尾后再收', async () => {
+    const h = harness();
+    const c = h.coordinators;
+    c.watch(ID);
+    await receive(h, 1, 50);
+    c.viewport(ID, { from: 40, to: 50, atEnd: true });
+    await receive(h, 51, 240);
+    expect(shown(h)).toContain(40);
+    c.viewport(ID, { from: 230, to: 240, atEnd: true });
+    expect(shown(h)).toEqual(messages(191, 240).map((e) => e.seq));
+  });
+
+  it('看着旧消息收进新消息，缺口从两边补，回到最新立即放掉历史', async () => {
+    const h = harness();
+    const c = h.coordinators;
+    c.watch(ID);
+    await receive(h, 1, 100);
+    c.viewport(ID, { from: 1, to: 20, atEnd: false });
+    await receive(h, 101, 300);
+    await receive(h, 301, 400);
+    expect(c.thread(ID).segments).toEqual([
+      { from: 1, to: 100, tail: false },
+      { from: 351, to: 400, tail: true },
+    ]);
+    const upper = c.loadGap(ID, 100);
+    const lower = c.loadGapEnd(ID, 351);
+    for (const [from, query] of [
+      [101, { after: 100 }],
+      [301, { before: 351 }],
+    ] as const) {
+      const call = await h.take('thread');
+      expect(queryOf(call)).toEqual(query);
+      call.resolve(
+        page(400, messages(from, from + 49), { lastSeq: 400, stableSeq: 400, hasBefore: true, hasAfter: true }),
+      );
+    }
+    await Promise.all([upper, lower]);
+    expect(c.thread(ID).entries.size).toBe(250);
+    c.backToLatest(ID);
+    expect(shown(h)).toHaveLength(50);
+  });
+
+  it('排着的输入即使早于睡醒后读到的一页，切走也不能扔', async () => {
+    const h = harness();
+    const release = h.coordinators.watch(ID);
+    await receive(h, 1, 50);
+    const reading = h.coordinators.refresh(ID);
+    (await h.take('detail')).resolve(detail(51, { stableSeq: 50, lastSeq: 51 }));
+    (await h.take('thread')).resolve(
+      page(51, [userSays(51, AT, '排队')], { lastSeq: 51, stableSeq: 50, hasBefore: true }),
+    );
+    await reading;
+    await receive(h, 1001, 1050);
+    release();
+    expect(shown(h)).toContain(51);
+    expect(shown(h)).toContain(1050);
+  });
+
+  it('睡醒时直接换最新一页，核对过的历史仍在，中间没有一刻丢了末尾', async () => {
+    const h = harness();
+    h.coordinators.watch(ID);
+    await receive(h, 1, 50);
+    h.coordinators.viewport(ID, { from: 3, to: 20, atEnd: false });
+    const tails: boolean[] = [];
+    const stop = h.queryClient
+      .getQueryCache()
+      .subscribe(() => tails.push(h.coordinators.thread(ID).segments.some((s) => s.tail)));
+    expect(await receive(h, 1001, 1050)).toEqual({});
+    stop();
+    expect(tails).not.toContain(false);
+    expect(h.calls).toHaveLength(0);
+    expect(shown(h)).toHaveLength(100);
+    expect(h.coordinators.thread(ID).verified).toBe(1050);
+  });
 });

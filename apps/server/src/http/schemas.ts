@@ -1,7 +1,7 @@
 import { BUILTIN_SOUND_IDS, CUSTOM_SOUND_LIMITS } from '@vibench/connection/notification-sounds';
 import { relayInviteSchema } from '@vibench/connection/relay';
 import { usagePages } from '@vibench/connection/usage';
-import type { RelayJoinRequest, UsagePageRequest } from '@vibench/http';
+import type { RelayJoinRequest, UsagePageRequest, SaveDeckLayoutInput } from '@vibench/http';
 import { CLI_PERMISSIONS } from '../db/schema.ts';
 import type {
   AppearanceCategory,
@@ -89,10 +89,20 @@ export const foldersQuery = z.object({
   path: z.union([projectPath, z.literal('~')]),
   hidden: z.enum(['1', '0']).optional(),
 });
+export const patchDeviceBody = z
+  .object({
+    sshTarget: z.string().max(300).nullable().optional(),
+    updateProxyAllowed: z.boolean().optional(),
+  })
+  .refine((body) => body.sshTarget !== undefined || body.updateProxyAllowed !== undefined);
+
 export const createFolderBody = fsCreateFolderPayload.strict();
 export const openFolderDialogBody = z.strictObject({ projectId: id.optional(), start: absolutePathSchema.optional() });
 /** What the user saw running when they said yes (ProjectUse). */
-export const deleteProjectBody = z.strictObject({ coordinatorIds: z.array(id).max(1000), issueIds: z.array(id).max(1000) });
+export const deleteProjectBody = z.strictObject({
+  coordinatorIds: z.array(id).max(1000),
+  issueIds: z.array(id).max(1000),
+});
 
 export const switchToWorktreeBody = z.object({ acknowledgeDirty: z.boolean().optional() }).strict();
 export const executeBody = z
@@ -590,14 +600,35 @@ export const coordinatorRouterThresholdBody = z.strictObject({
   windowTokens: z.number().int().positive().nullable(),
   tokens: thresholdTokens,
 });
+const coordinatorModel = z.strictObject({
+  agent: anyAgentSchema,
+  model: filled('Model'),
+  effort: z.string().min(1).nullable(),
+});
 export const coordinatorRouterModelBody = z.union([
   z.strictObject({
-    model: z.strictObject({ agent: anyAgentSchema, model: filled('Model'), effort: z.string().min(1).nullable() }),
+    model: coordinatorModel,
   }),
   z.strictObject({ followFile: z.literal(true) }),
 ]);
 export const coordinatorRouterInterruptBody = z.strictObject({ batch: z.number().int().positive() });
 export const coordinatorReadBody = z.object({ seq: z.number().int().positive() }).strict();
+export const coordinatorGroupCancelBody = z
+  .object({
+    numbers: z.array(z.number().int().positive()).min(1).max(6),
+    reason: z.string().optional(),
+  })
+  .strict();
+const differs = z.enum(['advice', 'idea', 'unclear']);
+export const coordinatorQuestionFeedbackBody = z
+  .strictObject({
+    needless: z.boolean().optional(),
+    differs: differs.nullable().optional(),
+    why: z.string().nullable().optional(),
+    deputy: z.enum(['right', 'wrong']).nullable().optional(),
+  })
+  .refine((change) => Object.keys(change).length > 0);
+
 export const coordinatorGroupAnswerBody = z
   .object({
     note: z.string().optional(),
@@ -606,6 +637,9 @@ export const coordinatorGroupAnswerBody = z
         .object({
           n: z.number().int().positive(),
           option: z.string().optional(),
+          needless: z.literal(true).optional(),
+          why: z.string().optional(),
+          differs: differs.optional(),
           text: z.string().optional(),
         })
         .strict(),
@@ -637,6 +671,7 @@ export const coordinatorToolDecisionBody = z.strictObject({ decision: z.enum(['a
 /** Blank words are allowed only with attachments (9b), annotations, review or handled; the ids are checked when the words are taken. */
 export const coordinatorMessageBody = z
   .object({
+    model: coordinatorModel.optional(),
     text: z.string(),
     refs: z
       .array(
@@ -650,9 +685,10 @@ export const coordinatorMessageBody = z
       )
       .optional(),
     review: z
-      .array(z.strictObject({ artifact: z.string(), verdict: z.enum(['lgtm', 'shelved']) }))
+      .array(z.strictObject({ artifact: z.string(), verdict: z.enum(['lgtm', 'read', 'shelved']) }))
       .min(1)
       .optional(),
+    shelve: z.strictObject({ flag: z.string().regex(/^F[1-9]\d*$/), on: z.boolean() }).optional(),
     handled: z
       .string()
       .regex(/^F[1-9]\d*$/)
@@ -670,6 +706,7 @@ export const coordinatorMessageBody = z
       (body.attachments?.length ?? 0) > 0 ||
       body.refs?.some((ref) => 'text' in ref) ||
       !!body.review ||
+      body.shelve !== undefined ||
       body.handled !== undefined ||
       !isBlank(body.text),
     {
@@ -677,13 +714,38 @@ export const coordinatorMessageBody = z
       path: ['text'],
     },
   )
-  .refine((body) => body.to !== undefined || (body.via === undefined && body.reactivate === undefined), {
-    message: '指定 Worker 后才能在会话里直接谈或重新启用',
-    path: ['to'],
-  });
-const autopilotChange = z
-  .strictObject({ on: z.boolean().optional(), reviewMinutes: z.number().int().min(1).max(1_440).nullable().optional() })
-  .refine(({ on, reviewMinutes }) => on !== undefined || reviewMinutes !== undefined);
+  .refine(
+    (body) => !!body.shelve || body.to !== undefined || (body.via === undefined && body.reactivate === undefined),
+    {
+      message: '指定 Worker 后才能在会话里直接谈或重新启用',
+      path: ['to'],
+    },
+  );
+const autopilotLevel = z.enum(['off', 'low', 'mid', 'high']);
+const autopilotChange = z.union([
+  z.strictObject({ level: autopilotLevel, minutes: z.literal([30, 60, 120]).optional() }),
+  z.strictObject({ follow: z.literal(true) }),
+]);
+const day = z
+  .array(
+    z.strictObject({
+      from: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/),
+      rest: autopilotLevel.nullable(),
+    }),
+  )
+  .min(1)
+  .max(1440)
+  .refine((parts) => parts.every(({ from }, i) => !i || parts[i - 1]!.from < from));
+export const autopilotDayBody = z.strictObject({ day, was: day });
+export const deputyPassageBody = z.strictObject({
+  text: z.string(),
+  projectOnly: z.boolean(),
+  coordinatorId: z.string().min(1),
+  question: z.int().positive(),
+});
+export const deputyAlwaysBody = z.strictObject({ on: z.boolean() });
+export const deputyPreferencesBody = z.strictObject({ text: z.string(), was: z.string() });
+export const deputyPromptBody = z.strictObject({ text: z.string(), was: z.string() });
 export const coordinatorSettingsBody = z
   .strictObject({
     title: z.string().optional(),
@@ -733,7 +795,22 @@ export const deckUpdateIssueBody = z.union([
 ]);
 export const deckPlannedBody = z.strictObject({ ...deckVersion, planned: z.boolean() });
 export const deckStateBody = z.strictObject({ ...deckVersion, state: z.enum(['open', 'done', 'dropped']) });
+const layoutIds = z
+  .array(id)
+  .max(2000)
+  .refine((ids) => new Set(ids).size === ids.length, '不能有重复的 ID');
+export const saveDeckLayoutBody = z.union([
+  z.strictObject({ pinned: layoutIds, projects: layoutIds.optional() }),
+  z.strictObject({ pinned: layoutIds.optional(), projects: layoutIds }),
+]) satisfies z.ZodType<SaveDeckLayoutInput>;
+export const startSettingsBody = z.strictObject({ dateName: z.boolean() });
 export const deckStartBody = createCoordinatorBody.extend({
+  title: z
+    .string()
+    .trim()
+    .min(1)
+    .refine((title) => !/[\r\n\u0085\u2028\u2029]/u.test(title) && [...title].length <= 80)
+    .optional(),
   text: z.string(),
   issueIds: z.array(id),
   attachments: z.array(id).max(20).optional(),
@@ -806,6 +883,10 @@ export const passkeyRegisterBody = passkeyLinkBody.extend({
   response: webAuthnBody,
 });
 
+export const pushNoticesBody = z.object({ endpoint: z.string().min(1).max(4096) }).strict();
+export const pushNoticeOpenedBody = pushNoticesBody.extend({
+  key: z.string().regex(/^crd_[A-Za-z0-9]{1,64}:[1-9][0-9]{0,14}$/),
+});
 export const pushRenameBody = z.object({
   name: filled('通知设备名称').refine((value) => [...value].length <= 60, '通知设备名称不能超过 60 个字符'),
 });

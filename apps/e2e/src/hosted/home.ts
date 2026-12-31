@@ -2,20 +2,19 @@ import type { Page } from 'playwright';
 
 const SHORT = { timeout: 15_000 };
 
-/** Wait for the signed-in root to have read its data. The header and phone sidebar mount earlier. */
+/** Wait for the signed-in root to have read its data. The headers and the sidebar mount earlier. */
 export async function home(page: Page) {
   const viewport = page.viewportSize();
   if (viewport && viewport.width < 768) {
-    await page.getByRole('heading', { name: /^Coordinator \d+$/ }).waitFor(SHORT);
+    // The phone's lists: one of a Coordinator, or what they say with none.
+    await page.locator('.ph-list').locator('.sb-hit, .sb-none, .dk-zero').first().waitFor(SHORT);
     return;
   }
 
-  const empty = page.getByRole('heading', { name: '先添加一个 Project', exact: true });
-  const projects = page
-    .locator('header')
-    .filter({ has: page.getByRole('heading', { name: '全部', exact: true }) })
-    .getByText(/^[1-9]\d* 个 Project$/);
-  await empty.or(projects).waitFor(SHORT);
+  const empty = page.getByRole('heading', { name: '先添加一个项目', exact: true });
+  // There also when the window is too narrow for the numbers to show.
+  const projects = page.locator('aside[aria-label="统计"] .dk-table a');
+  await empty.or(projects).first().waitFor({ ...SHORT, state: 'attached' });
 }
 
 export async function signalBox(page: Page) {

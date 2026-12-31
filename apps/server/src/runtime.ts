@@ -11,6 +11,8 @@ import { ChallengeStore } from './auth/challenges.ts';
 import { PasskeyService } from './auth/passkeys.ts';
 import { FollowUpAgentSettingsService } from './domain/follow-up-agent-settings.ts';
 import { AppearanceSettingsService } from './domain/appearance.ts';
+import { ListLayoutService } from './domain/list-layout.ts';
+import { StartSettingsService } from './domain/start-settings.ts';
 import { NotificationSettingsService } from './domain/notification-settings.ts';
 import { NotificationSoundsService } from './domain/notification-sounds.ts';
 import { SetupGuideService } from './domain/setup-guide/service.ts';
@@ -349,7 +351,7 @@ export function createRuntime(config: Config, options: RuntimeOptions = {}): Run
       admits: (id) => !doors.held || (id !== undefined && id === config.localDispatcherId),
       allowDevice: (id, shared) => devices.allowDevice(id, shared),
       beforeCommand: (deviceId, command) => guardCommand(db, deviceId, command),
-      onVersionMismatch: (id, version) => devices.recordVersionMismatch(id, version),
+      onVersionMismatch: (id, version, report) => devices.recordVersionMismatch(id, version, report),
       onHello: (hello) => {
         deviceChecks.invalidate(hello.dispatcher.id);
         devicePermissions.invalidate(hello.dispatcher.id);
@@ -515,8 +517,16 @@ export function createRuntime(config: Config, options: RuntimeOptions = {}): Run
     logger,
   });
   const followUpAgentSettings = new FollowUpAgentSettingsService(db);
-  const configNotation = new ConfigNotation({ db, gateway, version: config.version, logger });
+  const configNotation: ConfigNotation = new ConfigNotation({
+    db,
+    gateway,
+    version: config.version,
+    logger,
+    importWorkHours: (hours) => coordinator.coordinators.importWorkHours(hours),
+  });
+  const listLayout = new ListLayoutService(db, now, bus);
   const coordinator = new CoordinatorService({
+    listLayout,
     writes,
     checkKept: options.checkKept,
     cli: agentAccess.cliPath,
@@ -531,6 +541,7 @@ export function createRuntime(config: Config, options: RuntimeOptions = {}): Run
     coordinatorLimits: config.coordinatorLimits,
     sessionProcess: (sessionId) => monitor.processOf(sessionId),
     configReady: () => configNotation.ready(),
+    installed: config.version !== undefined,
     isAdmitting: (tx, id) => issueSessions.isAdmitting(tx, id),
   });
   agentDirectory.onCatalogChange = (deviceId) => coordinator.followCatalog(deviceId);
@@ -732,6 +743,7 @@ export function createRuntime(config: Config, options: RuntimeOptions = {}): Run
         if (!perf) throw Error('sampler_unavailable');
         return perf.record(command.seconds);
       }
+      if (command.command === 'worktree_scan') return coordinator.coordinators.scanWorktrees(command.apply);
       if (command.command === 'permission_check') {
         const local = devices.list().find((d) => d.online && gateway.isLoopback(d.id));
         if (!local) throw Error('dispatcher_offline');
@@ -815,8 +827,10 @@ export function createRuntime(config: Config, options: RuntimeOptions = {}): Run
     claudeRuntimeSettings: new ClaudeRuntimeSettingsService(db, now),
     claudeApiCredentials,
     appearanceSettings: new AppearanceSettingsService(db, now, bus),
+    listLayout,
     notificationSettings,
     notificationSounds: new NotificationSoundsService(db, now, notificationSettings),
+    startSettings: new StartSettingsService(db, now, bus),
     setupGuide,
     agentDirectory,
     agentVersions,

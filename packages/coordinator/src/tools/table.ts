@@ -8,6 +8,7 @@ import { WorkRuleError } from '../refusal.ts';
 import { workRefusalText, type WorkRefusal } from '@vibench/prompts';
 import { composeToolRejection, type RouterToolRejection } from '@vibench/prompts';
 import { z } from 'zod';
+import { isBtw } from '../components/btw.ts';
 import { isDeputy } from '../components/deputy.ts';
 import { type Ctx, coordinatorRow } from '../context.ts';
 import { openAttempt } from '../control/router.ts';
@@ -138,6 +139,7 @@ function auditedWrite(tool?: ToolDef) {
 
 function roleTools(ctx: Ctx, worker: WorkerRow | null) {
   if (!worker) return ctx.tools;
+  if (isBtw(worker)) return ctx.btwTools;
   if (isDeputy(worker)) return ctx.deputyTools;
   return worker.fullContext ? ctx.fullContextTools : ctx.workerTools;
 }

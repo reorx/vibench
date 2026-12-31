@@ -7,6 +7,7 @@
 export const ADMIN_COMMANDS = [
   'setup',
   'status',
+  'worktree',
   'open',
   'diagnostics',
   'upgrade',

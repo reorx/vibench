@@ -1,6 +1,6 @@
 ---
 created: 2026-11-04
-updated: 2026-12-25
+updated: 2026-12-29
 tags:
   - web
   - agents
@@ -47,7 +47,7 @@ Claude 可选「Claude 订阅」和「Claude API」。账号的 API Key 在 Agen
 | 提示词页执行的默认 | 跟随最新的 Opus（内置默认） | — |
 | 提示词页的 Code Review、验证、合并默认 | 与执行相同 | — |
 | 提示词页的 Reporter | 跟随最新的 Sonnet，不指定 effort；保存过则用保存值，能选回跟随 | — |
-| 开工时 Coordinator 的模型（Deck 开工框的「选项」、手机首页的新建菜单） | 跟随配置文件（`coordinator.yaml`）；没有文件时用内置配置。不读账号设置，不记上次的选择 | 不会 |
+| 开工时 Coordinator 的模型（开工框的「选项」） | 跟随配置文件（`coordinator.yaml`）；没有文件时用内置配置。不读账号设置，不记上次的选择 | 不会 |
 
 Worker 和各 role 的模型没有选择器，写在 coordinator.yaml 里，见 [Agent 和 Model](../coordinator/foundation/07-coordinator-worker.md#agent-和-model)。Coordinator 的选择器是弹层里的 `AgentPicker`（`features/coordinator/Models.tsx`），第一张是「跟随配置文件」，列设备上能运行 Coordinator 的 Agent（目录里的 `canRunCoordinator`）。Pi 只有装了才列，现在用的就是 Pi 时没装也列，免得「细选」里显示成别的 Agent。它带 `providerLocked`：Claude 的只列订阅的 preset，卡片、清单和「细选」里都不写 Provider，存的 preset 也是订阅的。选了就用，没有确认按钮，只管这一次开工。文件里的模型用不了时，按钮写原文和原因（`lib/start-preference.ts`、`lib/coordinator-models.ts`）。
 
@@ -103,6 +103,15 @@ Worker 和各 role 的模型没有选择器，写在 coordinator.yaml 里，见 
 - **更新失败**留在 Server，直到下一次更新，所以重新打开页面还看得到；点 ✕ 只在这一页收起，装着的已经是最新版本时不再显示。`dispatcher_disconnected` 和 `command_timeout` 是结果不明，写「不知道更新有没有成功」，不写成失败。
 - **哪些 Coordinator 的别名变了不在这里写**，只记在各自的 Thread：每个别名一行，用不了的写明谁在用、原因和现在用哪一项，末尾一行灰字说清正在跑的会话不变。文字在 `lib/coordinator-models.ts` 的 `modelsChangedLines`。
 
+## 选择器什么时候读模型目录
+
+所有选模型的地方和模型页面用同一种读法（`features/session/AgentSelector.tsx` 的 `useAgentDirectory`、`useDeviceDirectory`，2026-12-29 起，`kb/plans/2026-12-29-coordinator-startup/index.md`）。以前选择器每次打开都等设备现场查完，中位 4.5 秒。
+
+- **打开就列出上次的结果**：读的时候不带 `refresh`，Server 立即回答，超过 60 秒的在后台重查。Server 重启后的头一次，或某个 Agent 上次查出不能用时，仍要等它查完，写「正在读取设备的 Agent 和模型…」。
+- **查到新的自己更新**：推送里某个 Agent 的 `checkedAt` 变了，`sync.storeListedDevice` 让这台设备的选择器重读，半秒内的几次合成一次。已选的不变。重读不带 `refresh`，60 秒内查过的 Server 不再查，所以不会循环。
+- **有些结果不推送**：Claude API 的、查出不能用的、没答上来的。答案里还有正在重查的，选择器在 10 秒和 30 秒各再读一次，之后不再读（`lib/agent-directory.ts` 的 `rereadWhileChecked`）。
+- **只有手动才等现场**：「刷新模型目录」「再试一次」用 `recheck()`，带 `refresh=1`，期间写「正在刷新…」，结果经 `sync.storeAgentDirectory` 写进缓存。后台重读不算「正在刷新」，按钮看 `refreshing`，不看 `isFetching`。
+
 ## 模型目录出了问题时
 
 选择组件按设备的模型目录（`GET /api/devices/:id/agents`，代码和 `server-api.md` 里叫 Agent 能力目录）检查选的能不能在这台设备上启动。检查失败的那一项带 `stale` 和 `error`：**先看 `error`，再看 `stale`**。2026-11-14 以前反过来，检查超时、在等隐私授权都显示成「设备离线或目录已过期」，被读成了设备离线、文件夹过期（`tmp/2026-11-13-release-install/ri-tcc-explore.md`）。现在每种都说清是什么问题、在哪台设备（设备名，不知道时说「设备」）、该做什么：
@@ -117,10 +126,11 @@ Worker 和各 role 的模型没有选择器，写在 coordinator.yaml 里，见 
 | `internal_error` | 「Atlas 上出了意外错误（internal_error）。」，不显示 `detail` | 看 Dispatcher 的日志 |
 | `claude_halted` | 「Claude 已暂停，等待保护解除后手动恢复」 | — |
 | 其他错误码 | 「Atlas 上检查 Claude Code 失败（错误码）：原始 message」 | — |
-| 只有 `stale` | 「模型目录已过期…」：只剩超过 60 秒没更新这一个意思 | 刷新模型目录 |
+| 只有 `stale`，选的模型在里面 | 不说，照常能选、能启动：上次能用，正在后台重查 | — |
+| 只有 `stale`，选的模型不在里面 | 「正在核对这个模型…」，查完再说能不能用。卡片和清单上不标「设备没有」 | 等一会儿，一直没有结果就刷新模型目录 |
 
 - **位置**：隐私授权的 `detail` 每行一处（格式见 `server-api.md`「错误」），位置名翻成中文：iCloud Drive → iCloud 云盘、cloud storage → 云存储、Desktop → 桌面、Documents → 文稿、Downloads → 下载、volumes → 外接卷；状态写「在等授权」「被拒绝」；路径原样，`->` 换成 `→`。不认识的行原样。同时有在等的和被拒的时，第一句只说在等的位置，两种都列出。
-- **怎么做只在选的地方说**：选择组件下面（`AgentPicker`）和细选里（`AgentSelector`）说全；模型目录本身有问题（出错、旧了、没装、没登录、模型不在了）时，选择组件下面还有「刷新模型目录」按钮，和细选里的一样。重复说这个问题的地方只说第一句：表单底部的「不能启动：…」、折起的后续会话行、对话框按钮旁的状态行。
+- **怎么做只在选的地方说**：选择组件下面（`AgentPicker`）和细选里（`AgentSelector`）说全；模型目录本身有问题（出错、没装、没登录、模型不在了或正在核对）时，选择组件下面还有「刷新模型目录」按钮，和细选里的一样。重复说这个问题的地方只说第一句：表单底部的「不能启动：…」、折起的后续会话行、对话框按钮旁的状态行。
 - **界面上说 Agent 的模型清单一律写「模型目录」**，不单说「目录」（`kb/docs/glossary.md`「目录、模型目录、项目目录」），包括「模型目录检查时间」。
 - **启动失败也这样说**：`startError` 是 `privacy_*` 时，操作区写「启动失败：开发机 在等你允许 vibench 访问「iCloud 云盘」」、列出位置、说在那台 Mac 上点允许再启动；`internal_error` 写「启动失败：开发机 上出了意外错误」，只显示 message，从不显示 `detail`（旧 Dispatcher 在那里放堆栈）；其他错误码照旧显示原始文本（`kb/docs/web/workbench.md`「启动的结果」）。启动和看板显示项目主设备，恢复和继续显示原会话设备，「立即开始」显示排队条目的设备。
 - **命令被隐私授权挡住**（409 `privacy_*` 的 `ApiError`：添加项目、改成 worktree、合并，以及 worktree 卡片上记下的查看、重建、回收失败 `worktree.problem`）也这样说：「<哪个操作失败>：Atlas 在等你允许 vibench 访问「iCloud 云盘」」，列出位置，怎么做写全，「再…」说的是那里的按钮（「再点「添加」」「再点「刷新」」）。设备名：添加项目是所选的那台，worktree 的是 worktree 所在的主设备。故障框（`ApiFault`）和操作区的提示（`noticeOf`）对任何地方来的 `privacy_*` 都这样说，没传设备名的说「设备」、「再试一次」。别的错误码照旧显示 Server 的 message 和原始 detail。

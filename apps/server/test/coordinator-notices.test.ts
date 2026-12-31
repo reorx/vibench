@@ -4,15 +4,16 @@ import { join } from 'node:path';
 import { eq, sql } from 'drizzle-orm';
 import { expect, it } from '@vibench/test-kit';
 import { API_VERSION } from '@vibench/connection/version';
-import { crdCoordinators, crdNotices, crdRouterSessions } from '@vibench/coordinator';
+import { crdCoordinators, crdQuestions, crdNotices, crdRouterSessions } from '@vibench/coordinator';
 import { claude, type NativeEvent } from '@vibench/sessions/testing';
-import { pushSubscriptions } from '../src/db/schema.ts';
+import { coordinatorNoticeDeliveries, pushSubscriptions } from '../src/db/schema.ts';
 import { pushTopic } from '../src/domain/push.ts';
 import { coordinatorProject } from './support/coordinator.ts';
 import type { FakeDispatcher } from './support/fake-dispatcher.ts';
 import { reviewing } from './support/reviews.ts';
 import { removeAfter, startFileTestServer, startTestServer } from './support/harness.ts';
 import {
+  another,
   asking,
   deliveries,
   flush,
@@ -111,6 +112,76 @@ it.each([false, true])(
 
 const immediate = { coordinatorLimits: { noticeGraceMs: 0 } };
 
+it('lists only this account and subscription’s sent notices, without text, for exactly a day', async () => {
+  const opened: unknown[] = [];
+  const server = await startTestServer(immediate, undefined, {
+    ...options,
+    pushSender: pushService().sender,
+    logger: {
+      info(message, fields) {
+        if (message === 'opened notice on return') opened.push(fields);
+      },
+      warn() {},
+      error() {},
+    },
+  });
+  const subscriptionId = await subscribe(server, PHONE);
+  const { id, call } = await asking(server);
+  call('ask_user', { questions: [question('A private question?')] });
+  await settle(server);
+  const key = id + ':' + notices(server, id)[0]!.id;
+  const path = '/api/push/notices';
+  const body = { endpoint: PHONE };
+  const other = await another(server);
+  expect((await other.post(path, body)).body).toEqual({ notices: [] });
+  expect((await server.api.post(path, { endpoint: LAPTOP })).body).toEqual({ notices: [] });
+  server.clock.advance(24 * HOUR);
+  expect((await server.api.post(path, body)).body).toEqual({
+    notices: [
+      { key, event: 'question', entry: `/notification?host=local&version=${API_VERSION}&coordinator=${id}&question=1` },
+    ],
+  });
+  await other.post(path + '/opened', { ...body, key });
+  await server.api.post(path + '/opened', { ...body, key: id + ':200' });
+  expect(opened).toEqual([]);
+  expect((await server.api.post(path + '/opened', { ...body, key })).status).toBe(204);
+  expect((await server.api.post(path + '/opened', { ...body, key, text: 'private' })).status).toBe(400);
+  server.clock.advance(1);
+  expect((await server.api.post(path, body)).body).toEqual({ notices: [] });
+  await server.api.post(path + '/opened', { ...body, key });
+  expect(opened).toEqual([{ subscriptionId, noticeId: key, sentAt: deliveries(server)[0]!.settledAt }]);
+});
+
+it('returns the last 100 in order, including page deliveries, excluding failed attempts', async () => {
+  const server = await startTestServer(immediate, undefined, { ...options, pushSender: pushService().sender });
+  await subscribe(server, PHONE);
+  const { id, call } = await asking(server);
+  call('ask_user', { questions: [question('A private question?')] });
+  await settle(server);
+  const notice = notices(server, id)[0]!;
+  const delivery = deliveries(server)[0]!;
+  const ids = Array.from({ length: 102 }, (_, i) => i + 2);
+  server.runtime.db
+    .insert(crdNotices)
+    .values(ids.map((n) => ({ ...notice, id: n, ref: 'Q' + n })))
+    .run();
+  server.runtime.db
+    .insert(coordinatorNoticeDeliveries)
+    .values(
+      ids.map((n) => ({
+        ...delivery,
+        noticeId: n,
+        attempts: 0,
+        state: n === 103 ? ('pending' as const) : delivery.state,
+      })),
+    )
+    .run();
+  const result = await server.api.post('/api/push/notices', { endpoint: PHONE });
+  expect(result.body.notices.map((item: { key: string }) => item.key)).toEqual(
+    ids.slice(1, -1).map((n) => id + ':' + n),
+  );
+});
+
 it('a group of three Questions: one push to each subscription, with the IDs to find it; not again', async () => {
   const push = pushService();
   const server = await startTestServer(immediate, undefined, { ...options, pushSender: push.sender });
@@ -127,7 +198,7 @@ it('a group of three Questions: one push to each subscription, with the IDs to f
   const notice = {
     kind: 'coordinator',
     noticeId: `${id}:${asked!.id}`,
-    coordinator: { id, title: '结账页改版' },
+    coordinator: { id, title: '结账页改版', project: expect.any(String) },
     event: 'question',
     ref: 'Q1',
     occurrence: 1,
@@ -139,6 +210,7 @@ it('a group of three Questions: one push to each subscription, with the IDs to f
       filesKind: null,
       askedEntry: (asked!.payload as { askedEntry: number }).askedEntry,
       waitedMinutes: null,
+      across: null,
     },
   };
   expect(push.sent.map((s) => [s.endpoint, s.envelope, s.topic])).toEqual(
@@ -154,11 +226,64 @@ it('a group of three Questions: one push to each subscription, with the IDs to f
   expect(push.sent).toHaveLength(2);
 });
 
+it('names the two Coordinators at send time and keeps one topic when the oldest is muted', async () => {
+  const push = pushService();
+  const server = await startTestServer(immediate, undefined, { ...options, pushSender: push.sender });
+  await subscribe(server, PHONE);
+  const { id, call, coordinators } = await asking(server);
+  coordinators.setAutopilotDay([{ from: '00:00', rest: null }], coordinators.autopilotSettings().day);
+  expect(call('ask_user', { questions: [question('Which database?')] }).ok).toBe(true);
+  await settle(server);
+  const other = 'crd_other';
+  const db = server.runtime.db;
+  const original = db.select().from(crdCoordinators).where(eq(crdCoordinators.id, id)).get()!;
+  db.insert(crdCoordinators)
+    .values({ ...original, id: other, title: '文档站' })
+    .run();
+  const q = db.select().from(crdQuestions).where(eq(crdQuestions.coordinatorId, id)).get()!;
+  db.insert(crdQuestions)
+    .values({ ...q, coordinatorId: other, statusSince: server.clock.now().toISOString() })
+    .run();
+  server.clock.advance(10 * MIN);
+  coordinators.tick();
+  coordinators.rename(id, '结账页改版');
+  await tick(server);
+  const first = push.notices().at(-1)!;
+  expect(first).toMatchObject({
+    event: 'question_reminder',
+    question: {
+      count: 2,
+      across: {
+        coordinators: 2,
+        top: expect.arrayContaining([
+          expect.objectContaining({ title: '文档站', things: 1 }),
+          expect.objectContaining({ title: '结账页改版', things: 1 }),
+        ]),
+      },
+    },
+  });
+  const sent = await server.api.post('/api/push/notices', { endpoint: PHONE });
+  expect(sent.body.notices.at(-1).entry).toBe('/notification?host=local&version=' + API_VERSION + '&page=waits');
+  coordinators.setNoticeMute(id, { until: null });
+  server.clock.advance(20 * MIN);
+  coordinators.tick();
+  await tick(server);
+  expect(push.notices().at(-1)).toMatchObject({
+    event: 'question_reminder',
+    coordinator: { id: other },
+    question: { count: 1, across: null },
+  });
+  expect(push.sent.slice(1).map((s) => s.topic)).toEqual(
+    Array(2).fill(pushTopic('local', null, 'crd:question_reminder')),
+  );
+});
+
 it('a Coordinator has one reminder topic even when the oldest group changes, separate from each initial push', async () => {
   const push = pushService();
   const server = await startTestServer(immediate, undefined, { ...options, pushSender: push.sender });
   await subscribe(server, PHONE);
   const { id, call, coordinators } = await asking(server);
+  coordinators.setAutopilotDay([{ from: '00:00', rest: null }], coordinators.autopilotSettings().day);
   expect(call('ask_user', { questions: [question('Which database?')] }).ok).toBe(true);
   await settle(server);
   server.clock.advance(MIN);
@@ -194,8 +319,8 @@ it('a Coordinator has one reminder topic even when the oldest group changes, sep
   expect(push.sent.map((s) => s.topic)).toEqual([
     topic('question:Q1'),
     topic('question:Q2'),
-    topic('question_reminder'),
-    topic('question_reminder'),
+    pushTopic('local', null, 'crd:question_reminder'),
+    pushTopic('local', null, 'crd:question_reminder'),
   ]);
 });
 
@@ -207,6 +332,7 @@ it('files to review: one push for all of a request, and one reminder with the Qu
   const env = await coordinatorProject(server);
   const { id, call, submit } = await reviewing(env);
   const { coordinators } = env;
+  coordinators.setAutopilotDay([{ from: '00:00', rest: null }], coordinators.autopilotSettings().day);
   const long = '看'.repeat(200);
   await submit('screens.md', { title: '窄屏截图', kind: 'plan', for_user: long });
   await submit('plan.md', { title: '总 plan', kind: 'plan' });
@@ -235,7 +361,15 @@ it('files to review: one push for all of a request, and one reminder with the Qu
       ref: 'E:' + entry,
       occurrence: 1,
       text: '窄屏截图',
-      question: { forWorker: 'builder', count: 2, files: 2, filesKind: 'plan', askedEntry: entry, waitedMinutes: 12 },
+      question: {
+        across: null,
+        forWorker: 'builder',
+        count: 2,
+        files: 2,
+        filesKind: 'plan',
+        askedEntry: entry,
+        waitedMinutes: 12,
+      },
     }),
   ]);
   // One put aside, one approved: the next is of the Questions alone.
@@ -254,8 +388,8 @@ it('files to review: one push for all of a request, and one reminder with the Qu
   expect(push.sent.map((s) => s.topic)).toEqual([
     topic('review:E:' + entry),
     topic('question:Q1'),
-    topic('question_reminder'),
-    topic('question_reminder'),
+    pushTopic('local', null, 'crd:question_reminder'),
+    pushTopic('local', null, 'crd:question_reminder'),
   ]);
 });
 
@@ -364,7 +498,11 @@ it('sent to the subscriptions in the order they were made, whatever their IDs', 
     [PHONE, 'psub_zz'],
     [LAPTOP, 'psub_aa'],
   ] as const)
-    server.runtime.db.update(pushSubscriptions).set({ id: newId }).where(eq(pushSubscriptions.endpoint, endpoint)).run();
+    server.runtime.db
+      .update(pushSubscriptions)
+      .set({ id: newId })
+      .where(eq(pushSubscriptions.endpoint, endpoint))
+      .run();
   const { call } = await asking(server);
   expect(call('ask_user', { questions: [question('Which database?')] }).ok).toBe(true);
   await settle(server);
@@ -552,14 +690,22 @@ it.each([
   const stop = (ref: number, at: Date) => {
     server.runtime.db
       .update(crdCoordinators)
-      .set({ routerState: 'stopped', routerReason: { code: 'turn_error', entry: ref, error: 'API Error: 500\nretry later', final: true } })
+      .set({
+        routerState: 'stopped',
+        routerReason: { code: 'turn_error', entry: ref, error: 'API Error: 500\nretry later', final: true },
+      })
       .where(eq(crdCoordinators.id, id))
       .run();
     server.runtime.db
       .insert(crdNotices)
       .values({
-        coordinatorId: id, id: ref, event: 'router_stopped', ref: 'E:' + ref, occurrence: 1,
-        payload: { code: 'turn_error', batch: 1, attempt: 3 }, createdAt: at.toISOString(),
+        coordinatorId: id,
+        id: ref,
+        event: 'router_stopped',
+        ref: 'E:' + ref,
+        occurrence: 1,
+        payload: { code: 'turn_error', batch: 1, attempt: 3 },
+        createdAt: at.toISOString(),
       })
       .run();
   };
@@ -603,8 +749,13 @@ it('a router_stopped notice over a day old with the Router still stopped: expire
   server.runtime.db
     .insert(crdNotices)
     .values({
-      coordinatorId: id, id: 1, event: 'router_stopped', ref: 'E:1', occurrence: 1,
-      payload: { code: 'turn_error', batch: 1, attempt: 3 }, createdAt: server.clock.now().toISOString(),
+      coordinatorId: id,
+      id: 1,
+      event: 'router_stopped',
+      ref: 'E:1',
+      occurrence: 1,
+      payload: { code: 'turn_error', batch: 1, attempt: 3 },
+      createdAt: server.clock.now().toISOString(),
     })
     .run();
   server.clock.advance(24 * HOUR + 1);
@@ -668,7 +819,9 @@ it('upgraded from before notices were delivered, with rows waiting: each settled
   // Starting, the Server migrates and looks at every notice not settled: the first scan.
   const { server: again } = await fileServer(push, dbPath);
   await settle(again);
-  const ledger = again.runtime.db.$client.prepare('SELECT name FROM __drizzle_migrations ORDER BY id DESC LIMIT 1').get();
+  const ledger = again.runtime.db.$client
+    .prepare('SELECT name FROM __drizzle_migrations ORDER BY id DESC LIMIT 1')
+    .get();
   expect(ledger).toEqual({ name: NOTICES_MIGRATION });
   expect(notices(again, id).map((n) => [n.ref, n.settledAs])).toEqual([
     ['Q1', 'obsolete'],
@@ -737,7 +890,11 @@ it('the purge failing half way, then a restart and a new phone: the next Questio
     .from(crdRouterSessions)
     .where(eq(crdRouterSessions.coordinatorId, id))
     .get()!.sessionId;
-  expect(coordinators.callTool({ coordinatorId: id, sessionId: session }, 'ask_user', { questions: [question('Which cache?')] }).ok).toBe(true);
+  expect(
+    coordinators.callTool({ coordinatorId: id, sessionId: session }, 'ask_user', {
+      questions: [question('Which cache?')],
+    }).ok,
+  ).toBe(true);
   await settle(again);
   const asked = notices(again, id).at(-1)!;
   expect(asked).toMatchObject({ ref: 'Q3', settledAs: 'delivered' });
@@ -753,14 +910,21 @@ it('autopilot 开着：deputy 看完才推，只说留给用户的几题，定�
   const server = await startTestServer(immediate, undefined, { ...options, pushSender: push.sender });
   await subscribe(server, PHONE);
   const { id, call, coordinators, dispatcher } = await asking(server, true);
-  expect(await server.api.patch(`/api/coordinators/${id}`, { autopilot: { on: true } })).toMatchObject({ status: 200 });
+  expect(await server.api.patch(`/api/coordinators/${id}`, { autopilot: { level: 'low' } })).toMatchObject({
+    status: 200,
+  });
   const routers = dispatcher.commandsNamed('session.start').length;
   const judge = async (questions: string[], left: string[]) => {
     expect(call('ask_user', { questions: questions.map(question) }).ok).toBe(true);
     const deputy = (await dispatcher.waitForCommand('session.start', routers)).payload.sessionId as string;
     const all = coordinators.questions(id).slice(-questions.length);
     return coordinators.callTool({ coordinatorId: id, sessionId: deputy }, 'answer_questions', {
-      answers: all.map((q) => ({ id: `Q${q.n}`, why: 'Because.', leave: left.includes(q.question), sure: 90 })),
+      answers: all.map((q) => ({
+        id: `Q${q.n}`,
+        why: 'Because.',
+        touches: left.includes(q.question) ? 'yours' : 'easy',
+        sure: 90,
+      })),
     });
   };
   expect(await judge(['Which colour?', 'Release it?', 'Delete it?'], ['Release it?', 'Delete it?'])).toMatchObject({
@@ -788,13 +952,17 @@ it('关着时问的，推送失败正等着重试时打开 autopilot：看完再
   // The clock was moved: without this the device counts as away.
   await dispatcher.heartbeat();
   const routers = dispatcher.commandsNamed('session.start').length;
-  expect(await server.api.patch(`/api/coordinators/${id}`, { autopilot: { on: true } })).toMatchObject({ status: 200 });
+  expect(await server.api.patch(`/api/coordinators/${id}`, { autopilot: { level: 'low' } })).toMatchObject({
+    status: 200,
+  });
   const deputy = (await dispatcher.waitForCommand('session.start', routers)).payload.sessionId as string;
   push.answers.delete(PHONE);
   await tick(server, MIN);
   expect(push.sent).toHaveLength(1);
-  const answers = [1, 2, 3].map((n) => ({ id: `Q${n}`, why: 'Because.', leave: n > 1, sure: 90 }));
-  expect(coordinators.callTool({ coordinatorId: id, sessionId: deputy }, 'answer_questions', { answers })).toMatchObject({
+  const answers = [1, 2, 3].map((n) => ({ id: `Q${n}`, why: 'Because.', touches: n > 1 ? 'yours' : 'easy', sure: 90 }));
+  expect(
+    coordinators.callTool({ coordinatorId: id, sessionId: deputy }, 'answer_questions', { answers }),
+  ).toMatchObject({
     ok: true,
   });
   await tick(server, 2 * MIN);

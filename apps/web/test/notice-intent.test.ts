@@ -274,7 +274,22 @@ describe('入口页（登录之后）', () => {
     });
   });
 
-  it('版本和页面的不同：首页', () => {
+  it.each([117, 118, API_VERSION - 1])('升级后仍能点开 API %i 的入口和已弹出的通知', (version) => {
+    const path = '/coordinators/crd_123?question=2';
+    const entry = clickEntry(data({ apiVersion: version, path }), HOSTED);
+    expect(noticeRoute(new URL(entry, 'https://app.test').search, PUSH_FIXTURE_HOST_ID)).toEqual({
+      kind: 'go',
+      to: path,
+    });
+    expect(noticeRoute(`?host=local&version=${version}&coordinator=crd_123&question=2`, 'local')).toEqual({
+      kind: 'go',
+      to: path,
+    });
+  });
+
+  it('早于 117 或比页面新的版本，即使目标认得也回首页', () => {
+    expect(clickEntry(data({ apiVersion: API_VERSION + 1 }), HOSTED)).toBe('/');
+    expect(noticeRoute(`?host=local&version=116&issue=${ISSUE}`, 'local')).toEqual({ kind: 'go', to: '/' });
     expect(noticeRoute(`?host=local&version=${API_VERSION + 1}&issue=${ISSUE}`, 'local')).toEqual({
       kind: 'go',
       to: '/',
@@ -322,4 +337,13 @@ it.each([
     const entry = clickEntry(data({ path, apiVersion }), HOSTED, 118);
     expect(noticeRoute(new URL(entry, 'https://example.org').search, PUSH_FIXTURE_HOST_ID, 118)).toEqual({ kind: 'go', to });
   }
+});
+
+it('合并提醒只接受待处理列表，保留主机检查', () => {
+  const entry = clickEntry(data({ path: '/?list=waits' }), HOSTED);
+  expect(entry).toBe('/notification?host=' + PUSH_FIXTURE_HOST_ID + '&version=' + API_VERSION + '&page=waits');
+  const search = entry.slice(entry.indexOf('?'));
+  expect(noticeRoute(search, PUSH_FIXTURE_HOST_ID)).toEqual({ kind: 'go', to: '/?list=waits' });
+  expect(noticeRoute(search, OTHER_HOST)).toEqual({ kind: 'other_host' });
+  expect(readNoticeEntry(search + '&coordinator=crd_1')).toBeNull();
 });

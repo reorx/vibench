@@ -65,13 +65,18 @@ it('拒绝空白名字、坏密钥；所有写接口都需登录；不存在和�
   expect((await s.api.delete(`${root}/subscriptions/no`)).status).toBe(204);
 });
 it.each([404,410])('服务返回 %s：测试接口返回 push_gone，订阅留着、标上失效时间、不再发；同一个 endpoint 再订阅就恢复', async statusCode => {
-  const sender=recorder(); const s=await startTestServer({},undefined,{pushSender:sender});
+  const warn = vi.fn();
+  const sender=recorder(); const s=await startTestServer({},undefined,{pushSender:sender,logger:{info(){},warn,error(){}}});
   s.clock.freeze();
   const body=input();
   const sub=(await s.api.post(`${root}/subscriptions`,body)).body.subscription;
   sender.mockRejectedValue({statusCode});
   const result=await s.api.post(`${root}/subscriptions/${sub.id}/test`);
   expect(result.status).toBe(410); expect(result.body.error.code).toBe('push_gone');
+  expect(warn).toHaveBeenCalledWith('push delivery failed', {
+    host: 'web.push.apple.com', reason: 'HTTP ' + statusCode, subscriptionId: sub.id,
+    createdAt: sub.createdAt, lastSuccessAt: sub.lastSuccessAt,
+  });
   const [gone]=(await s.api.get(root)).body.subscriptions;
   expect(gone).toMatchObject({id:sub.id,name:sub.name,goneAt:s.clock.now().toISOString(),requiresReenable:true});
   sender.mockReset(); sender.mockResolvedValue(undefined);
@@ -114,7 +119,7 @@ it('提问在提交后发送，重复事件和新 service 不重发；新一次�
   emitQuestion(dispatcher,sessionId,livePlanQuestion()); await dispatcher.waitForAck(sessionId,2);
   await waitFor(()=>sender.mock.calls.length===1);
   const [target,payload,options]=sender.mock.calls[0]!;
-  const envelope=JSON.parse(payload) as PushNotice;
+  const envelope=JSON.parse(payload).notification.data as PushNotice;
   expect([envelope.apiVersion,envelope.hostId]).toEqual([API_VERSION,null]);
   const notice=envelope.notice;
   expect(target.endpoint).toBe(sub.endpoint);

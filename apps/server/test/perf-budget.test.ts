@@ -114,7 +114,7 @@ async function fixture() {
     ['列表', 10, () => coordinator.list('user')],
     ['推送', 7, () => coordinator.updated('one')],
     ['Thread', 11, () => coordinator.thread('one', { limit: 50 })],
-    ['首页', 11, () => deckCoordinators(db)],
+    ['首页', 12, () => deckCoordinators(db)],
     ['项目', 12, () => deckProjects(db)],
     ['待办', 6, () => deckAttention(db)],
     ['动态', 3, () => deckIssueEvents(db)],

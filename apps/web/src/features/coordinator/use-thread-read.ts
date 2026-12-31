@@ -1,5 +1,6 @@
 import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { sync } from '@/app/runtime.ts';
+import { visibleArea } from '@/components/visible-area.ts';
 import { readThrough } from '@/lib/coordinator-mobile.ts';
 import type { ThreadEntry } from '@/lib/coordinator-thread.ts';
 import { marksNear } from './near-blocks.ts';
@@ -50,17 +51,15 @@ export function useRechecks(): Rechecks {
 export function readable(root: HTMLElement, candidate?: number) {
   const view = root.getBoundingClientRect();
   const { top, bottom } = view;
-  const viewport = window.visualViewport;
-  const start = viewport?.offsetTop ?? 0;
-  const end = start + (viewport?.height ?? window.innerHeight);
+  const seen = visibleArea();
   const visible: number[] = [];
   for (const node of marksNear(root, view)) {
     const seq = Number(node.dataset.anchor);
     const message = seq === candidate ? node.querySelector<HTMLElement>('.reply') : node;
     if (!message) continue;
     const rect = message.getBoundingClientRect();
-    const from = Math.max(top, rect.top, start);
-    const to = Math.min(bottom, rect.bottom, end);
+    const from = Math.max(top, rect.top, seen.top);
+    const to = Math.min(bottom, rect.bottom, seen.bottom);
     if (!rect.height || to - from < Math.min(32, rect.height * 0.75)) continue;
     if (message.contains(document.elementFromPoint(rect.left + rect.width / 2, (from + to) / 2))) visible.push(seq);
   }

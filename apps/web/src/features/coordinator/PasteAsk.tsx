@@ -1,4 +1,4 @@
-import { type KeyboardEvent, type ReactNode, type RefObject, useId, useMemo, useState } from 'react';
+import { type KeyboardEvent, type ReactNode, type RefObject, useEffect, useId, useMemo, useState } from 'react';
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover.tsx';
 import type { LongPaste } from '../../lib/attachments.ts';
 import { usePhone } from './CoordinatorFrame.tsx';
@@ -51,6 +51,7 @@ export function usePasteAsk(
   const phone = usePhone();
   const listId = useId();
   const [held, setHeld] = useState<{ paste: LongPaste; at: number; draft: string } | null>(null);
+  useEffect(() => () => setHeld(null), []);
   if (held && held.draft !== draft) setHeld(null);
   const anchor = useMemo(
     () => ({

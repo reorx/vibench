@@ -59,6 +59,9 @@ if mode=='prepare':
     sys.exit(0)
 
 job,group,base,head,staged,tree,fresh = sys.argv[4:]
+# The test host may opt in for stories alone. Keep the ordinary resource budget for test:all.
+if group!='stories':
+    os.environ.pop('VIBENCH_STORY_SHARDS',None)
 ticket = root/(job+'.job')
 started = time.monotonic()
 logs = root/'logs'/job

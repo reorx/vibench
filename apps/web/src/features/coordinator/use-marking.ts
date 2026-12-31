@@ -3,14 +3,17 @@ import type { Stroke, Tool } from '@vibench/connection/strokes';
 import { createContext, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { draftPictures } from '@/app/runtime.ts';
-import type { Markable, PagePort } from '@/features/files/markable.ts';
+import { useToldKeys } from '@/app/shortcuts.tsx';
+import { goOnBack, type Markable, type PagePort } from '@/features/files/markable.ts';
 import { type DraftPicture, newPictureId } from '@/lib/comment-pictures.ts';
 import type { CommentBody, DraftMark } from '@/lib/coordinator-annotations.ts';
 import { type MarkedOn, marksOn, type NumberedMark, numbered, pagePlace, type Spot, spotOf } from '@/lib/coordinator-marks.ts';
 import { localId } from '@/lib/local-id.ts';
+import { NO_ERRORS, type PageErrors, putAway, withError } from '@/lib/page-errors.ts';
 import { cutFrom, openPicture, type ReadyPicture } from './picture-canvas.ts';
 import { useStable } from './stable.ts';
 import type { Annotating } from './use-annotating.ts';
+import { useStepBack } from './use-step-back.ts';
 
 // Marking a place on the file shown (kb/docs/coordinator/ui/02-work.md「标注」): whether it takes marks, whether the user
 // is marking, the one they write on, and the picture that is taken of it. A web page does its part by itself, in its frame
@@ -78,6 +81,8 @@ export interface Marking {
   moved: (at: Box) => void;
   /** For the web pages shown (MarkLayer.tsx's MarkingFiles). */
   page: Pick<Markable, 'page' | 'heard'>;
+  /** What went wrong in the scripts of the web page shown, less what was put away. */
+  errors: { shown: readonly string[]; putAway: () => void };
   /** Whether Escape meant something here. */
   escape: () => boolean;
   /** Runs it once the pictures on their way are taken: showing another file ends that. */
@@ -143,6 +148,9 @@ export function useMarking({
   );
   /** How often the page said that its script is there; 0: it did not. */
   const [ready, setReady] = useState(0);
+  /** Of the page shown; those of each page are kept with its frame, as the page is (features/files/KeptFiles.tsx). */
+  const [errors, setErrors] = useState(NO_ERRORS);
+  const errorsOf = useRef(new WeakMap<HTMLIFrameElement, PageErrors>());
   /** The pictures of our own page that are there to be marked. */
   const [pictures, setPictures] = useState<ReadonlySet<string>>(new Set());
   const [taking, setTaking] = useState<ReadonlySet<string>>(new Set());
@@ -157,7 +165,7 @@ export function useMarking({
   const location = useLocation();
   const navigate = useNavigate();
   const stepped = (location.state as { marking?: boolean } | null)?.marking === true;
-  const left = useRef<string | null>(null);
+  const back = useStepBack();
 
   const what = !annotating || ended ? null : ready > 0 ? 'page' : pictures.size > 0 ? 'picture' : null;
   const aiming = what !== null && !draft?.sending && (wide ? now.aiming : stepped);
@@ -171,9 +179,7 @@ export function useMarking({
       const { pathname, search, hash, state } = location;
       return void navigate({ pathname, search, hash }, { state: { ...state, marking: true } });
     }
-    if (left.current === location.key) return;
-    left.current = location.key;
-    void navigate(-1);
+    back(1);
   };
 
   // ---- the pictures ----
@@ -332,7 +338,18 @@ export function useMarking({
     if (ready > 0) tellMarks();
   }, [ready, onPage, drawnPlace]);
 
-  const heard = useStable((said: PageSays) => {
+  const changeErrors = (frame: HTMLIFrameElement, change: (was: PageErrors) => PageErrors) => {
+    const next = change(errorsOf.current.get(frame) ?? NO_ERRORS);
+    errorsOf.current.set(frame, next);
+    if (page.current?.port.frame === frame) setErrors(next);
+  };
+  const toldKeys = useToldKeys();
+  const heard = useStable((said: PageSays, frame: HTMLIFrameElement) => {
+    if (goOnBack(said)) return;
+    // Of the page itself, whether it can be marked yet or not.
+    if (said.type === 'failed') return changeErrors(frame, (was) => withError(was, said.text));
+    if (said.type === 'switch' || said.type === 'letGo') return toldKeys(said);
+    if (said.type === 'ready' && said.started) changeErrors(frame, () => NO_ERRORS);
     const { current } = page;
     if (!current) return;
     switch (said.type) {
@@ -377,8 +394,9 @@ export function useMarking({
   const pageShown = useStable((port: PagePort | null) => {
     clearTimeout(page.current?.silent);
     page.current = port && { port, asked: 0 };
-    if (port) tellAim();
-    else setReady(0);
+    setErrors((port && errorsOf.current.get(port.frame)) ?? NO_ERRORS);
+    if (port) return tellAim();
+    setReady(0);
   });
 
   // ---- the pictures of our own page ----
@@ -477,6 +495,7 @@ export function useMarking({
     },
     moved,
     page: toPage,
+    errors: { shown: errors.shown, putAway: () => page.current && changeErrors(page.current.port.frame, putAway) },
     escape: () => {
       if (open) {
         // The box takes its own.

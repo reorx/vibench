@@ -4,20 +4,23 @@ import { demoAnswer, demoRetry, replyAdvance } from '@/storybook/coordinator/wor
 import { ARTIFACTS_ID, artifactsWorld } from '@/storybook/scenes/coordinator-artifacts.ts';
 import { flag, idle, itemsOf, task, worker, working } from '@/storybook/coordinator/build.ts';
 import { paths, v1 } from '@/app/paths.ts';
+import { dateName } from '@/lib/coordinator-name.ts';
 import { coordinatorOf, playCoordinator } from '@/storybook/fake-server/coordinators.ts';
 import { storyRouter } from '@/storybook/route.ts';
 import imageUrl from '@/storybook/data/login-ok.png';
 import { server, stream, sync } from '@/storybook/runtime.ts';
+import { phoneParts } from '@/storybook/phone-parts.ts';
 import { mobileWorld, repeatedWorld } from '@/storybook/scenes/coordinator-mobile.ts';
 import { coordinatorWorld, longCoordinator, LONG_ID, upgradedWorld } from '@/storybook/scenes/coordinators.ts';
-import { CoordinatorsPage } from './CoordinatorsPage.tsx';
+import { openWaits } from '@/storybook/sidebar-parts.ts';
+import { CoordinatorPage } from './CoordinatorPage.tsx';
 
 const meta = {
   title: 'Coordinator/手机',
   id: 'coordinator-mobile',
-  component: CoordinatorsPage,
+  component: CoordinatorPage,
   parameters: { url: paths.coordinators(), world: mobileWorld() },
-} satisfies Meta<typeof CoordinatorsPage>;
+} satisfies Meta<typeof CoordinatorPage>;
 export default meta;
 type Story = StoryObj<typeof meta>;
 
@@ -36,7 +39,7 @@ const button = (name: string | RegExp) => within(document.body).findByRole('butt
 /** Nothing of another Coordinator is offered while something here waits. */
 const noNext = () =>
   expect(
-    within(document.querySelector<HTMLElement>('.mob-actions')!).queryByRole('button', { name: /下一件|回待办/ }),
+    within(document.querySelector<HTMLElement>('.mob-actions')!).queryByRole('button', { name: /下一件|回到列表/ }),
   ).toBeNull();
 const back = () => storyRouter.current!.navigate(-1);
 const column = () => within(document.querySelector<HTMLElement>('.crd .right')!);
@@ -45,18 +48,19 @@ const fits = () => {
     expect(element.scrollWidth).toBeLessThanOrEqual(element.clientWidth + 1);
 };
 
-export const Dashboard: Story = { tags: ['!test'], name: '01 · 从首页开始，自己走一遍', ...size(375) };
+export const Dashboard: Story = { tags: ['!test'], name: '01 · 从列表开始，自己走一遍', ...size(375) };
 
 export const Work: Story = { tags: ['!test'], name: '02 · 看进展', globals: size(375).globals, parameters: { ...size(375).parameters, url: paths.coordinator('search') } };
 
 export const Inbox: Story = {
-  name: '01 · 四件待办，打开首组，取消首题再收起',
+  name: '01 · 从待处理打开首组，取消首题再收起',
   ...size(375),
+  beforeEach: openWaits,
   play: async () => {
-    const start = await button(/从第一件开始.*4 件/);
-    fits();
+    const first = await phoneParts().wait('中文分词');
+    phoneParts().fits();
     expect(coordinatorOf(server, 'direct').readSeq).toBeUndefined();
-    await userEvent.click(start);
+    await userEvent.click(first);
     await within(document.body).findByRole('region', { name: 'Question Q2' });
     playCoordinator(server, 'search', (demo) => ({
       ...demo,
@@ -78,9 +82,10 @@ export const Inbox: Story = {
 
 export const SameNumber: Story = {
   name: '同名、同题号、不同项目，Router 优先，仍可选题',
+  beforeEach: openWaits,
   parameters: { world: repeatedWorld() },
   play: async () => {
-    await userEvent.click(await button(/Coordinator 停下了.*notes-site/));
+    await userEvent.click(await phoneParts().wait('Coordinator 停下了'));
     await userEvent.click(await button(/其他待办/));
     const sheet = await within(document.body).findByRole('dialog', { name: '其他待办' });
     await userEvent.click(within(sheet).getByRole('button', { name: /search-api 问了 1 个问题/ }));
@@ -153,29 +158,20 @@ export const WorkerSwitch: Story = {
   },
 };
 
-export const Empty: Story = {
-  name: '没有项目或待办',
-  parameters: { world: coordinatorWorld({ projects: [], coordinators: [] }) },
-  play: async () => {
-    await button('添加 Project');
-    expect(document.body.textContent).not.toContain('从第一件开始');
-    fits();
-  },
-};
-
 export const LastFlag: Story = {
-  name: '09、15 · 最后一件没解除，没有下一件，回首页 F2 仍在',
+  name: '09、15 · 最后一件没解除，没有下一件，回列表 F2 仍在',
+  beforeEach: openWaits,
   parameters: { url: paths.coordinators(), world: flagOnly() },
   play: async () => {
-    await userEvent.click(await button('查看未解除的 F2'));
+    await userEvent.click(await phoneParts().wait('性能验证被阻塞'));
     await within(document.body).findByText(/尚未解除/);
     await userEvent.click(await button(/fts5-check.*看现场/));
     await within(document.body).findByLabelText('fts5-check 的 session');
     await back();
     await userEvent.click(await button('收起 F2 详情'));
     noNext();
-    await userEvent.click(await button('回待办首页'));
-    await button('查看未解除的 F2');
+    await userEvent.click(await button('返回'));
+    await phoneParts().wait('性能验证被阻塞');
     expect(server.coordinatorWrites).toEqual([]);
   },
 };
@@ -187,12 +183,12 @@ function overflow() {
 }
 
 export const BeyondLimit: Story = {
-  name: '超过 20 件，展开只读全貌，点最后一件继续',
+  name: '超过 20 件全列出来，点最后一件继续',
+  beforeEach: openWaits,
   parameters: {world: overflow()},
   play: async () => {
-    await button(/从第一件开始.*23 件/);
-    await userEvent.click(await button('展开其余 3 件待办'));
-    const last = await button(/F23 · 等你处理第23件/);
+    const last = await phoneParts().wait('等你处理第23件');
+    expect(phoneParts().asks()).toHaveLength(23);
     expect(server.threadReads).toHaveLength(0);
     await userEvent.click(last);
     await within(document.body).findByText(/尚未解除/);
@@ -218,23 +214,26 @@ export const Gone: Story = {
 };
 
 export const Create: Story = {
-  name: '320px 新建，离线项目不可用，标题菜单返回',
+  name: '320px 从列表新开一个，标题菜单返回',
   globals:narrow.globals,
   parameters:narrow.parameters,
   play: async () => {
     const body=within(document.body);
-    await userEvent.click(await button('新建 Coordinator'));
-    const picker = within(await body.findByRole('menu',{name:'选项目'}));
-    expect(await picker.findByRole('menuitem',{name:/mobile-app/})).toBeDisabled();
-    // At 320 every project name is written out (T161: another stylesheet's `.mi` squeezed them to 「第..」).
-    for (const name of document.querySelectorAll('[role="menu"] .pj > span')) {
+    await userEvent.click(await button('新开一个 Coordinator'));
+    const dialog = within(await body.findByRole('dialog',{name:'新开一个 Coordinator'}));
+    const choose = await dialog.findByRole('button',{name:'选项目'});
+    await waitFor(()=>expect(choose).toBeEnabled());
+    await userEvent.click(choose);
+    const picker = within(await body.findByRole('menu'));
+    for (const name of document.querySelectorAll('[role="menuitem"] > span')) {
       expect(name.scrollWidth, name.textContent ?? '').toBeLessThanOrEqual(name.clientWidth);
     }
     await userEvent.click(await picker.findByRole('menuitem',{name:/notes-site/}));
-    await body.findByText('对 Coordinator 说要做的事');
+    await userEvent.type(await dialog.findByRole('textbox',{name:'写一句话开工'}),'给页脚加上日期');
+    await userEvent.click(dialog.getByRole('button',{name:'开工'}));
     await button('查看全局');
     fits();
-    await userEvent.click(await button(/^新的 Coordinator/));
+    await userEvent.click(await button(new RegExp('^' + dateName() + '\\b')));
     await body.findByRole('dialog',{name:'Coordinator 的菜单'});
     fits();
     await back();
@@ -243,7 +242,7 @@ export const Create: Story = {
 };
 
 export const Navigation: Story = {
-  name: '390px 手机导航进入，四件逐一处理，最后只剩 F2',
+  name: '390px 从旧版的菜单进来，待处理逐一处理，最后只剩 F2',
   globals: size(390).globals,
   parameters: {...size(390).parameters, url: v1.home()},
   play: async () => {
@@ -256,7 +255,9 @@ export const Navigation: Story = {
     const link = await sheet.findByRole('link', { name: /Coordinator.*新版/ });
     await waitFor(() => expect(link).toBeVisible());
     await userEvent.click(link);
-    await userEvent.click(await button(/从第一件开始.*4 件/));
+    const phone = phoneParts();
+    await userEvent.click(await phone.tab('待处理'));
+    await userEvent.click(await phone.wait('中文分词'));
     await body.findByRole('region', {name: 'Question Q2'});
     // The shell reacts to results from elsewhere. The tray's submission and retry are separate flows.
     playCoordinator(server, 'search', demo => demoAnswer(demo, 2, [{n:2, text:'trigram'}, {n:3, text:'用 LIKE'}]));
@@ -264,19 +265,18 @@ export const Navigation: Story = {
     await userEvent.click(await button(/F2.*性能验证被阻塞.*查看/));
     await body.findByText(/尚未解除/);
     noNext();
-    await userEvent.click(await button('回待办首页'));
-    await userEvent.click(await button(/Coordinator 停下了.*发布流程整理/));
+    await userEvent.click(await button('返回'));
+    await userEvent.click(await phone.wait('Coordinator 停下了'));
     await button('查看全局');
     noNext();
     playCoordinator(server, 'release', (demo) => replyAdvance(demoRetry(demo)));
-    await userEvent.click(await button(/^前往下一件：.*托管直连/));
-    await body.findByText(/✓ 已读/);
+    // Past the end of the list, from its top again.
     await userEvent.click(await button(/^前往下一件：.*性能验证/));
     await body.findByText(/尚未解除/);
     noNext();
-    await userEvent.click(await button('回待办首页'));
-    await button('查看未解除的 F2');
-    expect(body.getByRole('region',{name:'等你处理'}).querySelectorAll('.mob-item')).toHaveLength(1);
+    await userEvent.click(await button('返回'));
+    await phone.wait('性能验证被阻塞');
+    expect(phone.asks()).toEqual(['性能验证被阻塞']);
     expect(server.coordinatorWrites).toEqual([]);
   },
 };
@@ -285,9 +285,10 @@ export const Navigation: Story = {
 export const CloseNext: Story = {
   name: '关掉指向下一件的一行：撤销后再关，本页不再提示',
   ...size(375),
+  beforeEach: openWaits,
   play: async () => {
     const body = within(document.body);
-    await userEvent.click(await button(/Coordinator 停下了.*发布流程整理/));
+    await userEvent.click(await phoneParts().wait('Coordinator 停下了'));
     await button('查看全局');
     playCoordinator(server, 'release', (demo) => replyAdvance(demoRetry(demo)));
     await button(/^前往下一件：/);
@@ -490,7 +491,7 @@ export const FlagWorker: Story = {
 };
 
 export const FlagWords: Story = {
-  name: 'A7 · Router 改了 Flag 的文字，按钮跟着变；没有 Worker 时只剩收起和已处理',
+  name: 'A7 · Router 改了 Flag 的文字，按钮跟着变；没有 Worker 时保留详情、收起、搁置和已处理',
   parameters: FlagWorker.parameters,
   play: async () => {
     const body = within(document.body);
@@ -514,12 +515,13 @@ export const FlagWords: Story = {
     }));
     await card().findByRole('button', { name: '查看 search-api' });
     playCoordinator(server, 'search', (demo) => ({ ...demo, work: { ...demo.work, workers: [] } }));
-    // No Worker to go to: putting it away and reporting it are what is left.
+    // No Worker to go to: the Flag actions remain.
     await waitFor(() =>
-      expect(card().getAllByRole('button').map((b) => b.getAttribute('aria-label') ?? b.textContent)).toEqual([
-        '收起 F2 详情',
-        '已处理',
-      ]),
+      expect(
+        card()
+          .getAllByRole('button')
+          .map((b) => b.getAttribute('aria-label') ?? b.textContent),
+      ).toEqual(['查看 F2', '收起 F2 详情', '搁置', '已处理']),
     );
     await userEvent.click(card().getByRole('button', { name: '收起 F2 详情' }));
     await waitFor(() => expect(document.querySelector('.mob-flag')).toBeNull());
@@ -553,7 +555,7 @@ export const CloseToWork: Story = {
   play: async () => {
     const body = within(document.body);
     const surface = () => document.querySelector('.crd')!.getAttribute('data-surface');
-    await body.findByRole('region', { name: '等你处理' });
+    await body.findByRole('tablist', { name: '列表' });
     await storyRouter.current!.navigate(paths.coordinator('search'));
     await userEvent.click(await button(/另有 .* 个|全部 Worker/));
     await userEvent.click(await column().findByRole('button', { name: /search-api/ }));
@@ -581,7 +583,7 @@ export const CloseToWork: Story = {
     expect(storyRouter.current!.state.location.pathname).toBe(paths.coordinator('search'));
     // A deep link seeds a work entry under the panel: X lands there, one more back leaves the work screen.
     await storyRouter.current!.navigate(paths.coordinators());
-    await body.findByRole('region', { name: '等你处理' });
+    await body.findByRole('tablist', { name: '列表' });
     await storyRouter.current!.navigate(paths.coordinator('search') + '?worker=search-api');
     await body.findByLabelText('search-api 的 session');
     await waitFor(() => expect(surface()).toBe('worker'));
@@ -678,8 +680,8 @@ export const InputTiles: Story = {
     expect(scope.getByText('上传失败')).toBeVisible();
     delete server.world.answers.uploadAttachment;
     await userEvent.click(scope.getByRole('button', { name: '重试' }));
-    // Retrying passes through 上传中…: wait for the upload itself, not only for the failure to go.
-    await waitFor(() => expect(scope.queryByText(/上传失败|上传中 50%/)).toBeNull());
+    // While the picture is measured a tile says 上传中… without a percentage. Sending opens only once every file is up.
+    await waitFor(() => expect(line.send).toBeEnabled());
     await userEvent.clear(field);
     await userEvent.click(scope.getAllByRole('button', { name: '插入到消息' })[0]!);
     expect(field).toHaveValue('![[IMG_6059.png]]');

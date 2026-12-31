@@ -12,19 +12,14 @@ import type { Ctx } from '../context.ts';
 import { refuse } from '../refusal.ts';
 import type { WorkerRow, WorktreeRow } from '../schema.ts';
 import { recordWorktreeUse } from '../store.ts';
-import { type MadeWorktree, makeWorktree, removeWorktree, usableWorktree, worktreesFor } from '../worktrees/device.ts';
+import { type MadeWorktree, makeWorktree, removeWorktree, usableWorktree, resolveRepo } from '../worktrees/device.ts';
 import { gitOf } from '../worktrees/lines.ts';
 import { worktreeKey, worktreeRow } from '../worktrees/records.ts';
 import { removalBlockers, ROUTER } from '../worktrees/usage.ts';
 import type { ToolDef } from './table.ts';
 
-// The tools of the worktrees (kb/plans/2026-12-25-coordinator-worktrees.md「接口变动」). Nobody has them where the project
-// is no git repository. open_worker, which opens a Worker in one, is with the other tools of the Workers.
-
-const forGit =
-  (ctx: Ctx): NonNullable<ToolDef['for']> =>
-  (_, coordinator) =>
-    !!worktreesFor(ctx, coordinator);
+const repoArg = z.string().min(1).optional().describe(worktreeToolText.repo);
+const forGit = (ctx: Ctx) => () => !!ctx.host.worktrees;
 
 export const madeText = ({ row, how }: MadeWorktree): string => worktreeMadeText({ ...row, ...gitOf(row), how });
 
@@ -41,6 +36,7 @@ function taskFor(ctx: Ctx, coordinatorId: string, worker: WorkerRow | null, give
 
 export function createWorktreeTool(ctx: Ctx, caller: 'router' | 'worker') {
   const args = z.object({
+    repo: repoArg,
     name: z.string().describe(worktreeToolText.name),
     base: z.string().min(1).optional().describe(worktreeToolText.base),
     task: z
@@ -64,10 +60,17 @@ export function createWorktreeTool(ctx: Ctx, caller: 'router' | 'worker') {
     sideEffect: true,
     for: forGit(ctx),
     // It is recorded as soon as the device has made it (worktrees/device.ts): the call only says what came of it.
-    async prepare({ coordinator, worker }, { task, ...request }) {
+    async prepare({ coordinator, worker }, { task, repo, ...request }) {
       const by = worker?.name ?? ROUTER;
       const n = taskFor(ctx, coordinator.id, worker, task);
-      return { ok: true, value: await makeWorktree(ctx, { coordinator, by }, { ...request, task: n }) };
+      return {
+        ok: true,
+        value: await makeWorktree(
+          ctx,
+          { coordinator, by, repo: await resolveRepo(ctx, coordinator, repo) },
+          { ...request, task: n },
+        ),
+      };
     },
     handler(_tx, _context, _args, prepared) {
       const made = prepared as MadeWorktree;
@@ -79,7 +82,7 @@ export function createWorktreeTool(ctx: Ctx, caller: 'router' | 'worker') {
 }
 
 export function useWorktreeTool(ctx: Ctx) {
-  const args = z.object({ name: z.string().describe(worktreeToolText.existingName) });
+  const args = z.object({ name: z.string().describe(worktreeToolText.existingName), repo: repoArg });
   const tool: ToolDef<z.infer<typeof args>> = {
     name: 'use_worktree',
     description: worktreeToolText.use,
@@ -87,9 +90,13 @@ export function useWorktreeTool(ctx: Ctx) {
     scope: 'local',
     sideEffect: true,
     for: forGit(ctx),
-    handler(tx, { coordinator, worker }, { name }) {
+    waits: (a) => a.repo !== undefined,
+    async prepare({ coordinator }, { repo }) {
+      return { ok: true, value: await resolveRepo(ctx, coordinator, repo) };
+    },
+    handler(tx, { coordinator, worker }, { name }, prepared) {
       const by = worker!.name;
-      const row = usableWorktree(ctx, tx, { coordinator, by }, name);
+      const row = usableWorktree(ctx, tx, { coordinator, by, repo: prepared as string | undefined }, name);
       const { deviceId, repoPath } = row;
       const use = { deviceId, repoPath, worktree: name, coordinatorId: coordinator.id, worker: by };
       recordWorktreeUse(tx, { ...use, how: 'used', at: ctx.now() });
@@ -103,6 +110,7 @@ export function useWorktreeTool(ctx: Ctx) {
 export function removeWorktreeTool(ctx: Ctx) {
   const args = z.object({
     name: z.string().describe(worktreeToolText.existingName),
+    repo: repoArg,
     discard_uncommitted: z.boolean().optional().describe(worktreeToolText.discard),
   });
   const tool: ToolDef<z.infer<typeof args>> = {
@@ -113,8 +121,8 @@ export function removeWorktreeTool(ctx: Ctx) {
     sideEffect: true,
     for: forGit(ctx),
     // As create_worktree, it is recorded as soon as the device has done it.
-    async prepare({ coordinator }, { name, discard_uncommitted: discard = false }) {
-      const key = worktreeKey(coordinator, name);
+    async prepare({ coordinator }, { name, repo, discard_uncommitted: discard = false }) {
+      const key = worktreeKey(coordinator, name, await resolveRepo(ctx, coordinator, repo));
       if (!worktreeRow(ctx.db, key)) refuse({ kind: 'worktree_unknown', name, caller: 'router' });
       const { id } = coordinator;
       const pending = removeWorktree(ctx, key, {

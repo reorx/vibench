@@ -4,11 +4,12 @@ import {
   crdCoordinators,
   crdEntries,
   crdFlags,
+  flagWaitsForUser,
   crdQuestions,
   crdRouterSessions,
   deputyUnseenOf,
   featureOn,
-  isDeputy,
+  isProgramWorker,
   lastActivityAt,
   pageCounts,
   planMember,
@@ -49,7 +50,7 @@ import type {
 } from '@vibench/http';
 import { pageKind } from '@vibench/prompts';
 import { among, type SessionsApi, type SessionState } from '@vibench/sessions';
-import { and, asc, desc, eq, exists, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, exists, inArray, sql } from 'drizzle-orm';
 import type { Db, Tx } from '../db/client.ts';
 import { coordinatorIssues, issues } from '../db/schema.ts';
 import { contentPreview } from './coordinator-preview.ts';
@@ -68,8 +69,23 @@ export interface Reader {
   marks: ReadMarks;
 }
 
-/** When each Coordinator's Thread last grew, and whether the user has said anything in it. */
-function threadActivity(db: Tx, ids: string[]) {
+/** One reverse lookup per kind on crd_entries_kind. A single IN would sort the whole history. */
+export function lastUserAt(db: Tx) {
+  const c = crdCoordinators;
+  const e = crdEntries;
+  const latest = (kind: 'user.message' | 'user.answer') =>
+    db
+      .select({ at: e.at })
+      .from(e)
+      .where(and(eq(e.coordinatorId, c.id), eq(e.kind, kind)))
+      .orderBy(desc(e.seq))
+      .limit(1);
+  return sql<string>`max(${c.createdAt}, coalesce(${c.reopenedAt}, ''),
+    coalesce(${latest('user.message')}, ''), coalesce(${latest('user.answer')}, ''))`;
+}
+
+/** The last entry by seq drives the clock, the user's own activity drives the order. */
+export function threadActivity(db: Tx, ids: string[]) {
   const ofThis = eq(crdEntries.coordinatorId, crdCoordinators.id);
   const last = db.select({ at: crdEntries.at }).from(crdEntries).where(ofThis).orderBy(desc(crdEntries.seq)).limit(1);
   const said = db
@@ -77,11 +93,16 @@ function threadActivity(db: Tx, ids: string[]) {
     .from(crdEntries)
     .where(and(ofThis, eq(crdEntries.kind, 'user.message')));
   const rows = db
-    .select({ id: crdCoordinators.id, at: sql<string | null>`${last}`, started: sql<number>`${exists(said)}` })
+    .select({
+      id: crdCoordinators.id,
+      lastUserAt: lastUserAt(db),
+      at: sql<string | null>`${last}`,
+      started: sql<number>`${exists(said)}`,
+    })
     .from(crdCoordinators)
     .where(among(crdCoordinators.id, ids))
     .all();
-  return new Map(rows.map(({ id, at, started }) => [id, { at, started: started === 1 }]));
+  return new Map(rows.map(({ id, at, lastUserAt, started }) => [id, { at, lastUserAt, started: started === 1 }]));
 }
 
 /**
@@ -109,7 +130,7 @@ export function coordinatorSummaries(
     const { id, hostTag: projectId, deviceId, title, status: state, createdAt, endedAt } = row;
     const attention = attentions.get(id) ?? [];
     const { active, working } = counts.get(id)!;
-    const { at, started } = activity.get(id)!;
+    const { at, started, lastUserAt } = activity.get(id)!;
     return {
       id,
       projectId,
@@ -119,6 +140,7 @@ export function coordinatorSummaries(
       createdAt,
       endedAt,
       lastActivityAt: at,
+      lastUserAt,
       readSeq: reader?.marks.get(id)?.seq ?? null,
       settledReply: row.settledReply,
       started,
@@ -131,7 +153,7 @@ export function coordinatorSummaries(
         return group;
       }),
       attentionCount: attention.length,
-      autopilot: row.autopilotSince !== null,
+      autopilot: row.autopilotLevel !== 'off',
       noticeMute: row.noticeMute,
       deputySeenSeq: reader?.marks.get(id)?.deputySeq ?? null,
       deputyUnseen: unseen && (unseen.get(id) ?? 0),
@@ -141,7 +163,7 @@ export function coordinatorSummaries(
 
 /** Of the Coordinator's own Workers: the deputy is not one of them. */
 function countWorkers(id: string, workers: Worker[]): WorkerCounts {
-  const active = workers.filter((worker) => worker.status === 'active' && !isDeputy(worker));
+  const active = workers.filter((worker) => worker.status === 'active' && !isProgramWorker(worker));
   const working = active.filter((worker) => worker.state?.state === 'working');
   return new Map([[id, { active: active.length, working: working.length }]]);
 }
@@ -212,10 +234,7 @@ function openQuestionGroups(rows: ReturnType<typeof questionRows>): QuestionGrou
     .sort((a, b) => a.since.localeCompare(b.since) || a.n - b.n);
 }
 
-type FlagFields = Pick<
-  CoordinatorFlag,
-  'status' | 'blocking' | 'n' | 'title' | 'impact' | 'blockingSince' | 'statusSince'
->;
+type FlagFields = Pick<CoordinatorFlag, 'n' | 'title' | 'impact' | 'canActSince'>;
 type OtherAttention = Exclude<CoordinatorSummary['attention'][number], QuestionAttention>;
 
 /**
@@ -229,23 +248,13 @@ export function attentionByCoordinator(tx: Tx, sources: { id: string; since: str
   const flags = tx
     .select({
       coordinatorId: crdFlags.coordinatorId,
-      status: crdFlags.status,
-      blocking: crdFlags.blocking,
       n: crdFlags.n,
       title: crdFlags.title,
       impact: crdFlags.impact,
-      blockingSince: crdFlags.blockingSince,
-      statusSince: crdFlags.statusSince,
+      canActSince: crdFlags.canActSince,
     })
     .from(crdFlags)
-    .where(
-      and(
-        inArray(crdFlags.coordinatorId, ids),
-        eq(crdFlags.status, 'open'),
-        eq(crdFlags.blocking, true),
-        isNull(crdFlags.reportedEntry),
-      ),
-    )
+    .where(and(inArray(crdFlags.coordinatorId, ids), flagWaitsForUser()))
     .all();
   const byId = Map.groupBy(flags, (flag) => flag.coordinatorId);
   return new Map(
@@ -264,7 +273,7 @@ export function attentionByCoordinator(tx: Tx, sources: { id: string; since: str
 
 function reviewAttention({ entry, at, note, artifacts }: ReviewRequest): OtherAttention {
   const files = artifacts.map(({ id, title, forUser, kind }) => ({ id, title, forUser, kind }));
-  return { kind: 'review', entry, artifacts: files, note, since: at, due: null };
+  return { kind: 'review', entry, artifacts: files, note, since: at };
 }
 
 /** The Router first, then what the user is asked, Questions and files to review, the longest wait first, then the Flags. */
@@ -276,23 +285,23 @@ function coordinatorAttention(
   reviews: ReviewRequest[],
 ) {
   const attention: (QuestionGroup | OtherAttention)[] = flags
-    .filter((flag) => flag.status === 'open' && flag.blocking)
-    .map(({ n, title, impact, blockingSince, statusSince }) => ({
+    .map(({ n, title, impact, canActSince }) => ({
       kind: 'flag' as const,
       n,
       title,
       impact,
-      since: blockingSince ?? statusSince,
+      since: canActSince!,
     }))
     .sort((a, b) => a.since.localeCompare(b.since) || a.n - b.n);
-  attention.unshift(
-    ...[...questions, ...reviews.map(reviewAttention)].sort((a, b) => a.since.localeCompare(b.since)),
-  );
+  attention.unshift(...[...questions, ...reviews.map(reviewAttention)].sort((a, b) => a.since.localeCompare(b.since)));
   if (needsUser) attention.unshift({ kind: 'router', since: routerSince });
   return attention;
 }
 
-export function coordinatorMeta(api: Pick<Coordinators, 'checksInForce'>, row: CoordinatorRow): CoordinatorMeta {
+export function coordinatorMeta(
+  api: Pick<Coordinators, 'checksInForce' | 'currentAutopilot'>,
+  row: CoordinatorRow,
+): CoordinatorMeta {
   const {
     hostTag: projectId,
     deviceId,
@@ -328,7 +337,7 @@ export function coordinatorMeta(api: Pick<Coordinators, 'checksInForce'>, row: C
     preference: row.preference,
     ownGuidelines: row.ownGuidelines ?? [],
     checks: api.checksInForce(row),
-    autopilot: { on: row.autopilotSince !== null, reviewMinutes: row.autopilotReviewMinutes },
+    autopilot: api.currentAutopilot(row),
   };
 }
 
@@ -337,14 +346,27 @@ export function questionView(
   references: ReturnType<Coordinators['questionReferences']>,
 ): CoordinatorQuestion {
   const { deputy } = question;
-  return { ...question, ...references.get(question.n)!, deputy: deputy && deputyView(deputy) };
+  return { ...question, ...references.get(question.n)!, deputy: deputy && deputyView(deputy, question.status) };
 }
 
-/** What became of it with the deputy, every field given. */
-function deputyView(deputy: QuestionDeputy): NonNullable<CoordinatorQuestion['deputy']> {
-  if (deputy.state === 'judging') return { state: 'judging', why: null, sure: null, entry: null };
+/** A blind look is only revealed by the user, or after their submission. */
+function deputyView(
+  deputy: QuestionDeputy,
+  status: CoordinatorQuestion['status'],
+): NonNullable<CoordinatorQuestion['deputy']> {
+  const look = deputy.look && { look: deputy.look, shown: !!deputy.shownAt, ready: 'why' in deputy && !!deputy.why };
+  if (look && (deputy.state === 'looking' || (!look.shown && status !== 'answered' && status !== 'skipped')))
+    return { state: deputy.state, ...look };
+  const extra = {
+    ...look,
+    ...(deputy.instead && { instead: deputy.instead }),
+    touches: deputy.touches ?? null,
+    missing: deputy.missing ?? null,
+    ...(deputy.again && { again: deputy.again }),
+  };
+  if ('since' in deputy) return { ...extra, state: deputy.state, why: null, sure: null, entry: null };
   const { state, why, sure } = deputy;
-  return { state, why, sure, entry: deputy.state === 'decided' ? deputy.entry : null };
+  return { ...extra, state, why, sure, entry: deputy.state === 'decided' ? deputy.entry : null };
 }
 
 /** Every Artifact of a Coordinator, oldest first. */
@@ -471,7 +493,7 @@ export function coordinatorDetail(
     router: coordinatorRouter(db, api, sessions, row, pendingCount),
     questions: derived(references, () => questions.map((question) => questionView(question, references))),
     artifacts: derived(artifacts, () => mapArtifacts(artifacts)),
-    reviews: derived(reviews, () => reviews.map((review) => ({ ...review, due: null, started: null }))),
+    reviews,
     reminders: api.reminders(id),
     lastSeq,
     stableSeq,
@@ -595,6 +617,11 @@ export function entryView(
   const { seq, at, from, to, expects, links, inBatch, byBatch, byAttempt, sessionId, turn, rejected, kind } = row;
   const owner = sessionId ? owners.get(sessionId) : null;
   const input = row.inputSession ? owners.get(row.inputSession) : null;
+  // The replay snapshot stays in the Thread store. The public event carries only the choices still to ask.
+  if (kind === 'system.event' && content.event === 'file_reviewed') {
+    const { reviewSnapshot: _, ...event } = content;
+    content = event;
+  }
   // The Coordinator package writes content in the shape selected by kind.
   return {
     seq,
@@ -705,10 +732,13 @@ export function searchHitView(hit: SearchHit): CoordinatorSearchHit {
     to,
     ...(call && { tool: String(content.tool) }),
     ...(inSession && { viaSession: true }),
+    ...(!!content.btw && { btw: true }),
     ...found,
     files: kind === 'user.message' && Array.isArray(content.attachments) ? content.attachments.length : 0,
     ...(kind === 'user.message' &&
       Array.isArray(content.review) && { review: content.review as CoordinatorMessageReview[] }),
+    ...(kind === 'user.message' &&
+      !!content.shelved && { shelved: content.shelved as CoordinatorHandledFlag & { on: boolean } }),
     ...(kind === 'user.message' && !!content.handled && { handled: content.handled as CoordinatorHandledFlag }),
     links,
   };

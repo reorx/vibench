@@ -2,6 +2,7 @@ import type { CoordinatorQuestion, CoordinatorQuestionGroupAnswerInput } from '.
 import { isBlank } from './forms.ts';
 import { answerInput, changeable, isJudging } from './coordinator-question.ts';
 import { firstLine } from './coordinator-thread.ts';
+import { type FeedbackDraft, feedbackBefore, sentFeedback } from './question-feedback.ts';
 
 // What the user has chosen on the answer panel and not submitted (grouped-questions.md「答题面板」):
 // the changes the panel makes, what counts as answered, which Question opens next, and what a
@@ -12,6 +13,8 @@ export interface AnswerChoice {
   /** As written; blank words are no words when sent. */
   text: string;
   skipped: boolean;
+  /** What is said of the Question besides the answer (question-feedback.ts). */
+  feedback?: FeedbackDraft;
 }
 
 export type PanelDraft = Readonly<
@@ -37,8 +40,15 @@ export const pick = (draft: PanelDraft, n: number, option: string) => held(draft
 
 export const write = (draft: PanelDraft, n: number, text: string) => held(draft, n, { text, skipped: false });
 
-/** The user is not answering this one: what was chosen and written for it is dropped. */
-export const skip = (draft: PanelDraft, n: number): PanelDraft => ({ ...draft, [n]: { text: '', skipped: true } });
+/** The user is not answering this one: what was chosen and written for it is dropped, what was said of it stays. */
+export const skip = (draft: PanelDraft, n: number): PanelDraft => {
+  const { feedback } = choiceOf(draft, n);
+  return { ...draft, [n]: { text: '', skipped: true, ...(feedback && { feedback }) } };
+};
+
+/** Says something of the Question; nothing of the answer changes. */
+export const comment = (draft: PanelDraft, n: number, change: FeedbackDraft): PanelDraft =>
+  held(draft, n, { feedback: { ...choiceOf(draft, n).feedback, ...change } });
 
 export function isAnswered(draft: PanelDraft, n: number): boolean {
   const { option, text, skipped } = choiceOf(draft, n);
@@ -124,8 +134,8 @@ export function submission(
 ): CoordinatorQuestionGroupAnswerInput['answers'] {
   return questions.filter(answerable).flatMap(({ n }) => {
     if (!isAnswered(draft, n)) return [];
-    const { option, text } = choiceOf(draft, n);
-    return [{ n, ...answerInput(option, text)! }];
+    const { option, text, feedback } = choiceOf(draft, n);
+    return [{ n, ...answerInput(option, text)!, ...(feedback && sentFeedback(feedback)) }];
   });
 }
 
@@ -145,6 +155,15 @@ export function answersFor(
 ): CoordinatorQuestionGroupAnswerInput {
   const shown = panelQuestions(questions, draft, scope);
   return scope.change === undefined ? groupInput(shown, draft) : { answers: submission(shown, draft), change: true };
+}
+
+/** What was said of the Questions that their answers cannot carry: recorded first, or it would be lost. */
+export function feedbackFirst(questions: readonly CoordinatorQuestion[], draft: PanelDraft, scope: PanelScope) {
+  return panelQuestions(questions, draft, scope).flatMap((question) => {
+    const { n } = question;
+    const change = feedbackBefore(question, choiceOf(draft, n).feedback ?? {}, isAnswered(draft, n));
+    return change ? [{ n, change }] : [];
+  });
 }
 
 /** What becomes of what is not answered when the panel is submitted as it is, in lines. */

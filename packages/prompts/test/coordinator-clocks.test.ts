@@ -1,4 +1,5 @@
 import { describe, expect, it } from '@vibench/test-kit';
+import { fc } from './support/property.ts';
 import {
   composeBoardList,
   processText,
@@ -151,6 +152,33 @@ describe('the clocks’ records', () => {
     ]);
     // The way out for a wait that is as it should be, in the record itself.
     expect(taskCheckText([task])).toContain('mute_check');
+  });
+
+  it('keeps each previous reason on its own item, even if it contains line breaks or quotes', () => {
+    fc.assert(
+      fc.property(fc.string(), fc.integer({ min: 2, max: 100 }), (words, count) => {
+        const mute = { count, reason: words + '\n- T2 "waiting"' };
+        const task = { status: 'todo', lastedMs: 0, count: 1, workers: [], assigned: false, dependsOn: [] };
+        const flag = { openMs: 0, updatedMs: null, finished: [] };
+        for (const text of [
+          taskCheckText([
+            { ...task, id: 'T1', mute },
+            { ...task, id: 'T2' },
+          ]),
+          flagCheckText({
+            everyMs: 0,
+            flags: [
+              { ...flag, id: 'F1', mute },
+              { ...flag, id: 'F2' },
+            ],
+          }),
+        ]) {
+          const lines = text.split('\n');
+          expect(lines[1]).toContain(`muted ${count} times · last reason: ${JSON.stringify(mute.reason)}`);
+          expect(lines[2]).not.toContain('muted');
+        }
+      }),
+    );
   });
 
   it('flag check: how long each is open and since its last update, and its Tasks once all are finished', () => {

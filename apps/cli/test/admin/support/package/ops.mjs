@@ -37,7 +37,7 @@ if (script === 'relay') {
   else if (args[0] === 'join') {
     // What the Server's relay script prints on a refusal: one JSON line, its message may span lines.
     const refusals = {
-      'REFUSED-FULL': { error: 'relay_full', message: '中转已满，这次没有用掉准入码。你已排队，轮到你时会发邮件。\n查看申请  https://vibench.dev/survey#status' },
+      'REFUSED-FULL': { error: 'relay_full_manual', message: '中转已满，这次没有用掉准入码。请在有效期内稍后再试。手工发放的码请联系发码人。' },
       'REFUSED-UNKNOWN': { error: 'join_unknown', message: '加入结果未确认。请再提交一次同一枚准入码。' },
     };
     if (refusals[stdin.trim()]) {

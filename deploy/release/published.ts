@@ -1,5 +1,5 @@
 // What is public of the stable releases now: the GitHub Releases, their tags and files, and the app site.
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
@@ -14,7 +14,7 @@ import {
   type ReleaseManifest,
 } from './manifest.ts';
 import { repository } from '../../scripts/public-snapshot/tree.ts';
-import { ask, curl, look, makeAgain, run } from './shell.ts';
+import { ask, curl, look, makeAgain, run, unanswered } from './shell.ts';
 
 /**
  * Another repository only to try the steps out, up to a public Release there (VIBENCH_RELEASE_REPO=owner/name). The
@@ -41,6 +41,29 @@ export const SUMS = 'SHA256SUMS';
 
 /** For a change to a Release. What only reads goes through `look`. */
 export const gh = (...args: string[]) => run('gh', 'release', ...args, '--repo', repository);
+
+/** A lost reply is not a refusal. The caller must look for the draft before trying again. */
+export function createDraft(tag: string, target: string[], notes: string): 'created' | 'unknown' {
+  const args = [
+    'release',
+    'create',
+    tag,
+    '--draft',
+    ...target,
+    '--title',
+    tag,
+    '--notes=' + notes,
+    '--repo',
+    repository,
+  ];
+  const result = spawnSync('gh', args, { encoding: 'utf8', input: '' });
+  if (result.error) throw result.error;
+  if (result.stderr) process.stderr.write(result.stderr);
+  if (result.status === 0) return 'created';
+  if (result.status !== null && unanswered(result.stderr.trim())) return 'unknown';
+  throw Error('Command failed: gh release create ' + tag);
+}
+
 export const isStable = (v: string) => /^\d+\.\d+\.\d+$/.test(v) && isSemver(v);
 
 export function releases(): Release[] {

@@ -541,7 +541,7 @@ function MarkedPlace({
           ) : null}
         </p>
       )}
-      {partial && shot && !taking ? <p className="mk-note">截图可能和页面不一样</p> : null}
+      {partial && shot && !taking ? <p className="mk-note">截图里可能缺了东西，点「修改」可以贴一张系统截图</p> : null}
       {large && shot ? (
         <LargeShot picture={shot} title={`${label}，页面现在不在这个画面`} onClose={() => setLarge(false)} />
       ) : null}
